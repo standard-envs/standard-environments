@@ -113,6 +113,9 @@ def new_pull(
 class Gh:
     """Answers for `gh auth status`, `gh pr view`, `gh pr create` and the review-round GraphQL, over a shared table."""
 
+    # Review (Actions review, 2026-12-03), not changed: seven collaborators and one caller, `GithubRest.__init__`.
+    # Each position has its own type, so a misordered call fails mypy (swapping repos/git, clock/rounds,
+    # rounds/reviewer or pulls/users each gave 2 errors), and an options object for one caller adds nothing.
     def __init__(
         self,
         pulls: dict[tuple[str, int], dict[str, Any]],
@@ -318,6 +321,9 @@ class Gh:
     ) -> dict[str, Any]:
         """A pull request's conversation page, read only when a query selects it; picks that reach the comments'
         `body` mark the pull request shown, since only that answer shows Codex's card."""
+        # Review (OpenCodeReview, 2026-12-03), not changed: no fragment carries a body past this check. One on
+        # `PullRequest` or `Repository` reaches `comments` as plain field picks; one under `comments` names a type
+        # outside `graphql_cut.OBJECTS` (`IssueComment`, the connection) and is refused, or answers an empty list.
         if selects(picks, "nodes", "body"):
             self._shown.add((repo, number))
         comments = self._comments(viewer, repo, url, self._pulls[(repo, number)])
