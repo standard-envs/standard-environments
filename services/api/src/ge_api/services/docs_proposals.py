@@ -137,6 +137,8 @@ async def add_proposal(
     if view is not None:
         check_view(principal, view)
     await write_lock(session)
+    # Review finding shown invalid: STA-337 removes undated author quotas;
+    # Code rule 12 requires a dated incident before adding a cap.
     if body.kind == "new_page":
         owners = [sa.exists().where(DocPublication.revision_id == DocRevision.id)]
         # Rejecting private collisions for readers reveals draft existence.
