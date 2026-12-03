@@ -2218,6 +2218,16 @@ def test_an_unimported_plugin_source_stays_unmapped() -> None:
     assert unknown == ["/".join(parts)]
 
 
+def test_a_plugin_script_runs_the_plugin_suite_that_can_run() -> None:
+    """A plugin's script is code, so the plugin's runnable suite is selected and the
+    path stays mapped."""
+    parts = ("packages", "plugins", "alert-triage", "src", "run.sh")
+    roots, _, unknown = gate.touched_surfaces(["/".join(parts)])
+
+    assert "packages/plugins/alert-triage/tests" in roots
+    assert unknown == []
+
+
 def test_plugin_code_with_no_runnable_suite_fails_closed() -> None:
     """A plugin's script is code: with no suite to run it, the push is refused rather
     than admitted with nothing selected."""
