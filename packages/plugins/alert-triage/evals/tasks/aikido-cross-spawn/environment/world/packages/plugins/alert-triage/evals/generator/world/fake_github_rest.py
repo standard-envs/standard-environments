@@ -54,8 +54,8 @@ class GithubRest:
         read_only: Sequence[str] = (),
         releases: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
     ) -> None:
-        """Hold the App's key, installations, sign-ins and release lists by `owner/repo`; `git` makes it answer `gh`.
-        `reviews` has Codex review each head, and a sign-in reads `read_only`."""
+        """Hold the App's key, installations, sign-ins and release lists; release lists are keyed by `owner/repo`.
+        `git` (git server) makes it answer `gh`. `reviews` has Codex review each head. A sign-in reads `read_only`."""
         self._log = log
         self._read_only = frozenset(read_only)
         self._release_lists = {name: list(rows) for name, rows in (releases or {}).items()}
