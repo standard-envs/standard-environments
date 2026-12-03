@@ -22,9 +22,7 @@ from google.cloud.sql.connector import create_async_connector
 from google.oauth2.credentials import Credentials
 
 #: A clone is <source instance>-drill-<mmdd> (okf/runbooks/cloud-sql-clone-drill.md).
-# Review, shown invalid: \d also matches non-ASCII digits, but strptime's %m and %d take
-# ASCII digits only, so is_month_day() refuses -drill-٠٢٢٩ (the guard test covers it).
-CLONE_NAME = re.compile(r"(?P<source>.+)-drill-(?P<mmdd>\d{4})")
+CLONE_NAME = re.compile(r"(?P<source>.+)-drill-(?P<mmdd>[0-9]{4})")
 USERS_API = (
     "https://sqladmin.googleapis.com/v1/projects/{project}/instances/{instance}/users"
 )

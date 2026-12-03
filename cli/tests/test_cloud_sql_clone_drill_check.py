@@ -40,6 +40,7 @@ class FakeConn:
         self.grant = grant
         self.tables = tables if tables is not None else {"runs": None}
         self.schemas = schemas
+        self.read: list[str] = []
         self.closed = False
 
     async def fetchval(self, query: str, *args: Any) -> Any:
@@ -59,12 +60,16 @@ class FakeConn:
         if "count(*)" in query:
             return 325
         if "max(created_at)" in query:
-            return next(v for t, v in self.tables.items() if f'"{t}"' in query)
+            table = next(t for t in self.tables if f'"{t}"' in query)
+            self.read.append(table)
+            return self.tables[table]
         return None
 
     async def fetch(self, query: str, *args: Any) -> list[tuple[Any, ...]]:
         """Row sets: alembic_version schemas, databases, sizes, created_at tables.
         Any query naming alembic_version gets *schemas*, so discovery reads audit."""
+        # Review (#3406), shown invalid: app() runs no such query, but a return to
+        # schema discovery would read audit first here and fail the public-only test.
         if "alembic_version" in query:
             return [(schema,) for schema in self.schemas]
         if "pg_database" in query:
@@ -224,9 +229,11 @@ async def test_the_newest_row_is_the_latest_across_every_created_at_table(
         "tasks": None,
         "users": datetime(2026, 12, 2, 8, 0),
     }
-    edges["conns"] = [FakeConn(HEAD, tables=tables)]
+    conn = FakeConn(HEAD, tables=tables)
+    edges["conns"] = [conn]
     await drill.main(["app", "proj", "acct", APP_CLONE, POINT])
     printed = json.loads(capsys.readouterr().out)
+    assert conn.read == list(tables)
     assert printed["created_at_tables"] == 4
     assert printed["newest_row"] == "2026-12-03T20:42:23.600000+00:00"
 
@@ -336,6 +343,7 @@ async def test_the_gateway_newest_row_is_the_latest_of_its_three_sources(
         ("app", "ge-dev-pg-drill-0231"),
         ("app", "ge-dev-pg-drill-1301"),
         ("app", "ge-dev-pg-drill-\u0660\u0662\u0662\u0669"),
+        ("app", "ge-dev-pg-drill-022\u0662"),
         ("gateway", APP_CLONE),
         ("app", GATEWAY_CLONE),
     ],
