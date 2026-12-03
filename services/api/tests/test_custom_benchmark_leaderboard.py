@@ -1,0 +1,719 @@
+"""Unit tests for the custom benchmark leaderboard: the membership each run counts
+toward, the samples that match it, and the page a viewer reads, with no database."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from hashlib import sha256
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from custom_benchmarks_unit_support import EARLIER, OWNER, Result, Session, task
+from custom_benchmarks_unit_support import benchmark as owned_benchmark
+from sqlalchemy.dialects import postgresql
+
+from ge_api import leaderboard_admission
+from ge_api.db.tables import (
+    BenchmarkMembershipSnapshot,
+    CustomBenchmark,
+    CustomBenchmarkTask,
+    RunGroup,
+    RunGroupTask,
+    RunGroupTaskRevision,
+    Task,
+)
+from ge_api.schemas import BenchmarkLeaderboardPage, LeaderboardComparisonGroup
+from ge_api.services import custom_benchmark_leaderboard as lb
+from ge_api.services.leaderboard_groups import LEGACY_GROUP_ID
+from ge_api.services.leaderboard_scoring import (
+    BenchmarkRevisionNotFound,
+    ScoredConfiguration,
+)
+from ge_api.services.run_groups import (
+    custom_benchmark_membership_digest,
+    snapshot_digest,
+)
+
+# What each read selects: an entity it reads whole, else its column names.
+MEMBERS = ("CustomBenchmarkTask",)
+RUNS = ("RunGroup",)
+SLOTS = ("RunGroupTask",)
+OVERRIDES = ("RunGroupTaskRevision",)
+RETAINED = ("BenchmarkMembershipSnapshot",)
+COUNTS = ("digest", "jsonb_array_length")
+FAMILIES = ("task_id", "org", "name")
+SOURCE = ("group_id", "created_at", "task_id", "coalesce", "name")
+CONFIG: dict[str, Any] = {
+    "model_provider": "openai",
+    "model_quantization": None,
+    "harness": "codex",
+    "harness_version": "1.0.0",
+    "reasoning_effort": "high",
+    "agent_options": {},
+}
+
+
+class Reads(Session):
+    """The fake session answering each read by what it selects, in order among reads
+    that select the same; each queued row holds one value of each selected kind."""
+
+    def __init__(
+        self, answers: dict[tuple[str, ...], list[list[Any]]], **queues: Any
+    ) -> None:
+        """Queue *answers* by what a read selects; *queues* are the base session's."""
+        super().__init__(**queues)
+        self.answers = {key: list(batches) for key, batches in answers.items()}
+
+    async def execute(self, statement: Any, *_args: object) -> Result:
+        """The next answer queued for what *statement* selects; no rows when none is."""
+        selected = statement.column_descriptions
+        batches = self.answers.get(tuple(column["name"] for column in selected), [])
+        rows = batches.pop(0) if batches else []
+        for row in rows:
+            for value, column in zip(row, selected, strict=True):
+                if isinstance(column["type"], type):
+                    assert isinstance(value, column["type"])
+        return Result(rows)
+
+
+@pytest.fixture
+def seams(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """The reads the module imports by name, answered from what a test sets: score state
+    by task id, scored configurations, a stored page and a saved comparison's page."""
+    state = SimpleNamespace(
+        queued=set(), failed=set(), scored={}, scored_over=[], stored=None, compared=[]
+    )
+
+    async def scores_state(_session: object, task_ids: Iterable[UUID]) -> Any:
+        """Updating while a task's score is queued, stale while one failed."""
+        ids = set(task_ids)
+        return bool(ids & state.queued), bool(ids & state.failed)
+
+    async def score_samples(_session: object, _samples: object, keys: Any) -> Any:
+        """The configurations the test scored, noting the task keys asked for."""
+        state.scored_over.append(list(keys))
+        return state.scored
+
+    async def stored_leaderboard_page(*_args: object, **_kwargs: object) -> Any:
+        """The page the store holds, if the test stored one."""
+        return state.stored
+
+    async def comparison_leaderboard(
+        _session: object,
+        held: Any,
+        viewer: Any,
+        group: Any,
+        *_args: object,
+        **_: object,
+    ) -> Any:
+        """A saved comparison's page, noting its group and whether the viewer's
+        admission slot was held while it was computed."""
+        slot = leaderboard_admission.PRINCIPAL_SLOTS.get(viewer.user_id)
+        state.compared.append((group.group_id, slot is not None and slot.locked()))
+        return answered(held, "comparison")
+
+    for seam in (
+        scores_state,
+        score_samples,
+        stored_leaderboard_page,
+        comparison_leaderboard,
+    ):
+        monkeypatch.setattr(lb, seam.__name__, seam)
+    return state
+
+
+def board(**columns: Any) -> CustomBenchmark:
+    """An owned benchmark with the leaderboard settings its table defaults to."""
+    defaults = {
+        "leaderboard_task_ids": None,
+        "leaderboard_source_group_id": None,
+        "leaderboard_ignore_task_versions": False,
+    }
+    return owned_benchmark(**(defaults | columns))
+
+
+def member(held: CustomBenchmark, ordinal: int, version: Task) -> tuple[Any]:
+    """*version* as the benchmark's member at *ordinal*, as its read returns it."""
+    return (
+        CustomBenchmarkTask(
+            benchmark_id=held.benchmark_id,
+            ordinal=ordinal,
+            task_id=version.task_id,
+            task_digest=version.digest,
+        ),
+    )
+
+
+def digest() -> str:
+    """A fresh content digest."""
+    return f"sha256:{sha256(uuid4().bytes).hexdigest()}"
+
+
+def exact(*versions: Task) -> dict[str, str]:
+    """The exact membership of *versions*: each task id and its digest."""
+    return {str(version.task_id): version.digest for version in versions}
+
+
+def launched(
+    held: CustomBenchmark,
+    versions: list[Task],
+    *,
+    stamped: bool = True,
+    retained: str | None = None,
+) -> tuple[RunGroup, list[tuple[RunGroupTask]]]:
+    """A run of *versions* and its slot reads, stamped with the membership digest a
+    launch writes, or an older launch's unless *stamped*; *retained* is its snapshot."""
+    group_id = uuid4()
+    slots = [
+        RunGroupTask(
+            group_id=group_id,
+            ordinal=ordinal,
+            task_id=version.task_id,
+            task_digest=version.digest,
+            archive_digest=digest(),
+        )
+        for ordinal, version in enumerate(versions)
+    ]
+    manifest = custom_benchmark_membership_digest(
+        held.benchmark_id,
+        [(slot.ordinal, str(slot.task_id), slot.task_digest) for slot in slots],
+    )
+    run = RunGroup(
+        group_id=group_id,
+        custom_benchmark_id=held.benchmark_id,
+        dataset_manifest_digest=manifest if stamped else digest(),
+        benchmark_snapshot_digest=retained,
+        created_at=EARLIER,
+    )
+    return run, [(slot,) for slot in slots]
+
+
+def revised(run: RunGroup, version: Task) -> tuple[tuple[RunGroupTaskRevision], str]:
+    """The read of a draft revision of *version* that *run* executed, and its digest."""
+    ran = digest()
+    revision = RunGroupTaskRevision(
+        group_id=run.group_id,
+        task_id=version.task_id,
+        draft_id=uuid4(),
+        revision_id=uuid4(),
+        revision_digest=ran,
+        manifest_digest=digest(),
+    )
+    return (revision,), ran
+
+
+def snapshot(
+    held: CustomBenchmark, members: dict[str, str]
+) -> BenchmarkMembershipSnapshot:
+    """The retained comparison of *members*, as a launch writes it."""
+    return BenchmarkMembershipSnapshot(
+        benchmark_id=held.benchmark_id,
+        digest=snapshot_digest(members),
+        members=[
+            {"task_id": key, "task_digest": value}
+            for key, value in sorted(members.items())
+        ],
+        comparison_source_group_ids=None,
+        independent_comparison=False,
+    )
+
+
+def attempt(key: str, pool: str, version: Task) -> dict[str, Any]:
+    """One passing first-round attempt of configuration *key* on *version* in run
+    *pool*, with the sample columns the page reads."""
+    trial = uuid4()
+    return {
+        "config": CONFIG | {"model_name": key},
+        "config_digest": key,
+        "config_key": key,
+        "executed_task_id": version.task_id,
+        "task_digest": version.digest,
+        "task_name": version.name,
+        "task_key": str(version.task_id),
+        "trial_id": trial,
+        "root_trial_id": trial,
+        "job_id": uuid4(),
+        "round_pool": pool,
+        "sample_round": 1,
+        "reward": 1.0,
+        "included": True,
+    }
+
+
+def scored(key: str, pool: str, versions: list[Task], rounds: int) -> Any:
+    """Configuration *key* as `score_samples` counts it: one passing attempt on each of
+    *versions*, with *rounds* complete rounds."""
+    keys = [str(version.task_id) for version in versions]
+    return ScoredConfiguration(
+        rounds=rounds,
+        covered_tasks=len(keys),
+        next_round_covered_tasks=0,
+        mean_score=1.0,
+        attempts=dict.fromkeys(keys, 1),
+        successes=dict.fromkeys(keys, 1),
+        judges=[],
+        samples=[attempt(key, pool, version) for version in versions],
+    )
+
+
+def answered(held: CustomBenchmark, revision: str) -> BenchmarkLeaderboardPage:
+    """An empty page whose revision names where it came from."""
+    return BenchmarkLeaderboardPage(
+        items=[],
+        total=0,
+        limit=10,
+        offset=0,
+        benchmark_id=held.benchmark_id,
+        revision=revision,
+        revisions=[],
+        incomplete=[],
+        unresolved_group_ids=[],
+    )
+
+
+def saved(group: LeaderboardComparisonGroup, versions: list[Task]) -> dict[str, Any]:
+    """*group*'s definition as a save stores it, with each chosen task's family."""
+    return {
+        **group.model_dump(mode="json"),
+        "task_families": {str(v.task_id): [v.org, v.name] for v in versions},
+    }
+
+
+def bound(samples: sa.CTE) -> list[Any]:
+    """The query parameters the matched samples bind: exact digests and families."""
+    compiled = sa.select(samples).compile(dialect=postgresql.dialect())
+    return list(compiled.params.values())
+
+
+async def test_a_run_is_proven_only_when_its_slots_hash_to_its_stamp() -> None:
+    """A run whose slots hash to its launch's stamp is proven with those slots, an
+    older stamp proves nothing; draft revisions key by run, the snapshot by digest."""
+    held, first, second = board(), task("first"), task("second")
+    proven, proven_slots = launched(held, [first, second])
+    older, older_slots = launched(held, [first], stamped=False)
+    revision, ran = revised(proven, second)
+    kept = snapshot(held, exact(first))
+    session = Reads(
+        {
+            SLOTS: [[*proven_slots, *older_slots]],
+            OVERRIDES: [[revision]],
+            RETAINED: [[(kept,)]],
+        }
+    )
+
+    known, overrides, retained = await lb._snapshot_evidence(
+        session, held.benchmark_id, [proven, older], kept.digest, OWNER
+    )
+
+    assert known == {proven.dataset_manifest_digest: exact(first, second)}
+    assert overrides == {proven.group_id: {str(second.task_id): ran}}
+    assert retained == {kept.digest: kept.members}
+
+
+async def test_each_run_counts_toward_the_membership_it_ran() -> None:
+    """A run that kept a snapshot counts toward it, a proven run toward its slots with
+    its draft revisions though a task joined later; an unproven run is unresolved."""
+    held, first, second, third = board(), task("first"), task("second"), task("third")
+    kept = snapshot(held, exact(first))
+    narrow, narrow_slots = launched(held, [first, second], retained=kept.digest)
+    full, full_slots = launched(held, [first, second])
+    revision, ran = revised(full, second)
+    older, _ = launched(held, [first, second], stamped=False)
+    session = Reads(
+        {
+            MEMBERS: [
+                [
+                    member(held, 0, first),
+                    member(held, 1, second),
+                    member(held, 2, third),
+                ]
+            ],
+            RUNS: [[(narrow,), (full,), (older,)]],
+            SLOTS: [[*narrow_slots, *full_slots]],
+            OVERRIDES: [[revision]],
+            RETAINED: [[(kept,)]],
+        }
+    )
+
+    current, snapshots, pools, unresolved, unavailable = await lb.leaderboard_snapshots(
+        session, held, None, OWNER
+    )
+
+    ran_revision = exact(first) | {str(second.task_id): ran}
+    assert current == snapshot_digest(exact(first, second, third))
+    assert snapshots == {
+        current: exact(first, second, third),
+        kept.digest: exact(first),
+        snapshot_digest(ran_revision): ran_revision,
+    }
+    assert pools == {
+        str(narrow.group_id): kept.digest,
+        str(full.group_id): snapshot_digest(ran_revision),
+    }
+    assert unresolved == [older.group_id]
+    assert unavailable is False
+
+
+@pytest.mark.parametrize("setting", ["source", "versions", "tasks", "revision"])
+async def test_an_explicit_comparison_counts_an_unproven_run_toward_it(
+    setting: str,
+) -> None:
+    """A source run, combined versions or selected tasks shape the current comparison,
+    which counts unproven runs, as it does when a retained revision is asked for."""
+    first, second, source = task("first"), task("second"), uuid4()
+    settings: dict[str, dict[str, Any]] = {
+        "source": {"leaderboard_source_group_id": source},
+        "versions": {"leaderboard_ignore_task_versions": True},
+        "tasks": {"leaderboard_task_ids": [second.task_id]},
+        "revision": {},
+    }
+    held = board(**settings[setting])
+    kept = snapshot(held, exact(first))
+    older, _ = launched(held, [first, second], stamped=False)
+    ran = digest()
+    expected = {
+        "source": {str(first.task_id): ran},
+        "versions": {
+            str(first.task_id): '*["acme","first"]',
+            str(second.task_id): '*["acme","second"]',
+        },
+        "tasks": exact(second),
+        "revision": exact(first, second),
+    }[setting]
+    session = Reads(
+        {
+            MEMBERS: [[member(held, 0, first), member(held, 1, second)]],
+            SOURCE: [[(source, EARLIER, first.task_id, ran, first.name)]],
+            FAMILIES: [
+                [
+                    (first.task_id, first.org, first.name),
+                    (second.task_id, second.org, second.name),
+                ]
+            ],
+            RUNS: [[(older,)]],
+            RETAINED: [[(kept,)] if setting == "revision" else []],
+        }
+    )
+
+    current, snapshots, pools, unresolved, _ = await lb.leaderboard_snapshots(
+        session, held, kept.digest if setting == "revision" else None, OWNER
+    )
+
+    asked = {kept.digest: exact(first)} if setting == "revision" else {}
+    assert snapshots == {current: expected} | asked
+    assert pools == {str(older.group_id): current}
+    assert unresolved == []
+
+
+@pytest.mark.parametrize(
+    ("members", "runs"),
+    [({}, {str(uuid4()): "current"}), ({str(uuid4()): digest()}, {})],
+)
+async def test_nothing_is_matched_without_a_run_or_a_member(
+    members: dict[str, str], runs: dict[str, str]
+) -> None:
+    """With no run to count or no member to match, there are no samples to score."""
+    assert await lb._matching_samples(Reads({}), board(), OWNER, members, runs) is None
+
+
+@pytest.mark.parametrize("gone", [False, True])
+async def test_an_any_version_member_matches_the_family_its_task_names(
+    gone: bool,
+) -> None:
+    """A member saved as any version matches its task row's family beside exact and
+    family members; with only such members and their tasks gone, nothing matches."""
+    pinned, family, legacy = task("pinned"), task("family"), task("legacy")
+    if gone:
+        members = {str(legacy.task_id): "*"}
+    else:
+        members = exact(pinned) | {
+            str(family.task_id): '*["acme","family"]',
+            str(legacy.task_id): "*",
+        }
+    rows = [] if gone else [(legacy.task_id, legacy.org, legacy.name)]
+
+    samples = await lb._matching_samples(
+        Reads({FAMILIES: [rows]}), board(), OWNER, members, {str(uuid4()): "c"}
+    )
+
+    if gone:
+        assert samples is None
+    else:
+        assert samples is not None
+        assert exact(pinned) in bound(samples)
+        assert {
+            str(family.task_id): ["acme", "family"],
+            str(legacy.task_id): ["acme", "legacy"],
+        } in bound(samples)
+
+
+async def test_a_page_ranks_complete_configurations_and_lists_the_rest_apart(
+    seams: SimpleNamespace,
+) -> None:
+    """A configuration with a complete round is ranked and counted, one short of a
+    round is listed apart, and the page keeps both and the task keys they scored."""
+    held, first, second = board(), task("first"), task("second")
+    run, slots = launched(held, [first, second])
+    pool = str(run.group_id)
+    seams.scored = {
+        "done": scored("done", pool, [first, second], rounds=1),
+        "short": scored("short", pool, [first], rounds=0),
+    }
+    session = Reads(
+        {
+            MEMBERS: [[member(held, 0, first), member(held, 1, second)]],
+            RUNS: [[(run,)]],
+            SLOTS: [slots],
+        }
+    )
+
+    page = await lb.benchmark_leaderboard(
+        session, held, OWNER, revision=None, limit=10, offset=0, include_usage=False
+    )
+
+    assert [row.configuration_id for row in page.items] == ["done"]
+    assert page.total == 1
+    assert [row.configuration_id for row in page.incomplete] == ["short"]
+    assert sorted(row.configuration_id for row in page.scored_rows) == [
+        "done",
+        "short",
+    ]
+    assert seams.scored_over == [page.task_keys] == [list(exact(first, second))]
+
+
+async def test_a_board_with_no_runs_scores_nothing(seams: SimpleNamespace) -> None:
+    """A benchmark nobody has run gives an empty page without scoring anything."""
+    held, first = board(), task("first")
+    session = Reads({MEMBERS: [[member(held, 0, first)]]})
+
+    page = await lb.benchmark_leaderboard(
+        session, held, OWNER, revision=None, limit=10, offset=0, include_usage=False
+    )
+
+    assert (page.items, page.total, page.incomplete) == ([], 0, [])
+    assert seams.scored_over == []
+
+
+@pytest.mark.parametrize("asked", ["current", "unknown"])
+async def test_a_page_lists_each_revision_a_viewer_can_see(
+    seams: SimpleNamespace, asked: str
+) -> None:
+    """The page flags the current membership and lists each comparison a run counts
+    toward or a stored snapshot holds, with its task count; any other is refused."""
+    held, first, second, third = board(), task("first"), task("second"), task("t")
+    kept = snapshot(held, exact(first))
+    other = snapshot(held, exact(first, second, third))
+    narrow, slots = launched(held, [first, second], retained=kept.digest)
+    session = Reads(
+        {
+            MEMBERS: [[member(held, 0, first), member(held, 1, second)]],
+            RUNS: [[(narrow,)]],
+            SLOTS: [slots],
+            RETAINED: [[(kept,)]],
+            COUNTS: [[(kept.digest, 1), (other.digest, 3)]],
+        }
+    )
+    read = lb.benchmark_leaderboard(
+        session,
+        held,
+        OWNER,
+        revision=None if asked == "current" else digest(),
+        limit=10,
+        offset=0,
+        include_usage=False,
+    )
+
+    if asked == "unknown":
+        with pytest.raises(
+            BenchmarkRevisionNotFound, match="unknown benchmark revision"
+        ):
+            await read
+    else:
+        page = await read
+        current = snapshot_digest(exact(first, second))
+        assert page.revision == current
+        assert {r.digest: (r.task_count, r.current) for r in page.revisions} == {
+            current: (2, True),
+            kept.digest: (1, False),
+            other.digest: (3, False),
+        }
+
+
+@pytest.mark.parametrize(
+    ("shown", "flags"), [("current", (True, True)), ("kept", (False, True))]
+)
+async def test_a_page_reports_score_updates_for_the_revision_it_shows(
+    seams: SimpleNamespace, shown: str, flags: tuple[bool, bool]
+) -> None:
+    """Scores updating or stale are those of the shown revision's member tasks."""
+    held, first, second = board(), task("first"), task("second")
+    kept = snapshot(held, exact(first))
+    narrow, slots = launched(held, [first, second], retained=kept.digest)
+    seams.queued, seams.failed = {second.task_id}, {first.task_id}
+    session = Reads(
+        {
+            MEMBERS: [[member(held, 0, first), member(held, 1, second)]],
+            RUNS: [[(narrow,)]],
+            SLOTS: [slots],
+            RETAINED: [[(kept,)]],
+        }
+    )
+
+    page = await lb.benchmark_leaderboard(
+        session,
+        held,
+        OWNER,
+        revision=kept.digest if shown == "kept" else None,
+        limit=10,
+        offset=0,
+        include_usage=False,
+    )
+
+    assert (page.scores_updating, page.scores_stale) == flags
+
+
+@pytest.mark.parametrize(
+    ("combine", "members", "combined"),
+    [(False, 2, False), (True, 2, True), (True, 0, False)],
+)
+async def test_a_page_reports_combined_versions_when_every_member_is_a_family(
+    seams: SimpleNamespace, combine: bool, members: int, combined: bool
+) -> None:
+    """Combined versions are reported when every shown member is a task family, never
+    for a membership with no members."""
+    held = board(leaderboard_ignore_task_versions=combine)
+    versions = [task("first"), task("second")][:members]
+    session = Reads(
+        {
+            MEMBERS: [[member(held, i, v) for i, v in enumerate(versions)]],
+            FAMILIES: [[(v.task_id, v.org, v.name) for v in versions]],
+        }
+    )
+
+    page = await lb.benchmark_leaderboard(
+        session, held, OWNER, revision=None, limit=10, offset=0, include_usage=False
+    )
+
+    assert page.ignore_task_versions is combined
+
+
+@pytest.mark.parametrize("shown", ["current", "kept"])
+async def test_a_missing_source_run_empties_and_flags_only_the_current_page(
+    seams: SimpleNamespace, shown: str
+) -> None:
+    """When the chosen source run no longer reads back, the current comparison has no
+    members, not every member, and only the current page says the source is gone."""
+    held, first = board(leaderboard_source_group_id=uuid4()), task("first")
+    kept = snapshot(held, exact(first))
+    narrow, slots = launched(held, [first], retained=kept.digest)
+    session = Reads(
+        {
+            MEMBERS: [[member(held, 0, first)]],
+            RUNS: [[(narrow,)]],
+            SLOTS: [slots],
+            RETAINED: [[(kept,)]],
+        }
+    )
+
+    page = await lb.benchmark_leaderboard(
+        session,
+        held,
+        OWNER,
+        revision=kept.digest if shown == "kept" else None,
+        limit=10,
+        offset=0,
+        include_usage=False,
+    )
+
+    assert page.source_unavailable is (shown == "current")
+    assert [r.task_count for r in page.revisions if r.current] == [0]
+
+
+@pytest.mark.parametrize("untouched", [False, True])
+async def test_a_group_page_comes_from_the_saved_group_asked_for(
+    seams: SimpleNamespace, untouched: bool
+) -> None:
+    """Asking for a saved comparison returns its own page, and an untouched benchmark's
+    is its legacy board over the current membership."""
+    held, first = board(), task("first")
+    group = LeaderboardComparisonGroup(
+        group_id=uuid4(), name="Frontier", task_ids=[first.task_id]
+    )
+    session = Reads(
+        {MEMBERS: [[member(held, 0, first)]]},
+        scalars=[[] if untouched else [saved(group, [first])]],
+    )
+
+    page = await lb.benchmark_leaderboard(
+        session,
+        held,
+        OWNER,
+        revision=None,
+        limit=10,
+        offset=0,
+        group_id=LEGACY_GROUP_ID if untouched else group.group_id,
+        include_usage=False,
+    )
+
+    if untouched:
+        assert page.revision == snapshot_digest(exact(first))
+        assert seams.compared == []
+    else:
+        assert page.revision == "comparison"
+        assert seams.compared == [(group.group_id, False)]
+
+
+@pytest.mark.parametrize("untouched", [False, True])
+async def test_a_group_the_benchmark_never_saved_is_refused(
+    seams: SimpleNamespace, untouched: bool
+) -> None:
+    """A group id the benchmark did not save is refused, as is any non-legacy id on a
+    benchmark that has only its legacy group."""
+    held, first = board(), task("first")
+    group = LeaderboardComparisonGroup(
+        group_id=uuid4(), name="Frontier", task_ids=[first.task_id]
+    )
+    session = Reads({}, scalars=[[] if untouched else [saved(group, [first])]])
+
+    with pytest.raises(BenchmarkRevisionNotFound, match="unknown leaderboard group"):
+        await lb.benchmark_leaderboard(
+            session,
+            held,
+            OWNER,
+            revision=None,
+            limit=10,
+            offset=0,
+            group_id=group.group_id if untouched else uuid4(),
+        )
+
+    assert seams.compared == []
+
+
+@pytest.mark.parametrize("stored", [True, False])
+async def test_a_stored_page_answers_first_and_only_a_live_read_takes_a_slot(
+    seams: SimpleNamespace, stored: bool
+) -> None:
+    """A viewer gets the stored page when there is one, and nothing is computed;
+    otherwise the page is computed while the viewer's admission slot is held."""
+    held, first = board(), task("first")
+    group = LeaderboardComparisonGroup(
+        group_id=uuid4(), name="Frontier", task_ids=[first.task_id]
+    )
+    seams.stored = answered(held, "stored") if stored else None
+    session = Reads({}, scalars=[[saved(group, [first])]])
+
+    page = await lb.read_leaderboard(
+        session,
+        held,
+        OWNER,
+        revision=None,
+        limit=10,
+        offset=0,
+        group_id=group.group_id,
+    )
+
+    assert page.revision == ("stored" if stored else "comparison")
+    assert seams.compared == ([] if stored else [(group.group_id, True)])
