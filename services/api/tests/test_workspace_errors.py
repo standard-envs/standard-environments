@@ -41,6 +41,8 @@ def _module_sources() -> dict[str, Path]:
 @cache
 def _api_imports(module: str) -> set[str]:
     """Return source-backed API imports executed while a module loads."""
+    # The shared resolver handles import syntax; this scope walk keeps only imports
+    # Python executes while loading the module, not imports inside function bodies.
     sources = _module_sources()
     source = sources.get(module)
     if source is None:

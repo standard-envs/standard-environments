@@ -3,15 +3,12 @@
 import ast
 import re
 from pathlib import Path
-from typing import Any
 
 import pytest
-from fastapi import FastAPI
 from fastapi.openapi.utils import get_openapi
-from fastapi.routing import APIRoute, APIRouter
+from fastapi.routing import APIRoute
 
 import ge_api
-from ge_api.main import create_app
 from ge_api.routers import (
     analyses,
     custom_benchmarks,
@@ -80,33 +77,53 @@ def test_deletion_confirmation_schema_names(path, name):
     }
 
 
-def test_deletion_routers_are_registered_in_the_app(monkeypatch: pytest.MonkeyPatch):
-    """The app registers each deletion router once as schema-visible and unprefixed."""
-    registrations: list[tuple[APIRouter, str, bool]] = []
-    include_router = FastAPI.include_router
-
-    def capture_registration(app: FastAPI, router: APIRouter, **kwargs: Any) -> None:
-        """Record the registration before calling FastAPI's original method."""
-        registrations.append(
-            (
-                router,
-                kwargs.get("prefix", ""),
-                kwargs.get("include_in_schema", True),
-            )
-        )
-        include_router(app, router, **kwargs)
-
-    monkeypatch.setattr(FastAPI, "include_router", capture_registration)
-    create_app()
-
-    expected = tuple(router for router, _path, _name in DELETION_CASES)
-    for router in expected:
-        assert registrations.count((router, "", True)) == 1
-    assert all(
-        prefix == "" and include_in_schema
-        for router, prefix, include_in_schema in registrations
-        if any(router is expected_router for expected_router in expected)
+def _app_router_registrations(
+    main_file: Path,
+) -> dict[str, list[tuple[object, object]]]:
+    """Read router registration arguments from the lightweight app factory source."""
+    tree = ast.parse(main_file.read_text(encoding="utf-8"))
+    app_factory = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "create_app"
     )
+    registrations: dict[str, list[tuple[object, object]]] = {}
+    for node in ast.walk(app_factory):
+        if (
+            not isinstance(node, ast.Call)
+            or getattr(node.func, "attr", None) != "include_router"
+        ):
+            continue
+        router = ast.unparse(node.args[0])
+        keywords = {keyword.arg: keyword.value for keyword in node.keywords}
+        prefix = keywords.get("prefix")
+        schema = keywords.get("include_in_schema")
+        prefix_value = (
+            ""
+            if prefix is None
+            else prefix.value
+            if isinstance(prefix, ast.Constant)
+            else None
+        )
+        schema_value = (
+            True
+            if schema is None
+            else schema.value
+            if isinstance(schema, ast.Constant)
+            else None
+        )
+        registrations.setdefault(router, []).append((prefix_value, schema_value))
+    return registrations
+
+
+def test_deletion_routers_are_registered_in_the_app():
+    """The app registers each deletion router once as schema-visible and unprefixed."""
+    main_file = Path(__file__).parents[1] / "src/ge_api/main.py"
+    registrations = _app_router_registrations(main_file)
+    for router, _path, _name in DELETION_CASES:
+        route = next(route for route in router.routes if isinstance(route, APIRoute))
+        module_name = route.endpoint.__module__.rsplit(".", 1)[-1]
+        assert registrations.get(f"{module_name}.router") == [("", True)]
 
 
 def test_deletion_component_names_are_unique_across_api_sources():
