@@ -422,6 +422,10 @@ def grader_boot_disk_gb(agent_disk: int, tree_bytes: int, *, cap: int) -> int | 
     """The agent's disk plus twice its tree rounded up to a GB, at most *cap*; None when
     that is no larger than the agent's disk, which the grader then keeps."""
     extra = math.ceil(BOOT_DISK_GRADER_TREE_FACTOR * tree_bytes / GIB)
+    # Review finding shown invalid: refusing here would discard a finished agent phase,
+    # where task sizing refuses before anything runs. The agent disk already held the
+    # tree, so this sum counts it three times to the grader's two, and one at the cap
+    # can still fit.
     wanted = min(agent_disk + extra, cap)
     return wanted if wanted > agent_disk else None
 
