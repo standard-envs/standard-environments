@@ -4,17 +4,23 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.schemas import (
     BenchmarkLeaderboardSettingsWrite,
     UploadFileRef,
     UploadSessionCreate,
 )
+from ge_api.services.upload_sessions import UploadRefused, open_session
+from ge_core.bundle import MAX_BUNDLE_ENTRIES
+from ge_core.ports.identity import Principal, Role
+from ge_core.ports.storage import ObjectStorage
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -79,3 +85,22 @@ def test_checked_in_openapi_omits_100k_caps_on_files_and_task_ids() -> None:
     ]
     assert len(leaderboard_variants) == 1
     assert "maxItems" not in leaderboard_variants[0]
+
+
+@pytest.mark.anyio
+async def test_open_session_still_enforces_max_bundle_entries() -> None:
+    """open_session refuses lists past MAX_BUNDLE_ENTRIES without touching the DB."""
+    session = AsyncMock(spec=AsyncSession)
+    storage = AsyncMock(spec=ObjectStorage)
+    principal = Principal(user_id="contrib-1", role=Role.CONTRIBUTOR)
+    ref = UploadFileRef(path="task.toml", digest=f"sha256:{'a' * 64}", size=1)
+    body = UploadSessionCreate(files=[ref] * (MAX_BUNDLE_ENTRIES + 1))
+
+    with pytest.raises(UploadRefused, match=str(MAX_BUNDLE_ENTRIES)):
+        await open_session(
+            cast(AsyncSession, session),
+            cast(ObjectStorage, storage),
+            principal,
+            body,
+        )
+    session.execute.assert_not_awaited()
