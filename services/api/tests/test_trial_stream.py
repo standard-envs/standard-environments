@@ -518,7 +518,7 @@ async def test_a_recheck_reloads_the_job_fresh_and_reads_by_its_submitter() -> N
     assert await may_continue_trial_stream(session, VIEWER, _resolved(job.job_id))
 
     session.get.assert_awaited_once()
-    assert session.get.await_args.args[0] is JobSubmission
+    assert session.get.await_args.args == (JobSubmission, job.job_id)
     assert session.get.await_args.kwargs["populate_existing"] is True
     assert len(session.get.await_args.kwargs["options"]) == 1
 
