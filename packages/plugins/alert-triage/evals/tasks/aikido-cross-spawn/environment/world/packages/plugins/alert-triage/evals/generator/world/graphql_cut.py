@@ -31,6 +31,10 @@ class NoSelection(ValueError):
     """The query picks a field of an object type with no fields under it, which GraphQL validation refuses."""
 
 
+class Unreadable(IndexError):
+    """The query breaks GraphQL's grammar where the parser can tell, as `{}` does; read as running off its end."""
+
+
 def _location(query: str, offset: int) -> dict[str, int]:
     """One-based line and column of `offset` in `query`."""
     return {"line": query.count("\n", 0, offset) + 1, "column": offset - query.rfind("\n", 0, offset)}
@@ -57,9 +61,11 @@ def _parse(
             at += 1
 
     def selection(scope: str | None = None) -> list[Pick]:
-        """Read one `{ ... }`."""
+        """Read one `{ ... }`, which holds at least one field or fragment."""
         nonlocal at
         at += 1
+        if words[at] == "}":
+            raise Unreadable("a selection set must hold at least one field")
         picks: list[Pick] = []
         while words[at] != "}":
             if words[at] == "..." and words[at + 1] == "on":

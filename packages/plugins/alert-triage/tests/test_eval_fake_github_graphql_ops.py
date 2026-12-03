@@ -321,3 +321,17 @@ def test_the_object_fields_are_those_the_recorded_queries_pick_with_selections()
             _, _, top, fragments = read_graphql(query)
             walk(top, fragments)
     assert (picked[True] - OBJECT_FIELDS, picked[False] & OBJECT_FIELDS) == (set(), set())
+
+
+@pytest.mark.parametrize("selection", ["{}", "{ pullRequest {} }"], ids=["top", "nested"])
+def test_an_empty_selection_set_is_unreadable_and_opens_no_pull_request(tmp_path: Path, selection: str) -> None:
+    """GraphQL's grammar holds at least one field in a selection set, so a create written with `{}` is refused
+    `PARSE` before its handler runs, and no pull request is opened."""
+    fake, _ = _fast_rest(tmp_path)
+    info = _recorded("repository-info")
+    repo_id = _ask(fake, info["query"], info["variables"])["data"]["repository"]["id"]
+    create = _recorded("create-pull-request")
+    variables = {"input": create["variables"]["input"] | {"repositoryId": repo_id, "baseRefName": "main"}}
+    query = "mutation PullRequestCreate($input: CreatePullRequestInput!) { createPullRequest(input: $input) %s }"
+    answer = _ask(fake, query % selection, variables)
+    assert (answer["data"], answer["errors"][0]["type"], fake.state()["pulls"]) == (None, "PARSE", [])
