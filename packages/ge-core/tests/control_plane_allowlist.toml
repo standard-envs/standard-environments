@@ -82,6 +82,7 @@ reason = "Batch VM bootstrap"
 
 [[allow]]
 module = "packages/ge-core/src/ge_core/gcp_batch/metadata_guard.py"
+function = "_set_default_parent"
 names = ["tempfile"]
 host = "EH"
 reason = "a host runnable client.py ships to the Batch VM, where it stages daemon.json; the control plane imports only RUNNER_SLICE"

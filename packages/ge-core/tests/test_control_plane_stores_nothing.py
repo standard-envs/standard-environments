@@ -221,3 +221,20 @@ def test_an_allowed_function_does_not_admit_its_neighbours() -> None:
     assert [(s.function, s.name) for s in missing] == [
         ("new_route", "materialise_bundle")
     ]
+
+
+def test_the_batch_host_runnable_admits_tempfile_only_in_its_staging_function() -> None:
+    """The row covers `_set_default_parent` only, not the rest of metadata_guard.py."""
+    source = (
+        "import tempfile\n\n"
+        "def _set_default_parent():\n    import tempfile\n\n"
+        "def install_guard():\n    import tempfile\n"
+    )
+    module = "packages/ge-core/src/ge_core/gcp_batch/metadata_guard.py"
+
+    missing = unallowed(list(sites(source, module)), _entries())
+
+    assert [(s.function, s.name) for s in missing] == [
+        ("", "tempfile"),
+        ("install_guard", "tempfile"),
+    ]
