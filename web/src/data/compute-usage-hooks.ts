@@ -179,8 +179,8 @@ export function useCloudRunDays(month: string | null) {
 }
 
 /** Hold a drill-down read until the month's stored document arrives (and always once refused), then
- *  mark the month's drill-downs stale when a document arrives or the markup in effect changes, so they agree with People. */
-function useFollowsStoredMonth(month: string): { ready: boolean; hidden: boolean } {
+ *  read it again when a document arrives or the markup in effect changes, so it agrees with People. */
+function useFollowsStoredMonth(month: string, queryKey: QueryKey): { ready: boolean; hidden: boolean } {
   const client = useQueryClient();
   const drills = useMemo(() => [...computeUsageKeys.month(month), "user"], [month]);
   const books = useStoredBooks(month);
@@ -191,11 +191,16 @@ function useFollowsStoredMonth(month: string): { ready: boolean; hidden: boolean
   useEffect(() => {
     const before = seen.current;
     const moved = document !== before.document || markupId !== before.markupId;
-    // Every person's cached drill-down of the month goes stale and the shown ones refetch once,
-    // with no cancel, since the features and attempts hooks both ask.
-    if (document !== undefined && moved) void client.invalidateQueries({ queryKey: drills }, { cancelRefetch: false });
+    if (document !== undefined && moved) {
+      // Every person's cached drill-down of the month goes stale; each hook reads its own shown one again,
+      // after a read under way, which may predate the view, as live events do (a disabled read waits for its enable).
+      void client.invalidateQueries({ queryKey: drills, refetchType: "none" });
+      const again = () => client.refetchQueries({ queryKey, exact: true });
+      const under = client.getQueryCache().find({ queryKey, exact: true });
+      void (under?.state.fetchStatus === "fetching" && under.promise ? under.promise.then(again, again) : again());
+    }
     seen.current = { document, markupId };
-  }, [client, document, markupId, drills]);
+  }, [client, document, markupId, drills, queryKey]);
   // Hidden whenever the books are: once refused, or while Zero has answered with no stored view yet.
   const hidden = books.source === "refused" || (books.source === "zero" && document === undefined);
   return { ready: !hidden && books.source !== "pending", hidden };
@@ -204,7 +209,7 @@ function useFollowsStoredMonth(month: string): { ready: boolean; hidden: boolean
 /** One person's features for a month. */
 export function useUsageFeatures(month: string, userId: string) {
   const queryKey = useMemo(() => [...computeUsageKeys.month(month), "user", userId, "features"], [month, userId]);
-  const { ready, hidden } = useFollowsStoredMonth(month);
+  const { ready, hidden } = useFollowsStoredMonth(month, queryKey);
   const read = useQuery({
     queryKey,
     queryFn: ({ signal }) => fetchUsageFeatures(month, userId, signal),
@@ -229,7 +234,7 @@ export function useUsageAttempts(query: {
     () => [...computeUsageKeys.month(month), "user", userId, "attempts", { month, userId, feature, sort, page }],
     [month, userId, feature, sort, page],
   );
-  const { ready, hidden } = useFollowsStoredMonth(month);
+  const { ready, hidden } = useFollowsStoredMonth(month, queryKey);
   const read = useQuery({
     queryKey,
     queryFn: ({ signal }) => fetchUsageAttempts(query, signal),

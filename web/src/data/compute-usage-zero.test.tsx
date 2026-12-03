@@ -179,6 +179,31 @@ it("refetches a person's features and attempts once when the stored month is reb
   await waitFor(() => expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([2, 2]));
 });
 
+it("reads a person's features and attempts again when the stored month is rebuilt while their first read is under way", async () => {
+  /** A read held open until the test answers it with the books from before the rebuild. */
+  const held = <T,>(old: T) => {
+    let answer: () => void = () => undefined;
+    const read = new Promise<T>((resolve) => { answer = () => resolve(old); });
+    return { read, answer: () => answer() };
+  };
+  const oldFeatures = held([{ feature: "old" }] as never);
+  const oldAttempts = held({ attempts: [], page: 1, pageSize: 50, total: 9 });
+  const features = vi.spyOn(api, "fetchUsageFeatures").mockImplementationOnce(() => oldFeatures.read).mockResolvedValue([]);
+  const attempts = vi.spyOn(api, "fetchUsageAttempts").mockImplementationOnce(() => oldAttempts.read)
+    .mockResolvedValue({ attempts: [], page: 1, pageSize: 50, total: 0 });
+  const query = { month: "2026-11", userId: "alice", feature: null, sort: "started" as const, page: 1 };
+  const hook = renderHook(() => [useUsageFeatures("2026-11", "alice"), useUsageAttempts(query)] as const, { wrapper: wrapper() });
+  await waitFor(() => expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([1, 1]));
+
+  replica.month = [{ ...replica.month[0], document: { ...replica.month[0].document, users: [] } }];
+  hook.rerender();
+  await act(async () => { oldFeatures.answer(); oldAttempts.answer(); });
+
+  await waitFor(() => expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([2, 2]));
+  await waitFor(() => expect(hook.result.current.every((read) => read.isSuccess)).toBe(true));
+  expect([hook.result.current[0].data, hook.result.current[1].data?.total]).toEqual([[], 0]);
+});
+
 it("waits for a deep-linked month's first stored view before reading a person's features and attempts", async () => {
   replica.month = [];
   replica.pendingViews = [{ month: "2026-11", ownerKey: "audience:owner" }];

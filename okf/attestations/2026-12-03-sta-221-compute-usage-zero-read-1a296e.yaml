@@ -127,3 +127,10 @@
   status: pass
   method: "Reread the Admin guide Compute usage entry against settings-admin.json's Close month paragraph after the last review fix; the rest of the note was not reread."
   details: "The guide now says Close month itself stays off after a month switch while a close is sent or done."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T15:10:10.123004Z"
+  kind: reread
+  status: pass
+  method: "Reread the compute-usage drill-down paragraph against useFollowsStoredMonth, useUsageFeatures and useUsageAttempts in web/src/data/compute-usage-hooks.ts, and the useLiveSubjects rule in live-events.md; the rest of the note was not reread."
+  details: "A rebuild or markup change marks the month's drill-downs stale with no refetch; each hook reads its own shown drill-down again once, after a read already under way."
