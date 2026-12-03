@@ -662,6 +662,28 @@ it.each([
   expect(screen.getByTestId("rows")).toHaveTextContent("pending");
 });
 
+it("keeps REST through an Analyze board's empty first answer after a failed connect, until its parts land (an `emptyIsPending` read)", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  sync.connection = "connecting";
+  /** Show what the board-parts hook returns for one board. */
+  function BoardProbe() {
+    const parts = useZeroBoardParts("b1", true);
+    return <span data-testid="parts">{parts === ZERO_PENDING ? "pending" : parts === undefined ? "rest" : Array.isArray(parts) ? parts.map((p) => p.part).join(",") : "revoked"}</span>;
+  }
+  render(<ZeroReadProvider><BoardProbe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.options).toHaveLength(1));
+  act(() => connectTo("connecting", "ConnectTimeout"));
+  expect(screen.getByTestId("parts")).toHaveTextContent("rest");
+  act(() => connectTo("connected"));
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  expect(screen.getByTestId("parts")).toHaveTextContent("rest");
+  act(() => sync.listeners[0]([], "complete"));
+  expect(screen.getByTestId("parts")).toHaveTextContent("rest");
+  act(() => sync.listeners[0]([{ boardId: "b1", part: '["board"]', digest: "d", content: {} }], "complete"));
+  expect(screen.getByTestId("parts")).toHaveTextContent('["board"]');
+});
+
 it("backs off a repeated schema skew: the second retry waits 60 s, not 30 s", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
