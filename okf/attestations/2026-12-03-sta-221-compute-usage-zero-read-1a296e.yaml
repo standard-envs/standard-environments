@@ -80,18 +80,6 @@
   status: pass
   method: "Reread the compute usage drill-down sentence against useUsageFeatures and useUsageAttempts after adding refetchOnMount always."
   details: "Added that the features and attempts refetch on every mount, since the stored month may have moved while they were unmounted."
-- note: "okf/architectures/compute-usage-metering.md"
-  by: "claude/dave/sta-221-compute-usage-zero-read"
-  at: "2026-12-03T12:40:13.393387Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Named because compute-usage-hooks.ts and compute-usage.test.tsx changed. Searched the note for close, drill-down, features and refusal: its page paragraph says a person's features and attempts always read their routes and the close route refuses a closed month, both still true; the change only alters when the drill-down refetches or hides and how long the client keeps a sent close. The rest was not reread."
-- note: "okf/architectures/docs-authoring.md"
-  by: "claude/dave/sta-221-compute-usage-zero-read"
-  at: "2026-12-03T12:40:15.024745Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Named because settings-admin.json changed. Searched the note for compute usage and settings-admin: it names only the Compute usage amounts paragraph; this change adds two sentences to the Close month paragraph. The rest was not reread."
 - note: "okf/architectures/campaigns.md"
   by: "claude/dave/sta-221-compute-usage-zero-read"
   at: "2026-12-03T12:40:16.458202Z"
@@ -104,3 +92,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because zero-display-sync.md changed. Searched each for zero-display-sync: campaigns.md cites it for campaign boards' stored keys and the research note links it as related; this change edits only that note's compute usage paragraph. The rest was not reread."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/dave/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T12:51:38.624566Z"
+  kind: reread
+  status: pass
+  method: "Reread 'The month close and the owner's page' against compute-usage-hooks.ts and compute-usage.tsx after the round-4 and round-5 fixes: the close route's refusals and the five figures over Zero still hold, and a person's features and attempts still always read their routes; the rest of the note was not reread."
+  details: "No change needed: the fixes alter only when the drill-down refetches or hides and how long the client keeps a sent close, which zero-display-sync.md carries."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/dave/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T12:51:40.157068Z"
+  kind: reread
+  status: pass
+  method: "Reread the Admin guide Compute usage entry against settings-admin.json's Close month paragraph after the round-4 fix; the rest of the note was not reread."
+  details: "Added that a failed close turns the buttons back on, as the guide now says."
