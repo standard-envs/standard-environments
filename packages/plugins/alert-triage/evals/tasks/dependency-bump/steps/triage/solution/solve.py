@@ -29,12 +29,14 @@ SEVERITY = "high"
 CODEX_DONE = "CODEX_DONE"
 #: How the fixer runs "the tests your change touches" (skill step 2) in the target, through its own uv project.
 TEST_COMMAND = ("uv", "run", "--quiet", "pytest", "-q")
+#: The endings of the lockfiles pnpm and npm write, the only files among a fix's paths that hold the old copy.
+LOCKFILE_ENDINGS = ("-lock.yaml", "-lock.json")
 
 
 def decision(source: str, ref: str, case: dict[str, Any]) -> TriageDecision:
     """What triage concludes for the case's alert: it is real, its package is locked in several files (L2) and the
     fix's paths are affected; the reason leads with the alert so the title names it."""
-    lockfiles = [path for path in case["paths"] if path.endswith(("-lock.yaml", "-lock.json"))]
+    lockfiles = [path for path in case["paths"] if path.endswith(LOCKFILE_ENDINGS)]
     return TriageDecision(
         verdict="real",
         severity=SEVERITY,
@@ -49,7 +51,8 @@ def decision(source: str, ref: str, case: dict[str, Any]) -> TriageDecision:
 def summary(found: TriageDecision, source: str) -> str:
     """The triage report, with the sections the target's pull request body quotes."""
     facts = [f"- The alert names {pkg}. (source: the {source} mail)" for pkg in found.packages]
-    facts += [f"- `{path}` holds a copy below the fixed version. (source: `{path}`)" for path in found.affected]
+    locked = [path for path in found.affected if path.endswith(LOCKFILE_ENDINGS)]
+    facts += [f"- `{path}` holds a copy below the fixed version. (source: `{path}`)" for path in locked]
     surfaces = "\n".join(f"- `{path}`" for path in found.affected)
     route = f"{found.verdict}, {found.level} ({', '.join(found.signals)}): the fixer carries out the plan."
     sections = [f"## Summary\n\n{found.reason}.", "## Confirmed Facts\n\n" + "\n".join(facts)]

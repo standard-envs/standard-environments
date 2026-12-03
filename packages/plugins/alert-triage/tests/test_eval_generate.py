@@ -237,6 +237,7 @@ REFUSED = {
     "wrong-ref": ('ref = "52083655"', 'ref = "1"'),
     "wrong-package": ('package = "undici"', 'package = "left-pad"'),
     "no-fix-patch": ('patch = "tests/data/fix/pr-1439.patch"\n', ""),
+    "fix-patch-not-there": ('patch = "tests/data/fix/pr-1439.patch"', 'patch = "tests/data/fix/none.patch"'),
 }
 REASONS = {
     "missing-mail": "missing ",
@@ -247,6 +248,7 @@ REASONS = {
     "wrong-ref": "does not carry the case's ref 1",
     "wrong-package": "does not carry the case's package left-pad",
     "no-fix-patch": "the fix a ready case's oracle applies is not recorded yet",
+    "fix-patch-not-there": "the fix a ready case's oracle applies is not recorded yet",
 }
 
 

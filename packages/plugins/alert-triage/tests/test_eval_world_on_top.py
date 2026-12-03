@@ -85,6 +85,8 @@ def test_the_patches_go_on_as_one_commit_by_the_world_with_the_same_id_each_buil
     assert top + "\n" == shown("623e578d9")
 
 
+# Review (headless, 2026-12-03), not changed: it took 0.11 to 0.22 s in three timed runs, under Tests rule 9's second,
+# and the case commit it reads must already be in the object store for `put_on_top` and the fix-applies test too.
 @pytest.mark.parametrize("slug", LAYING)
 def test_each_patch_a_case_lays_on_top_applies_in_order_to_the_cases_commit(slug: str, tmp_path: Path) -> None:
     """Every `on_top` patch applies, in the case's order, to the case's own commit, as `put_on_top` lays them."""

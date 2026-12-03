@@ -6,9 +6,10 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -89,6 +90,21 @@ def test_the_oracle_runs_only_the_test_files_its_fix_adds_or_changes() -> None:
         "diff --git a/cli/tests/test_old.py b/cli/tests/test_old.py\ndeleted file mode 100644\n"
     )
     assert solve.touched_tests(patch) == ["cli/tests/test_floors.py"]
+
+
+def test_the_oracles_report_says_only_a_lockfile_holds_a_copy_below_the_fixed_version() -> None:
+    """Only the fix's lockfiles are reported as holding the old copy; its test and manifest are listed as affected
+    surfaces without that claim."""
+    case = {"package": "undici", "paths": ["cli/tests/test_floors.py", "web/package.json", "web/pnpm-lock.yaml"]}
+    report = solve.summary(solve.decision("aikido", "1", case), "aikido")
+    assert re.findall(r"^- `([^`]+)` holds a copy", report, re.M) == ["web/pnpm-lock.yaml"]
+    assert all(f"- `{path}`\n" in report for path in case["paths"])
+
+
+def test_the_oracle_is_its_own_file_though_another_module_is_named_solve(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A `solve` module imported elsewhere is never taken for the eval's oracle."""
+    monkeypatch.setitem(sys.modules, "solve", ModuleType("solve"))
+    assert Path(oracle().__file__ or "") == PLUGIN / "evals" / "generator" / "oracle" / "solve.py"
 
 
 @pytest.mark.parametrize("slug", TASKS)

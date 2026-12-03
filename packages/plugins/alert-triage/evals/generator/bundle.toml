@@ -44,12 +44,12 @@ storage_mb = 20480
 # As both precedent tasks (benchmark-builder's change-of-mind, code-review's ge-d02) set it.
 build_timeout_sec = 1200
 
-# The drivers' settings in `main`, and the folders outside every HOME they use.
 # The oracle's env, which Harbor sets around solve.sh: the fixer's reviewer model, under the variable name
 # production's runner uses for a served role's model.
 [solution.env]
 GE_SUBAGENT_REVIEWER_MODEL = "claude-sonnet-5-5"
 
+# The drivers' settings in `main`, and the folders outside every HOME they use.
 [replay]
 settings = "/opt/replay/settings.json"
 root = "/var/replay"

@@ -1,6 +1,7 @@
 """What the alert-triage tests share: the plugin's paths, the recorded data, and a served world's TLS and names."""
 
 import importlib
+import importlib.util
 import socket
 import sys
 from collections.abc import Iterable
@@ -39,12 +40,12 @@ def generator() -> ModuleType:
 
 
 def oracle() -> ModuleType:
-    """The eval's oracle, imported from its own folder as the task's `solve.sh` runs it."""
-    folder = WORLD.parent / "oracle"
-    if str(folder) not in sys.path:
-        sys.path.append(str(folder))
-    module = importlib.import_module("solve")
-    assert Path(module.__file__ or "").parent == folder, f"solve came from {module.__file__}"
+    """The eval's oracle, loaded from its file under a name no other `solve` module takes."""
+    spec = importlib.util.spec_from_file_location("alert_triage_eval_oracle", WORLD.parent / "oracle" / "solve.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
     return module
 
 
