@@ -80,13 +80,25 @@ def test_page_output_hides_source_refs_in_published_view() -> None:
 
 
 async def test_page_revision_reports_missing_selected_revision() -> None:
-    """Missing published or draft pointers are a 404 rather than a fallback."""
+    """A missing published pointer returns 404 even when a draft exists."""
     from unittest.mock import AsyncMock, Mock
     from uuid import uuid4
 
-    session = namespace(
-        execute=AsyncMock(return_value=Mock(first=Mock(return_value=None)))
-    )
+    from ge_api.db.tables.docs import DocPage, DocRevision
+
+    draft_page = namespace(published_revision_id=None)
+    draft_revision = namespace()
+
+    async def lookup(statement):
+        """A draft-only page has a result only when the query joins its draft."""
+        join = statement.get_final_froms()[0]
+        draft = not join.onclause.compare(
+            DocRevision.id == DocPage.published_revision_id
+        )
+        row = (draft_page, draft_revision) if draft else None
+        return Mock(first=Mock(return_value=row))
+
+    session = namespace(execute=AsyncMock(side_effect=lookup))
     with pytest.raises(HTTPException) as caught:
         await docs_pages.page_revision(session, uuid4(), "published")
     assert caught.value.status_code == 404
@@ -286,8 +298,26 @@ async def test_page_list_includes_excerpt_only_for_search(query):
         source_refs='["secret"]',
     )
     row = (page, revision) if query is None else (page, revision, "search excerpt")
+    from docs_unit_support import has_predicate
+
+    from ge_api.db.tables.docs import DocRevision
+
+    def matches(statement):
+        """The fixture matches a search only when its filter is enforced."""
+        return query is None or has_predicate(
+            statement, DocRevision.search_text.icontains(query, autoescape=True)
+        )
+
+    async def count(statement):
+        """Return the matched count for the count query."""
+        return 1 if matches(statement) else 0
+
+    async def fetch(statement):
+        """Return the fixture only when the row query enforces the filter."""
+        return [row] if matches(statement) else []
+
     session = namespace(
-        scalar=AsyncMock(return_value=1), execute=AsyncMock(return_value=[row])
+        scalar=AsyncMock(side_effect=count), execute=AsyncMock(side_effect=fetch)
     )
     result = await docs_pages.pages(
         session, namespace(is_admin=False), "published", 10, 0, query
