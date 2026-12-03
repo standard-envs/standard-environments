@@ -391,6 +391,9 @@ async def test_a_page_reads_each_rows_count_access_source_and_owner(
     assert chosen == [filters]
 
 
+# Review finding shown invalid: which column and value each key filter matches is SQL,
+# which STA-264 keeps out of asserts, so those predicates run here unpinned. The
+# Python part is whether a filter is added at all, and the count pins that.
 @pytest.mark.parametrize(
     ("search", "filters"),
     [
