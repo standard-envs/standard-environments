@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
+from cli_run_import_test_support import ADMIN, _candidate, _commit, _digest
 
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
@@ -31,10 +31,7 @@ from ge_api.services.results import _TrialCandidate, _TrialEvidence
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
-from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
-
-ADMIN = Principal(user_id="dev-admin", role=Role.ADMIN)
 
 
 async def test_prelock_trial_identities_has_one_order_for_reversed_datasets(
@@ -206,14 +203,6 @@ async def test_preserve_artifacts_does_not_translate_programmer_errors(
         )
 
 
-def _digest(seed: str) -> str:
-    return "sha256:" + hashlib.sha256(seed.encode()).hexdigest()
-
-
-def _commit(seed: str) -> str:
-    return hashlib.sha256(seed.encode()).hexdigest()[:40]
-
-
 async def _publication(session) -> tuple[UUID, list[Task]]:
     dataset = Dataset(
         name="example/benchmark",
@@ -285,10 +274,6 @@ async def _publication(session) -> tuple[UUID, list[Task]]:
         tasks.append(task)
     await session.flush()
     return dataset.dataset_id, tasks
-
-
-def _candidate(payload: dict[str, object]) -> _TrialCandidate:
-    return _TrialCandidate(result=payload, evidence=_TrialEvidence())
 
 
 def _inventory(root: Path) -> DatasetRunInventory:
