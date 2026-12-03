@@ -90,6 +90,7 @@ from ge_api.services.failure_evidence import (
     matching_failure_trial,
 )
 from ge_api.services.human_review_results import run_preferences
+from ge_api.services.retained_job_metrics import PARTIAL_TRIAL_COST_KEY
 from ge_api.services.retained_metrics import (
     combine_trial_summaries,
     retained_metrics_read,
@@ -579,6 +580,30 @@ def run_public_read(row: RunRow) -> RunRead:
     result = (
         row.stats if row.stats is not None and row.stats.has_ingested_result else None
     )
+    retained = retained_metrics_read(row.retained_metrics)
+    cost_usd = (
+        row.stats.cost_usd
+        if row.stats is not None and row.stats.cost_usd is not None
+        else row.retained_cost_usd
+    )
+    provisional = (
+        result is not None
+        and isinstance(result.harbor_payload, dict)
+        and result.harbor_payload.get(PARTIAL_TRIAL_COST_KEY) is True
+    )
+    if (
+        result is not None
+        and (provisional or cost_usd == 0)
+        and retained is not None
+        and retained.known_cost_usd is not None
+        and retained.known_cost_usd >= 0
+        and not retained.missing_trajectory_inventory
+        and retained.total_trajectories > 0
+        and retained.cost_usd_covered_trajectories == retained.total_trajectories
+    ):
+        cost_usd = retained.known_cost_usd
+    elif provisional:
+        cost_usd = None
     agents, models = config_agents(job.harbor_job_config)
     return RunRead(
         job_id=job.job_id,
@@ -629,12 +654,8 @@ def run_public_read(row: RunRow) -> RunRead:
         replaced_by_job_id=row.replaced_by_job_id,
         replaced_by_job_status=row.replaced_by_job_status,
         estimated_usd=job.estimated_usd,
-        retained_metrics=retained_metrics_read(row.retained_metrics),
-        cost_usd=(
-            row.stats.cost_usd
-            if row.stats and row.stats.cost_usd is not None
-            else row.retained_cost_usd
-        ),
+        retained_metrics=retained,
+        cost_usd=cost_usd,
         n_input_tokens=row.stats.n_input_tokens if row.stats else None,
         n_cache_tokens=row.stats.n_cache_tokens if row.stats else None,
         n_output_tokens=row.stats.n_output_tokens if row.stats else None,

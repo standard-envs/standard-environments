@@ -9,13 +9,19 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import true
 
 from ge_api.db.tables.harbor import Job
 from ge_api.schemas import RunRead
-from ge_api.services import run_list_rows, runs
+from ge_api.services import run_list_reads, run_list_rows, runs
+from ge_api.services.public_run_labels import cost_label
+from ge_api.services.retained_job_metrics import PARTIAL_TRIAL_COST_KEY
+from ge_api.services.run_group_summaries import without_prose
+from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.runs import (
     DERIVED_RUN_FIELDS,
     FailureTrialEvidence,
+    RunOwnerPart,
     RunRow,
     RunRowSeed,
     matching_failure_trial,
@@ -23,6 +29,8 @@ from ge_api.services.runs import (
     subset_run_read,
 )
 from ge_core.harbor.attempt_outcome import exception_detail
+from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
+from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.identity import Principal, Role
 
 
@@ -115,6 +123,165 @@ def test_run_public_read_distinguishes_spend_from_result_counters(cost: float) -
     stats.harbor_payload = {"n_total_trials": 0}
     ingested = run_public_read(replace(row, stats=stats))
     assert [getattr(ingested, field) for field in fields] == [0] * len(fields)
+
+
+@pytest.mark.parametrize(
+    ("stored", "provisional", "complete", "retained_cost", "expected_cost", "label"),
+    [
+        (0.0, False, True, 1.25, 1.25, "$1.25"),
+        (0.75, True, True, 1.25, 1.25, "$1.25"),
+        (0.0, True, True, 0.0, 0.0, "$0.00"),
+        (0.75, True, False, 1.25, None, "$1.2500 recorded · partial"),
+        (1.50, False, True, 1.25, 1.50, "$1.50"),
+    ],
+    ids=[
+        "stale-zero",
+        "replayed-subtotal",
+        "replayed-complete-zero",
+        "still-partial",
+        "existing-job-total",
+    ],
+)
+def test_runs_cost_after_matching_receipt_backfill(
+    stored: float,
+    provisional: bool,
+    complete: bool,
+    retained_cost: float,
+    expected_cost: float | None,
+    label: str,
+) -> None:
+    """Use newly recovered coverage while preserving an independent job total."""
+    row = _fake_run_row(trial_ids=(), failure_trial_id=None)
+    retained = {
+        "total_trajectories": 2,
+        "observed_trajectories": 2,
+        "known_cost_usd": retained_cost,
+        "cost_usd_covered_trajectories": 2 if complete else 1,
+        "missing_trajectory_inventory": not complete,
+    }
+    if complete:
+        retained["recorded_cost_scope"] = "job"
+    payload = {"n_total_trials": 2, RETAINED_METRICS_KEY: retained}
+    if provisional:
+        payload[PARTIAL_TRIAL_COST_KEY] = True
+    stats = Job(
+        job_id=row.job.job_id,
+        cost_usd=stored,
+        cost_measurement_source=(
+            CostMeasurementSource.ATIF_FINAL_METRICS
+            if provisional
+            else CostMeasurementSource.HARBOR_CONTEXT
+        ),
+        harbor_payload=payload,
+    )
+
+    read = run_public_read(replace(row, stats=stats, retained_metrics=retained))
+
+    assert cost_label(read) == label
+    assert read.cost_usd == expected_cost
+    assert stats.cost_usd == stored
+
+
+def test_runs_cost_ignores_zero_trajectory_inventory_on_replay() -> None:
+    """An empty trajectory inventory cannot replace a stored zero as complete cost."""
+    row = _fake_run_row(trial_ids=(), failure_trial_id=None)
+    retained = {
+        "total_trajectories": 0,
+        "observed_trajectories": 0,
+        "known_cost_usd": 1.25,
+        "cost_usd_covered_trajectories": 0,
+        "missing_trajectory_inventory": False,
+    }
+    stats = Job(
+        job_id=row.job.job_id,
+        cost_usd=0.0,
+        cost_measurement_source=CostMeasurementSource.HARBOR_CONTEXT,
+        harbor_payload={"n_total_trials": 2, RETAINED_METRICS_KEY: retained},
+    )
+
+    read = run_public_read(replace(row, stats=stats, retained_metrics=retained))
+
+    assert read.cost_usd == 0.0
+    assert stats.cost_usd == 0.0
+
+
+@pytest.mark.parametrize(
+    ("stored", "provisional", "expected_cost"),
+    [(0.75, True, None), (0.0, False, 0.0)],
+    ids=["provisional", "zero-cost"],
+)
+def test_runs_cost_requires_every_trajectory_covered_when_inventory_is_complete(
+    stored: float, provisional: bool, expected_cost: float | None
+) -> None:
+    """Partial trajectory coverage keeps provisional cost None and zero cost at zero."""
+    row = _fake_run_row(trial_ids=(), failure_trial_id=None)
+    retained = {
+        "total_trajectories": 2,
+        "observed_trajectories": 2,
+        "known_cost_usd": 1.25,
+        "cost_usd_covered_trajectories": 1,
+        "missing_trajectory_inventory": False,
+    }
+    payload = {"n_total_trials": 2, RETAINED_METRICS_KEY: retained}
+    if provisional:
+        payload[PARTIAL_TRIAL_COST_KEY] = True
+    stats = Job(
+        job_id=row.job.job_id,
+        cost_usd=stored,
+        cost_measurement_source=(
+            CostMeasurementSource.ATIF_FINAL_METRICS
+            if provisional
+            else CostMeasurementSource.HARBOR_CONTEXT
+        ),
+        harbor_payload=payload,
+    )
+
+    read = run_public_read(replace(row, stats=stats, retained_metrics=retained))
+
+    assert read.cost_usd == expected_cost
+    assert stats.cost_usd == stored
+
+
+@pytest.mark.parametrize("stored_version", [6, 7])
+async def test_run_list_refreshes_stored_cost_after_receipt_replay(
+    monkeypatch: pytest.MonkeyPatch, stored_version: int
+) -> None:
+    """An unchanged legacy projection falls back to its current measured cost."""
+    row = _fake_run_row(trial_ids=(), failure_trial_id=None)
+    job_id = row.job.job_id
+    stats = Job(job_id=job_id, cost_usd=0.0, harbor_payload={"n_total_trials": 2})
+    source = replace(row, stats=stats)
+    old_shape = canonical_run_group_digest(
+        [
+            stored_version,
+            without_prose(RunRead.model_json_schema()),
+            without_prose(RunOwnerPart.model_json_schema()),
+        ]
+    )
+    stored = SimpleNamespace(
+        job_id=job_id,
+        row={**run_public_read(source).model_dump(mode="json"), "trial_rewards": {}},
+        shape=old_shape,
+        asked=False,
+        owner=None,
+        unlocked=[],
+    )
+    measured = {
+        "total_trajectories": 2,
+        "observed_trajectories": 2,
+        "known_cost_usd": 1.25,
+        "cost_usd_covered_trajectories": 2,
+        "recorded_cost_scope": "job",
+    }
+    live = run_public_read(replace(source, retained_metrics=measured))
+    load_live = AsyncMock(return_value={job_id: live})
+    monkeypatch.setattr(run_list_reads, "live_run_reads", load_live)
+
+    reads = await run_list_reads._read(
+        MagicMock(), run_list_reads.Viewer(None, [], []), [stored], true()
+    )
+
+    assert [cost_label(read) for read in reads] == ["$1.25"]
 
 
 def test_matching_failure_trial_correlates_multi_trial_and_ambiguous_failures() -> None:

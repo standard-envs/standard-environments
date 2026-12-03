@@ -2647,6 +2647,9 @@ Run and run-group readers share the same bounded trial-cost query; existing job
 totals take precedence. Recorded trial subtotals keep partial coverage even when
 no trajectory metadata is available. Run-group totals use complete receipts, while
 the retained usage summary and retry spend still include known partial amounts.
+Runs reads a provisional job amount through retained usage while coverage is partial.
+Measured cost (including zero) with complete trajectory coverage can replace a provisional
+amount or a historical zero in the Runs read. Replay preserves the stored amount.
 Run-group summaries preserve retained estimates when a historical job cost is a
 placeholder zero. Zero establishes recorded aggregate scope only when the retained
 summary proves a job-scoped zero or complete measured zero coverage; positive
@@ -4305,6 +4308,9 @@ Version 5 (2026-11-30) asks for every row once more so each gains `trial_outcome
 migration adds the `trial_outcomes` ask (`ASK_TABLES`, seeded by the outcome's own `job_id`,
 with JIT off like every ask function), so a projection that changes an outcome rewrites its
 run's row.
+Version 8 asks again at worker start so completed receipt replays also show their measured
+cost in stored run rows on Docker, GKE and GCP Batch. REST uses the live calculation until
+the new shape is built. Zero receives the corrected rows as the worker commits them.
 Both this consumer and `run_group_summaries` run one loop,
 `serve_asks` in `services/ask_consumer.py`: start ask, drain, failure-only backoff, and an idle
 wait with no timer; only the summaries pass a gap after a pass that did work.
