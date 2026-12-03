@@ -63,8 +63,9 @@ class FakeConn:
         return None
 
     async def fetch(self, query: str, *args: Any) -> list[tuple[Any, ...]]:
-        """Row sets: alembic_version schemas, databases, sizes, created_at tables."""
-        if "relname = 'alembic_version'" in query:
+        """Row sets: alembic_version schemas, databases, sizes, created_at tables.
+        Any query naming alembic_version gets *schemas*, so discovery reads audit."""
+        if "alembic_version" in query:
             return [(schema,) for schema in self.schemas]
         if "pg_database" in query:
             return [("ge",), ("temporal",)]
@@ -172,7 +173,8 @@ async def test_an_unreadable_schema_after_a_refused_grant_exits_non_zero(
 ) -> None:
     """A hidden alembic_version plus a refused grant must not pass as finished."""
     refused = asyncpg.InsufficientPrivilegeError("no")
-    edges["conns"] = [FakeConn(asyncpg.UndefinedTableError("missing"), grant=refused)]
+    hidden = asyncpg.InsufficientPrivilegeError("permission denied for schema public")
+    edges["conns"] = [FakeConn(hidden, grant=refused)]
     with pytest.raises(SystemExit) as exc:
         await drill.main(["app", "proj", "acct", APP_CLONE, POINT])
     assert exc.value.code == "alembic_version unreadable: the app check did not finish"
@@ -227,6 +229,19 @@ async def test_the_newest_row_is_the_latest_across_every_created_at_table(
     printed = json.loads(capsys.readouterr().out)
     assert printed["created_at_tables"] == 4
     assert printed["newest_row"] == "2026-12-03T20:42:23.600000+00:00"
+
+
+async def test_a_missing_alembic_version_exits_without_a_grant(
+    edges: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A table public lacks is no privilege problem, so no grant or reconnect runs."""
+    edges["conns"] = [FakeConn(asyncpg.UndefinedTableError("missing"))]
+    with pytest.raises(SystemExit) as exc:
+        await drill.main(["app", "proj", "acct", APP_CLONE, POINT])
+    assert exc.value.code == "alembic_version unreadable: the app check did not finish"
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["read_grant"] == "not tried: public has no alembic_version"
+    assert edges["connector"].opened == 1
 
 
 async def test_an_empty_alembic_version_exits_non_zero(edges: dict[str, Any]) -> None:
@@ -320,6 +335,7 @@ async def test_the_gateway_newest_row_is_the_latest_of_its_three_sources(
         ("app", "ge-dev-pg-drill-9999"),
         ("app", "ge-dev-pg-drill-0231"),
         ("app", "ge-dev-pg-drill-1301"),
+        ("app", "ge-dev-pg-drill-\u0660\u0662\u0662\u0669"),
         ("gateway", APP_CLONE),
         ("app", GATEWAY_CLONE),
     ],

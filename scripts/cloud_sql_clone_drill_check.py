@@ -22,6 +22,8 @@ from google.cloud.sql.connector import create_async_connector
 from google.oauth2.credentials import Credentials
 
 #: A clone is <source instance>-drill-<mmdd> (okf/runbooks/cloud-sql-clone-drill.md).
+# Review, shown invalid: \d also matches non-ASCII digits, but strptime's %m and %d take
+# ASCII digits only, so is_month_day() refuses -drill-٠٢٢٩ (the guard test covers it).
 CLONE_NAME = re.compile(r"(?P<source>.+)-drill-(?P<mmdd>\d{4})")
 USERS_API = (
     "https://sqladmin.googleapis.com/v1/projects/{project}/instances/{instance}/users"
@@ -183,7 +185,9 @@ async def app(conn: Any, out: dict[str, Any]) -> None:
         out["alembic_version"] = await conn.fetchval(
             f'SELECT version_num FROM "{schema}".alembic_version'
         )
-    except (asyncpg.InsufficientPrivilegeError, asyncpg.UndefinedTableError):
+    except asyncpg.UndefinedTableError:
+        out["read_grant"] = "not tried: public has no alembic_version"
+    except asyncpg.InsufficientPrivilegeError:
         try:
             await conn.execute("GRANT pg_read_all_data TO CURRENT_USER")
             granted = True
