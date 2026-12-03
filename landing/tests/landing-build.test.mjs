@@ -873,7 +873,7 @@ test("every built page renders one identical footer of plain links", () => {
   const pages = readdirSync(site.out, { recursive: true }).filter(/** Keeps the built HTML files. */ (file) => file.endsWith(".html"));
   const parsed = pages.map(/** Lists every footer element one built page renders. */ (file) => ({ file, found: [...parseHTML(readBuilt(site.out, file)).document.querySelectorAll("footer")] }));
   assert.deepEqual(parsed.filter(/** Keeps pages that do not render exactly one footer. */ ({ found }) => found.length !== 1).map(/** Names the page. */ ({ file }) => file), [], "these built pages do not render exactly one footer");
-  const footers = parsed.map(/** Takes each page's single footer as HTML. */ ({ file, found }) => ({ file, html: found[0].outerHTML }));
+  const footers = parsed.map(/** Takes each page's single footer as HTML and as the text it shows. */ ({ file, found }) => ({ file, html: found[0].outerHTML, text: found[0].textContent }));
   assert.ok(footers.length >= 4, `only ${footers.length} built pages have a footer`);
   const odd = footers.filter(/** Keeps footers that differ from the first page's. */ ({ html }) => html !== footers[0].html).map(/** Names the page. */ ({ file }) => file);
   assert.deepEqual(odd, [], `these pages render a footer that differs from ${footers[0].file}`);
@@ -889,6 +889,8 @@ test("every built page renders one identical footer of plain links", () => {
   // Review finding shown invalid: a failure already prints this one-line footer as `actual`, so quoting the match adds
   // nothing, and the first page stands for all because `odd` above fails on any footer that differs from it.
   assert.doesNotMatch(footers[0].html, /harbor/i, "the footer names or links to Harbor");
+  // Inline tags can split the name in the HTML, as `Har<strong>bor</strong>`, so the shown text is searched too.
+  assert.doesNotMatch(footers[0].text, /harbor/i, "the footer's text names Harbor");
 });
 
 /** Splits a stylesheet into rules: its selector list, cut at commas outside parentheses, and its declarations. */
@@ -933,10 +935,10 @@ test("no built style gives a footer link the button styling", () => {
   // A theme is a root `data-theme` value the built styles name, which the theme script sets after load.
   const themes = [null, ...new Set([...css.matchAll(/\[data-theme="?([\w-]+)"?\]/g)].map(/** Reads one theme's name. */ ([, theme]) => theme))];
   // A box is any `--button` value, or a background, padding or border property set to more than a 0, none or transparent
-  // reset; custom properties, border-collapse and border-spacing draw none.
+  // reset, `!important` or not; custom properties, border-collapse and border-spacing draw none.
   // Review finding shown invalid: this pattern has no test of its own, since planting in landing.css a rule it must flag
   // and one it must pass is its red-then-green proof, recorded in this PR's OKF attestation.
-  const buttonBox = /var\(--button|(^|[;\s])(background|padding|border(?!-(collapse|spacing)\b))(-[\w-]+)?\s*:(?!\s*(0|none|transparent)\s*(;|$))/;
+  const buttonBox = /var\(--button|(^|[;\s])(background|padding|border(?!-(collapse|spacing)\b))(-[\w-]+)?\s*:(?!\s*(0|none|transparent)\s*(!important\s*)?(;|$))/;
   // `a { color: inherit }` hands a link its ancestors' color, so a rule giving any of them a button color counts too.
   const buttonColor = /(^|[;\s])color\s*:[^;]*var\(--button/;
   // Keyframe stops and the pseudo-elements left after `inSomeState` (::selection, ::backdrop) draw no link box and are skipped.
