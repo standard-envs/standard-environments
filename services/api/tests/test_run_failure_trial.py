@@ -205,6 +205,43 @@ def test_runs_cost_ignores_zero_trajectory_inventory_on_replay() -> None:
     assert stats.cost_usd == 0.0
 
 
+@pytest.mark.parametrize(
+    ("stored", "provisional", "expected_cost"),
+    [(0.75, True, None), (0.0, False, 0.0)],
+    ids=["provisional", "zero-cost"],
+)
+def test_runs_cost_requires_every_trajectory_covered_when_inventory_is_complete(
+    stored: float, provisional: bool, expected_cost: float | None
+) -> None:
+    """Partial trajectory coverage keeps provisional cost None and zero cost at zero."""
+    row = _fake_run_row(trial_ids=(), failure_trial_id=None)
+    retained = {
+        "total_trajectories": 2,
+        "observed_trajectories": 2,
+        "known_cost_usd": 1.25,
+        "cost_usd_covered_trajectories": 1,
+        "missing_trajectory_inventory": False,
+    }
+    payload = {"n_total_trials": 2, RETAINED_METRICS_KEY: retained}
+    if provisional:
+        payload[PARTIAL_TRIAL_COST_KEY] = True
+    stats = Job(
+        job_id=row.job.job_id,
+        cost_usd=stored,
+        cost_measurement_source=(
+            CostMeasurementSource.ATIF_FINAL_METRICS
+            if provisional
+            else CostMeasurementSource.HARBOR_CONTEXT
+        ),
+        harbor_payload=payload,
+    )
+
+    read = run_public_read(replace(row, stats=stats, retained_metrics=retained))
+
+    assert read.cost_usd == expected_cost
+    assert stats.cost_usd == stored
+
+
 @pytest.mark.parametrize("stored_version", [6, 7])
 async def test_run_list_refreshes_stored_cost_after_receipt_replay(
     monkeypatch: pytest.MonkeyPatch, stored_version: int
