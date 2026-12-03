@@ -525,9 +525,7 @@ describe("ComputeUsage", () => {
     vi.advanceTimersByTime(5 * 60 * 1000 + 1);
     vi.useRealTimers();
     render(ui);
-    await userEvent.click(await screen.findByRole("button", { name: "Close month" }));
-    const group = within(screen.getByRole("group", { name: "Confirm close" }));
-    expect(group.getByRole("button", { name: "Close 2026-09 permanently" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Close month" })).toBeDisabled();
   });
 
   it("keeps a succeeded close done while the books still read the month open, so it is not sent twice", async () => {
@@ -587,7 +585,7 @@ describe("ComputeUsage", () => {
     expect(group.getByRole("button", { name: "Cancel" })).toBeEnabled();
   });
 
-  it("keeps a month's Close off when you leave and come back, while its close is in flight and after it succeeds", async () => {
+  it("keeps a month's Close month button off when you leave and come back, while its close is in flight and after it succeeds", async () => {
     /** Answers the close POST when the test says so. */
     let answer: (value: Response) => void = () => undefined;
     const posted = new Promise<Response>((resolve) => { answer = resolve; });
@@ -629,12 +627,12 @@ describe("ComputeUsage", () => {
 
     await visit("2026-10");
     await visit("2026-09");
-    expect(await confirm()).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Close month" })).toBeDisabled();
 
     answer(response({ ...CLOSE, invoice_month: "2026-09" }, 201));
     await visit("2026-10");
     await visit("2026-09");
-    expect(await confirm()).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Close month" })).toBeDisabled();
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
   });
 

@@ -312,7 +312,7 @@ function CloseMonth({ books }: { books: UsageMonth }) {
   if (!confirming) {
     return (
       <div className="border-t border-border pt-3">
-        <Button size="sm" variant="ghost" onClick={() => setConfirming(true)}>
+        <Button size="sm" variant="ghost" disabled={closing} onClick={() => setConfirming(true)}>
           Close month
         </Button>
       </div>

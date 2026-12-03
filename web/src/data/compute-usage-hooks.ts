@@ -180,7 +180,7 @@ export function useCloudRunDays(month: string | null) {
 
 /** Hold a drill-down read until the month's stored document arrives (and always once refused), then
  *  mark the month's drill-downs stale when a document arrives or the markup in effect changes, so they agree with People. */
-function useFollowsStoredMonth(month: string): { ready: boolean; refused: boolean } {
+function useFollowsStoredMonth(month: string): { ready: boolean; hidden: boolean } {
   const client = useQueryClient();
   const drills = useMemo(() => [...computeUsageKeys.month(month), "user"], [month]);
   const books = useStoredBooks(month);
@@ -196,15 +196,15 @@ function useFollowsStoredMonth(month: string): { ready: boolean; refused: boolea
     if (document !== undefined && moved) void client.invalidateQueries({ queryKey: drills }, { cancelRefetch: false });
     seen.current = { document, markupId };
   }, [client, document, markupId, drills]);
-  const refused = books.source === "refused";
-  if (refused || books.source === "pending") return { ready: false, refused };
-  return { ready: !(books.source === "zero" && document === undefined), refused };
+  // Hidden whenever the books are: once refused, or while Zero has answered with no stored view yet.
+  const hidden = books.source === "refused" || (books.source === "zero" && document === undefined);
+  return { ready: !hidden && books.source !== "pending", hidden };
 }
 
 /** One person's features for a month. */
 export function useUsageFeatures(month: string, userId: string) {
   const queryKey = useMemo(() => [...computeUsageKeys.month(month), "user", userId, "features"], [month, userId]);
-  const { ready, refused } = useFollowsStoredMonth(month);
+  const { ready, hidden } = useFollowsStoredMonth(month);
   const read = useQuery({
     queryKey,
     queryFn: ({ signal }) => fetchUsageFeatures(month, userId, signal),
@@ -212,8 +212,8 @@ export function useUsageFeatures(month: string, userId: string) {
     // `seen` starts at the stored month a mount finds, so a cached read from an earlier one refetches.
     refetchOnMount: "always",
   });
-  // A refusal hides what was read before it, as it hides the month's books.
-  return { ...read, data: refused ? undefined : read.data };
+  // What was read before hides whenever the month's books do (`hidden`).
+  return { ...read, data: hidden ? undefined : read.data };
 }
 
 /** One page of a person's attempts. */
@@ -229,7 +229,7 @@ export function useUsageAttempts(query: {
     () => [...computeUsageKeys.month(month), "user", userId, "attempts", { month, userId, feature, sort, page }],
     [month, userId, feature, sort, page],
   );
-  const { ready, refused } = useFollowsStoredMonth(month);
+  const { ready, hidden } = useFollowsStoredMonth(month);
   const read = useQuery({
     queryKey,
     queryFn: ({ signal }) => fetchUsageAttempts(query, signal),
@@ -237,7 +237,7 @@ export function useUsageAttempts(query: {
     refetchOnMount: "always",
     placeholderData: keepPreviousData,
   });
-  return { ...read, data: refused ? undefined : read.data };
+  return { ...read, data: hidden ? undefined : read.data };
 }
 
 /** The mutation key every month's close shares, so its state outlives the page's parts. */

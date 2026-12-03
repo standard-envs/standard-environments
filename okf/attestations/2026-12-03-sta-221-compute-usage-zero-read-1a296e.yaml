@@ -113,3 +113,17 @@
   status: pass
   method: "Reread the Compute usage drill-down sentences against useFollowsStoredMonth's invalidation in compute-usage-hooks.ts and the new cached-page and staggered-state tests; the rest of the note was not reread."
   details: "Added that a rebuild or markup change marks every person's cached drill-down of the month stale by prefix and refetches only the shown reads, once."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T14:22:58.365861Z"
+  kind: reread
+  status: pass
+  method: "Reread the Compute usage close and drill-down sentences against CloseMonth in compute-usage.tsx and useFollowsStoredMonth's hidden/ready in compute-usage-hooks.ts after the last review fixes; the rest of the note was not reread."
+  details: "Close month itself stays off while a close is sent or done; drill-down data hides whenever the books do, and stays while Zero only connects."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/dave/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T14:23:00.729670Z"
+  kind: reread
+  status: pass
+  method: "Reread the Admin guide Compute usage entry against settings-admin.json's Close month paragraph after the last review fix; the rest of the note was not reread."
+  details: "The guide now says Close month itself stays off after a month switch while a close is sent or done."

@@ -301,6 +301,24 @@ it("refetches a cached attempts page the owner returns to after the stored month
   client.clear();
 });
 
+it("keeps a person's REST-read features and attempts while Zero connects, and hides them once it answers before the month's first stored view", async () => {
+  replica.state = undefined as never;
+  vi.spyOn(api, "fetchUsageFeatures").mockResolvedValue([{ feature: "harbor_run" }] as never);
+  vi.spyOn(api, "fetchUsageAttempts").mockResolvedValue({ attempts: [], page: 1, pageSize: 50, total: 1 });
+  const query = { month: "2026-11", userId: "alice", feature: null, sort: "started" as const, page: 1 };
+  const hook = renderHook(() => [useUsageFeatures("2026-11", "alice"), useUsageAttempts(query)], { wrapper: wrapper() });
+  await waitFor(() => expect(hook.result.current.every((each) => each.data !== undefined)).toBe(true));
+
+  replica.state = ZERO_PENDING as never;
+  hook.rerender();
+  expect(hook.result.current.every((each) => each.data !== undefined)).toBe(true);
+  replica.state = stored.state;
+  replica.month = [];
+  replica.pendingViews = [{ month: "2026-11", ownerKey: "audience:owner" }];
+  hook.rerender();
+  expect(hook.result.current.map((each) => each.data)).toEqual([undefined, undefined]);
+});
+
 it.each([["the owner refusal", "state", []], ["a revoked month read", "month", { zeroReadRevokedAt: 1 }]] as const)(
   "drops a person's features and attempts it already read on %s",
   async (_how, read, refused) => {
