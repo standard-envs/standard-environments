@@ -195,21 +195,30 @@ async def test_a_member_write_is_refused_unless_the_members_are_the_set_read(
 # Review finding in part shown invalid: a database read of the new ordinals is barred
 # (Tests 5), so the renumbering UPDATE's SQL runs unpinned. The ids each rewrite binds,
 # which members stay and in what order, are the code's choice and pinned here.
+@pytest.mark.parametrize(("kept", "moved"), [(("third", "first"), 2), ((), 0)])
 async def test_a_new_order_drops_the_members_left_out_and_follows_their_families(
-    monkeypatch: pytest.MonkeyPatch, follows: SimpleNamespace, notices: AsyncMock
+    monkeypatch: pytest.MonkeyPatch,
+    follows: SimpleNamespace,
+    notices: AsyncMock,
+    kept: tuple[str, ...],
+    moved: int,
 ) -> None:
-    """Reordering drops the members left out and marks boards with their families; the
-    follow withdraws them with the queued ones, and no live campaign gains members."""
+    """Reordering drops the members left out (all, for an empty order) and marks boards
+    with their families; the follow withdraws them and no campaign gains members."""
     held = benchmark(updated_at=EARLIER)
-    first, second, third = task("first"), task("second"), task("third")
+    tasks = {name: task(name) for name in ("first", "second", "third")}
+    dropped = [version for name, version in tasks.items() if name not in kept]
     session = Session(
         scalar=[held],
         scalars=[
-            [member(held, 0, first), member(held, 1, second), member(held, 2, third)],
-            [second.task_id],
+            [
+                member(held, place, version)
+                for place, version in enumerate(tasks.values())
+            ],
+            [version.task_id for version in dropped],
             [uuid4()],
         ],
-        executes=[Result(rowcount=2), [family(second)]],
+        executes=[Result(rowcount=moved), [family(version) for version in dropped]],
         gets={(CustomBenchmark, held.benchmark_id): held},
     )
     orders = kept_orders(monkeypatch, session)
@@ -218,18 +227,19 @@ async def test_a_new_order_drops_the_members_left_out_and_follows_their_families
         session,
         OWNER,
         held.benchmark_id,
-        [third.task_id, first.task_id],
-        [first.task_id, second.task_id, third.task_id],
+        [tasks[name].task_id for name in kept],
+        [version.task_id for version in tasks.values()],
     )
 
+    families = {version.task_id: ("acme", version.name) for version in dropped}
     assert ordered.updated_at > EARLIER
-    assert orders == {(third.task_id, first.task_id)}
-    assert follows.asked == [{second.task_id}]
-    assert follows.marked == [(held, {second.task_id: ("acme", "second")})]
+    assert orders == {tuple(tasks[name].task_id for name in kept)}
+    assert follows.asked == [set(families)]
+    assert follows.marked == [(held, families)]
     (followed,) = follows.follow_queued_jobs.await_args_list
     assert followed.args[2] == []
     assert followed.kwargs == {
-        "families": {QUEUED, ("acme", "second")},
+        "families": {QUEUED, *families.values()},
         "withdrawing": True,
         "adding": False,
     }
