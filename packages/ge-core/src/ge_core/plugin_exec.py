@@ -110,9 +110,8 @@ def sandbox_launcher() -> Launcher:
     return DockerSandbox(image) if image else SANDBOX
 
 
-#: The sandbox inherits no environment, so PATH and Corepack cache are explicit.
-#: Review note: every sandbox runs in `images/plugin-run`, which builds `/opt/corepack`
-#: world-readable, and Cloud Run `sandbox do` gets no image ENV without this constant.
+#: The sandbox inherits no env; PATH and `/opt/corepack` are explicit (review note:
+#: every sandbox runs in `images/plugin-run`, where `/opt/corepack` is world-readable).
 SANDBOX_PATH = "/usr/local/bin:/usr/bin:/bin"
 SANDBOX_COREPACK_HOME = "/opt/corepack"
 
