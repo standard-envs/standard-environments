@@ -607,8 +607,8 @@ Rules that keep it honest:
   refused (`failed_requests`) reached no model and is not evidence. That count is
   the agent key's. A gateway judge's own key (`judge_usage`, STA-101) only sets
   `jobs.judge_cost_usd`, so the verifier's calls never count as the agent's.
-  A stored request count that is not an integer, a JSON boolean included, reads as no
-  count, in `attempt-outcome-backfill` as in the regrade policy.
+  A stored request or failed-request count that is not an integer, a JSON boolean
+  included, reads as no count, in `attempt-outcome-backfill` as in the regrade policy.
   A failed or cancelled job with no Harbor result can retain both metered costs.
   Those costs commit before the remaining terminal bookkeeping.
   If collection fails before ingest and no request was metered, the worker keeps
