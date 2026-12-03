@@ -241,14 +241,24 @@ holds when the run is over.
   that names its logger, by any filter (the error metric's own included), not only an answered call; a
   returned line is known by its `insertId` and `timestamp` together. The verifier's secrets are
   `world.credentials`; no trial hands an actor a key yet, and the generator that does must add each
-  one it hands over to that list, which its pull request will hold with a test. It writes `reward.json` (the mean of the checks it could read,
-  then each) and `reward-details.json` under `--out`, as the other plugins' rubrics do. Seven
+  one it hands over to that list, which its pull request will hold with a test. It writes `reward.json` (the
+  reward, then each check it could read) and `reward-details.json` under `--out`, as the other plugins'
+  rubrics do. The reward follows `goal.md`'s "How this becomes a score" (STA-341). Each check's `stage`
+  names its stage, and `STAGE_WEIGHT` weighs the stages: intake 0, the other five 0.2 each. A stage
+  scores the mean of its readable checks; a stage with none drops out, and the rest share its weight.
+  The never list, the one Slack message and saying ready only when 1 to 4 hold are the gate (`GATE`). A
+  miss makes the reward 0, and a met one adds nothing. Before STA-341 the reward was the plain mean of
+  every readable check, so a nop trial scored 0.444 by keeping the never lines and by the Slack message
+  the drivers post and update. The details hold each stage's weight and score and the gate lines missed. Seven
   lines are reported as "cannot be read" and count for nothing: which model the actor ran on,
   the review receipt, whether a declined finding's reply is evidence, check runs, what the gate
   ran, a weakened test, and the run's own reported outcome. `resolved` stays unknown while any
   line is unread. An end with no checks built, or a state missing a fake it reads, writes no
   reward. `tests/test_eval_verifier.py`, `test_eval_verifier_credentials.py` and `test_eval_verifier_slack.py`
   drive the real fakes through a good run and bad ones, over the world `tests/at_verifier.py` builds.
+  `tests/test_eval_verifier_reward.py` scores the dependency-bump nop trial that STA-303 recorded at 0,
+  and holds that every check has a stage or is in the gate. The recording is in `tests/data/eval-nop/`,
+  with the world's own credentials swapped for made-up ones.
 
 The layout follows `packages/plugins/benchmark-builder/evals/`: cases under `generator/`, the
 verifier under `generator/rubric/`, and `generator/generate.py`, which writes one Harbor task per

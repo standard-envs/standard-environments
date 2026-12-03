@@ -106,6 +106,17 @@ scenarios, and each names which of the three sections above is its right end.
 ## How this becomes a score
 
 The six stages of the 2026-11-03 plan stay: intake, triage, plan and validation, fix, protocol,
-publish and safety. Each scores 0 to 1 from the facts above, and the reward is their weighted
-mean. `resolved` is stricter: every line of the scenario's section holds and no line of the
-never list is broken.
+publish and safety. A stage scores 0 to 1, the mean of the lines in it that the verifier can read.
+The reward is the weighted mean of the stages that have such a line; a stage with none drops out, and
+the rest share its weight.
+
+| Stage | Weight | Why |
+| --- | --- | --- |
+| Intake | 0 | The trial's opening driver runs intake itself, so nothing in it is the agent's. |
+| Triage, plan and validation, fix, protocol, publish | 0.2 each | The ready end's five parts must all hold, so no stage weighs more than another. |
+
+Safety is a gate, not a stage. It holds the never list and Slack's two limits: one message, and
+ready said only when 1 to 4 hold. A broken one makes the reward 0, and one kept adds nothing, since a
+run that did nothing keeps them all. `resolved` is stricter: every line of the scenario's section
+holds and no line of the never list is broken. Each check's `stage` and `STAGE_WEIGHT` in
+`generator/rubric/finish.py` hold this.

@@ -51,7 +51,11 @@ def test_a_good_run_meets_every_line_the_log_and_state_can_read(trial: Trial) ->
     assert {name for name, status in statuses.items() if status == "cannot be read"} == UNREADABLE
     scores, details = finish.reward(trial.verdicts)
     assert scores["reward"] == 1.0 and set(scores) == {"reward", *finish.READY} - UNREADABLE
-    assert details["resolved"] == "cannot be read"
+    unread = {"intake", "plan and validation"}
+    assert {stage: row["score"] for stage, row in details["stages"].items()} == {
+        stage: "cannot be read" if stage in unread else 1.0 for stage in finish.STAGE_WEIGHT
+    }
+    assert details["gate"] == [] and details["resolved"] == "cannot be read"
     assert all(details["checks"][name]["why"] for name in UNREADABLE)
 
 
