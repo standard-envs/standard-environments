@@ -34,7 +34,8 @@ editing. A failed load offers Retry; each attempt cancels the preceding request.
 Every save, publication and restore uses the expected draft revision. A conflict
 halts autosave and keeps local work until the operator chooses a resolution.
 Recovery stays in memory for the current operator across in-app navigation; role
-change, sign-out and shell unmount clear it. History restores a selected revision
+change, sign-out and shell unmount clear it, and an identity change replaces the
+app's query cache before the shell remounts. History restores a selected revision
 as a private draft rather than publishing it.
 The editor test checks the settled save before asserting that its own matching
 revision is not a conflict and Publish remains enabled.

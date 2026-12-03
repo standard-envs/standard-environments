@@ -1,0 +1,135 @@
+import { QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { useEffect } from "react";
+import { afterEach, beforeEach, expect, it } from "vitest";
+
+import type { Identity } from "@/contracts";
+import { computeUsageKeys } from "@/data/compute-usage-hooks";
+import { peopleKeys } from "@/data/people-hooks";
+
+import { IdentityProvider } from "./identity";
+import * as store from "./identity-store";
+import { ViewerQueryClient } from "./viewer-cache";
+
+/** The old viewer's months, read by the first client. */
+const OLD_MONTHS = [{ month: "2026-09" }];
+/** The new viewer's months, read only after the client is replaced. */
+const NEW_MONTHS = [{ month: "2026-10" }];
+/** The owner list seeded under the first client. */
+const PEOPLE = { people: [], deletionSync: null };
+
+/** A signed-in user for the verified-identity cases. */
+const admin: Identity = { userId: "usr-admin", displayName: "Admin", role: "admin", canReview: true };
+/** A second signed-in user, whose cache must not be the first user's. */
+const other: Identity = { userId: "usr-other", displayName: "Other", role: "admin", canReview: true };
+
+let reads = 0;
+let current: QueryClient | undefined;
+
+/** Record the client the provider currently supplies. */
+function ClientProbe() {
+  const client = useQueryClient();
+  useEffect(/** Capture the mounted client for cache assertions. */ () => { current = client; }, [client]);
+  return null;
+}
+
+/** Read the month list through the Compute usage key, counting each fetch. */
+function MonthsProbe() {
+  const months = useQuery({
+    queryKey: computeUsageKeys.months,
+    queryFn: /** Answer the next viewer after a remount. */ async () => {
+      reads += 1;
+      return reads === 1 ? OLD_MONTHS : NEW_MONTHS;
+    },
+    staleTime: Infinity,
+  });
+  return <p>{months.data?.[0]?.month ?? "none"}</p>;
+}
+
+/** Seed the owner-only cache the identity change must not carry over. */
+function seedPeople(client: QueryClient): void {
+  client.setQueryData(peopleKeys.all, PEOPLE);
+}
+
+/** Render the viewer-scoped client around the probes through the dev store. */
+function renderDevelopment() {
+  return render(
+    <ViewerQueryClient>
+      <ClientProbe />
+      <MonthsProbe />
+    </ViewerQueryClient>,
+  );
+}
+
+/** Render the viewer-scoped client around the probes with a verified identity. */
+function verifiedView(identity: Identity) {
+  return (
+    <IdentityProvider initialIdentity={identity}>
+      <ViewerQueryClient>
+        <ClientProbe />
+        <MonthsProbe />
+      </ViewerQueryClient>
+    </IdentityProvider>
+  );
+}
+
+beforeEach(/** Reset the store, the fetch counter and the captured client. */ () => {
+  window.localStorage.clear();
+  store.setIdentity(store.PRESETS.contributor);
+  reads = 0;
+  current = undefined;
+});
+afterEach(/** Unmount each rendered tree. */ () => cleanup());
+
+it("gives a changed dev identity a fresh empty cache", /** Prove a role switch cannot show the previous user's rows. */ async () => {
+  renderDevelopment();
+  expect(await screen.findByText("2026-09")).toBeVisible();
+  await waitFor(/** Wait for the client probe's effect. */ () => expect(current).toBeDefined());
+  const first = current!;
+  seedPeople(first);
+
+  act(/** Switch to the admin fixture. */ () => store.setIdentity(store.PRESETS.admin));
+
+  expect(await screen.findByText("2026-10")).toBeVisible();
+  expect(reads).toBe(2);
+  await waitFor(/** Wait for the replacement client. */ () => expect(current).not.toBe(first));
+  expect(current!.getQueryData(peopleKeys.all)).toBeUndefined();
+});
+
+it("keeps the cache when the dev identity scope is unchanged", /** A same-user rename or token refresh must not wipe the cache. */ async () => {
+  store.setIdentity(store.PRESETS.admin);
+  renderDevelopment();
+  expect(await screen.findByText("2026-09")).toBeVisible();
+  await waitFor(/** Wait for the client probe's effect. */ () => expect(current).toBeDefined());
+  const first = current!;
+  seedPeople(first);
+
+  act(/** Update the name without changing user, role or review capability. */ () =>
+    store.setIdentity({ ...store.PRESETS.admin, displayName: "Renamed Admin" }));
+
+  expect(current).toBe(first);
+  expect(reads).toBe(1);
+  expect(screen.getByText("2026-09")).toBeVisible();
+  expect(first.getQueryData(peopleKeys.all)).toEqual(PEOPLE);
+});
+
+it("gives a changed verified user a fresh empty cache", /** Cover the real WorkOS identity path, not only the dev switcher. */ async () => {
+  const view = render(verifiedView(admin));
+  expect(await screen.findByText("2026-09")).toBeVisible();
+  await waitFor(/** Wait for the client probe's effect. */ () => expect(current).toBeDefined());
+  const first = current!;
+  seedPeople(first);
+
+  view.rerender(verifiedView({ ...admin, displayName: "Admin refreshed" }));
+  expect(current).toBe(first);
+  expect(reads).toBe(1);
+  expect(screen.getByText("2026-09")).toBeVisible();
+  expect(first.getQueryData(peopleKeys.all)).toEqual(PEOPLE);
+
+  view.rerender(verifiedView(other));
+
+  expect(await screen.findByText("2026-10")).toBeVisible();
+  expect(reads).toBe(2);
+  await waitFor(/** Wait for the replacement client. */ () => expect(current).not.toBe(first));
+  expect(current!.getQueryData(peopleKeys.all)).toBeUndefined();
+});

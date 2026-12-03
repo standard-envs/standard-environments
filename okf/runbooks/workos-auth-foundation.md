@@ -87,6 +87,7 @@ sources:
   - resource: "web/src/app/auth/unverified/route.ts"
   - resource: "web/src/app/auth/signed-out/page.tsx"
   - resource: "web/src/app/(app)/layout.tsx"
+  - resource: "web/src/lib/viewer-cache.tsx"
   - resource: "web/src/proxy.ts"
   - resource: "web/src/lib/app-path.ts"
   - resource: "web/src/app/page.tsx"
@@ -263,6 +264,8 @@ to `/` and follows the site's normal entry routing. Only `reason=unverified` sho
 the account-verification recovery page there.
 Benchmark read caching starts beneath the verified identity boundary, scoped by user,
 role and review capability. Identity changes and sign-out clear its IndexedDB data;
+the app's query cache is mounted under the same scope, so an identity change replaces
+it with an empty one while a same-identity rerender keeps it.
 401, 403 and 404 responses also discard saved results. The worker uses the same-origin
 bridge and stores no credentials. See the [browser cache contract](../architectures/run-outcome-classification.md#browser-benchmark-cache).
 
