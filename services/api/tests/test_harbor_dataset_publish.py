@@ -26,12 +26,14 @@ from ge_api.services.harbor_dataset_import import (
     DatasetRecord,
     HarborDatasetManifestV1,
     HarborRecord,
+    ObjectRecord,
     ProvenanceRecord,
     SourceRevision,
     TaskRecord,
     TaskResources,
     TopologyRecord,
     ValidatedDatasetImport,
+    ValidatedObjectSnapshot,
     ValidatedTaskSnapshot,
     ValidationRecord,
 )
@@ -131,7 +133,9 @@ def _principal() -> Principal:
     return Principal(user_id="publisher-test", role=Role.ADMIN, display_name="Test")
 
 
-def _validated_import(*, with_task: bool = True) -> ValidatedDatasetImport:
+def _validated_import(
+    *, with_task: bool = True, standalone: ValidatedObjectSnapshot | None = None
+) -> ValidatedDatasetImport:
     """Build a compact real manifest and task snapshot for publisher tests."""
     task = TaskRecord(
         ordinal=0,
@@ -175,7 +179,7 @@ def _validated_import(*, with_task: bool = True) -> ValidatedDatasetImport:
         ),
         format_version="ge.harbor-dataset-manifest/v1",
         harbor=HarborRecord(version="0.1.0", source_commit=None),
-        objects=[],
+        objects=[standalone.record] if standalone is not None else [],
         provenance=ProvenanceRecord(
             upstream="urn:ge:test:publisher",
             license_expression="UNKNOWN",
@@ -194,7 +198,7 @@ def _validated_import(*, with_task: bool = True) -> ValidatedDatasetImport:
         if with_task
         else (),
         components=(),
-        objects=(),
+        objects=(standalone,) if standalone is not None else (),
     )
 
 
@@ -589,6 +593,46 @@ async def test_upload_refuses_a_manifest_receipt_that_disagrees_with_the_import(
         digest=receipt_digest,
         size_bytes=receipt_size,
         content_type="application/vnd.ge.harbor-dataset-manifest.v1+json",
+    )
+    publisher = PostgresDatasetPublisher(
+        principal=_principal(),
+        storage=storage,
+        session_scope=_no_session,
+        allow_legacy_unclassified=True,
+    )
+
+    with pytest.raises(PublicationRefused) as refused:
+        await publisher.upload(
+            validated,
+            PublicationPrecheck(duplicate=False, components=()),
+        )
+
+    assert refused.value.code == "publication_conflict"
+    assert refused.value.kind == "storage"
+
+
+async def test_upload_unwraps_a_wrong_standalone_object_receipt() -> None:
+    """A bad standalone receipt leaves the upload group as a publication refusal."""
+    record = ObjectRecord(
+        digest=digest_bytes(b"x"),
+        kind="blob",
+        content_type="application/octet-stream",
+        size_bytes=1,
+    )
+    validated = _validated_import(
+        with_task=False,
+        standalone=ValidatedObjectSnapshot(record, Path("unused-object")),
+    )
+    storage = AsyncMock()
+    storage.put_bytes.return_value = StoredObject(
+        digest=validated.manifest_digest,
+        size_bytes=len(validated.manifest_bytes),
+        content_type=publish_service.MANIFEST_CONTENT_TYPE,
+    )
+    storage.put_file.return_value = StoredObject(
+        digest=OTHER_DIGEST,
+        size_bytes=record.size_bytes,
+        content_type=record.content_type,
     )
     publisher = PostgresDatasetPublisher(
         principal=_principal(),
