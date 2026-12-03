@@ -170,7 +170,7 @@ test('campaign boards publish the viewer rows and the starter answer', /** Pin t
 test('Vault endpoints publish only prepared display and liveness columns', /** Guard private source fields and dirty versions from replication. */ () => {
   const columns = /** Locate one table's published columns. */ (name: string) =>
     committed.tables.find(/** Match the upstream name. */ (entry: {table: string}) => entry.table === name)?.columns;
-  assert.deepEqual(columns('vault_endpoint_rows'), ['created_at', 'display', 'endpoint_id', 'last_seen_at', 'revoked_at', 'status', 'user_id']);
+  assert.deepEqual(columns('vault_endpoint_rows'), ['created_at', 'display', 'endpoint_id', 'label', 'last_seen_at', 'revoked_at', 'status', 'user_id']);
   for (const source of ['model_endpoints', 'endpoint_models', 'relay_slots']) assert.equal(columns(source), undefined);
 });
 

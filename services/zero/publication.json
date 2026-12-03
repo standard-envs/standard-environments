@@ -692,6 +692,7 @@
         "created_at",
         "display",
         "endpoint_id",
+        "label",
         "last_seen_at",
         "revoked_at",
         "status",

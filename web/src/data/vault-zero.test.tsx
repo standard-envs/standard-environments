@@ -415,17 +415,20 @@ it("clears the former owner's endpoints while the replacement feed is pending", 
 });
 
 
-it("uses the REST decoder's unknown status behavior and authoritative timestamps", /** A future status keeps decoder parity while display JSON cannot replace liveness. */ () => {
+it("uses the REST decoder with the projected label and authoritative liveness", /** Older display JSON cannot override the projected label or liveness. */ () => {
   installFakeEventSource();
   zero.credentials.mockReturnValue([]);
   zero.options.mockReturnValue(undefined);
-  zero.endpoints.mockReturnValue([{ ...ownerEndpoint, status: "future-status", lastSeenAt: Date.parse("2026-12-02T00:01:00Z"),
-    display: { ...ownerEndpoint.display, status: "connected", last_seen_at: "stale" } }]);
+  zero.endpoints.mockReturnValue([{ ...ownerEndpoint, label: "Renamed relay", status: "future-status",
+    lastSeenAt: Date.parse("2026-12-02T00:01:00Z"),
+    display: { ...ownerEndpoint.display, label: "Previous relay label", status: "connected", last_seen_at: "stale" } }]);
   const endpoints = vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
   const { Wrapper, client } = liveWrapper();
   const vault = renderHook(/** Read the replica through the public hook. */ () => useVault("dev-contributor"), { wrapper: Wrapper });
   try {
-    expect(vault.result.current.resources.endpoints).toMatchObject([{ status: "unknown", lastSeenAt: "2026-12-02T00:01:00.000Z" }]);
+    expect(vault.result.current.resources.endpoints).toMatchObject([
+      {label: "Renamed relay", status: "unknown", lastSeenAt: "2026-12-02T00:01:00.000Z"},
+    ]);
     expect(endpoints).not.toHaveBeenCalled();
   } finally {
     vault.unmount();

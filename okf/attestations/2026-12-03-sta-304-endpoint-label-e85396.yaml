@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-12-03T01:28:25.081677Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for the Vault endpoint label, vault_endpoint_rows, and owner history. The campaign and earlier Zero comparison reads do not use that projection. The rest of both notes was not re-read."
+  details: "The existing owner-only Vault endpoint feed gains the scalar label additively."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/agent4"
+  at: "2026-12-03T01:28:25.081677Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for the Vault endpoint label, vault_endpoint_rows, and owner history. The campaign and earlier Zero comparison reads do not use that projection. The rest of both notes was not re-read."
+  details: "The existing owner-only Vault endpoint feed gains the scalar label additively."

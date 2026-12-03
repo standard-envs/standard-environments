@@ -72,7 +72,7 @@ const credentialVaultOptions = table('credentialVaultOptions').from('credential_
 const vaultEndpoints = table('vaultEndpoints').from('vault_endpoint_rows').columns({
   endpointId: string().from('endpoint_id'), userId: string().from('user_id'), createdAt: number().from('created_at'),
   revokedAt: number().from('revoked_at').optional(), status: string(), lastSeenAt: number().from('last_seen_at').optional(),
-  display: json().optional(),
+  label: string().optional(), display: json().optional(),
 }).primaryKey('endpointId');
 // One repository its owner connected through the GitHub App; its eval-set links follow it.
 const repoSources = table('repoSources').from('repo_sources').columns({
