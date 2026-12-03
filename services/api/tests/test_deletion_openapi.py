@@ -99,13 +99,13 @@ def test_deletion_routers_are_registered_in_the_app(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(FastAPI, "include_router", capture_registration)
     create_app()
 
-    expected = {router for router, _path, _name in DELETION_CASES}
+    expected = tuple(router for router, _path, _name in DELETION_CASES)
     for router in expected:
         assert registrations.count((router, "", True)) == 1
     assert all(
         prefix == "" and include_in_schema
         for router, prefix, include_in_schema in registrations
-        if router in expected
+        if any(router is expected_router for expected_router in expected)
     )
 
 
