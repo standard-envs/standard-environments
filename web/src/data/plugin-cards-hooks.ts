@@ -55,6 +55,9 @@ export function withSavedCard(cards: readonly PluginSettings[] | undefined, save
   return cards?.map(/** The saved card, or another as it is. */ (card) => (card.plugin === saved.plugin ? saved : card));
 }
 
+// Review finding (a hold hides another admin's commit until its one shot ends), kept, `holdHarborSave` too:
+// the card row carries no version, so a differing replica value may be older than this save, and letting it
+// end the hold would flash that older value as current.
 /** Keep a card's save answer shown until the replica shows its switch and picks. */
 export function holdPluginSave(userId: string, saved: PluginSettings, sequence: number | undefined): boolean {
   /** The saved plugin's card among *cards*. */
