@@ -352,6 +352,10 @@ const pluginRunWireSchema = z.object({
   created_at: z.string(),
 });
 
+// Review (PR 2961), not valid: this is a page size, not a cap — every older run or
+// conversation is reached via Load more, and 50 matches the server default.
+export const PLUGIN_HISTORY_PAGE_SIZE = 50;
+
 /** Keyset cursor from the last item of a previous plugin runs or conversations page. */
 export function pluginCursor(createdAt: string, id: string): string {
   return `${createdAt}|${id}`;
@@ -455,7 +459,7 @@ export interface PluginConversation {
   readonly files: readonly PluginConversationFile[];
 }
 
-const pluginConversationWireSchema = z.object({
+export const pluginConversationWireSchema = z.object({
   session_id: z.string(),
   owner_id: z.string(),
   status: z.string(),
@@ -471,6 +475,17 @@ const pluginConversationWireSchema = z.object({
     size_bytes: z.number(),
   })),
 });
+
+/** A validated conversation index row in the page's field names. */
+export function pluginConversationFromWire(row: z.infer<typeof pluginConversationWireSchema>): PluginConversation {
+  return {
+    sessionId: row.session_id, ownerId: row.owner_id, status: row.status, agent: row.agent, model: row.model,
+    error: row.error, createdAt: row.created_at,
+    files: row.files.map(/** Keep the trace index in the download action's fields. */ (file) => ({
+      index: file.index, path: file.path, format: file.format, atifStatus: file.atif_status, sizeBytes: file.size_bytes,
+    })),
+  };
+}
 
 /** The API path of one conversation's kept traces. */
 function conversationPath(sessionId: string): string {
@@ -490,22 +505,7 @@ export async function fetchPluginConversations(
   return z
     .array(pluginConversationWireSchema)
     .parse(await parsed(response))
-    .map((row) => ({
-      sessionId: row.session_id,
-      ownerId: row.owner_id,
-      status: row.status,
-      agent: row.agent,
-      model: row.model,
-      error: row.error,
-      createdAt: row.created_at,
-      files: row.files.map((file) => ({
-        index: file.index,
-        path: file.path,
-        format: file.format,
-        atifStatus: file.atif_status,
-        sizeBytes: file.size_bytes,
-      })),
-    }));
+    .map(pluginConversationFromWire);
 }
 
 /** One kept trace's bytes and the name to save it under; fetched like a run's file. */

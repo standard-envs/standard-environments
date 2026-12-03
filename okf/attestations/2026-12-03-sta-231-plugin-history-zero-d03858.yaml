@@ -1,0 +1,48 @@
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "codex/sta-231-plugin-history-zero"
+  at: "2026-12-03T22:53:51.813323Z"
+  kind: reread
+  status: pass
+  method: "Read the new Recent work and STA-231 passages against the Settings readers and routes, the migration projection, and the verified Zero query role gates. Ran the isolated PostgreSQL and live Zero probes for row parity and a live status update. Other passages were not re-read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-231-plugin-history-zero"
+  at: "2026-12-03T22:53:51.813323Z"
+  kind: reread
+  status: pass
+  method: "Read the new Recent work and STA-231 passages against the Settings readers and routes, the migration projection, and the verified Zero query role gates. Ran the isolated PostgreSQL and live Zero probes for row parity and a live status update. Other passages were not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-231-plugin-history-zero"
+  at: "2026-12-03T22:55:29.707883Z"
+  kind: reread
+  status: pass
+  method: "Read the admin kept-traces passage against the Settings list, its replica/REST pagination and the existing download routes. Exercised actual Zero timestamps, role withdrawal and status updates. Other Task QA passages were not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-231-plugin-history-zero"
+  at: "2026-12-03T22:55:31.701368Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed Settings Plugins guide block and the added plugin-history paragraph in zero-display-sync against these notes. Their affected links and seed path are unchanged. No campaign, comparison experiment, or guide-authoring contract was reread or tested here."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-231-plugin-history-zero"
+  at: "2026-12-03T22:55:31.701368Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed Settings Plugins guide block and the added plugin-history paragraph in zero-display-sync against these notes. Their affected links and seed path are unchanged. No campaign, comparison experiment, or guide-authoring contract was reread or tested here."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-231-plugin-history-zero"
+  at: "2026-12-03T22:55:31.701368Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed Settings Plugins guide block and the added plugin-history paragraph in zero-display-sync against these notes. Their affected links and seed path are unchanged. No campaign, comparison experiment, or guide-authoring contract was reread or tested here."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-231-plugin-history-zero"
+  at: "2026-12-03T22:56:23.618277Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for the Task QA link, Settings Plugins history, and kept-file access after the admin trace-list source moved to Zero. The linked Task QA note owns that read. The builder and the comparison behavior were not reread or tested here."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/sta-231-plugin-history-zero"
+  at: "2026-12-03T22:56:23.618277Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for the Task QA link, Settings Plugins history, and kept-file access after the admin trace-list source moved to Zero. The linked Task QA note owns that read. The builder and the comparison behavior were not reread or tested here."

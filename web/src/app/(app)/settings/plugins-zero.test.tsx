@@ -1,10 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as api from "@/data/client";
 import * as pluginsApi from "@/data/plugin-settings-client";
+import * as namesApi from "@/data/person-names-client";
+import * as download from "@/lib/download";
 import * as identityStore from "@/lib/identity-store";
 import { clearPendingWrites, PENDING_WRITE_MS } from "@/lib/pending-writes";
 import { ZERO_PENDING } from "@/lib/zero-connection";
@@ -62,10 +64,14 @@ vi.mock("@/lib/zero-reads", /** The plugin row hooks over `replica`. */ async (i
   const table = (name: string) => () => useSyncExternalStore(replica.subscribe, () => replica.rows()[name]);
   return {
     ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
+    useZeroListChange: () => useSyncExternalStore(replica.subscribe, () => replica.rows().listGeneration),
     useZeroPluginCards: table("cards"),
     useZeroPluginPicks: table("picks"),
     useZeroPluginSettings: table("settings"),
     useZeroPluginRoleSettings: table("roles"),
+    /** A page's complete rows, pending sentinel or withdrawal. */
+    useZeroPluginConversations: (plugin: string, after: { createdAt: string; id: string } | undefined, enabled: boolean) =>
+      useSyncExternalStore(replica.subscribe, () => enabled ? (replica.rows().conversations as Record<string, unknown> | undefined)?.[JSON.stringify([plugin, after])] : undefined),
   };
 });
 
@@ -95,12 +101,13 @@ function show(client = new QueryClient({ defaultOptions: { queries: { retry: fal
 }
 
 beforeEach(() => {
-  replica.commit({ cards: [analysis("everyone"), harbor("everyone")], picks: [], settings: [], roles: [] });
+  replica.commit({ cards: [analysis("everyone"), harbor("everyone")], picks: [], settings: [], roles: [], conversations: {}, listGeneration: undefined });
   vi.spyOn(pluginsApi, "fetchPluginSettings").mockReturnValue(new Promise(() => {}));
   vi.spyOn(pluginsApi, "fetchHarborChecksPick").mockReturnValue(new Promise(() => {}));
   vi.spyOn(pluginsApi, "fetchPluginRuns").mockResolvedValue([]);
   vi.spyOn(pluginsApi, "fetchPluginConversations").mockResolvedValue([]);
   vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  vi.spyOn(namesApi, "fetchPersonNames").mockResolvedValue(new Map());
   vi.spyOn(api, "fetchAgentVerdicts").mockReturnValue(new Promise(() => {}));
   identityStore.setIdentity(identityStore.PRESETS.admin);
   nav.go("/settings?section=plugins");
@@ -223,4 +230,187 @@ it("keeps a saved card shown when its hold ends before the replica commits or RE
 
   expect(pluginsApi.fetchPluginSettings).toHaveBeenCalled();
   expect(within(screen.getByRole("button", { name: /Run analysis/ })).getByText("Off")).toBeInTheDocument();
+});
+
+/** The native chat card, with the same manifest fields as the other cards. */
+const chat = () => ({ ...analysis("admins"), plugin: "benchmark-builder", card: {
+  ...analysis("admins").card, plugin: "benchmark-builder", title: "Benchmark builder", conversational: true,
+} });
+/** The safe metadata row a conversation publishes, including its stored trace index. */
+const conversation = (index = 1) => ({
+  sessionId: `11111111-1111-4111-8111-${String(index).padStart(12, "0")}`,
+  plugin: "benchmark-builder", ownerId: "22222222-2222-4222-8222-222222222222", status: "idle", agent: "codex", model: "gpt-6",
+  createdAt: `2026-12-03T12:00:00.${String(999999 - index).padStart(6, "0")}Z`,
+  files: [{ index: 0, path: "sessions/native.jsonl", format: "native", atif_status: "failed", size_bytes: 123 }],
+});
+/** Open the native chat card with one replica answer per requested cursor. */
+function chatRows(pages: Record<string, unknown>) {
+  replica.commit({ cards: [chat(), harbor("everyone")], conversations: pages });
+  nav.go("/settings?section=plugins&plugin=benchmark-builder");
+}
+
+it("renders ready conversation metadata without a history GET and fetches bytes only on download", async () => {
+  const row = conversation();
+  chatRows({ [JSON.stringify(["benchmark-builder", undefined])]: [row] });
+  const blob = new Blob(["trace"]);
+  const file = vi.spyOn(pluginsApi, "fetchPluginConversationFile").mockResolvedValue({ filename: "trace.jsonl", blob });
+  const archive = vi.spyOn(pluginsApi, "fetchPluginConversationArchive").mockResolvedValue({ filename: "traces.zip", blob });
+  const saved = vi.spyOn(download, "saveBlob").mockImplementation(() => {});
+  const user = userEvent.setup();
+  show();
+
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(1);
+  expect(pluginsApi.fetchPluginConversations).not.toHaveBeenCalled();
+  expect(file).not.toHaveBeenCalled();
+  expect(archive).not.toHaveBeenCalled();
+  await user.click(within(panel).getByRole("button", { name: /gpt-6.*idle/ }));
+  expect(within(panel).getByText("ATIF conversion failed")).toBeInTheDocument();
+  expect(file).not.toHaveBeenCalled();
+  await user.click(within(panel).getByRole("button", { name: row.files[0].path }));
+  expect(file).toHaveBeenCalledWith(row.sessionId, { index: 0, path: row.files[0].path, format: "native", atifStatus: "failed", sizeBytes: 123 });
+  expect(saved).toHaveBeenCalledWith("trace.jsonl", blob);
+  await user.click(within(panel).getByRole("button", { name: "download all (.zip)" }));
+  expect(archive).toHaveBeenCalledWith(row.sessionId);
+});
+
+it("treats an empty ready conversation page as an answer and waits through pending without REST", async () => {
+  const key = JSON.stringify(["benchmark-builder", undefined]);
+  chatRows({ [key]: ZERO_PENDING });
+  show();
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  expect(panel).not.toHaveTextContent("No conversations yet.");
+  expect(pluginsApi.fetchPluginConversations).not.toHaveBeenCalled();
+
+  act(() => replica.commit({ conversations: { [key]: [] } }));
+  expect(panel).toHaveTextContent("No conversations yet.");
+  expect(pluginsApi.fetchPluginConversations).not.toHaveBeenCalled();
+});
+
+it("pages live conversations cumulatively with the full microsecond cursor and updates earlier rows", async () => {
+  const user = userEvent.setup();
+  const first = Array.from({ length: 51 }, (_, index) => conversation(index + 1));
+  const after = { createdAt: first[49].createdAt, id: first[49].sessionId };
+  const key = JSON.stringify(["benchmark-builder", undefined]);
+  const secondKey = JSON.stringify(["benchmark-builder", after]);
+  chatRows({ [key]: first, [secondKey]: [first[50], conversation(52)] });
+  show();
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(50);
+  expect(panel.querySelector(`[data-analysis-id="${first[50].sessionId}"]`)).toBeNull();
+  await user.click(within(panel).getByRole("button", { name: "Load more" }));
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(52);
+  expect(within(panel).queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+  expect(pluginsApi.fetchPluginConversations).not.toHaveBeenCalled();
+
+  act(() => replica.commit({ conversations: { [key]: [{ ...first[0], status: "failed" }, ...first.slice(1)], [secondKey]: [first[50], conversation(52)] } }));
+  expect(panel.querySelector(`[data-analysis-id="${first[0].sessionId}"]`)).toHaveTextContent("failed");
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(52);
+});
+
+it("drops withdrawn conversation pages and does not expose a cached REST answer", async () => {
+  const row = conversation();
+  const key = JSON.stringify(["benchmark-builder", undefined]);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(["settings", "plugins", "benchmark-builder", "conversations", identityStore.PRESETS.admin.userId, true, undefined, undefined, undefined], [{ ...row, error: null, files: [] }]);
+  chatRows({ [key]: [row] });
+  vi.mocked(pluginsApi.fetchPluginConversations).mockReturnValue(new Promise(() => {}));
+  show(client);
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(1);
+
+  act(() => replica.commit({ conversations: { [key]: { zeroReadRevokedAt: 1 } } }));
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(0);
+  expect(pluginsApi.fetchPluginConversations).toHaveBeenCalledTimes(1);
+  act(() => replica.commit({ conversations: {} }));
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(0);
+});
+
+it("uses the exact replica cursor if an older page must fall back to REST", async () => {
+  const user = userEvent.setup();
+  const first = Array.from({ length: 51 }, (_, index) => conversation(index + 1));
+  chatRows({ [JSON.stringify(["benchmark-builder", undefined])]: first });
+  show();
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  await user.click(within(panel).getByRole("button", { name: "Load more" }));
+  expect(pluginsApi.fetchPluginConversations).toHaveBeenCalledWith("benchmark-builder", {
+    limit: 51, cursor: `2026-12-03T12:00:00.999949Z|${first[49].sessionId}`,
+  }, expect.anything());
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(50);
+});
+
+it("keeps an expanded conversation open while loading another live page", async () => {
+  const user = userEvent.setup();
+  const first = Array.from({ length: 51 }, (_, index) => conversation(index + 1));
+  const after = { createdAt: first[49].createdAt, id: first[49].sessionId };
+  chatRows({ [JSON.stringify(["benchmark-builder", undefined])]: first,
+    [JSON.stringify(["benchmark-builder", after])]: [first[50]] });
+  show();
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  const summary = within(panel.querySelector(`[data-analysis-id="${first[0].sessionId}"]`) as HTMLElement).getByRole("button");
+  await user.click(summary);
+  expect(summary).toHaveAttribute("aria-expanded", "true");
+  await user.click(within(panel).getByRole("button", { name: "Load more" }));
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(51);
+  expect(panel.querySelector(`[data-analysis-id="${first[0].sessionId}"] button[data-run-summary]`)).toHaveAttribute("aria-expanded", "true");
+  expect(within(panel).getByRole("button", { name: first[0].files[0].path })).toBeInTheDocument();
+});
+
+it.each([
+  ["2026-12-03T14:00:00.123456+02:00", "2026-12-03T12:00:00.123456Z"],
+  ["2026-12-03T12:00:00.123Z", "2026-12-03T12:00:00.123000Z"],
+  ["2026-12-03T12:00:00+00:00", "2026-12-03T12:00:00.000000Z"],
+])("normalizes the REST boundary %s when the next page can use Zero", async (timestamp, canonical) => {
+  const user = userEvent.setup();
+  const first = Array.from({ length: 51 }, (_, index) => ({ ...conversation(index + 1), createdAt: timestamp, error: null, files: [] }));
+  const after = { createdAt: canonical, id: first[49].sessionId };
+  chatRows({ [JSON.stringify(["benchmark-builder", after])]: [conversation(52)] });
+  vi.mocked(pluginsApi.fetchPluginConversations).mockResolvedValue(first);
+  show();
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  await user.click(await within(panel).findByRole("button", { name: "Load more" }));
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(51);
+  expect(panel.querySelector(`[data-analysis-id="${conversation(52).sessionId}"]`)).toBeInTheDocument();
+  expect(pluginsApi.fetchPluginConversations).toHaveBeenCalledTimes(1);
+});
+
+it("keeps a noncanonical REST boundary on REST without losing its original precision", async () => {
+  const user = userEvent.setup();
+  const timestamp = "2026-12-03T12:00:00.1234567Z";
+  const first = Array.from({ length: 51 }, (_, index) => ({ ...conversation(index + 1), createdAt: timestamp, error: null, files: [] }));
+  chatRows({});
+  vi.mocked(pluginsApi.fetchPluginConversations).mockResolvedValueOnce(first).mockResolvedValueOnce([]);
+  show();
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  await user.click(await within(panel).findByRole("button", { name: "Load more" }));
+  expect(pluginsApi.fetchPluginConversations).toHaveBeenNthCalledWith(2, "benchmark-builder", {
+    limit: 51, cursor: `${timestamp}|${first[49].sessionId}`,
+  }, expect.anything());
+});
+
+it("discards a cached history answer when the viewer's permission generation changes", async () => {
+  const row = { ...conversation(), error: null, files: [] };
+  chatRows({});
+  vi.mocked(pluginsApi.fetchPluginConversations).mockResolvedValueOnce([row]).mockRejectedValueOnce(new api.ApiRequestError("Forbidden", 403));
+  show();
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  await waitFor(() => expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(1));
+
+  act(() => replica.commit({ listGeneration: 2 }));
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(0);
+  expect(await within(panel).findByRole("alert")).toHaveTextContent("Could not read the conversations.");
+  expect(pluginsApi.fetchPluginConversations).toHaveBeenCalledTimes(2);
+});
+
+it("does not render retained REST history data after an authorization refusal", async () => {
+  const row = { ...conversation(), error: null, files: [] };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  chatRows({});
+  vi.mocked(pluginsApi.fetchPluginConversations).mockResolvedValueOnce([row]).mockRejectedValueOnce(new api.ApiRequestError("Forbidden", 403));
+  show(client);
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  await waitFor(() => expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(1));
+  await act(async () => { await client.invalidateQueries({ queryKey: ["settings", "plugins", "benchmark-builder", "conversations"] }); });
+  expect(within(panel).getByRole("alert")).toHaveTextContent("Could not read the conversations.");
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(0);
 });

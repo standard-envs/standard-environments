@@ -637,6 +637,31 @@
       ]
     },
     {
+      "table": "plugin_history_conversations",
+      "columns": [
+        "agent",
+        "created_at",
+        "files",
+        "model",
+        "owner_id",
+        "plugin",
+        "session_id",
+        "status"
+      ]
+    },
+    {
+      "table": "plugin_history_runs",
+      "columns": [
+        "analysis_id",
+        "created_at",
+        "model",
+        "plugin",
+        "producer",
+        "status",
+        "target_kind"
+      ]
+    },
+    {
       "table": "plugin_role_settings",
       "columns": [
         "agent",

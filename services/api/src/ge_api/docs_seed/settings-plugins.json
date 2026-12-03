@@ -405,7 +405,7 @@
         },
         {
           "type": "text",
-          "text": " A plugin no admin has saved counts as Everyone, except Task QA and the benchmark builder, which count as Admins only.",
+          "text": " Conversation status and the available traces update while the page is open. Open a conversation row to see its files, then choose a file or download all (.zip). A plugin no admin has saved counts as Everyone, except Task QA and the benchmark builder, which count as Admins only.",
           "styles": {}
         }
       ],
@@ -1306,6 +1306,7 @@
   ],
   "source_refs": [
     "okf/architectures/run-analysis-plugin.md",
+    "okf/architectures/zero-display-sync.md",
     "okf/architectures/task-qa.md",
     "okf/architectures/benchmark-builder.md",
     "okf/architectures/security-threat-model.md",
