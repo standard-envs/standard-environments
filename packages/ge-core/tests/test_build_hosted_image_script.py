@@ -1246,6 +1246,37 @@ def test_every_file_a_plugin_manifest_names_ships_in_the_image() -> None:
     assert unshipped == []
 
 
+def test_the_image_ships_only_the_shared_components_a_plugin_bakes(monkeypatch) -> None:
+    """A component under `packages/plugins/shared/` no running plugin's `[skill] shared`
+    names stays out of the image; the one a plugin bakes ships."""
+    module = _load()
+    files = {
+        "packages/plugins/run-analysis/plugin.toml": (
+            '[skill]\nshared = ["failure-analysis"]\n'
+        ),
+        "packages/plugins/shared/failure-analysis/METHOD.md": "",
+        "packages/plugins/shared/unused/NOTES.md": "",
+    }
+
+    def run(command, **_kwargs):
+        """`git ls-tree` lists the fake HEAD; `git show HEAD:<path>` reads a file."""
+        text = (
+            "\n".join(files)
+            if "ls-tree" in command
+            else files[command[-1].removeprefix("HEAD:")]
+        )
+        return subprocess.CompletedProcess(command, 0, stdout=text)
+
+    monkeypatch.setattr(module.subprocess, "run", run)
+    shipped = module._plugin_paths()
+    assert "packages/plugins/shared/failure-analysis" in shipped
+    assert not [
+        path
+        for path in shipped
+        if path in {"packages/plugins/shared", "packages/plugins/shared/unused"}
+    ]
+
+
 # Review note (PR 2081): the Zero tests stay beside the `_load` and `_registry` helpers
 # they share, since a split module would have to copy them. ge-core's test modules
 # already run to 8,662 lines (test_gcp_batch_runner.py).

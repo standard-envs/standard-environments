@@ -521,6 +521,13 @@ def test_an_indented_or_empty_keyed_bullet_is_refused_not_dropped(monkeypatch, b
         ra_common.diagnosis()
 
 
+def test_an_issue_owner_missing_from_the_owner_list_is_refused(monkeypatch):
+    """The report orders issues by `The owners:`; an issue naming an owner that list lacks could never be filed."""
+    edited_method(monkeypatch, "Error in the data; owner task)", "Error in the data; owner nobody)")
+    with pytest.raises(ra_common.Fatal, match="nobody"):
+        ra_common.diagnosis()
+
+
 def test_an_indented_section_heading_still_holds_its_keys(monkeypatch):
     """A heading up to three spaces in is still a heading; its section's keys are read, not reported missing."""
     edited_method(monkeypatch, "\n### Grader Rating\n", "\n  ### Grader Rating\n")
