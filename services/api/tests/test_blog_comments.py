@@ -151,11 +151,24 @@ async def test_comment_signed_for_another_post_is_refused(monkeypatch):
 
 async def test_authorized_comment_returns_its_stored_content(monkeypatch):
     """A valid signature and quota admission preserve the comment's content."""
-    session, _, _ = comment_io(monkeypatch)
+    from ge_api.db.tables import BlogPostComment
+
+    session, admit, _ = comment_io(monkeypatch)
     body = blog_comments.PublicCommentIn(
         post="/blog/guide/", name="Reader", body="Hello"
     )
     result = await blog_comments.add_comment(session, body, ("/blog/guide/", "a" * 64))
+    admit.assert_awaited_once_with(session, "/blog/guide/", "a" * 64)
+    session.add.assert_called_once()
+    saved = session.add.call_args.args[0]
+    assert isinstance(saved, BlogPostComment)
+    assert (saved.post_path, saved.name, saved.body) == (
+        "/blog/guide/",
+        "Reader",
+        "Hello",
+    )
+    session.flush.assert_awaited_once_with()
+    session.refresh.assert_awaited_once_with(saved)
     assert result.post_path == "/blog/guide/"
     assert result.name == "Reader"
     assert result.body == "Hello"
