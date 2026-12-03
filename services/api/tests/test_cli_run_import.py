@@ -630,6 +630,56 @@ def test_import_status_accepts_successfully_graded_agent_timeout(score):
 
 
 @pytest.mark.parametrize(
+    ("kind", "status"),
+    [
+        ("ContentPolicyViolationError", RunStatus.SUCCEEDED),
+        ("AgentSafetyRefusalError", RunStatus.FAILED),
+    ],
+)
+def test_import_distinguishes_provider_rejection_from_a_call_free_safety_refusal(
+    kind: str, status: RunStatus
+) -> None:
+    """The provider's rejection proves a model call when usage is zero."""
+    finished = "2026-10-07T13:00:00Z"
+    payload = {
+        "finished_at": finished,
+        "exception_info": {"exception_type": kind},
+        "agent_execution": {"finished_at": finished},
+        "agent_result": {
+            "n_input_tokens": 0,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+        },
+        "verifier_result": {"rewards": {"reward": 0.0}},
+    }
+
+    assert cli_run_import._status(payload) == status
+
+
+def test_import_scores_a_split_budget_error_with_no_reward() -> None:
+    """A completed split grade with no verifier reward counts as zero."""
+    finished = "2026-10-07T13:00:00Z"
+    agent = {
+        "finished_at": finished,
+        "exception_info": {"exception_type": "OutputLengthExceededError"},
+        "agent_execution": {"finished_at": finished},
+        "agent_result": {
+            "n_input_tokens": 5,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+        },
+    }
+    grader = {
+        "finished_at": finished,
+        "verifier": {"started_at": "2026-10-07T12:59:00Z"},
+        "verifier_result": None,
+    }
+    evidence = _TrialEvidence(agent_record=agent, authority="batch_attested")
+
+    assert cli_run_import._status(grader, evidence=evidence) == RunStatus.SUCCEEDED
+
+
+@pytest.mark.parametrize(
     ("error", "status"),
     [
         ("AgentSafetyRefusalError", "succeeded"),

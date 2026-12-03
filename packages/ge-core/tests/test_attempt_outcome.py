@@ -28,6 +28,13 @@ from ge_core.harbor.attempt_outcome import (
 )
 
 FINISHED = {"started_at": "2026-09-03T17:32:58Z", "finished_at": "2026-09-03T17:33:38Z"}
+_BUDGET_ERRORS = (
+    "AgentTimeoutError",
+    "ContextWindowExceededError",
+    "OutputTokenExceededError",
+    "ContextLengthExceededError",
+    "OutputLengthExceededError",
+)
 
 
 def _result(**usage: object) -> dict[str, object]:
@@ -768,8 +775,11 @@ def test_graded_timeout_requires_finished_error_free_grading(score):
 @pytest.mark.parametrize(
     "verifier_result", [None, {}, {"rewards": None}, {"rewards": {}}]
 )
-def test_a_timeout_with_no_reward_is_ungraded_and_reads_as_zero(verifier_result):
-    """No reward and no reward error: the agent ran out of time, so it scores 0."""
+@pytest.mark.parametrize("kind", _BUDGET_ERRORS)
+def test_a_budget_error_with_no_reward_is_ungraded_and_reads_as_zero(
+    kind: str, verifier_result: dict | None
+) -> None:
+    """Each exhausted budget scores zero after a verifier ran without a reward."""
     from ge_core.harbor.attempt_outcome import (
         graded_agent_error,
         ungraded_agent_error,
@@ -778,7 +788,7 @@ def test_a_timeout_with_no_reward_is_ungraded_and_reads_as_zero(verifier_result)
 
     payload = {
         "finished_at": FINISHED["finished_at"],
-        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "exception_info": {"exception_type": kind},
         "verifier_result": verifier_result,
         "verifier": {
             "started_at": "2026-10-08T13:29:57Z",
@@ -803,16 +813,19 @@ def test_a_timeout_with_no_reward_is_ungraded_and_reads_as_zero(verifier_result)
         {"verifier": None},
         {"verifier": {"started_at": None, "finished_at": None}},
         {"step_results": [{"verifier_result": {"rewards": {"reward": 0.5}}}]},
+        {"step_results": [{"exception_info": {"exception_type": "CancelledError"}}]},
     ],
 )
-def test_only_a_finished_rewardless_agent_timeout_is_ungraded(change):
-    """A reward (a step's too), a malformed reward, another exception, an unfinished
-    trial or a verifier that never started (teardown failed after it) is not."""
+@pytest.mark.parametrize("kind", ("AgentTimeoutError", "OutputTokenExceededError"))
+def test_budget_zero_requires_a_finished_rewardless_grade(
+    kind: str, change: dict
+) -> None:
+    """Any reward, other exception, or missing completion blocks a synthetic zero."""
     from ge_core.harbor.attempt_outcome import ungraded_agent_error
 
     payload = {
         "finished_at": FINISHED["finished_at"],
-        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "exception_info": {"exception_type": kind},
         "verifier_result": None,
         "verifier": {
             "started_at": "2026-10-08T13:29:57Z",
@@ -864,13 +877,14 @@ def test_scored_agent_timeout_reads_a_rewardless_timeout_as_graded(
     assert scored_agent_error(payload) is scored
 
 
-def test_a_reward_error_keeps_a_timeout_from_its_zero():
-    """An errored judge is a grading failure, not a timeout's 0."""
+@pytest.mark.parametrize("kind", ("AgentTimeoutError", "ContextLengthExceededError"))
+def test_a_reward_error_keeps_a_budget_error_from_its_zero(kind: str) -> None:
+    """An errored judge is a grading failure even when the agent hit a limit."""
     from ge_core.harbor.attempt_outcome import ungraded_agent_error
 
     payload = {
         "finished_at": FINISHED["finished_at"],
-        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "exception_info": {"exception_type": kind},
         "verifier_result": None,
         "verifier": {
             "started_at": "2026-10-08T13:29:57Z",
@@ -1276,6 +1290,38 @@ def test_a_refusal_with_no_model_call_stays_failed():
     failure = classify_agent_phase(no_calls, graded_error=True)
     assert failure is not None and failure.code == AGENT_NO_MODEL_CALLS
     assert classify_agent_phase(_REFUSED_AGENT, graded_error=True) is None
+
+
+@pytest.mark.parametrize("gateway_requests", [0, None])
+@pytest.mark.parametrize("stepped", [False, True])
+def test_a_graded_provider_refusal_proves_a_model_call(
+    gateway_requests: int | None, stepped: bool
+) -> None:
+    """Provider policy rejection is call evidence even without answered usage."""
+    refused = _result()
+    refused["exception_info"] = {"exception_type": "ContentPolicyViolationError"}
+    trial = {"step_results": [refused]} if stepped else refused
+
+    assert (
+        classify_agent_phase(
+            trial, graded_error=True, gateway_requests=gateway_requests
+        )
+        is None
+    )
+
+
+def test_a_skipped_step_cannot_prove_a_provider_refusal() -> None:
+    """An exception on a step that started no agent does not prove a model call."""
+    skipped = {
+        **_result(),
+        "agent_skipped": True,
+        "exception_info": {"exception_type": "ContentPolicyViolationError"},
+    }
+    trial = {"step_results": [_result(), skipped]}
+
+    failure = classify_agent_phase(trial, graded_error=True, gateway_requests=0)
+
+    assert failure is not None and failure.code == AGENT_NO_MODEL_CALLS
 
 
 @pytest.mark.parametrize("name", sorted(ERROR_POLICIES))
@@ -1793,29 +1839,36 @@ def test_a_refusal_step_does_not_fail_a_multi_step_trial() -> None:
     assert failed is not None and failed.phase == "agent"
 
 
-@pytest.mark.parametrize(
-    "kind", ["AgentSafetyRefusalError", "ContextWindowExceededError"]
-)
-def test_a_counted_step_error_without_a_grade_fails_the_attempt(kind) -> None:
-    """Review (PR 1895): Harbor counts a refusal's or exhausted budget's reward, so with
-    no reward the step fails; only a timeout's missing reward is a 0."""
-    info = {"exception_type": kind, "exception_message": "no"}
+def test_a_rewardless_refusal_step_fails_the_attempt() -> None:
+    """A step refusal requires the zero Harbor records for it."""
+    info = {"exception_type": "AgentSafetyRefusalError", "exception_message": "no"}
     rewardless = {
         "finished_at": "2026-10-14T03:00:02Z",
         "exception_info": None,
         "verifier_result": None,
         "step_results": [_step("solve", info, None)],
     }
-    timeout = {"exception_type": AGENT_TIMEOUT, "exception_message": "timed out"}
-
     failure = classify_step_failures(rewardless)
 
     assert failure is not None and failure.phase == "agent"
     assert failure.retryable is False
     graded = {**rewardless, "verifier_result": _SPLIT_GRADE["verifier_result"]}
     assert classify_step_failures(graded) is None
-    timed_out = {**rewardless, "step_results": [_step("solve", timeout, None)]}
-    assert classify_step_failures(timed_out) is None
+
+
+@pytest.mark.parametrize("kind", _BUDGET_ERRORS)
+def test_a_rewardless_budget_step_scores_only_after_the_verifier_started(
+    kind: str,
+) -> None:
+    """A stepped budget failure uses the same zero admission as a single trial."""
+    exhausted = _step("solve", {"exception_type": kind}, None)
+    trial = {"finished_at": FINISHED["finished_at"], "step_results": [exhausted]}
+
+    assert classify_step_failures(trial) is None
+
+    exhausted["verifier"] = None
+    failure = classify_step_failures(trial)
+    assert failure is not None and failure.phase == "agent"
 
 
 _JUDGE_DOWN = {"criterion": {"status": "errored", "error": "down", "kind": "judge"}}

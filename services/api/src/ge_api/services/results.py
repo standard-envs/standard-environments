@@ -220,8 +220,8 @@ from ge_core.harbor.attempt_outcome import (
     GATEWAY_USAGE_KEY,
     REFUSAL,
     SCORE_REASON_KEY,
-    TIMEOUT_ZERO_KEY,
     AttemptFailure,
+    budget_zero_key,
     classify_agent_phase,
     classify_agent_record,
     classify_collection_lost,
@@ -236,7 +236,6 @@ from ge_core.harbor.attempt_outcome import (
     graded_agent_error,
     recorded_agent_failure,
     refusal_scored_zero,
-    ungraded_agent_error,
     zero_reward_view,
 )
 from ge_core.harbor.batch_evidence import (
@@ -2145,10 +2144,15 @@ async def ingest_trial_result(
     trusted_calls = (
         evidence.agent_model_calls if evidence.agent_model_calls_trusted else None
     )
-    # A timeout the verifier left with no reward is a finished 0; an agent error Harbor
-    # counts keeps its grade. The stored payload keeps Harbor's raw result.
-    error_zero = error_evidence and ungraded_agent_error(
-        scrubbed_trial, agent_record=evidence.agent_record, reward_errors=reward_errors
+    # An exhausted budget with no reward scores zero. Retain Harbor's raw result.
+    error_zero = (
+        budget_zero_key(
+            scrubbed_trial,
+            agent_record=evidence.agent_record,
+            reward_errors=reward_errors,
+        )
+        if error_evidence
+        else None
     )
     scored_error = error_evidence and graded_agent_error(
         zero_reward_view(scrubbed_trial) if error_zero else scrubbed_trial,
@@ -2272,7 +2276,8 @@ async def ingest_trial_result(
             # Review (custom, PR 1299): no regrade raises with rewards (0 of 324
             # rows, 2026-10-30), and a score the grader wrote counts as for any
             # finished run, so an exception does not unscore it here.
-            scored=holds_rewards(scrubbed_trial.get("verifier_result")),
+            scored=error_zero is not None
+            or holds_rewards(scrubbed_trial.get("verifier_result")),
         )
     )
     if attempt_failure is not None and attempt_failure.message:
@@ -2373,7 +2378,7 @@ async def ingest_trial_result(
         harbor_payload[ATTEMPT_FAILURE_KEY] = attempt_failure.projection()
     else:
         if error_zero:
-            harbor_payload[TIMEOUT_ZERO_KEY] = True
+            harbor_payload[error_zero] = True
         # Review (PR 765, a no-answer timeout counted as a scored zero): by design. A
         # graded timeout made model calls and its empty answer is the agent running out
         # of time, so it earns 0; a `no_answer` also earns 0 after agent output

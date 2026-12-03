@@ -144,6 +144,46 @@ def test_the_whole_conjunction_grants_batch_attested(tmp_path: Path) -> None:
     assert batch_job_dir(tree.grader_out) == tree.job_dir
 
 
+@pytest.mark.parametrize("budget_error", [True, False])
+def test_a_rewardless_batch_grade_needs_a_finished_budget_error(
+    tmp_path: Path, budget_error: bool
+) -> None:
+    """An attested grader that ran may leave a budget attempt's reward empty."""
+    tree = Tree(tmp_path)
+    agent = next(tree.agent_out.glob("trial-*/result.json"))
+    grader = next(tree.grader_out.glob("trial-*/result.json"))
+    finished = "2026-08-28T12:01:00Z"
+    kind = "OutputTokenExceededError" if budget_error else "ModelNotFoundError"
+    agent.write_text(
+        json.dumps(
+            {
+                "id": str(tree.agent_trial_id),
+                "finished_at": finished,
+                "exception_info": {"exception_type": kind},
+                "verifier_result": None,
+            }
+        )
+    )
+    grader.write_text(
+        json.dumps(
+            {
+                "id": str(tree.grader_trial_id),
+                "finished_at": finished,
+                "verifier": {"started_at": "2026-08-28T12:00:00Z"},
+                "verifier_result": None,
+            }
+        )
+    )
+    tree.write_handle()
+
+    expected = (
+        FilesystemEvidence("batch_attested", None, True)
+        if budget_error
+        else FilesystemEvidence("invalid", "batch_grader_incomplete", False)
+    )
+    assert tree.inspect() == expected
+
+
 async def test_tree_digest_matches_the_layered_store_digest(tmp_path: Path) -> None:
     """What the VM shipped and what the worker re-hashes are the same address."""
     tree = Tree(tmp_path)
@@ -398,6 +438,36 @@ def _regrade_only(tmp_path: Path, trial_result: dict | None = None) -> Tree:
 def test_a_regrade_only_job_carries_its_grader_evidence(tmp_path: Path) -> None:
     """The grader phase proves out, so its per-criterion sidecars are readable."""
     assert _regrade_only(tmp_path).inspect() == FilesystemEvidence(
+        "invalid", "batch_regrade_agent_elsewhere", True
+    )
+
+
+def test_a_rewardless_regrade_can_read_its_verifier_sidecars(tmp_path: Path) -> None:
+    """Allow failure checks on the new grade when the mounted agent hit a limit."""
+    finished = "2026-08-28T12:01:00Z"
+    tree = _regrade_only(
+        tmp_path,
+        {
+            "finished_at": finished,
+            "verifier": {"started_at": "2026-08-28T12:00:00Z"},
+            "verifier_result": None,
+        },
+    )
+    handle = read_batch_handle(tree.job_dir)
+    assert handle is not None and handle.regrade_source_job_id is not None
+    source_output = tree.job_dir / "agent" / "jobs" / str(handle.regrade_source_job_id)
+    source = _trial(source_output, tree.agent_trial_id)
+    (source / "result.json").write_text(
+        json.dumps(
+            {
+                "id": str(tree.agent_trial_id),
+                "finished_at": finished,
+                "exception_info": {"exception_type": "ContextLengthExceededError"},
+            }
+        )
+    )
+
+    assert tree.inspect() == FilesystemEvidence(
         "invalid", "batch_regrade_agent_elsewhere", True
     )
 

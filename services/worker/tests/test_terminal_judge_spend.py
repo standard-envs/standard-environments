@@ -164,6 +164,34 @@ def _terminal_case(
     return service, job, session, handle
 
 
+@pytest.mark.parametrize("marker", ["_ge_timeout_zero", "_ge_budget_zero"])
+async def test_a_complete_job_promotes_on_either_scored_zero_marker(
+    monkeypatch: pytest.MonkeyPatch, marker: str
+) -> None:
+    """A graded job can finish with a synthetic zero from any budget limit."""
+    gateway = Meter({})
+    job_id = uuid4()
+    job = _launchable(_job(_route(gateway, job_id)))
+    failed = RunHandle(job_id=job_id, status=RunStatus.FAILED, error="no reward")
+
+    async def find_counted_job(statement: Any) -> Any:
+        """Return the job if the worker's query considers its only zero marker."""
+        bindings = statement.compile(dialect=postgresql.dialect()).params
+        return job_id if marker in bindings.values() else None
+
+    session: Any = SimpleNamespace(scalar=AsyncMock(side_effect=find_counted_job))
+    monkeypatch.setattr(
+        worker_service, "jobs_with_every_attempt_failed", AsyncMock(return_value=set())
+    )
+
+    promoted = await _service(gateway)._promote_graded_agent_errors(
+        session, job, failed
+    )
+
+    assert promoted.status == RunStatus.SUCCEEDED
+    assert promoted.error is None
+
+
 async def test_a_failed_judge_spend_read_still_lets_ingest_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

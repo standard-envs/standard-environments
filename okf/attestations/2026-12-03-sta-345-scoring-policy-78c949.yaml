@@ -1,0 +1,21 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-345-scoring-policy"
+  at: "2026-12-03T19:12:49.624686Z"
+  kind: reread
+  status: pass
+  method: "Compared the trial scoring and Batch evidence sections with classify_agent_phase, budget_zero_key, classify_step_failures, Batch phase and source binding, results ingest, CLI admission and worker promotion."
+  details: "STA-345 counts typed provider refusals with zero calls and recognizes rewardless budget exhaustion while keeping the timeout metric and current one-machine pin limitation."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-345-scoring-policy"
+  at: "2026-12-03T19:12:49.624686Z"
+  kind: reread
+  status: pass
+  method: "Compared the trial scoring and Batch evidence sections with classify_agent_phase, budget_zero_key, classify_step_failures, Batch phase and source binding, results ingest, CLI admission and worker promotion."
+  details: "STA-345 counts typed provider refusals with zero calls and recognizes rewardless budget exhaustion while keeping the timeout metric and current one-machine pin limitation."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-345-scoring-policy"
+  at: "2026-12-03T19:12:51.157898Z"
+  kind: reread
+  status: pass
+  method: "Read Initial guides and the Read a trial failure-table rows against agent scoring, Batch evidence and the current Harbor one-machine path."
+  details: "Updated Read a trial on provider refusals, budget zeros and the current lane gap."

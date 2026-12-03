@@ -15,6 +15,7 @@ from uuid import UUID
 
 from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
 from ge_core.gcp_batch.manifest import BatchPhase
+from ge_core.harbor.attempt_outcome import ungraded_agent_error
 from ge_core.harbor.evidence import (
     LOCAL_EVIDENCE_SUBDIR,
     LOCAL_JOBS_SUBDIR,
@@ -519,7 +520,13 @@ def _trial_reason[P: TaskPath](
     expected_task_digests: frozenset[str] | None = None,
 ) -> _Reason | None:
     """Why *grader_trial* regrades none of *agent_trials*, or None when it does."""
-    if not _finished_grade(_read_json(grader_trial / "result.json")):
+    result = _read_json(grader_trial / "result.json")
+    graded = _finished_grade(result)
+    if not graded and (
+        result is None
+        or result.get("exception_info")
+        or not _has_started_verifier(result)
+    ):
         return "batch_grader_incomplete"
     lock = _read_json(grader_trial / "lock.json")
     if lock is None:
@@ -564,6 +571,14 @@ def _trial_reason[P: TaskPath](
             return "batch_source_trial_mismatch"
         if not same:
             return "batch_source_trial_mismatch"
+    if not graded:
+        agent_record = _read_json(agent_trial / "result.json")
+        if (
+            result is None
+            or agent_record is None
+            or not ungraded_agent_error(result, agent_record=agent_record)
+        ):
+            return "batch_grader_incomplete"
     return None
 
 
@@ -639,10 +654,17 @@ def inspect_batch_runs(
         if regrade:
             # Nothing here can vouch for the source job's agent phase, but a finished
             # grade is this job's own, so its files are read and the reason says so.
+            result = _read_json(trial_dir / "result.json")
+            readable = _finished_grade(result)
+            if not readable and result is not None and not result.get("exception_info"):
+                source_record = agent_phase_result(trial_dir)
+                readable = source_record is not None and ungraded_agent_error(
+                    result, agent_record=source_record
+                )
             classified[trial_id] = FilesystemEvidence(
                 "invalid",
                 "batch_regrade_agent_elsewhere",
-                _finished_grade(_read_json(trial_dir / "result.json")),
+                readable,
             )
             continue
         reason = (
