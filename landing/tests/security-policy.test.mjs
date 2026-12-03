@@ -42,7 +42,7 @@ test("the security policy is built at /security-policy/ with its sections and re
   let hasAboutLink = false;
   let hasFooterContactLink = false;
   for (const [anchor] of footer.matchAll(/<a\b[^>]*>/g)) {
-    assert.ok(/class="button"/.test(anchor), "policy footer links are not visibly styled as buttons");
+    assert.doesNotMatch(anchor, /class="[^"]*\bbutton\b/, "policy footer links are styled as buttons");
     hasAboutLink ||= /href="\/about\/"/.test(anchor);
     hasFooterContactLink ||= /href="\/contact\/"/.test(anchor);
   }

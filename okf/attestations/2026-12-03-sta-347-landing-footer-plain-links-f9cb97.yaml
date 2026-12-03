@@ -1,0 +1,19 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-347-landing-footer-plain-links"
+  at: "2026-12-03T16:57:29.651888Z"
+  kind: reread
+  status: pass
+  method: "Read the public-site paragraph of main-vm.md (the SiteFooter sentence) against landing/src/components/SiteFooter.astro and landing/src/styles/landing.css on this branch; the rest of the note was not reread."
+  details: "The footer sentence now lists Blog, About, Contact, Security and Terms as plain text links, the one exception to CLAUDE.md UI rule 1, and no longer lists Built on Harbor."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/sta-347-landing-footer-plain-links"
+  at: "2026-12-03T17:05:23.866852Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because CLAUDE.md changed; the change is UI rule 1's footer exception. Searched both notes for 'UI rule', 'button', 'footer', 'text link', 'landing' and 'SiteFooter': no line states UI rule 1 or footer styling (the landing lines describe how landing's check and tests run). The rest of both notes was not read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-347-landing-footer-plain-links"
+  at: "2026-12-03T17:05:23.866852Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because CLAUDE.md changed; the change is UI rule 1's footer exception. Searched both notes for 'UI rule', 'button', 'footer', 'text link', 'landing' and 'SiteFooter': no line states UI rule 1 or footer styling (the landing lines describe how landing's check and tests run). The rest of both notes was not read."
