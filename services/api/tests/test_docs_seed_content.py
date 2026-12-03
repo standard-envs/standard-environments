@@ -918,6 +918,8 @@ def test_studio_launch_guide_explains_endpoint_verification_recovery():
     assert "refuses to continue if the read fails or the endpoint was revoked" in text
     assert "Retry launch after a failed read" in text
     assert "select a model from another active endpoint" in text
+    assert "no longer available on that endpoint" in text
+    assert "select an available model and retry" in text
 
 
 def test_self_hosted_guide_states_the_copied_settings_budget():

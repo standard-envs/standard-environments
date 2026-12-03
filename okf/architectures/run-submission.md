@@ -2936,11 +2936,12 @@ the editor and certification check. The launcher also drops the handoff once the
 catches up or moves to an unrelated alias, the model leaves it, or the owner or
 controlled selection changes (and discards both late owner-detail replies and late
 owner-detail errors after a controlled selection change). Pending Studio refreshes,
-same-selection refresh failures, and superseded-model replays are scoped to the
-models used by the active launch so removed Studio models never delay or block an
-unrelated launch; same-selection refresh failures propagate even after an editor
-unmounts, and independent superseded endpoints re-fetch concurrently before
-reconciliation. Revoking the endpoint or
+same-selection refresh failures, and superseded-model replays (isolated in
+`web/src/app/(app)/runs/studio-launch-verification.ts`) are scoped to the models
+used by the active launch so removed Studio models never delay or block an
+unrelated launch; failed or superseded refreshes stay unverified across Retry
+launch until a fresh owner-detail read succeeds even after an editor unmounts, and
+independent superseded endpoints re-fetch concurrently before reconciliation. Revoking the endpoint or
 removing the model clears the editor. Ordinary page entry
 reads endpoints from Zero. Failed verification preserves the saved requested
 settings in the rebound editor. Applying or following a standalone load also

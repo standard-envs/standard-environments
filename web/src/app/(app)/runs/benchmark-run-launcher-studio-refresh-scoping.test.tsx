@@ -176,14 +176,20 @@ describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /*
     }
   });
 
-  it("refuses launch when a same-selection pending refresh rejects after the editor unmounts", /** P2: launch must propagate rejected pending refreshes for selected Studio models instead of swallowing them. */ async () => {
+  it("refuses launch and retries with fresh verification when a same-selection pending refresh rejects after the editor unmounts", /** P2 + P1: launch must propagate rejected refreshes and keep verification pending across Retry launch until a fresh detail read succeeds. */ async () => {
     const h = setupStudioHarness({ detailMode: "held", pick: "target", taskCount: 1 });
     const held1 = Promise.withResolvers<Response>();
+    let detailCalls = 0;
     const emptyDisplay = { ...h.oldDisplay, models: [] };
     const previousFetch = globalThis.fetch;
-    vi.stubGlobal("fetch", /** Hold selection A's detail GET so we can reject it after the editor unmounts. */ (input: RequestInfo | URL, init?: RequestInit) => {
+    vi.stubGlobal("fetch", /** Hold initial detail GET, then return empty models on retry verification. */ (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input).endsWith(`/settings/endpoints/${ENDPOINT_ID}`) && init?.method === "GET") {
-        return held1.promise;
+        detailCalls += 1;
+        if (detailCalls === 1) return held1.promise;
+        return Promise.resolve(Response.json({
+          ...emptyDisplay, endpoint_id: ENDPOINT_ID, created_at: CREATED_AT,
+          last_seen_at: null, revoked_at: null, status: "connected",
+        }));
       }
       return previousFetch(input, init);
     });
@@ -212,6 +218,12 @@ describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /*
       });
       expect(h.submit).not.toHaveBeenCalled();
       expect(screen.getByText(/Could not read the Studio endpoint/)).toBeVisible();
+      await act(/** Clicking Retry launch must perform a fresh owner-detail check instead of submitting unverified. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Retry launch" }));
+      });
+      expect(detailCalls).toBe(2);
+      expect(h.submit).not.toHaveBeenCalled();
+      expect(screen.getByText(/Studio model is no longer available/)).toBeVisible();
     } finally {
       held1.resolve(Response.json({ detail: "cleanup" }, { status: 503 }));
       h.cleanup();
