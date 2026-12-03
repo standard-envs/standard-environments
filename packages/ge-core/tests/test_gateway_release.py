@@ -356,7 +356,8 @@ def _gateway_applies(tmp_path: Path, runs: list[tuple[int, str, str]]) -> None:
         (tmp_path / "api" / f"{repo.replace('/', '_')}_deployments.json").read_text()
     )
     applies = [
-        {"id": id_, "sha": sha, "task": "gateway-release"} for id_, sha, _ in runs
+        {"id": id_, "sha": sha, "environment": "production", "task": "gateway-release"}
+        for id_, sha, _ in runs
     ]
     _api(tmp_path, f"{repo}/deployments", applies + listed)
     for id_, _, state in runs:

@@ -1355,7 +1355,10 @@ def _attempts(tmp_path: Path, runs: list[tuple[int, str, str]]) -> None:
     """Terraform apply attempts ahead of the recorded releases, newest first."""
     repo = "repos/davidbzyk/general-environments"
     listed = tmp_path / "api" / f"{repo.replace('/', '_')}_deployments.json"
-    attempts = [{"id": i, "sha": sha, "task": task} for i, sha, task in runs]
+    attempts = [
+        {"id": i, "sha": sha, "environment": "production", "task": task}
+        for i, sha, task in runs
+    ]
     _api(tmp_path, f"{repo}/deployments", attempts + json.loads(listed.read_text()))
 
 

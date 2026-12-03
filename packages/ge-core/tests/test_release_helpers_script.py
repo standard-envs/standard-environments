@@ -54,7 +54,7 @@ fi
 task=""
 [[ "$url" == *task=* ]] && task="${url##*task=}" && task="${task%%&*}"
 only='if ($env == "" and $task == "") then . else map(select(
-  ($env == "" or (.environment // $env) == $env)
+  ($env == "" or .environment == $env)
   and ($task == "" or .task == $task)
 )) end'
 jq --arg env "$env_name" --arg task "$task" "$only" "$file" | jq -r "$jq_filter"
@@ -100,10 +100,10 @@ def _github(tmp_path: Path) -> dict[str, str]:
         f"{repo}/deployments",
         [
             # Actions' own Deployment for the build job of the failed release.
-            {"id": 4, "sha": FAILED, "task": "deploy"},
-            {"id": 3, "sha": FAILED, "task": release},
-            {"id": 2, "sha": NEW, "task": release},
-            {"id": 1, "sha": OLD, "task": release},
+            {"id": 4, "sha": FAILED, "environment": "production", "task": "deploy"},
+            {"id": 3, "sha": FAILED, "environment": "production", "task": release},
+            {"id": 2, "sha": NEW, "environment": "production", "task": release},
+            {"id": 1, "sha": OLD, "environment": "production", "task": release},
         ],
     )
     for number, state in (
@@ -161,10 +161,10 @@ def test_a_later_release_of_the_same_head_supplies_its_billing_digest(
         tmp_path,
         f"{repo}/deployments",
         [
-            {"id": 6, "sha": newer, "task": release},
-            {"id": 5, "sha": migrated, "task": release},
-            {"id": 2, "sha": NEW, "task": release},
-            {"id": 1, "sha": OLD, "task": release},
+            {"id": 6, "sha": newer, "environment": "production", "task": release},
+            {"id": 5, "sha": migrated, "environment": "production", "task": release},
+            {"id": 2, "sha": NEW, "environment": "production", "task": release},
+            {"id": 1, "sha": OLD, "environment": "production", "task": release},
         ],
     )
     _api(tmp_path, f"{repo}/deployments/6/statuses", [{"state": "success"}])
@@ -221,10 +221,10 @@ def test_an_older_same_head_digest_is_kept_when_the_newest_omits_it(
         tmp_path,
         f"{repo}/deployments",
         [
-            {"id": 8, "sha": NEW, "task": release},
-            {"id": 7, "sha": target, "task": release},
-            {"id": 6, "sha": older, "task": release},
-            {"id": 5, "sha": OLD, "task": release},
+            {"id": 8, "sha": NEW, "environment": "production", "task": release},
+            {"id": 7, "sha": target, "environment": "production", "task": release},
+            {"id": 6, "sha": older, "environment": "production", "task": release},
+            {"id": 5, "sha": OLD, "environment": "production", "task": release},
         ],
     )
     _api(tmp_path, f"{repo}/deployments/8/statuses", [{"state": "success"}])
@@ -269,8 +269,8 @@ def test_a_later_digest_is_used_when_the_commits_own_release_omits_it(
         tmp_path,
         f"{repo}/deployments",
         [
-            {"id": 12, "sha": later, "task": release},
-            {"id": 11, "sha": schema, "task": release},
+            {"id": 12, "sha": later, "environment": "production", "task": release},
+            {"id": 11, "sha": schema, "environment": "production", "task": release},
         ],
     )
     _api(tmp_path, f"{repo}/deployments/12/statuses", [{"state": "success"}])
@@ -308,8 +308,8 @@ def test_the_commits_own_digest_wins_over_a_newer_same_head(
         tmp_path,
         f"{repo}/deployments",
         [
-            {"id": 22, "sha": newer, "task": release},
-            {"id": 21, "sha": schema, "task": release},
+            {"id": 22, "sha": newer, "environment": "production", "task": release},
+            {"id": 21, "sha": schema, "environment": "production", "task": release},
         ],
     )
     _api(tmp_path, f"{repo}/deployments/22/statuses", [{"state": "success"}])
@@ -340,9 +340,9 @@ def test_a_failed_read_of_a_same_head_candidate_is_not_an_older_digest(
         tmp_path,
         f"{repo}/deployments",
         [
-            {"id": 42, "sha": newer, "task": release},
-            {"id": 41, "sha": schema, "task": release},
-            {"id": 40, "sha": older, "task": release},
+            {"id": 42, "sha": newer, "environment": "production", "task": release},
+            {"id": 41, "sha": schema, "environment": "production", "task": release},
+            {"id": 40, "sha": older, "environment": "production", "task": release},
         ],
     )
     for number in (42, 41, 40):
@@ -380,9 +380,9 @@ def test_same_head_successes_that_name_no_billing_job_yield_no_digest(
         tmp_path,
         f"{repo}/deployments",
         [
-            {"id": 52, "sha": other, "task": release},
-            {"id": 51, "sha": schema, "task": release},
-            {"id": 50, "sha": schema, "task": release},
+            {"id": 52, "sha": other, "environment": "production", "task": release},
+            {"id": 51, "sha": schema, "environment": "production", "task": release},
+            {"id": 50, "sha": schema, "environment": "production", "task": release},
         ],
     )
     for number in (52, 51, 50):
@@ -506,16 +506,21 @@ def test_after_a_failed_migration_run_the_database_head_is_unknown(
     assert "approved-database-migrations.md" in done.stderr
 
 
-def test_schema_sha_reads_explicit_migration_and_ignores_other_tasks(
+def test_schema_sha_reads_only_explicit_production_migrations(
     github: dict[str, str], tmp_path: Path
 ) -> None:
-    """STA-245: schema-sha reads production task=database-migration and ignores
-    Actions' task=deploy on main's tip and other production release tasks."""
+    """STA-245: schema-sha selects only the migration task in production."""
     repo = "repos/davidbzyk/general-environments"
     _api(
         tmp_path,
         f"{repo}/deployments",
         [
+            {
+                "id": 24,
+                "sha": "e" * 40,
+                "environment": "database-migration-dev",
+                "task": "database-migration",
+            },
             {
                 "id": 23,
                 "sha": "c" * 40,
@@ -536,7 +541,7 @@ def test_schema_sha_reads_explicit_migration_and_ignores_other_tasks(
             },
         ],
     )
-    for id_ in (23, 22, 21):
+    for id_ in (24, 23, 22, 21):
         _api(tmp_path, f"{repo}/deployments/{id_}/statuses", [{"state": "success"}])
 
     done = _last(github, "schema-sha")
