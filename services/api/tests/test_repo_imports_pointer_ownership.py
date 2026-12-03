@@ -695,12 +695,16 @@ async def test_prefetch_scan_pointed_skips_unowned_manifest_without_reading_stor
         session,  # type: ignore[arg-type]
         storage,
         OWNER,
-        {"evals/demo": (pointer_entry,)},
+        {
+            "evals/demo-a": (pointer_entry,),
+            "evals/demo-b": (pointer_entry,),
+        },
         {pointer_entry.sha: stored_pointer},
         "ge-sk-",
     )
 
     assert stranger_manifest not in storage.prefix_reads
+    assert len(session.compiled_queries) == 1
 
 
 def test_allowed_pointer_manifests_sql_covers_visible_drafts_and_fork_parents() -> None:

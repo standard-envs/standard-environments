@@ -620,6 +620,8 @@ def _allowed_pointer_manifests_query(
             DraftRevision.manifest_digest.in_(wanted),
         )
     )
+    # Review note (STA-79): `tasks.digest` has a global UNIQUE constraint (`tasks.py`),
+    # so joining on `forked_from_digest == Task.digest` identifies the exact parent row.
     fork_parents = (
         sa.select(Task.archive_digest)
         .join(fork_task, fork_task.forked_from_digest == Task.digest)
@@ -693,6 +695,7 @@ async def _pointed(
     token: str | None = None,
     full_name: str | None = None,
     reads: asyncio.Semaphore | None = None,
+    allowed: AbstractSet[str] | None = None,
 ) -> dict[str, TreeEntry]:
     """The files the folder's `*.cas.toml` pointers name in the content store, by path;
     ValueError for a bad pointer, an unowned/missing manifest or a duplicate path."""
@@ -720,10 +723,11 @@ async def _pointed(
         return {}
     # STA-79 (2026-12-03): supersedes the 2026-10-14 no-owner-check note; only manifests
     # readable by *owner_id* or on their drafts/forks/fork-parents resolve.
-    allowed = await _allowed_pointer_manifests(
-        session, owner_id, {pointer.manifest for _, pointer in parsed}
-    )
-    await session.commit()
+    if allowed is None:
+        allowed = await _allowed_pointer_manifests(
+            session, owner_id, {pointer.manifest for _, pointer in parsed}
+        )
+        await session.commit()
     found: dict[str, TreeEntry] = {}
     for entry, pointer in parsed:
         if pointer.manifest not in allowed:
@@ -1148,12 +1152,28 @@ async def _scan_pointed(
 ) -> None:
     """Check once, one folder at a time, the files the page's pointers name that have
     no verdict yet; a folder its own read would refuse is skipped for that read."""
+    ready: list[tuple[str, Sequence[TreeEntry]]] = []
+    manifests: set[str] = set()
     for folder, files in listed.items():
         pointers = [e for e in files if e.path.endswith(POINTER_SUFFIX)]
         if not pointers or any(e.sha not in kept for e in pointers):
             continue
         try:
-            named = await _pointed(session, storage, owner_id, files, kept)
+            for entry in pointers:
+                raw = await _pointer_bytes(storage, entry, kept)
+                manifests.add(parse_pointer(entry.path, raw).manifest)
+        except (ValueError, FileNotFoundError):
+            continue
+        ready.append((folder, files))
+    if not ready:
+        return
+    allowed = await _allowed_pointer_manifests(session, owner_id, manifests)
+    await session.commit()
+    for folder, files in ready:
+        try:
+            named = await _pointed(
+                session, storage, owner_id, files, kept, allowed=allowed
+            )
             _check_limits([_layer(e) for e in [*files, *named.values()]])
         except (ValueError, FileNotFoundError, TooLarge, UploadRefused):
             continue
