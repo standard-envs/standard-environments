@@ -140,8 +140,9 @@ gcloud sql instances list --project=$P --account=$A --filter="name~drill" --form
 Save the program below as `drill_check.py` outside the repository, set `CHECK` to that
 file's absolute path, and run it from the repository root, whose environment has the
 Cloud SQL connector, `asyncpg` and LiteLLM 1.109.0. It refuses any clone whose name does
-not end in `-drill-<mmdd>`, and prints one JSON object of counts and timestamps. It exits
-non-zero when the app checks still cannot read `alembic_version` after the read grant.
+not end in `-drill-<mmdd>`, and prints one JSON object of counts and timestamps. When the
+app check cannot read `alembic_version`, because the read grant was refused or a reconnect
+did not help, the program prints what it did read and exits non-zero.
 
 ```sh
 CHECK=/absolute/path/outside/the/repo/drill_check.py
@@ -345,23 +346,23 @@ async def main() -> None:
             finally:
                 if not conn.is_closed():
                     await conn.close()
-        else:
-            sys.exit("alembic_version still unreadable after the read grant")
     finally:
         master = ""
         await connector.close_async()
     out.update(newest_report(out.pop("_newest", None), point))
     out["checks_seconds"] = round(time.monotonic() - started, 1)
     print(json.dumps(out, indent=1, default=str))
+    if kind == "app" and "alembic_version" not in out:
+        sys.exit("alembic_version unreadable: the app check did not finish")
 
 
 asyncio.run(main())
 ```
 
 Two things changed after the 2026-12-03 run, and the checks themselves did not. The
-clone-name check was fixed to `-drill-1203` and now accepts any `-drill-<mmdd>`. A second
-failed reconnect used to end the loop and print partial JSON with exit code 0, and now
-stops the program with an error.
+clone-name check was fixed to `-drill-1203` and now accepts any `-drill-<mmdd>`. An
+unreadable `alembic_version`, after a refused read grant or a second failed reconnect,
+used to print partial JSON with exit code 0; the program now exits non-zero after it.
 
 ## 2026-12-03 results
 
