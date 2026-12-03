@@ -135,6 +135,13 @@ def _artifact_available(trial: Trial, source_job: JobSubmission | None) -> bool:
     )
 
 
+def _is_zero_cost(agent: str) -> bool:
+    """Whether *agent* makes no model call (`nop`), so it needs no stored credential."""
+    from ge_api.services.jobs import ZERO_COST_NATIVE_AGENTS
+
+    return agent in ZERO_COST_NATIVE_AGENTS
+
+
 async def _resolve_analysis_credential(
     session: AsyncSession,
     *,
@@ -147,7 +154,7 @@ async def _resolve_analysis_credential(
 ) -> UUID | None:
     """The one credential id this analysis will use (None for `nop`), resolved
     once before the duplicate check so launch and comparison cannot disagree."""
-    if agent == "nop":
+    if _is_zero_cost(agent):
         return None
     if credential_id is None and agent == (source_agent or trial.agent_name):
         credential_id = source_job.credential_for(CredentialRole.AGENT)
@@ -501,7 +508,7 @@ def _credential_required(agent: str, source_job: JobSubmission | None) -> bool:
     """Whether `enqueue_trial_analysis` funds *agent* from a stored credential: not
     `nop`, and not a platform gateway route."""
     route = source_job.gateway_route if source_job is not None else None
-    return agent != "nop" and (route is None or route.is_byok)
+    return not _is_zero_cost(agent) and (route is None or route.is_byok)
 
 
 async def trial_analysis_readiness(
@@ -551,7 +558,7 @@ async def trial_analysis_readiness(
                 "name an exact model to launch"
             ),
         )
-    if agent == "nop":
+    if _is_zero_cost(agent):
         return AnalysisReadiness(
             artifact_available=True,
             agent=agent,

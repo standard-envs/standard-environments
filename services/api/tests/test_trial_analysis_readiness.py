@@ -25,7 +25,7 @@ from trial_analysis_support import (
 )
 
 from ge_api.db.tables import JobCredential, JobSubmission, Trial, TrialAnalysis
-from ge_api.services import trial_analysis
+from ge_api.services import jobs, trial_analysis
 from ge_api.services.credentials import CredentialUnusable
 from ge_api.services.owner_key_spend import OWNER_KEYS_SPEND_REFUSAL
 from ge_api.services.trial_analysis import (
@@ -267,6 +267,29 @@ async def test_the_nop_agent_is_runnable_without_a_credential() -> None:
     readiness = await _readiness(_reads(source), trial)
 
     assert readiness == _expected(agent="nop", credential_required=False, runnable=True)
+
+
+async def test_readiness_and_launch_share_one_zero_cost_agent_policy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Moving an agent into the zero-cost registry frees both readiness and launch
+    of a stored credential, so neither keeps its own copy of the `nop` rule."""
+    monkeypatch.setattr(jobs, "ZERO_COST_NATIVE_AGENTS", frozenset({"goose"}))
+    source = _source()
+    trial = _trial_of(source)
+
+    readiness = await _readiness(_reads(source), trial)
+    resolved = await trial_analysis._resolve_analysis_credential(
+        cast(AsyncSession, _reads(source)),
+        agent="goose",
+        trial=trial,
+        source_job=source,
+        credential_id=None,
+        submitted_by=USER,
+    )
+
+    assert readiness == _expected(credential_required=False, runnable=True)
+    assert resolved is None
 
 
 async def test_readiness_follows_the_previous_analysis_to_its_route() -> None:
