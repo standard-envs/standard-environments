@@ -494,8 +494,9 @@ async def _store_creators(
     """Rewrite each creator's *asked* families holding their private trial and drop the
     creator rows of the rest: a creator keeps rows only where their pool differs."""
     # Review finding (STA-254 pre-push, a creator who left keeps stale rows) does not
-    # hold: no reader names a creator `with_creators` no longer lists, and their return
-    # deletes their rows (`unstore_new_creator`) before the rebuild stores them again.
+    # hold: no build names a creator `with_creators` no longer lists, a read reads them
+    # live (`dataset_read_evidence`), and their return deletes their rows
+    # (`unstore_new_creator`) before the rebuild stores them again.
     if not creators:
         return
     every = {family for families in asked.values() for family in families}

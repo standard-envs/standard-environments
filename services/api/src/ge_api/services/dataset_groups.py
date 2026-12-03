@@ -536,7 +536,10 @@ async def preview_dataset_group(
         0,
         (),
         await dataset_read_evidence(
-            session, dataset_id, _pool_creator(None, body.kind, principal.user_id)
+            session,
+            dataset_id,
+            _pool_creator(None, body.kind, principal.user_id),
+            principal,
         ),
     )
 
@@ -615,6 +618,9 @@ async def dataset_group_page(
         offset=offset,
         sort=sort,
         evidence=await dataset_read_evidence(
-            session, dataset_id, _pool_creator(row, row.kind, principal.user_id)
+            session,
+            dataset_id,
+            _pool_creator(row, row.kind, principal.user_id),
+            principal,
         ),
     )

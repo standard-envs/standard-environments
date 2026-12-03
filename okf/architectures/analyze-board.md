@@ -613,13 +613,19 @@ whose evidence parts are missing or damaged or whose page schema is older, and t
 benchmark, dataset group and setup previews. Until STA-156 each of these read live, logged
 `leaderboard_live_read reason=viewer|revision|preview|no_group|unstored|dropped|evidence|schema|default`.
 A fold that would be wrong still reads live, logged `leaderboard_live_read kind= owner=
-reason=` (`reads_live`): `totals` while the owner has no totals rows, or a creator's private
-families are unstored (`folded_evidence` returns None). This is the one live branch that
-stays: it lasts only from a deploy until the score worker's start pass stores the owner, or
-belongs to an owner with no attempts, whose live read is empty and cheap. Two more read live
-until STA-156b: a custom benchmark reader other than its owner, logged `viewer`, whose scope
-may be narrower than the owner's per run, trial and task (custom benchmark Standard, legacy and
-setup pages); and the two round-gap GETs (`/leaderboard/round-gap`), which read live whenever
+reason=` (`reads_live`). `totals`: the owner has no totals rows (`folded_evidence` returns
+None), a creator's private families are unstored, or a creator has no saved custom group or
+setup on the dataset, so no drain keeps their rows current (`dataset_read_evidence`).
+`viewer`: the reader may not read a trial the fold holds (`trial_set_readable`, the stored
+page's rule; a fold holds its last drain's trials, as a page does, so a trial made private
+since stays in it until that drain), or a setup read names no reader. Most of these last only
+from a deploy until the score worker's start pass stores the owner, or until a drain catches
+up; a few stay: a creator's preview with no saved custom group or setup, a private family
+whose trial's lineage root is out of scope (it stores no rows), and a dataset whose community
+pool has no attempts while a creator's has some. Two more read live until STA-156b: a custom
+benchmark reader other than its owner, logged `viewer`, whose scope may be narrower than the
+owner's per run, trial and task (custom benchmark Standard, legacy and setup pages); and the
+two round-gap GETs (`/leaderboard/round-gap`), logged `round_gap`, which read live whenever
 the board is marked, updating or stale, since a fold taken while a run's totals land could
 offer an already-covered task. The `reason=preview` log that preceded a 409 for an unsaved
 group is gone too, and the groups summary's fallback, which scores nothing, logs nothing.

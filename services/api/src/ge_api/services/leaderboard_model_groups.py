@@ -726,7 +726,9 @@ async def _read_evidence(
     if owner.kind == "custom":
         assert owner.principal is not None
         creator = owner.principal.user_id
-    return await dataset_read_evidence(session, owner.owner_id, creator)
+    return await dataset_read_evidence(
+        session, owner.owner_id, creator, owner.principal
+    )
 
 
 async def model_group_page(

@@ -1738,7 +1738,8 @@ saved group's new trials when its runs finish (`okf/architectures/analyze-board.
 groups"); anyone who may edit the benchmark may change it.
 A validated legacy group preview uses the same legacy scorer as an ordinary
 leaderboard read, preserving its source, task selection and version matching.
-Both preview modes retain the shared admission; they compute live.
+Both preview modes retain the shared admission; they score the owner's folded totals
+(STA-156, `okf/architectures/analyze-board.md`).
 `GET /custom-benchmarks/{id}/leaderboard` accepts `group_id`, `partition_id` and `sort`.
 Each saved group is a `leaderboard_groups` row: `kind` is `benchmark`,
 `custom_benchmark_id` names the benchmark, `position` is its place in the list, and the
@@ -2199,10 +2200,10 @@ on the six evidence scans of the live read (2026-10-27: on production 3 of 36 li
 returned 503 and the median was 2.1 s, all inside `UPDATE job_submissions` stalls). The
 owner gets the stored page, with `computed_at` set. So does a viewer who reads every
 trial and task it covers and sees exactly the runs the owner's page was built from
-(every run it names in any partition, and none the owner does not see). Anyone else, a named
-`revision`, the unsaved-group preview, a partition or group with no stored page yet, and
-the legacy read with `group_id` omitted get the live computation, unchanged and with no
-`computed_at`; nobody is refused. `scores_updating` and `scores_stale` are read when the
+(every run it names in any partition, and none the owner does not see). A named `revision`, the unsaved-group preview, a
+partition or group with no stored page yet, and the legacy read with `group_id` omitted score
+the owner's folded totals (STA-156), with no `computed_at`; anyone else gets the live
+computation until STA-156b; nobody is refused. `scores_updating` and `scores_stale` are read when the
 page is read, and `scores_updating` stays on until the rebuild has stored the new scores
 (a queued change or a stale mark on the board, held in the stored row by triggers, so a Zero-served page shows it too). A stored page is not recalculated per viewer, so a viewer who sees a run the owner does
 not (their own owner-only or draft run), or cannot see a run the page names in another
@@ -2228,7 +2229,9 @@ Since STA-155 (2026-12-03) a board build gives the legacy matcher and the compar
 the benchmark's stored totals folded back into attempts (`leaderboard_totals.
 folded_evidence`, in `okf/architectures/analyze-board.md`) in place of the live evidence;
 the matcher then reads each attempt's task digest, job and task name from that evidence
-instead of joining `trials`. GET reads still score live.
+instead of joining `trials`. Since STA-156 a GET read the store does not answer scores
+those folded totals too, apart from a reader other than the owner and the round-gap GETs,
+which read live until STA-156b.
 Serialization stays inside admission. Saved comparisons filter, partition and count
 their evidence in SQL too, with the exclusion reasons in this precedence: run group,
 task family, version range, harness, harness version, model ("Model not allowed",

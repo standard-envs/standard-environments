@@ -287,28 +287,60 @@ async def benchmark_read_evidence(
     if principal.user_id != benchmark.owner_id:
         reads_live(("benchmark", benchmark.benchmark_id), "viewer")
         return None
-    return await _read_folded(session, ("benchmark", benchmark.benchmark_id, ""))
+    return await _read_folded(
+        session, ("benchmark", benchmark.benchmark_id, ""), principal
+    )
 
 
 async def dataset_read_evidence(
-    session: AsyncSession, dataset_id: UUID, creator: str
+    session: AsyncSession, dataset_id: UUID, creator: str, principal: Principal | None
 ) -> sa.CTE | None:
-    """A dataset's folded totals, the community's or *creator*'s own pool, the same
-    for every reader; None, logged, while that pool has no rows."""
-    return await _read_folded(session, ("dataset", dataset_id, creator))
+    """A dataset's folded totals, the community's or *creator*'s own pool; None, logged,
+    while that pool keeps no rows or for a reader it does not serve."""
+    if principal is None:
+        reads_live(("dataset", dataset_id), "viewer")
+        return None
+    if creator and not await _keeps_creator_rows(session, dataset_id, creator):
+        reads_live(("dataset", dataset_id), "totals")
+        return None
+    return await _read_folded(session, ("dataset", dataset_id, creator), principal)
+
+
+async def _keeps_creator_rows(
+    session: AsyncSession, dataset_id: UUID, creator: str
+) -> bool:
+    """Whether a drain keeps *creator*'s rows on the dataset current: only while they
+    have a saved custom group or setup there (`with_creators`, `_store_creators`)."""
+    from ge_api.services.leaderboard_totals import with_creators
+
+    listed = await with_creators(session, [("dataset", dataset_id)])
+    return ("dataset", dataset_id, creator) in listed
 
 
 async def _read_folded(
-    session: AsyncSession, owner: tuple[str, UUID, str]
+    session: AsyncSession, owner: tuple[str, UUID, str], principal: Principal
 ) -> sa.CTE | None:
-    """*owner*'s folded totals; None, logged, while it has none: before the score
-    worker's start pass stores it, or with no attempts, whose live read is empty."""
+    """*owner*'s folded totals; None, logged, while it has none (before the start pass
+    stores it, or ever with no attempts) or a trial in it is hidden from *principal*."""
     from ge_api.services.leaderboard_totals import folded_evidence
 
     folded = await folded_evidence(session, owner)
     if folded is None:
         reads_live((owner[0], owner[1]), "totals")
+        return None
+    if not await _reads_folded_trials(session, principal, folded):
+        reads_live((owner[0], owner[1]), "viewer")
+        return None
     return folded
+
+
+async def _reads_folded_trials(
+    session: AsyncSession, principal: Principal, folded: sa.CTE
+) -> bool:
+    """Whether *principal* reads every trial *folded* holds: its last drain's trials,
+    as a stored page's, so the stored page's rule applies (`trial_set_readable`)."""
+    trial_ids = await session.scalars(sa.select(folded.c.trial_id).distinct())
+    return await trial_set_readable(session, principal, frozenset(trial_ids))
 
 
 def building_page[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPage)](

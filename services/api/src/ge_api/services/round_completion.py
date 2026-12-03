@@ -117,7 +117,7 @@ from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_groups import RunGroupRefused, execution_snapshot
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.skill_overlays import own_overlay_like
-from ge_api.services.stored_leaderboard import stored_leaderboard_page
+from ge_api.services.stored_leaderboard import reads_live, stored_leaderboard_page
 from ge_api.services.task_access import public_benchmark, visible_to
 from ge_api.services.trial_policy import complete_grade
 from ge_api.services.visibility import job_evidence_allowed, trial_evidence_allowed
@@ -924,6 +924,7 @@ async def _gap_page(
         and stored.task_keys
     ):
         return stored.with_scored([*stored.items, *stored.incomplete], stored.task_keys)
+    reads_live(("benchmark", benchmark.benchmark_id), "round_gap")
     return await benchmark_leaderboard(
         session,
         benchmark,
@@ -1029,6 +1030,8 @@ async def _model_gap_page(
     ):
         rows: list[BenchmarkLeaderboardRow] = list(stored.items)
         return stored.with_scored(rows, task_keys)
+    kind = "dataset" if context.owner.benchmark is None else "benchmark"
+    reads_live((kind, context.owner.owner_id), "round_gap")
     return await model_group_page(
         session, context, limit=1, include_usage=False, use_prepared=False
     )

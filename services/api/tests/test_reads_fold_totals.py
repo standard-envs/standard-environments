@@ -39,10 +39,13 @@ def _sql(evidence: sa.CTE) -> str:
 
 @pytest.fixture
 def stored(monkeypatch) -> AsyncMock:
-    """Every owner asked about holds totals rows, and no creator has a private gap."""
+    """Every owner asked about holds totals rows, no creator has a private gap or lacks
+    a saved group, and the reader reads every folded trial."""
     owners = AsyncMock(side_effect=lambda session, wanted: set(wanted))
     monkeypatch.setattr(leaderboard_totals, "stored_owners", owners)
     monkeypatch.setattr(leaderboard_totals, "_private_gaps", AsyncMock(return_value={}))
+    for name in ("_keeps_creator_rows", "_reads_folded_trials"):
+        monkeypatch.setattr(stored_leaderboard, name, AsyncMock(return_value=True))
     return owners
 
 
@@ -314,3 +317,137 @@ async def test_a_stored_read_that_does_not_answer_logs_no_live_read(
 
     assert unread == [None, None, None]
     assert caplog.messages == []
+
+
+@pytest.mark.parametrize("listed", [True, False])
+async def test_a_creator_with_no_saved_group_or_setup_reads_live(
+    monkeypatch, caplog, listed
+):
+    """A creator keeps current rows only while a saved custom group or setup lists them,
+    so a preview by one with none, whose old rows no drain rewrites, reads live."""
+    dataset_id = uuid4()
+    monkeypatch.setattr(
+        leaderboard_totals,
+        "stored_owners",
+        AsyncMock(side_effect=lambda session, wanted: set(wanted)),
+    )
+    monkeypatch.setattr(leaderboard_totals, "_private_gaps", AsyncMock(return_value={}))
+    creators = [("dataset", dataset_id, "")]
+    if listed:
+        creators.append(("dataset", dataset_id, "creator-9"))
+    monkeypatch.setattr(
+        leaderboard_totals, "with_creators", AsyncMock(return_value=creators)
+    )
+    monkeypatch.setattr(
+        stored_leaderboard, "_reads_folded_trials", AsyncMock(return_value=True)
+    )
+    caplog.set_level(logging.INFO, logger=stored_leaderboard.__name__)
+
+    evidence = await stored_leaderboard.dataset_read_evidence(
+        SimpleNamespace(), dataset_id, "creator-9", OWNER
+    )
+
+    if listed:
+        _assert_folded(evidence)
+        assert caplog.messages == []
+    else:
+        assert evidence is None
+        assert caplog.messages == [
+            f"leaderboard_live_read kind=dataset owner={dataset_id} reason=totals"
+        ]
+
+
+@pytest.mark.parametrize("readable", [True, False])
+@pytest.mark.parametrize("kind", ["benchmark", "dataset"])
+async def test_a_reader_hidden_from_a_folded_trial_reads_live(
+    monkeypatch, caplog, kind, readable
+):
+    """A fold holds its last drain's trials, as a stored page does, so a reader refused
+    one of them (made private since) reads live, as the stored page refuses them."""
+    monkeypatch.setattr(
+        leaderboard_totals,
+        "stored_owners",
+        AsyncMock(side_effect=lambda session, wanted: set(wanted)),
+    )
+    trials = [uuid4(), uuid4()]
+    session = SimpleNamespace(scalars=AsyncMock(return_value=iter(trials)))
+    check = AsyncMock(return_value=readable)
+    monkeypatch.setattr(stored_leaderboard, "trial_set_readable", check)
+    caplog.set_level(logging.INFO, logger=stored_leaderboard.__name__)
+    owner_id = uuid4()
+
+    if kind == "benchmark":
+        benchmark = SimpleNamespace(benchmark_id=owner_id, owner_id=OWNER.user_id)
+        evidence = await stored_leaderboard.benchmark_read_evidence(
+            session, benchmark, OWNER
+        )
+    else:
+        evidence = await stored_leaderboard.dataset_read_evidence(
+            session, owner_id, "", OWNER
+        )
+
+    check.assert_awaited_once_with(session, OWNER, frozenset(trials))
+    asked = str(
+        session.scalars.await_args.args[0].compile(dialect=postgresql.dialect())
+    )
+    assert "leaderboard_task_totals" in asked and "trial_id" in asked
+    if readable:
+        _assert_folded(evidence)
+        assert caplog.messages == []
+    else:
+        assert evidence is None
+        assert caplog.messages == [
+            f"leaderboard_live_read kind={kind} owner={owner_id} reason=viewer"
+        ]
+
+
+async def test_a_setup_read_with_no_reader_reads_live(monkeypatch, caplog, stored):
+    """A dataset setup read naming no reader, whom no fold's trials can be checked
+    against, reads live, as its stored page answers no such reader."""
+    caplog.set_level(logging.INFO, logger=stored_leaderboard.__name__)
+    dataset_id = uuid4()
+
+    evidence = await stored_leaderboard.dataset_read_evidence(
+        SimpleNamespace(), dataset_id, "", None
+    )
+
+    assert evidence is None
+    assert caplog.messages == [
+        f"leaderboard_live_read kind=dataset owner={dataset_id} reason=viewer"
+    ]
+
+
+@pytest.mark.parametrize("model", [False, True])
+async def test_a_round_gap_that_reads_live_logs_it(monkeypatch, caplog, model):
+    """A round-gap GET the store does not answer reads live (until STA-156b) and logs
+    `leaderboard_live_read reason=round_gap`, as every other live read does."""
+    from ge_api.services import round_completion
+
+    caplog.set_level(logging.INFO, logger=stored_leaderboard.__name__)
+    benchmark = SimpleNamespace(benchmark_id=uuid4(), owner_id=OWNER.user_id)
+    live = object()
+    if model:
+        context = _setup(ModelGroupOwner(uuid4(), OWNER, None, "public"))
+        monkeypatch.setattr(round_completion, "setup_families", lambda _: {})
+        monkeypatch.setattr(
+            round_completion, "_stored_model_page", AsyncMock(return_value=None)
+        )
+        monkeypatch.setattr(
+            round_completion, "model_group_page", AsyncMock(return_value=live)
+        )
+        page = await round_completion._model_gap_page(SimpleNamespace(), context)
+        owner = f"kind=dataset owner={context.owner.owner_id}"
+    else:
+        monkeypatch.setattr(
+            round_completion, "stored_leaderboard_page", AsyncMock(return_value=None)
+        )
+        monkeypatch.setattr(
+            round_completion, "benchmark_leaderboard", AsyncMock(return_value=live)
+        )
+        page = await round_completion._gap_page(
+            SimpleNamespace(), OWNER, benchmark, None, None
+        )
+        owner = f"kind=benchmark owner={benchmark.benchmark_id}"
+
+    assert page is live
+    assert caplog.messages == [f"leaderboard_live_read {owner} reason=round_gap"]
