@@ -643,7 +643,7 @@ def test_the_gate_setup_script_finds_runuser_under_the_sandbox_path():
 
     script = Path(__file__).resolve().parents[4] / "images" / "plugin-run" / "start-test-postgres.sh"
     lines = script.read_text().splitlines()
-    setup = "\n".join(lines[: next(i for i, line in enumerate(lines) if line.startswith("cluster="))])
+    setup = "\n".join(lines[: next(i for i, line in enumerate(lines) if line.startswith('if [ "$(id -u)"'))])
     done = subprocess.run(
         ["sh", "-c", setup + '\necho "$PATH"'], env={"PATH": SANDBOX_PATH}, capture_output=True, text=True, check=True
     )

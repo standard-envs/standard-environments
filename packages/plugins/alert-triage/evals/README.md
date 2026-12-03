@@ -326,8 +326,9 @@ Open:
   git), so no hosted run builds the sidecar yet;
 - no trial has yet run the fixer against the world's Codex card or the receipt checker served on
   top: both are shown by tests only;
-- the target's `gate_setup` runs `start-test-postgres`, which needs root, as the agent's user
-  `triage`, so a publish ends `needs_you` before its push.
+- the target's `gate_setup` runs `start-test-postgres` as the agent's user `triage`, which
+  since STA-318 exits 0 only when a cluster already answers as `ge`; `start.sh` starts none yet
+  (STA-302), so a publish still ends `needs_you` before its push.
 
 `/var/world` as the artifacts' path inside a step's separate verifier is
 the benchmark-builder task's and is not yet seen in a trial. A failed closing hook does not stop

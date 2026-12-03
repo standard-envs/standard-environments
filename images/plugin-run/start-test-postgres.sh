@@ -6,6 +6,15 @@ set -eu
 # A role's PATH has no sbin, where Debian keeps runuser; this root-only setup adds it.
 PATH="/usr/local/sbin:/usr/sbin:/sbin:$PATH"
 export PATH
+# Only root can start a cluster, so a non-root caller (the eval's `triage`) finds one root started or fails.
+if [ "$(id -u)" != 0 ]; then
+  if PGPASSWORD=ge psql -q -w -h 127.0.0.1 -U ge -d postgres -c 'SELECT 1' >/dev/null; then
+    echo "start-test-postgres: not root; a cluster already answers on 127.0.0.1:5432 as ge, left alone"
+    exit 0
+  fi
+  echo "start-test-postgres: not root and no cluster answers on 127.0.0.1:5432 as ge; root must start it" >&2
+  exit 1
+fi
 cluster=$(pg_lsclusters --no-header | awk 'NR == 1 { print $1, $2 }')
 if [ -z "$cluster" ]; then
   pg_createcluster "$(ls /usr/lib/postgresql | sort -n | tail -n 1)" main
