@@ -71,3 +71,34 @@ test('activity count queries answer for audience:owner within 30 days and return
     assert.deepEqual(await runFor(name, ['audience:evidence', 'user:dev']), []);
   }
 });
+
+test('compute usage reads answer the owner one month and its waiting rebuilds, and nobody else', async () => {
+  const {db, delegate} = replica();
+  db.exec('CREATE TABLE "computeUsageViewState" ("id" TEXT PRIMARY KEY, "ready" INTEGER, "monthIndex" TEXT, "ownerKey" TEXT)');
+  db.exec('CREATE TABLE "computeUsageMonthViews" ("month" TEXT PRIMARY KEY, "document" TEXT, "ownerKey" TEXT)');
+  db.exec('CREATE TABLE "computeUsageMarkupViews" ("markupId" TEXT PRIMARY KEY, "multiplier" TEXT, "effectiveFrom" TEXT, "ownerKey" TEXT)');
+  db.exec('CREATE TABLE "computeUsageMonthAsks" ("askId" REAL PRIMARY KEY, "month" TEXT, "ownerKey" TEXT)');
+  db.exec('CREATE TABLE "computeUsageViewAsks" ("askId" REAL PRIMARY KEY, "month" TEXT, "ownerKey" TEXT)');
+  db.exec(`INSERT INTO "computeUsageViewState" VALUES ('months', 1, '[]', 'audience:owner')`);
+  db.exec(`INSERT INTO "computeUsageMonthViews" VALUES ('2026-10', '{}', 'audience:owner'), ('2026-11', '{}', 'audience:owner')`);
+  db.exec(`INSERT INTO "computeUsageMarkupViews" VALUES ('m1', '1.35', '2026-08-01', 'audience:owner')`);
+  db.exec(`INSERT INTO "computeUsageMonthAsks" VALUES (1, '2026-11', 'audience:owner'), (2, '2026-11', 'audience:owner'), (3, '2026-10', 'audience:owner')`);
+  db.exec(`INSERT INTO "computeUsageViewAsks" VALUES (1, NULL, 'audience:owner'), (2, '2026-10', 'audience:owner')`);
+  /** Run one compute usage query for *keys*. */
+  const runFor = (name: string, args: object, keys: string[]): Promise<any[]> =>
+    delegate.run(mustGetQuery(queries, name).fn({args: args as any, ctx: {userId: 'u1', keys} as any}) as any) as Promise<any[]>;
+  const owner = ['audience:owner'];
+  const month = {month: '2026-11'};
+  assert.deepEqual((await runFor('computeUsage.month', month, owner)).map(/** The view's month. */ (row: any) => row.month), ['2026-11']);
+  assert.deepEqual((await runFor('computeUsage.pendingMonths', month, owner)).map(/** The ask's month. */ (row: any) => row.month), ['2026-11']);
+  // The ask with no month rebuilds every month, so 2026-11 waits on it while no ask names 2026-11.
+  assert.deepEqual((await runFor('computeUsage.pendingViews', month, owner)).map(/** The ask's id. */ (row: any) => row.askId), [1]);
+  db.exec('DELETE FROM "computeUsageViewAsks" WHERE "askId" = 1');
+  assert.deepEqual(await runFor('computeUsage.pendingViews', month, owner), []);
+  assert.equal((await runFor('computeUsage.index', {}, owner)).length, 1);
+  assert.equal((await runFor('computeUsage.markups', {}, owner)).length, 1);
+  for (const [name, args] of [['computeUsage.index', {}], ['computeUsage.month', month], ['computeUsage.markups', {}],
+    ['computeUsage.pendingMonths', month], ['computeUsage.pendingViews', {month: '2026-10'}]] as const) {
+    assert.deepEqual(await runFor(name, args, ['audience:evidence', 'user:dev']), [], name);
+  }
+});

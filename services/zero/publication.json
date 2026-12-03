@@ -312,6 +312,48 @@
       ]
     },
     {
+      "table": "compute_usage_markup_views",
+      "columns": [
+        "effective_from",
+        "markup_id",
+        "multiplier",
+        "owner_key"
+      ]
+    },
+    {
+      "table": "compute_usage_month_asks",
+      "columns": [
+        "ask_id",
+        "month",
+        "owner_key"
+      ]
+    },
+    {
+      "table": "compute_usage_month_views",
+      "columns": [
+        "document",
+        "month",
+        "owner_key"
+      ]
+    },
+    {
+      "table": "compute_usage_view_asks",
+      "columns": [
+        "ask_id",
+        "month",
+        "owner_key"
+      ]
+    },
+    {
+      "table": "compute_usage_view_state",
+      "columns": [
+        "id",
+        "month_index",
+        "owner_key",
+        "ready"
+      ]
+    },
+    {
       "table": "credential_vault_options",
       "columns": [
         "display_facts",

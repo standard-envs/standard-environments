@@ -118,6 +118,8 @@ function withOrgMembers(rows: Query<'orgs', Schema>) {
 // only about 7,000 account ids fill zero-cache's 256 KiB transform body, and no incident calls for it (Code rule 12).
 /** The account ids a page shows: the identity provider's text, with no maximum, as no incident asks for one (Code rule 12). */
 const personNamesArgs = z.strictObject({userIds: z.array(z.string().min(1)).min(1)});
+/** One compute usage month, in the `YYYY-MM` form the REST month routes accept. */
+const usageMonthArgs = z.strictObject({month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/)});
 // Review (REST's page-size cap): a client can request more windows even with a cap, and no measured incident calls for one here (Code rule 12).
 /** A bounded definitions window, starting after the previous window's last row. */
 export const pipelineDefinitionsArgs = z.strictObject({limit: z.int().positive(), start: z.strictObject({
@@ -170,6 +172,8 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'campaigns.get': campaignArgs, 'campaigns.viewport': campaignViewportArgs, 'campaigns.tasks': campaignArgs, 'campaigns.comparison': campaignArgs, 'people.names': personNamesArgs,
   'people.accounts': viewerArgs, 'people.invitations': viewerArgs, 'people.state': viewerArgs,
   'activity.inFlight': viewerArgs, 'activity.inFlightDeltas': viewerArgs, 'activity.launches': viewerArgs,
+  'computeUsage.index': viewerArgs, 'computeUsage.month': usageMonthArgs, 'computeUsage.markups': viewerArgs,
+  'computeUsage.pendingMonths': usageMonthArgs, 'computeUsage.pendingViews': usageMonthArgs,
   'customBenchmarks.get': benchmarkArgs, 'customBenchmarks.community': viewerArgs,
   'datasets.list': viewerArgs, 'datasets.get': datasetArgs,
   'datasets.facets': viewerArgs, 'datasets.facetState': viewerArgs,
@@ -607,6 +611,35 @@ export const queries = defineQueries({
       // `maintain_activity_counts` prunes >30d rows in Postgres (replicated as deletes to open tabs)
       // and `activityFromZero` + the one-shot expiry timer exclude expired buckets without polling.
       const rows = zql.activityLaunchBuckets.where('bucketAt', '>=', Date.now() - ACTIVITY_WINDOW_MS);
+      return keys ? rows.where('ownerKey', 'IN', keys) : rows;
+    }),
+  },
+  computeUsage: {
+    // Every row carries the owner key, so a dev or a revoked owner is sent none of the books.
+    index: defineQuery(viewerArgs, /** The owner's month index and whether its backfill finished. */ ({ctx}) => {
+      const keys = ctx.keys;
+      const rows = zql.computeUsageViewState;
+      return keys ? rows.where('ownerKey', 'IN', keys) : rows;
+    }),
+    month: defineQuery(usageMonthArgs, /** One month's stored document, before markup. */ ({args, ctx}) => {
+      const keys = ctx.keys;
+      const rows = zql.computeUsageMonthViews.where('month', args.month);
+      return keys ? rows.where('ownerKey', 'IN', keys) : rows;
+    }),
+    markups: defineQuery(viewerArgs, /** Every markup row, future effective dates included. */ ({ctx}) => {
+      const keys = ctx.keys;
+      const rows = zql.computeUsageMarkupViews;
+      return keys ? rows.where('ownerKey', 'IN', keys) : rows;
+    }),
+    pendingMonths: defineQuery(usageMonthArgs, /** One waiting rewrite of the month's lines, if any. */ ({args, ctx}) => {
+      const keys = ctx.keys;
+      const rows = zql.computeUsageMonthAsks.where('month', args.month).limit(1);
+      return keys ? rows.where('ownerKey', 'IN', keys) : rows;
+    }),
+    pendingViews: defineQuery(usageMonthArgs, /** One waiting rebuild of the month's view, or of every month's. */ ({args, ctx}) => {
+      const keys = ctx.keys;
+      const rows = zql.computeUsageViewAsks
+        .where(({cmp, or}) => or(cmp('month', args.month), cmp('month', 'IS', null))).limit(1);
       return keys ? rows.where('ownerKey', 'IN', keys) : rows;
     }),
   },

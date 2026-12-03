@@ -483,6 +483,7 @@ test('the people directory opens only through the owner key', async () => {
   }
 });
 
+/** A dev's stored list does not hold `audience:owner`, so no billing projection row reaches them. */
 test('every compute usage projection opens only through the owner key', async () => {
   const owner = ['audience:evidence', 'audience:owner', `user:${ACCOUNT}`];
   const dev = ['audience:evidence', `user:${ACCOUNT}`];
@@ -490,8 +491,8 @@ test('every compute usage projection opens only through the owner key', async ()
     {name: 'computeUsage.index', args: {}},
     {name: 'computeUsage.month', args: {month: '2026-11'}},
     {name: 'computeUsage.markups', args: {}},
-    {name: 'computeUsage.pendingMonths', args: {}},
-    {name: 'computeUsage.pendingViews', args: {}},
+    {name: 'computeUsage.pendingMonths', args: {month: '2026-11'}},
+    {name: 'computeUsage.pendingViews', args: {month: '2026-11'}},
   ];
   const tables = ['compute_usage_view_state', 'compute_usage_month_views', 'compute_usage_markup_views',
     'compute_usage_month_asks', 'compute_usage_view_asks'];
@@ -500,7 +501,22 @@ test('every compute usage projection opens only through the owner key', async ()
     assert.deepEqual(asts.map(ast => ast.table), tables);
     for (const ast of asts) requireScalar(ast, 'owner_key', 'IN', keys);
     requireScalar(asts[1], 'month', '=', '2026-11');
+    requireScalar(asts[3], 'month', '=', '2026-11');
+    // A view ask with no month rebuilds every month, so it holds this one too.
+    const either = conjuncts(asts[4].where).find(condition => condition.type === 'or');
+    assert.deepEqual(either?.conditions, [
+      {type: 'simple', op: '=', left: {type: 'column', name: 'month'}, right: {type: 'literal', value: '2026-11'}},
+      {type: 'simple', op: 'IS', left: {type: 'column', name: 'month'}, right: {type: 'literal', value: null}},
+    ]);
+    // The probes ask whether a rebuild waits, so one row answers and no queue is copied whole.
+    for (const ast of asts.slice(3)) assert.equal(ast.limit, 1);
   }
+});
+
+test('a compute usage month read refuses a malformed month', async () => {
+  const response = await handleRequest(new Request('http://localhost/query', {method: 'POST', headers: {Authorization: `Bearer ${TOKEN}`},
+    body: JSON.stringify(['transform', [{id: 'q0', name: 'computeUsage.month', args: [{month: '2026-13'}]}]])}), access(KEYS));
+  assert.equal(response.status, 400);
 });
 
 /** The stored list is the whole grant: no runs query opens a row by anything else. */
@@ -529,6 +545,8 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'organizations.named', args: {}}, {name: 'organizations.github', args: {}}, {name: 'githubOrganizations.own', args: {}},
     {name: 'people.accounts', args: {}}, {name: 'people.invitations', args: {}}, {name: 'people.state', args: {}},
     {name: 'activity.inFlight', args: {}}, {name: 'activity.inFlightDeltas', args: {}}, {name: 'activity.launches', args: {}},
+    {name: 'computeUsage.index', args: {}}, {name: 'computeUsage.month', args: {month: '2026-11'}}, {name: 'computeUsage.markups', args: {}},
+    {name: 'computeUsage.pendingMonths', args: {month: '2026-11'}}, {name: 'computeUsage.pendingViews', args: {month: '2026-11'}},
     {name: 'datasetPipelines.definitions', args: {limit: 50}}, {name: 'datasetPipelines.definitionCount', args: {}},
     {name: 'datasetPipelines.runs', args: {limit: 25}}, {name: 'datasetPipelines.runCount', args: {}},
     {name: 'customBenchmarks.get', args: {benchmarkId}}, {name: 'customBenchmarks.community', args: {}},
@@ -538,13 +556,14 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'canonicalBenchmarks.tasks', args: {datasetId: taskId, limit: 50}}, {name: 'canonicalBenchmarks.taskCount', args: {datasetId: taskId}}];
   assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(KEYED_QUERIES).sort());
   // The own run-group list uses the viewer's own key. The reads below need no permission keys.
-  // The People and Activity tables filter `owner_key` directly; those tests are elsewhere, not an EXISTS on a key table.
+  // The People, Activity and compute usage tables filter `owner_key` directly; those tests are elsewhere, not an EXISTS on a key table.
   const noKeys = ['viewer.generation', 'viewer.profile', 'apiKeys.own', 'repoSources.own', 'people.names',
     'vault.credentials', 'vault.options', 'vault.endpoints', 'plugins.cards', 'plugins.picks', 'plugins.settings', 'plugins.roleSettings', 'datasets.list', 'datasets.get',
     'datasets.facets', 'datasets.facetState',
     'organizations.named', 'organizations.github', 'githubOrganizations.own',
     'people.accounts', 'people.invitations', 'people.state',
     'activity.inFlight', 'activity.inFlightDeltas', 'activity.launches',
+    'computeUsage.index', 'computeUsage.month', 'computeUsage.markups', 'computeUsage.pendingMonths', 'computeUsage.pendingViews',
     'datasetPipelines.definitions', 'datasetPipelines.definitionCount', 'datasetPipelines.runs', 'datasetPipelines.runCount'];
   const expected = /** The keys each query opens to while the stored list is *held*. */ (held: string[]) =>
     asked.map(query => noKeys.includes(query.name) ? [] : [query.name === 'runGroups.ownForSource' ? [`user:${ACCOUNT}`] : held]);
