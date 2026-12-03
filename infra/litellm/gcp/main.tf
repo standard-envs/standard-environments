@@ -5,7 +5,7 @@ locals {
   name          = "ge-litellm-${var.environment_name}"
   config        = file("${path.module}/../config.yaml")
   header_filter = file("${path.module}/../strip_provider_headers.py")
-  secret_ids    = ["master-key", "database-url", "openrouter-api-key", "cheaperinference-api-key", "config", "callbacks", "gateway-hook-token"]
+  secret_ids    = ["master-key", "database-url", "direct-database-url", "openrouter-api-key", "cheaperinference-api-key", "config", "callbacks", "gateway-hook-token"]
 }
 
 resource "google_project_service" "apis" {
@@ -42,6 +42,7 @@ resource "random_password" "gateway_hook_token" {
 
 resource "google_secret_manager_secret" "gateway" {
   for_each  = toset(local.secret_ids)
+  project   = var.project_id
   secret_id = "${local.name}-${each.value}"
   replication {
     auto {}
@@ -62,6 +63,17 @@ resource "google_secret_manager_secret_version" "database_url" {
   secret_data = "postgresql://litellm:${urlencode(random_password.db_password.result)}@localhost/litellm?host=/cloudsql/${google_sql_database_instance.litellm.connection_name}"
 
   deletion_policy = "ABANDON"
+}
+
+resource "google_secret_manager_secret_version" "direct_database_url" {
+  secret = "projects/${var.project_id}/secrets/${google_secret_manager_secret.gateway["direct-database-url"].secret_id}"
+  # LiteLLM's psycopg URL cleanup retains a socket in the authority, unlike ?host=.
+  # Review: the pinned 1.109.0 image built both indexes on socket-only Postgres;
+  # the principal's test rule excludes automated database-backed smoke tests.
+  secret_data = "postgresql://litellm:${urlencode(random_password.db_password.result)}@${urlencode("/cloudsql/${google_sql_database_instance.litellm.connection_name}")}/litellm"
+
+  deletion_policy = "ABANDON"
+  enabled         = true
 }
 
 resource "google_secret_manager_secret_version" "gateway_hook_token" {
@@ -203,7 +215,7 @@ resource "google_project_iam_member" "gateway_sql_client" {
 
 resource "google_secret_manager_secret_iam_member" "gateway_reads" {
   for_each  = google_secret_manager_secret.gateway
-  secret_id = each.value.id
+  secret_id = "projects/${var.project_id}/secrets/${each.value.secret_id}"
   role      = "roles/secretmanager.secretAccessor"
   member    = "serviceAccount:${google_service_account.gateway.email}"
 }
@@ -229,6 +241,7 @@ resource "google_service_account_iam_member" "control_plane_impersonator" {
 
 resource "google_cloud_run_v2_service" "gateway" {
   name                = local.name
+  project             = var.project_id
   location            = var.region
   ingress             = "INGRESS_TRAFFIC_ALL"
   deletion_protection = false
@@ -313,6 +326,7 @@ resource "google_cloud_run_v2_service" "gateway" {
           LITELLM_MASTER_KEY   = "master-key"
           LITELLM_DATABASE_URL = "database-url"
           DATABASE_URL         = "database-url"
+          DIRECT_URL           = "direct-database-url"
           OPENROUTER_API_KEY   = "openrouter-api-key"
           CI_API_KEY           = "cheaperinference-api-key"
           GE_GATEWAY_API_TOKEN = "gateway-hook-token"
@@ -371,6 +385,7 @@ resource "google_cloud_run_v2_service" "gateway" {
   depends_on = [
     google_secret_manager_secret_version.master_key,
     google_secret_manager_secret_version.database_url,
+    google_secret_manager_secret_version.direct_database_url,
     google_secret_manager_secret_version.openrouter_api_key,
     google_secret_manager_secret_version.cheaperinference_api_key,
     google_secret_manager_secret_version.config,

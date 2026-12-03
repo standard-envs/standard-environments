@@ -17,7 +17,7 @@ What it creates, all in the batch project:
   gateway job, so it is up before the agent's first call. It forwards only the reviewed inference route allowlist to LiteLLM.
 - Cloud SQL Postgres 16 (`db-f1-micro`, 10 GB) for LiteLLM's keys, budgets and
   registered models, reached over the Cloud SQL connector socket.
-- Secret Manager secrets for the master key (generated), database URL,
+- Secret Manager secrets for the master key (generated), Prisma and direct database URLs,
   OpenRouter key and the rendered config; a service account that can read
   exactly those and connect to the instance.
 - A digest-pinned Cloud Run Job that refreshes CheaperInference registrations

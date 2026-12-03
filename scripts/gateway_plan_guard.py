@@ -15,6 +15,9 @@ VERSION_ACTIONS = (["create"], ["delete", "create"], ["create", "delete"])
 UNCHANGED = (["no-op"], ["read"])
 #: Fields only Terraform's state holds: changing one calls no API.
 STATE_ONLY = frozenset({"deletion_policy"})
+DIRECT_GRANT = (
+    'google_secret_manager_secret_iam_member.gateway_reads["direct-database-url"]'
+)
 
 
 def mounted_secrets(service: dict[str, Any]) -> set[str]:
@@ -47,6 +50,52 @@ def _state_only(change: dict[str, Any]) -> bool:
     return any(before.get(field) != after.get(field) for field in STATE_ONLY)
 
 
+def _direct_url_change(change: dict[str, Any], gateway: dict[str, Any]) -> bool:
+    """Admit the direct URL secret, its versions, and the gateway's accessor grant."""
+    service = gateway.get("change", {}).get("after") or {}
+    name, project = service.get("name"), service.get("project")
+    templates = service.get("template") or []
+    if (
+        not isinstance(name, str)
+        or not name
+        or not isinstance(project, str)
+        or not project
+        or len(templates) != 1
+    ):
+        return False
+    account = f"{name}@{project}.iam.gserviceaccount.com"
+    if templates[0].get("service_account") != account:
+        return False
+    short_id = f"{name}-direct-database-url"
+    secret_id = f"projects/{project}/secrets/{short_id}"
+    address, kind = change["address"], change["type"]
+    actions = change["change"]["actions"]
+    after = change["change"].get("after") or {}
+    if address == 'google_secret_manager_secret.gateway["direct-database-url"]':
+        return (
+            kind == "google_secret_manager_secret"
+            and actions == ["create"]
+            and after.get("project") == project
+            and after.get("secret_id") == short_id
+        )
+    if address == "google_secret_manager_secret_version.direct_database_url":
+        return (
+            kind == SECRET_VERSION
+            and actions in VERSION_ACTIONS
+            and after.get("secret") == secret_id
+            and after.get("enabled") is True
+        )
+    if address == DIRECT_GRANT:
+        return (
+            kind == "google_secret_manager_secret_iam_member"
+            and actions == ["create"]
+            and after.get("secret_id") == secret_id
+            and after.get("role") == "roles/secretmanager.secretAccessor"
+            and after.get("member") == f"serviceAccount:{account}"
+        )
+    return False
+
+
 def judge(plan: dict[str, Any], services: list[str]) -> tuple[bool, list[str]]:
     """Whether the plan changes anything, and each change outside the files and
     revisions this step owns; an empty refusal list admits the plan."""
@@ -67,6 +116,10 @@ def judge(plan: dict[str, Any], services: list[str]) -> tuple[bool, list[str]]:
         # first apply, which also carries #2479's image and #1892's cpu_idle. A merged
         # PR is the review for a revision change, as it is for an image release.
         if change["address"] in services and actions == ["update"]:
+            continue
+        if _direct_url_change(
+            change, found.get("google_cloud_run_v2_service.gateway", {})
+        ):
             continue
         # terraform_roots.py check-plan, run on this plan first, already refused any
         # version it destroys or leaves on a policy other than ABANDON (review

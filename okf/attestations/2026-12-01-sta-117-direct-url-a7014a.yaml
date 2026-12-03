@@ -1,0 +1,28 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/sta-117-gateway-request-indexes"
+  at: "2026-12-01T11:41:35.627149Z"
+  kind: reread
+  status: pass
+  method: "Read Deployment and the Terraform-root paragraph against main.tf and the socket-only image proof; the rest was not re-read."
+  details: "Describe the separate Prisma and direct socket URLs and correct the gateway secret count."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "codex/sta-117-gateway-request-indexes"
+  at: "2026-12-01T11:41:36.663184Z"
+  kind: reread
+  status: pass
+  method: "Read the gateway deployment and startup troubleshooting passages against main.tf and gateway_plan_guard.py; the rest was not re-read."
+  details: "Describe the direct database URL and the narrow secret and grant accepted by Deploy."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-117-gateway-request-indexes"
+  at: "2026-12-01T11:41:37.754344Z"
+  kind: reread
+  status: pass
+  method: "Read the Deploy table gateway sentence against deploy.yml and gateway_plan_guard.py; the rest was not re-read."
+  details: "Name the direct database URL secret and gateway access grant in the gateway release."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "codex/sta-117-gateway-request-indexes"
+  at: "2026-12-01T17:47:59.376986Z"
+  kind: reread
+  status: pass
+  method: "Read the gateway deployment and startup troubleshooting passages against main.tf, terraform_roots.py and gateway_plan_guard.py; the rest was not re-read."
+  details: "Describe the direct URL and the plan checks after the rebase onto STA-164."

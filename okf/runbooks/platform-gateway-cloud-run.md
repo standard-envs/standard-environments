@@ -11,7 +11,7 @@ tags:
   - model-gateway
   - gcp-batch
   - terraform
-timestamp: "2026-10-03T09:31:01Z"
+timestamp: "2026-12-03T00:15:00Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -42,7 +42,7 @@ depends_on:
 The platform LiteLLM gateway lives in `infra/litellm/gcp`: an IAM-only Cloud Run
 management service `ge-litellm-<env>`, a public inference-only facade
 `ge-litellm-<env>-runtime`, a Cloud SQL Postgres 16 instance
-`ge-litellm-<env>-pg`, seven Secret Manager secrets, and a scheduled catalog
+`ge-litellm-<env>-pg`, eight Secret Manager secrets, and a scheduled catalog
 sync Cloud Run Job with separate execution and invocation identities.
 Background and alternatives: ADR-0007. First deployed 2026-09-03 to
 `general-envs-poc-20260824`, region `us-east1`.
@@ -102,7 +102,9 @@ version whose state holds a policy other than `ABANDON`, or leaves one on such a
 version of a secret either service mounts, a change to any secret version that only
 Terraform's state holds (its `deletion_policy`, with nothing else changed or unknown;
 the env-var secrets' versions are in the plan through the service's `depends_on`),
-or an in-place update of either service. Any
+or an in-place update of either service. It also admits the direct database URL secret,
+its enabled versions, and a secretAccessor grant to the gateway service account. It checks
+their project, secret and account before admitting them. Any
 other change (a provider key, the database, a bucket, a replaced service) fails the
 job, and you apply it by hand with the commands above. Each apply is a GitHub
 Deployment with task `gateway-release`. The job diffs its commit against the last
@@ -233,7 +235,7 @@ plan diff, each with its fix already in `main.tf`:
 | --- | --- | --- |
 | `Invalid Tier (db-f1-micro) for (ENTERPRISE_PLUS) Edition` | The API defaults new instances to Enterprise Plus, which has no shared-core tiers | `edition = "ENTERPRISE"` (the ordinary edition, about $9/month) |
 | `Image '…@sha256:…' not found` | `docker push` to Artifact Registry stores a different manifest digest than the ghcr.io one Docker shows locally | `litellm_image` is the digest from `gcloud artifacts docker images describe` |
-| The revision exits 2 at startup: `Lost or could not establish v2 migration coordination with the database: P1001: Can't reach database server at `localhost:5432` | LiteLLM 1.109.0's v2 migration resolver (litellm-proxy-extras 0.4.113) drops the database URL's `host` query parameter before it connects with psycopg, so the `?host=/cloudsql/...` socket URL dials TCP on localhost | `USE_V2_MIGRATION_RESOLVER=false` on the service: the v1 resolver runs `prisma migrate deploy`, which keeps the socket. Its repair of indexes an interrupted `CREATE INDEX CONCURRENTLY` left invalid still drops `host`, logs a warning and is skipped, so rebuild such an index by hand with `REINDEX INDEX CONCURRENTLY` (2026-11-30) |
+| The revision exits 2 at startup: `Lost or could not establish v2 migration coordination with the database: P1001: Can't reach database server at `localhost:5432` | LiteLLM 1.109.0's v2 migration resolver (litellm-proxy-extras 0.4.113) drops the database URL's `host` query parameter before it connects with psycopg, so the `?host=/cloudsql/...` socket URL dials TCP on localhost | `USE_V2_MIGRATION_RESOLVER=false` keeps Prisma on the socket. A secret-backed `DIRECT_URL` puts the encoded socket in the URI authority for LiteLLM's psycopg index repair and request-log index builds; `DATABASE_URL` and `LITELLM_DATABASE_URL` (the name `config.yaml` reads) both retain the Prisma form. |
 | `The user-provided container ran out of memory` | LiteLLM plus Prisma generation needs more than 1 GiB at startup | `memory = "2Gi"` |
 | Every plan shows the gateway's volumes or their mounts swapping places | Cloud Run returns the volumes and mounts in its own order, `config`, `callbacks`, `cloudsql` since the callbacks volume was added, and Terraform compares them by position | `main.tf` declares the volumes and their mounts in that order (2026-10-12 for `config` and `cloudsql`; `callbacks` moved ahead of `cloudsql` 2026-12-01, when the plan for PR 3044 showed them swapping) |
 

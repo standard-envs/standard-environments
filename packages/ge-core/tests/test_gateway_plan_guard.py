@@ -10,6 +10,7 @@ import re
 import sys
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -27,6 +28,18 @@ def _guard():
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    return module
+
+
+def _roots():
+    """Load the plan check that runs immediately before the gateway guard."""
+    spec = importlib.util.spec_from_file_location(
+        "terraform_roots", ROOT / "scripts" / "terraform_roots.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+        spec.loader.exec_module(module)
     return module
 
 
@@ -104,6 +117,120 @@ def test_a_plan_that_changes_nothing_applies_nothing(
     """With every change a no-op there is nothing to apply and no refusal."""
     quiet = [_service(["no-op"]), STALE_CALLBACK[4], STALE_CALLBACK[6]]
     assert _run(quiet, capsys)[:2] == (0, "apply=false")
+
+
+def _direct_url_plan() -> list[dict[str, Any]]:
+    """A gateway and the one new secret, version and accessor it needs."""
+    service = _service(["update"])
+    gateway = service["change"]["after"]
+    gateway["name"] = "ge-litellm-poc"
+    gateway["project"] = "general-envs-poc-20260824"
+    gateway["template"][0]["service_account"] = (
+        "ge-litellm-poc@general-envs-poc-20260824.iam.gserviceaccount.com"
+    )
+    secret = _other(
+        'google_secret_manager_secret.gateway["direct-database-url"]', ["create"]
+    )
+    secret["change"]["after"] = {
+        "secret_id": "ge-litellm-poc-direct-database-url",
+        "project": "general-envs-poc-20260824",
+    }
+    version = _version(
+        "direct_database_url", "ge-litellm-poc-direct-database-url", ["create"]
+    )
+    version["mode"] = "managed"
+    version["change"]["after"]["enabled"] = True
+    version["change"]["before"] = copy.deepcopy(version["change"]["after"])
+    grant = _other(
+        'google_secret_manager_secret_iam_member.gateway_reads["direct-database-url"]',
+        ["create"],
+    )
+    grant["change"]["after"] = {
+        "secret_id": PROJECT + "ge-litellm-poc-direct-database-url",
+        "role": "roles/secretmanager.secretAccessor",
+        "member": "serviceAccount:" + gateway["template"][0]["service_account"],
+    }
+    return [service, secret, version, grant]
+
+
+def test_direct_url_secret_and_gateway_grant_are_admitted(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Deploy can create the socket URL secret and grant it to the gateway."""
+    assert _run(_direct_url_plan(), capsys)[:2] == (0, "apply=true")
+
+
+@pytest.mark.parametrize(
+    ("index", "field", "value"),
+    [
+        (1, "secret_id", "ge-litellm-poc-neighbor"),
+        (1, "secret_id", None),
+        (1, "project", "another-project"),
+        (2, "secret", PROJECT + "ge-litellm-poc-neighbor"),
+        (2, "enabled", False),
+        (3, "secret_id", PROJECT + "ge-litellm-poc-neighbor"),
+        (3, "member", "serviceAccount:other@example.iam.gserviceaccount.com"),
+        (3, "role", "roles/secretmanager.admin"),
+    ],
+)
+def test_direct_url_rejects_neighbor_resources(
+    index: int, field: str, value: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A neighboring secret, project, grantee or broader role remains refused."""
+    plan = _direct_url_plan()
+    plan[index]["change"]["after"][field] = value
+    code, _, error = _run(plan, capsys)
+    assert code == 1 and plan[index]["address"] in error
+
+
+@pytest.mark.parametrize("index", [1, 3])
+@pytest.mark.parametrize(
+    "actions", [["update"], ["delete"], ["delete", "create"], ["create", "delete"]]
+)
+def test_direct_url_secret_and_grant_only_allow_creation(
+    index: int, actions: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The gateway job refuses updates, deletions and replacements."""
+    plan = _direct_url_plan()
+    change = plan[index]["change"]
+    change["actions"] = actions
+    change["before"] = copy.deepcopy(change["after"])
+    if actions == ["delete"]:
+        change["after"] = None
+    code, _, error = _run(plan, capsys)
+    assert code == 1 and plan[index]["address"] in error
+
+
+def test_direct_url_rejects_a_different_gateway_identity(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Changing the service and grant together cannot admit another account."""
+    plan = _direct_url_plan()
+    account = "other@general-envs-poc-20260824.iam.gserviceaccount.com"
+    plan[0]["change"]["after"]["template"][0]["service_account"] = account
+    plan[3]["change"]["after"]["member"] = f"serviceAccount:{account}"
+    code, _, error = _run(plan, capsys)
+    assert code == 1 and plan[3]["address"] in error
+
+
+def test_direct_url_version_replacement_keeps_the_old_version(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Version rotation cannot destroy a secret used by an older revision."""
+    plan = _direct_url_plan()
+    version = plan[2]["change"]
+    version["actions"] = ["delete", "create"]
+    assert _run(plan, capsys)[:2] == (0, "apply=true")
+    assert _roots().lost_versions({"resource_changes": plan}) == []
+    version["before"]["deletion_policy"] = "DELETE"
+    assert plan[2]["address"] in _roots().lost_versions({"resource_changes": plan})[0]
+
+
+def test_direct_url_version_must_be_planned_on_abandon() -> None:
+    """The preceding plan check refuses a version planned with DELETE."""
+    plan = _direct_url_plan()
+    plan[2]["change"]["after"]["deletion_policy"] = "DELETE"
+    assert plan[2]["address"] in _roots().lost_versions({"resource_changes": plan})[0]
 
 
 @pytest.mark.parametrize(

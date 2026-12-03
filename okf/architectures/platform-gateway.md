@@ -258,13 +258,17 @@ and gateway route without passing through submit.
   master key)         |  litellm-database v1.109.0    |-->  keys, budgets, spend,
   ------------------->|  min 1 instance, 2 GiB        |   registered models
                       |  /config/config.yaml (secret) |
-                      |  LITELLM_MASTER_KEY, DATABASE_URL, provider API keys
+                      |  LITELLM_MASTER_KEY, database URLs, provider API keys
                       |    from Secret Manager        |
                       +-------------------------------+
 ```
 
 Agent and judge processes call only the public runtime facade; the API and worker
 call the IAM-only management service.
+
+Prisma uses the secret-backed `DATABASE_URL` with the Cloud SQL socket in `?host=`.
+LiteLLM's index repair and request-log index build use `DIRECT_URL`, a separate secret
+with that socket encoded in the URI authority, so their psycopg connections keep it.
 
 The runtime facade scales to zero when idle (`runtime_min_instances`, 2026-11-10). When the
 worker resolves a job's lane address (`_runtime_on_lane`) it starts one request for `/`
@@ -803,7 +807,7 @@ one-trial job, or for every trial of a job whose key spent nothing. Any other
 self-hosted trial has no cost. Trials ingested before the change keep what they stored.
 
 Terraform root: `infra/litellm/gcp` (Terraform core is pinned at exactly 1.16.4 (`required_version`), installed from `mise.lock`; `make` and `mise run` use that binary, never PATH's), state prefix `litellm` in the shared
-`<project>-tfstate` bucket. The service account can read exactly the five
+`<project>-tfstate` bucket. The service account can read exactly the eight
 secrets and connect to the one instance. Ingress accepts all traffic, but the
 management service requires `roles/run.invoker`: the runtime facade, catalog-sync and
 control-plane accounts and `management_invoker_members` hold it, and `allUsers` only
