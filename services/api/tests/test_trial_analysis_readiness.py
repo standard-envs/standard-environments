@@ -11,10 +11,7 @@ from unittest.mock import ANY, AsyncMock, call
 from uuid import uuid4
 
 import pytest
-from attempt_outcome_backfill_support import (
-    _resolved,
-    _trial,
-)  # names as the others use
+from attempt_outcome_backfill_support import _resolved, _trial
 from session_reads_support import _db
 from sqlalchemy.ext.asyncio import AsyncSession
 from trial_analysis_support import (
@@ -158,14 +155,13 @@ async def test_unretained_outputs_block_analysis(trial_fields, job_fields) -> No
         pytest.param("goose", None, MODEL, MODEL, True, id="requested"),
         pytest.param("goose", None, None, "", True, id="unnamed"),
         pytest.param("nop", None, MODEL, MODEL, False, id="nop"),
-        pytest.param("oracle", None, MODEL, MODEL, False, id="oracle"),
     ],
 )
 async def test_a_blocked_trial_names_its_model_and_key_need(
     agent, resolved, requested, model, needs_key
 ) -> None:
-    """The trial's resolved model beats its requested one, and only a spendless
-    agent needs no key."""
+    """The trial's resolved model beats its requested one, and only `nop` needs no
+    key."""
     source = _source()
     trial = _trial_of(
         source,
@@ -189,7 +185,7 @@ async def test_a_blocked_trial_names_its_model_and_key_need(
 
 @pytest.mark.parametrize(
     ("agent", "needs_key"),
-    [("goose", True), ("nop", False), ("oracle", False)],
+    [("goose", True), ("nop", False)],
 )
 async def test_a_trial_with_no_recorded_model_is_blocked(agent, needs_key) -> None:
     """With no resolved or requested model, analysis cannot name one to launch."""
@@ -396,8 +392,8 @@ async def test_an_agent_no_credential_can_run_is_blocked(monkeypatch) -> None:
 
 async def test_a_spendless_agent_without_a_credential_asks_for_one(monkeypatch) -> None:
     """A spendless agent has no requirement to name, so the request is general."""
-    # The earlier blocks report credential_required False for this agent and this path
-    # True; both are pinned as the code computes them, not as a settled rule.
+    # True matches enqueue, which needs a credential for every agent but `nop`; the
+    # earlier blocks still say False for this agent (STA-350), so they are not pinned.
     _candidates(monkeypatch, None)
     source = _source()
 
@@ -419,7 +415,8 @@ async def test_no_credential_of_the_required_provider_names_it(monkeypatch) -> N
         _reads(source), _trial_of(source, agent_name="claude-code")
     )
 
-    # The article before the provider is left out: the code writes "a" for any name.
+    # The start and end checks hold every word but the article, left out because the
+    # code writes "a" before any provider name ("a anthropic").
     reason = readiness.blocked_reason or ""
     assert readiness == _expected(
         agent="claude-code", blocked_code=BLOCKED_NO_CREDENTIAL, blocked_reason=reason
@@ -481,18 +478,25 @@ async def test_the_newest_unusable_credential_explains_the_block(
         pytest.param(2, "stranger", None, id="source-key-not-offered"),
         pytest.param(2, None, None, id="two-keys-no-source-key"),
         pytest.param(1, "stranger", 0, id="one-key-source-key-not-offered"),
+        pytest.param(1, "revoked", 0, id="one-key-source-key-revoked"),
+        pytest.param(2, "revoked", None, id="two-keys-source-key-revoked"),
         pytest.param(1, None, 0, id="one-key"),
     ],
 )
 async def test_a_runnable_key_is_preselected_by_the_source_or_by_being_alone(
     monkeypatch, count, bound, chosen
 ) -> None:
-    """Unusable keys are not offered; the source job's own key is preselected when
-    offered, else the lone key, else none."""
+    """Unusable keys are neither offered nor preselected; the source job's own key
+    is preselected when offered, else the lone key, else none."""
     keys = [_credential(label=f"k{index}") for index in range(count)]
     gone = _credential(label="gone", revoked_at=STARTED)
     _candidates(monkeypatch, ANTHROPIC_KEYS, [gone, *keys])
-    held = {None: None, "last": keys[-1].credential_id, "stranger": uuid4()}[bound]
+    held = {
+        None: None,
+        "last": keys[-1].credential_id,
+        "stranger": uuid4(),
+        "revoked": gone.credential_id,
+    }[bound]
     bindings = [
         JobCredential(job_id=uuid4(), role=CredentialRole.AGENT, credential_id=held)
     ]
