@@ -81,9 +81,14 @@ function fakeClient(initial: ZeroConnectionState = { name: "connecting" }) {
   const listeners = new Set<(state: ZeroConnectionState) => void>();
   const state = {
     current: initial,
+    /** Add *listener* for each published state, returning its removal. */
     subscribe(listener: (state: ZeroConnectionState) => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
   };
-  return { connection: { state }, publish(next: ZeroConnectionState) { act(() => { state.current = next; for (const listener of listeners) listener(next); }); } };
+  return {
+    connection: { state },
+    /** Set *next* as the current state and hand it to every listener. */
+    publish(next: ZeroConnectionState) { act(() => { state.current = next; for (const listener of listeners) listener(next); }); },
+  };
 }
 
 it("keeps REST through a retry once an attempt has failed (STA-313: each 5 s retry blanked the page)", () => {

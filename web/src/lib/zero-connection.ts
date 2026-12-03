@@ -64,6 +64,9 @@ export function zeroWillAnswer(state: ZeroConnectionState): boolean {
   return state.name === "connected" || state.name === "initializing" || (state.name === "connecting" && state.reason === undefined);
 }
 
+// Review findings (only a mounted read records a failure; a module-level set read in render), shown invalid: a read that mounts mid-retry with
+// none recorded waits once, as on a first attempt (3 s at most), and the first failure it sees keeps every read on REST (`zero-connection.test.tsx`);
+// the render read is the pre-subscription fallback, which reads the client's own mutable state the same way, and the mount effect recomputes both.
 // The clients whose connect attempt failed and that have not connected since; an entry is dropped when its client is garbage-collected.
 const failedClients = new WeakSet<ConnectionSource>();
 
