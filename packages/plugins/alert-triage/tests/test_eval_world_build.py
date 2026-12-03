@@ -439,6 +439,15 @@ def test_a_policy_that_names_no_one_project_of_the_alerts_is_refused(tmp_path, m
     assert list(tmp_path.iterdir()) == []
 
 
+def test_the_release_lists_are_keyed_by_owner_and_repo_and_the_sidecar_layout_names_their_files():
+    """A repository's recorded list is read from `<owner>/<repo>.json`, and the sidecar layout lists that file."""
+    lists = world_builder.release_lists()
+
+    assert "cli/cli" in lists
+    assert [row["tag_name"] for row in lists["cli/cli"]] == ["v2.106.0", "v2.105.0", "v2.104.0"]
+    assert world_builder.RELEASE_LISTS / "cli" / "cli.json" in world_builder.inputs(CASE)
+
+
 def _case(folder: Path, old: str, new: str) -> Path:
     """A copy of the case with one piece of its `case.toml` changed."""
     text = (CASE / "case.toml").read_text()

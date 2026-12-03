@@ -341,9 +341,9 @@ class GithubRest:
         return repo in token["repositories"]
 
     def _release_list(self, owner: str, repo: str) -> tuple[dict[str, Any], Answer]:
-        """A recorded release list, whole on one page with no Link header; any other repository gets GitHub's 404."""
+        """A repository's recorded release list, on one page with no Link header; any other gets GitHub's 404."""
         name = f"{owner}/{repo}"
-        entry = {"call": "releases", "repository": name}
+        entry = {"call": "releases", "repo": name}
         if name not in self._release_lists:
             return entry, Answer(404, NOT_FOUND)
         return entry, Answer(200, self._release_lists[name])

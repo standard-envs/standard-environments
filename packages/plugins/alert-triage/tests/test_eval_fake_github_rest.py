@@ -100,6 +100,7 @@ def test_releases_list_answers_the_recorded_shape(wired):
 
     assert (answer.status, answer.body) == (200, real)
     assert not answer.headers and "0.0.1-not-a-release" not in json.dumps(answer.body)
+    assert [(line["call"], line["repo"], line["status"]) for line in wired.logged()] == [("releases", "cli/cli", 200)]
 
 
 def test_releases_for_a_repository_with_no_recorded_list_is_githubs_404(wired):
