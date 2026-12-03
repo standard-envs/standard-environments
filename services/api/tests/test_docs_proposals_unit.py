@@ -229,7 +229,7 @@ async def test_rejection_refuses_an_empty_reason_without_committing():
 async def test_proposal_listing_hides_private_accepted_revision_from_readers(is_admin):
     """Readers never get a draft revision ID, while operators retain it."""
     accepted_revision = uuid4()
-    row = proposal(accepted_revision_id=accepted_revision)
+    row = proposal(status="accepted", accepted_revision_id=accepted_revision)
     result_rows = Mock(tuples=Mock(return_value=[(row.id, 1)]))
     session = namespace(
         scalar=AsyncMock(return_value=1),
