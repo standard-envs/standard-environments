@@ -156,6 +156,16 @@ const attemptsWireSchema = z.object({
   sort: z.string(),
 });
 
+/** The REST bodies the page reads, which the stored views are turned into as well. */
+export type MarkupWire = z.infer<typeof markupWireSchema>;
+export type TotalsWire = z.infer<typeof totalsWireSchema>;
+export type MonthsWire = z.infer<typeof monthsWireSchema>;
+export type MonthWire = z.infer<typeof monthWireSchema>;
+export type MonthCloseWire = z.infer<typeof closeWireSchema>;
+export type UserWire = z.infer<typeof userWireSchema>;
+export type AccuracyWire = z.infer<typeof accuracyWireSchema>;
+export type CloudRunDayWire = z.infer<typeof cloudRunDayWireSchema>;
+
 export interface UsageNumber {
   readonly cents: number | null;
   readonly atMarkupCents: number | null;
@@ -382,7 +392,11 @@ function monthClose(wire: z.infer<typeof closeWireSchema>): UsageMonthClose {
 
 /** Every month with recorded compute, newest first, and the markup in effect. */
 export async function fetchUsageMonths(signal?: AbortSignal): Promise<UsageMonths> {
-  const wire = monthsWireSchema.parse(await usageJson("/months", { signal }));
+  return usageMonths(monthsWireSchema.parse(await usageJson("/months", { signal })));
+}
+
+/** The month list body as the page reads it. */
+export function usageMonths(wire: MonthsWire): UsageMonths {
   return {
     months: wire.months.map((each) => ({
       month: each.month,
@@ -396,7 +410,11 @@ export async function fetchUsageMonths(signal?: AbortSignal): Promise<UsageMonth
 
 /** One month's lines, totals, gap and close. */
 export async function fetchUsageMonth(month: string, signal?: AbortSignal): Promise<UsageMonth> {
-  const wire = monthWireSchema.parse(await usageJson(`/months/${month}`, { signal }));
+  return usageMonth(monthWireSchema.parse(await usageJson(`/months/${month}`, { signal })));
+}
+
+/** One month's body as the page reads it. */
+export function usageMonth(wire: MonthWire): UsageMonth {
   const lines = wire.lines;
   return {
     month: lines.month,
@@ -423,14 +441,22 @@ export async function fetchUsageMonth(month: string, signal?: AbortSignal): Prom
 
 /** Each person's totals for *month*. */
 export async function fetchUsageUsers(month: string, signal?: AbortSignal): Promise<UsageUser[]> {
-  const wire = z.array(userWireSchema).parse(await usageJson(`/months/${month}/users`, { signal }));
-  return wire.map((row) => ({ ...totals(row), userId: row.user_id }));
+  return z.array(userWireSchema).parse(await usageJson(`/months/${month}/users`, { signal })).map(usageUser);
+}
+
+/** One person's row as the page reads it. */
+export function usageUser(row: UserWire): UsageUser {
+  return { ...totals(row), userId: row.user_id };
 }
 
 /** Per-lane estimate accuracy for *month*. */
 export async function fetchUsageAccuracy(month: string, signal?: AbortSignal): Promise<UsageAccuracy[]> {
-  const wire = z.array(accuracyWireSchema).parse(await usageJson(`/months/${month}/accuracy`, { signal }));
-  return wire.map((row) => ({
+  return z.array(accuracyWireSchema).parse(await usageJson(`/months/${month}/accuracy`, { signal })).map(usageAccuracy);
+}
+
+/** One lane's accuracy row as the page reads it. */
+export function usageAccuracy(row: AccuracyWire): UsageAccuracy {
+  return {
     lane: row.lane,
     billedPerRun: row.billed_per_run,
     billedAttempts: row.billed_attempts,
@@ -439,19 +465,23 @@ export async function fetchUsageAccuracy(month: string, signal?: AbortSignal): P
     allocatedAttempts: row.allocated_attempts,
     estimateForAllocatedCents: row.estimate_for_allocated_cents,
     allocatedCents: row.allocated_cents,
-  }));
+  };
 }
 
 /** Each day's Cloud Run jobs pool beside its metered estimates. */
 export async function fetchCloudRunDays(month: string, signal?: AbortSignal): Promise<CloudRunDay[]> {
-  const wire = z.array(cloudRunDayWireSchema).parse(await usageJson(`/months/${month}/cloud-run-days`, { signal }));
-  return wire.map((row) => ({
+  return z.array(cloudRunDayWireSchema).parse(await usageJson(`/months/${month}/cloud-run-days`, { signal })).map(cloudRunDay);
+}
+
+/** One Cloud Run day as the page reads it. */
+export function cloudRunDay(row: CloudRunDayWire): CloudRunDay {
+  return {
     day: row.day,
     poolMicros: row.pool_micros,
     executions: row.executions,
     unpriced: row.unpriced,
     estimateCents: row.estimate_cents,
-  }));
+  };
 }
 
 /** The route prefix for one person's month. */

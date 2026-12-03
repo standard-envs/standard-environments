@@ -1,8 +1,24 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+import { keepPreviousData, type QueryKey, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { MAX_TIMEOUT_MS } from "@/lib/timers";
+import { ZERO_PENDING } from "@/lib/zero-connection";
+import { zeroQueryStatus } from "@/lib/zero-query";
+import {
+  isZeroRevoked,
+  useZeroComputeUsageIndex,
+  useZeroComputeUsageMarkups,
+  useZeroComputeUsageMonth,
+  useZeroComputeUsagePendingMonths,
+  useZeroComputeUsagePendingViews,
+  type ZeroComputeUsageMarkup,
+  type ZeroComputeUsageState,
+} from "@/lib/zero-reads";
 
 import {
   type AttemptSort,
   closeUsageMonth,
+  cloudRunDay,
   fetchCloudRunDays,
   fetchUsageAccuracy,
   fetchUsageAttempts,
@@ -10,7 +26,21 @@ import {
   fetchUsageMonth,
   fetchUsageMonths,
   fetchUsageUsers,
+  usageAccuracy,
+  usageMonth,
+  usageMonths,
+  usageUser,
 } from "./compute-usage-client";
+import {
+  currentMarkup,
+  emptyUsageMonth,
+  nextUsageBoundary,
+  type StoredMarkup,
+  type StoredUsageMonth,
+  storedMonthsWire,
+  storedMonthWire,
+  storedUsersWire,
+} from "./compute-usage-stored";
 
 export const computeUsageKeys = {
   all: ["compute-usage"] as const,
@@ -18,45 +48,123 @@ export const computeUsageKeys = {
   month: (month: string) => ["compute-usage", "month", month] as const,
 };
 
+/** Where the books come from: the owner's stored views, a wait for them, a refusal, or REST. */
+type Source = "zero" | "pending" | "refused" | "rest";
+
+/** The source of several Zero reads together: a revocation refuses, a wait waits, and REST
+ *  answers only when a read cannot (Zero disabled or unavailable). */
+function sourceOf(reads: readonly unknown[]): Source {
+  if (reads.some(isZeroRevoked)) return "refused";
+  if (reads.some((read) => read === ZERO_PENDING)) return "pending";
+  return reads.every(Array.isArray) ? "zero" : "rest";
+}
+
+/** The stored books one hook reads: the index row, the markups and, for a month, its document. */
+interface StoredBooks {
+  readonly source: Source;
+  readonly state: ZeroComputeUsageState | undefined;
+  readonly markups: readonly ZeroComputeUsageMarkup[];
+  /** Undefined while the month has no stored view and its first one is still owed. */
+  readonly document: StoredUsageMonth | undefined;
+}
+
+/** The owner's stored books for *month* (the index alone when null). A stored month stays
+ *  shown while its rebuild waits; one with no view yet waits unless nothing is owed for it. */
+function useStoredBooks(month: string | null): StoredBooks {
+  const index = useZeroComputeUsageIndex(true);
+  const markups = useZeroComputeUsageMarkups(true);
+  const view = useZeroComputeUsageMonth(month, month !== null);
+  const linesOwed = useZeroComputeUsagePendingMonths(month, month !== null);
+  const viewOwed = useZeroComputeUsagePendingViews(month, month !== null);
+  const reads = month === null ? [index, markups] : [index, markups, view, linesOwed, viewOwed];
+  let source = sourceOf(reads);
+  const state = Array.isArray(index) ? index[0] : undefined;
+  // Every owner has the index row, so an empty answer is the refusal a non-owner gets.
+  if (source === "zero" && state === undefined) source = "refused";
+  const owed = [linesOwed, viewOwed].some((read) => !Array.isArray(read) || read.length > 0);
+  let document: StoredUsageMonth | undefined;
+  if (source === "zero" && month !== null && Array.isArray(view)) {
+    if (view.length > 0) document = view[0].document;
+    else if (state?.ready && !owed) document = emptyUsageMonth(month);
+  }
+  return { source, state, markups: Array.isArray(markups) ? markups : [], document };
+}
+
+/** The time stored books are read at, moved on by one one-shot timer at each boundary
+ *  (a month ending, a markup starting); none runs while REST answers. */
+function useUsageClock(markups: readonly StoredMarkup[] | undefined): number {
+  const [now, setNow] = useState(Date.now);
+  const next = markups === undefined ? undefined : nextUsageBoundary(markups, now);
+  useEffect(() => {
+    if (next === undefined) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(Math.max(0, next - Date.now()), MAX_TIMEOUT_MS));
+    return () => clearTimeout(timer);
+  }, [next, now]);
+  return now;
+}
+
+/** One page read: the stored books while Zero answers, REST only when it cannot, and
+ *  neither once refused; REST's copy is dropped once Zero answers, so a later fallback reads again. */
+function useBooksQuery<T>(queryKey: QueryKey, fetch: (signal: AbortSignal) => Promise<T>, enabled: boolean, source: Source, stored: T | undefined) {
+  const fromZero = source === "zero" && stored !== undefined;
+  const rest = useQuery({ queryKey, queryFn: ({ signal }) => fetch(signal), enabled: enabled && source === "rest" });
+  const client = useQueryClient();
+  const key = JSON.stringify(queryKey);
+  useEffect(() => {
+    if (fromZero) void client.resetQueries({ queryKey: JSON.parse(key) as QueryKey, exact: true });
+  }, [client, key, fromZero]);
+  const refused = source === "refused";
+  const waiting = enabled && (source === "pending" || (source === "zero" && stored === undefined));
+  const data = fromZero ? stored : refused ? undefined : rest.data;
+  return { ...rest, ...zeroQueryStatus(fromZero || refused, rest, waiting), data };
+}
+
 /** The months with recorded compute. */
 export function useUsageMonths() {
-  return useQuery({ queryKey: computeUsageKeys.months, queryFn: ({ signal }) => fetchUsageMonths(signal) });
+  const books = useStoredBooks(null);
+  const now = useUsageClock(books.source === "zero" ? books.markups : undefined);
+  const { state, markups } = books;
+  const stored = useMemo(
+    () => (state?.ready ? usageMonths(storedMonthsWire(state.monthIndex, markups, now)) : undefined),
+    [state, markups, now],
+  );
+  return useBooksQuery(computeUsageKeys.months, fetchUsageMonths, true, books.source, stored);
 }
 
 /** One month's books. */
 export function useUsageMonth(month: string | null) {
-  return useQuery({
-    queryKey: computeUsageKeys.month(month ?? ""),
-    queryFn: ({ signal }) => fetchUsageMonth(month!, signal),
-    enabled: month !== null,
-  });
+  const books = useStoredBooks(month);
+  const now = useUsageClock(books.source === "zero" ? books.markups : undefined);
+  const markup = currentMarkup(books.markups, now);
+  const { document } = books;
+  const stored = useMemo(() => document && usageMonth(storedMonthWire(document, markup)), [document, markup]);
+  return useBooksQuery(computeUsageKeys.month(month ?? ""), (signal) => fetchUsageMonth(month!, signal), month !== null, books.source, stored);
 }
 
 /** The people for a month. */
 export function useUsageUsers(month: string | null) {
-  return useQuery({
-    queryKey: [...computeUsageKeys.month(month ?? ""), "users"],
-    queryFn: ({ signal }) => fetchUsageUsers(month!, signal),
-    enabled: month !== null,
-  });
+  const books = useStoredBooks(month);
+  const now = useUsageClock(books.source === "zero" ? books.markups : undefined);
+  const markup = currentMarkup(books.markups, now);
+  const { document } = books;
+  const stored = useMemo(() => document && storedUsersWire(document, markup).map(usageUser), [document, markup]);
+  return useBooksQuery([...computeUsageKeys.month(month ?? ""), "users"], (signal) => fetchUsageUsers(month!, signal), month !== null, books.source, stored);
 }
 
 /** Per-lane accuracy for a month. */
 export function useUsageAccuracy(month: string | null) {
-  return useQuery({
-    queryKey: [...computeUsageKeys.month(month ?? ""), "accuracy"],
-    queryFn: ({ signal }) => fetchUsageAccuracy(month!, signal),
-    enabled: month !== null,
-  });
+  const books = useStoredBooks(month);
+  const { document } = books;
+  const stored = useMemo(() => document?.accuracy.map(usageAccuracy), [document]);
+  return useBooksQuery([...computeUsageKeys.month(month ?? ""), "accuracy"], (signal) => fetchUsageAccuracy(month!, signal), month !== null, books.source, stored);
 }
 
 /** Cloud Run by day for a month. */
 export function useCloudRunDays(month: string | null) {
-  return useQuery({
-    queryKey: [...computeUsageKeys.month(month ?? ""), "cloud-run-days"],
-    queryFn: ({ signal }) => fetchCloudRunDays(month!, signal),
-    enabled: month !== null,
-  });
+  const books = useStoredBooks(month);
+  const { document } = books;
+  const stored = useMemo(() => document?.days.map(cloudRunDay), [document]);
+  return useBooksQuery([...computeUsageKeys.month(month ?? ""), "cloud-run-days"], (signal) => fetchCloudRunDays(month!, signal), month !== null, books.source, stored);
 }
 
 /** One person's features for a month. */

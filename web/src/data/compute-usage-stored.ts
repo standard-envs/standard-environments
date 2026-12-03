@@ -1,0 +1,164 @@
+import type {
+  AccuracyWire,
+  CloudRunDayWire,
+  MarkupWire,
+  MonthCloseWire,
+  MonthsWire,
+  MonthWire,
+  TotalsWire,
+  UserWire,
+} from "./compute-usage-client";
+
+/** A group's sums before markup, as `month_document` stores `Totals`. */
+export type StoredTotals = Omit<TotalsWire, "estimate_at_markup_cents" | "billed_at_markup_cents" | "allocated_at_markup_cents">;
+
+/** One month's books before markup, as the worker's view pass stores them (`month_document`). */
+export interface StoredUsageMonth {
+  readonly lines: Omit<MonthWire["lines"], "always_on_by_service"> & {
+    /** Ranked by cost; a list, since JSONB reorders an object's keys. */
+    readonly always_on_by_service: readonly (readonly [string, number])[];
+  };
+  readonly totals: StoredTotals;
+  /** What users pay, the margin's basis. */
+  readonly user_paid: StoredTotals;
+  readonly users: readonly (StoredTotals & { readonly user_id: string })[];
+  readonly accuracy: readonly AccuracyWire[];
+  readonly days: readonly CloudRunDayWire[];
+  readonly close: MonthCloseWire | null;
+}
+
+/** One month in the stored index, newest first, as `month_index` writes it. */
+export interface StoredMonthIndexEntry {
+  readonly month: string;
+  readonly closed: boolean;
+  readonly latest_usage_date: string | null;
+}
+
+/** One stored markup row; `multiplier` is the numeric's exact decimal text. */
+export interface StoredMarkup {
+  readonly markupId: string;
+  readonly multiplier: string;
+  readonly effectiveFrom: string;
+}
+
+/** Mirrors `MICROS_PER_CENT` in `ge_core/metering/pricing.py`. */
+const MICROS_PER_CENT = 10_000;
+
+const NO_TOTALS: StoredTotals = {
+  attempts: 0, estimate_cents: 0, billed_cents: 0, allocated_cents: 0, running: 0, unpriced: 0,
+  pending_export: 0, unmatched: 0, gpu_billed_cents: 0, gpu_allocated_cents: 0,
+};
+
+/** The books of a month the ledger holds nothing for, as the REST month routes answer it. */
+export function emptyUsageMonth(month: string): StoredUsageMonth {
+  return {
+    lines: {
+      month, user_micros: 0, platform_micros: 0, always_on_micros: 0, unattributed_micros: 0, credits_micros: 0,
+      carried_in_micros: 0, carried_in_months: [], rounding_residual_micros: 0, latest_usage_date: null,
+      always_on_by_service: [],
+    },
+    totals: NO_TOTALS, user_paid: NO_TOTALS, users: [], accuracy: [], days: [], close: null,
+  };
+}
+
+/** *cents* at *multiplier*, whole cents with halves away from zero, as `Markup.price` rounds. */
+export function priceAtMarkup(cents: number, multiplier: string): number {
+  const [whole, fraction = ""] = multiplier.split(".");
+  const zero = BigInt(0);
+  const scale = BigInt(`1${"0".repeat(fraction.length)}`);
+  const product = BigInt(cents) * BigInt(whole + fraction);
+  const quotient = product / scale;
+  const remainder = product % scale;
+  const away = BigInt(2) * (remainder < zero ? -remainder : remainder) >= scale;
+  return Number(away ? quotient + BigInt(product < zero ? -1 : 1) : quotient);
+}
+
+/** The UTC day of *now*, the day `current_markup` is asked about. */
+function utcDay(now: number): string {
+  return new Date(now).toISOString().slice(0, 10);
+}
+
+/** The markup in effect on *now*'s UTC day: the latest one starting by then. */
+export function currentMarkup(rows: readonly StoredMarkup[], now: number): StoredMarkup | null {
+  const today = utcDay(now);
+  let found: StoredMarkup | null = null;
+  for (const row of rows) {
+    if (row.effectiveFrom <= today && (found === null || row.effectiveFrom > found.effectiveFrom)) found = row;
+  }
+  return found;
+}
+
+const BILL_DAY = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit" });
+
+/** The `YYYY-MM` month *at* falls in on the bill day's calendar, as `month_of` reads it. */
+function billMonth(at: number): string {
+  const parts = BILL_DAY.formatToParts(at);
+  const part = (type: string) => parts.find((each) => each.type === type)?.value;
+  return `${part("year")}-${part("month")}`;
+}
+
+/** When the bill day's next month starts after *now*: its 1st is midnight at 07:00 or 08:00 UTC. */
+function nextBillMonth(now: number): number {
+  const [year, month] = billMonth(now).split("-").map(Number);
+  const pdt = Date.UTC(year, month, 1, 7);
+  return billMonth(pdt) !== billMonth(pdt - 1) ? pdt : Date.UTC(year, month, 1, 8);
+}
+
+/** The next instant the stored books read differently: a month ends or a markup starts. */
+export function nextUsageBoundary(rows: readonly StoredMarkup[], now: number): number {
+  const today = utcDay(now);
+  let next = nextBillMonth(now);
+  for (const row of rows) {
+    if (row.effectiveFrom > today) next = Math.min(next, Date.parse(`${row.effectiveFrom}T00:00:00Z`));
+  }
+  return next;
+}
+
+/** The markup row as the REST routes send it. */
+function markupWire(markup: StoredMarkup | null): MarkupWire | null {
+  return markup && { markup_id: markup.markupId, multiplier: markup.multiplier, effective_from: markup.effectiveFrom };
+}
+
+/** Stored sums with each one's price at *markup*, as `_totals` adds them. */
+function pricedTotals(totals: StoredTotals, markup: StoredMarkup | null): TotalsWire {
+  const price = (cents: number) => (markup ? priceAtMarkup(cents, markup.multiplier) : null);
+  return {
+    ...totals,
+    estimate_at_markup_cents: price(totals.estimate_cents),
+    billed_at_markup_cents: price(totals.billed_cents),
+    allocated_at_markup_cents: price(totals.allocated_cents),
+  };
+}
+
+/** The `GET /months` body from the stored index at *now*. */
+export function storedMonthsWire(index: readonly StoredMonthIndexEntry[], markups: readonly StoredMarkup[], now: number): MonthsWire {
+  const current = billMonth(now);
+  return {
+    months: index.map((entry) => ({ ...entry, ended: entry.month < current })),
+    markup: markupWire(currentMarkup(markups, now)),
+  };
+}
+
+/** The `GET /months/{month}` body from the stored document, priced at *markup*. */
+export function storedMonthWire(document: StoredUsageMonth, markup: StoredMarkup | null): MonthWire {
+  const lines = document.lines;
+  /** Margin at the markup on *cents* of user cost, less always-on cost, as `read_month` takes it. */
+  const gap = (cents: number) =>
+    markup ? (priceAtMarkup(cents, markup.multiplier) - cents) * MICROS_PER_CENT - lines.always_on_micros : null;
+  return {
+    lines: { ...lines, carried_in_months: [...lines.carried_in_months], always_on_by_service: Object.fromEntries(lines.always_on_by_service) },
+    totals: pricedTotals(document.totals, markup),
+    gap: {
+      estimate_micros: gap(document.user_paid.estimate_cents),
+      billed_micros: gap(document.user_paid.billed_cents),
+      allocated_micros: gap(document.user_paid.allocated_cents),
+    },
+    markup: markupWire(markup),
+    close: document.close,
+  };
+}
+
+/** The `GET /months/{month}/users` body, already ranked by estimate as REST ranks it. */
+export function storedUsersWire(document: StoredUsageMonth, markup: StoredMarkup | null): UserWire[] {
+  return document.users.map((row) => ({ ...pricedTotals(row, markup), user_id: row.user_id }));
+}

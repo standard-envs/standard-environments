@@ -35,7 +35,31 @@ vi.mock("@/lib/zero-reads", () => ({
   isZeroRevoked: (value: unknown) => typeof value === "object" && value !== null && "zeroReadRevokedAt" in value,
 }));
 
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); replica.pendingMonths = []; replica.pendingViews = []; });
+const stored = { state: replica.state, month: replica.month };
+afterEach(() => {
+  cleanup(); vi.useRealTimers(); vi.restoreAllMocks();
+  replica.pendingMonths = []; replica.pendingViews = []; replica.state = stored.state; replica.month = stored.month;
+});
+
+/** A fresh query client around the hooks. */
+function wrapper() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  };
+}
+
+/** Spies on the five billing GETs, none of which answers. */
+function billingReads() {
+  const never = () => new Promise<never>(() => undefined);
+  return [
+    vi.spyOn(api, "fetchUsageMonths").mockImplementation(never),
+    vi.spyOn(api, "fetchUsageMonth").mockImplementation(never),
+    vi.spyOn(api, "fetchUsageUsers").mockImplementation(never),
+    vi.spyOn(api, "fetchUsageAccuracy").mockImplementation(never),
+    vi.spyOn(api, "fetchCloudRunDays").mockImplementation(never),
+  ];
+}
 
 it("uses stored month views without billing GETs and keeps exact half-up prices", () => {
   vi.useFakeTimers();
@@ -80,4 +104,41 @@ it("keeps the last stored figures visible while a month rebuild waits", () => {
   expect(read).not.toHaveBeenCalled();
   hook.unmount();
   client.clear();
+});
+
+it("waits, with no GET, for a month whose first view is still owed, then shows an empty month", () => {
+  replica.month = [];
+  replica.pendingViews = [{ month: null, ownerKey: "audience:owner" }];
+  const reads = billingReads();
+  const hook = renderHook(() => ({ month: useUsageMonth("2026-12"), users: useUsageUsers("2026-12") }), { wrapper: wrapper() });
+  expect(hook.result.current.month.data).toBeUndefined();
+  expect(hook.result.current.month.isLoading).toBe(true);
+  replica.pendingViews = [];
+  replica.pendingMonths = [{ month: "2026-12", ownerKey: "audience:owner" }];
+  hook.rerender();
+  expect(hook.result.current.month.isLoading).toBe(true);
+  replica.pendingMonths = [];
+  hook.rerender();
+  expect(hook.result.current.month.data).toMatchObject({ month: "2026-12", totals: { attempts: 0 }, close: null });
+  expect(hook.result.current.users.data).toEqual([]);
+  for (const read of reads) expect(read).not.toHaveBeenCalled();
+});
+
+it("waits, with no GET, until the first backfill has stored every listed month", () => {
+  replica.state = [{ ...stored.state[0], ready: false }];
+  const reads = billingReads();
+  const hook = renderHook(() => useUsageMonths(), { wrapper: wrapper() });
+  expect(hook.result.current.data).toBeUndefined();
+  expect(hook.result.current.isLoading).toBe(true);
+  for (const read of reads) expect(read).not.toHaveBeenCalled();
+});
+
+it("refuses a viewer without the owner key, with no GET and no figures", () => {
+  replica.state = [];
+  const reads = billingReads();
+  const hook = renderHook(() => ({ months: useUsageMonths(), month: useUsageMonth("2026-11") }), { wrapper: wrapper() });
+  expect(hook.result.current.months.data).toBeUndefined();
+  expect(hook.result.current.month.data).toBeUndefined();
+  expect(hook.result.current.months.isLoading).toBe(false);
+  for (const read of reads) expect(read).not.toHaveBeenCalled();
 });
