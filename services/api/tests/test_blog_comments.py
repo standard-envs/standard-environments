@@ -27,7 +27,6 @@ def test_published_post_path_length_boundary():
     "path",
     [
         "/blog/topics/evals/",
-        "/blog/notes/notes/",
         "/blog/../",
         "/blog/%2e%2e/",
         "/blog/back\\slash/",
@@ -40,6 +39,14 @@ def test_non_post_paths_are_rejected(path):
     with pytest.raises(HTTPException) as caught:
         blog_comments.post_path(path)
     assert caught.value.status_code == 400
+
+
+@pytest.mark.parametrize(
+    "path", ["/blog/notes/notes/", "/blog/notes/drafts/", "/blog/notes/topics/"]
+)
+def test_published_note_can_use_a_reserved_root_slug(path):
+    """Reserved root routes are valid slugs under the published notes route."""
+    assert blog_comments.post_path(path) == path
 
 
 def comment_token(*, signing_key="k" * 32, **overrides):
@@ -162,6 +169,47 @@ async def test_rate_limited_comment_is_not_written(monkeypatch):
     with pytest.raises(HTTPException) as caught:
         await blog_comments.add_comment(session, body, ("/blog/guide/", "a" * 64))
     assert caught.value.status_code == 429
+    session.add.assert_not_called()
+    session.flush.assert_not_awaited()
+    prune.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("kind", "accepted"), [("client", 5), ("post", 30)])
+async def test_exhausted_persisted_quota_refuses_comment_without_writes(
+    monkeypatch, kind, accepted
+):
+    """Either exhausted stored quota refuses the comment without spending quota."""
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    now = datetime(2026, 12, 3, tzinfo=UTC)
+    expires = now + timedelta(seconds=73)
+    key = f"client:{'a' * 64}" if kind == "client" else "post:/blog/guide/"
+    bucket = SimpleNamespace(key=key, accepted=accepted, expires_at=expires)
+    client_bucket, post_bucket = (bucket, None) if kind == "client" else (None, bucket)
+
+    async def populate_id(row):
+        """Emulate the database assigning the new comment ID on refresh."""
+        from uuid import uuid4
+
+        row.id = uuid4()
+
+    session = Mock(
+        scalar=AsyncMock(side_effect=[True, True, 0, client_bucket, post_bucket]),
+        add=Mock(),
+        flush=AsyncMock(),
+        refresh=AsyncMock(side_effect=populate_id),
+    )
+    prune = AsyncMock()
+    monkeypatch.setattr(blog_comments, "database_now", AsyncMock(return_value=now))
+    monkeypatch.setattr(blog_comments, "_prune_rates", prune)
+    body = blog_comments.PublicCommentIn(post="/blog/guide/", body="Hello")
+    with pytest.raises(HTTPException) as caught:
+        await blog_comments.add_comment(session, body, ("/blog/guide/", "a" * 64))
+    assert caught.value.status_code == 429
+    assert caught.value.headers == {"Retry-After": "73"}
+    assert (bucket.accepted, bucket.expires_at) == (accepted, expires)
     session.add.assert_not_called()
     session.flush.assert_not_awaited()
     prune.assert_not_awaited()

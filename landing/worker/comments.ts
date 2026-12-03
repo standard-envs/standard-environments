@@ -4,7 +4,7 @@ import { CROSS_SITE, forward, fromThisSite, json, signedToken, type ReviewEnv } 
 
 /** Published post pages as `toPost` (src/lib/posts.ts) builds their hrefs: no dot segment, escape,
  * backslash or control character. */
-const POST_PAGE = /^\/blog\/(?:notes\/)?(?!drafts\/|notes\/|topics\/)[^/_.%\\\x00-\x20\x7f][^/%\\\x00-\x20\x7f]*\/$/;
+const POST_PAGE = /^\/blog\/(?:notes\/|(?!drafts\/|notes\/|topics\/))[^/_.%\\\x00-\x20\x7f][^/%\\\x00-\x20\x7f]*\/$/;
 /** How long the API accepts the Worker's signature on one comment. */
 const COMMENT_SECONDS = 60;
 const COMMENT_REQUEST_BYTES = 64 * 1024;

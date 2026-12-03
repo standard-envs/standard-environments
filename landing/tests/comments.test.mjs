@@ -144,6 +144,16 @@ test("a comment on a post with a non-ASCII slug is passed on, signed for the slu
   assert.equal(claimsOf(calls[0].headers.authorization.split(" ")[1], KEY).post, post);
 });
 
+/** Built notes may use slugs reserved for root blog routes. */
+test("notes with reserved root slugs accept reads and signed comments", async () => {
+  for (const post of ["/blog/notes/notes/", "/blog/notes/drafts/", "/blog/notes/topics/"]) {
+    const { run, calls } = setup([post]);
+    assert.equal((await run(new Request(`${SITE}/api/blog-comments?post=${encodeURIComponent(post)}`))).status, 200, post);
+    assert.equal((await run(posting(JSON.stringify({ post, body: "Hi" })))).status, 200, post);
+    assert.equal(claimsOf(calls[1].headers.authorization.split(" ")[1], KEY).post, post);
+  }
+});
+
 test("with no secret a comment is not passed on, and reads still are", async () => {
   const { run, calls } = setup(undefined, "");
   assert.equal((await run(posting(JSON.stringify({ post: POST, body: "Hi" })))).status, 503);

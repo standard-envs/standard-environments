@@ -257,17 +257,34 @@ async def test_matching_active_review_link_is_accepted():
     """A valid link resolves its active reviewer for the same draft."""
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
+    from uuid import UUID
 
+    from fastapi import HTTPException
+
+    from ge_api.db.tables import BlogReviewer
     from ge_api.services import blog_reviews
 
     reviewer: Any = SimpleNamespace(
-        id=uuid4(), post_path="/blog/drafts/guide/", revoked_at=None
+        id=UUID("78c9a4b6-98b2-411e-a4ce-55ad1a8f965c"),
+        post_path="/blog/drafts/guide/",
+        revoked_at=None,
     )
-    session: Any = SimpleNamespace(get=AsyncMock(return_value=reviewer))
+
+    async def lookup(model, reviewer_id):
+        """Return only the reviewer stored under this token subject."""
+        assert model is BlogReviewer
+        return reviewer if reviewer_id == reviewer.id else None
+
+    session: Any = SimpleNamespace(get=AsyncMock(side_effect=lookup))
     result = await blog_reviews.reviewer_for(
         session, reviewer_token(reviewer.id), review_settings()
     )
     assert result is reviewer
+    with pytest.raises(HTTPException) as caught:
+        await blog_reviews.reviewer_for(
+            session, reviewer_token(uuid4()), review_settings()
+        )
+    assert caught.value.status_code == 401
 
 
 def test_reviewer_email_and_name_are_normalized():
