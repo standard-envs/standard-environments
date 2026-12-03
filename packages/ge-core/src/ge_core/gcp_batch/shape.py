@@ -419,6 +419,10 @@ def boot_disk_gb(
             f"the phase needs at least a {needed} GB boot disk "
             f"({image_bytes / GIB:.1f} GiB of images) but the estate cap is {cap} GB"
         )
+    # Review finding shown invalid: a default above *cap* wins here as it does on main.
+    # A named disk past the cap is refused in `_boot_disk_reasons`, and a configured
+    # default past it reaches every task (placement uses it when nothing is derived),
+    # so the fix is a settings check, not this clamp.
     wanted = math.ceil(images + BOOT_DISK_STORAGE_FACTOR * storage + BOOT_DISK_OS_GIB)
     return max(default, min(wanted, cap))
 
