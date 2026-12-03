@@ -616,6 +616,38 @@ it.each([false, true])("discards refused endpoint rows through later retries; RE
   }
 });
 
+it("keeps reauthorized Zero endpoints through pending despite an older REST refusal", /** Only the current endpoint source can withdraw the held answer. */ async () => {
+  installFakeEventSource();
+  zero.credentials.mockReturnValue([]);
+  zero.options.mockReturnValue(undefined);
+  const forbidden = new api.ApiRequestError("Endpoint access forbidden", 403);
+  const read = vi.spyOn(api, "fetchEndpoints").mockRejectedValue(forbidden);
+  const client = createQueryClient();
+  client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retry: false, gcTime: Infinity } });
+  const key = queryKeys.endpoints("dev-contributor");
+  const { Wrapper } = liveWrapper(client);
+  const vault = renderHook(/** Read REST's refusal before a later Zero answer authorizes this owner. */ () => useVault("dev-contributor"), { wrapper: Wrapper });
+  try {
+    await waitFor(/** Settle the active REST authorization refusal. */ () => expect(vault.result.current.endpointsError).toBe(forbidden));
+    expect(vault.result.current.resources.endpoints).toBeUndefined();
+    zero.endpoints.mockReturnValue([ownerEndpoint]);
+    vault.rerender();
+    expect(vault.result.current.resources.endpoints).toMatchObject([{ label: "workstation" }]);
+    expect(client.getQueryState(key)?.error).toBe(forbidden);
+
+    zero.endpoints.mockReturnValue(ZERO_PENDING);
+    vault.rerender();
+
+    expect(vault.result.current.resources.endpoints).toMatchObject([{ label: "workstation" }]);
+    expect(vault.result.current.endpointsLoading).toBe(false);
+    expect(vault.result.current.endpointsError).toBeNull();
+    expect(read).toHaveBeenCalledOnce();
+  } finally {
+    vault.unmount();
+    client.clear();
+  }
+});
+
 it.each([false, true])("keeps the latest authorized answer on a network failure; REST previously succeeded=%s", /** A transient failure preserves Zero before REST succeeds and the latest REST answer afterwards. */ async (previousSuccess) => {
   installFakeEventSource();
   zero.credentials.mockReturnValue([]);

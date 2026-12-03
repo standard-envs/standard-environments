@@ -53,7 +53,7 @@ export function useVaultEndpoints(userId: string, replica: EndpointReplica) {
     },
     enabled: restEndpoints && !endpointResetting,
   });
-  const endpointRefusal = !endpointResetting && endpoints.error instanceof api.ApiRequestError && refusedAccess(endpoints.error)
+  const endpointRefusal = restEndpoints && !endpointResetting && endpoints.error instanceof api.ApiRequestError && refusedAccess(endpoints.error)
     ? endpoints.error : undefined;
   if (endpointAnswer && (!sameOwnerAnswer || (endpointRevokedAt !== undefined && endpointResetting)
     || (!Array.isArray(replica) && endpointRefusal))) {
