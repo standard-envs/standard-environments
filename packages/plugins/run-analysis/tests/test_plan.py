@@ -413,19 +413,51 @@ def test_brief_examples_record_a_failure_tier_or_an_issue_and_recommend_no_chang
     assert [r for r in reports if "Tier" not in r and not any(f"`{key}`" in r for key in issues)] == []
 
 
-def test_the_briefs_false_pass_rule_names_the_ratings_the_registry_flags(api, out, capsys, monkeypatch):
-    """Review (Devin, PR B): the method's rule 2 named "Great" by hand, so moving the registry flag
-    left the brief refusing a rating the check allows."""
-    registry = copy.deepcopy(ra_common.diagnosis())
-    registry["ratings"]["great"]["refused_on_false_pass"] = False
-    registry["ratings"]["good"]["refused_on_false_pass"] = True
-    monkeypatch.setattr(ra_common, "diagnosis", lambda: registry)
-    fetch(out, EARLY, RERUN)
-    text = " ".join(Path(plan(out, capsys)["briefs"][0]).read_text().split())
-    assert 'you cannot rate its performance as "Good".' in text
-    assert 'performance as "Great' not in text
-    # Review (Devin, PR B, round 3): its second sentence still withheld "the top rating".
-    assert 'doesn\'t earn "Good", no matter' in text and "top rating" not in text
+def test_a_missing_shared_file_names_where_the_skill_bakes_it(tmp_path, monkeypatch):
+    """A packed skill missing its shared component says the baked copy is absent, not
+    only that a checkout path outside the skill is."""
+    monkeypatch.setattr(ra_common, "PLUGIN_ROOT", tmp_path / "skills" / "analyze-runs")
+    with pytest.raises(FileNotFoundError, match="analyze-runs/failure-analysis/METHOD.md"):
+        ra_common.shared_file("failure-analysis", "METHOD.md")
+
+
+def test_a_packed_skill_reads_its_baked_shared_file(tmp_path, monkeypatch):
+    """The copy baked under the skill wins over a checkout copy beside it, so a deployed
+    skill's own method is the one its brief inlines."""
+    skill = tmp_path / "skills" / "analyze-runs"
+    (skill / "failure-analysis").mkdir(parents=True)
+    (skill / "failure-analysis" / "METHOD.md").write_text("baked method\n", encoding="utf-8")
+    (tmp_path / "shared" / "failure-analysis").mkdir(parents=True)
+    (tmp_path / "shared" / "failure-analysis" / "METHOD.md").write_text("checkout method\n", encoding="utf-8")
+    monkeypatch.setattr(ra_common, "PLUGIN_ROOT", skill)
+    assert ra_common.shared_file("failure-analysis", "METHOD.md") == "baked method\n"
+
+
+def test_the_shared_method_states_every_key_and_rule_the_registry_checks():
+    """METHOD.md alone defines the terms, so it names every key, label, gap and false-pass rating diagnosis.toml
+    checks blocks against; otherwise the analyst is told one rule and checked on another."""
+    text = ra_common.shared_file("failure-analysis", "METHOD.md")
+    registry = ra_common.diagnosis()
+    assert f"The pass line is {registry['pass_line']:.2f}" in text
+    for number, tier in registry["tiers"].items():
+        assert f"- **Tier {number}: {tier['label']}** ({tier['note']})." in text
+    bound = ""
+    for key, rating in registry["ratings"].items():
+        gap = f"more than {bound}" if rating["max_gap"] == float("inf") else f"{rating['max_gap']:.2f} or less"
+        assert f"| {rating['label']} (`{key}`) | {gap} |" in text
+        bound = f"{rating['max_gap']:.2f}"
+    refused = [row["label"] for row in registry["ratings"].values() if row.get("refused_on_false_pass")]
+    assert re.findall(r'you cannot rate its performance as "(\w+)"', text) == refused
+    for key, issue in registry["issues"].items():
+        assert f"- `{key}` ({issue['label']}; owner {' or '.join(issue['owners'])}): " in text
+    assert re.findall(r"^- `(\w+)`: ", text, flags=re.M) == registry["owners"]
+    for key, point in registry["realism"].items():
+        kind = "a point the task should meet" if point["want"] else "a flaw the task should not show"
+        assert f"- `{key}` ({point['label']}, {kind}): " in text
+    # Both ways, plus a sentinel: a key dropped from the registry and METHOD.md alike passes every check above.
+    assert re.findall(r"^- `(\w+)` \([^;)]+; owner ", text, flags=re.M) == list(registry["issues"])
+    assert re.findall(r"^- `(\w+)` \([^,)]+, a (?:point|flaw) ", text, flags=re.M) == list(registry["realism"])
+    assert "ai_written_prompt" in registry["realism"]
 
 
 def unflagged_registry(monkeypatch):

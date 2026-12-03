@@ -306,37 +306,17 @@ def unit_section(run: ra_report.Run, unit_id: str) -> str:
 
 
 def diagnosis_slots(registry: dict[str, Any]) -> dict[str, str]:
-    """The task brief's method tables, rendered from the diagnosis registry, so a new tier, rating,
-    issue kind, owner or realism point is one registry row."""
-    ratings, ceiling = [], 0.0
-    for key, row in registry["ratings"].items():
-        bound = f"more than {ceiling:.2f}" if row["max_gap"] == float("inf") else f"{row['max_gap']:.2f} or less"
-        ratings.append(f"| {row['label']} (`{key}`) | {bound} |")
-        ceiling = row["max_gap"]
+    """The task brief's block rules, rendered from the diagnosis registry, and the shared Task QA
+    method (`failure-analysis/METHOD.md`), its headings one level under the brief's."""
     keys = [f"`{key}`" for key in registry["ratings"]]
-    flagged = [key for key, row in registry["ratings"].items() if row.get("refused_on_false_pass")]
-    refused = [f"`{key}`" for key in flagged]
-    realism = {True: "a point the task should meet", False: "a flaw the task should not show"}
+    refused = [f"`{key}`" for key, row in registry["ratings"].items() if row.get("refused_on_false_pass")]
+    method = ra_common.shared_file("failure-analysis", "METHOD.md").rstrip("\n").splitlines()
     return {
         "pass_line": f"{registry['pass_line']:.2f}",
         "false_pass_rule": f", and {' or '.join(refused)} is refused when the reward is above"
         f" {registry['pass_line']:.2f} and your `own_score` is not",
-        "false_pass_labels": " or ".join(f'"{registry["ratings"][key]["label"]}"' for key in flagged),
-        "tiers": "\n".join(
-            f"- **Tier {key}: {row['label']}** ({row['note']}). {row['definition']}"
-            for key, row in registry["tiers"].items()
-        ),
-        "ratings": "\n".join(["| Rating | Gap between the grader's score and yours |", "|---|---|", *ratings]),
         "rating_keys": ", ".join(keys[:-1]) + f" or {keys[-1]}",
-        "issues": "\n".join(
-            f"- `{key}` ({row['label']}; owner {' or '.join(row['owners'])}): {row['definition']}"
-            for key, row in registry["issues"].items()
-        ),
-        "owners": "\n".join(f"- `{key}`: {text}" for key, text in registry["owners"].items()),
-        "realism": "\n".join(
-            f"- `{key}` ({row['label']}, {realism[row['want']]}): {row['definition']}"
-            for key, row in registry["realism"].items()
-        ),
+        "method": "\n".join("#" + line if line.startswith("#") else line for line in method),
     }
 
 

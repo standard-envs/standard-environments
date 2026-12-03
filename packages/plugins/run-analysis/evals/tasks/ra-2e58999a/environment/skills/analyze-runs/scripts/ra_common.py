@@ -74,9 +74,20 @@ def load_config(name: str) -> dict[str, Any]:
     return tomllib.loads((PLUGIN_ROOT / "config" / name).read_text(encoding="utf-8"))
 
 
+def shared_file(component: str, name: str) -> str:
+    """A file of a shared component (`[skill] shared`): baked beside `scripts/` in a packed skill
+    folder, or under the plugins root's `shared/` in the app's checkout."""
+    baked = PLUGIN_ROOT / component / name
+    checkout = PLUGIN_ROOT.parent.parent / "shared" / component / name
+    for path in (baked, checkout):
+        if path.is_file():
+            return path.read_text(encoding="utf-8")
+    raise FileNotFoundError(f"shared file {component}/{name} is neither baked at {baked} nor at {checkout}")
+
+
 def diagnosis() -> dict[str, Any]:
-    """The Task QA registry of issue #2341 that the briefs render and ra_check holds each block to, refused
-    when no rating is flagged `refused_on_false_pass` (rule 2) or the last rating's `max_gap` is not inf."""
+    """The Task QA keys (issue #2341, defined in the shared METHOD.md) that ra_check holds each block to;
+    refused when no rating is flagged `refused_on_false_pass` (rule 2) or the last rating's `max_gap` is not inf."""
     registry = load_config("diagnosis.toml")
     ratings = list(registry["ratings"].values())
     if not any(row.get("refused_on_false_pass") for row in ratings):

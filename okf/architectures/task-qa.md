@@ -749,6 +749,18 @@ A conversational `plugin.toml` needs a skill and little else: `targets`, `inputs
 table holds `evidence` (default true; off drops the "Active evidence revision" line from each
 turn), `operations` and `tool_description`.
 
+Task QA judges an output by issue #2341's failure-analysis method (2026-12-02): its manifest's
+`[skill] shared = ["failure-analysis"]` bakes `packages/plugins/shared/failure-analysis/` beside
+SKILL.md, whose "Judge an output" section points the agent at `failure-analysis/METHOD.md` when
+asked whether an attempt failed, whether its grader scored it accurately or whether a task is
+realistic. Run-analysis bakes the same folder and inlines it into its task brief, so both plugins
+apply one method. `ge_core.run_plugins` resolves each `shared` name under the plugins root's
+`shared/` (`SHARED_FOLDER`), a folder with no `plugin.toml` that never loads as a plugin, and
+`SkillSpec.folders` lists it after the `include` folders, so every bake (`skill_layout`,
+`copy_skill`, `publish_skill`, `published_skill_files`, the Prompts tab's repository layout in
+`prompt_workspaces._baked_skill`) places it at its own name; two folders of one name are refused.
+The hosted image ships `packages/plugins/shared/` when HEAD holds it (`_plugin_paths`).
+
 Task QA's `issues` and `issue` operations (2026-11-01) read the improvement issues of the chat's
 benchmark through the owner's own rights: `issues` lists them with state and the verdicts the owner
 may read, and `issue` opens one and cites it as `improvement_issue`. A chat names a benchmark or

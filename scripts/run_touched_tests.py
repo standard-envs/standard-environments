@@ -737,13 +737,29 @@ def plugin_asset_path(path: str) -> bool:
     return not path.endswith(".py") and parts[3] != "tests"
 
 
-def plugin_asset_suite(path: str) -> str | None:
-    """The plugin's own suite for its non-Python file, when that folder holds runnable
-    tests; a plugin's code keeps the map's selection."""
+def plugin_asset_suites(path: str) -> list[str]:
+    """The runnable suites a plugin's non-Python file selects: its plugin's, or for a
+    shared component's file each baking plugin's; a plugin's code keeps the map's."""
     if not plugin_asset_path(path):
-        return None
-    surface = python_surface(path)
-    return surface if surface and _runnable_folder(Path(surface)) else None
+        return []
+    return [
+        suite for suite in plugin_suites(path) or [] if _runnable_folder(Path(suite))
+    ]
+
+
+def plugin_suites(path: str) -> list[str] | None:
+    """A plugin file's suites, None when it is in no plugin; a file under
+    `packages/plugins/shared/<name>/` gets each suite whose [skill] shared names it."""
+    parts = Path(path).parts
+    if parts[:3] != ("packages", "plugins", "shared") or len(parts) < 5:
+        suite = python_surface(path)
+        return [suite] if suite else None
+    return [
+        f"{manifest.parent.as_posix()}/tests"
+        for manifest in sorted(Path("packages/plugins").glob("*/plugin.toml"))
+        if parts[3]
+        in tomllib.loads(manifest.read_text()).get("skill", {}).get("shared", [])
+    ]
 
 
 @functools.cache
@@ -1438,8 +1454,8 @@ def _tree_owners(path: str) -> list[str]:
         or "/tests/" in path
     ):
         return owners
-    root = python_surface(path)
-    return [root] if root and not surface_map.is_source(path) else []
+    roots = plugin_suites(path) or []
+    return [] if surface_map.is_source(path) else roots
 
 
 def _shared_guard_readers(path: str) -> list[str]:
@@ -1611,7 +1627,7 @@ def _touched_surfaces(
         plugin's code still fails closed when nothing runs."""
         return bool(
             reached(path)
-            or plugin_asset_suite(path)
+            or plugin_asset_suites(path)
             or (plugin_asset_path(path) and Path(path).suffix not in CODE_SUFFIXES)
         )
 
@@ -1639,8 +1655,8 @@ def _touched_surfaces(
         python_roots.extend(guards)
         owners = _tree_owners(path)
         python_roots.extend(owners)
-        if not owners and (suite := plugin_asset_suite(path)):
-            python_roots.append(suite)
+        if not owners:
+            python_roots.extend(plugin_asset_suites(path))
         if path.endswith(".md"):
             # A web test can read a doc under `web/src` that no import leads to.
             web = web or path.startswith("web/src/")

@@ -545,11 +545,15 @@ def test_the_image_ships_only_what_a_plugin_runs_from(tmp_path: Path) -> None:
         if PurePosixPath(path).name == "plugin.toml"
         and len(PurePosixPath(path).parts) == 4
     )
-    from ge_core.run_plugins import plugin
+    from ge_core.run_plugins import SHARED_FOLDER, plugin
 
     assert "run-analysis" in manifested
-    assert sorted(path.name for path in plugins.iterdir()) == manifested
-    for packaged in plugins.iterdir():
+    # Shared components ship beside the plugins, or Task QA's skill would not load.
+    assert sorted(path.name for path in plugins.iterdir()) == sorted(
+        [*manifested, SHARED_FOLDER]
+    )
+    assert (plugins / SHARED_FOLDER / "failure-analysis" / "METHOD.md").is_file()
+    for packaged in (plugins / name for name in manifested):
         # The app shows an external plugin's card and reads none of its `src/`.
         external = plugin(packaged.name, plugins).manifest.external
         assert sorted(path.name for path in packaged.iterdir()) == (
