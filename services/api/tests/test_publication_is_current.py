@@ -403,6 +403,8 @@ async def test_reconcile_publication_current_flags_repairs_drifted_names_at_star
         """Yield the pinned lock connection."""
         yield lock_conn
 
+    tx_sessions: list[Mock] = []
+
     class _SessionMaker:
         """Bound sessionmaker yielding per-name write sessions."""
 
@@ -422,6 +424,7 @@ async def test_reconcile_publication_current_flags_repairs_drifted_names_at_star
 
             session.execute = AsyncMock(side_effect=fake_exec)
             session.commit = AsyncMock()
+            tx_sessions.append(session)
             yield session
 
     updated = await publication_ranking.reconcile_publication_current_flags(
@@ -429,6 +432,10 @@ async def test_reconcile_publication_current_flags_repairs_drifted_names_at_star
     )
     assert updated == 2
     assert repaired == ["gair/agency", "mercor/apex"]
+    assert len(tx_sessions) == 2
+    assert all(s.commit.await_count == 1 for s in tx_sessions)
+    assert lock_conn.rollback.await_count == 2
+    assert lock_conn.commit.await_count == 1
     assert [p["identity"] for _, p in tx_execs] == [
         "ge:dataset-name:gair/agency",
         "ge:dataset-name:mercor/apex",
@@ -557,11 +564,23 @@ def test_publication_is_current_migration_backfills_newest_and_downgrades() -> N
     mod.upgrade()
     names = [kind for kind, _, _ in ops]
     assert names == ["add_column", "execute", "create_index"]
+    assert ops[0][1][0] == "canonical_dataset_publications"
+    added_col = ops[0][1][1]
+    assert isinstance(added_col, sa.Column)
+    assert added_col.name == "is_current"
+    assert added_col.nullable is False
+    assert isinstance(added_col.server_default, sa.DefaultClause)
+    assert str(added_col.server_default.arg) == "false"
     backfill_sql = str(ops[1][1][0])
     assert "DISTINCT ON (name)" in backfill_sql
     assert "ORDER BY name, created_at DESC, dataset_id DESC" in backfill_sql
-    assert ops[2][1][0] == "uq_canonical_dataset_publications_current_name"
+    assert ops[2][1] == (
+        "uq_canonical_dataset_publications_current_name",
+        "canonical_dataset_publications",
+        ["name"],
+    )
     assert ops[2][2]["unique"] is True
+    assert str(ops[2][2]["postgresql_where"]) == "is_current"
 
     ops.clear()
     mod.downgrade()

@@ -77,6 +77,7 @@ import type { RunLaunchRequest } from "./run-setup";
 import * as authoringApi from "./authoring-client";
 import * as fixtures from "./fixtures";
 import * as datasetApi from "./dataset-client";
+import { useDatasetRestFallback } from "./dataset-zero-fallback";
 import { datasetCollectionFromZero, datasetDetailFromZero } from "./datasets-zero";
 import * as forkComparisonApi from "./fork-comparison-client";
 import {
@@ -591,20 +592,23 @@ export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilter
   const isFiltered = datasetApi.datasetFilterParams(filters).size > 0;
   const zeroEnabled = Boolean(devUserId) && !isFiltered;
   const zero = useZeroDatasets(zeroEnabled);
+  const zeroRows = Array.isArray(zero) ? zero : undefined;
   const zeroData = useMemo(
     /** Map current replicated publications into the REST-ordered Library collection. */
-    () => (Array.isArray(zero) ? datasetCollectionFromZero(zero) : undefined),
-    [zero],
+    () => (zeroRows ? datasetCollectionFromZero(zeroRows) : undefined),
+    [zeroRows],
   );
   const zeroWaiting = zeroEnabled && zero === ZERO_PENDING;
   // Review note: a completed empty Zero list answers directly without calling REST;
   // `DERIVED_CORPUS_ID` only synthesizes when `/datasets` returns 404/405/501 on a
   // pre-datasets server, where `datasets.list` is also absent and Zero falls back.
   const restEnabled = !zeroWaiting && zeroData === undefined;
-  const query = useBenchmarkQuery({
-    queryKey: [...queryKeys.datasets(devUserId), filters],
-    queryFn: ({ signal }) => datasetApi.fetchDatasets(signal, filters),
-    enabled: restEnabled,
+  const query = useDatasetRestFallback({
+    queryKey: [...queryKeys.datasets(devUserId), filters] as const,
+    queryFn: /** Read the REST Library collection with active filters. */ (signal) =>
+      datasetApi.fetchDatasets(signal, filters),
+    restEnabled,
+    zeroAnswer: zeroRows,
   });
   if (zeroData !== undefined) {
     return {
@@ -641,21 +645,25 @@ export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilter
 export function useDataset(datasetId: string, devUserId: string) {
   const zeroEnabled = Boolean(devUserId) && datasetId !== datasetApi.DERIVED_CORPUS_ID;
   const zero = useZeroDataset(datasetId, zeroEnabled);
+  const zeroRow = zero && typeof zero === "object" && "datasetId" in zero ? zero : undefined;
   const zeroData = useMemo(
     /** Map one replicated publication into the canonical header contract. */
-    () => (zero && typeof zero === "object" && "datasetId" in zero ? datasetDetailFromZero(zero) : undefined),
-    [zero],
+    () => (zeroRow ? datasetDetailFromZero(zeroRow) : undefined),
+    [zeroRow],
   );
   const zeroWaiting = zeroEnabled && zero === ZERO_PENDING;
   const restEnabled = !zeroWaiting && zeroData === undefined;
-  const query = useBenchmarkQuery({
+  // Review note: `useZeroDataset` keeps a shown row across transient reconnects;
+  // fallback to REST uses `useDatasetRestFallback` without clearing shared cache.
+  const query = useDatasetRestFallback({
     queryKey: queryKeys.dataset(datasetId, devUserId),
     // `null` rather than `undefined`: TanStack Query treats an `undefined`
     // resolution as a bug and throws, and "the route is not deployed" is a
     // legitimate answer this surface has to render.
-    queryFn: async ({ signal }) =>
+    queryFn: /** Read one canonical benchmark header from REST, normalizing missing routes to null. */ async (signal) =>
       (await datasetApi.fetchDataset(datasetId, signal)) ?? null,
-    enabled: restEnabled,
+    restEnabled,
+    zeroAnswer: zeroRow,
   });
   if (zeroData !== undefined) {
     return {
