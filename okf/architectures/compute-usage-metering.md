@@ -66,6 +66,10 @@ covers:
   - "web/src/data/compute-usage-client.ts"
   - "web/src/data/compute-usage-client.test.ts"
   - "web/src/data/compute-usage-hooks.ts"
+  - "web/src/data/compute-usage-stored.ts"
+  - "web/src/data/compute-usage-stored.test.ts"
+  - "web/src/data/compute-usage-parity.test.tsx"
+  - "web/src/data/__fixtures__/compute-usage-parity.json"
 ---
 
 # Compute usage metering
@@ -287,13 +291,15 @@ not ended on the bill day's calendar (the page offers no close until then; princ
 then under the import lock, which every write of the pass also takes, reads that
 total again if a sync booked into the month meanwhile and writes one close row with the user, platform,
 always-on and unattributed lines, the restatements carried in from closed months, the
-cent-rounding residual, and the differences. Settings → Compute usage reads the same
-routes: months, lines with always-on by service, per-user totals at the markup
+cent-rounding residual, and the differences. Settings → Compute usage shows the same
+figures: months, lines with always-on by service, per-user totals at the markup
 (each sum beside how many attempts are running, unpriced, pending or unmatched), the
 gap (margin at the markup on user-paid compute, less always-on, per cost basis), accuracy by lane
 (a lane whose attempts are billed per run reads pending until its bill matches), Cloud
 Run by day (`/months/{month}/cloud-run-days`), and a paged attempt drill-down where
-a missing number names its state instead of $0.00. A person reads as their saved name and role
+a missing number names its state instead of $0.00. The first five come from the stored month
+views below over Zero, and from these routes only when Zero is disabled or unavailable; a
+person's features and attempts always read their routes. A person reads as their saved name and role
 (`PersonName`), "Unnamed" if they saved none, and a dash while the names load or after the lookup fails. An empty `?month=`, `?user=` or `?feature=` query parameter in the URL reads as absent (`useDrill`), so `?month=` selects the first listed month's books (or the empty month list) and marks its `page_load`.
 
 The read routes take their numbers from two stored tables (migration `c7d2e5a19f43`,
@@ -350,8 +356,9 @@ month with its lines, raw totals, user-paid totals, users, accuracy, days and cl
 always-on services are stored as an ordered list of pairs, since JSONB reorders object keys.
 A separate
 owner-keyed row holds each markup and its effective date. Numbers are stored before markup is
-applied, so a later read can use the markup in effect on that day. The views are not yet used
-by the Settings page, whose REST reads remain unchanged. A first global ask backfills the views;
+applied, so a read can use the markup in effect on that day. The Settings page reads them over
+Zero (`zero-display-sync.md`, Compute usage) and applies the markup in the browser with the same
+half-up rounding. A first global ask backfills the views;
 `compute_usage_view_state` holds the ordered month index and becomes ready when that pass
 commits. Any pass, targeted or global, publishes the index and readiness only when every
 listed month has a stored document and none has pending lines. That document can be the
@@ -363,7 +370,7 @@ the index, so a ledger write that commits between the two reads is held, never l
 the index, so opening it need not sync every month's full document. Number rewrites ask for
 their attempts' months; month-line rewrites ask for their month and for all months because a
 later export day can change older pending counts. The month and view asks carry the owner key,
-so a later replica can identify an unbuilt month without exposing the queue to other users.
+so the replica can tell an unbuilt month without exposing the queue to other users.
 An attempt close and a month close append their own asks in the
 writing transaction. Each ask sends the existing `queue:compute-usage` wake. The consumer
 holds a view-rewrite lock, stores the new documents and removes only the asks it read in the
@@ -371,7 +378,7 @@ same transaction; an ask committed during the pass stays for the next pass. Writ
 instead of updating a shared month row. The last stored document remains available while work
 waits: its lag is the consumer's normal processing time, plus any outage and startup recovery.
 There is no fixed upper bound when the worker is unavailable or repeatedly fails.
-A later Zero reader must keep already stored months visible through that lag.
+The Zero reader keeps already stored months visible through that lag.
 
 `uv run python -m ge_worker.usage_backfill` rebuilds history from 2026-08-01 with the
 live keys, so it is safe to rerun; its records say what history could not.
