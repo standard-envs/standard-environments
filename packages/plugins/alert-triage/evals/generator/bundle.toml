@@ -35,11 +35,9 @@ packages = ["cryptography", "pyjwt"]
 user = "triage"
 home = "/home/triage"
 uid = 1000
-# Review (STA-191), not changed: these are what the trial asks the lane for (the Batch VM's shape, Harbor's container
-# size), copied from code-review's ge-d02 for parity, not a cap against an incident. E4's dry trial records the measured
-# numbers.
-cpus = 4
-memory_mb = 8192
+# main's CPUs and memory come from the plugin lane's machine type (generate.py); this pins main to those cores, as
+# a quota alone left nproc at the host's count and sized the gate's workers to it (STA-353).
+pin_cpus = true
 storage_mb = 20480
 # As both precedent tasks (benchmark-builder's change-of-mind, code-review's ge-d02) set it.
 build_timeout_sec = 1200
