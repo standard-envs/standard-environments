@@ -324,21 +324,23 @@ async def test_a_public_dataset_counts_every_member() -> None:
 
 
 @pytest.mark.parametrize(
-    ("scalars", "outcome"),
+    ("published", "members", "outcome"),
     [
-        ([None], (campaigns.CampaignNotFound, "no Community benchmark")),
-        (["published", 0], (campaigns.CampaignRefused, "has no tasks")),
-        (["published", 5], 5),
+        (False, None, (campaigns.CampaignNotFound, "no Community benchmark")),
+        (True, 0, (campaigns.CampaignRefused, "has no tasks")),
+        (True, 5, 5),
     ],
     ids=["not published", "no members", "published"],
 )
 async def test_a_custom_benchmark_runs_only_when_published_with_members(
-    scalars: list[Any], outcome: Any
+    published: bool, members: int | None, outcome: Any
 ) -> None:
     """A private, archived or deleting benchmark answers as missing; a published one
     counts its members, and none of the dataset's counts are read."""
-    session = Reads({}, scalar=scalars)
     source = CampaignSource(custom_benchmark_id=uuid4())
+    # The published read selects the benchmark's own id, or None when it is not live.
+    found = source.custom_benchmark_id if published else None
+    session = Reads({}, scalar=[found, members])
 
     if isinstance(outcome, int):
         assert await campaigns._task_total(session, source) == outcome
@@ -392,7 +394,8 @@ def stored(status: str, **fields: Any) -> Campaign:
 async def test_the_campaign_list_pages_its_rows_and_names_no_user() -> None:
     """Each listed campaign carries its benchmark's name and org, the total is every
     readable campaign, and no user id reaches the reader."""
-    first, second = stored("filling"), stored("ended", dataset_id=None)
+    first = stored("filling")
+    second = stored("ended", dataset_id=None, custom_benchmark_id=uuid4())
     session = Reads(
         {NAMED: [[(first, "swe-bench", "princeton"), (second, "mine", None)]]},
         scalar=[7],
@@ -403,6 +406,10 @@ async def test_the_campaign_list_pages_its_rows_and_names_no_user() -> None:
     assert [(c.campaign_id, c.benchmark, c.benchmark_org) for c in page.items] == [
         (first.campaign_id, "swe-bench", "princeton"),
         (second.campaign_id, "mine", None),
+    ]
+    assert [(c.dataset_id, c.custom_benchmark_id) for c in page.items] == [
+        (first.dataset_id, None),
+        (None, second.custom_benchmark_id),
     ]
     assert (page.total, page.limit, page.offset) == (7, 2, 4)
     assert {2, 4} <= set(bound(session.asked[NAMED][0]))
