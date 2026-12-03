@@ -2172,6 +2172,25 @@ def test_another_plugin_manifest_does_not_select_the_run_analysis_tests() -> Non
     assert "packages/ge-core/tests/test_run_plugins.py" not in roots
 
 
+def test_a_plugin_prompt_selects_its_suite() -> None:
+    """A plugin's Markdown prompt runs that plugin's suite, as its manifest does; the
+    manifest test alone cannot catch a broken Markdown path."""
+    roots, _, _ = gate.touched_surfaces(
+        ["packages/plugins/alert-triage/src/intake/prompts/triage.md"]
+    )
+
+    assert "packages/plugins/alert-triage/tests" in roots
+
+
+def test_an_unowned_fixture_in_an_unregistered_folder_fails_closed() -> None:
+    """A fixture under a folder named `tests` that no registered root holds has no
+    suite, so the gate refuses it instead of passing with nothing selected."""
+    parts = ("services", "api", "src", "tests", "fixture.json")
+    _, _, unknown = gate.touched_surfaces(["/".join(parts)])
+
+    assert unknown == ["/".join(parts)]
+
+
 def test_a_plugin_manifest_selects_its_own_suite() -> None:
     """A manifest edit runs the plugin's own tests, as a prompt edit already does."""
     roots, _, _ = gate.touched_surfaces(["packages/plugins/alert-triage/plugin.toml"])

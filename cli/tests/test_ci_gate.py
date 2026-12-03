@@ -462,6 +462,15 @@ def test_an_eval_task_fixture_does_not_fail_the_plan_over():
     assert selected["unmapped"] == []
 
 
+def test_an_unowned_fixture_in_an_unregistered_folder_runs_every_suite():
+    """Its folder has no CI partition, so the plan is full rather than a touched plan
+    that runs nothing."""
+    path = "/".join(("services", "api", "src", "tests", "fixture.json"))
+    selected = plan([path])
+    assert selected["mode"] == "full"
+    assert selected["matrix"] == plan([], full=True)["matrix"]
+
+
 def test_unknown_source_fails_over_to_full_coverage():
     selected = plan(["unmapped/launch.sh"])
     assert selected["matrix"] == plan([], full=True)["matrix"]
