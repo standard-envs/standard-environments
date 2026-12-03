@@ -2742,6 +2742,9 @@ class CustomBenchmarkOrder(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     task_ids: list[UUID]
+    # Review finding (STA-338, bound these arrays and the 409 detail) shown
+    # invalid: STA-338 removes this undated cap under Code rule 12. No dated
+    # incident is recorded. A pre-parse budget or a shorter 409 is a new cap.
     #: The members the client read; a member added since then refuses the save.
     expected_task_ids: list[UUID]
 
