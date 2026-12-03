@@ -58,10 +58,10 @@ FIELDS = BenchmarkFields(
 )
 
 
-# Review findings shown invalid: the fake session never inserts, so this test holds the
-# builders to their tables (Tests 3; Greptile found three drifts on #3325). The digest
-# check is built from this same DIGEST_PATTERN; the publication check is SQL that only
-# a database could run (Tests 5), so the test restates it in Python.
+# Review findings shown invalid: the fake session never inserts, so no service test
+# fails when a builder drifts from its table, and this test holds them to it (Tests 3).
+# The digest check is built from this same DIGEST_PATTERN; the publication check is SQL
+# that only a database could run (Tests 5), so the test restates it in Python.
 @pytest.mark.parametrize(
     "row",
     [task("ledger"), benchmark(), benchmark(visibility="public")],
@@ -145,6 +145,8 @@ def test_a_field_the_registry_refuses_is_named(
         cb.validate_fields(replace(FIELDS, **change))
 
 
+# Review finding shown invalid: each case checks the outcome it must show, the owner's
+# conflict message or the same IntegrityError object, and both branches run.
 @pytest.mark.parametrize(
     ("constraint", "raised"),
     [

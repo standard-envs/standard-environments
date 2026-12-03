@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call
 from uuid import UUID, uuid4
 
 import pytest
@@ -164,7 +164,10 @@ async def test_a_rewrite_notifies_readers_only_when_a_member_left_or_moved(
     assert result == ({gone.task_id} if dropped else set())
     assert session.expunged == [stale]
     assert session.identity_map == {"elsewhere": elsewhere, "held": held}
-    assert notices.await_count == int(notified)
+    assert (
+        notices.await_args_list
+        == [call(session, held.benchmark_id, benchmark=held)] * notified
+    )
 
 
 @pytest.mark.parametrize("change", [None, "extra", "missing", "another"])
@@ -195,6 +198,7 @@ async def test_a_member_write_is_refused_unless_the_members_are_the_set_read(
 # Review finding in part shown invalid: a database read of the new ordinals is barred
 # (Tests 5), so the renumbering UPDATE's SQL runs unpinned. The ids each rewrite binds,
 # which members stay and in what order, are the code's choice and pinned here.
+# Also invalid: a reorder's only notice is `_rewrite_members`' own, pinned in its test.
 @pytest.mark.parametrize(("kept", "moved"), [(("third", "first"), 2), ((), 0)])
 async def test_a_new_order_drops_the_members_left_out_and_follows_their_families(
     monkeypatch: pytest.MonkeyPatch,
