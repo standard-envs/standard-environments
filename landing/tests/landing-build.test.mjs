@@ -890,6 +890,55 @@ test("every built page renders one identical footer of plain links", () => {
   assert.deepEqual(harbor.map(/** Reads the link's label. */ (anchor) => anchor.textContent), [], "the footer links to Harbor");
 });
 
+/** Splits a stylesheet into rules: its selector list, cut at commas outside parentheses, and its declarations. */
+function styleRules(css) {
+  return [...css.matchAll(/([^{}@]+)\{([^{}]*)\}/g)].map(/** Splits one rule's selector list by depth. */ ([, list, body]) => {
+    const selectors = [""];
+    let depth = 0;
+    for (const char of list) {
+      if (char === "," && depth === 0) selectors.push("");
+      else selectors[selectors.length - 1] += char;
+      depth += char === "(" ? 1 : char === ")" ? -1 : 0;
+    }
+    return { selectors: selectors.map(/** Trims one selector. */ (selector) => selector.trim()), body };
+  });
+}
+
+/** Checks no built style reaches a footer link, in any state, with a button's box or colors, by matching each selector on every page. */
+test("no built style gives a footer link the button styling", () => {
+  const sheets = styleRules(readAssets(site.out, ".css"));
+  assert.ok(sheets.some(/** Finds the site's button rule. */ ({ selectors }) => selectors.includes(".button")), "the built styles have no button rule");
+  const buttonBox = /var\(--button|\b(background(-color)?|padding|border-radius)\s*:/;
+  // A link's states and its ::before and ::after boxes count as the link, so each becomes `:is(*)` before matching;
+  // keyframe stops and other pseudo-elements (::selection, ::backdrop) draw no link box and are skipped.
+  const atRest = /::?(before|after)\b|:(hover|focus-visible|focus-within|focus|active|visited)\b/g;
+  const noBox = /^(from|to|[\d.]+%)$|::|:(first-line|first-letter)\b/;
+  const found = new Set();
+  const unread = new Set();
+  let checked = 0;
+  const pages = readdirSync(site.out, { recursive: true }).filter(/** Keeps the built HTML files. */ (file) => file.endsWith(".html"));
+  for (const file of pages) {
+    const { document } = parseHTML(readBuilt(site.out, file));
+    const inline = styleRules([...document.querySelectorAll("style")].map(/** Reads one inline style block. */ (style) => style.textContent).join("\n"));
+    const anchors = [...document.querySelectorAll("footer a")];
+    checked += anchors.length;
+    for (const { selectors, body } of [...sheets, ...inline].filter(/** Keeps rules that draw a button's box or colors. */ ({ body }) => buttonBox.test(body))) {
+      for (const selector of selectors) {
+        const rest = selector.replace(atRest, ":is(*)");
+        if (noBox.test(rest)) continue;
+        try {
+          if (anchors.some(/** Tells whether the selector reaches this footer link. */ (anchor) => anchor.matches(rest))) found.add(`${file}: ${selector}`);
+        } catch {
+          unread.add(selector);
+        }
+      }
+    }
+  }
+  assert.ok(checked > 0, "no built page has footer links to check");
+  assert.deepEqual([...unread], [], "these selectors could not be matched against the footer links");
+  assert.deepEqual([...found], [], "these rules give footer links the button styling");
+});
+
 /** Checks every link in the terms page body is styled as a button. */
 test("every link in the terms page body is a button, as the UI rule asks", () => {
   const { document } = parseHTML(readBuilt(site.out, "terms/index.html"));
