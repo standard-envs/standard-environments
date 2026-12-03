@@ -858,6 +858,57 @@ def test_a_digest_an_eval_bundle_pins_outlives_the_keep_floor(
     assert held == older
 
 
+def test_a_bundle_hold_adds_to_the_payload_hold_of_the_same_package(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Deploy passes both flags: each alone leaves the other's build to be deleted,
+    and together they keep both."""
+    module = _load()
+    rolled = "sha256:" + "e" * 64
+    names = {rolled: "sha256:x-index", _PINNED: "sha256:a-index"}
+    versions = [*_build("x", 1), *_build("a", 5), *_build("b", 10), *_build("c", 20)]
+    for version in versions:
+        version["package"] = "r/ge/web"
+    for digest, index in names.items():
+        listed = next(v for v in versions if v["version"] == index)
+        listed.update(version=digest, tags=["held"])
+    payload = tmp_path / "previous.json"
+    payload.write_text(
+        json.dumps(
+            {
+                "control_plane": f"r/ge/control-plane@{_PINNED}",
+                "web": f"r/ge/web@{rolled}",
+            }
+        )
+    )
+    removed: list[str] = []
+
+    def children(digest: str) -> list[str]:
+        """The children of a build, found by the index it was renamed from."""
+        return _children(names.get(digest, digest))
+
+    monkeypatch.setattr(module, "list_versions", lambda _: versions)
+    monkeypatch.setattr(module, "_gcloud", lambda *_: "token")
+    monkeypatch.setattr(module, "index_children", lambda *_: children)
+    monkeypatch.setattr(module, "delete", lambda _p, digest: removed.append(digest))
+    sources = {
+        "payload": ["--keep-payload", str(payload)],
+        "bundle": ["--keep-bundle", str(_bundle(tmp_path, "web"))],
+    }
+    runs = {**sources, "both": sources["payload"] + sources["bundle"]}
+    deleted = {}
+    for label, flags in runs.items():
+        removed.clear()
+        assert module.main(["web", "--registry", "r/ge", "--delete", *flags]) == 0
+        deleted[label] = set(removed)
+
+    assert deleted == {
+        "payload": {_PINNED, "sha256:a-image", "sha256:a-attestation"},
+        "bundle": {rolled, "sha256:x-image", "sha256:x-attestation"},
+        "both": set(),
+    }
+
+
 def test_a_bundle_holds_every_digest_it_names_for_each_package(tmp_path: Path) -> None:
     """Digests are read at any depth for any package; a Python base is not a pin."""
     module = _load()

@@ -275,9 +275,8 @@ def bundle_holds(paths: Sequence[Path], registry: str) -> dict[str, set[str]]:
                 continue
             found = image.fullmatch(value)
             if not found or not _DIGEST.fullmatch(found["digest"]):
-                # Stops the pass on purpose, since skipping a pin the prune cannot read
-                # would delete the image it names. Deploy only warns, and the next
-                # release retries once the bundle is fixed.
+                # Fail closed: skipping an unreadable pin would delete its image.
+                # Deploy only warns; the next release retries after a fix.
                 raise ValueError(f"{path.name}: invalid image reference {value!r}")
             # A pin for a package outside IMAGES is held too, and takes effect
             # once that image's row joins IMAGES.
