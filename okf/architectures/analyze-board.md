@@ -286,7 +286,8 @@ the commit (see "Marks and the rebuild"). The writers:
   removed trial on a stale board. A task insert's row (`queued_by_insert`, which a
   trigger's third argument also sets, as the benchmark publish trigger does) removes nothing,
   so across several families it waits for the drain, which marks its boards there, as one
-  family does when every row is `drain_only` (STA-316's access triggers, below); until
+  family does when every row the commit queued is `drain_only` (STA-316's access triggers,
+  below); until
   2026-11-06 a publish marked and projected every family it added inside its commit. `drain_queued` (the score drain) and `project_queued` (its
   start-up pass, which marks every dataset with tasks once for the round registry after its families)
   project queued families and mark the same way. Both first drop, in one
@@ -358,8 +359,8 @@ the commit (see "Marks and the rebuild"). The writers:
 
   Every row these access triggers queue, the grant's included since STA-316, is flagged as
   added (`queued_by_insert`, so it counts as no removal) and as `drain_only`.
-  `project_pending` sends a batch that is all drain-only to the background drain even for
-  one family, so no request that changes access projects in its own commit, where a revoke
+  `project_pending` sends a batch whose own rows are all drain-only to the background drain
+  even for one family, whatever older rows of that family still wait, so no request that changes access projects in its own commit, where a revoke
   or role change holds the board-key lock (`lock_board_keys`) that a board rebuild takes
   after marking. A process that names no drain starter (`can_drain()` false), such as
   `ge users set-role`, still projects them in its commit, holding that lock; it is a rare,

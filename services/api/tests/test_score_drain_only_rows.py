@@ -6,9 +6,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from ge_api.services import score_projection
 
-#: One `score_refresh_queue` row as `QUEUE_COLUMNS` reads it.
+#: One `score_refresh_queue` row as `project_pending` reads it.
 Row = namedtuple(
-    "Row", "queue_id task_org task_name job_id queued_by_insert drain_only"
+    "Row", "queue_id task_org task_name job_id queued_by_insert drain_only in_commit"
 )
 
 
@@ -31,7 +31,7 @@ async def test_one_drain_only_family_waits_for_the_drain() -> None:
     """A revoke of a one-member benchmark asks for the drain and projects nothing in the
     request's commit, which holds the board-key lock."""
     request, drain = await _project(
-        [Row(1, "org", "task", None, True, True)], starter=True
+        [Row(1, "org", "task", None, True, True, True)], starter=True
     )
 
     request.assert_called_once()
@@ -41,7 +41,7 @@ async def test_one_drain_only_family_waits_for_the_drain() -> None:
 async def test_drain_only_rows_project_inline_without_a_starter() -> None:
     """A process that names no drain starter, such as `ge users set-role`, projects in
     its commit, since nothing else would."""
-    rows = [Row(1, "org", "task", None, True, True)]
+    rows = [Row(1, "org", "task", None, True, True, True)]
     request, drain = await _project(rows, starter=False)
 
     request.assert_not_called()
@@ -53,8 +53,23 @@ async def test_a_task_insert_row_still_projects_in_its_commit() -> None:
     """A one-family row that is not drain-only, such as a new task version's, keeps the
     in-commit projection the writer reads its scores from."""
     request, drain = await _project(
-        [Row(1, "org", "task", None, True, False)], starter=True
+        [Row(1, "org", "task", None, True, False, True)], starter=True
     )
 
     request.assert_not_called()
     drain.assert_awaited_once()
+
+
+async def test_an_older_ordinary_row_leaves_a_drain_only_commit_waiting() -> None:
+    """A revoke whose family still has an older queued insert waits for the drain too:
+    only the commit's own rows decide, since it holds the board-key lock."""
+    request, drain = await _project(
+        [
+            Row(1, "org", "task", None, True, False, False),
+            Row(2, "org", "task", None, True, True, True),
+        ],
+        starter=True,
+    )
+
+    request.assert_called_once()
+    drain.assert_not_awaited()

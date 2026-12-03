@@ -1125,12 +1125,13 @@ async def project_pending(session: AsyncSession) -> None:
     or drain-only change that removes nothing waits for the drain; failures mark it."""
     # `before_commit` runs before the commit's own flush, so pending writes go first.
     await session.flush()
+    in_commit = ScoreRefreshQueue.xact_id == sa.func.txid_current_if_assigned()
     mine = sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name).where(
-        ScoreRefreshQueue.xact_id == sa.func.txid_current_if_assigned()
+        in_commit
     )
     queued = (
         await session.execute(
-            sa.select(*QUEUE_COLUMNS).where(
+            sa.select(*QUEUE_COLUMNS, in_commit.label("in_commit")).where(
                 sa.tuple_(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name).in_(
                     mine
                 )
@@ -1141,7 +1142,9 @@ async def project_pending(session: AsyncSession) -> None:
     queued = [row for row in queued if row.queue_id not in left]
     if not queued:
         return
-    later = _is_bulk(queued) or all(row.drain_only for row in queued)
+    # Only this commit's rows decide: an older ordinary row would project inline while
+    # a revoke or role change holds the board-key lock.
+    later = _is_bulk(queued) or all(row.drain_only for row in queued if row.in_commit)
     if can_drain() and later and not await _removes(session, queued):
         request_score_drain(session)
         return
