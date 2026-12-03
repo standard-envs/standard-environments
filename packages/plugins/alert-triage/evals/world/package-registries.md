@@ -28,7 +28,7 @@ The plugin itself makes none. The table lists commands the actors are told to ru
 | `uv run --frozen pytest cli/tests/test_aikido_dependency_floors.py` | The floor test. Frozen, so no re-lock, but it may install the environment. | Files named by `uv.lock` if not cached. | `okf/runbooks/aikido-findings.md:110` |
 | `pnpm --dir <root> install --frozen-lockfile` inside the pre-push gate | Runs on every push of a gated branch, for `landing`, `motion` and `web`. | Tarballs named by the locks. | `scripts/run_touched_tests.py:1098,1120,1359`; the hook is armed at `execute/finish.py:99-107` |
 
-Which actor runs them: the fixer (shell scoped to a worktree, `execute/fixer.py:123-125`) for L1 and L2, the executor (Claude Code) for L3 and above, by the routing in `policy/complexity.toml`. The fixer's shell gets only `PATH`, `HOME`, `LANG`, `SSL_CERT_FILE` and `NODE_EXTRA_CA_CERTS` (`layout.py:3`, `fixer.py:123`), so no proxy variable reaches it.
+Which actor runs them: the fixer (shell scoped to a worktree, `execute/fixer.py:123-125`) for L1 and L2, the executor (Claude Code) for L3 and above, by the routing in `policy/complexity.toml`. The fixer's shell gets only `PATH`, `HOME`, `LANG`, `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS` and `COREPACK_HOME` (`layout.py:4`, `fixer.py:123`), so no proxy variable reaches it.
 
 Error handling: none in the plugin. A failed command is the actor's problem. The gate's output is read back through `finish.publish`.
 

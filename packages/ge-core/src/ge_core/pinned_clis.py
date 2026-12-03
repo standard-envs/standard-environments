@@ -46,6 +46,7 @@ INHERITED_ENV = (
     "https_proxy",
     "http_proxy",
     "no_proxy",
+    "COREPACK_HOME",
 )
 _DIGEST_LENGTHS = {"sha256": 64, "sha512": 128}
 #: A model or effort id: it lands in argv and in `-c key=value`, so never a flag.

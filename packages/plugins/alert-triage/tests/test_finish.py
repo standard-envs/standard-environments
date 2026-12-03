@@ -186,6 +186,16 @@ def test_every_later_push_in_the_rounds_runs_the_same_hook(repo, run_dir, target
     assert git(repo, "config", "core.hooksPath") == str(run_dir / "hooks")
 
 
+def test_publish_forwards_corepack_home_to_the_pre_push_hook(repo, run_dir, target, signed_in, gh, monkeypatch):
+    """`finish.publish` forwards `COREPACK_HOME` so the pre-push gate uses the image's shared pnpm cache."""
+    seen = run_dir / "seen-corepack-home"
+    Path(target.pre_push_hook).write_text(f'#!/bin/sh\nprintf "%s" "$COREPACK_HOME" > {seen}\n')
+    monkeypatch.setenv("COREPACK_HOME", "/opt/corepack")
+    (repo / "a.txt").write_text("fixed\n")
+    outcome = publish_in(repo, run_dir, target)
+    assert outcome.state == "opened" and seen.read_text() == "/opt/corepack"
+
+
 def test_a_failing_gate_pushes_nothing_and_says_what_it_printed(repo, run_dir, target, signed_in, gh):
     """The gate's last lines come back so the actor can fix them and publish again."""
     hook = run_dir / "hooks/pre-push"

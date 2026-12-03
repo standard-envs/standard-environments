@@ -1,0 +1,56 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "antigravity/sta-340-shared-corepack-home"
+  at: "2026-12-03T15:17:38.142557Z"
+  kind: reread
+  status: pass
+  method: "Read the images/plugin-run/Dockerfile paragraph against images/plugin-run/Dockerfile, plugin_exec._sandbox_env, pinned_clis.INHERITED_ENV and layout.PASSED_TO_CHILD; test_aikido_dependency_floors, test_pinned_clis, test_plugin_exec and test_finish pass. The rest of the note was not re-read."
+  details: "Records shared world-readable COREPACK_HOME=/opt/corepack in images/plugin-run/Dockerfile and its explicit forwarding through plugin_exec._sandbox_env, INHERITED_ENV and PASSED_TO_CHILD."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "antigravity/sta-340-shared-corepack-home"
+  at: "2026-12-03T15:17:39.708610Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because plugin_exec.py changed. Searched for plugin_exec, COREPACK, corepack, INHERITED_ENV and SANDBOX_PATH; line 61 describes building a fresh HOME and running inside sandbox do, which holds with COREPACK_HOME added beside SANDBOX_PATH. The rest of the note was not re-read."
+  details: "plugin_exec._sandbox_env adds explicit COREPACK_HOME=/opt/corepack beside SANDBOX_PATH."
+- note: "okf/architectures/task-qa.md"
+  by: "antigravity/sta-340-shared-corepack-home"
+  at: "2026-12-03T15:17:41.192072Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because images/plugin-run/Dockerfile, plugin_exec.py and pinned_clis.py changed. Searched for plugin-run, plugin_exec, COREPACK, corepack, pnpm and INHERITED_ENV; hits cover only image deployment and trace/input helpers, not Corepack or child env allowlists. The rest of the note was not re-read."
+  details: "Shared COREPACK_HOME=/opt/corepack in plugin-run image, plugin_exec._sandbox_env and pinned_clis.INHERITED_ENV."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "antigravity/sta-340-shared-corepack-home"
+  at: "2026-12-03T15:17:42.458636Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because cli/tests/test_aikido_dependency_floors.py changed. Searched for plugin-run, corepack, COREPACK_HOME and test_aikido_dependency_floors; only the plugin-run Corepack integrity/cache tests changed, and all floor pins remain untouched. The rest of each note was not re-read."
+  details: "Added COREPACK_HOME alignment and offline read-only cache test in cli/tests/test_aikido_dependency_floors.py."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "antigravity/sta-340-shared-corepack-home"
+  at: "2026-12-03T15:17:42.458636Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because cli/tests/test_aikido_dependency_floors.py changed. Searched for plugin-run, corepack, COREPACK_HOME and test_aikido_dependency_floors; only the plugin-run Corepack integrity/cache tests changed, and all floor pins remain untouched. The rest of each note was not re-read."
+  details: "Added COREPACK_HOME alignment and offline read-only cache test in cli/tests/test_aikido_dependency_floors.py."
+- note: "okf/research/aikido-cross-spawn-2026-12-02.md"
+  by: "antigravity/sta-340-shared-corepack-home"
+  at: "2026-12-03T15:17:42.458636Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because cli/tests/test_aikido_dependency_floors.py changed. Searched for plugin-run, corepack, COREPACK_HOME and test_aikido_dependency_floors; only the plugin-run Corepack integrity/cache tests changed, and all floor pins remain untouched. The rest of each note was not re-read."
+  details: "Added COREPACK_HOME alignment and offline read-only cache test in cli/tests/test_aikido_dependency_floors.py."
+- note: "okf/research/aikido-next-2026-11-16.md"
+  by: "antigravity/sta-340-shared-corepack-home"
+  at: "2026-12-03T15:17:42.458636Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because cli/tests/test_aikido_dependency_floors.py changed. Searched for plugin-run, corepack, COREPACK_HOME and test_aikido_dependency_floors; only the plugin-run Corepack integrity/cache tests changed, and all floor pins remain untouched. The rest of each note was not re-read."
+  details: "Added COREPACK_HOME alignment and offline read-only cache test in cli/tests/test_aikido_dependency_floors.py."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "antigravity/sta-340-shared-corepack-home"
+  at: "2026-12-03T15:17:42.458636Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because cli/tests/test_aikido_dependency_floors.py changed. Searched for plugin-run, corepack, COREPACK_HOME and test_aikido_dependency_floors; only the plugin-run Corepack integrity/cache tests changed, and all floor pins remain untouched. The rest of each note was not re-read."
+  details: "Added COREPACK_HOME alignment and offline read-only cache test in cli/tests/test_aikido_dependency_floors.py."

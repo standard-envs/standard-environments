@@ -125,6 +125,7 @@ def _fake_codex(
         "        if (home / '.codex/config.toml').exists() else None,\n"
         "    'leaked': os.environ.get('GE_PARENT_ONLY'),\n"
         "    'path': os.environ.get('PATH'),\n"
+        "    'corepack_home': os.environ.get('COREPACK_HOME'),\n"
         "    'cwd': os.getcwd(), 'home': str(home),\n"
         "}))\n"
         + (f"auth.write_text({REFRESHED!r})\n" if rotate else "")
@@ -3860,3 +3861,14 @@ def test_prompt_text_pins_dir_fd_across_mid_walk_parent_swap(
     assert len(leaf_flags) == 1
     required = os.O_NOFOLLOW | os.O_NONBLOCK
     assert (leaf_flags[0] & required) == required
+
+
+async def test_sandbox_env_sets_shared_corepack_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sandbox inherits no env, so `plugin_exec` sets `COREPACK_HOME` explicitly."""
+    from ge_core.plugin_exec import SANDBOX_COREPACK_HOME
+
+    monkeypatch.delenv("COREPACK_HOME", raising=False)
+    _, seen, _ = await _run(tmp_path, CredentialKind.SIGNIN)
+    assert seen["corepack_home"] == SANDBOX_COREPACK_HOME
