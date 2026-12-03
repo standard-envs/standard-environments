@@ -5,6 +5,7 @@ import { useState, type ComponentProps } from "react";
 import * as api from "@/data/runs-client";
 import type { Run } from "@/data/runs-client";
 import { ZERO_PENDING } from "@/lib/zero-connection";
+import { emitChange, installFakeEventSource, LiveQueryProvider, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { useZeroRunsByFamily } from "@/lib/zero-reads";
 import type { ZeroRunRow } from "@/lib/zero-run-types";
 import { TaskRunExpansion } from "./task-graded-runs";
@@ -24,7 +25,7 @@ const NO_RUN_TOTALS = { configurations: [], gradeCounts: {}, scoresUpdating: fal
 
 /** A persisted run row as `runs.byFamily` publishes it, with trial outcomes a total folds. */
 function zeroRow(n: number, options: {
-  version?: number; graded?: boolean; outcomes?: Record<string, object>;
+  version?: number; graded?: boolean; taskId?: string; outcomes?: Record<string, object>;
 } = {}): ZeroRunRow {
   const jobId = `3990fc52-2a51-4a02-9a8a-0b4f4f3e2c${String(n).padStart(2, "0")}`;
   return {
@@ -36,7 +37,7 @@ function zeroRow(n: number, options: {
     graded: options.graded ?? true,
     row: {
       job_id: jobId,
-      task_id: TASK_ID,
+      task_id: options.taskId ?? TASK_ID,
       task_name: "apex-1",
       task_version: options.version ?? 1,
       task_org: "apex-agents",
@@ -119,16 +120,17 @@ afterEach(() => {
 
 it("lists a task family's graded runs, their totals and newest first from Zero without a REST read", async () => {
   const read = vi.spyOn(api, "fetchTaskRunBatch");
+  const older = { taskId: "00000002-ccea-4887-b7f7-d8e53cd0d2f3" };
   vi.mocked(useZeroRunsByFamily).mockReturnValue([
-    zeroRow(1, { version: 1, outcomes: { [TRIALS[0]]: outcome(true), [TRIALS[1]]: outcome(false) } }),
-    zeroRow(2, { version: 2, outcomes: { [TRIALS[2]]: outcome(true) } }),
+    zeroRow(1, { taskId: TASK_ID, version: 1, outcomes: { [TRIALS[0]]: outcome(true), [TRIALS[1]]: outcome(false) } }),
+    zeroRow(2, { taskId: older.taskId, version: 2, outcomes: { [TRIALS[2]]: outcome(true) } }),
   ]);
   setup();
   expect(await screen.findByRole("columnheader", { name: "pass@1" })).toBeInTheDocument();
   expect(screen.getByRole("columnheader", { name: "pass@1" })).toHaveAccessibleName("pass@1");
-  // Three eligible trials of one public configuration, two solved: 2/3 at pass@1, all of them by pass@3.
-  expect(screen.getAllByText("66.67%")).toHaveLength(2);
-  expect(screen.getAllByText("100.00%")).toHaveLength(4);
+  // Each task version keeps its own total: version 1 is 1 of 2 solved at pass@1, version 2 is 1 of 1.
+  expect(screen.getByText("50.00%")).toBeInTheDocument();
+  expect(screen.getAllByText("100.00%")).toHaveLength(2);
   // Newest first: the version 2 row leads the table.
   expect(screen.getAllByRole("link", { name: "View run" })[0]).toHaveAttribute("href", `/trials/${TRIALS[2]}`);
   expect(read).not.toHaveBeenCalled();
@@ -161,12 +163,32 @@ it("leaves an ungraded family row out of the list while its outcomes still total
 });
 
 it("says loading while a replica is about to answer, and unavailable once it is revoked", async () => {
+  const read = vi.spyOn(api, "fetchTaskRunBatch");
   vi.mocked(useZeroRunsByFamily).mockReturnValue(ZERO_PENDING);
   const { rerender } = setup();
   expect(await screen.findByText("loading…")).toBeInTheDocument();
   vi.mocked(useZeroRunsByFamily).mockReturnValue({ zeroReadRevokedAt: Date.now() });
   rerender(<QueryClientProvider client={new QueryClient()}><TaskRunExpansion taskId="task" family="apex-agents/apex-1" devUserId="viewer" /></QueryClientProvider>);
   expect(await screen.findByText("Graded runs unavailable.")).toBeInTheDocument();
+  expect(read).not.toHaveBeenCalled();
+});
+
+it("re-reads the REST fallback on a run change and while scores are stored", async () => {
+  installFakeEventSource();
+  const load = vi.spyOn(api, "fetchTaskRunBatch").mockResolvedValue(new Map([["task", { ...page(0, 1, 1), scoresUpdating: true }]]));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<LiveQueryProvider client={client}>
+    <TaskRunExpansion taskId="task" family="apex-agents/apex-1" devUserId="viewer" />
+  </LiveQueryProvider>);
+  await screen.findByRole("table", { name: "Graded runs" });
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+  markReady();
+  // A stored run change re-reads the page, and the page asks for the scores subject while scores are stored.
+  await waitFor(() => expect(streamSubjects()).toHaveLength(2));
+  expect(streamSubjects()).toEqual(expect.arrayContaining(["user_runs:viewer", "scores"]));
+  const before = load.mock.calls.length;
+  emitChange(["user_runs:viewer"]);
+  await waitFor(() => expect(load.mock.calls.length).toBeGreaterThan(before));
 });
 
 it("falls back to REST for a family whose rows this bundle cannot parse", async () => {
