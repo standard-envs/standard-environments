@@ -46,7 +46,9 @@ COPY --from=node /opt/node /usr/local
 # The verifier image's uv pin: the gate runs its suites through `uv run`.
 COPY --from=ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff /uv /usr/local/bin/uv
 ENV COREPACK_HOME=/opt/corepack
+ENV UV_PYTHON_INSTALL_DIR=/opt/uv-python
 RUN --mount=type=bind,source=pnpm-package.json,target=/opt/pnpm-package.json \
+    --mount=type=bind,source=.python-version,target=/opt/python-version \
     set -eux; \
     mkdir /opt/fetch; \
     curl -fsSL --retry 8 -o /opt/fetch/docker.tgz \
@@ -70,6 +72,11 @@ RUN --mount=type=bind,source=pnpm-package.json,target=/opt/pnpm-package.json \
     corepack enable; \
     corepack install --global "$pnpm_release"; \
     chmod -R a+rX "$COREPACK_HOME"; \
+    python_version="$(tr -d '\r\n' < /opt/python-version)"; \
+    printf '%s\n' "$python_version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; \
+    uv python install --no-bin --no-cache "$python_version"; \
+    chmod -R a+rX "$UV_PYTHON_INSTALL_DIR"; \
+    UV_OFFLINE=1 uv python find --no-project --managed-python "$python_version"; \
     node --version; pnpm --version; gh --version; docker --version; uv --version; mise --version; \
     ls /usr/lib/postgresql
 COPY images/plugin-run/start-test-postgres.sh /usr/local/bin/start-test-postgres

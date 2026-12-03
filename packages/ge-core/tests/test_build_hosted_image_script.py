@@ -105,6 +105,37 @@ def test_plugin_run_only_hashes_the_shared_pnpm_locator(
     assert not (context / "web/package.json").exists()
 
 
+def test_plugin_run_stages_and_hashes_python_version_pin(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Moving `.python-version` changes the plugin-run key and stages the new pin."""
+    mod = _load()
+    original = mod.REPO_ROOT
+    image = mod.IMAGES["plugin-run"]
+    assert ".python-version" in image.inputs
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    for name in (*image.inputs, str(image.dockerfile.relative_to(original))):
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes((original / name).read_bytes())
+    image = replace(image, dockerfile=repo / image.dockerfile.relative_to(original))
+    monkeypatch.setattr(mod, "REPO_ROOT", repo)
+
+    pin = "pnpm@10.32.1+sha512." + "a" * 128
+    _commit(repo, "web/package.json", json.dumps({"packageManager": pin}))
+    _commit(repo, ".python-version", "3.99.0\n")
+    first = mod.content_version(image, {})
+
+    _commit(repo, ".python-version", "3.99.1\n")
+    assert mod.content_version(image, {}) != first
+    context = tmp_path / "context"
+    context.mkdir()
+    image.stage(context)
+    assert (context / ".python-version").read_text().strip() == "3.99.1"
+
+
 def test_a_dirty_checkout_is_refused_without_the_flag(monkeypatch) -> None:
     mod = _load()
 

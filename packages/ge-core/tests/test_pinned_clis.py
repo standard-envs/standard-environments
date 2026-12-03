@@ -573,6 +573,19 @@ def test_child_env_forwards_corepack_home(
     assert env["COREPACK_HOME"] == "/opt/corepack"
 
 
+def test_child_env_forwards_uv_python_install_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`child_env` preserves `UV_PYTHON_INSTALL_DIR` for the shared Python cache."""
+    claude = pinned_clis.pinned_cli("claude-code")
+    assert claude is not None
+    monkeypatch.setenv("UV_PYTHON_INSTALL_DIR", "/opt/uv-python")
+
+    env = child_env(claude, tmp_path)
+
+    assert env["UV_PYTHON_INSTALL_DIR"] == "/opt/uv-python"
+
+
 def test_the_sweep_removes_only_stale_cli_homes(tmp_path: Path) -> None:
     """A dead process's home goes; a live call's home and other files stay."""
     root = tmp_path / "cli-homes"

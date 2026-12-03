@@ -1,0 +1,84 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "antigravity/sta-342-plugin-run-python-from-pin"
+  at: "2026-12-03T19:27:39.378612Z"
+  kind: reread
+  status: pass
+  method: "Read line 181 (images/plugin-run/Dockerfile paragraph) against images/plugin-run/Dockerfile, scripts/build_hosted_image.py, plugin_exec.py, pinned_clis.py and layout.py; rest of note was not re-read."
+  details: "Documented pre-installed .python-version Python in world-readable UV_PYTHON_INSTALL_DIR=/opt/uv-python and its sandbox/child-env forwarding."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "antigravity/sta-342-plugin-run-python-from-pin"
+  at: "2026-12-03T19:27:41.043243Z"
+  kind: reread
+  status: pass
+  method: "Read step 5 (Run., line 64) against plugin_exec.sandbox_env and plugin_session._session_command; rest of note was not re-read."
+  details: "Added UV_PYTHON_INSTALL_DIR=/opt/uv-python to sandbox_env description."
+- note: "okf/runbooks/main-vm.md"
+  by: "antigravity/sta-342-plugin-run-python-from-pin"
+  at: "2026-12-03T19:27:42.909284Z"
+  kind: reread
+  status: pass
+  method: "Read lines 505-508 and 795-798 against scripts/build_hosted_image.py (_PLUGIN_INPUTS, content_version) and images/plugin-run/Dockerfile; rest of note was not re-read."
+  details: "Documented that plugin-run pre-installs .python-version into /opt/uv-python and hashes .python-version in its content key."
+- note: "okf/architectures/task-qa.md"
+  by: "antigravity/sta-342-plugin-run-python-from-pin"
+  at: "2026-12-03T19:27:44.373825Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because images/plugin-run/Dockerfile, pinned_clis.py and test_plugin_session.py changed. Searched for plugin-run, UV_PYTHON, python-version, _PLUGIN_INPUTS, INHERITED_ENV, sandbox_env and COREPACK; only unrelated plugin-run job mentions appear. Rest of note was not re-read."
+  details: "Added UV_PYTHON_INSTALL_DIR forwarding in pinned_clis.INHERITED_ENV and plugin_exec.sandbox_env."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "antigravity/sta-342-plugin-run-python-from-pin"
+  at: "2026-12-03T19:27:45.882425Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because scripts/build_hosted_image.py changed. Searched each note for plugin-run, UV_PYTHON, python-version, _PLUGIN_INPUTS, INHERITED_ENV, sandbox_env and COREPACK (0 matches). Rest of each note was not re-read."
+  details: "Added .python-version to _PLUGIN_INPUTS in scripts/build_hosted_image.py."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "antigravity/sta-342-plugin-run-python-from-pin"
+  at: "2026-12-03T19:27:45.882425Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because scripts/build_hosted_image.py changed. Searched each note for plugin-run, UV_PYTHON, python-version, _PLUGIN_INPUTS, INHERITED_ENV, sandbox_env and COREPACK (0 matches). Rest of each note was not re-read."
+  details: "Added .python-version to _PLUGIN_INPUTS in scripts/build_hosted_image.py."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "antigravity/sta-342-plugin-run-python-from-pin"
+  at: "2026-12-03T19:27:45.882425Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because scripts/build_hosted_image.py changed. Searched each note for plugin-run, UV_PYTHON, python-version, _PLUGIN_INPUTS, INHERITED_ENV, sandbox_env and COREPACK (0 matches). Rest of each note was not re-read."
+  details: "Added .python-version to _PLUGIN_INPUTS in scripts/build_hosted_image.py."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "antigravity/sta-342-plugin-run-python-from-pin"
+  at: "2026-12-03T19:27:47.402575Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/tests/test_aikido_dependency_floors.py changed. Searched each note for plugin-run, UV_PYTHON, python-version, _PLUGIN_INPUTS, INHERITED_ENV, sandbox_env and COREPACK (0 matches); all security floor pins remain unchanged. Rest of each note was not re-read."
+  details: "Added plugin-run .python-version pre-install and read-only UV_PYTHON_INSTALL_DIR tests to cli/tests/test_aikido_dependency_floors.py."
+- note: "okf/research/aikido-cross-spawn-2026-12-02.md"
+  by: "antigravity/sta-342-plugin-run-python-from-pin"
+  at: "2026-12-03T19:27:47.402575Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/tests/test_aikido_dependency_floors.py changed. Searched each note for plugin-run, UV_PYTHON, python-version, _PLUGIN_INPUTS, INHERITED_ENV, sandbox_env and COREPACK (0 matches); all security floor pins remain unchanged. Rest of each note was not re-read."
+  details: "Added plugin-run .python-version pre-install and read-only UV_PYTHON_INSTALL_DIR tests to cli/tests/test_aikido_dependency_floors.py."
+- note: "okf/research/aikido-next-2026-11-16.md"
+  by: "antigravity/sta-342-plugin-run-python-from-pin"
+  at: "2026-12-03T19:27:47.402575Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/tests/test_aikido_dependency_floors.py changed. Searched each note for plugin-run, UV_PYTHON, python-version, _PLUGIN_INPUTS, INHERITED_ENV, sandbox_env and COREPACK (0 matches); all security floor pins remain unchanged. Rest of each note was not re-read."
+  details: "Added plugin-run .python-version pre-install and read-only UV_PYTHON_INSTALL_DIR tests to cli/tests/test_aikido_dependency_floors.py."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "antigravity/sta-342-plugin-run-python-from-pin"
+  at: "2026-12-03T19:27:47.402575Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/tests/test_aikido_dependency_floors.py changed. Searched each note for plugin-run, UV_PYTHON, python-version, _PLUGIN_INPUTS, INHERITED_ENV, sandbox_env and COREPACK (0 matches); all security floor pins remain unchanged. Rest of each note was not re-read."
+  details: "Added plugin-run .python-version pre-install and read-only UV_PYTHON_INSTALL_DIR tests to cli/tests/test_aikido_dependency_floors.py."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "antigravity/sta-342-plugin-run-python-from-pin"
+  at: "2026-12-03T19:27:47.402575Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/tests/test_aikido_dependency_floors.py changed. Searched each note for plugin-run, UV_PYTHON, python-version, _PLUGIN_INPUTS, INHERITED_ENV, sandbox_env and COREPACK (0 matches); all security floor pins remain unchanged. Rest of each note was not re-read."
+  details: "Added plugin-run .python-version pre-install and read-only UV_PYTHON_INSTALL_DIR tests to cli/tests/test_aikido_dependency_floors.py."

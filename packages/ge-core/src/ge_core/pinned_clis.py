@@ -46,8 +46,9 @@ INHERITED_ENV = (
     "https_proxy",
     "http_proxy",
     "no_proxy",
-    # Unset on hosts/control-plane; forwards plugin-run's shared read-only cache.
+    # Unset on hosts/control-plane; forwards plugin-run's shared read-only caches.
     "COREPACK_HOME",
+    "UV_PYTHON_INSTALL_DIR",
 )
 _DIGEST_LENGTHS = {"sha256": 64, "sha512": 128}
 #: A model or effort id: it lands in argv and in `-c key=value`, so never a flag.

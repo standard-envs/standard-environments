@@ -1246,6 +1246,35 @@ def test_session_command_sets_shared_corepack_home(
     assert seen[0]["COREPACK_HOME"] == SANDBOX_COREPACK_HOME
 
 
+def test_session_command_sets_shared_uv_python_install_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Conversational sessions also set `UV_PYTHON_INSTALL_DIR` via `sandbox_env`."""
+    from ge_core.pinned_clis import pinned_cli
+    from ge_core.plugin_exec import SANDBOX_PATH, SANDBOX_UV_PYTHON_INSTALL_DIR
+
+    seen: list[dict[str, str]] = []
+    monkeypatch.delenv("UV_PYTHON_INSTALL_DIR", raising=False)
+
+    def capture(
+        command: list[str], *, home: Path, env: dict[str, str], launcher: Path
+    ) -> list[str]:
+        """Record the sandbox env passed by `_session_command`."""
+        seen.append(env)
+        return []
+
+    monkeypatch.setattr(runtime, "sandboxed", capture)
+    row = pinned_cli("codex")
+    assert row is not None
+
+    runtime._session_command(
+        order(), "x", row, tmp_path, Path("codex"), Path("launcher")
+    )
+
+    assert seen[0]["PATH"] == SANDBOX_PATH
+    assert seen[0]["UV_PYTHON_INSTALL_DIR"] == SANDBOX_UV_PYTHON_INSTALL_DIR
+
+
 def _broker_answering(respond) -> runtime.Broker:
     """A broker whose API answers through *respond*."""
     broker = runtime.Broker(order(), "capability")

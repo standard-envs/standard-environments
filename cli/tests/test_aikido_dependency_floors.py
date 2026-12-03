@@ -292,6 +292,112 @@ def test_plugin_run_build_uses_the_web_pnpm_integrity_pin() -> None:
     assert install_idx < chmod_idx < dockerfile.index("pnpm --version")
 
 
+def test_plugin_run_build_preinstalls_python_version_pin() -> None:
+    """Require the plugin image to install `.python-version` into the shared uv dir."""
+    from ge_core.plugin_exec import SANDBOX_UV_PYTHON_INSTALL_DIR
+
+    pin = (ROOT / ".python-version").read_text().strip()
+    assert re.fullmatch(r"\d+\.\d+\.\d+", pin), pin
+    dockerfile = (ROOT / "images/plugin-run/Dockerfile").read_text()
+    env_match = re.search(r"^ENV UV_PYTHON_INSTALL_DIR=(\S+)$", dockerfile, re.M)
+    assert env_match is not None and env_match.group(1) == SANDBOX_UV_PYTHON_INSTALL_DIR
+    assert "source=.python-version,target=/opt/python-version" in dockerfile
+    assert "tr -d '\\r\\n' < /opt/python-version" in dockerfile
+    install_idx = dockerfile.index(
+        'uv python install --no-bin --no-cache "$python_version"'
+    )
+    assert env_match.start() < install_idx
+    chmod_idx = dockerfile.index('chmod -R a+rX "$UV_PYTHON_INSTALL_DIR"')
+    find_idx = dockerfile.index(
+        'UV_OFFLINE=1 uv python find --no-project --managed-python "$python_version"'
+    )
+    assert install_idx < chmod_idx < find_idx
+
+
+@pytest.mark.parametrize(
+    ("version", "status"),
+    [
+        ("", 1),
+        ("3.13", 1),
+        ("3.13.0rc1", 1),
+        ("3.99.0", 0),
+    ],
+)
+def test_plugin_run_validates_python_version_pin(version: str, status: int) -> None:
+    """Run the image's shell guard against valid, missing and malformed Python pins."""
+    dockerfile = (ROOT / "images/plugin-run/Dockerfile").read_text()
+    command = next(
+        line.strip().removesuffix("; \\")
+        for line in dockerfile.splitlines()
+        if '"$python_version" | grep' in line
+    )
+    result = subprocess.run(
+        ["/bin/sh", "-ec", f"python_version=$1\n{command}", "python-pin", version],
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == status, result.stderr
+
+
+def test_plugin_run_uv_python_dir_runs_read_only_across_homes(tmp_path: Path) -> None:
+    """Read-only `UV_PYTHON_INSTALL_DIR` serves another `HOME` offline; unset fails."""
+    uv = shutil.which("uv")
+    if not uv:
+        pytest.skip("uv is not installed locally")
+    pin = (ROOT / ".python-version").read_text().strip()
+    probe = subprocess.run(
+        [uv, "python", "find", "--no-project", "--managed-python", pin],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if probe.returncode != 0:
+        pytest.skip(
+            f"uv-managed Python for .python-version ({pin}) not installed locally"
+        )
+    install_root = Path(probe.stdout.strip()).resolve().parents[1]
+    shared = tmp_path / "uv-python"
+    entry = shared / install_root.name
+    entry.mkdir(parents=True)
+    for child in install_root.iterdir():
+        (entry / child.name).symlink_to(child)
+    other_home = tmp_path / "triage-home"
+    other_home.mkdir()
+    entry.chmod(0o555)
+    shared.chmod(0o555)
+    try:
+        cmd = [uv, "python", "find", "--no-project", "--managed-python", pin]
+        base_env = {
+            "PATH": os.path.dirname(uv) + os.pathsep + os.defpath,
+            "HOME": str(other_home),
+            "UV_OFFLINE": "1",
+        }
+        shared_run = subprocess.run(
+            cmd,
+            cwd=other_home,
+            env={**base_env, "UV_PYTHON_INSTALL_DIR": str(shared)},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert shared_run.returncode == 0, shared_run.stderr
+        assert shared_run.stdout.strip().startswith(str(shared))
+
+        missing = subprocess.run(
+            cmd,
+            cwd=other_home,
+            env=base_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert missing.returncode != 0
+    finally:
+        shared.chmod(0o755)
+        entry.chmod(0o755)
+
+
 @pytest.mark.parametrize(
     ("locator", "status"),
     [
