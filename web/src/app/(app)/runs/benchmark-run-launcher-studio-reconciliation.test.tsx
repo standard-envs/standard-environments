@@ -630,6 +630,62 @@ describe("BenchmarkRunLauncher Studio reconciliation", /** Focused reconciliatio
         h.cleanup();
       }
     });
+
+    it("repeats Studio verification instead of submitting stale picks when a launch on selection B joins selection A's failing save", /** Greptile P1: a joined launch after controlled selection change must re-verify instead of accepting A's discarded 503. */ async () => {
+      const h = setupStudioHarness({ detailMode: "held", taskCount: 2 });
+      const firstDetail = Promise.withResolvers<Response>();
+      let detailCalls = 0;
+      const previousFetch = globalThis.fetch;
+      vi.stubGlobal("fetch", /** Hold selection A's failing detail GET and return renamed detail on selection B's re-verification. */ (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).endsWith(`/settings/endpoints/${ENDPOINT_ID}`) && init?.method === "GET") {
+          detailCalls += 1;
+          if (detailCalls === 1) return firstDetail.promise;
+          return Promise.resolve(Response.json({
+            ...h.currentDisplay, endpoint_id: ENDPOINT_ID, created_at: CREATED_AT,
+            last_seen_at: null, revoked_at: null, status: "connected",
+          }));
+        }
+        return previousFetch(input, init);
+      });
+      const selectionA = { mode: "subset" as const, taskIds: [h.corpusTasks[0]!.id] };
+      const selectionB = { mode: "subset" as const, taskIds: [h.corpusTasks[1]!.id] };
+      try {
+        const view = await h.renderLauncher({
+          taskSelection: selectionA,
+          totalTaskCount: 2,
+          selectedTaskCount: 1,
+        });
+        await h.editStudioSettings();
+        await act(/** Start manual save on selection A with owner detail held. */ async () => {
+          fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+        });
+        expect(detailCalls).toBe(1);
+
+        view.rerender(
+          <BenchmarkRunLauncher
+            source={datasetSource(DATASET_ID)}
+            devUserId="dev-contributor"
+            taskSelection={selectionB}
+            totalTaskCount={2}
+            selectedTaskCount={1}
+          />,
+        );
+        await act(/** Click Launch on selection B to join selection A's in-flight save. */ async () => {
+          fireEvent.click(screen.getByRole("button", { name: "Launch run group" }));
+        });
+        await act(/** Fail selection A's held detail with 503 after selection B joined the save. */ async () => {
+          firstDetail.resolve(Response.json({ detail: "Could not read the Studio endpoint." }, { status: 503 }));
+        });
+        expect(detailCalls).toBe(2);
+        expect(h.submit).not.toHaveBeenCalled();
+        expect(screen.getByText(/Model variant updated/)).toBeVisible();
+        expect(screen.queryByText("Could not read the Studio endpoint.")).not.toBeInTheDocument();
+        expect(readLaunchDraft(h.slot)?.targets[0]?.providerModelId).toBe(h.currentAlias);
+      } finally {
+        firstDetail.resolve(Response.json({ detail: "cleanup" }, { status: 503 }));
+        h.cleanup();
+      }
+    });
   });
 
   describe("feed publication arriving before detail or terminal load", /** Verify Zero and REST list updates arriving early still rekey both target and judge cleanly. */ () => {

@@ -12,10 +12,12 @@ import {
 } from "./studio-alias-handoff-machine";
 import { useStudioAliasHandoff } from "./use-studio-alias-handoff";
 
-/** Build one owned Studio endpoint with configurable alias, context length, certification, and revocation. */
+/** Build one owned Studio endpoint with configurable alias, identity, context length, certification, and revocation. */
 function studioEndpoint(
   alias: string,
   options: {
+    endpointId?: string;
+    modelId?: string;
     contextLength?: number;
     judgeCertified?: boolean;
     revokedAt?: string | null;
@@ -24,6 +26,8 @@ function studioEndpoint(
   } = {},
 ): ModelEndpoint {
   const {
+    endpointId = "1a2b3c4d-0000-4000-8000-000000000001",
+    modelId = "muse",
     contextLength = 4096,
     judgeCertified = false,
     revokedAt = null,
@@ -31,7 +35,7 @@ function studioEndpoint(
     emptyModels = false,
   } = options;
   return endpointFromWire(endpointWireSchema.parse({
-    endpoint_id: "1a2b3c4d-0000-4000-8000-000000000001",
+    endpoint_id: endpointId,
     label: "Studio",
     access: "relay",
     server_kind: "unsloth_studio",
@@ -47,7 +51,7 @@ function studioEndpoint(
     models: emptyModels
       ? []
       : [{
-        model_id: "muse",
+        model_id: modelId,
         display_name: "MUSE",
         gateway_alias: alias,
         harbor_model_name: `openai/${alias}`,
@@ -386,5 +390,33 @@ describe("useStudioAliasHandoff round-trip and chained regressions (STA-322)", /
     rerender({ rows: [liveC], aliases: ["alias-c"] });
     expect(result.current.endpoints[0].models[0]).toEqual(liveC.models[0]);
     expect(result.current.endpoints[0].models[0].judgeCertified).toBe(true);
+  });
+
+  it("preserves independent model handoffs across endpoints and retires each independently", /** Recording or retiring one (endpointId, modelId) entry must keep other models' handoffs intact. */ () => {
+    const ep1Id = "1a2b3c4d-0000-4000-8000-000000000001";
+    const ep2Id = "1a2b3c4d-0000-4000-8000-000000000002";
+    const ep1LiveA = studioEndpoint("ep1-a", { endpointId: ep1Id, modelId: "muse", contextLength: 4096 });
+    const ep1DetailB = studioEndpoint("ep1-b", { endpointId: ep1Id, modelId: "muse", contextLength: 128000 });
+    const ep1LiveB = studioEndpoint("ep1-b", { endpointId: ep1Id, modelId: "muse", contextLength: 128000, judgeCertified: true });
+    const ep2LiveX = studioEndpoint("ep2-x", { endpointId: ep2Id, modelId: "qwen", contextLength: 8192 });
+    const ep2DetailY = studioEndpoint("ep2-y", { endpointId: ep2Id, modelId: "qwen", contextLength: 64000 });
+
+    let state = emptyStudioAliasHandoffState("owner:scope");
+    state = recordStudioAliasHandoff(state, ep1DetailB, ep1LiveA.models[0]);
+    state = recordStudioAliasHandoff(state, ep2DetailY, ep2LiveX.models[0]);
+    expect(state.entries).toHaveLength(2);
+
+    const bothReconciled = reconcileStudioAliasHandoff(state, [ep1LiveA, ep2LiveX]);
+    expect(bothReconciled[0].models[0]).toEqual(ep1DetailB.models[0]);
+    expect(bothReconciled[1].models[0]).toEqual(ep2DetailY.models[0]);
+
+    // Advancing only ep-1 to B retires ep-1's handoff while ep-2's handoff remains active.
+    const afterEp1CaughtUp = observeStudioAliasHandoff(state, [ep1LiveB, ep2LiveX], ["ep1-b", "ep2-y"], "owner:scope");
+    expect(afterEp1CaughtUp.entries).toHaveLength(1);
+    expect(afterEp1CaughtUp.entries[0]?.endpointId).toBe(ep2Id);
+
+    const partialReconciled = reconcileStudioAliasHandoff(afterEp1CaughtUp, [ep1LiveB, ep2LiveX]);
+    expect(partialReconciled[0].models[0]).toEqual(ep1LiveB.models[0]);
+    expect(partialReconciled[1].models[0]).toEqual(ep2DetailY.models[0]);
   });
 });

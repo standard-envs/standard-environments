@@ -78,6 +78,7 @@ type RunLane = string;
 
 interface StudioSave {
   rekeyed: boolean;
+  readonly superseded: Map<string, { readonly endpointId: string; readonly selectedModel: EndpointModel }>;
   readonly endpoints: Map<string, ModelEndpoint>;
 }
 
@@ -660,16 +661,24 @@ function BenchmarkRunLauncherIntent({
   async function refreshStudioSettings(endpointId: string, selectedModel: EndpointModel) {
     const previous = endpoints.find((endpoint) => endpoint.id === endpointId);
     if (!previous) return;
+    /** True when the launcher unmounted or switched away from this save's controlled selection. */
+    const staleForSelection = () => !mounted.current || currentSelectionKey.current !== controlledSelectionKey;
     // Zero can still have the old display when the load finishes.
     let current: ModelEndpoint;
     try {
       current = freshRestEndpoints()?.find((endpoint) => endpoint.id === endpointId)
         ?? await fetchEndpoint(endpointId);
     } catch (detailError) {
-      if (!mounted.current || currentSelectionKey.current !== controlledSelectionKey) return;
+      if (staleForSelection()) {
+        studioSave.current?.superseded.set(`${endpointId}:${selectedModel.modelId}`, { endpointId, selectedModel });
+        return;
+      }
       throw detailError;
     }
-    if (!mounted.current || currentSelectionKey.current !== controlledSelectionKey) return;
+    if (staleForSelection()) {
+      studioSave.current?.superseded.set(`${endpointId}:${selectedModel.modelId}`, { endpointId, selectedModel });
+      return;
+    }
     if (current.revokedAt) throw new Error("The Studio endpoint was revoked.");
     // Run can join a manual settings save while the detail request is in flight.
     const save = studioSave.current;
@@ -808,13 +817,18 @@ function BenchmarkRunLauncherIntent({
     setIsSubmitting(true);
     setError(null);
     let created: readonly RunGroup[] = [];
-    const save: StudioSave = { rekeyed: false, endpoints: new Map() };
+    const save: StudioSave = { rekeyed: false, superseded: new Map(), endpoints: new Map() };
     studioSave.current = save;
     try {
       await modelSettings.save(groups.map((group) => [
         ...group.flatMap((target) => target.providerModelId ? [target.providerModelId] : []),
         ...(judge.judgeBackend && judge.judgeModel ? [judge.judgeModel] : []),
       ]));
+      if (stale()) return;
+      for (const { endpointId, selectedModel } of save.superseded.values()) {
+        await refreshStudioSettings(endpointId, selectedModel);
+      }
+      if (stale()) return;
       if (save.rekeyed) throw new Error("Model variant updated. Review the refreshed selection and retry launch.");
       const studioJudge = judge.judgeBackend && findStudioLoadModel(
         (freshRestEndpoints() ?? endpoints).map((endpoint) => save.endpoints.get(endpoint.id) ?? endpoint),
