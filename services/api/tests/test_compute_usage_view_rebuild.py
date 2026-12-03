@@ -117,7 +117,8 @@ async def test_targeted_view_ask_does_not_rebuild_other_months(monkeypatch) -> N
 async def test_pending_month_is_not_rebuilt_or_cleared_by_global_ask(
     monkeypatch,
 ) -> None:
-    """A pending month keeps its view and asks while other months rebuild."""
+    """A pending month keeps its view, asks and the published index while others
+    rebuild."""
     session = AsyncMock()
     session.execute.return_value = MagicMock()
     session.execute.return_value.all.return_value = [
@@ -143,3 +144,7 @@ async def test_pending_month_is_not_rebuilt_or_cleared_by_global_ask(
     statements = [call.args[0] for call in session.execute.await_args_list]
     cleared = statements[2].compile(dialect=postgresql.dialect()).params
     assert list(cleared.values()) == [[3]]
+    written = [
+        getattr(getattr(stmt, "table", None), "name", None) for stmt in statements
+    ]
+    assert "compute_usage_view_state" not in written

@@ -274,11 +274,12 @@ async def store_views(session: AsyncSession) -> bool:
         or (month is not None and month not in blocked)
     ]
     await _clear(session, ComputeUsageViewAsk, answered)
-    await session.execute(
-        sa.update(ComputeUsageViewState)
-        .where(ComputeUsageViewState.id == "months")
-        .values(ready=True, month_index=month_index(index))
-    )
+    if not blocked:  # The index and readiness wait until every wanted month is built.
+        await session.execute(
+            sa.update(ComputeUsageViewState)
+            .where(ComputeUsageViewState.id == "months")
+            .values(ready=True, month_index=month_index(index))
+        )
     return not blocked
 
 
