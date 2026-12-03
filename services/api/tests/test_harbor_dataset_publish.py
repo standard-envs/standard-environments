@@ -47,7 +47,7 @@ from ge_api.services.harbor_dataset_publish import (
     _resolve_app_locked,
 )
 from ge_core.layer_manifest import digest_bytes
-from ge_core.models.catalog import ComponentKind, SecurityReviewState
+from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import StoredObject
 
@@ -99,19 +99,30 @@ def _publication(
     license_expression: str = "UNKNOWN",
     license_source: str | None = None,
 ) -> CanonicalDatasetPublication:
-    """Build the transient publication fields the classification reads."""
-    dataset = validated.manifest.dataset
-    revision = dataset.source_revision
+    """Build the publication row using the manifest's recorded provenance."""
+    manifest = validated.manifest
+    revision = manifest.dataset.source_revision
     return CanonicalDatasetPublication(
         dataset_id=uuid4(),
-        name=dataset.name,
-        version=dataset.version,
+        name=manifest.dataset.name,
+        version=manifest.dataset.version,
         source_revision_kind=revision.kind,
         source_revision_value=revision.value,
         manifest_digest=validated.manifest_digest,
+        manifest_format=manifest.format_version,
+        converter_name=manifest.converter.name,
+        converter_version=manifest.converter.version,
+        converter_source_commit=manifest.converter.source_commit,
+        converter_mapping_digest=manifest.converter.mapping_digest,
+        harbor_version=manifest.harbor.version,
+        harbor_source_commit=manifest.harbor.source_commit,
+        source_upstream=manifest.provenance.upstream,
+        source_digest=manifest.provenance.source_digest,
+        source_published_at=manifest.provenance.source_published_at,
         license_expression=license_expression,
         license_source=license_source,
-        source_published_at=None,
+        notices=list(manifest.provenance.notices),
+        created_by=_principal().user_id,
     )
 
 
@@ -193,12 +204,25 @@ def _no_session() -> Never:
 
 
 def _catalog_app(record: AppRecord, state: SecurityReviewState) -> CatalogApp:
-    """Build the transient catalog owner for a candidate component."""
+    """Build the catalog owner from the app's source and runtime declaration."""
+    definition = record.definition
     return CatalogApp(
         app_id=uuid4(),
         slug=record.slug,
-        name="Reviewed App",
+        name=definition.name,
         version=record.version,
+        source_repo_url=definition.source_repo_url,
+        source_commit=definition.source_commit,
+        license=definition.license_expression,
+        transport=McpTransport(definition.transport),
+        command=definition.command,
+        args=list(definition.args),
+        url=definition.url,
+        install_lines=list(definition.install_lines),
+        is_stateful=definition.is_stateful,
+        seed_data_digest=definition.seed_data_digest,
+        state_dump_command=definition.state_dump_command,
+        state_dump_path=definition.state_dump_path,
         review_state=state,
     )
 
