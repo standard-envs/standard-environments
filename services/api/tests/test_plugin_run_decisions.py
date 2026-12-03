@@ -110,12 +110,12 @@ def test_a_pick_naming_a_cli_must_bring_its_own_credential() -> None:
     """An own pick that names no credential would run on the owner's key, so saving it
     is refused; naming no CLI saves as the inherited pick."""
     refuse_keyless_own_picks([_pick(), PluginPick(None, None, None)])
-    with pytest.raises(PluginRunRefused, match="never run on the owner's keys"):
+    with pytest.raises(
+        PluginRunRefused, match="never run on the owner's keys"
+    ) as refused:
         refuse_keyless_own_picks([PluginPick("claude", "m", None)])
-    assert (
-        PluginRunRefused(NO_OWN_CREDENTIAL, code="own_credential_required").code
-        == "own_credential_required"
-    )
+    assert refused.value.code == "own_credential_required"
+    assert str(refused.value) == NO_OWN_CREDENTIAL
 
 
 def test_an_own_pick_exists_only_where_everyone_may_launch() -> None:
