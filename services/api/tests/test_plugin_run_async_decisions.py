@@ -47,7 +47,7 @@ def _found(
         name=name,
         version="1.0.0",
         targets=tuple(targets),
-        role_names=("lead",),
+        role_names=(plugin_runs.DEFAULT_ROLE,),
         manifest=SimpleNamespace(
             title="Review",
             external=external,
@@ -104,7 +104,7 @@ async def test_a_queued_run_refuses_when_its_shared_pick_moved(monkeypatch):
 
     async def saved(*_args, **_kwargs):
         """The card's pick moved to another credential."""
-        return {"lead": PluginPick("claude", "m", "c2")}
+        return {plugin_runs.DEFAULT_ROLE: PluginPick("claude", "m", "c2")}
 
     monkeypatch.setattr(
         plugin_runs.DatabasePrincipalRepository, "read_principal", launcher
@@ -131,7 +131,11 @@ async def test_a_queued_run_refuses_another_users_credential_or_a_private_overri
 
     async def frozen(*_args, **_kwargs):
         """The run's frozen own pick."""
-        return {"lead": plugin_runs.FrozenPick("claude", "m", None, None, "c1")}
+        return {
+            plugin_runs.DEFAULT_ROLE: plugin_runs.FrozenPick(
+                "claude", "m", None, None, "c1"
+            )
+        }
 
     monkeypatch.setattr(
         plugin_runs.DatabasePrincipalRepository, "read_principal", owner
@@ -191,7 +195,9 @@ def _frozen(credential_id):
     async def picks(*_args, **_kwargs):
         """The run's frozen pick."""
         return {
-            "lead": plugin_runs.FrozenPick("claude", "m", None, None, credential_id)
+            plugin_runs.DEFAULT_ROLE: plugin_runs.FrozenPick(
+                "claude", "m", None, None, credential_id
+            )
         }
 
     return picks
@@ -212,18 +218,23 @@ async def test_saving_an_own_pick_refuses_a_closed_card_before_any_check(
         checked.append("checked")
 
     monkeypatch.setattr(plugin_runs, "_checked_picks", never)
-    with pytest.raises(PluginRunRefused) as refused:
-        await save_own_pick(
-            session, MEMBER, "review", pick=PluginPick(None, None, None)
-        )
-    assert refused.value.code == "off"
+    for launch, code in (
+        (PluginLaunch.OFF, "off"),
+        (PluginLaunch.ADMINS, "admins_only"),
+    ):
+        session.get.return_value = SimpleNamespace(launch=launch)
+        with pytest.raises(PluginRunRefused) as refused:
+            await save_own_pick(
+                session, MEMBER, "review", pick=PluginPick(None, None, None)
+            )
+        assert refused.value.code == code
     assert checked == []
 
     written = []
 
     async def picks(*_args, **_kwargs):
         """The caller's picks, complete or keyless."""
-        return {"lead": PluginPick("claude", "m", None)}
+        return {plugin_runs.DEFAULT_ROLE: PluginPick("claude", "m", None)}
 
     async def write(*_args, **_kwargs):
         """Record the write."""
@@ -239,12 +250,19 @@ async def test_saving_an_own_pick_refuses_a_closed_card_before_any_check(
 
     async def complete(*_args, **_kwargs):
         """A complete pick of the caller's own."""
-        return {"lead": PluginPick("claude", "m", "c1")}
+        return {plugin_runs.DEFAULT_ROLE: PluginPick("claude", "m", "c1")}
 
+    found = _found()
+    monkeypatch.setattr(plugin_runs, "load", lambda name: found)
     monkeypatch.setattr(plugin_runs, "_checked_picks", complete)
     monkeypatch.setattr(plugin_runs, "_write_own_picks", write)
     await save_own_pick(session, MEMBER, "review", pick=PluginPick(None, None, None))
     assert len(written) == 1
+    written_session, written_user, written_found, written_given = written[0]
+    assert written_session is session
+    assert written_user == MEMBER.user_id
+    assert written_found is found
+    assert written_given == {plugin_runs.DEFAULT_ROLE: PluginPick("claude", "m", "c1")}
 
 
 async def test_a_card_that_cannot_take_the_switch_is_refused(monkeypatch) -> None:
@@ -271,7 +289,7 @@ async def test_off_on_an_everyone_card_saves_the_pick_as_the_admins_own(
 
     async def picks(*_args, **_kwargs):
         """A complete pick."""
-        return {"lead": PluginPick("claude", "m", "c1")}
+        return {plugin_runs.DEFAULT_ROLE: PluginPick("claude", "m", "c1")}
 
     async def marks(*_args, **_kwargs):
         """The access look is written by its own path."""
@@ -339,7 +357,7 @@ async def test_an_external_order_refuses_a_card_that_cannot_place_one(
 
     async def picks(*_args, **_kwargs):
         """A pick with no credential yet."""
-        return {"lead": PluginPick("claude", "m", None)}
+        return {plugin_runs.DEFAULT_ROLE: PluginPick("claude", "m", None)}
 
     monkeypatch.setattr(plugin_runs, "saved_picks", picks)
     session.get.return_value = SimpleNamespace(launch=PluginLaunch.EVERYONE)
@@ -349,7 +367,7 @@ async def test_an_external_order_refuses_a_card_that_cannot_place_one(
 
     async def theirs(*_args, **_kwargs):
         """A pick on another admin's credential."""
-        return {"lead": PluginPick("claude", "m", "c1")}
+        return {plugin_runs.DEFAULT_ROLE: PluginPick("claude", "m", "c1")}
 
     monkeypatch.setattr(plugin_runs, "saved_picks", theirs)
     monkeypatch.setattr(
@@ -389,7 +407,9 @@ async def test_an_external_api_key_order_pins_its_model_on_the_gateway(
     monkeypatch.setattr(
         plugin_runs,
         "saved_picks",
-        _async_value({"lead": PluginPick("claude", "m", "c1")}),
+        AsyncMock(
+            return_value={plugin_runs.DEFAULT_ROLE: PluginPick("claude", "m", "c1")}
+        ),
     )
     monkeypatch.setattr(plugin_runs, "credential_health", lambda item: "healthy")
     monkeypatch.setattr(plugin_runs, "RUNNABLE_HEALTH", ("healthy",))
@@ -429,16 +449,6 @@ async def test_an_external_api_key_order_pins_its_model_on_the_gateway(
     assert order.model == "m"
     assert dict(order.env) == {"BASE": "https://gateway.test/k/work/m"}
     assert order.key_env == "PROVIDER_KEY"
-
-
-def _async_value(value):
-    """A seam that returns *value*."""
-
-    async def returns(*_args, **_kwargs):
-        """The seam's value."""
-        return value
-
-    return returns
 
 
 async def test_the_shipped_plugins_read_with_their_saved_settings(monkeypatch) -> None:
@@ -538,10 +548,13 @@ async def test_a_launch_refuses_the_plugins_own_kinds_and_targets(monkeypatch) -
     assert external.value.code == "external"
 
     monkeypatch.setattr(plugin_runs, "load", lambda name: _found(targets=("round",)))
-    with pytest.raises(PluginRunRefused, match="does not read a event"):
+    with pytest.raises(
+        PluginRunRefused, match="review does not read a event"
+    ) as unread:
         await launch_plugin_run(
             AsyncMock(), None, None, spec, MEMBER, "review", catalogs=None
         )
+    assert unread.value.code == "unsupported_target"
 
 
 async def test_a_launch_refuses_a_closed_card_a_round_and_a_missing_target(
@@ -558,7 +571,7 @@ async def test_a_launch_refuses_a_closed_card_a_round_and_a_missing_target(
 
     async def incomplete(*_args, **_kwargs):
         """A pick the caller has not finished."""
-        return {"lead": PluginPick(None, None, None)}
+        return {plugin_runs.DEFAULT_ROLE: PluginPick(None, None, None)}
 
     monkeypatch.setattr(plugin_runs, "launch_picks", incomplete)
     with pytest.raises(PluginRunRefused) as unpicked:
@@ -569,9 +582,18 @@ async def test_a_launch_refuses_a_closed_card_a_round_and_a_missing_target(
 
     async def complete(*_args, **_kwargs):
         """A complete pick."""
-        return {"lead": PluginPick("claude", "m", "c1")}
+        return {plugin_runs.DEFAULT_ROLE: PluginPick("claude", "m", "c1")}
 
     monkeypatch.setattr(plugin_runs, "launch_picks", complete)
+    session.get.return_value = SimpleNamespace(launch=PluginLaunch.OFF)
+    with pytest.raises(
+        PluginRunRefused, match="an admin has switched this plugin off"
+    ) as off:
+        await launch_plugin_run(
+            session, None, None, spec, MEMBER, "review", catalogs=None
+        )
+    assert off.value.code == "off"
+    session.get.return_value = SimpleNamespace(launch=PluginLaunch.EVERYONE)
     monkeypatch.setattr(plugin_runs, "published_skill_files", lambda found: ())
     monkeypatch.setattr(plugin_runs, "_check_route", lambda *args, **kwargs: None)
     monkeypatch.setattr(plugin_runs, "_check_role", lambda *args: None)

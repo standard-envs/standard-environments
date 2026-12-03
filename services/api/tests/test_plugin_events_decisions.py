@@ -56,16 +56,21 @@ async def test_an_event_starts_as_the_admin_who_saved_the_card(monkeypatch):
 
     monkeypatch.setattr(plugin_events, "parties_active", active)
 
-    async def owner(_session, _user_id):
-        """The saver acting as themselves."""
+    asked: list[object] = []
+
+    async def owner(_session, user_id):
+        """The saver acting as themselves, recorded with the id asked for."""
+        asked.append(user_id)
         return ADMIN
 
-    async def refuses(*_args, **_kwargs):
-        """The launch form's own refusal code."""
+    async def refuses(_session, principal, name):
+        """The launch form's own refusal code, recorded with who asked."""
+        asked.append(("launch", principal, name))
         return SimpleNamespace(refusal="not_picked")
 
-    async def allows(*_args, **_kwargs):
-        """A launch the card allows."""
+    async def allows(_session, principal, name):
+        """A launch the card allows, recorded with who asked."""
+        asked.append(("launch", principal, name))
         return SimpleNamespace(refusal=None)
 
     monkeypatch.setattr(plugin_events, "owner_principal", owner)
@@ -74,6 +79,12 @@ async def test_an_event_starts_as_the_admin_who_saved_the_card(monkeypatch):
 
     monkeypatch.setattr(plugin_events, "launch_options", allows)
     assert await event_launcher(session, "review") == (ADMIN, None)
+    assert asked == [
+        "admin",
+        ("launch", ADMIN, "review"),
+        "admin",
+        ("launch", ADMIN, "review"),
+    ]
 
 
 async def test_stored_state_is_one_write_per_value() -> None:
