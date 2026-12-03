@@ -27,7 +27,7 @@ from ge_api.services.credentials import (
     unusable_reason,
 )
 from ge_core.credentials.live_probe import ProbeResult, ProbeVerdict
-from ge_core.credentials.oauth_refresh import SubscriptionRefresh
+from ge_core.credentials.oauth_refresh import RefreshedAuth, SubscriptionRefresh
 from ge_core.models.credential import (
     CredentialHealth,
     CredentialKind,
@@ -554,10 +554,15 @@ async def test_openai_key_is_usable_for_an_agent(
     assert usable is row
 
 
+async def _unsent_refresh(*_args: object, **_kwargs: object) -> RefreshedAuth:
+    """The lead decision never calls the provider refresh."""
+    raise AssertionError("the lead decision does not refresh")
+
+
 def _refresh(*, covers_run: bool) -> SubscriptionRefresh:
     """A refresh row whose lead and run coverage are the decision under test."""
     return SubscriptionRefresh(
-        refresh=lambda *_args, **_kwargs: None,  # type: ignore[return-value]
+        refresh=_unsent_refresh,
         expiry=lambda _blob: None,
         preflight_lead=timedelta(hours=1),
         covers_run=covers_run,

@@ -6,6 +6,7 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
@@ -690,9 +691,9 @@ _FRESH = timedelta(minutes=30)
 _PROTOCOL = "openai_compatible"
 
 
-def _facts(**overrides: object) -> endpoints.SelfHostedAliasFacts:
+def _facts(**overrides: Any) -> endpoints.SelfHostedAliasFacts:
     """A certified self-hosted alias with the fields admission reads."""
-    values: dict[str, object] = {
+    values: dict[str, Any] = {
         "alias": "sh-made-up",
         "model_id": "made-up",
         "endpoint_id": uuid4(),
@@ -722,7 +723,7 @@ def _model(**overrides: object) -> EndpointModel:
     return row
 
 
-def _host_settings() -> SimpleNamespace:
+def _host_settings() -> Any:
     """Settings whose relay host is the only field a base URL reads."""
     return SimpleNamespace(relay=SimpleNamespace(internal_host="relay.internal"))
 
@@ -939,6 +940,20 @@ def test_a_held_alias_waits() -> None:
     row = _model(quantization="Q4_K_M", gateway_alias="sh-held-name")
     assert endpoints._realias(row, set(), {"sh-held-name"}, build_changed=True) is None
     assert row.gateway_alias == "sh-held-name"
+
+
+def test_a_held_alias_still_retires_a_legacy_name() -> None:
+    """A held name stays, and a legacy name the build left behind is retired."""
+    row = _model(
+        quantization="Q4_K_M",
+        gateway_alias="sh-held-name",
+        legacy_gateway_alias="sh-old-name",
+    )
+    rename = endpoints._realias(row, set(), {"sh-held-name"}, build_changed=True)
+    assert rename is not None
+    assert rename.retire == ["sh-old-name"]
+    assert row.gateway_alias == "sh-held-name"
+    assert row.legacy_gateway_alias is None
 
 
 def test_a_legacy_name_is_retired_when_the_build_changes() -> None:
