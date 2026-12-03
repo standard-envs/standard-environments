@@ -48,6 +48,8 @@ afterEach(/** Restore spies and clear browser storage after each test. */ () => 
   vi.unstubAllGlobals();
 });
 
+// Review finding shown invalid: these cases stay in this file. A 1,000-line split is a cap,
+// and no measured incident is recorded for it.
 describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /** Verify pending and superseded Studio refreshes only govern models used by the active launch. */ () => {
   it("does not wait on or recheck a removed Studio model when launching a hosted model", /** Unrelated pending Studio reads from an earlier selection never delay or block a hosted launch. */ async () => {
     const h = setupStudioHarness({ detailMode: "held", pick: "judge", taskCount: 2 });
@@ -1140,6 +1142,70 @@ describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /*
       },
     });
     await expect(checked).rejects.toThrow("Could not read the Studio endpoint.");
+    h.cleanup();
+  });
+
+  it("waits for a selected model's read after a prefix sibling confirms another alias", /** A sibling confirmation must not release the launch while the selected server is still being read. */ async () => {
+    const siblingId = "1a2b3c4d-0000-4000-8000-000000000002";
+    const missing = "sh-1a2b3c4d-nemotron-q8";
+    const h = setupStudioHarness({ detailMode: "immediate", pick: "judge", taskCount: 1 });
+    const page = api.endpointFromWire(api.endpointWireSchema.parse({
+      ...h.oldDisplay, models: [{ ...h.oldModel, gateway_alias: CURRENT_ALIAS }],
+      endpoint_id: ENDPOINT_ID, created_at: CREATED_AT, last_seen_at: null,
+      revoked_at: null, status: "connected",
+    }));
+    const sibling = api.endpointFromWire(api.endpointWireSchema.parse({
+      ...h.oldDisplay, endpoint_id: siblingId, created_at: CREATED_AT,
+      last_seen_at: null, revoked_at: null, status: "connected",
+    }));
+    const siblingConfirmed = api.endpointFromWire(api.endpointWireSchema.parse({
+      ...h.oldDisplay, models: [{
+        ...h.oldModel, gateway_alias: missing, harbor_model_name: `openai/${missing}`, judge_certified: true,
+      }],
+      endpoint_id: siblingId, created_at: CREATED_AT, last_seen_at: null,
+      revoked_at: null, status: "connected",
+    }));
+    const unverified = new Map<string, { endpointId: string; modelId: string; previousAliases: Set<string> }>();
+    recordUnverifiedStudioModel(unverified, ENDPOINT_ID, page.models[0]!);
+    let siblingCalls = 0;
+    let releaseSelected: (endpoint: ReturnType<typeof api.endpointFromWire>) => void = /** Hold the selected server until the sibling confirmation has been observed. */ () => undefined;
+    const selectedGate = new Promise<ReturnType<typeof api.endpointFromWire>>(/** Capture the selected-server release so the test can finish it. */ (resolve) => {
+      releaseSelected = resolve;
+    });
+    const checked = verifyLaunchStudioRefreshes({
+      groups: [[{ harness: "grok-build", providerModelId: missing }]],
+      judgeBackend: "self-hosted",
+      judgeModel: CURRENT_ALIAS,
+      endpoints: [page, sibling],
+      freshRestEndpoints: /** No REST snapshot is active for this check. */ () => undefined,
+      saveModelSettings: /** This check reads the server and does not save settings. */ async () => undefined,
+      pendingStudioRefreshes: new Set(),
+      unverifiedStudioModels: unverified,
+      unresolvedPrefixEndpoints: new Map([[siblingId, new Set([missing])]]),
+      save: createStudioSave(),
+      stale: /** The launch under check is still current. */ () => false,
+      fetchEndpoint: /** Hold the selected server and return the missing alias from the sibling. */ async (endpointId: string) => {
+        if (endpointId === ENDPOINT_ID) return selectedGate;
+        siblingCalls += 1;
+        return siblingConfirmed;
+      },
+      applyEndpointDetail: /** Keep the fetched server so a confirmed alias can finish the check. */ (current, launchSave) => {
+        launchSave?.endpoints.set(current.id, current);
+      },
+    });
+    let settled: unknown = "pending";
+    const done = checked.then(/** Record a launch that finished. */ (verified) => { settled = verified; }, /** Record a launch that refused. */ (error: unknown) => { settled = error; });
+    await new Promise<void>(/** Let the sibling answer before the selected server does. */ (resolve) => {
+      let left = 30;
+      /** Drain a fixed run of microtasks so an early release is visible. */
+      const step = () => { left -= 1; if (left === 0) resolve(); else queueMicrotask(step); };
+      queueMicrotask(step);
+    });
+    expect(siblingCalls).toBeGreaterThan(0);
+    expect(settled).toBe("pending");
+    releaseSelected(page);
+    await done;
+    expect(settled).toBe(true);
     h.cleanup();
   });
 });
