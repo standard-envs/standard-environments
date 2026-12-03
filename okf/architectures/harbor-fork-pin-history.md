@@ -864,3 +864,34 @@ did not move, and RewardKit is unchanged.
   and `AgentSetupTimeoutError`; it asserts both hooks get the type) and
   `test_the_driver_reads_the_variable_the_pinned_harbor_sets` in
   `packages/plugins/alert-triage/tests/test_eval_closing.py` fail on `c21d007a` and pass on `03c7a8d5`.
+
+## 2026-12-02 pin move for streamed Docker downloads
+
+The pin moved from `03c7a8d5` to `fc9e9889` (`harbor-patches#115`, `STA-170`); upstream's base
+did not move, and RewardKit is unchanged.
+`packages/ge-core/pyproject.toml` (both `harbor[dspy]` and `harbor-rewardkit`),
+`packages/ge-criteria/pyproject.toml`, and `uv.lock` all name `fc9e9889`.
+
+- **#115 (`DockerEnvironment._download_dir_with_exclusions_impl`, `UnixOps.stream_dir`).** A folder
+  download from a Linux container pipes `docker compose exec -T -u root <service> tar cf -
+  --exclude=...` into a `tarfile` extraction on the host, so neither the container's disk nor the
+  host's holds an archive copy. Before, Harbor packed a `tar czf` archive into the container's
+  `/tmp`, copied it to the host and extracted it there. On a VM where the container and the host
+  share one disk, collecting a folder needed room for the folder plus two more archive copies of
+  it at the peak. On
+  2026-12-01 that filled the 50 GB boot disk under trial 3a9217b9, which lost its `/app`. The 600 s
+  `_TRANSFER_PACK_TIMEOUT_SEC` budget used to cover the pack step alone. It now bounds only a
+  stall: tar sending nothing for 600 s. The wait uses `select.poll`, which accepts descriptors
+  numbered 1024 and above. Windows containers, Windows hosts and the other providers keep the
+  archive path.
+- **#115 (`ArtifactHandler._download_directory`).** When the stripped copy fails with `ENOSPC`,
+  directly or anywhere in its exception chain, Harbor records the folder as `failed`. It no
+  longer falls back to a whole `docker compose cp`, which would move more than the copy that
+  just filled the disk. The fallback stays for its other causes, such as an image with no `tar`.
+- `test_the_pin_streams_a_docker_folder_into_the_host_with_no_archive` and
+  `test_the_pin_never_copies_a_folder_whole_after_a_full_disk` (a bare and a chained `ENOSPC`)
+  in `packages/ge-core/tests/test_harbor_pin_artifacts.py` fail on `03c7a8d5` and pass on
+  `fc9e9889`.
+- `test_the_pin_still_copies_a_folder_whole_when_the_pack_fails_otherwise` in the same file
+  holds the fallback for those other causes. It passes on both pins, and it fails if Harbor
+  records such a folder as `failed` instead of copying it whole.
