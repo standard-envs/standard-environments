@@ -339,3 +339,29 @@ async def test_a_cancelled_launch_waits_for_its_build_before_it_ends(
     assert built.finished.is_set()
     storage.put_dir_layered.assert_not_awaited()
     assert rows.analysis.wrapper_digest is None
+
+
+async def test_a_cancelled_remote_launch_keeps_its_scratch_tree_until_the_build_ends(
+    monkeypatch, tmp_path
+) -> None:
+    """A remote launch cancelled mid-build leaves its scratch tree in place while the
+    build runs and removes it once the build has finished."""
+    built = _assembly(monkeypatch, tmp_path, gate=True)
+    rows = _first_launch(monkeypatch, environment=REMOTE)
+    bundles = tmp_path / "bundles"
+    launch = asyncio.create_task(
+        _prepare(rows, bundle_root=bundles, storage=_storage())
+    )
+    assert await asyncio.to_thread(built.started.wait, 5)
+
+    launch.cancel()
+    await asyncio.sleep(0)
+    assert not built.finished.is_set()
+    assert list(bundles.glob("analysis-*"))
+    built.release.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await launch
+
+    assert built.finished.is_set()
+    assert not list(bundles.glob("analysis-*"))

@@ -3,10 +3,11 @@ adds, with the session, credential service and job admission mocked."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from session_reads_support import _db
@@ -53,8 +54,11 @@ ESTIMATE = 1.25
 PROTOCOL = "openai_compatible"
 
 
-def _running(**job_fields: Any) -> tuple[TrialAnalysis, JobSubmission]:
-    """A running analysis by goose on the free model, and the stored job it runs as."""
+def _running(
+    agent_keys: Sequence[UUID] = (), **job_fields: Any
+) -> tuple[TrialAnalysis, JobSubmission]:
+    """A running analysis by goose on the free model and its stored job, which holds a
+    binding to each key in *agent_keys*."""
     analysis = _analysis()
     job = _job(
         **{
@@ -63,6 +67,13 @@ def _running(**job_fields: Any) -> tuple[TrialAnalysis, JobSubmission]:
             "submitted_by": USER,
             **job_fields,
         }
+    )
+    # Production binds a key through the job's relationship, so the row names that job.
+    job.credentials.extend(
+        JobCredential(
+            job_id=job.job_id, role=CredentialRole.AGENT, credential_id=credential_id
+        )
+        for credential_id in agent_keys
     )
     return analysis, job
 
@@ -322,11 +333,7 @@ async def test_a_key_named_alone_is_checked_against_the_running_analysis(
     admission.select.return_value = {
         CredentialRole.AGENT: _credential(credential_id=held)
     }
-    active, job = _running(
-        credentials=[
-            JobCredential(job_id=uuid4(), role=CredentialRole.AGENT, credential_id=held)
-        ]
-    )
+    active, job = _running([held])
     scene = _scene(active=active, jobs=(job,))
 
     assert await _enqueue(scene, credential_id=held) is active
@@ -356,12 +363,7 @@ async def test_a_running_key_analysis_asks_for_the_key_it_runs_on(
         admission.read.side_effect = read
     else:
         admission.read.return_value = _credential(credential_id=held, **read)
-    active, job = _running(
-        submitted_by=submitter,
-        credentials=[
-            JobCredential(job_id=uuid4(), role=CredentialRole.AGENT, credential_id=held)
-        ],
-    )
+    active, job = _running([held], submitted_by=submitter)
     scene = _scene(active=active, jobs=(job,))
 
     with pytest.raises(TrialAnalysisRefused, match="different credential"):
@@ -378,15 +380,7 @@ async def test_a_running_key_analysis_is_returned_when_the_same_key_is_chosen(
     """When the credential service picks the key the running job holds, that analysis
     is the answer."""
     admission = _admission(monkeypatch)
-    active, job = _running(
-        credentials=[
-            JobCredential(
-                job_id=uuid4(),
-                role=CredentialRole.AGENT,
-                credential_id=admission.key.credential_id,
-            )
-        ]
-    )
+    active, job = _running([admission.key.credential_id])
     scene = _scene(active=active, jobs=(job,))
 
     assert await _enqueue(scene, agent="goose") is active
@@ -648,23 +642,21 @@ async def test_a_route_admission_failure_is_an_unsupported_route(
         ),
     ],
 )
-@pytest.mark.parametrize("asked_key", [True, False])
 async def test_a_platform_route_is_retried_and_proved_by_its_model_kind(
-    monkeypatch, model, plan, asked_key
+    monkeypatch, model, plan
 ) -> None:
-    """A platform route is re-admitted, owner-key spend allowed or not, and proved by
-    the self-hosted plan for a self-hosted model, else the platform plan."""
+    """A platform route is re-admitted with owner-key spend allowed and proved by the
+    self-hosted plan for a self-hosted model, else the platform plan."""
     admission = _admission(monkeypatch)
     fresh = _route(protocol=PROTOCOL, model=model)
     admission.retry.return_value = fresh
     proof = _proof()
     registry = _registry(proof)
     scene = _gateway_scene()
-    lifecycle, named = object(), uuid4() if asked_key else None
+    lifecycle = object()
 
     await _enqueue(
         scene,
-        credential_id=named,
         gateway_lifecycle=lifecycle,
         registry=registry,
         may_spend_owner_keys=True,
@@ -675,7 +667,7 @@ async def test_a_platform_route_is_retried_and_proved_by_its_model_kind(
     assert ask.args[1:4] == (scene.source.gateway_route, lifecycle, job.job_id)
     assert ask.kwargs == {
         "user_id": USER,
-        "credential_override": asked_key,
+        "credential_override": False,
         "may_spend_owner_keys": True,
         "agent_only": True,
     }
@@ -694,6 +686,29 @@ async def test_a_platform_route_is_retried_and_proved_by_its_model_kind(
         {"name": "goose", "model_name": "harbor/platform"}
     ]
     admission.readmit.assert_not_called()
+
+
+async def test_a_key_named_for_a_platform_route_reaches_the_helper_as_an_override(
+    monkeypatch,
+) -> None:
+    """A launch naming a key asks the retry helper for an override; the helper's refusal
+    reaches the caller as an unsupported route, with nothing queued."""
+    admission = _admission(monkeypatch)
+    refusal = JobSubmissionRefused("a gateway run keeps its original funding route")
+    admission.retry.side_effect = refusal
+    scene = _gateway_scene()
+
+    with pytest.raises(TrialAnalysisRefused, match=str(refusal)) as refused:
+        await _enqueue(
+            scene,
+            credential_id=uuid4(),
+            gateway_lifecycle=object(),
+            registry=_registry(_proof()),
+        )
+
+    assert refused.value.code == BLOCKED_UNSUPPORTED_ROUTE
+    assert admission.retry.await_args.kwargs["credential_override"] is True
+    assert scene.events == []
 
 
 async def test_a_platform_route_whose_protocol_differs_is_readmitted(
