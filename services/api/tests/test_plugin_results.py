@@ -431,7 +431,7 @@ async def test_a_recorded_report_needs_its_entry_file_and_counts_its_folders(
             object(), [LayerEntry(ENTRY_FILE, "sha256:x", 4, mode=0o644)]
         )
 
-    stored = {}
+    stored: dict[str, object] = {}
 
     class Storage:
         """The content store, keeping the manifest body."""

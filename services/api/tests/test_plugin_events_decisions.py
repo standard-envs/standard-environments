@@ -77,8 +77,8 @@ async def test_an_event_starts_as_the_admin_who_saved_the_card(monkeypatch):
 
 
 async def test_stored_state_is_one_write_per_value() -> None:
-    """Each value the intake returns is written under the plugin, key and value, with
-    the conflict update that makes a repeat write replace it."""
+    """Each value the intake returns is written as its own row under the plugin and
+    key, with the value it carries."""
     session = AsyncMock()
 
     await store_trigger_state(session, "review", {"last_seen": "1", "cursor": "2"})
@@ -106,14 +106,15 @@ async def test_loaded_state_is_each_value_with_when_it_was_written() -> None:
     }
 
 
-async def test_issue_records_keep_the_latest_run_and_whether_it_is_unfinished() -> None:
-    """One record per issue: queued runs read as running, ended ones as not, with the
-    latest outcome and the key that started it."""
+async def test_issue_records_map_each_rows_status_and_outcome() -> None:
+    """A queued row reads as running and every ended row as not, each with its ended
+    time, outcome and the key that started it."""
     session = AsyncMock()
     session.execute.return_value = SimpleNamespace(
         all=lambda: [
             ("issue-1", AnalysisStatus.QUEUED, None, None, "key-1"),
             ("issue-2", AnalysisStatus.READY, SAVED_AT, {"label": "fixed"}, "key-2"),
+            ("issue-3", AnalysisStatus.CANCELLED, SAVED_AT, None, "key-3"),
         ]
     )
 
@@ -128,6 +129,9 @@ async def test_issue_records_keep_the_latest_run_and_whether_it_is_unfinished() 
             ended_at=SAVED_AT,
             outcome={"label": "fixed"},
             event_key="key-2",
+        ),
+        "issue-3": IssueRecord(
+            running=False, ended_at=SAVED_AT, outcome=None, event_key="key-3"
         ),
     }
 
@@ -151,7 +155,7 @@ async def test_an_event_is_launched_or_refused_with_its_code(monkeypatch):
         """An event the card may start."""
         return ADMIN, None
 
-    recorded = {}
+    recorded: dict[str, object] = {}
 
     async def launches(_session, _services, _api, spec, principal, name, *, catalogs):
         """The run the event asks for."""

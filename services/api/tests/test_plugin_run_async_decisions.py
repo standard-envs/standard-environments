@@ -646,6 +646,37 @@ async def test_a_judge_route_needs_the_gateway_and_its_own_provider_key(
         )
     assert wrong_provider.value.code == "route_not_offered"
 
+    priced = object()
+    route = object()
+    priced_for = {}
+
+    async def admit(_session, _catalogs, _row, _credential, *, model_id):
+        """The price admitted for the judge's model."""
+        priced_for["model_id"] = model_id
+        return priced
+
+    def builds(_lifecycle, _row, _credential, price, **kwargs):
+        """The route row frozen for the judge."""
+        priced_for["price"], priced_for["route"] = price, kwargs
+        return route
+
+    row = SimpleNamespace(upstream=object(), credential_provider="openrouter")
+    monkeypatch.setattr(plugin_runs, "own_key_judge_row", lambda selector: row)
+    monkeypatch.setattr(plugin_runs, "own_key_judge_model", lambda selector: "gpt-5")
+    monkeypatch.setattr(plugin_runs, "admit_own_key_price", admit)
+    monkeypatch.setattr(plugin_runs, "_own_key_route", builds)
+
+    frozen = await freeze_judge_route(
+        AsyncMock(), on, object(), credential, job_id="job", selector="openai/gpt-5"
+    )
+
+    assert frozen is route
+    assert priced_for["model_id"] == "gpt-5"
+    assert priced_for["price"] is priced
+    assert priced_for["route"]["role"] == "judge"
+    assert priced_for["route"]["served_model"] == "gpt-5"
+    assert priced_for["route"]["protocol"] is not None
+
 
 async def test_a_role_is_admitted_through_its_model_check_and_route(
     monkeypatch,
