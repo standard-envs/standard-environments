@@ -904,6 +904,26 @@ function styleRules(css) {
   });
 }
 
+/** Rewrites a selector's link states and ::before/::after as `:is(*)`, or as `:not(*)` under an odd number of `:not(`,
+ * so it matches a link whenever some state would, as `.footer a:not(:hover)` does a resting link. */
+function inSomeState(selector) {
+  const state = /^(::?(before|after)\b|:(hover|focus-visible|focus-within|focus|active|visited)\b)/;
+  const negated = [];
+  let out = "";
+  for (let i = 0; i < selector.length; ) {
+    const found = state.exec(selector.slice(i));
+    if (found) {
+      out += !found[2] && negated.filter(Boolean).length % 2 ? ":not(*)" : ":is(*)";
+      i += found[0].length;
+      continue;
+    }
+    if (selector[i] === "(") negated.push(out.endsWith(":not"));
+    if (selector[i] === ")") negated.pop();
+    out += selector[i++];
+  }
+  return out;
+}
+
 /** Checks no built style reaches a footer link, in any state or theme, with a button's box or colors, by matching each selector on every page. */
 test("no built style gives a footer link the button styling", () => {
   const css = readAssets(site.out, ".css");
@@ -912,9 +932,7 @@ test("no built style gives a footer link the button styling", () => {
   // A theme is a root `data-theme` value the built styles name, which the theme script sets after load.
   const themes = [null, ...new Set([...css.matchAll(/\[data-theme="?([\w-]+)"?\]/g)].map(/** Reads one theme's name. */ ([, theme]) => theme))];
   const buttonBox = /var\(--button|\b(background(-color)?|padding|border-radius)\s*:/;
-  // A link's states and its ::before and ::after boxes count as the link, so each becomes `:is(*)` before matching;
-  // keyframe stops and other pseudo-elements (::selection, ::backdrop) draw no link box and are skipped.
-  const atRest = /::?(before|after)\b|:(hover|focus-visible|focus-within|focus|active|visited)\b/g;
+  // Keyframe stops and the pseudo-elements left after `inSomeState` (::selection, ::backdrop) draw no link box and are skipped.
   const noBox = /^(from|to|[\d.]+%)$|::|:(first-line|first-letter)\b/;
   const found = new Set();
   const unread = new Set();
@@ -930,7 +948,7 @@ test("no built style gives a footer link the button styling", () => {
       else document.documentElement.removeAttribute("data-theme");
       for (const { selectors } of [...sheets, ...inline].filter(/** Keeps rules that draw a button's box or colors. */ ({ body }) => buttonBox.test(body))) {
         for (const selector of selectors) {
-          const rest = selector.replace(atRest, ":is(*)");
+          const rest = inSomeState(selector);
           if (noBox.test(rest)) continue;
           try {
             if (anchors.some(/** Tells whether the selector reaches this footer link. */ (anchor) => anchor.matches(rest))) found.add(`${file}: ${selector}`);
