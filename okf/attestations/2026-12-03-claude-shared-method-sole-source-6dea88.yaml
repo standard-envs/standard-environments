@@ -82,3 +82,10 @@
   status: pass
   method: "reread"
   details: "Reread the hosted-image sentence against build_hosted_image._plugin_paths (running manifests' [skill] shared only); test_the_image_ships_only_the_shared_components_a_plugin_bakes red then green. Only that sentence was re-read."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/shared-method-sole-source"
+  at: "2026-12-03T21:57:18.714033Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Re-read the Registries paragraph against ra_common.diagnosis(): curly-quoted false-pass labels are read and a clause quoting no rating is refused."

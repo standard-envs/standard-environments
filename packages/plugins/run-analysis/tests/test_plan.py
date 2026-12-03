@@ -521,6 +521,21 @@ def test_an_indented_or_empty_keyed_bullet_is_refused_not_dropped(monkeypatch, b
         ra_common.diagnosis()
 
 
+def test_a_curly_quoted_false_pass_clause_marks_its_rating(monkeypatch):
+    """A clause quoting its rating with typographic quotes binds ra_check like a straight-quoted one."""
+    rule = 'you cannot rate its performance as "Great".**'
+    edited_method(monkeypatch, rule, f"{rule} Likewise, you cannot rate its performance as “Good”.")
+    assert ra_common.diagnosis()["ratings"]["good"].get("refused_on_false_pass")
+
+
+def test_a_false_pass_clause_naming_no_quoted_rating_is_refused(monkeypatch):
+    """A clause whose rating the checks cannot read is refused, never silently left unenforced."""
+    rule = 'you cannot rate its performance as "Great".**'
+    edited_method(monkeypatch, rule, f"{rule} Likewise, you cannot rate its performance as Good.")
+    with pytest.raises(ra_common.Fatal, match=r"\['Good'\] quote no rating"):
+        ra_common.diagnosis()
+
+
 def test_an_issue_owner_missing_from_the_owner_list_is_refused(monkeypatch):
     """The report orders issues by `The owners:`; an issue naming an owner that list lacks could never be filed."""
     edited_method(monkeypatch, "Error in the data; owner task)", "Error in the data; owner nobody)")
