@@ -2206,6 +2206,18 @@ def test_a_doc_in_a_root_with_no_runnable_tests_selects_no_folder(
     assert "cli/tests" not in roots
 
 
+def test_an_unimported_plugin_source_stays_unmapped() -> None:
+    """A plugin's Python file nothing imports or names keeps the map's selection; with
+    none it is unmapped, never handed the plugin's suite."""
+    # Split here: a literal name would make this test the file's own named reader.
+    name = "never" + "_imported.py"
+    parts = ("packages", "plugins", "alert-triage", "src", "intake", name)
+    roots, _, unknown = gate.touched_surfaces(["/".join(parts)])
+
+    assert "packages/plugins/alert-triage/tests" not in roots
+    assert unknown == ["/".join(parts)]
+
+
 def test_plugin_code_with_no_runnable_suite_fails_closed() -> None:
     """A plugin's script is code: with no suite to run it, the push is refused rather
     than admitted with nothing selected."""
