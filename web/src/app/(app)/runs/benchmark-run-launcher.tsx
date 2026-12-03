@@ -76,9 +76,31 @@ type TaskSelectionMode = "all" | "subset";
 /** A lane provider from the server registry; the radios render whatever it lists. */
 type RunLane = string;
 
+interface SupersededStudioRefresh {
+  readonly endpointId: string;
+  readonly modelId: string;
+  readonly previousAliases: Set<string>;
+}
+
 interface StudioSave {
   rekeyed: boolean;
+  readonly verifiedModels: Set<string>;
+  readonly superseded: Map<string, SupersededStudioRefresh>;
   readonly endpoints: Map<string, ModelEndpoint>;
+}
+
+/** Record a stale refresh on *save* so a joined launch re-verifies against its own model snapshot. */
+function recordSupersededRefresh(
+  save: StudioSave | null,
+  endpointId: string,
+  selectedModel: EndpointModel,
+) {
+  if (!save) return;
+  const key = `${endpointId}:${selectedModel.modelId}`;
+  const entry = save.superseded.get(key)
+    ?? { endpointId, modelId: selectedModel.modelId, previousAliases: new Set<string>() };
+  entry.previousAliases.add(selectedModel.gatewayAlias);
+  save.superseded.set(key, entry);
 }
 
 interface PendingLaunch {
@@ -640,6 +662,7 @@ function BenchmarkRunLauncherIntent({
   }
 
   const studioSave = useRef<StudioSave | null>(null);
+  const pendingStudioRefreshes = useRef(new Set<Promise<void>>());
 
   /** Reuse the awaited endpoint list for the REST fallback when its query is active. */
   function freshRestEndpoints() {
@@ -656,24 +679,38 @@ function BenchmarkRunLauncherIntent({
       : undefined;
   }
 
-  /** Reconcile the model's new alias before a settings save can release a launch. */
-  async function refreshStudioSettings(endpointId: string, selectedModel: EndpointModel) {
-    const previous = endpoints.find((endpoint) => endpoint.id === endpointId);
-    if (!previous) return;
-    // Zero can still have the old display when the load finishes.
-    const current = freshRestEndpoints()?.find((endpoint) => endpoint.id === endpointId)
-      ?? await fetchEndpoint(endpointId);
-    if (!mounted.current || currentSelectionKey.current !== controlledSelectionKey) return;
+  /** Apply one verified owner-detail snapshot to handoff state, launch tracking, and selected aliases. */
+  function applyEndpointDetail(
+    current: ModelEndpoint,
+    save: StudioSave | null,
+    modelsToReconcile: readonly {
+      readonly modelId: string;
+      readonly liveModel?: EndpointModel;
+      readonly extraPreviousAliases: readonly string[];
+      readonly requirePresent?: boolean;
+    }[],
+  ) {
     if (current.revokedAt) throw new Error("The Studio endpoint was revoked.");
-    // Run can join a manual settings save while the detail request is in flight.
-    const save = studioSave.current;
-    if (save) save.endpoints.set(endpointId, current);
-    studioAliasHandoff.remember(current, selectedModel);
-    const previousModels = [...previous.models.filter((model) => model.modelId !== selectedModel.modelId), selectedModel];
-    const aliases = new Map(previousModels.flatMap((model) => {
-      const next = current.models.find((candidate) => candidate.modelId === model.modelId);
-      return next && next.gatewayAlias !== model.gatewayAlias ? [[model.gatewayAlias, next.gatewayAlias]] : [];
-    }));
+    if (save) save.endpoints.set(current.id, current);
+    const previous = endpoints.find(/** Match this endpoint in the current render snapshot. */ (endpoint) => endpoint.id === current.id);
+    const aliases = new Map<string, string>();
+    for (const model of previous?.models ?? []) {
+      const next = current.models.find(/** Match model in fresh owner detail. */ (candidate) => candidate.modelId === model.modelId);
+      if (next && next.gatewayAlias !== model.gatewayAlias) aliases.set(model.gatewayAlias, next.gatewayAlias);
+    }
+    for (const { modelId, liveModel, extraPreviousAliases, requirePresent } of modelsToReconcile) {
+      const next = current.models.find(/** Match reconciled model in fresh owner detail. */ (candidate) => candidate.modelId === modelId);
+      if (!next && requirePresent) {
+        throw new Error("The Studio model is no longer available on this endpoint. Review the selection and retry launch.");
+      }
+      if (save) save.verifiedModels.add(`${current.id}:${modelId}`);
+      if (liveModel) studioAliasHandoff.remember(current, liveModel);
+      if (!next) continue;
+      const previousAliases = liveModel ? [liveModel.gatewayAlias, ...extraPreviousAliases] : extraPreviousAliases;
+      for (const previousAlias of previousAliases) {
+        if (previousAlias !== next.gatewayAlias) aliases.set(previousAlias, next.gatewayAlias);
+      }
+    }
     if (!aliases.size) return;
     // The user can choose a different judge while a manual save awaits detail.
     const { targets: currentTargets, judgeModel } = currentStudioPicks.current;
@@ -688,6 +725,45 @@ function BenchmarkRunLauncherIntent({
       return {...target, providerModelId: alias};
     }));
     if (judgeAlias) judge.pickJudgeModel(judgeAlias);
+  }
+
+  /** Reconcile the model's new alias before a settings save can release a launch. */
+  async function refreshStudioSettings(endpointId: string, selectedModel: EndpointModel) {
+    /** Run one owner-detail read and reconcile it when still on the originating selection. */
+    const execute = async () => {
+      const previous = endpoints.find((endpoint) => endpoint.id === endpointId);
+      if (!previous) return;
+      /** True when the launcher unmounted or switched away from this save's controlled selection. */
+      const staleForSelection = () => !mounted.current || currentSelectionKey.current !== controlledSelectionKey;
+      // Zero can still have the old display when the load finishes.
+      let current: ModelEndpoint;
+      try {
+        current = freshRestEndpoints()?.find((endpoint) => endpoint.id === endpointId)
+          ?? await fetchEndpoint(endpointId);
+      } catch (detailError) {
+        if (staleForSelection()) {
+          recordSupersededRefresh(studioSave.current, endpointId, selectedModel);
+          return;
+        }
+        throw detailError;
+      }
+      if (staleForSelection()) {
+        recordSupersededRefresh(studioSave.current, endpointId, selectedModel);
+        return;
+      }
+      applyEndpointDetail(current, studioSave.current, [{
+        modelId: selectedModel.modelId,
+        liveModel: selectedModel,
+        extraPreviousAliases: [],
+      }]);
+    };
+    const pending = execute();
+    pendingStudioRefreshes.current.add(pending);
+    try {
+      await pending;
+    } finally {
+      pendingStudioRefreshes.current.delete(pending);
+    }
   }
 
   /** Apply settings and submit each compatible sibling group under one launch key. */
@@ -802,18 +878,44 @@ function BenchmarkRunLauncherIntent({
     setIsSubmitting(true);
     setError(null);
     let created: readonly RunGroup[] = [];
-    const save: StudioSave = { rekeyed: false, endpoints: new Map() };
+    const save: StudioSave = { rekeyed: false, verifiedModels: new Set(), superseded: new Map(), endpoints: new Map() };
     studioSave.current = save;
     try {
       await modelSettings.save(groups.map((group) => [
         ...group.flatMap((target) => target.providerModelId ? [target.providerModelId] : []),
         ...(judge.judgeBackend && judge.judgeModel ? [judge.judgeModel] : []),
       ]));
+      while (pendingStudioRefreshes.current.size > 0) {
+        await Promise.allSettled([...pendingStudioRefreshes.current]);
+      }
+      if (stale()) return;
+      const pendingByEndpoint = new Map<string, SupersededStudioRefresh[]>();
+      for (const entry of save.superseded.values()) {
+        if (save.verifiedModels.has(`${entry.endpointId}:${entry.modelId}`)) continue;
+        const list = pendingByEndpoint.get(entry.endpointId) ?? [];
+        list.push(entry);
+        pendingByEndpoint.set(entry.endpointId, list);
+      }
+      for (const [endpointId, entries] of pendingByEndpoint) {
+        const current = await fetchEndpoint(endpointId);
+        if (stale()) return;
+        const liveEndpoint = endpoints.find(/** Match this endpoint in the current render snapshot. */ (endpoint) => endpoint.id === endpointId);
+        applyEndpointDetail(current, save, entries.map(/** Pair each superseded model with its current live snapshot if still present. */ (entry) => ({
+          modelId: entry.modelId,
+          liveModel: liveEndpoint?.models.find(/** Match the model in the live snapshot. */ (model) => model.modelId === entry.modelId),
+          extraPreviousAliases: [...entry.previousAliases],
+          requirePresent: true,
+        })));
+      }
+      if (stale()) return;
       if (save.rekeyed) throw new Error("Model variant updated. Review the refreshed selection and retry launch.");
-      const studioJudge = judge.judgeBackend && findStudioLoadModel(
-        (freshRestEndpoints() ?? endpoints).map((endpoint) => save.endpoints.get(endpoint.id) ?? endpoint),
-        judge.judgeModel,
-      );
+      const baseEndpoints = freshRestEndpoints() ?? endpoints;
+      const mergedEndpoints = [
+        ...baseEndpoints.map((endpoint) => save.endpoints.get(endpoint.id) ?? endpoint),
+        ...[...save.endpoints.values()].filter(/** Append verified endpoints absent from the feed snapshot. */ (endpoint) =>
+          !baseEndpoints.some((existing) => existing.id === endpoint.id)),
+      ];
+      const studioJudge = judge.judgeBackend && findStudioLoadModel(mergedEndpoints, judge.judgeModel);
       if (studioJudge && !studioJudge.model.judgeCertified) {
         throw new Error("The Studio judge needs certification after its settings changed. Open Servers, choose Certify judge for this model, then retry launch.");
       }

@@ -2,54 +2,38 @@
 
 import { useState } from "react";
 import type { EndpointModel, ModelEndpoint } from "@/contracts";
+import {
+  emptyStudioAliasHandoffState,
+  observeStudioAliasHandoff,
+  reconcileStudioAliasHandoff,
+  recordStudioAliasHandoff,
+  type StudioAliasHandoffState,
+} from "./studio-alias-handoff-machine";
 
-interface AliasHandoff {
-  readonly endpointId: string;
-  readonly previousAlias: string;
-  readonly model: EndpointModel;
-}
-
-/** Bridge an authorized alias replacement until the owner's endpoint feed advances. */
+/** Thin React wrapper over the pure Studio alias handoff state machine; holds no timers and resets on scope change. */
 export function useStudioAliasHandoff(
   liveEndpoints: readonly ModelEndpoint[],
   aliases: readonly (string | undefined)[],
   scope: string,
 ) {
-  const [saved, setSaved] = useState({ scope, models: [] as readonly AliasHandoff[] });
-  const pending = saved.scope === scope ? saved.models.filter((handoff) => {
-    const endpoint = liveEndpoints.find((candidate) => candidate.id === handoff.endpointId);
-    const model = endpoint?.models.find((candidate) => candidate.modelId === handoff.model.modelId);
-    return !endpoint?.revokedAt && model?.loadOptions && model.gatewayAlias === handoff.previousAlias
-      && (aliases.includes(handoff.previousAlias) || aliases.includes(handoff.model.gatewayAlias));
-  }) : [];
-  if (saved.scope !== scope || pending.length !== saved.models.length) setSaved({ scope, models: pending });
-  /** Apply the pending model facts only to rows still carrying the superseded alias. */
+  const [saved, setSaved] = useState<StudioAliasHandoffState>(
+    /** Initialize an idle handoff state for the starting scope. */ () => emptyStudioAliasHandoffState(scope),
+  );
+  const observed = observeStudioAliasHandoff(saved, liveEndpoints, aliases, scope);
+  if (observed !== saved) setSaved(observed);
+
+  /** Project *rows* with any active bridged model facts applied to superseded feed aliases. */
   function reconcile(rows: readonly ModelEndpoint[]) {
-    return pending.length ? rows.map((endpoint) => endpoint.revokedAt ? endpoint : ({
-      ...endpoint,
-      models: endpoint.models.map((model) => pending.find((handoff) =>
-        model.loadOptions && handoff.endpointId === endpoint.id && handoff.model.modelId === model.modelId
-          && model.gatewayAlias === handoff.previousAlias)?.model ?? model),
-    })) : rows;
+    return reconcileStudioAliasHandoff(observed, rows);
   }
 
-  /** Update an alias replacement's facts while retaining its original feed alias. */
+  /** Record an authorized owner-detail response for *previous* in the current scope. */
   function remember(endpoint: ModelEndpoint, previous: EndpointModel) {
-    const model = endpoint.models.find((candidate) => candidate.modelId === previous.modelId);
-    if (endpoint.revokedAt || !model?.loadOptions) return;
-    setSaved((current) => {
-      const models = current.scope === scope ? current.models : [];
-      const pending = models.find((handoff) => handoff.endpointId === endpoint.id
-        && handoff.model.modelId === model.modelId && handoff.model.gatewayAlias === previous.gatewayAlias);
-      if (model.gatewayAlias === previous.gatewayAlias && !pending) return current;
-      return {
-        scope,
-        models: [
-          ...models.filter((handoff) => handoff.endpointId !== endpoint.id || handoff.model.modelId !== model.modelId),
-          { endpointId: endpoint.id, previousAlias: pending?.previousAlias ?? previous.gatewayAlias, model },
-        ],
-      };
+    setSaved(/** Advance the scope-bound state machine with the confirmed detail row. */ (current) => {
+      const scoped = current.scope === scope ? current : emptyStudioAliasHandoffState(scope);
+      return recordStudioAliasHandoff(scoped, endpoint, previous);
     });
   }
+
   return { endpoints: reconcile(liveEndpoints), remember, reconcile };
 }

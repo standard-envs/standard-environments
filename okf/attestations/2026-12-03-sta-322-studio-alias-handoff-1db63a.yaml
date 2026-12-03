@@ -1,0 +1,35 @@
+- note: "okf/architectures/campaigns.md"
+  by: "antigravity/agent9"
+  at: "2026-12-03T11:28:40.295304Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-322 changes only the browser-side Studio alias handoff state machine and BenchmarkRunLauncher owner-detail stale-selection guard documented in run-submission.md; none of these five downstream notes describe Studio alias handoff or launcher endpoint reconciliation. Their bodies were not re-read."
+  details: "Pure Studio alias handoff state machine retains C across intermediate B on A->B->C, retires A->B->A round-trips, and discards stale owner-detail errors after controlled selection changes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "antigravity/agent9"
+  at: "2026-12-03T11:28:40.295304Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-322 changes only the browser-side Studio alias handoff state machine and BenchmarkRunLauncher owner-detail stale-selection guard documented in run-submission.md; none of these five downstream notes describe Studio alias handoff or launcher endpoint reconciliation. Their bodies were not re-read."
+  details: "Pure Studio alias handoff state machine retains C across intermediate B on A->B->C, retires A->B->A round-trips, and discards stale owner-detail errors after controlled selection changes."
+- note: "okf/architectures/task-qa.md"
+  by: "antigravity/agent9"
+  at: "2026-12-03T11:28:40.295304Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-322 changes only the browser-side Studio alias handoff state machine and BenchmarkRunLauncher owner-detail stale-selection guard documented in run-submission.md; none of these five downstream notes describe Studio alias handoff or launcher endpoint reconciliation. Their bodies were not re-read."
+  details: "Pure Studio alias handoff state machine retains C across intermediate B on A->B->C, retires A->B->A round-trips, and discards stale owner-detail errors after controlled selection changes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "antigravity/agent9"
+  at: "2026-12-03T11:28:40.295304Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-322 changes only the browser-side Studio alias handoff state machine and BenchmarkRunLauncher owner-detail stale-selection guard documented in run-submission.md; none of these five downstream notes describe Studio alias handoff or launcher endpoint reconciliation. Their bodies were not re-read."
+  details: "Pure Studio alias handoff state machine retains C across intermediate B on A->B->C, retires A->B->A round-trips, and discards stale owner-detail errors after controlled selection changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "antigravity/agent9"
+  at: "2026-12-03T11:28:40.295304Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-322 changes only the browser-side Studio alias handoff state machine and BenchmarkRunLauncher owner-detail stale-selection guard documented in run-submission.md; none of these five downstream notes describe Studio alias handoff or launcher endpoint reconciliation. Their bodies were not re-read."
+  details: "Pure Studio alias handoff state machine retains C across intermediate B on A->B->C, retires A->B->A round-trips, and discards stale owner-detail errors after controlled selection changes."
