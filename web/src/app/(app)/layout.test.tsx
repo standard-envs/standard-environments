@@ -11,6 +11,7 @@ vi.mock("@/components/app-shell", () => ({ AppShell: ({ children }: { children: 
 
 import { signOut, withAuth } from "@workos-inc/authkit-nextjs";
 import { IdentityProvider } from "@/lib/identity";
+import { ViewerQueryClient } from "@/lib/viewer-cache";
 
 import AppLayout from "./layout";
 
@@ -19,7 +20,7 @@ afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.clearAllMocks();
 
 async function layoutFor(path: string) {
   returnTo.path = path;
-  return (await AppLayout({ children: "page" })) as ReactElement<{ initialIdentity: unknown }>;
+  return (await AppLayout({ children: "page" })) as ReactElement<{ initialIdentity: unknown; children: ReactElement }>;
 }
 
 it.each([
@@ -39,6 +40,7 @@ it("renders a signed-in user with their own identity on any page", async () => {
   const layout = await layoutFor("/benchmarks");
   expect(layout.type).toBe(IdentityProvider);
   expect(layout.props.initialIdentity).toEqual({ userId: "ge-alice", role: "contributor", displayName: "Alice", canReview: false, email: null });
+  expect(layout.props.children.type).toBe(ViewerQueryClient);
 });
 
 it("hands a session GE rejects to the unverified route instead of signing out during render", async () => {

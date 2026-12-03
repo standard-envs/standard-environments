@@ -113,6 +113,40 @@ it("keeps the cache when the dev identity scope is unchanged", /** A same-user r
   expect(first.getQueryData(peopleKeys.all)).toEqual(PEOPLE);
 });
 
+it("gives a same-user role change a fresh empty cache", /** Prove role is part of the viewer scope. */ async () => {
+  store.setIdentity(store.PRESETS.admin);
+  renderDevelopment();
+  expect(await screen.findByText("2026-09")).toBeVisible();
+  await waitFor(/** Wait for the client probe's effect. */ () => expect(current).toBeDefined());
+  const first = current!;
+  seedPeople(first);
+
+  act(/** Change only the role, keeping the same user. */ () =>
+    store.setIdentity({ ...store.PRESETS.admin, role: "dev" }));
+
+  expect(await screen.findByText("2026-10")).toBeVisible();
+  expect(reads).toBe(2);
+  await waitFor(/** Wait for the replacement client. */ () => expect(current).not.toBe(first));
+  expect(current!.getQueryData(peopleKeys.all)).toBeUndefined();
+});
+
+it("gives a same-user canReview change a fresh empty cache", /** Prove review capability is part of the viewer scope. */ async () => {
+  store.setIdentity(store.PRESETS.admin);
+  renderDevelopment();
+  expect(await screen.findByText("2026-09")).toBeVisible();
+  await waitFor(/** Wait for the client probe's effect. */ () => expect(current).toBeDefined());
+  const first = current!;
+  seedPeople(first);
+
+  act(/** Withdraw review capability from the same user. */ () =>
+    store.setIdentity({ ...store.PRESETS.admin, canReview: false }));
+
+  expect(await screen.findByText("2026-10")).toBeVisible();
+  expect(reads).toBe(2);
+  await waitFor(/** Wait for the replacement client. */ () => expect(current).not.toBe(first));
+  expect(current!.getQueryData(peopleKeys.all)).toBeUndefined();
+});
+
 it("gives a changed verified user a fresh empty cache", /** Cover the real WorkOS identity path, not only the dev switcher. */ async () => {
   const view = render(verifiedView(admin));
   expect(await screen.findByText("2026-09")).toBeVisible();

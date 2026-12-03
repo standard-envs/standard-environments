@@ -19,15 +19,8 @@ function ScopedQueryClient({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }
 
-/**
- * Keep the app's query cache inside the signed-in identity's lifetime.
- *
- * A changed identity mounts a new client with an empty cache, so no hook can
- * read a row the previous viewer fetched. A same-identity rerender, including a
- * refreshed token or name, keeps the client and every cached read. The app
- * layout places this above `BenchmarkCacheProvider`, so page reads and the
- * benchmark browser cache always use the same client.
- */
+/** Keep the app's query cache inside the signed-in identity's lifetime: a changed
+ *  identity mounts empty, while a same-identity rerender keeps every cached read. */
 export function ViewerQueryClient({ children }: { children: ReactNode }) {
   const { identity } = useIdentity();
   const scope = viewerCacheScope(identity);
