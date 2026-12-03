@@ -648,6 +648,7 @@ function BenchmarkRunLauncherIntent({
   const studioSave = useRef<StudioSave | null>(null);
   const pendingStudioRefreshes = useRef(new Set<PendingStudioRefresh>());
   const unverifiedStudioModels = useRef(new Map<string, SupersededStudioRefresh>());
+  const unresolvedPrefixEndpoints = useRef(new Map<string, Set<string>>());
 
   /** Reuse the awaited endpoint list for the REST fallback when its query is active. */
   function freshRestEndpoints() {
@@ -890,6 +891,7 @@ function BenchmarkRunLauncherIntent({
         saveModelSettings: modelSettings.save,
         pendingStudioRefreshes: pendingStudioRefreshes.current,
         unverifiedStudioModels: unverifiedStudioModels.current,
+        unresolvedPrefixEndpoints: unresolvedPrefixEndpoints.current,
         save,
         stale,
         fetchEndpoint,
