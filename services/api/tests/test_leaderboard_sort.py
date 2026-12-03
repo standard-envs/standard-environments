@@ -141,6 +141,31 @@ def test_pass_at_k_missing_estimate_sorts_last_ascending() -> None:
     ]
 
 
+def test_zero_task_row_sorts_last_not_as_zero() -> None:
+    """A row with no tasks has no ratio, so under tasks asc it goes last, not first."""
+    rows = _rows(
+        none={"task_count": 0, "covered_tasks": 0},
+        half={"task_count": 4, "covered_tasks": 2},
+        most={"task_count": 4, "covered_tasks": 3},
+    )
+    assert _names(sort_rows(rows, [("tasks", False)])) == ["half", "most", "none"]
+
+
+@pytest.mark.parametrize(
+    ("column", "field"),
+    [
+        ("tokens", "total_tokens"),
+        ("completion", "completion_seconds"),
+        ("cost", "cost_usd"),
+    ],
+)
+def test_unsummed_usage_row_sorts_last_under_each_usage_column(column, field) -> None:
+    """A row whose usage was never summed has no value, so it goes last, not as zero."""
+    rows = _rows(low={field: 1}, high={field: 9}, unsummed={})
+    rows[2].usage.per_round = None
+    assert _names(sort_rows(rows, [(column, False)])) == ["low", "high", "unsummed"]
+
+
 def test_model_label_formats_parameters() -> None:
     """Whole floats print as ints, lists join with spaces, and empty parts drop out."""
     row = _rows(m={})[0]
@@ -154,7 +179,10 @@ def test_model_label_formats_parameters() -> None:
     assert model_label(row) == "m · temperature 1 · top_p 0.5 · stop a b"
 
 
-async def test_usage_sort_sums_the_whole_board_before_paging(monkeypatch) -> None:
+@pytest.mark.parametrize("column", ["tokens", "completion", "cost"])
+async def test_usage_sort_sums_the_whole_board_before_paging(
+    monkeypatch, column
+) -> None:
     """A usage key anywhere in the sort sums every ranked and incomplete row first."""
     calls = _record_usage(monkeypatch)
     ranked = _rows(
@@ -168,7 +196,7 @@ async def test_usage_sort_sums_the_whole_board_before_paging(monkeypatch) -> Non
         NO_SESSION,
         ranked,
         {},
-        [("mean_score", True), ("tokens", False)],
+        [("mean_score", True), (column, False)],
         offset=1,
         limit=2,
         include_usage=True,
@@ -180,17 +208,18 @@ async def test_usage_sort_sums_the_whole_board_before_paging(monkeypatch) -> Non
     assert not set(_ids(incomplete)) & set(_ids(page))
 
 
-async def test_other_sorts_sum_only_the_page_and_incomplete_rows(monkeypatch) -> None:
-    """Without a usage key, only the page and incomplete rows are summed, or none."""
+async def test_non_usage_sort_sums_only_the_page_and_incomplete_rows(
+    monkeypatch,
+) -> None:
+    """A sort with no usage column sums the returned page and the incomplete rows."""
     calls = _record_usage(monkeypatch)
     ranked = _rows(a={"mean_score": 0.9}, b={"mean_score": 0.7}, c={"mean_score": 0.5})
     incomplete = _rows(x={})
-    sort = [("mean_score", True)]
     page = await order_page(
         NO_SESSION,
         ranked,
         {},
-        sort,
+        [("mean_score", True)],
         offset=0,
         limit=2,
         include_usage=True,
@@ -200,17 +229,23 @@ async def test_other_sorts_sum_only_the_page_and_incomplete_rows(monkeypatch) ->
     assert _ids(calls[0]) == _ids([*page, *incomplete])
     assert id(ranked[2]) not in _ids(calls[0])
     assert not set(_ids(incomplete)) & set(_ids(page))
+
+
+async def test_usage_off_sums_nothing_for_a_non_usage_sort(monkeypatch) -> None:
+    """With include_usage off, a sort with no usage column sums no rows at all."""
+    calls = _record_usage(monkeypatch)
+    ranked = _rows(a={"mean_score": 0.9}, b={"mean_score": 0.7}, c={"mean_score": 0.5})
     await order_page(
         NO_SESSION,
         ranked,
         {},
-        sort,
+        [("mean_score", True)],
         offset=0,
         limit=2,
         include_usage=False,
-        incomplete=incomplete,
+        incomplete=_rows(x={}),
     )
-    assert len(calls) == 1
+    assert calls == []
 
 
 async def test_order_page_returns_the_requested_slice(monkeypatch) -> None:
