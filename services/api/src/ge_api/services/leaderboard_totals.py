@@ -539,10 +539,10 @@ async def _store_gap(session: AsyncSession, owner: Owner) -> bool:
     return True
 
 
-async def _store_whole(
+async def _sync_pending(
     sessions: async_sessionmaker[AsyncSession], pending: Iterable[Owner], caller: str
 ) -> tuple[int, Exception | None]:
-    """Store each of *pending* still rowless, or still off its private families, under
+    """Sync each of *pending* still rowless, or still off its private families, under
     its owner lock, each in its own commit; returns the count and the first failure."""
     done = 0
     failed: Exception | None = None
@@ -575,7 +575,7 @@ async def store_new_creators(
     async with sessions() as session:
         creators = await with_creators(session, [], [dataset_id])
         pending = list(await _private_gaps(session, creators))
-    _, failed = await _store_whole(sessions, pending, "rebuild")
+    _, failed = await _sync_pending(sessions, pending, "rebuild")
     if failed is not None:
         raise failed
 
@@ -601,7 +601,7 @@ async def backfill_task_totals(sessions: async_sessionmaker[AsyncSession]) -> in
         stored = await stored_owners(session, own)
         pending = [owner for owner in own if owner not in stored]
         pending += await _private_gaps(session, [owner for owner in owners if owner[2]])
-    done, failed = await _store_whole(sessions, pending, "backfill")
+    done, failed = await _sync_pending(sessions, pending, "backfill")
     logger.info(
         "leaderboard totals backfill owners=%d stored=%d ms=%d",
         len(pending),
