@@ -11,3 +11,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because docs_seed/import-from-github.json changed. Searched docs-authoring.md for cas.toml, import-from-github, pointer, and repo_imports with no matches; the note describes seed and authoring mechanics, not pointer ownership rules. The note was not re-read."
+- note: "okf/architectures/repo-imports.md"
+  by: "lane9/sta-79-cas-pointer-ownership"
+  at: "2026-12-03T21:36:57.490996Z"
+  kind: reread
+  status: pass
+  method: "Re-read the pointer section of repo-imports.md against repo_imports._running_source, _allowed_pointer_manifests, _allowed_pointer_manifests_query, _pointed, and _scan_pointed; verified all 20 mocked tests in test_repo_imports_pointer_ownership.py. The rest of the note was not re-read."
+  details: "STA-79 R2: admin-owned sources may point at raw-staged manifests; non-admin sources keep ownership/readability/fork-parent check via text_array ANY; _scan_pointed reuses parsed pointers."

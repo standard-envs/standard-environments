@@ -23,6 +23,7 @@ from ge_core.github_app import TreeEntry
 from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
+from ge_core.ports.identity import Role
 from ge_core.ports.storage import StoredObject
 
 OWNER = "user-owner"
@@ -132,25 +133,44 @@ class _FakeGithub:
         yield self._by_sha[sha]
 
 
-def _compile_pg(stmt: Any) -> str:
-    """Compile a SQLAlchemy statement with literal binds for PostgreSQL."""
-    return str(
-        stmt.compile(
-            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
-        )
+def _compile_pg(stmt: Any) -> tuple[str, dict[str, Any]]:
+    """Compile a SQLAlchemy statement for PostgreSQL and return (sql, params)."""
+    compiled = stmt.compile(dialect=postgresql.dialect())
+    return str(compiled), dict(compiled.params)
+
+
+def _bound_values(sql: str, params: Mapping[str, Any], column_pattern: str) -> set[str]:
+    """Extract digest values bound to `<column_pattern> = ANY (%(p)s)` or `IN (...)`."""
+    match = re.search(
+        rf"{column_pattern}\s*=\s*any\s*\(\s*%\(([^)]+)\)s(?:::[^)]+)?\s*\)",
+        sql,
+        re.IGNORECASE,
     )
-
-
-def _quoted_in_values(sql: str, column_pattern: str) -> set[str]:
-    """Extract literal string digests matched by `<column_pattern> IN (...)`."""
+    if match:
+        val = params.get(match.group(1))
+        return set(val) if isinstance(val, (list, tuple, set)) else set()
     match = re.search(rf"{column_pattern}\s+in\s*\(([^)]+)\)", sql, re.IGNORECASE)
-    if not match:
-        return set()
-    return set(re.findall(r"'([^']+)'", match.group(1)))
+    if match:
+        out: set[str] = set()
+        for name in re.findall(r"%\(([^)]+)\)s", match.group(1)):
+            val = params.get(name)
+            if isinstance(val, str):
+                out.add(val)
+        return out
+    return set()
+
+
+def _bound_scalar(
+    sql: str, params: Mapping[str, Any], column_pattern: str
+) -> Any | None:
+    """Extract a scalar value bound to `<column_pattern> = %(p)s`."""
+    match = re.search(rf"{column_pattern}\s*=\s*%\(([^)]+)\)s", sql, re.IGNORECASE)
+    return params.get(match.group(1)) if match else None
 
 
 def _eval_union_branch(
     sql_raw: str,
+    params: Mapping[str, Any],
     *,
     tasks: Sequence[_TaskRow],
     drafts: Sequence[_DraftRow],
@@ -159,28 +179,28 @@ def _eval_union_branch(
     """Evaluate one compiled UNION branch against in-memory task and draft fixtures."""
     sql = " ".join(sql_raw.lower().split())
     if "from draft_revisions join task_drafts" in sql:
-        wanted = _quoted_in_values(sql, r"draft_revisions\.manifest_digest")
-        owner_match = re.search(r"task_drafts\.contributor_id\s*=\s*'([^']+)'", sql)
+        wanted = _bound_values(sql, params, r"draft_revisions\.manifest_digest")
+        owner = _bound_scalar(sql, params, r"task_drafts\.contributor_id")
         draft_by_id = {d.draft_id: d for d in drafts}
         out: set[str] = set()
         for rev in revisions:
             draft = draft_by_id.get(rev.draft_id)
             if draft is None or rev.manifest_digest not in wanted:
                 continue
-            if owner_match and draft.contributor_id != owner_match.group(1):
+            if owner is not None and draft.contributor_id != owner:
                 continue
             out.add(rev.manifest_digest)
         return out
     if "join tasks as " in sql and "forked_from_digest = tasks.digest" in sql:
-        wanted = _quoted_in_values(sql, r"tasks\.archive_digest")
+        wanted = _bound_values(sql, params, r"tasks\.archive_digest")
         alias_match = re.search(r"join tasks as ([a-z0-9_]+)", sql)
         alias = alias_match.group(1) if alias_match else "tasks_1"
-        owner_match = re.search(rf"{alias}\.contributor_id\s*=\s*'([^']+)'", sql)
+        owner = _bound_scalar(sql, params, rf"{alias}\.contributor_id")
         forked_parents = {
             t.forked_from_digest
             for t in tasks
             if t.forked_from_digest is not None
-            and (owner_match is None or t.contributor_id == owner_match.group(1))
+            and (owner is None or t.contributor_id == owner)
         }
         return {
             t.archive_digest
@@ -193,13 +213,13 @@ def _eval_union_branch(
         "from tasks join task_drafts" in sql
         and "task_drafts.forked_from_digest = tasks.digest" in sql
     ):
-        wanted = _quoted_in_values(sql, r"tasks\.archive_digest")
-        owner_match = re.search(r"task_drafts\.contributor_id\s*=\s*'([^']+)'", sql)
+        wanted = _bound_values(sql, params, r"tasks\.archive_digest")
+        owner = _bound_scalar(sql, params, r"task_drafts\.contributor_id")
         forked_parents = {
             d.forked_from_digest
             for d in drafts
             if d.forked_from_digest is not None
-            and (owner_match is None or d.contributor_id == owner_match.group(1))
+            and (owner is None or d.contributor_id == owner)
         }
         return {
             t.archive_digest
@@ -208,15 +228,25 @@ def _eval_union_branch(
             and t.archive_digest is not None
             and t.archive_digest in wanted
         }
-    if "from tasks" in sql and "tasks.archive_digest in" in sql:
-        wanted = _quoted_in_values(sql, r"tasks\.archive_digest")
-        owner_match = re.search(r"tasks\.contributor_id\s*=\s*'([^']+)'", sql)
-        allows_benchmark = "tasks.visibility = 'benchmark'" in sql
-        allows_listed_accepted = (
-            "tasks.visibility = 'listed'" in sql and "tasks.state = 'accepted'" in sql
+    if "from tasks" in sql and "tasks.archive_digest" in sql:
+        wanted = _bound_values(sql, params, r"tasks\.archive_digest")
+        owner = _bound_scalar(sql, params, r"tasks\.contributor_id")
+        vis_values = {
+            params.get(name)
+            for name in re.findall(r"tasks\.visibility\s*=\s*%\(([^)]+)\)s", sql)
+        }
+        state_values = {
+            params.get(name)
+            for name in re.findall(r"tasks\.state\s*=\s*%\(([^)]+)\)s", sql)
+        }
+        allows_benchmark = (
+            TaskVisibility.BENCHMARK in vis_values or "benchmark" in vis_values
         )
+        allows_listed_accepted = (
+            TaskVisibility.LISTED in vis_values or "listed" in vis_values
+        ) and (ReviewState.ACCEPTED in state_values or "accepted" in state_values)
         has_access_filter = bool(
-            owner_match or allows_benchmark or allows_listed_accepted
+            owner is not None or allows_benchmark or allows_listed_accepted
         )
         out = set()
         for t in tasks:
@@ -225,7 +255,7 @@ def _eval_union_branch(
             if not has_access_filter:
                 out.add(t.archive_digest)
                 continue
-            is_own = bool(owner_match and t.contributor_id == owner_match.group(1))
+            is_own = owner is not None and t.contributor_id == owner
             is_benchmark = allows_benchmark and t.visibility is TaskVisibility.BENCHMARK
             is_listed = (
                 allows_listed_accepted
@@ -247,6 +277,7 @@ class _FakeSession:
         import_id: UUID,
         source_id: UUID,
         owner_id: str = OWNER,
+        owner_role: Role = Role.CONTRIBUTOR,
         path: str = "evals/demo",
         tasks: Sequence[_TaskRow] = (),
         drafts: Sequence[_DraftRow] = (),
@@ -256,6 +287,7 @@ class _FakeSession:
         """Bind fixtures for one repo-import folder read."""
         self._import_id = import_id
         self._source_id = source_id
+        self._owner_role = owner_role
         self._path = path
         self._task_row = RepoImportTask(
             import_id=import_id, path=path, tree_sha="tree-sha", state="pending"
@@ -298,11 +330,18 @@ class _FakeSession:
             return self._source_row
         raise LookupError((model, ident))
 
+    async def scalar(self, stmt: Any) -> Any:
+        """Serve the source owner's real role from `users.role`."""
+        sql, _ = _compile_pg(stmt)
+        if "from users" in sql.lower():
+            return self._owner_role
+        return None
+
     async def scalars(self, stmt: Any) -> list[Any]:
         """Evaluate ownership queries from compiled SQL and return mocked rows."""
-        compiled = _compile_pg(stmt)
-        self.compiled_queries.append(compiled)
-        lowered = compiled.lower()
+        compiled_sql, compiled_params = _compile_pg(stmt)
+        self.compiled_queries.append(compiled_sql)
+        lowered = compiled_sql.lower()
         if "from repo_blob_objects" in lowered:
             return list(self.kept_rows)
         if "from content_scans" in lowered:
@@ -310,8 +349,10 @@ class _FakeSession:
         if isinstance(stmt, sa.CompoundSelect):
             found: set[str] = set()
             for branch in stmt.selects:
+                branch_sql, branch_params = _compile_pg(branch)
                 found |= _eval_union_branch(
-                    _compile_pg(branch),
+                    branch_sql,
+                    branch_params,
                     tasks=self.tasks,
                     drafts=self.drafts,
                     revisions=self.revisions,
@@ -319,7 +360,8 @@ class _FakeSession:
             return sorted(found)
         return sorted(
             _eval_union_branch(
-                compiled,
+                compiled_sql,
+                compiled_params,
                 tasks=self.tasks,
                 drafts=self.drafts,
                 revisions=self.revisions,
@@ -695,6 +737,7 @@ async def test_prefetch_scan_pointed_skips_unowned_manifest_without_reading_stor
         session,  # type: ignore[arg-type]
         storage,
         OWNER,
+        Role.CONTRIBUTOR,
         {
             "evals/demo-a": (pointer_entry,),
             "evals/demo-b": (pointer_entry,),
@@ -705,20 +748,102 @@ async def test_prefetch_scan_pointed_skips_unowned_manifest_without_reading_stor
 
     assert stranger_manifest not in storage.prefix_reads
     assert len(session.compiled_queries) == 1
+    # Each folder reads its kept pointer once, never a second time inside `_pointed`.
+    assert storage.prefix_reads.count(stored_pointer.digest) == 2
 
 
 def test_allowed_pointer_manifests_sql_covers_visible_drafts_and_fork_parents() -> None:
     """The ownership SQL unites visible tasks, own drafts, and fork parents."""
-    stmt = repo_imports._allowed_pointer_manifests_query(OWNER, {"sha256:" + "a" * 64})
-    sql = _compile_pg(stmt).lower()
-    assert "tasks.contributor_id = 'user-owner'" in sql
-    assert "tasks.visibility = 'benchmark'" in sql
-    assert "tasks.visibility = 'listed'" in sql
-    assert "tasks.state = 'accepted'" in sql
-    assert "from draft_revisions join task_drafts" in sql
-    assert "task_drafts.contributor_id = 'user-owner'" in sql
-    assert "forked_from_digest = tasks.digest" in sql
-    assert "task_drafts.forked_from_digest = tasks.digest" in sql
+    stmt = repo_imports._allowed_pointer_manifests_query(
+        OWNER, Role.CONTRIBUTOR, {"sha256:" + "a" * 64}
+    )
+    sql, params = _compile_pg(stmt)
+    lowered = sql.lower()
+    assert "= any (" in lowered
+    assert "from draft_revisions join task_drafts" in lowered
+    assert "forked_from_digest = tasks.digest" in lowered
+    assert "task_drafts.forked_from_digest = tasks.digest" in lowered
+    assert OWNER in params.values()
+    assert TaskVisibility.BENCHMARK in params.values()
+    assert TaskVisibility.LISTED in params.values()
+    assert ReviewState.ACCEPTED in params.values()
+
+
+def test_allowed_pointer_manifests_query_binds_large_digest_set_as_array() -> None:
+    """9,000 distinct digests bind via `ANY` without asyncpg parameter overflow."""
+    digests = {f"sha256:{i:064x}" for i in range(9_000)}
+    stmt = repo_imports._allowed_pointer_manifests_query(
+        OWNER, Role.CONTRIBUTOR, digests
+    )
+    sql, params = _compile_pg(stmt)
+    assert "= any (" in sql.lower()
+    assert len(params) < 20
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", [Role.ADMIN, Role.DEV])
+async def test_admin_owned_source_imports_unindexed_staged_manifest(
+    tmp_path: Path, role: Role
+) -> None:
+    """An admin-owned source may point at an unindexed raw-staged manifest."""
+    storage = _SpyStorage(tmp_path / "cas")
+    staged_manifest, _ = await _stage_manifest(
+        storage, {"snapshot/catalog.sqlite": b"eval snapshot\n"}
+    )
+    session = _FakeSession(
+        import_id=uuid4(),
+        source_id=uuid4(),
+        owner_role=role,
+    )
+    github = _FakeGithub(
+        _task_files(tmp_path, {"snapshot.cas.toml": _pointer_toml(staged_manifest)})
+    )
+
+    result = await read_folder(
+        session,  # type: ignore[arg-type]
+        storage,
+        github,  # type: ignore[arg-type]
+        session._import_id,
+        session._path,
+    )
+
+    assert result is not None
+    assert staged_manifest in storage.prefix_reads
+
+
+@pytest.mark.asyncio
+async def test_contributor_owned_source_refuses_unindexed_staged_manifest(
+    tmp_path: Path,
+) -> None:
+    """A contributor-owned source pointing at an unindexed manifest is refused."""
+    storage = _SpyStorage(tmp_path / "cas")
+    staged_manifest, _ = await _stage_manifest(
+        storage, {"snapshot/catalog.sqlite": b"eval snapshot\n"}
+    )
+    session = _FakeSession(
+        import_id=uuid4(),
+        source_id=uuid4(),
+        owner_role=Role.CONTRIBUTOR,
+    )
+    github = _FakeGithub(
+        _task_files(tmp_path, {"snapshot.cas.toml": _pointer_toml(staged_manifest)})
+    )
+
+    with pytest.raises(
+        TaskImportRefused,
+        match=re.escape(
+            f"snapshot.cas.toml: {staged_manifest} is not in the content store"
+        ),
+    ):
+        await read_folder(
+            session,  # type: ignore[arg-type]
+            storage,
+            github,  # type: ignore[arg-type]
+            session._import_id,
+            session._path,
+        )
+
+    assert staged_manifest not in storage.prefix_reads
 
 
 @pytest.mark.asyncio
