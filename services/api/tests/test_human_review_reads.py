@@ -276,6 +276,31 @@ async def test_run_read_opens_the_group_and_task_that_launched_it(monkeypatch, w
     )
 
 
+async def test_a_regrade_looks_up_the_run_job_it_grades(monkeypatch, world):
+    """A regrade looks up the run job it grades, not its own job."""
+    regrade_job, run_job = uuid4(), uuid4()
+    monkeypatch.setattr(
+        reads, "graded_runs", _returning({regrade_job: (uuid4(), run_job)})
+    )
+    looked_up = []
+    real_membership = reads.group_job_membership
+
+    def membership(*, job_ids):
+        """Record the jobs the lookup names, then build the real membership query."""
+        looked_up.extend(job_ids)
+        return real_membership(job_ids=job_ids)
+
+    monkeypatch.setattr(reads, "group_job_membership", membership)
+    entry_group, entry_task = uuid4(), uuid4()
+    session = _session(
+        executes=[[SimpleNamespace(group_id=entry_group, task_id=entry_task)]],
+        scalars=[_visible(world)],
+        scalar=[None],
+    )
+    await reads.read_run_human_review(session, REVIEWER, regrade_job)
+    assert looked_up == [run_job]
+
+
 async def test_evidence_before_a_decision_is_refused(world):
     """Explanations stay hidden until the reviewer has recorded a decision."""
     sample = world.samples[0]
