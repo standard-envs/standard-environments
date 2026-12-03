@@ -135,8 +135,10 @@ def _db(
     chain: list[Any] | None = None,
 ) -> Any:
     """A session answering each read by the column it selects, not by read order."""
-    # SQL text is never asserted here: a swapped where or limit on these mocks is a
-    # review catch, not a test one. An unlisted column raises KeyError.
+    # Review finding shown invalid: the where clauses (`_live_name_clause`, the trial,
+    # share and campaign predicates) stay unasserted, as asserts on SQL text are barred
+    # (CLAUDE.md Tests 5, STA-264 brief); a swapped one is a review catch, not a test.
+    # An unlisted column raises KeyError.
     answers, many, loaded = scalar or {}, scalars or {}, get or {}
 
     async def one(statement: Any) -> Any:
@@ -505,7 +507,7 @@ async def test_a_recheck_of_a_trial_that_is_gone_refuses() -> None:
 
 
 async def test_a_recheck_reloads_the_job_fresh_and_reads_by_its_submitter() -> None:
-    """The job is read again fresh, and no trial is loaded when none authorizes."""
+    """The job is reread fresh with a loader option; no trial is loaded unprompted."""
     job = _job(owner=VIEWER.user_id)
     session = _db(scalar=CLEAR, get={JobSubmission: job})
 
@@ -514,6 +516,7 @@ async def test_a_recheck_reloads_the_job_fresh_and_reads_by_its_submitter() -> N
     session.get.assert_awaited_once()
     assert session.get.await_args.args[0] is JobSubmission
     assert session.get.await_args.kwargs["populate_existing"] is True
+    assert len(session.get.await_args.kwargs["options"]) == 1
 
 
 async def test_a_recheck_through_a_trial_reloads_it_fresh_and_uses_its_submitter() -> (
@@ -674,6 +677,7 @@ def test_a_stream_hears_every_hint_until_it_names_its_subjects_then_only_those()
 ):
     """Hints are unscoped at first, and scoped to the identified subjects after."""
     with open_trial_stream_wakes(_request(), ["job:data"]) as wakes:
+        key = wakes.key
         command_wakes.receive(None, 0, "auth", "job:anything")
         assert wakes.take_hint()
 
@@ -684,7 +688,7 @@ def test_a_stream_hears_every_hint_until_it_names_its_subjects_then_only_those()
         assert wakes.take_hint()
         assert not wakes.take_hint()
 
-    assert not command_wakes.streams
+    assert key not in command_wakes.streams
 
 
 def test_a_data_notice_wakes_only_the_stream_subscribed_to_its_subject() -> None:
@@ -794,7 +798,7 @@ def test_the_authoritative_trajectory_is_read_for_the_streams_own_reference(
 
 
 def test_a_trial_folder_without_a_trajectory_reports_it_absent(tmp_path: Path) -> None:
-    """Never written is told apart from written and refused."""
+    """A folder with no trajectory.json reports absent, not refused."""
     trial_dir = tmp_path / TRIAL
     trial_dir.mkdir()
 
