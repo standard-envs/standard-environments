@@ -197,6 +197,8 @@ async def test_unedited_forks_checks_storage_only_for_missing_versions(
     assert "count(tasks_1.task_id)" in compiled
     assert "count(DISTINCT tasks_1.forked_from_digest)" in compiled
     assert "count(tasks_1.source_draft_revision_id)" in compiled
+    assert "tasks_1.org = tasks.org" in compiled
+    assert "tasks_1.name = tasks.name" in compiled
     assert "tasks_1.version <= tasks.version" in compiled
 
     uncached_fake = _FakeSession(

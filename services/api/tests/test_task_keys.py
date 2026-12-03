@@ -70,19 +70,31 @@ def test_task_key_sql_orders_locks_and_registers_all_source_triggers() -> None:
     assert lock_pos < delete_pos < insert_pos
     assert "ON CONFLICT DO NOTHING;" in refresh_sql
 
-    expected_tables = {
-        "tasks",
-        "task_shares",
-        "custom_benchmark_tasks",
-        "custom_benchmarks",
-        "task_run_returns",
+    expected_columns = {
+        "tasks": (
+            "task_id",
+            "contributor_id",
+            "visibility",
+            "state",
+            "generated_origin",
+        ),
+        "task_shares": ("task_id", "user_id"),
+        "custom_benchmark_tasks": ("benchmark_id", "task_id"),
+        "custom_benchmarks": (
+            "benchmark_id",
+            "visibility",
+            "archived_at",
+            "deletion_started_at",
+        ),
+        "task_run_returns": ("fork_task_id", "parent_task_id"),
     }
-    assert {table for table, _named, _cols in SOURCES} == expected_tables
-    for table in expected_tables:
+    assert {table: cols for table, _named, cols in SOURCES} == expected_columns
+    for table, cols in expected_columns.items():
         assert f"ON {table} REFERENCING" in triggers_norm
         assert f"FOR EACH STATEMENT EXECUTE FUNCTION task_keys_{table}()" in (
             triggers_norm
         )
+        assert f"SELECT {', '.join(cols)} FROM task_keys_old_rows" in triggers_norm
 
 
 def test_task_keys_migration_matches_service_sql_without_db(
