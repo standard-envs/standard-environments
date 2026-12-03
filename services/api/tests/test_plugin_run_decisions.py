@@ -730,7 +730,14 @@ async def test_every_role_gets_an_own_pick_row_even_when_unset() -> None:
     session = AsyncMock()
 
     await plugin_runs._write_own_picks(
-        session, "user", found, {"lead": _pick(agent="claude", model="m")}
+        session,
+        "user",
+        found,
+        {
+            "lead": PluginPick(
+                "claude", "m", "credential", {"reasoning_effort": "high"}, "m-v2"
+            )
+        },
     )
 
     assert session.execute.await_count == 2
@@ -738,7 +745,17 @@ async def test_every_role_gets_an_own_pick_row_even_when_unset() -> None:
         call.args[0].compile(dialect=postgresql.dialect()).params
         for call in session.execute.await_args_list
     ]
-    assert [(item["role"], item["agent"], item["model"]) for item in params] == [
-        ("lead", "claude", "m"),
-        ("judge", None, None),
+    assert [
+        (
+            item["role"],
+            item["agent"],
+            item["model"],
+            item["credential_id"],
+            item["agent_options"],
+            item["picked_model"],
+        )
+        for item in params
+    ] == [
+        ("lead", "claude", "m", "credential", {"reasoning_effort": "high"}, "m-v2"),
+        ("judge", None, None, None, {}, None),
     ]
