@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from typing import Any
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 from custom_benchmarks_unit_support import Result
 from selected_reads_support import Reads
 
-from ge_api.db.tables import Campaign, CampaignTask
+from ge_api.db.tables import Campaign, CampaignTask, CustomBenchmark
 
 
 @pytest.mark.parametrize("queued", [list, Result])
@@ -23,3 +24,19 @@ async def test_a_queued_row_of_the_wrong_entity_fails_however_it_is_queued(
 
     with pytest.raises(AssertionError):
         await session.execute(sa.select(Campaign))
+
+
+async def test_a_flush_keys_every_new_row_as_its_insert_would() -> None:
+    """Each added row with no UUID key gets one on flush, whatever its table, and a row
+    that already carries its key keeps it."""
+    kept = uuid4()
+    campaign, benchmark, named = Campaign(), CustomBenchmark(), CustomBenchmark()
+    named.benchmark_id = kept
+    session = Reads({})
+    session.add_all([campaign, benchmark, named])
+
+    await session.flush()
+
+    assert isinstance(campaign.campaign_id, UUID)
+    assert isinstance(benchmark.benchmark_id, UUID)
+    assert named.benchmark_id == kept

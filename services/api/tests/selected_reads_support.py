@@ -8,9 +8,10 @@ from typing import Any
 
 import sqlalchemy as sa
 
-# Review finding shown invalid: `Session` and `Result` are the API tests' one queued
-# session fake, with nothing benchmark-specific in them. Moved to another module they
-# would be shared just the same, so only the module's name would change.
+# Review finding shown invalid in part: `Session` and `Result` are the API tests' one
+# queued session fake, and since `flush` keys every table's rows nothing in them is
+# benchmark-specific. Moved to another module they would be shared just the same, so
+# only the module's name would change.
 from custom_benchmarks_unit_support import Result, Session
 from sqlalchemy.dialects import postgresql
 
