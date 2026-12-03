@@ -2182,6 +2182,20 @@ def test_a_plugin_prompt_selects_its_suite() -> None:
     assert "packages/plugins/alert-triage/tests" in roots
 
 
+def test_a_doc_in_a_root_with_no_runnable_tests_selects_no_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A registered root holding only helpers cannot run; adding it would exit 5 and
+    reject the push a fixture edit started."""
+    monkeypatch.chdir(tmp_path)
+    root = tmp_path / "cli" / "tests"
+    root.mkdir(parents=True)
+    (root / "conftest.py").write_text("")
+    roots, _, _ = gate.touched_surfaces(["cli/tests/data/notes.md"])
+
+    assert "cli/tests" not in roots
+
+
 def test_a_fixture_in_a_folder_ci_does_not_run_selects_the_tests_that_name_it() -> None:
     """A folder no partition holds is no root, but the test that names the fixture
     still runs, so a change is never silently unselected."""

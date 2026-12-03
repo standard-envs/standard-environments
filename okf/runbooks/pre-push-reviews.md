@@ -409,8 +409,8 @@ that is the only plugin rule that names a suite from a path: a plugin's Python s
 keeps the map's import selection as every other source does, and before then a manifest
 edit ran only the CLI test that names `plugin.toml` and never the plugin's own suite. A
 document inside a test root is test data too: it runs the tests that read it, else that
-root, and a nested `tests` folder no registered root holds (a generated eval task's own)
-is never selected. These static links are
+root when it can run, and a nested `tests` folder no registered root holds (a generated
+eval task's own) is never selected. These static links are
 candidates, not proof that the source executed. Empty initializers also require
 links: adding or removing one can change package resolution.
 

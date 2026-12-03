@@ -1062,6 +1062,11 @@ def _runnable_folder(folder: Path) -> list[str]:
     return [str(folder)] if root_has_runnable_tests(str(folder)) else []
 
 
+def fixture_readers(path: str) -> list[str]:
+    """The tests that read a fixture under `tests/`, else its root when that can run."""
+    return helper_readers(path) or _runnable_folder(Path(python_test_root(path)))
+
+
 def _conftest_readers(path: str) -> list[str]:
     """Select all test roots for the root conftest, else its own folder."""
     if path == "conftest.py":
@@ -1631,8 +1636,8 @@ def _touched_surfaces(
             if "/" in path:
                 python_roots.extend(_suites_naming(path))
             if "/tests/" in path and in_registered_test_root(path):
-                # A doc under a test root is test data: its readers, else its suite.
-                python_roots.extend(tests_reaching(path))
+                # A doc under a test root is test data: its readers, else its root.
+                python_roots.extend(fixture_readers(path))
             elif path.startswith("packages/plugins/") and python_surface(path) is None:
                 # A file beside the plugins is in no plugin; the CLI's tooling reads it.
                 python_roots.append("cli/tests")
@@ -1683,7 +1688,7 @@ def _touched_surfaces(
             # it, since a generated eval task's own `tests/` is no CI partition.
             python_roots.extend(_suites_naming(path))
             if in_registered_test_root(path):
-                python_roots.extend(tests_reaching(path))
+                python_roots.extend(fixture_readers(path))
             elif not admitted(path) and not deleted_unread(path):
                 unknown.append(path)
         elif python_surface(path):
