@@ -23,6 +23,7 @@ from human_review_session_support import (
     _sample,
     _session,
     _visible,
+    unread_answers,
 )
 
 from ge_api.db.tables.human_reviews import (
@@ -76,6 +77,14 @@ def _body(**overrides):
 def _candidate_rows(samples):
     """Pair two candidates with the first two samples, as the query returns."""
     return [(CANDIDATE_A, samples[0]), (CANDIDATE_B, samples[1])]
+
+
+@pytest.fixture(autouse=True)
+def every_scripted_answer_is_read():
+    """Fail a test that scripts an answer its code never asks for."""
+    yield
+    unread = unread_answers()
+    assert not unread, f"{len(unread)} scripted answer(s) never read"
 
 
 @pytest.fixture
@@ -273,7 +282,7 @@ async def test_a_later_decision_keeps_the_first_reveal_time(world):
 async def test_stale_expected_revision_is_refused(world):
     """A save built on an older revision is refused and writes nothing."""
     session = _session(
-        executes=[[], _candidate_rows(world.samples)],
+        executes=[[]],
         scalars=[_visible(world)],
         scalar=[_presentation(revision=2)],
     )
@@ -288,7 +297,7 @@ async def test_stale_expected_revision_is_refused(world):
 async def test_a_save_for_another_presentation_is_refused(world):
     """A save that names a different presentation is refused and writes nothing."""
     session = _session(
-        executes=[[], _candidate_rows(world.samples)],
+        executes=[[]],
         scalars=[_visible(world)],
         scalar=[_presentation()],
     )
@@ -306,7 +315,7 @@ async def test_a_save_for_another_presentation_is_refused(world):
 async def test_saving_without_an_open_presentation_is_refused(world):
     """A save before the reviewer has opened the comparison is refused."""
     session = _session(
-        executes=[[], _candidate_rows(world.samples)],
+        executes=[[]],
         scalars=[_visible(world)],
         scalar=[None],
     )

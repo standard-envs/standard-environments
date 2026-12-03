@@ -25,6 +25,8 @@ SCOPE = _Scope(
     benchmark_id=None, owner_id=REVIEWER.user_id, deployment="local", key="owner:x"
 )
 FIXED_NOW = datetime(2026, 12, 1, 12, tzinfo=UTC)
+# Every session a test opens, so the test's teardown can find answers left unread.
+OPENED: list[Any] = []
 
 
 class _Result:
@@ -57,6 +59,7 @@ class _Session:
         self._scalars = list(scalars)
         self._get = get
         self.added = []
+        OPENED.append(self)
 
     async def execute(self, _statement):
         """Answer the next scripted query."""
@@ -85,10 +88,21 @@ class _Session:
     async def flush(self):
         """Accept a flush; the rows are already kept."""
 
+    def unread(self):
+        """Return the scripted answers no query asked for."""
+        return [*self._executes, *self._scalar, *self._scalars]
+
 
 def _session(**answers: Any) -> Any:
     """Build a scripted session; typed Any, as it stands in for AsyncSession."""
     return _Session(**answers)
+
+
+def unread_answers():
+    """Return the answers left unread across the opened sessions, then forget them."""
+    unread = [answer for session in OPENED for answer in session.unread()]
+    OPENED.clear()
+    return unread
 
 
 def _returning(value):

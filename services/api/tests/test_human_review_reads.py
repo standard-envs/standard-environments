@@ -23,6 +23,7 @@ from human_review_session_support import (
     _sample,
     _session,
     _visible,
+    unread_answers,
 )
 
 from ge_api.db.tables import JobSubmission, RunGroup, RunGroupTask
@@ -66,6 +67,14 @@ def _job_row(status):
         version=None,
     )
     return _InventoryRow(**fields)
+
+
+@pytest.fixture(autouse=True)
+def every_scripted_answer_is_read():
+    """Fail a test that scripts an answer its code never asks for."""
+    yield
+    unread = unread_answers()
+    assert not unread, f"{len(unread)} scripted answer(s) never read"
 
 
 @pytest.fixture
