@@ -230,7 +230,7 @@ async def enqueue_trial_analysis(
     registry: HarnessRegistryView | None = None,
     catalogs: ModelCatalogService | None = None,
     may_spend_owner_keys: bool = False,
-    meter: CostMeter | None = None,
+    meter: CostMeter,
     estimated_tokens_per_trial: int = 100_000,
     blended_usd_per_million_tokens: float = 15.0,
 ) -> TrialAnalysis:
@@ -353,8 +353,7 @@ async def enqueue_trial_analysis(
         tokens_per_trial=estimated_tokens_per_trial,
         usd_per_million_tokens=blended_usd_per_million_tokens,
     )
-    if meter is not None:
-        await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
+    await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
     job_id = uuid4()
     route = None
     channel = None
@@ -374,11 +373,7 @@ async def enqueue_trial_analysis(
                 if catalogs is None:
                     raise TrialAnalysisRefused("Model catalog is unavailable.")
                 selected_credential_id = credential_id or source_route.credential_id
-                if selected_credential_id is None:
-                    raise TrialAnalysisRefused(
-                        "Choose a credential for this model.",
-                        code=BLOCKED_NO_CREDENTIAL,
-                    )
+                assert selected_credential_id is not None  # is_byok names a credential
                 intent = await _litellm_byok_intent(
                     session,
                     gateway_lifecycle,
