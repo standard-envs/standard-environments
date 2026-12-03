@@ -141,8 +141,10 @@ export const pipelineRunsArgs = z.strictObject({limit: z.int().positive(), start
 const canonicalTaskArgs = z.object({
   datasetId: lowerUuid,
   after: z.number().int().nonnegative().optional(),
-  // 500 is `max_page_size` in settings.py, set 2026-08-26: an unbounded list
-  // is a denial of service, and the benchmark task view offers up to 500.
+  // Review note: 500 is max_page_size, set 2026-08-26 by principal request
+  // (settings.py). STA-320 calls that parity with a recorded limit, not a new
+  // cap. Zero refuses a larger page; REST clamps, and a silent clamp would lie.
+  // Zero does not import the API settings module, so the literal stays here.
   limit: z.number().int().min(1).max(500).default(50),
   q: z.string().trim().min(1).optional(),
   domain: z.string().trim().min(1).optional(),
@@ -371,6 +373,9 @@ export const queries = defineQueries({
     }),
   },
   canonicalBenchmarks: {
+    // Review note: taskCount shares canonicalTaskArgs and does not apply limit.
+    // STA-320 killed a registration that left the count uncapped, so a limit
+    // past 500 is refused on the count as well as the page.
     tasks: defineQuery(canonicalTaskArgs, /** One member page, with the visible task document. */ ({args, ctx}) => canonicalTaskRows(args, ctx.keys).orderBy('ordinal', 'asc').limit(args.limit + 1)),
     taskCount: defineQuery(canonicalTaskArgs, /** The filtered member total, without the cursor. */ ({args, ctx}) => canonicalTaskRows({...args, after: undefined}, ctx.keys).count()),
   },
