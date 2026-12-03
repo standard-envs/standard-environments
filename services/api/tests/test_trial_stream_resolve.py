@@ -9,6 +9,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from session_reads_support import _db
 from trial_stream_support import (
     CLEAR,
     FINISHES,
@@ -18,7 +19,6 @@ from trial_stream_support import (
     TRIAL,
     VIEWER,
     _attempt,
-    _db,
     _failure,
     _meta,
     _opener,

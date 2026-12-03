@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
+from session_reads_support import _db
 from trial_stream_support import (
     FINISHES,
     LOCAL_LANE,
@@ -20,7 +21,6 @@ from trial_stream_support import (
     UNOWNED_FAILURE,
     VIEWER,
     _attempt,
-    _db,
     _failure,
     _job,
     _meta,
