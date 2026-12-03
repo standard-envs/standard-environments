@@ -424,10 +424,11 @@ async def test_a_later_analysis_inherits_the_callers_last_analysis_and_its_job()
 ):
     """The caller's newest analysis of the trial fixes the harness, the model and the
     job whose outputs a repeat reads."""
-    # The double ignores where clauses: the caller filter and newest-first order of
-    # the read are run here, not pinned, and a second user cannot be told apart.
+    # The double ignores where clauses, so the caller filter and newest-first order run
+    # here but are not pinned: that takes a database or SQL-text test, both barred, and
+    # a foreign user's row is not told apart.
     previous = _analysis(agent="claude-code", model="claude-sonnet-5-5")
-    earlier_job = _job(job_id=previous.job_id)
+    earlier_job = _job(job_id=previous.job_id, submitted_by=USER)
     session = _db(
         scalar={"trial_analyses": previous},
         get={JobSubmission: {previous.job_id: earlier_job}},
