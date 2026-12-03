@@ -119,6 +119,31 @@ def _transient_job(job_id: UUID) -> Job:
     )
 
 
+def _transient_submission(
+    job_id: UUID, kind: str, task_id: UUID, status: RunStatus
+) -> JobSubmission:
+    """Build a retained run or analysis submission with status-matched failures."""
+    failed = status is not RunStatus.SUCCEEDED
+    return JobSubmission(
+        job_id=job_id,
+        kind=kind,
+        submitted_by=ADMIN.user_id,
+        task_id=task_id,
+        status=status,
+        terminal_status=status,
+        environment="docker",
+        harbor_job_config={},
+        attempts=0,
+        max_attempts=3,
+        orchestration="external",
+        deployment="local",
+        last_error="retained failure" if failed else None,
+        failure_stage="agent" if failed else None,
+        failure_reason="AgentTimeoutError" if failed else None,
+        failure_retryable=True if failed else None,
+    )
+
+
 def _transient_trial(job_id: UUID, candidate: _TrialCandidate) -> Trial:
     """Build an indexed trial row from one retained candidate's typed payload."""
     payload = cast(dict[str, object], candidate.result)
@@ -172,49 +197,14 @@ def _replay_fixture(
         artifact.analysis.source_harbor_job_id,
         artifact.analysis.source_analysis_trial_id,
     )
-    run_submission = JobSubmission(
-        job_id=run_job_id,
-        kind=cli_run_import.HARBOR_RUN_KIND,
-        submitted_by=ADMIN.user_id,
-        task_id=task.task_id,
-        status=run_status,
-        terminal_status=run_status,
-        environment="docker",
-        harbor_job_config={},
-        attempts=0,
-        max_attempts=3,
-        orchestration="external",
-        deployment="local",
-        last_error="retained failure"
-        if run_status is not RunStatus.SUCCEEDED
-        else None,
-        failure_stage="agent" if run_status is not RunStatus.SUCCEEDED else None,
-        failure_reason="AgentTimeoutError"
-        if run_status is not RunStatus.SUCCEEDED
-        else None,
-        failure_retryable=True if run_status is not RunStatus.SUCCEEDED else None,
+    run_submission = _transient_submission(
+        run_job_id, cli_run_import.HARBOR_RUN_KIND, task.task_id, run_status
     )
-    analysis_submission = JobSubmission(
-        job_id=analysis_job_id,
-        kind=cli_run_import.TRIAL_ANALYZE_KIND,
-        submitted_by=ADMIN.user_id,
-        task_id=task.task_id,
-        status=analysis_status,
-        terminal_status=analysis_status,
-        environment="docker",
-        harbor_job_config={},
-        attempts=0,
-        max_attempts=3,
-        orchestration="external",
-        deployment="local",
-        last_error="retained failure"
-        if analysis_status is not RunStatus.SUCCEEDED
-        else None,
-        failure_stage="agent" if analysis_status is not RunStatus.SUCCEEDED else None,
-        failure_reason="AgentTimeoutError"
-        if analysis_status is not RunStatus.SUCCEEDED
-        else None,
-        failure_retryable=True if analysis_status is not RunStatus.SUCCEEDED else None,
+    analysis_submission = _transient_submission(
+        analysis_job_id,
+        cli_run_import.TRIAL_ANALYZE_KIND,
+        task.task_id,
+        analysis_status,
     )
     report_timestamp = datetime(2026, 8, 25, 22, 0, tzinfo=UTC)
     run_trial = _transient_trial(run_job_id, artifact.trial_candidate)
@@ -573,10 +563,12 @@ async def test_cancelled_replays_keep_submission_fields_and_trial_counts(
 
 
 @pytest.mark.parametrize("role", ["run", "analysis"])
-async def test_incomplete_ingest_leaves_replay_state_unchanged(
+async def test_incomplete_ingest_stops_replay_metadata_updates(
     role: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Incomplete run or analyzer ingestion leaves durable projection state intact."""
+    """Incomplete summaries stop importer status, report, and counter updates."""
+    # Direct ingest calls check the importer's own row updates after the summary.
+    # Apply owns the savepoint. PostgreSQL rollback and identity locks stay unpinned.
     fixture = _replay_fixture(
         existing=True,
         run_status=RunStatus.FAILED,
@@ -675,3 +667,36 @@ async def test_incomplete_ingest_leaves_replay_state_unchanged(
     assert analysis.report == previous_report
     assert analysis.report_digest == previous_digest
     assert analysis.result_recorded_at == recorded_at
+
+
+async def test_apply_propagates_incomplete_ingest_before_score_projection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed replay aborts apply before its downstream score projection."""
+    fixture = _replay_fixture(existing=True)
+    _stub_apply_io(monkeypatch)
+
+    async def incomplete_ingest(
+        _session: object, job_id: UUID, *_args: object, **_kwargs: object
+    ) -> results.IngestSummary:
+        """Return an incomplete summary before importer metadata updates."""
+        return results.IngestSummary(
+            job_id=job_id, n_trials=0, n_rewards=0, n_cost_records=0
+        )
+
+    projected = False
+
+    async def record_projection(_session: object, _refresh: object) -> None:
+        """Record whether apply reaches the post-savepoint projection."""
+        nonlocal projected
+        projected = True
+
+    monkeypatch.setattr(cli_run_import, "ingest_job_result", incomplete_ingest)
+    monkeypatch.setattr(score_projection, "project_then_mark", record_projection)
+
+    with pytest.raises(
+        CliRunImportConflict, match="source trial could not be projected"
+    ):
+        await _apply(cast(AsyncSession, fixture.session), fixture.inventory, tmp_path)
+
+    assert not projected
