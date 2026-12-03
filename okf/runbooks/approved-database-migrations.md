@@ -80,7 +80,8 @@ selects the newest completed push-triggered CI run for the exact SHA and `main` 
 from returned metadata, requiring success without the optional API status filter,
 before loading the private
 dependency credential or installing dependencies, again immediately before authenticating
-to GCP, and once more before upgrading. The guard runs from a sparse checkout of the
+to GCP, and once more before upgrading. The final guard confines the GitHub token to its
+own step before the database upgrade and report. The guard runs from a sparse checkout of the
 workflow's own commit that holds the script and `scripts/retry_network.sh`, so each of its
 GitHub reads (like the `pending` job's deployment scan and the `migrate` job's deployment status POSTs) runs again after a network blip, at
 2, 4 and 8 seconds ([main VM runbook](main-vm.md)), instead of refusing the migration.

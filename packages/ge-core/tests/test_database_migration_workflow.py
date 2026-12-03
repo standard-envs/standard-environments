@@ -89,6 +89,7 @@ def test_migration_uses_keyless_migrator_identity_and_exact_tested_sha() -> None
     steps = {step.get("name", step.get("uses")): step for step in job["steps"]}
     checkout = steps["actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"]
     assert checkout["with"]["ref"] == "${{ env.MIGRATION_SHA }}"
+    assert checkout["with"]["persist-credentials"] == "false"
     # test_migration_head_guard.py runs the guard itself against a fake GitHub.
     guard = (
         '"$GITHUB_WORKSPACE/.migration-guard/infra/main-vm/require-migration-head.sh"'
@@ -96,17 +97,23 @@ def test_migration_uses_keyless_migrator_identity_and_exact_tested_sha() -> None
     for name in (
         "Require main's migrations and successful CI before setup",
         "Require main's migrations and successful CI before authentication",
+        "Require main's migrations and successful CI before upgrading",
     ):
         assert steps[name]["run"].strip() == guard
+        assert steps[name]["env"]["GH_TOKEN"] == "${{ github.token }}"
     auth = steps["google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093"]
     assert auth["with"] == {
         "workload_identity_provider": "${{ env.GCP_WORKLOAD_IDENTITY_PROVIDER }}",
         "service_account": "${{ env.GCP_MIGRATOR_SERVICE_ACCOUNT }}",
     }
     assert "GE_MIGRATE_DATABASE_URL" in steps["Build the migrator database URL"]["run"]
-    migrate = steps["Upgrade and verify the database"]["run"]
-    assert migrate.index(guard) < migrate.index("scripts/migrate.py")
+    migrate = steps["Upgrade and verify the database"]
+    for scope in (config, job, migrate):
+        assert {"GH_TOKEN", "GITHUB_TOKEN"}.isdisjoint(scope.get("env", {}))
     names = [step.get("name", step.get("uses")) for step in job["steps"]]
+    assert names[names.index("Upgrade and verify the database") - 1] == (
+        "Require main's migrations and successful CI before upgrading"
+    )
     assert names.index(
         "Require main's migrations and successful CI before setup"
     ) < names.index("Authenticate to the private Harbor fork")
@@ -124,6 +131,7 @@ def test_the_guard_runs_from_the_workflows_commit_not_the_one_it_judges() -> Non
     (step,) = [s for s in steps if s.get("name") == trusted]
     assert step["with"]["ref"] == "${{ github.workflow_sha }}"
     assert step["with"]["path"] == ".migration-guard"
+    assert step["with"]["persist-credentials"] == "false"
     # The guard calls the retry helper, which a one-file checkout would leave behind.
     assert step["with"]["sparse-checkout"].split() == [
         "infra/main-vm/require-migration-head.sh",

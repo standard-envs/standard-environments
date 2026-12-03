@@ -243,13 +243,16 @@ jobs:
           encoded_user="$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$database_user")"
           echo "GE_MIGRATE_DATABASE_URL=postgresql+asyncpg://${encoded_user}@127.0.0.1:5432/${GE_DATABASE_NAME}" >> "$GITHUB_ENV"
 
-      - name: Upgrade and verify the database
+      - name: Require main's migrations and successful CI before upgrading
         working-directory: services/api
         env:
           GH_TOKEN: ${{ github.token }}
+        run: '"$GITHUB_WORKSPACE/.migration-guard/infra/main-vm/require-migration-head.sh"'
+
+      - name: Upgrade and verify the database
+        working-directory: services/api
         run: |
           set -euo pipefail
-          "$GITHUB_WORKSPACE/.migration-guard/infra/main-vm/require-migration-head.sh"
           uv run --no-sync python scripts/migrate.py
           report="$(uv run --no-sync python scripts/migrations_report.py)"
           printf '%s\n' "$report"
