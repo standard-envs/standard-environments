@@ -123,8 +123,9 @@ export function useActivity(days: number) {
   const zeroPending = [inFlight, inFlightDeltas, launches].some(/** Check whether any Activity replica view is pending. */ (rows) => rows === ZERO_PENDING);
   const fallback = !fromZero && !zeroPending;
 
-  const [now, setNow] = useState(/** Initialize rolling window clock at mount. */ () => Date.now());
+  const [{ now, tick }, setClock] = useState(/** Initialize rolling window clock and re-arm tick at mount. */ () => ({ now: Date.now(), tick: 0 }));
   const boundaryFloorRef = useRef(0);
+  const errorsAtLastSuccessRef = useRef(0);
 
   useLiveSubjects([fallback && liveSubject.activity], activityKeys.all);
   const rest = useQuery({
@@ -167,31 +168,38 @@ export function useActivity(days: number) {
     errorUpdatedAt,
   } = rest;
 
-  // One-shot expiry timer: re-arms only when a clamped MAX_TIMEOUT_MS step, new bucket, or new fallback oldestLaunchAt remains.
+  // One-shot expiry timer: re-arms only when a clamped MAX_TIMEOUT_MS step, early clock jump, or new bucket remains.
   useEffect(/** Arm one one-shot boundary timer to advance the clock or refetch idle REST fallback. */ () => {
     if (nextExpiry === undefined) return;
     const delay = Math.max(0, nextExpiry - Date.now());
     if (delay === 0 && restIsFetching) return;
-    const timer = setTimeout(/** Advance clock past boundary, refetching REST cleanly from at least `nextExpiry`. */ () => {
+    const timer = setTimeout(/** Advance clock past boundary, refetching REST only once wall clock reaches `nextExpiry`. */ () => {
       const firedAt = Date.now();
-      if (firedAt >= nextExpiry || delay <= MAX_TIMEOUT_MS) {
-        const crossedAt = Math.max(firedAt, nextExpiry);
-        boundaryFloorRef.current = Math.max(boundaryFloorRef.current, crossedAt);
-        setNow(crossedAt);
+      if (firedAt >= nextExpiry) {
+        boundaryFloorRef.current = Math.max(boundaryFloorRef.current, firedAt);
+        setClock((prev) => ({ now: firedAt, tick: prev.tick + 1 }));
         if (fallback) void refetchRest();
       } else {
-        setNow(firedAt);
+        setClock((prev) => ({ now: firedAt, tick: prev.tick + 1 }));
       }
     }, Math.min(delay, MAX_TIMEOUT_MS));
     return /** Cancel pending boundary timeout cleanly. */ () => clearTimeout(timer);
-  }, [nextExpiry, now, fallback, refetchRest, restIsFetching]);
+  }, [nextExpiry, now, tick, fallback, refetchRest, restIsFetching]);
+
+  // Reset consecutive-error baseline on every successful read so recovered outages start backoff at 30s.
+  useEffect(/** Snapshot cumulative error count whenever a REST read completes without error. */ () => {
+    if (dataUpdatedAt > 0 && !restIsError) {
+      errorsAtLastSuccessRef.current = errorUpdateCount;
+    }
+  }, [dataUpdatedAt, restIsError, errorUpdateCount]);
 
   // Failure-only backoff: recover when a crossed-boundary fallback refetch fails with retained stale launches.
   useEffect(/** Retry a failed post-boundary REST fallback read with failure-only exponential backoff. */ () => {
     if (!fallback || !restIsError || restIsFetching || restIsPlaceholderData) return;
     if (!Number.isFinite(restOldestMs) || restOldestMs + windowMs + 1 > now) return;
     if (errorUpdatedAt <= dataUpdatedAt) return;
-    const backoffMs = Math.min(30_000 * 2 ** Math.max(0, errorUpdateCount - 1), MAX_TIMEOUT_MS);
+    const consecutive = Math.max(1, errorUpdateCount - errorsAtLastSuccessRef.current);
+    const backoffMs = Math.min(30_000 * 2 ** (consecutive - 1), MAX_TIMEOUT_MS);
     const timer = setTimeout(/** Retry failed boundary refetch after backoff wait. */ () => {
       void refetchRest();
     }, backoffMs);

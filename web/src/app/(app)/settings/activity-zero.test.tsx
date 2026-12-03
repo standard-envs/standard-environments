@@ -614,4 +614,208 @@ describe("Activity over Zero", /** UI integration tests for `<Activity />` with 
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(setTimeoutSpy.mock.calls.length).toBe(callsAfterRecovery);
   });
+
+  it("resets failure-only backoff back to 30s across separate recovery episodes", /** Verify consecutive failures reset on success rather than accumulating cumulatively. */ async () => {
+    const start = new Date("2026-12-02T12:00:00.000Z").getTime();
+    const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
+    let callCount = 0;
+
+    vi.useFakeTimers();
+    vi.setSystemTime(start);
+    const fetchMock = vi.fn(/** Fail boundary 1, recover with a newer launch, then fail boundary 2. */ async (input: string) => {
+      if (!input.startsWith(apiUrl("/admin/activity"))) throw new Error(`unexpected ${input}`);
+      callCount += 1;
+      if (callCount === 1) {
+        return Response.json({
+          since: new Date(start - thirtyDaysMs).toISOString(),
+          in_flight: [],
+          plugin_use: [{ plugin: "first-plugin", launches: 1, users: 1 }],
+          plugin_use_by_user: [{ plugin: "first-plugin", user_id: "user_amy", launches: 1 }],
+          oldest_launch_at: new Date(start - thirtyDaysMs + 500).toISOString(),
+        });
+      }
+      if (callCount === 2) return Response.json({ detail: "err1" }, { status: 503 });
+      if (callCount === 3) {
+        return Response.json({
+          since: new Date(start - thirtyDaysMs + 30_501).toISOString(),
+          in_flight: [],
+          plugin_use: [{ plugin: "second-plugin", launches: 1, users: 1 }],
+          plugin_use_by_user: [{ plugin: "second-plugin", user_id: "user_amy", launches: 1 }],
+          oldest_launch_at: new Date(start - thirtyDaysMs + 31_000).toISOString(),
+        });
+      }
+      if (callCount === 4) return Response.json({ detail: "err2" }, { status: 503 });
+      if (callCount === 5) {
+        return Response.json({
+          since: new Date(start - thirtyDaysMs + 61_001).toISOString(),
+          in_flight: [],
+          plugin_use: [],
+          plugin_use_by_user: [],
+          oldest_launch_at: null,
+        });
+      }
+      throw new Error(`unexpected extra activity fetch: ${input}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    replica.inFlight = undefined;
+    replica.names = [{ userId: "user_amy", displayName: "Amy", role: "contributor" }];
+
+    open();
+    await act(/** Flush initial REST fetch. */ async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    // Boundary 1 fails (+501ms), recovers at +30s (at start + 30_501ms) with second-plugin.
+    await act(/** Cross boundary 1 and hit err1. */ async () => {
+      await vi.advanceTimersByTimeAsync(501);
+    });
+    await act(/** Recover episode 1 after 30s backoff. */ async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    const plugins = screen.getByRole("table", { name: "Plugins" });
+    expect(within(plugins).getByText("second-plugin")).toBeInTheDocument();
+
+    // Boundary 2 fires at start + 31_001ms (500ms later, minus the 1ms flush tick = 499ms) and fails.
+    await act(/** Cross boundary 2 and hit err2. */ async () => {
+      await vi.advanceTimersByTimeAsync(499);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+
+    // Episode 2's first failure retries at 30_000ms (not 60_000ms cumulative).
+    await act(/** Advance 30s for episode 2 recovery. */ async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+    expect(within(plugins).queryByText("second-plugin")).not.toBeInTheDocument();
+  });
+
+  it("expires REST fallback launches at the 7-day boundary after switching windows", /** Verify switching to Last 7 days calculates fallback boundary from 7 days. */ async () => {
+    const start = new Date("2026-12-02T12:00:00.000Z").getTime();
+    const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+    const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
+    let calls = 0;
+
+    vi.useFakeTimers();
+    vi.setSystemTime(start);
+    const fetchMock = vi.fn(/** Serve initial 30d empty response, then 7d expiring response. */ async (input: string) => {
+      if (!input.startsWith(apiUrl("/admin/activity"))) throw new Error(`unexpected ${input}`);
+      calls += 1;
+      if (calls === 1) {
+        return Response.json({
+          since: new Date(start - thirtyDaysMs).toISOString(),
+          in_flight: [],
+          plugin_use: [],
+          plugin_use_by_user: [],
+          oldest_launch_at: null,
+        });
+      }
+      if (calls === 2) {
+        return Response.json({
+          since: new Date(start - sevenDaysMs).toISOString(),
+          in_flight: [],
+          plugin_use: [{ plugin: "seven-day-plugin", launches: 1, users: 1 }],
+          plugin_use_by_user: [{ plugin: "seven-day-plugin", user_id: "user_amy", launches: 1 }],
+          oldest_launch_at: new Date(start - sevenDaysMs + 500).toISOString(),
+        });
+      }
+      if (calls === 3) {
+        return Response.json({
+          since: new Date(start - sevenDaysMs + 501).toISOString(),
+          in_flight: [],
+          plugin_use: [],
+          plugin_use_by_user: [],
+          oldest_launch_at: null,
+        });
+      }
+      throw new Error(`unexpected extra activity fetch: ${input}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    replica.inFlight = undefined;
+    replica.names = [{ userId: "user_amy", displayName: "Amy", role: "contributor" }];
+
+    open();
+    await act(/** Flush 30d initial load. */ async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    fireEvent.change(screen.getByLabelText("Plugin launches over"), { target: { value: "7" } });
+    await act(/** Flush 7d fallback fetch. */ async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const plugins = screen.getByRole("table", { name: "Plugins" });
+    expect(within(plugins).getByText("seven-day-plugin")).toBeInTheDocument();
+
+    await act(/** Advance to inclusive 7d ms without refetching early. */ async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    await act(/** Advance 1ms past 7d boundary. */ async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(within(plugins).queryByText("seven-day-plugin")).not.toBeInTheDocument();
+  });
+
+  it("re-arms a short fallback timer when the clock steps backward before expiry", /** Verify backward clock steps do not prematurely advance boundaryFloorRef. */ async () => {
+    const start = new Date("2026-12-02T12:00:00.000Z").getTime();
+    const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
+    let calls = 0;
+
+    vi.useFakeTimers();
+    vi.setSystemTime(start);
+    const fetchMock = vi.fn(/** Serve initial expiring payload and empty post-boundary payload. */ async (input: string) => {
+      if (!input.startsWith(apiUrl("/admin/activity"))) throw new Error(`unexpected ${input}`);
+      calls += 1;
+      if (calls === 1) {
+        return Response.json({
+          since: new Date(start - thirtyDaysMs).toISOString(),
+          in_flight: [],
+          plugin_use: [{ plugin: "run-analysis", launches: 1, users: 1 }],
+          plugin_use_by_user: [{ plugin: "run-analysis", user_id: "user_amy", launches: 1 }],
+          oldest_launch_at: new Date(start - thirtyDaysMs + 1000).toISOString(),
+        });
+      }
+      if (calls === 2) {
+        return Response.json({
+          since: new Date(start - thirtyDaysMs + 1001).toISOString(),
+          in_flight: [],
+          plugin_use: [],
+          plugin_use_by_user: [],
+          oldest_launch_at: null,
+        });
+      }
+      throw new Error(`unexpected extra activity fetch: ${input}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    replica.inFlight = undefined;
+    replica.names = [{ userId: "user_amy", displayName: "Amy", role: "contributor" }];
+
+    open();
+    await act(/** Flush initial REST fetch. */ async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const plugins = screen.getByRole("table", { name: "Plugins" });
+    expect(within(plugins).getByText("run-analysis")).toBeInTheDocument();
+
+    // Move wall clock backward by 5s so firing the 1001ms timer lands at start - 3999ms (< nextExpiry).
+    vi.setSystemTime(start - 5000);
+    await act(/** Fire initial short timer with wall clock behind boundary. */ async () => {
+      await vi.advanceTimersByTimeAsync(1001);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(within(plugins).getByText("run-analysis")).toBeInTheDocument();
+
+    // Advance the remaining 5000ms to reach real wall-clock nextExpiry (`start + 1001ms`).
+    await act(/** Advance remaining time past wall-clock expiry. */ async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(within(plugins).queryByText("run-analysis")).not.toBeInTheDocument();
+  });
 });

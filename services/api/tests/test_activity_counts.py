@@ -218,13 +218,19 @@ async def test_read_activity_aggregates_grouped_jobs_and_tracks_oldest_launch() 
     ]
     assert result.oldest_launch_at == older
 
-    stmts = [call.args[0] for call in session.execute.await_args_list]
-    jobs_sql = str(stmts[0].compile(dialect=postgresql.dialect())).lower()
-    assert "from job_submissions" in jobs_sql
-    assert "group by job_submissions.kind, job_submissions.status" in jobs_sql
-    for idx in (2, 4, 5):
-        launch_sql = str(stmts[idx].compile(dialect=postgresql.dialect())).lower()
-        assert "min(" in launch_sql
-        assert "created_at)" in launch_sql
-        assert "created_at >=" in launch_sql
-        assert "group by" in launch_sql
+    sqls = [
+        str(call.args[0].compile(dialect=postgresql.dialect())).lower()
+        for call in session.execute.await_args_list
+    ]
+    job_sqls = [sql for sql in sqls if "from job_submissions" in sql]
+    assert len(job_sqls) == 1
+    assert "group by job_submissions.kind, job_submissions.status" in job_sqls[0]
+    launch_sqls = [sql for sql in sqls if "min(" in sql]
+    assert len(launch_sqls) == len(PLUGIN_USE_SOURCES)
+    for src in PLUGIN_USE_SOURCES:
+        table = src.created.class_.__tablename__  # type: ignore[union-attr]
+        matching = [sql for sql in launch_sqls if f"from {table}" in sql]
+        assert len(matching) == 1
+        assert "created_at)" in matching[0]
+        assert "created_at >=" in matching[0]
+        assert "group by" in matching[0]
