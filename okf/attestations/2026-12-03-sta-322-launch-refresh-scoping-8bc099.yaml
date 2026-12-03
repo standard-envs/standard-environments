@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/sta-322-launch-refresh-scoping"
+  at: "2026-12-03T15:22:00.185889Z"
+  kind: reread
+  status: pass
+  method: "Read the updated Studio refresh-scoping sentence against benchmark-run-launcher.tsx (PendingStudioRefresh, FailedStudioRefresh, usesLaunchStudioModel, Promise.all replay) and verified all 4 new red-first tests in benchmark-run-launcher-studio-refresh-scoping.test.tsx plus 23 reconciliation tests pass. Rest of note not re-read."
+  details: "STA-322 follow-up: scoped pending Studio refreshes, same-selection refresh failures, and superseded replays to active launch models and parallelized superseded endpoint fetches."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9/sta-322-launch-refresh-scoping"
+  at: "2026-12-03T15:22:02.432058Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched task-qa.md for Studio, handoff, superseded, and benchmark-run-launcher references; none describe Studio pending-refresh scoping or endpoint detail replay. Rest of note not read."
+  details: "Dependency-only impact from benchmark-run-launcher.tsx; Studio launch refresh scoping does not change Task QA behavior."
