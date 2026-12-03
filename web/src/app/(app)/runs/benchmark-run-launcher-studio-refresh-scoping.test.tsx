@@ -893,4 +893,51 @@ describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /*
     await expect(checked).rejects.toThrow("Could not read the Studio endpoint.");
     h.cleanup();
   });
+
+  it("reports a selected server's read failure without waiting on a prefix sibling", /** A selected model read that already failed must surface while a prefix-only sibling is still pending. */ async () => {
+    const siblingId = "1a2b3c4d-0000-4000-8000-000000000002";
+    const h = setupStudioHarness({ detailMode: "immediate", pick: "judge", taskCount: 1 });
+    const page = api.endpointFromWire(api.endpointWireSchema.parse({
+      ...h.oldDisplay, models: [{ ...h.oldModel, gateway_alias: CURRENT_ALIAS }],
+      endpoint_id: ENDPOINT_ID, created_at: CREATED_AT, last_seen_at: null,
+      revoked_at: null, status: "connected",
+    }));
+    const sibling = api.endpointFromWire(api.endpointWireSchema.parse({
+      ...h.oldDisplay, endpoint_id: siblingId, created_at: CREATED_AT,
+      last_seen_at: null, revoked_at: null, status: "connected",
+    }));
+    const unverified = new Map<string, { endpointId: string; modelId: string; previousAliases: Set<string> }>();
+    recordUnverifiedStudioModel(unverified, ENDPOINT_ID, page.models[0]!);
+    let releaseSibling: (endpoint: ReturnType<typeof api.endpointFromWire>) => void = /** Hold the sibling until the assertion has run. */ () => undefined;
+    const siblingGate = new Promise<ReturnType<typeof api.endpointFromWire>>(/** Capture the sibling release so the test can finish it. */ (resolve) => {
+      releaseSibling = resolve;
+    });
+    const directError = new Error("Could not read the selected server.");
+    const checked = verifyLaunchStudioRefreshes({
+      groups: [[{ harness: "grok-build", providerModelId: "sh-1a2b3c4d-other" }]],
+      judgeBackend: "self-hosted",
+      judgeModel: CURRENT_ALIAS,
+      endpoints: [page, sibling],
+      freshRestEndpoints: /** No REST snapshot is active for this check. */ () => undefined,
+      saveModelSettings: /** This check reads the server and does not save settings. */ async () => undefined,
+      pendingStudioRefreshes: new Set(),
+      unverifiedStudioModels: unverified,
+      unresolvedPrefixEndpoints: new Set([siblingId]),
+      save: createStudioSave(),
+      stale: /** The launch under check is still current. */ () => false,
+      fetchEndpoint: /** Fail the selected server and leave the prefix sibling pending. */ async (endpointId: string) => {
+        if (endpointId === ENDPOINT_ID) throw directError;
+        return siblingGate;
+      },
+      applyEndpointDetail: /** This check fails before a server is stored. */ () => undefined,
+    });
+    const outcome = await Promise.race([
+      checked.then(/** Record a launch that finished. */ () => "ok", /** Record the read failure. */ (error: unknown) => error),
+      siblingGate.then(/** The sibling settled before the selected server's failure. */ () => "sibling" as const),
+    ]);
+    expect(outcome).toBeInstanceOf(Error);
+    expect((outcome as Error).message).toBe("Could not read the selected server.");
+    releaseSibling(sibling);
+    h.cleanup();
+  });
 });

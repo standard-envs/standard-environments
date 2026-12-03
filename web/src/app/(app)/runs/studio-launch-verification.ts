@@ -170,7 +170,7 @@ export async function verifyLaunchStudioRefreshes(options: {
   readonly freshRestEndpoints: () => readonly ModelEndpoint[] | undefined;
   readonly saveModelSettings: (aliasGroups: readonly (readonly string[])[]) => Promise<void>;
   readonly pendingStudioRefreshes: ReadonlySet<PendingStudioRefresh>;
-  readonly unverifiedStudioModels: Map<string, SupersededStudioRefresh>;
+  readonly unverifiedStudioModels: ReadonlyMap<string, SupersededStudioRefresh>;
   readonly unresolvedPrefixEndpoints: Set<string>;
   readonly save: StudioSave;
   readonly stale: () => boolean;
@@ -287,9 +287,9 @@ export async function verifyLaunchStudioRefreshes(options: {
   const revokedUnresolvedPrefixes = new Set<string>();
   const prefixOnlyReadErrors = new Map<string, unknown>();
   if (pendingByEndpoint.size > 0) {
-    // Review finding shown invalid: Promise.all already waited on every candidate before the
-    // catch, and a hanging read held launch then too. A deadline would be a new cap, and no
-    // measured stall is recorded for it.
+    // Review finding shown invalid: a prefix-only sibling still waits with the others, and a
+    // deadline would be a new cap with no measured stall. A selected model's read failure
+    // rejects here without waiting for that sibling.
     const outcomes = await Promise.all(
       [...pendingByEndpoint.entries()].map(
         /** Read each endpoint, and keep a prefix-only failure apart from a selected model's failure. */
@@ -297,6 +297,7 @@ export async function verifyLaunchStudioRefreshes(options: {
           try {
             return { endpointId, entries, current: await fetchEndpoint(endpointId), error: null as unknown };
           } catch (error) {
+            if (entries.length > 0) throw error;
             return { endpointId, entries, current: null, error };
           }
         },
@@ -306,7 +307,6 @@ export async function verifyLaunchStudioRefreshes(options: {
     for (const outcome of outcomes) {
       const current = outcome.current;
       if (!current) {
-        if (outcome.entries.length > 0) throw outcome.error;
         prefixOnlyReadErrors.set(endpointPrefix(outcome.endpointId), outcome.error);
         continue;
       }
