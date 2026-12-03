@@ -276,3 +276,251 @@ async def test_a_picked_plugin_skill_folder_is_the_plugins_whole_skill() -> None
     (skill,) = repo.skills().values()
     assert skill.version is not None
     assert f"{RUN_ANALYSIS}/src/scripts/ra_common.py" in skill.baked
+
+
+def _blob(path: str, sha: str = "a" * 40, size: int = 1) -> TreeEntry:
+    """A regular tracked file at *path*."""
+    return TreeEntry(path, "100644", "blob", sha, size)
+
+
+def test_a_link_inside_a_skill_folder_is_refused_and_one_outside_is_ignored() -> None:
+    """Baking a skill would drop or follow a link, so a link or submodule in a skill
+    folder is refused by path; the same entry outside every skill changes nothing."""
+    plain = _blob("skills/review/SKILL.md", "3" * 40, 3)
+    link = TreeEntry("skills/review/link.md", "120000", "blob", "1" * 40, 0)
+    module = TreeEntry("skills/review/tool", "160000", "commit", "2" * 40, 0)
+    outside = TreeEntry("docs/link.md", "120000", "blob", "4" * 40, 0)
+
+    workspace._refuse_links([plain, outside], ["skills/review"])
+    with pytest.raises(workspace.WorkspaceInvalid, match="skills/review/link.md"):
+        workspace._refuse_links([plain, link, outside], ["skills/review"])
+    with pytest.raises(workspace.WorkspaceInvalid, match="skills/review/tool"):
+        workspace._refuse_links([plain, module], ["skills/review"])
+
+
+def test_a_skills_root_holds_one_skill_or_its_child_folders() -> None:
+    """A root holding `SKILL.md` is one skill whose nested files keep their paths; a
+    root without one holds each child folder that has `SKILL.md`, links excluded."""
+    tree = [
+        _blob("plain/SKILL.md", "1" * 40),
+        _blob("plain/notes.md", "2" * 40),
+        TreeEntry("plain/link.md", "120000", "blob", "3" * 40, 0),
+        _blob("plain/deeper/SKILL.md", "4" * 40),
+        _blob("plain/deeper/extra.md", "5" * 40),
+    ]
+
+    found = workspace.skill_files(tree, ["plain"])
+    assert list(found) == ["plain"]
+    assert [entry.path for entry in found["plain"]] == [
+        "plain/SKILL.md",
+        "plain/deeper/SKILL.md",
+        "plain/deeper/extra.md",
+        "plain/notes.md",
+    ]
+
+    children = workspace.skill_files(
+        [_blob("skills/review-a/SKILL.md"), _blob("skills/shared/notes.md")],
+        ["skills"],
+    )
+    assert list(children) == ["skills/review-a"]
+    assert [entry.path for entry in children["skills/review-a"]] == [
+        "skills/review-a/SKILL.md"
+    ]
+
+
+def test_a_template_pattern_skips_files_a_skill_already_holds() -> None:
+    """A `[prompts].files` glob that also reaches into a skill takes only the files
+    no skill holds, so a template is edited once."""
+    from ge_core.repo_manifest import Prompts
+
+    tree = [
+        _blob("skills/a/SKILL.md"),
+        _blob("skills/a/brief.md.tmpl"),
+        _blob("docs/brief.md.tmpl"),
+    ]
+
+    found = workspace.template_files(
+        tree, Prompts(skills=["skills"], files=["**/*.tmpl"])
+    )
+
+    assert [entry.path for entry in found] == ["docs/brief.md.tmpl"]
+
+
+def test_the_members_digest_follows_only_baked_paths_and_versions() -> None:
+    """Two names over the same bytes digest alike, and a new version or blob changes
+    it, so a cached committed overlay rebuilds exactly when its members moved."""
+    from dataclasses import replace
+
+    first = _blob("a/review/SKILL.md", "1" * 40, 3)
+    other = _blob("a/review/notes.md", "2" * 40, 4)
+    plain = workspace._plain_skill("a/review", [first, other])
+    renamed = workspace._plain_skill("b/review", [first, other])
+
+    digest = workspace._members_digest({"a/review": plain})
+    assert workspace._members_digest({"b/review": renamed}) == digest
+    assert workspace._members_digest({"a/review": replace(plain, version=b"9\n")}) != (
+        digest
+    )
+    moved = workspace._plain_skill("a/review", [replace(first, sha="9" * 40), other])
+    assert workspace._members_digest({"a/review": moved}) != digest
+
+
+async def test_an_edited_skill_file_is_read_from_its_edit_before_its_kept_blob(
+    monkeypatch,
+) -> None:
+    """Each baked member reads the edit, then the kept blob, then GitHub, with the
+    edit's size and the file mode the image bakes."""
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from ge_api.db.tables import PromptWorkspaceFile
+
+    edited = _blob("a/review/SKILL.md", "e" * 40, 9)
+    kept = _blob("a/review/notes.md", "c" * 40, 7)
+    remote = _blob("a/review/extra.md", "d" * 40, 5)
+    skill = workspace._plain_skill("a/review", [edited, kept, remote])
+    edits = {
+        edited.path: PromptWorkspaceFile(
+            workspace_id=uuid4(),
+            path=edited.path,
+            digest="sha256:" + "1" * 64,
+            size_bytes=11,
+            base_blob_sha=edited.sha,
+        )
+    }
+    stored = {"sha256:" + "1" * 64: b"edited", "sha256:" + "2" * 64: b"kept"}
+    reads: list[tuple[str, str]] = []
+
+    async def stored_chunks(storage, digest: str, size: int):
+        """The content store's bytes for *digest*, recorded."""
+        reads.append(("store", digest))
+        yield stored[digest]
+
+    class Github:
+        """GitHub's blob read, by blob sha."""
+
+        async def blob(self, token: str, full_name: str, sha: str):
+            """The remote bytes for *sha*, recorded."""
+            reads.append(("github", sha))
+            yield b"remote"
+
+    monkeypatch.setattr(workspace, "stored_chunks", stored_chunks)
+    members = workspace._skill_members(
+        Github(),
+        SimpleNamespace(token="t"),
+        object(),
+        "owner/repo",
+        {"a/review": skill},
+        edits,
+        {
+            kept.sha: SimpleNamespace(digest="sha256:" + "2" * 64, size_bytes=7),
+            edited.sha: SimpleNamespace(digest="sha256:" + "2" * 64, size_bytes=7),
+        },
+    )
+    by_path = {member.path: member for member in members}
+
+    async def read(member) -> bytes:
+        """All bytes one member yields."""
+        return b"".join([chunk async for chunk in member.source()])
+
+    assert set(by_path) == {"review/SKILL.md", "review/notes.md", "review/extra.md"}
+    assert (by_path["review/SKILL.md"].size, by_path["review/SKILL.md"].mode) == (
+        11,
+        0o644,
+    )
+    assert await read(by_path["review/SKILL.md"]) == b"edited"
+    assert await read(by_path["review/notes.md"]) == b"kept"
+    assert await read(by_path["review/extra.md"]) == b"remote"
+    assert reads == [
+        ("store", "sha256:" + "1" * 64),
+        ("store", "sha256:" + "2" * 64),
+        ("github", remote.sha),
+    ]
+
+
+def test_a_pick_must_name_a_folder_and_a_file_its_pattern_matches() -> None:
+    """A pick is refused unless its skill names a folder of the imported commit and
+    its file pattern matches one plain file there."""
+    from ge_api.prompt_workspace_schemas import PromptPicks
+
+    tree = [
+        TreeEntry("skills", "040000", "tree", "0" * 40, 0),
+        TreeEntry("skills/a", "040000", "tree", "0" * 40, 0),
+        _blob("skills/a/SKILL.md"),
+        _blob("docs/brief.md.tmpl"),
+    ]
+
+    chosen = workspace._checked_picks(
+        tree, PromptPicks(skills=["skills"], files=["**/*.tmpl"])
+    )
+    assert (chosen.skills, chosen.files) == (["skills"], ["**/*.tmpl"])
+    picked = workspace._checked_picks(
+        tree, PromptPicks(files=["skills/a/SKILL.md", "**/*.tmpl"])
+    )
+    assert (picked.skills, picked.files) == (["skills/a"], ["**/*.tmpl"])
+    with pytest.raises(workspace.WorkspaceInvalid, match="not a folder"):
+        workspace._checked_picks(tree, PromptPicks(skills=["missing"]))
+    with pytest.raises(workspace.WorkspaceInvalid, match="names no file"):
+        workspace._checked_picks(tree, PromptPicks(files=["docs/*.md"]))
+    with pytest.raises(workspace.WorkspaceInvalid, match="not a repository path"):
+        workspace._checked_picks(tree, PromptPicks(files=["../escape.md"]))
+
+
+async def test_a_baked_skill_carries_its_plugin_version_file() -> None:
+    """A plugin-made skill's `VERSION` member holds its version, so the image can tell
+    one baked skill from another."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    skill = replace(
+        workspace._plain_skill("a/review", [_blob("a/review/SKILL.md")]),
+        version=b"1.2.3\n",
+    )
+
+    async def blob(*_args):
+        """A skill file GitHub never has to return here."""
+        yield b""
+
+    members = workspace._skill_members(
+        SimpleNamespace(blob=blob),
+        SimpleNamespace(token="t"),
+        object(),
+        "owner/repo",
+        {"a/review": skill},
+        {},
+        {},
+    )
+    version = next(member for member in members if member.path == "review/VERSION")
+    assert (version.size, version.mode) == (6, 0o644)
+    assert b"".join([chunk async for chunk in version.source()]) == b"1.2.3\n"
+
+
+def test_a_mirror_folder_without_the_skill_file_is_not_a_target() -> None:
+    """A mirrored copy is written only into a `[prompts].mirrors` folder that holds
+    the skill's `SKILL.md` on main, never into one that merely matches the glob."""
+    from ge_core.repo_manifest import Prompts
+
+    source = _blob("skills/a/SKILL.md")
+    repo = workspace.RepoPrompts(
+        "token",
+        [source],
+        Prompts(skills=["skills"], mirrors=["env/*/skills"]),
+        plugins={},
+    )
+    tree = {
+        "env/one/skills/a/SKILL.md": _blob("env/one/skills/a/SKILL.md"),
+        "env/one/skills": TreeEntry("env/one/skills", "040000", "tree", "0" * 40, 0),
+        "env/two/skills": TreeEntry("env/two/skills", "040000", "tree", "0" * 40, 0),
+    }
+
+    assert workspace._mirror_targets(repo, tree, [source.path]) == {
+        "env/one/skills/a/SKILL.md": source.path
+    }
+    assert (
+        workspace._mirror_targets(
+            workspace.RepoPrompts("token", [source], Prompts(), plugins={}),
+            tree,
+            [source.path],
+        )
+        == {}
+    )

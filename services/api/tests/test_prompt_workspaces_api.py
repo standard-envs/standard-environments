@@ -285,3 +285,355 @@ def test_a_bulk_edit_never_names_more_tasks_than_a_benchmark_can_hold() -> None:
         adapter.validate_python(
             {"op": "replace", "task_ids": ids, "old": "a", "new": "b"}
         )
+
+
+def _base(can_edit: bool = True):
+    """A benchmark and import identity for the workspace helpers."""
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    return SimpleNamespace(
+        benchmark=SimpleNamespace(benchmark_id=uuid4()),
+        imported=SimpleNamespace(import_id=uuid4()),
+        can_edit=can_edit,
+    )
+
+
+async def test_a_view_share_reads_no_workspace_however_it_asks() -> None:
+    """Authoring from a View share reads as if none were started: no row is read or
+    made, so a share can never create the owner's workspace."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.services.prompt_workspaces import _workspace
+
+    for create in (True, False):
+        session = AsyncMock()
+        assert await _workspace(session, _base(can_edit=False), create=create) is None
+        assert session.scalar.await_count == 0
+        assert session.execute.await_count == 0
+
+
+async def test_a_missing_workspace_is_made_once_and_read_again_when_asked() -> None:
+    """A create inserts before reading again, so a concurrent insert is the row the
+    caller gets; a read never inserts."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.services.prompt_workspaces import _workspace
+
+    made = object()
+    session = AsyncMock()
+    session.scalar.side_effect = [None, made]
+    assert await _workspace(session, _base(), create=True) is made
+    assert (session.scalar.await_count, session.execute.await_count) == (2, 1)
+
+    read = AsyncMock()
+    read.scalar.return_value = None
+    assert await _workspace(read, _base(), create=False) is None
+    assert read.execute.await_count == 0
+
+
+async def test_edits_are_indexed_by_path_and_no_workspace_reads_nothing() -> None:
+    """A benchmark with no workspace has no edits and reads none; a row's edits are
+    keyed by their path."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api.services.prompt_workspaces import _edited_files
+
+    idle = AsyncMock()
+    assert await _edited_files(idle, None) == {}
+    assert idle.scalars.await_count == 0
+
+    session = AsyncMock()
+    rows = [SimpleNamespace(path="a.md"), SimpleNamespace(path="b.md")]
+    session.scalars.return_value = rows
+    assert await _edited_files(session, SimpleNamespace(workspace_id="w")) == {
+        "a.md": rows[0],
+        "b.md": rows[1],
+    }
+
+
+def test_a_tree_file_reports_an_edit_and_a_change_upstream() -> None:
+    """An unedited file is the tree's size; an edit brings its own size and digest,
+    and is changed upstream only when the tree's blob moved."""
+    from uuid import uuid4
+
+    from ge_api.db.tables import PromptWorkspaceFile
+    from ge_api.services.prompt_workspaces import _file_read
+
+    def edit(sha: str):
+        """An edit made from the tree's blob *sha*."""
+        return PromptWorkspaceFile(
+            workspace_id=uuid4(),
+            path="a.md",
+            digest="sha256:" + "e" * 64,
+            size_bytes=5,
+            base_blob_sha=sha,
+        )
+
+    entry = TreeEntry("a.md", "100644", "blob", "1" * 40, 9)
+    unedited = _file_read(entry, {})
+    assert (unedited.size, unedited.edited, unedited.changed_upstream) == (
+        9,
+        False,
+        False,
+    )
+    assert unedited.digest is None
+
+    same = _file_read(entry, {"a.md": edit("1" * 40)})
+    assert (same.size, same.edited, same.changed_upstream) == (5, True, False)
+    assert same.digest == "sha256:" + "e" * 64
+
+    moved = _file_read(entry, {"a.md": edit("2" * 40)})
+    assert moved.changed_upstream is True
+
+
+def test_an_unlisted_edit_is_changed_upstream_only_when_its_file_left_or_moved() -> (
+    None
+):
+    """An edit the listing no longer shows is changed upstream when its path left the
+    tree, and when the tree still holds a different blob there."""
+    from uuid import uuid4
+
+    from ge_api.db.tables import PromptWorkspaceFile
+    from ge_api.services.prompt_workspaces import _unlisted_read
+
+    row = PromptWorkspaceFile(
+        workspace_id=uuid4(),
+        path="gone.md",
+        digest="sha256:" + "e" * 64,
+        size_bytes=5,
+        base_blob_sha="1" * 40,
+    )
+
+    assert _unlisted_read("gone.md", row, None).changed_upstream is True
+    same = TreeEntry("gone.md", "100644", "blob", "1" * 40, 5)
+    assert _unlisted_read("gone.md", row, same).changed_upstream is False
+    moved = TreeEntry("gone.md", "100644", "blob", "2" * 40, 5)
+    assert _unlisted_read("gone.md", row, moved).changed_upstream is True
+
+
+def test_ticks_offer_stable_skill_files_every_instruction_and_each_root() -> None:
+    """A tick list takes a skill file only while its blob is current, every task's
+    declared instructions, and every skill's root."""
+    from uuid import uuid4
+
+    from ge_api.prompt_workspace_schemas import (
+        PromptFileRead,
+        PromptSkillRead,
+        PromptTaskRead,
+    )
+    from ge_api.services.prompt_workspaces import tick_candidates
+
+    stable = PromptFileRead(path="skills/a/SKILL.md", size=3)
+    moved = PromptFileRead(path="skills/a/notes.md", size=4, changed_upstream=True)
+    skills = [
+        PromptSkillRead(
+            folder="a",
+            path="skills/a",
+            files=[stable, moved, PromptFileRead(path="x", size=5)],
+        )
+    ]
+    tasks = [
+        PromptTaskRead(
+            task_id=uuid4(),
+            name="alpha",
+            folder="tasks/alpha",
+            path="tasks/alpha",
+            instruction_paths=["tasks/alpha/instruction.md"],
+        ),
+        PromptTaskRead(
+            task_id=uuid4(),
+            name="beta",
+            folder="tasks/beta",
+            path="tasks/beta",
+            instruction_paths=[
+                "tasks/beta/instruction.md",
+                "tasks/beta/steps/one/instruction.md",
+            ],
+        ),
+    ]
+
+    assert tick_candidates(skills, tasks) == (
+        ["skills/a/SKILL.md", "x"],
+        [
+            "tasks/alpha/instruction.md",
+            "tasks/beta/instruction.md",
+            "tasks/beta/steps/one/instruction.md",
+        ],
+        ["skills/a"],
+    )
+
+
+async def test_a_saved_view_is_read_back_and_an_absent_one_is_unsaved() -> None:
+    """A caller with a row reads its own ticks as saved; without one they read an
+    unsaved empty view."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from ge_api.services.prompt_workspaces import read_view
+
+    empty = AsyncMock()
+    empty.get.return_value = None
+    unsaved = await read_view(empty, SimpleNamespace(user_id="u"), uuid4())
+    assert (unsaved.open_paths, unsaved.selected_task_ids, unsaved.saved) == (
+        [],
+        [],
+        False,
+    )
+
+    chosen = uuid4()
+    empty.get.return_value = SimpleNamespace(
+        open_paths=["a.md"], selected_task_ids=[chosen]
+    )
+    saved = await read_view(empty, SimpleNamespace(user_id="u"), uuid4())
+    assert (saved.open_paths, saved.selected_task_ids, saved.saved) == (
+        ["a.md"],
+        [chosen],
+        True,
+    )
+
+
+def test_forgetting_the_committed_overlay_clears_its_id_commit_and_members() -> None:
+    """Picks replace the manifest's prompts, so the cached committed overlay and the
+    three fields that identify it are cleared."""
+    from uuid import uuid4
+
+    from ge_api.db.tables import PromptWorkspace
+    from ge_api.services.prompt_workspaces import _forget_committed_overlay
+
+    workspace = PromptWorkspace(
+        workspace_id=uuid4(),
+        benchmark_id=uuid4(),
+        committed_overlay_id=uuid4(),
+        committed_commit="a" * 40,
+        committed_members="digest",
+    )
+    _forget_committed_overlay(workspace)
+    assert (
+        workspace.committed_overlay_id,
+        workspace.committed_commit,
+        workspace.committed_members,
+    ) == (None, None, None)
+
+
+def test_a_pull_link_needs_a_number_and_defaults_an_absent_url_or_branch() -> None:
+    """A workspace that never pushed has no link; one that pushed reports the number
+    and empty text for a URL or branch it did not store."""
+    from types import SimpleNamespace
+
+    from ge_api.services.prompt_workspaces import _pull_link
+
+    assert _pull_link(None) is None
+    assert _pull_link(SimpleNamespace(pr_number=None)) is None
+    link = _pull_link(SimpleNamespace(pr_number=7, pr_url=None, pr_branch=None))
+    assert (link.number, link.url, link.branch) == (7, "", "")
+
+
+async def test_the_stored_blob_id_is_gits_hash_of_the_streamed_bytes(
+    monkeypatch,
+) -> None:
+    """The id a pull request writes is the blob sha of the stored bytes, hashed as
+    they stream rather than from their length alone."""
+    import hashlib
+
+    from ge_api.services import prompt_workspaces
+
+    async def stored_chunks(storage, digest: str, size: int):
+        """The stored object in two chunks."""
+        yield b"hel"
+        yield b"lo"
+
+    monkeypatch.setattr(prompt_workspaces, "stored_chunks", stored_chunks)
+    assert await prompt_workspaces._stored_blob_id(object(), "sha256:x", 5) == (
+        hashlib.sha1(b"blob 5\0hello").hexdigest()
+    )
+
+
+def test_a_prompt_file_must_fit_the_draft_cap_exactly() -> None:
+    """A file of exactly the cap is saved and one byte more is refused before any
+    storage or draft write."""
+    from ge_api.services.prompt_discovery import WorkspaceInvalid
+    from ge_api.services.prompt_workspaces import MAX_FILE_BYTES, _check_file_size
+
+    _check_file_size(b"a" * MAX_FILE_BYTES)
+    with pytest.raises(WorkspaceInvalid, match=f"at most {MAX_FILE_BYTES} bytes"):
+        _check_file_size(b"a" * (MAX_FILE_BYTES + 1))
+
+
+async def test_a_saved_view_returns_the_callers_ticks_as_saved(monkeypatch) -> None:
+    """A view save reads the benchmark, locks the caller's own row and returns the
+    ticks as saved, so a client can reopen them."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from sqlalchemy.dialects import postgresql
+
+    from ge_api.prompt_workspace_schemas import PromptViewWrite
+    from ge_api.services import prompt_workspaces
+
+    async def nothing(*_args, **_kwargs):
+        """Reading the benchmark is exercised by its own tests."""
+
+    locked: list[tuple[str, object]] = []
+
+    async def lock(_session, principal, benchmark):
+        """Record whose view the save locks."""
+        locked.append((principal.user_id, benchmark))
+
+    monkeypatch.setattr(prompt_workspaces, "load_base", nothing)
+    monkeypatch.setattr(prompt_workspaces, "lock_view", lock)
+    session = AsyncMock()
+    chosen = uuid4()
+    benchmark_id = uuid4()
+    view = PromptViewWrite(open_paths=["a.md"], selected_task_ids=[chosen])
+
+    saved = await prompt_workspaces.save_view(
+        session, SimpleNamespace(user_id="u"), benchmark_id, view
+    )
+
+    assert locked == [("u", benchmark_id)]
+
+    assert saved.saved is True
+    written = (
+        session.execute.await_args.args[0].compile(dialect=postgresql.dialect()).params
+    )
+    assert (written["user_id"], written["benchmark_id"]) == ("u", benchmark_id)
+    assert written["open_paths"] == ["a.md"]
+    assert written["selected_task_ids"] == [chosen]
+
+
+def test_a_replacement_of_absent_text_leaves_the_instruction_alone() -> None:
+    """A replacement whose old text the instruction does not hold changes nothing
+    and says why, rather than silently writing the same file."""
+    from uuid import uuid4
+
+    from ge_api.prompt_workspace_schemas import ReplaceInstructions
+    from ge_api.services.prompt_workspaces import _edited_text
+
+    edit = ReplaceInstructions(
+        op="replace", task_ids=[uuid4()], old="absent", new="present"
+    )
+    assert _edited_text(edit, "Review the diff.\n") == (
+        "Review the diff.\n",
+        "the text to replace is not in this instruction",
+    )
+
+
+def test_a_replacement_replaces_every_occurrence() -> None:
+    """A held passage is replaced where it appears, so a bulk edit lands everywhere
+    the instruction states it."""
+    from uuid import uuid4
+
+    from ge_api.prompt_workspace_schemas import ReplaceInstructions
+    from ge_api.services.prompt_workspaces import _edited_text
+
+    edit = ReplaceInstructions(
+        op="replace", task_ids=[uuid4()], old="diff", new="patch"
+    )
+    assert _edited_text(edit, "Review the diff, then the diff again.\n") == (
+        "Review the patch, then the patch again.\n",
+        "",
+    )
