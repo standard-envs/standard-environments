@@ -13,18 +13,27 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 from ge_api.db.tables import UserCredential
 from ge_api.services.credentials import (
     CredentialUnusable,
+    _reject_balance_without_spend_read,
+    _require_runnable_secret,
+    _secret_hex,
     _starts_machines,
     assert_usable_for_run,
     credential_requirements_for_agents,
+    preferred_credential,
+    preflight_lead,
     preflight_probe,
     refresh_due,
+    run_lead,
+    unusable_reason,
 )
 from ge_core.credentials.live_probe import ProbeResult, ProbeVerdict
+from ge_core.credentials.oauth_refresh import SubscriptionRefresh
 from ge_core.models.credential import (
     CredentialHealth,
     CredentialKind,
     CredentialProvider,
     CredentialRole,
+    CredentialShapeRejected,
 )
 
 NOW = datetime(2026, 12, 2, 12, tzinfo=UTC)
@@ -543,3 +552,163 @@ async def test_openai_key_is_usable_for_an_agent(
         AsyncMock(), credential_id=row.credential_id, user_id=row.user_id
     )
     assert usable is row
+
+
+def _refresh(*, covers_run: bool) -> SubscriptionRefresh:
+    """A refresh row whose lead and run coverage are the decision under test."""
+    return SubscriptionRefresh(
+        refresh=lambda *_args, **_kwargs: None,  # type: ignore[return-value]
+        expiry=lambda _blob: None,
+        preflight_lead=timedelta(hours=1),
+        covers_run=covers_run,
+    )
+
+
+def test_one_default_is_preferred() -> None:
+    """The single default wins over the other candidates."""
+    chosen = decision_row(is_default=True, label="default")
+    other = decision_row(is_default=False, label="other")
+    assert preferred_credential([other, chosen]) is chosen
+
+
+def test_a_sole_candidate_is_preferred() -> None:
+    """One candidate is preferred when none is the default."""
+    only = decision_row(is_default=False)
+    assert preferred_credential([only]) is only
+
+
+def test_two_defaults_are_not_preferred() -> None:
+    """Two defaults is no preference."""
+    first = decision_row(is_default=True, label="first")
+    second = decision_row(is_default=True, label="second")
+    assert preferred_credential([first, second]) is None
+
+
+def test_two_candidates_without_a_default_are_not_preferred() -> None:
+    """Two candidates and no default is no preference."""
+    first = decision_row(is_default=False, label="first")
+    second = decision_row(is_default=False, label="second")
+    assert preferred_credential([first, second]) is None
+
+
+def test_unusable_reason_names_when_a_credential_was_revoked() -> None:
+    """A revoked credential names the time it was revoked."""
+    text = unusable_reason(decision_row(revoked_at=NOW), CredentialHealth.REVOKED)
+    assert NOW.isoformat() in text
+
+
+def test_unusable_reason_marks_a_missing_revocation_time() -> None:
+    """A revoked credential with no time says so."""
+    text = unusable_reason(decision_row(revoked_at=None), CredentialHealth.REVOKED)
+    assert text.endswith("was revoked at ?")
+
+
+def test_unusable_reason_says_an_expired_key_must_be_registered_again() -> None:
+    """An expired key says automatic refresh is not implemented."""
+    text = unusable_reason(decision_row(expires_at=NOW), CredentialHealth.EXPIRED)
+    assert "automatic token refresh is not implemented" in text
+    assert NOW.isoformat() in text
+
+
+def test_unusable_reason_names_an_admin_key() -> None:
+    """An admin key is named as an admin key."""
+    row = decision_row(kind=CredentialKind.ADMIN_KEY)
+    text = unusable_reason(row, CredentialHealth.UNKNOWN)
+    assert "cannot call a model" in text
+
+
+def test_unusable_reason_names_an_unsupported_pair() -> None:
+    """An unsupported pair names the provider, the kind and the open spec."""
+    row = decision_row(provider=CredentialProvider.GOOGLE)
+    text = unusable_reason(row, CredentialHealth.UNSUPPORTED)
+    assert row.provider.value in text
+    assert row.kind.value in text
+    assert "SPEC 5.3c" in text
+
+
+def test_unusable_reason_names_any_other_health() -> None:
+    """Any other health is named by its value."""
+    row = decision_row()
+    assert unusable_reason(row, CredentialHealth.UNKNOWN) == (
+        f"credential {row.label!r} is not usable (unknown)"
+    )
+
+
+def test_run_lead_keeps_the_lead_when_the_run_is_not_a_duration() -> None:
+    """Zero and an open-ended run leave the lead unchanged."""
+    row = _refresh(covers_run=True)
+    assert run_lead(row, 0) is row.preflight_lead
+    assert run_lead(row, float("inf")) is row.preflight_lead
+
+
+def test_run_lead_adds_a_finite_run_the_row_covers() -> None:
+    """A finite run the row covers is added to the lead."""
+    row = _refresh(covers_run=True)
+    assert run_lead(row, 10) == timedelta(hours=1, seconds=10)
+
+
+def test_run_lead_ignores_a_run_the_row_does_not_cover() -> None:
+    """A row that does not cover a run returns its lead alone."""
+    row = _refresh(covers_run=False)
+    assert run_lead(row, 10) is row.preflight_lead
+
+
+def test_preflight_lead_adds_a_run_the_sign_in_can_cover() -> None:
+    """An OpenAI subscription sign-in adds the declared run to its one-hour lead."""
+    row = decision_row(kind=CredentialKind.OAUTH_SUBSCRIPTION)
+    assert preflight_lead(row, run_seconds=10) == timedelta(hours=1, seconds=10)
+
+
+def test_preflight_lead_ignores_a_run_the_sign_in_cannot_cover() -> None:
+    """A Grok subscription sign-in keeps its five-hour lead."""
+    row = decision_row(
+        provider=CredentialProvider.XAI, kind=CredentialKind.OAUTH_SUBSCRIPTION
+    )
+    assert preflight_lead(row, run_seconds=10) == timedelta(hours=5)
+
+
+def test_secret_hex_keeps_the_value_after_the_scheme() -> None:
+    """The hex is the text after the first colon."""
+    assert _secret_hex("file:abc123") == "abc123"
+
+
+def test_secret_hex_keeps_a_ref_with_no_scheme() -> None:
+    """A ref with no colon is already the hex."""
+    assert _secret_hex("abc123") == "abc123"
+
+
+def test_a_revoked_credential_cannot_run() -> None:
+    """A revoked credential is refused with its revocation reason."""
+    with pytest.raises(CredentialUnusable, match="was revoked"):
+        _require_runnable_secret(decision_row(revoked_at=NOW), NOW)
+
+
+def test_a_refreshable_sign_in_past_its_expiry_cannot_run() -> None:
+    """A refreshable sign-in at its expiry is refused as expired."""
+    row = decision_row(kind=CredentialKind.OAUTH_SUBSCRIPTION, expires_at=NOW)
+    with pytest.raises(CredentialUnusable, match="is expired"):
+        _require_runnable_secret(row, NOW)
+
+
+def test_a_refreshable_sign_in_with_time_left_can_run() -> None:
+    """A refreshable sign-in that still has time is accepted."""
+    row = decision_row(
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        expires_at=NOW + timedelta(hours=2),
+    )
+    _require_runnable_secret(row, NOW)
+
+
+def test_an_admin_key_may_carry_an_entered_balance() -> None:
+    """An OpenAI admin key is a spend reader, so an entered balance is allowed."""
+    _reject_balance_without_spend_read(
+        CredentialProvider.OPENAI, CredentialKind.ADMIN_KEY
+    )
+
+
+def test_an_api_key_cannot_carry_an_entered_balance() -> None:
+    """An API key has no spend reader, so an entered balance is refused."""
+    with pytest.raises(CredentialShapeRejected, match="only an admin key"):
+        _reject_balance_without_spend_read(
+            CredentialProvider.OPENAI, CredentialKind.API_KEY
+        )
