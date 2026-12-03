@@ -37,6 +37,9 @@ from ge_api.services.human_review_access import (
     HumanReviewNotFound,
     _InventoryRow,
 )
+from ge_api.services.human_review_access import (
+    _authorize as real_authorize,
+)
 from ge_core.ports.runner import RunStatus
 
 
@@ -274,6 +277,29 @@ async def test_reader_who_lost_evidence_access_is_refused(world):
     """A reader who lost access to the round's evidence is refused as not found."""
     session = _session(scalars=[[]])
     with pytest.raises(HumanReviewNotFound, match="review evidence is unavailable"):
+        await reads.read_human_review(session, REVIEWER, GROUP_ID, TASK_ID)
+
+
+async def test_read_refuses_a_caller_the_benchmark_does_not_admit(monkeypatch):
+    """The real access check refuses a caller the benchmark does not admit."""
+    monkeypatch.setattr(reads, "_authorize", real_authorize)
+    group = RunGroup(
+        group_id=GROUP_ID,
+        target_count=2,
+        custom_benchmark_id=uuid4(),
+        submitted_by="someone-else",
+    )
+    session = _session(get=group, executes=[[]])
+    with pytest.raises(HumanReviewNotFound, match="no human review benchmark"):
+        await reads.read_human_review(session, REVIEWER, GROUP_ID, TASK_ID)
+
+
+async def test_read_refuses_a_task_the_group_does_not_hold(monkeypatch):
+    """The real access check refuses a task the entry group does not hold."""
+    monkeypatch.setattr(reads, "_authorize", real_authorize)
+    group = RunGroup(group_id=GROUP_ID, target_count=2)
+    session = _session(get=group, scalars=[[]])
+    with pytest.raises(HumanReviewNotFound, match="no human review group"):
         await reads.read_human_review(session, REVIEWER, GROUP_ID, TASK_ID)
 
 

@@ -128,9 +128,10 @@ def world(monkeypatch):
     monkeypatch.setattr(decisions, "_collection", _returning(_collection()))
     monkeypatch.setattr(decisions, "_samples", samples_of)
     monkeypatch.setattr(decisions, "sample_versions", sample_versions_of)
-    monkeypatch.setattr(decisions, "read_human_review", _returning(None))
+    read = object()
+    monkeypatch.setattr(decisions, "read_human_review", _returning(read))
     monkeypatch.setattr(decisions, "datetime", _FrozenDatetime)
-    return SimpleNamespace(samples=samples, calls=calls)
+    return SimpleNamespace(samples=samples, calls=calls, read=read)
 
 
 @pytest.mark.parametrize(
@@ -188,7 +189,7 @@ async def test_first_open_labels_one_candidate_per_sample_in_shuffled_order(
         decisions, "secrets", SimpleNamespace(SystemRandom=_ReverseShuffle)
     )
     session = _session(scalars=[_visible(world)], scalar=[None])
-    await decisions.open_human_review(session, REVIEWER, GROUP_ID, TASK_ID)
+    result = await decisions.open_human_review(session, REVIEWER, GROUP_ID, TASK_ID)
     candidates = {
         row.label: row for row in session.added if isinstance(row, HumanReviewCandidate)
     }
@@ -207,6 +208,7 @@ async def test_first_open_labels_one_candidate_per_sample_in_shuffled_order(
         0,
         PRESENTATION_POLICY,
     )
+    assert result is world.read
     assert world.calls == ["lock", "touch"]
 
 
@@ -227,7 +229,7 @@ async def test_favorite_records_revision_one_and_stamps_the_first_reveal(world):
         scalars=[_visible(world)],
         scalar=[presentation],
     )
-    await decisions.save_human_review(
+    result = await decisions.save_human_review(
         session, REVIEWER, GROUP_ID, TASK_ID, _body(notes="Clearer steps.")
     )
     [decision] = [row for row in session.added if isinstance(row, HumanReviewDecision)]
@@ -239,6 +241,7 @@ async def test_favorite_records_revision_one_and_stamps_the_first_reveal(world):
     assert (decision.notes, decision.idempotency_key) == ("Clearer steps.", "key-1")
     assert decision.shown_task_ids == sorted({VERSION_ONE, VERSION_TWO})
     assert (presentation.revision, presentation.revealed_at) == (1, FIXED_NOW)
+    assert result is world.read
     assert world.calls == ["lock", "touch"]
 
 
