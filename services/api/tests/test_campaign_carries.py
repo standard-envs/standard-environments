@@ -12,6 +12,7 @@ import pytest
 import sqlalchemy as sa
 from custom_benchmarks_unit_support import OWNER, Result
 from selected_reads_support import Reads, asked, bound
+from sqlalchemy.dialects import postgresql
 
 # Review finding shown invalid: 19 modules in tests/ import another test module's
 # helpers, so these follow that idiom (CLAUDE.md Code 1).
@@ -197,10 +198,10 @@ async def test_a_carry_keeps_each_tasks_first_score_on_the_campaigns_setup() -> 
 
 
 @pytest.mark.parametrize(
-    ("version", "any_release"), [("0.156.0", False), (UNPINNED_VERSION, True)]
+    ("version", "any_release"), [("0.156.0", "false"), (UNPINNED_VERSION, "true")]
 )
 async def test_a_carry_reads_its_own_release_or_any_when_unpinned(
-    version: str, any_release: bool
+    version: str, any_release: str
 ) -> None:
     """A pinned campaign's carry admits only scores on its release; an unpinned one
     admits a score on any release its trial recorded."""
@@ -211,7 +212,10 @@ async def test_a_carry_reads_its_own_release_or_any_when_unpinned(
 
     where = session.asked[OUTCOMES][0].whereclause
     (releases,) = (c for c in where.clauses if "harness_version" in bound(c))
-    assert bound(releases) == [any_release, "harness_version", version]
+    inline = {"literal_binds": True}
+    sql = str(releases.compile(dialect=postgresql.dialect(), compile_kwargs=inline))
+    recorded = "(trials.evaluation_config ->> 'harness_version')"
+    assert sql == f"({any_release} OR {recorded} = '{version}')"
 
 
 async def test_a_carry_with_no_covered_task_reads_nothing() -> None:
@@ -310,7 +314,7 @@ async def test_a_community_campaign_pins_its_members_and_stores_their_count(
     writes = session.asked.get(TOTAL, [])
     assert len(writes) == int(updated)
     if updated:
-        assert pinned in bound(writes[0])
+        assert bound(writes[0]) == [pinned, here.campaign_id]
 
 
 async def test_a_community_campaign_with_no_members_is_refused(
@@ -440,6 +444,21 @@ def test_a_refused_score_is_carried_only_while_its_grade_still_counts(
     found = campaigns._pick_outside_scores(rows, ({}, JUDGE, 1), refused_grades=refused)
 
     assert found[here.campaign_id][1] == {task: first if counts else second}
+
+
+@pytest.mark.parametrize(("attempts", "carries"), [(1, True), (3, False)])
+def test_a_follow_carries_an_outside_score_only_into_one_attempt_campaigns(
+    attempts: int, carries: bool
+) -> None:
+    """A tile of several attempts scores their mean, so a follow carries one outside
+    trial only into a campaign that runs each task once."""
+    here, task, trial = library(), uuid4(), uuid4()
+
+    found = campaigns._pick_outside_scores(
+        [scored(here, task, trial, 1)], ({}, JUDGE, attempts)
+    )
+
+    assert found[here.campaign_id][1] == ({task: trial} if carries else {})
 
 
 def test_a_follow_takes_the_newest_versions_score_over_an_earlier_finish() -> None:
