@@ -1,5 +1,6 @@
 from dataclasses import replace
 
+import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
@@ -86,3 +87,599 @@ def test_catalog_route_has_documented_response_and_requires_identity():
         "200"
     ]["content"]["application/json"]["schema"]
     assert response_schema == {"$ref": "#/components/schemas/AgentCatalog"}
+
+
+def _agent_principal(user_id: str = "contrib-1"):
+    """Build a contributor principal for direct router calls."""
+    from ge_core.ports.identity import Principal, Role
+
+    return Principal(user_id=user_id, role=Role.CONTRIBUTOR)
+
+
+def _agent_request(**state: object):
+    """Build a minimal Starlette Request whose app.state exposes *state*."""
+    from types import SimpleNamespace
+
+    from starlette.requests import Request
+
+    return Request(
+        {"type": "http", "app": SimpleNamespace(state=SimpleNamespace(**state))}
+    )
+
+
+def _agent_services(
+    *,
+    harness_versions_enabled: bool = True,
+    cheaperinference_byok_enabled: bool = True,
+    gateway_route_lifecycle: object | None = object(),
+    litellm_proxy: object | None = None,
+    has_proxy: bool = True,
+):
+    """Build a CoreServices stand-in for agents router calls."""
+    from types import SimpleNamespace
+
+    proxy = (
+        litellm_proxy
+        if litellm_proxy is not None
+        else (SimpleNamespace(base_url="http://gateway.test") if has_proxy else None)
+    )
+    return SimpleNamespace(
+        secrets=SimpleNamespace(),
+        gateway_route_lifecycle=gateway_route_lifecycle,
+        litellm_proxy=proxy,
+        settings=SimpleNamespace(
+            harness_versions_enabled=harness_versions_enabled,
+            cheaperinference_byok_enabled=cheaperinference_byok_enabled,
+        ),
+    )
+
+
+def _agent_settings(*, max_page_size: int = 25):
+    """Build an ApiConfig stand-in with configurable max_page_size."""
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        max_page_size=max_page_size,
+        credential_model_catalogs={"openrouter": "catalog"},
+    )
+
+
+def _roster_entry(name: str, model_count: int = 0):
+    """Build a valid AgentRosterRead entry with *model_count* models."""
+    from ge_api.schemas import (
+        AgentCatalogModelRead,
+        AgentModelCatalogRead,
+        AgentRosterRead,
+        HarnessRoutingRead,
+    )
+
+    models = [
+        AgentCatalogModelRead(
+            provider_model_id=f"acme/m-{index}",
+            harbor_model_name=f"openrouter/acme/m-{index}",
+            display_name=f"M {index}",
+            is_free=False,
+            available=True,
+        )
+        for index in range(model_count)
+    ]
+    return AgentRosterRead(
+        name=name,
+        state="available",
+        credential_provider=None,
+        credential_kinds=[],
+        satisfying_credential_id=None,
+        satisfying_credential_source=None,
+        reason=None,
+        model_catalog=AgentModelCatalogRead(
+            state="gateway_proven",
+            choices=[m.harbor_model_name for m in models],
+            models=models,
+            provider_total=len(models),
+        ),
+        routing=HarnessRoutingRead(
+            classification="shared-routing",
+            routing_mechanism="resolved_model_connection",
+            accepted_providers=["openrouter"],
+            model_name_separator="/",
+            credential_channel="model_connection",
+            source_sha256="proof",
+            gateway_blocker=None,
+            gateway_smoke_proven=True,
+            gateway_smoke_model=None,
+            evidence_freshness="fresh",
+            evidence_error=None,
+        ),
+    )
+
+
+def _catalog_model(slug: str, *, free: bool = False):
+    """Build a CatalogModel domain object for gateway/OpenRouter tests."""
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from ge_core.ports.model_gateway import CatalogModel, ModelPrice
+
+    price = ModelPrice(
+        input_usd_per_token=Decimal(0 if free else "0.001"),
+        output_usd_per_token=Decimal(0 if free else "0.002"),
+        observed_at=datetime(2026, 11, 2, tzinfo=UTC),
+    )
+    return CatalogModel(
+        provider_model_id=slug,
+        harbor_model_name=f"openrouter/{slug}",
+        display_name=slug,
+        price=price,
+    )
+
+
+def test_agent_catalog_handler_calls_list_agent_catalog(monkeypatch) -> None:
+    """agent_catalog delegates directly to list_agent_catalog."""
+    sentinel = object()
+    monkeypatch.setattr(agents, "list_agent_catalog", lambda: sentinel)
+
+    assert agents.agent_catalog(_agent_principal()) is sentinel
+
+
+async def test_list_agents_validation_errors(monkeypatch) -> None:
+    """Unknown agent raises 404 and version without agent raises 422."""
+    import pytest
+    from fastapi import BackgroundTasks
+
+    monkeypatch.setattr(
+        agents,
+        "native_agent_definitions",
+        lambda: (SimpleNamespace_name("codex"),),
+    )
+
+    with pytest.raises(HTTPException) as not_found:
+        await agents.list_agents(
+            _agent_principal(),
+            object(),
+            _agent_settings(),
+            object(),
+            object(),
+            _agent_services(),
+            _agent_request(),
+            BackgroundTasks(),
+            agent="missing-agent",
+        )
+    assert not_found.value.status_code == 404
+    assert not_found.value.detail == "no native agent 'missing-agent'"
+
+    with pytest.raises(HTTPException) as need_agent:
+        await agents.list_agents(
+            _agent_principal(),
+            object(),
+            _agent_settings(),
+            object(),
+            object(),
+            _agent_services(),
+            _agent_request(),
+            BackgroundTasks(),
+            version="1.0.0",
+        )
+    assert need_agent.value.status_code == 422
+    assert need_agent.value.detail == "version needs the agent it picks"
+
+
+def SimpleNamespace_name(name: str):
+    """Return a minimal object with a `.name` attribute."""
+    from types import SimpleNamespace
+
+    return SimpleNamespace(name=name)
+
+
+async def test_list_agents_freeze_versions_and_errors(monkeypatch) -> None:
+    """Version picks freeze eligible harnesses and map bad versions to 422."""
+    import pytest
+    from fastapi import BackgroundTasks
+
+    from ge_api.services.harness_releases import UncatalogedHarnessVersion
+    from ge_api.services.model_catalogs import ListingVersionRefused
+
+    monkeypatch.setattr(
+        agents, "native_agent_definitions", lambda: (SimpleNamespace_name("codex"),)
+    )
+    monkeypatch.setattr(agents, "harness_release", lambda name: object())
+    monkeypatch.setattr(agents, "get_sessionmaker", lambda: "default-maker")
+
+    seen_freeze: dict[str, object] = {}
+
+    async def fake_freeze(sess, *, harnesses, requested, enabled):
+        seen_freeze.update(
+            {
+                "sess": sess,
+                "harnesses": harnesses,
+                "requested": requested,
+                "enabled": enabled,
+            }
+        )
+
+    seen_reprobe: dict[str, object] = {}
+
+    async def fake_reprobe(
+        sess, secrets, cfg, proxy, *, user_id, defer, sessions, transport, resolver
+    ):
+        del sess, secrets, cfg, proxy, user_id, defer, transport, resolver
+        seen_reprobe["sessions"] = sessions
+
+    async def fake_endpoint_catalog(*args, **kwargs):
+        del args, kwargs
+        return object()
+
+    async def fake_roster(*args, **kwargs):
+        del args, kwargs
+        return [_roster_entry("codex")]
+
+    monkeypatch.setattr(agents, "freeze_harness_versions", fake_freeze)
+    monkeypatch.setattr(agents, "reprobe_stale_endpoints", fake_reprobe)
+    monkeypatch.setattr(agents, "may_spend_owner_keys", lambda p, s: False)
+    monkeypatch.setattr(agents, "endpoint_catalog", fake_endpoint_catalog)
+    monkeypatch.setattr(agents, "list_agent_roster", fake_roster)
+
+    out = await agents.list_agents(
+        _agent_principal(),
+        "sess",
+        _agent_settings(),
+        object(),
+        object(),
+        _agent_services(harness_versions_enabled=True),
+        _agent_request(),
+        BackgroundTasks(),
+        agent="codex",
+        version="2.0.0",
+    )
+    assert seen_freeze == {
+        "sess": "sess",
+        "harnesses": ("codex",),
+        "requested": {"codex": "2.0.0"},
+        "enabled": True,
+    }
+    assert seen_reprobe == {"sessions": "default-maker"}
+    assert [item.name for item in out.items] == ["codex"]
+
+    async def fail_freeze(*args, **kwargs):
+        del args, kwargs
+        raise UncatalogedHarnessVersion("codex", "9.9.9")
+
+    monkeypatch.setattr(agents, "freeze_harness_versions", fail_freeze)
+    with pytest.raises(HTTPException) as bad_release:
+        await agents.list_agents(
+            _agent_principal(),
+            "sess",
+            _agent_settings(),
+            object(),
+            object(),
+            _agent_services(harness_versions_enabled=True),
+            _agent_request(),
+            BackgroundTasks(),
+            agent="codex",
+            version="9.9.9",
+        )
+    assert bad_release.value.status_code == 422
+    assert bad_release.value.detail == "codex has no release '9.9.9'"
+
+    async def fail_roster(*args, **kwargs):
+        del args, kwargs
+        raise ListingVersionRefused("pinned release refused")
+
+    # Independent guards: versions_enabled=False, harness_release=None, version=None
+    monkeypatch.setattr(agents, "list_agent_roster", fake_roster)
+    for cfg_versions, release_val, req_version in (
+        (False, object(), "1.0.0"),
+        (True, None, "1.0.0"),
+        (True, object(), None),
+    ):
+        monkeypatch.setattr(agents, "harness_release", lambda name, _v=release_val: _v)
+        page_guard = await agents.list_agents(
+            _agent_principal(),
+            "sess",
+            _agent_settings(max_page_size=50),
+            object(),
+            object(),
+            _agent_services(
+                harness_versions_enabled=cfg_versions,
+                cheaperinference_byok_enabled=False,
+            ),
+            _agent_request(),
+            BackgroundTasks(),
+            agent="codex",
+            version=req_version,
+            limit=5,
+        )
+        assert page_guard.limit == 5
+
+    monkeypatch.setattr(agents, "list_agent_roster", fail_roster)
+    with pytest.raises(HTTPException) as listing_refused:
+        await agents.list_agents(
+            _agent_principal(),
+            "sess",
+            _agent_settings(),
+            object(),
+            object(),
+            _agent_services(harness_versions_enabled=False),
+            _agent_request(),
+            BackgroundTasks(),
+            agent="codex",
+            version="1.0.0",
+        )
+    assert listing_refused.value.status_code == 422
+    assert listing_refused.value.detail == "pinned release refused"
+
+
+async def test_list_agents_gateway_models_paging_compact_and_defer(
+    monkeypatch,
+) -> None:
+    """list_agents clamps limit, gathers gateway rows, and dedupes models."""
+    from uuid import UUID
+
+    import pytest
+    from fastapi import BackgroundTasks
+
+    gw_model = _catalog_model("acme/gw")
+    self_hosted = object()
+    state_maker = object()
+    transport = object()
+    resolver = object()
+    cred_id = UUID(int=7)
+    recorded: dict[str, object] = {}
+
+    async def fake_reprobe(
+        sess,
+        secrets,
+        cfg,
+        proxy,
+        *,
+        user_id,
+        defer,
+        sessions,
+        transport,
+        resolver,
+    ):
+        del secrets, cfg, proxy
+        recorded["reprobe"] = {
+            "sess": sess,
+            "user_id": user_id,
+            "defer": defer,
+            "sessions": sessions,
+            "transport": transport,
+            "resolver": resolver,
+        }
+
+    async def fake_stored_gateway(sess, provider_id: str, *, gateway_id: str):
+        del sess
+        recorded.setdefault("gw_providers", []).append((provider_id, gateway_id))
+        return [gw_model] if provider_id == "openrouter" else None
+
+    async def fake_endpoint_catalog(sess, *, user_id: str):
+        del sess, user_id
+        return self_hosted
+
+    async def fake_roster(sess, **kwargs):
+        recorded["roster_call"] = (sess, kwargs)
+        shared = _roster_entry("codex", model_count=2)
+        second = _roster_entry("goose", model_count=2)
+        third = _roster_entry("nop", model_count=2)
+        return [shared, second, third]
+
+    monkeypatch.setattr(agents, "reprobe_stale_endpoints", fake_reprobe)
+    monkeypatch.setattr(agents, "may_spend_owner_keys", lambda p, s: True)
+    monkeypatch.setattr(
+        agents, "gateway_providers", lambda: ("openrouter", "cheaperinference")
+    )
+    monkeypatch.setattr(agents, "stored_gateway_models", fake_stored_gateway)
+    monkeypatch.setattr(agents, "endpoint_catalog", fake_endpoint_catalog)
+    monkeypatch.setattr(agents, "list_agent_roster", fake_roster)
+    monkeypatch.setattr(
+        agents,
+        "get_sessionmaker",
+        lambda: pytest.fail("get_sessionmaker called with app.state.sessionmaker set"),
+    )
+
+    bg = BackgroundTasks()
+    page = await agents.list_agents(
+        _agent_principal("owner-1"),
+        "db",
+        _agent_settings(max_page_size=2),
+        "cats",
+        "reg",
+        _agent_services(
+            harness_versions_enabled=False,
+            cheaperinference_byok_enabled=True,
+        ),
+        _agent_request(
+            sessionmaker=state_maker,
+            endpoint_transport=transport,
+            endpoint_resolver=resolver,
+        ),
+        bg,
+        limit=10,
+        offset=1,
+        compact_models=True,
+        defer_models=False,
+        plugin_picks=False,
+        credential=[cred_id],
+    )
+
+    assert recorded["reprobe"] == {
+        "sess": "db",
+        "user_id": "owner-1",
+        "defer": bg.add_task,
+        "sessions": state_maker,
+        "transport": transport,
+        "resolver": resolver,
+    }
+    assert recorded["gw_providers"] == [
+        ("openrouter", "http://gateway.test"),
+        ("cheaperinference", "http://gateway.test"),
+    ]
+    _, roster_kw = recorded["roster_call"]
+    assert roster_kw["platform_gateway_available"] is True
+    assert roster_kw["platform_gateway_models"] == (gw_model,)
+    assert roster_kw["self_hosted_catalog"] is self_hosted
+    assert roster_kw["cheaperinference_byok_enabled"] is True
+    assert roster_kw["harness_versions_enabled"] is False
+    assert roster_kw["include_models"] is True
+    assert roster_kw["credential_ids"] == frozenset({cred_id})
+    assert page.limit == 2
+    assert page.offset == 1
+    assert page.total == 3
+    assert [item.name for item in page.items] == ["goose", "nop"]
+    assert "shared_models" in page.model_fields_set
+    assert "models_deferred" not in page.model_fields_set
+
+
+@pytest.mark.parametrize(
+    ("defer_models", "owner_keys", "plugin_picks", "has_lc", "has_proxy"),
+    [
+        (True, True, False, True, True),
+        (False, False, False, True, True),
+        (False, True, True, True, True),
+        (False, True, False, False, True),
+        (False, True, False, True, False),
+    ],
+)
+async def test_list_agents_skips_platform_gateway_when_gated_off(
+    monkeypatch,
+    defer_models: bool,
+    owner_keys: bool,
+    plugin_picks: bool,
+    has_lc: bool,
+    has_proxy: bool,
+) -> None:
+    """Platform gateway models are skipped when any gating flag is false."""
+    from fastapi import BackgroundTasks
+
+    seen_kw: dict[str, object] = {}
+
+    async def no_stored(*args, **kwargs):
+        raise AssertionError("stored_gateway_models must not be called")
+
+    async def fake_roster(sess, **kwargs):
+        del sess
+        seen_kw.update(kwargs)
+        return [_roster_entry("nop", model_count=0)]
+
+    monkeypatch.setattr(agents, "get_sessionmaker", lambda: "maker")
+    monkeypatch.setattr(
+        agents, "reprobe_stale_endpoints", lambda *a, **kw: _async_val(None)
+    )
+    monkeypatch.setattr(agents, "may_spend_owner_keys", lambda p, s: owner_keys)
+    monkeypatch.setattr(agents, "stored_gateway_models", no_stored)
+    monkeypatch.setattr(
+        agents, "endpoint_catalog", lambda *a, **kw: _async_val(object())
+    )
+    monkeypatch.setattr(agents, "list_agent_roster", fake_roster)
+
+    page = await agents.list_agents(
+        _agent_principal(),
+        "db",
+        _agent_settings(max_page_size=50),
+        "cats",
+        "reg",
+        _agent_services(
+            gateway_route_lifecycle=object() if has_lc else None,
+            has_proxy=has_proxy,
+        ),
+        _agent_request(),
+        BackgroundTasks(),
+        compact_models=True,
+        defer_models=defer_models,
+        plugin_picks=plugin_picks,
+    )
+    assert seen_kw["platform_gateway_models"] == ()
+    assert seen_kw["platform_gateway_available"] is has_lc
+    assert seen_kw["include_models"] is (not defer_models)
+    assert "shared_models" not in page.model_fields_set
+    if defer_models:
+        assert page.models_deferred is True
+        assert "models_deferred" in page.model_fields_set
+    else:
+        assert "models_deferred" not in page.model_fields_set
+
+
+async def test_search_openrouter_models_clamps_filters_and_pages(monkeypatch) -> None:
+    """search_openrouter_models clamps limit, filters models, and keeps metadata."""
+    from datetime import UTC, datetime
+
+    from ge_core.models.credential import CredentialProvider
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogUnavailableReason,
+        ModelCatalog,
+    )
+
+    observed = datetime(2026, 11, 2, tzinfo=UTC)
+    fresh_until = datetime(2026, 11, 2, 1, tzinfo=UTC)
+    stale_until = datetime(2026, 11, 2, 2, tzinfo=UTC)
+    models = (
+        _catalog_model("acme/paid", free=False),
+        _catalog_model("acme/free-a", free=True),
+        _catalog_model("acme/free-b", free=True),
+        _catalog_model("acme/free-c", free=True),
+    )
+    catalog = ModelCatalog(
+        provider=CredentialProvider.OPENROUTER,
+        credential_id=None,
+        endpoint="https://openrouter.ai/api/v1/models",
+        freshness=CatalogFreshness.STALE,
+        models=models,
+        observed_at=observed,
+        fresh_until=fresh_until,
+        stale_until=stale_until,
+        provider_total=99,
+        reason=CatalogUnavailableReason.PROVIDER_UNAVAILABLE,
+    )
+    seen: dict[str, object] = {}
+
+    async def fake_single(sess, catalogs, provider: str, *, user_id: str):
+        seen["single"] = (sess, catalogs, provider, user_id)
+        return catalog
+
+    monkeypatch.setattr(agents, "single_provider_catalog", fake_single)
+
+    out = await agents.search_openrouter_models(
+        _agent_principal("u-or"),
+        "db",
+        _agent_settings(max_page_size=2),
+        "cat-svc",
+        q="free",
+        free_only=True,
+        limit=50,
+        offset=1,
+    )
+
+    assert seen["single"] == ("db", "cat-svc", "openrouter", "u-or")
+    assert out.limit == 2
+    assert out.offset == 1
+    assert out.total == 3
+    assert out.provider_total == 99
+    assert out.freshness == CatalogFreshness.STALE
+    assert out.reason == CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+    assert out.observed_at == observed
+    assert out.fresh_until == fresh_until
+    assert out.stale_until == stale_until
+    assert len(out.items) == 2
+    assert [item.provider_model_id for item in out.items] == [
+        "acme/free-b",
+        "acme/free-c",
+    ]
+    assert out.has_more is False
+
+    unclamped = await agents.search_openrouter_models(
+        _agent_principal("u-or"),
+        "db",
+        _agent_settings(max_page_size=25),
+        "cat-svc",
+        limit=1,
+        offset=0,
+    )
+    assert unclamped.limit == 1
+    assert len(unclamped.items) == 1
+    assert unclamped.has_more is True
+
+
+async def _async_val(value):
+    """Awaitable helper returning *value* for terse monkeypatches."""
+    return value
