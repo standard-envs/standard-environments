@@ -312,9 +312,15 @@ class _Store:
         members: Iterable[_Member] = (),
         unedited: Iterable[UUID] = (),
         benchmark: CustomBenchmark | None = None,
+        unadmitted: Iterable[Task] = (),
     ) -> None:
-        """Hold the catalog, the live members and the benchmark, and patch them in."""
-        self.catalog = {task.task_id: (task, "Ledgers") for task in catalog}
+        """Hold the catalog, its *unadmitted* tasks that cannot run, the live members
+        and the benchmark, and patch them in."""
+        unadmitted = list(unadmitted)
+        self.catalog = {
+            task.task_id: (task, "Ledgers") for task in (*catalog, *unadmitted)
+        }
+        self.unadmitted = {task.task_id for task in unadmitted}
         self.members = {row.task_id: row for row in members}
         self.unedited = set(unedited)
         self.benchmark = benchmark
@@ -346,11 +352,12 @@ class _Store:
         *,
         include_not_runnable: bool = False,
     ) -> dict[UUID, tuple[Task, str]]:
-        """The asked tasks a search could return."""
+        """The asked tasks a search returns, those that cannot run only if asked."""
         return {
             task_id: self.catalog[task_id]
             for task_id in task_ids
             if task_id in self.catalog
+            and (include_not_runnable or task_id not in self.unadmitted)
         }
 
     async def _member_rows(

@@ -174,15 +174,22 @@ async def test_a_list_the_benchmark_form_would_refuse_is_not_stored(
         ("twice", [], "A task may appear only once"),
         ("none", [], "A list needs at least one task"),
         ("outside", [], "Not current, public and admitted: "),
+        ("unadmitted", [], "Not current, public and admitted: "),
     ],
 )
 async def test_a_list_of_unusable_picks_is_refused(
     monkeypatch: pytest.MonkeyPatch, picks: str, keep: list[UUID], detail: str
 ) -> None:
-    """A repeated pick, an empty list and a pick outside the catalog are refused."""
+    """A repeated pick, an empty list, and a pick outside the catalog or unable to run
+    are refused."""
     pick = _task("ledger")
-    _Store(monkeypatch, catalog=[] if picks == "outside" else [pick])
-    chosen = {"twice": [pick, pick], "none": [], "outside": [pick]}[picks]
+    usable = picks in ("twice", "none")
+    _Store(
+        monkeypatch,
+        catalog=[pick] if usable else [],
+        unadmitted=[pick] if picks == "unadmitted" else [],
+    )
+    chosen = {"twice": [pick, pick], "none": []}.get(picks, [pick])
     session = _Session()
 
     with pytest.raises(HTTPException) as refused:
@@ -577,6 +584,33 @@ async def test_a_pick_that_left_the_catalog_names_only_an_admitted_successor(
         },
     }
     assert answer["status"] == "built"
+
+
+async def test_a_pick_or_successor_that_cannot_run_is_neither_forked_nor_named(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A public pick that can no longer run is stale rather than forked, and a public
+    successor that cannot run is not named, so a build adds only tasks that can run."""
+    current, blocked, replaced = _task("current"), _task("blocked"), _task("replaced")
+    successor = _task("successor")
+    store = _Store(
+        monkeypatch,
+        catalog=[current],
+        unadmitted=[blocked, successor],
+        benchmark=_benchmark(),
+    )
+    store.forks = {task.task_id: _fork(task) for task in (current, blocked)}
+    chat = _conversation()
+    listing = _stored_list(chat, [current, blocked, replaced])
+    chain = [_Chain(replaced.task_id, successor.task_id, successor.qualified_name)]
+
+    answer, _ = await _build(store, chat, [listing], listing, executes=[chain])
+
+    assert store.orders == [[store.forks[current.task_id].task_id]]
+    assert answer["stale"] == {
+        str(task.task_id): {"status": "stale", "successor_id": None, "successor": None}
+        for task in (blocked, replaced)
+    }
 
 
 @pytest.mark.parametrize(

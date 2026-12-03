@@ -65,9 +65,9 @@ async def test_only_a_builder_operation_is_dispatched() -> None:
 def _readable(
     monkeypatch: pytest.MonkeyPatch, root: Path, task: Task, bundle: dict[str, bytes]
 ) -> None:
-    """Serve *task* from the catalog and *bundle*, written under *root*, as storage
-    serves it: a manifest tree to resolve paths in and its files by path."""
-    _Store(monkeypatch, catalog=[task])
+    """Serve *task* as a public task that cannot run, and *bundle*, written under
+    *root*, as storage serves it: a manifest tree to resolve paths in and its files."""
+    _Store(monkeypatch, unadmitted=[task])
     for path, data in bundle.items():
         (root / path).parent.mkdir(parents=True, exist_ok=True)
         (root / path).write_bytes(data)
@@ -453,10 +453,10 @@ async def test_task_times_takes_either_tasks_or_one_benchmark(
 async def test_asked_task_times_answer_each_task_once_and_name_the_rest(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A repeated task answers once, a task with no runs answers no figures, figures
-    round to a tenth, and a task outside the catalog is named apart."""
+    """Each task answers once, runnable or not, with figures rounded to a tenth (none
+    without runs), and a task outside the catalog is named apart."""
     timed, untimed, outside = _task("timed"), _task("untimed"), _task("outside")
-    _Store(monkeypatch, catalog=[timed, untimed])
+    _Store(monkeypatch, catalog=[timed], unadmitted=[untimed])
 
     async def run_times(_db: object, task_ids: list[UUID]) -> dict[UUID, RunTimes]:
         """Runs for the timed task only."""
