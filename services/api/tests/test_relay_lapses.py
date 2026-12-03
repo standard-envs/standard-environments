@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,6 +12,7 @@ from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
+from endpoint_reads_support import MemoryStore, endpoint_session, session_factory
 from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import EndpointModel, ModelEndpoint, RelaySlot
@@ -19,6 +21,7 @@ from ge_api.services.ask_consumer import FIRST_BACKOFF_SECONDS, LAST_BACKOFF_SEC
 from ge_api.services.endpoints import RELAY_LIVE
 from ge_api.services.relay_plugin import PluginOp, PluginRequest
 from ge_api.services.worker_wakes import LIVE_CHANNEL, QUEUE_CHANNEL, WorkerWakes
+from ge_core.adapters.self_hosted_probe import HttpResponse
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
 
 
@@ -1082,3 +1085,315 @@ def test_a_relay_that_has_never_been_probed_is_not_reprobed(
     """A relay with no probe time is not treated as stale."""
     endpoint = _due(monkeypatch, last_probe_at=None)
     assert endpoints._reprobe_candidate(endpoint, _FRESH) is False
+
+
+# Review note: these session cases stay in this file. The STA-272D ruling adds
+# them where endpoints are already covered. The re-probe WHERE and the advisory
+# locks are executed, not pinned: the session answers by the selected column,
+# and the asserts are the ids, the count, and the refusal.
+_KEY = "sk-made-up-key"
+
+
+def _relay_settings(ca_file: str, *, enabled: bool = True) -> Any:
+    """Relay settings complete enough to register, apart from *enabled*."""
+    return SimpleNamespace(
+        relay=SimpleNamespace(
+            enabled=enabled,
+            public_host="relay.made-up.example",
+            public_port=7000,
+            internal_host="relay.internal",
+            tls_ca_file=ca_file,
+            port_range="40000-40002",
+        )
+    )
+
+
+def _ca_file(tmp_path: Path) -> str:
+    """A PEM file the relay registration check accepts."""
+    path = tmp_path / "ca.pem"
+    path.write_text("-----BEGIN CERTIFICATE-----\nmade-up\n", encoding="utf-8")
+    return str(path)
+
+
+async def _register(
+    session: Any, store: MemoryStore, settings: Any, **kwargs: Any
+) -> Any:
+    """Register one endpoint for a fixed user, with no gateway proxy."""
+    return await endpoints.create_endpoint(
+        session,
+        store,
+        settings,
+        user_id="owner",
+        label=None,
+        **kwargs,
+    )
+
+
+class _AskedTransport:
+    """Records each probe request and then times out, so no server is contacted."""
+
+    def __init__(self) -> None:
+        """Start with no requests."""
+        self.asked: list[str] = []
+
+    async def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: Mapping[str, str],
+        resolved_ip: str,
+        server_hostname: str,
+        json_body: Mapping[str, Any] | None = None,
+    ) -> HttpResponse:
+        """Remember *url* and time out before a response is read."""
+        del method, headers, resolved_ip, server_hostname, json_body
+        self.asked.append(url)
+        raise TimeoutError
+
+
+class _PublicResolver(endpoints.Resolver):
+    """Resolves every host to one public address."""
+
+    async def resolve(self, host: str) -> tuple[str, ...]:
+        """One globally routable address, so a public URL is allowed to be probed."""
+        del host
+        return ("1.1.1.1",)
+
+
+def _public_endpoint(**overrides: object) -> ModelEndpoint:
+    """A public endpoint row a re-probe read returns."""
+    endpoint = _relay_endpoint(
+        status=EndpointStatus.CONNECTED, access=EndpointAccess.PUBLIC_URL
+    )
+    endpoint.public_url = "https://made-up.example/v1"
+    endpoint.slot = None
+    endpoint.connector_secret_ref = None
+    endpoint.revoked_at = None
+    endpoint.probe_reason = None
+    endpoint.probe_requested_at = None
+    endpoint.last_probe_at = _MOMENT - endpoints.CATALOG_FRESH - timedelta(seconds=1)
+    for key, value in overrides.items():
+        setattr(endpoint, key, value)
+    return endpoint
+
+
+# Review note: the no-time claim needs the claim instant and one minute later,
+# because _claim_left reads the clock again. A lost claim's fall-through needs
+# one later moment inside the fresh window, so refresh stands down. Extra reads
+# stay on the last moment.
+def _moments(monkeypatch: pytest.MonkeyPatch, moments: list[datetime]) -> None:
+    """Make the endpoint clock return each moment, then stay on the last one."""
+    pending = iter(moments)
+    last = moments[-1]
+
+    def now(_tz: object = None) -> datetime:
+        """The next scripted moment."""
+        nonlocal last
+        last = next(pending, last)
+        return last
+
+    monkeypatch.setattr(endpoints, "datetime", SimpleNamespace(now=now))
+
+
+async def test_a_refused_public_url_leaves_no_secret() -> None:
+    """A public URL the policy rejects is refused and its key is destroyed."""
+    store = MemoryStore()
+    with pytest.raises(endpoints.EndpointRefused, match="HTTPS origin"):
+        await _register(
+            endpoint_session(),
+            store,
+            _host_settings(),
+            access=EndpointAccess.PUBLIC_URL,
+            public_url="http://made-up.example/v1",
+            upstream_api_key=_KEY,
+        )
+    assert store.held == {}
+    assert store.destroyed == store.issued
+    assert store.issued
+
+
+async def test_a_public_endpoint_needs_an_https_url() -> None:
+    """A public endpoint with no URL is refused before a row is inserted."""
+    with pytest.raises(
+        endpoints.EndpointRefused, match="a public endpoint needs its HTTPS URL"
+    ):
+        await _register(
+            endpoint_session(),
+            MemoryStore(),
+            _host_settings(),
+            access=EndpointAccess.PUBLIC_URL,
+            public_url="",
+        )
+
+
+async def test_a_public_endpoint_keeps_its_validated_url() -> None:
+    """A public registration keeps the stripped URL and no connector bundle."""
+    endpoint, bundle = await _register(
+        endpoint_session(),
+        MemoryStore(),
+        _host_settings(),
+        access=EndpointAccess.PUBLIC_URL,
+        public_url="https://made-up.example/v1/",
+    )
+    assert bundle is None
+    assert endpoint.public_url == "https://made-up.example/v1"
+    assert endpoint.label == "Public model server"
+
+
+async def test_a_relay_endpoint_is_refused_when_the_relay_is_off(
+    tmp_path: Path,
+) -> None:
+    """A relay registration is refused while the platform relay is disabled."""
+    with pytest.raises(endpoints.EndpointRefused, match="relay is not configured"):
+        await _register(
+            endpoint_session(port=40000),
+            MemoryStore(),
+            _relay_settings(_ca_file(tmp_path), enabled=False),
+            access=EndpointAccess.RELAY,
+            local_port=11434,
+        )
+
+
+async def test_a_relay_endpoint_needs_a_local_port(tmp_path: Path) -> None:
+    """A relay registration without a local port is refused."""
+    with pytest.raises(
+        endpoints.EndpointRefused, match="needs the server's local port"
+    ):
+        await _register(
+            endpoint_session(port=40000),
+            MemoryStore(),
+            _relay_settings(_ca_file(tmp_path)),
+            access=EndpointAccess.RELAY,
+            local_port=0,
+        )
+
+
+async def test_a_relay_endpoint_carries_the_assigned_port(tmp_path: Path) -> None:
+    """The bundle reports the port the slot read returned."""
+    store = MemoryStore()
+    endpoint, bundle = await _register(
+        endpoint_session(port=40000),
+        store,
+        _relay_settings(_ca_file(tmp_path)),
+        access=EndpointAccess.RELAY,
+        local_port=11434,
+    )
+    assert bundle is not None
+    # Review note: 40000 is the port the unpatched slot read returns. Setting
+    # assigned_port to 0, or adding one to it, fails this assert.
+    assert bundle.assigned_port == 40000
+    assert bundle.relay_host == "relay.made-up.example"
+    assert "BEGIN CERTIFICATE" in bundle.ca_pem
+    ref = endpoint.connector_secret_ref
+    assert ref == store.issued[0]
+    assert store.held[ref] in bundle.frpc_toml
+    assert endpoint.label == "Self-hosted server"
+    assert store.destroyed == []
+
+
+async def test_a_stale_endpoint_is_handed_to_defer() -> None:
+    """Each id the stale read returns is handed to defer."""
+    endpoint_id = uuid4()
+    handed: list[Any] = []
+    result = await endpoints.reprobe_stale_endpoints(
+        endpoint_session(endpoint_ids=[endpoint_id]),
+        MemoryStore(),
+        _host_settings(),
+        None,
+        user_id="owner",
+        defer=lambda *_args: handed.append(_args),
+        sessions=session_factory(endpoint_session()),
+    )
+    assert result == 1
+    assert [item[2] for item in handed] == [f"re-probe of {endpoint_id}"]
+    assert endpoint_id in handed[0][1].args
+
+
+async def test_reprobe_reports_how_many_endpoints_it_hands_off() -> None:
+    """The count matches the stale ids, and each id is bound into its deferred call."""
+    ids = [uuid4(), uuid4()]
+    handed: list[Any] = []
+    result = await endpoints.reprobe_stale_endpoints(
+        endpoint_session(endpoint_ids=ids),
+        MemoryStore(),
+        _host_settings(),
+        None,
+        user_id="owner",
+        defer=lambda *_args: handed.append(_args),
+        sessions=session_factory(endpoint_session()),
+    )
+    assert result == 2
+    assert [arg for item in handed for arg in item[1].args if arg in ids] == ids
+
+
+async def _reprobe(
+    monkeypatch: pytest.MonkeyPatch,
+    endpoint: ModelEndpoint,
+    *,
+    claim: Any,
+    moments: list[datetime],
+) -> _AskedTransport:
+    """Run one re-probe of *endpoint* and return the transport it could ask."""
+    _moments(monkeypatch, moments)
+    transport = _AskedTransport()
+    session = endpoint_session(endpoint=endpoint, claim=claim)
+    await endpoints._reprobe(
+        session_factory(session),
+        MemoryStore(),
+        _host_settings(),
+        None,
+        endpoint.endpoint_id,
+        user_id=endpoint.user_id,
+        gate=asyncio.Semaphore(1),
+        transport=transport,
+        resolver=_PublicResolver(),
+    )
+    return transport
+
+
+async def test_a_revoked_endpoint_is_not_probed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A revoked endpoint is left alone and its server is not asked."""
+    endpoint = _public_endpoint(revoked_at=_MOMENT, status=EndpointStatus.REVOKED)
+    transport = await _reprobe(
+        monkeypatch, endpoint, claim=endpoint.endpoint_id, moments=[_MOMENT]
+    )
+    assert transport.asked == []
+    assert endpoint.probe_requested_at is None
+
+
+async def test_a_claim_another_process_holds_is_not_probed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A claim update that matches nothing does not probe."""
+
+    # Review note: the lost claim is the update returning nothing. _unclaimed is
+    # SQL, so it stays executed, not pinned (STA-272D). A database test is barred.
+    endpoint = _public_endpoint()
+    not_due = _MOMENT - timedelta(seconds=1)
+    transport = await _reprobe(
+        monkeypatch,
+        endpoint,
+        claim=None,
+        moments=[_MOMENT, _MOMENT, _MOMENT, _MOMENT, not_due],
+    )
+    assert transport.asked == []
+    assert endpoint.probe_requested_at is None
+
+
+async def test_a_claim_with_no_time_left_is_released(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A claim that used its probe budget is cleared and the server is not asked."""
+    endpoint = _public_endpoint()
+    later = _MOMENT + endpoints.REPROBE_BACKOFF / 2
+    transport = await _reprobe(
+        monkeypatch,
+        endpoint,
+        claim=endpoint.endpoint_id,
+        moments=[_MOMENT, _MOMENT, later],
+    )
+    assert transport.asked == []
+    assert endpoint.probe_requested_at is None
