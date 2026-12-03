@@ -1217,6 +1217,24 @@ def test_an_api_key_generation_with_no_gateway_address_is_refused(
     assert seen == [] and not list(tmp_path.glob(".plugin-api-key"))
 
 
+def test_session_command_sets_shared_corepack_home(tmp_path, monkeypatch):
+    """Conversational sessions also use `sandbox_env`, setting `COREPACK_HOME`."""
+    from ge_core.pinned_clis import pinned_cli
+    from ge_core.plugin_exec import SANDBOX_COREPACK_HOME
+
+    seen: list[dict[str, str]] = []
+    monkeypatch.delenv("COREPACK_HOME", raising=False)
+    monkeypatch.setattr(
+        runtime, "sandboxed", lambda command, *, home, env, launcher: seen.append(env)
+    )
+
+    runtime._session_command(
+        order(), "x", pinned_cli("codex"), tmp_path, Path("codex"), Path("launcher")
+    )
+
+    assert seen[0]["COREPACK_HOME"] == SANDBOX_COREPACK_HOME
+
+
 def _broker_answering(respond) -> runtime.Broker:
     """A broker whose API answers through *respond*."""
     broker = runtime.Broker(order(), "capability")

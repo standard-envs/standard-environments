@@ -25,7 +25,6 @@ from ge_core.conversation_tools import DEFAULT_PLUGIN, tool_spec
 from ge_core.native_trace import mask_text as _masked
 from ge_core.pinned_clis import (
     PinnedCli,
-    child_env,
     open_plain_file,
     pinned_cli,
     plugin_binary,
@@ -33,7 +32,6 @@ from ge_core.pinned_clis import (
 from ge_core.plugin_atif import mask_trajectory
 from ge_core.plugin_exec import (
     SANDBOX,
-    SANDBOX_PATH,
     WORK_DIR,
     CredentialKind,
     _converter,
@@ -43,6 +41,7 @@ from ge_core.plugin_exec import (
     mask_native,
     plugin_home,
     routed_env,
+    sandbox_env,
     sandboxed,
     write_gateway_files,
 )
@@ -480,7 +479,7 @@ def _session_command(
 ) -> list[str]:
     """Build the isolated command, exposing API keys only through its private home."""
     assert row.run is not None
-    env = {**child_env(row, home), "PATH": SANDBOX_PATH}
+    env = sandbox_env(row, home)
     env.update(
         routed_env(
             row.run,
