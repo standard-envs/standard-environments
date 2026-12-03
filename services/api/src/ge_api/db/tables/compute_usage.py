@@ -440,3 +440,57 @@ class ComputeUsageMonthAsk(Base):
         sa.BigInteger, sa.Identity(always=True), primary_key=True
     )
     month: Mapped[str] = mapped_column(sa.Text, nullable=False, index=True)
+    owner_key: Mapped[str] = mapped_column(
+        sa.Text, nullable=False, server_default=sa.text("'audience:owner'")
+    )
+
+
+class ComputeUsageMonthView(Base):
+    """The owner's stored month aggregates, before applying the current markup."""
+
+    __tablename__ = "compute_usage_month_views"
+
+    month: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    listed: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
+    document: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    version: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    owner_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    computed_at: Mapped[datetime] = created_at()
+
+
+class ComputeUsageViewAsk(Base):
+    """An append-only request to rebuild one month, or all months when null."""
+
+    __tablename__ = "compute_usage_view_asks"
+
+    ask_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.Identity(always=True), primary_key=True
+    )
+    month: Mapped[str | None] = mapped_column(sa.Text)
+    owner_key: Mapped[str] = mapped_column(
+        sa.Text, nullable=False, server_default=sa.text("'audience:owner'")
+    )
+
+
+class ComputeUsageViewState(Base):
+    """The owner's month index and whether its initial backfill has completed."""
+
+    __tablename__ = "compute_usage_view_state"
+
+    id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    ready: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
+    month_index: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, server_default=sa.text("'[]'::jsonb")
+    )
+    owner_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
+
+
+class ComputeUsageMarkupView(Base):
+    """A markup row exposed only to the owner, including future effective dates."""
+
+    __tablename__ = "compute_usage_markup_views"
+
+    markup_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    multiplier: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    effective_from: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    owner_key: Mapped[str] = mapped_column(sa.Text, nullable=False)

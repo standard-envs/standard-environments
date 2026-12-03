@@ -1,0 +1,53 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-221"
+  at: "2026-12-03T00:00:11.604789Z"
+  kind: reread
+  status: pass
+  method: "Read the changed compute-usage worker and queue paragraphs against the projection consumer, migration and focused tests; other sections were not reread."
+  details: "Record the owner-only month projections, backfill, wake and stale-data behavior."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-221"
+  at: "2026-12-03T00:00:11.604789Z"
+  kind: reread
+  status: pass
+  method: "Read the changed compute-usage worker and queue paragraphs against the projection consumer, migration and focused tests; other sections were not reread."
+  details: "Record the owner-only month projections, backfill, wake and stale-data behavior."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-221"
+  at: "2026-12-03T00:00:11.604789Z"
+  kind: reread
+  status: pass
+  method: "Read the changed compute-usage worker and queue paragraphs against the projection consumer, migration and focused tests; other sections were not reread."
+  details: "Record the owner-only month projections, backfill, wake and stale-data behavior."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-221"
+  at: "2026-12-03T00:05:13.579688Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for compute_usage_month_views, compute_usage_view_asks, compute_usage_view_state, compute_usage_markup_views and their model names; no matches. They were named through live-events or the shared tables registry; their other text was not reread."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-221"
+  at: "2026-12-03T00:05:13.579688Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for compute_usage_month_views, compute_usage_view_asks, compute_usage_view_state, compute_usage_markup_views and their model names; no matches. They were named through live-events or the shared tables registry; their other text was not reread."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-221"
+  at: "2026-12-03T00:05:13.579688Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for compute_usage_month_views, compute_usage_view_asks, compute_usage_view_state, compute_usage_markup_views and their model names; no matches. They were named through live-events or the shared tables registry; their other text was not reread."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-221-compute-usage-zero"
+  at: "2026-12-03T07:47:53.175302Z"
+  kind: reread
+  status: pass
+  method: "Reread the month-views paragraph (view state, asks, lag) against store_views and drain_asks after the blocked-month fix; other sections were not reread."
+  details: "The index and readiness now wait until no wanted month is pending; a blocked pass keeps the last stored ones."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-221-compute-usage-zero"
+  at: "2026-12-03T08:22:19.952561Z"
+  kind: reread
+  status: pass
+  method: "Reread the month-views paragraph (view state, publish gate, asks, lag) against store_views, store_month and drain_asks after the listed-month gate; other sections were not reread."
+  details: "Every pass now publishes the index only when each listed month has a stored document and no pending lines, and reads pending asks after the index."

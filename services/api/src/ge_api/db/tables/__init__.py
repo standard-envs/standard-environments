@@ -113,10 +113,14 @@ from ge_api.db.tables.compute_usage import (
     ComputeUsageAttemptNumbers,
     ComputeUsageClose,
     ComputeUsageDayAsk,
+    ComputeUsageMarkupView,
     ComputeUsageMeasurement,
     ComputeUsageMonthAsk,
     ComputeUsageMonthLines,
+    ComputeUsageMonthView,
     ComputeUsageNumberAsk,
+    ComputeUsageViewAsk,
+    ComputeUsageViewState,
 )
 from ge_api.db.tables.configuration_efforts import ConfigurationObservedEfforts
 from ge_api.db.tables.content_scans import ContentScan
@@ -458,9 +462,13 @@ __all__ = [
     "ComputeUsageClose",
     "ComputeUsageDayAsk",
     "ComputeUsageMeasurement",
+    "ComputeUsageMarkupView",
     "ComputeUsageMonthAsk",
     "ComputeUsageMonthLines",
+    "ComputeUsageMonthView",
     "ComputeUsageNumberAsk",
+    "ComputeUsageViewAsk",
+    "ComputeUsageViewState",
     "CostAttribution",
     "JobServingProvider",
     "Dataset",
