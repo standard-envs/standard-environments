@@ -11,7 +11,8 @@ import * as datasetApi from "@/data/dataset-client";
 import * as dataHooks from "@/data/hooks";
 import * as modelGroupsApi from "@/data/leaderboard-model-groups";
 import * as identityStore from "@/lib/identity-store";
-import type { ZeroDatasetPublication } from "@/lib/zero-reads";
+import type { ZeroDatasetFacetsSnapshot, ZeroDatasetPublication } from "@/lib/zero-reads";
+import { BUNDLED_TAXONOMY_REGISTRY } from "@/data/taxonomy-registry";
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
 import { openWithRetainedFailure } from "@/test/retained-failure";
@@ -19,14 +20,17 @@ import { openWithRetainedFailure } from "@/test/retained-failure";
 import { publishedLine } from "./benchmarks-index";
 import BenchmarksPage from "./page";
 
-const zeroReplica = vi.hoisted(/** Control Zero Library rows without altering REST tests. */ () => ({
+const zeroReplica = vi.hoisted(/** Control Zero Library rows and facets without altering REST tests. */ () => ({
   list: undefined as ZeroDatasetPublication[] | undefined,
+  facets: undefined as ZeroDatasetFacetsSnapshot | undefined,
 }));
 
-vi.mock("@/lib/zero-reads", /** Stub only `useZeroDatasets` so existing REST tests stay unchanged. */ async (importOriginal) => ({
+vi.mock("@/lib/zero-reads", /** Stub only dataset Zero hooks so existing REST tests stay unchanged. */ async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
   useZeroDatasets: /** Expose mocked Zero rows to `useDatasets` without a live provider. */ (enabled: boolean) =>
     enabled ? zeroReplica.list : undefined,
+  useZeroDatasetFacets: /** Expose mocked Zero facet snapshot to `useDatasetFacets` without a live provider. */ (enabled: boolean) =>
+    enabled ? zeroReplica.facets : undefined,
 }));
 
 /** Render the benchmark index with an inspectable query client. */
@@ -88,6 +92,7 @@ function collection(...items: DatasetSummary[]) {
 
 beforeEach(() => {
   zeroReplica.list = undefined;
+  zeroReplica.facets = undefined;
   window.history.replaceState(null, "", "/benchmarks");
   vi.spyOn(datasetApi, "fetchDatasetFacets").mockResolvedValue({ domains: [], capabilities: [], categories: [] });
   vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([]);
@@ -463,7 +468,8 @@ describe("BenchmarksPage", () => {
 
   it("omits REST freshness controls for Zero-backed cards and keeps them on REST", /** Guard `fromZero` suppression of `<BenchmarkFreshness>` at the index level. */ async () => {
     const fetch = vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
-    zeroReplica.list = [{
+    const fetchFacets = vi.spyOn(datasetApi, "fetchDatasetFacets").mockResolvedValue({ domains: [], capabilities: [], categories: [] });
+    const zeroRow: ZeroDatasetPublication = {
       datasetId: APEX_AGENTS.id,
       name: "mercor/apex-agents",
       version: "1.0.0",
@@ -488,19 +494,35 @@ describe("BenchmarksPage", () => {
         taskCount: 480,
         description: APEX_AGENTS.description,
       },
-    }];
+    };
+    zeroReplica.list = [zeroRow];
+    zeroReplica.facets = {
+      publications: [zeroRow],
+      pairs: [
+        { pairId: 1, datasetId: APEX_AGENTS.id, domainKey: "finance_accounting", domainLabel: "Finance & Accounting", capabilityKey: "tool_api_use", capabilityLabel: "Tool & API Use" },
+      ],
+      taxonomyVersion: BUNDLED_TAXONOMY_REGISTRY.version,
+      hasStaleMarks: false,
+      viewerOnlyMemberCount: 0,
+    };
 
+    const user = userEvent.setup();
     const zeroView = renderPage();
     expect(await screen.findByRole("heading", { level: 2, name: "Apex Agents" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Refresh now" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("combobox", { name: "Domain" }));
+    expect(screen.getByRole("option", { name: /Finance & Accounting/ })).toBeInTheDocument();
     expect(fetch).not.toHaveBeenCalled();
+    expect(fetchFacets).not.toHaveBeenCalled();
     zeroView.unmount();
 
     zeroReplica.list = undefined;
+    zeroReplica.facets = undefined;
     renderPage();
     expect(await screen.findByRole("heading", { level: 2, name: "Apex Agents" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Refresh now" })).toBeInTheDocument();
     expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetchFacets).toHaveBeenCalledTimes(1);
   });
 
   it("reports a failure as an alert rather than an empty index", async () => {

@@ -1,0 +1,12 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-226-library-facets-zero"
+  at: "2026-12-03T05:06:25.351093Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/campaigns.md and okf/research/zero-comparison-2026-10-20.md with rg for benchmark_facet_pairs|benchmark_facet_stale|facets_taxonomy_version|facetPairs|facetState|facetStale|viewerOnlyFacetMemberCount|useZeroDatasetFacets|useDatasetFacets|datasetFacetsFromZero (0 hits in either note); rest of both notes not read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9/sta-226-library-facets-zero"
+  at: "2026-12-03T05:06:25.351093Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/campaigns.md and okf/research/zero-comparison-2026-10-20.md with rg for benchmark_facet_pairs|benchmark_facet_stale|facets_taxonomy_version|facetPairs|facetState|facetStale|viewerOnlyFacetMemberCount|useZeroDatasetFacets|useDatasetFacets|datasetFacetsFromZero (0 hits in either note); rest of both notes not read."

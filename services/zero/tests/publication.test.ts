@@ -149,6 +149,11 @@ test('canonical datasets and publications publish approved Library and header co
   }
   assert.equal(columns('canonical_dataset_tasks'), undefined);
   assert.equal(columns('canonical_dataset_components'), undefined);
+  assert.deepEqual(columns('benchmark_facet_pairs'), [
+    'capability_key', 'capability_label', 'dataset_id', 'domain_key', 'domain_label', 'pair_id',
+  ]);
+  assert.deepEqual(columns('benchmark_facet_stale'), ['dataset_id', 'mark_id']);
+  assert.deepEqual(columns('site_counts'), ['facets_taxonomy_version', 'id']);
 });
 
 /** One published table's columns, for the People directory pin beside the accounts pin. */

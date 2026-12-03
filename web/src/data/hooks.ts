@@ -1,6 +1,6 @@
 "use client";
 
-import { useZeroCanonicalMemberPage, useZeroDataset, useZeroDatasets, useZeroTaskDisplay, type ZeroCanonicalMember } from "@/lib/zero-reads";
+import { useZeroCanonicalMemberPage, useZeroDataset, useZeroDatasetFacets, useZeroDatasets, useZeroTaskDisplay, type ZeroCanonicalMember } from "@/lib/zero-reads";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { refusedAccess } from "@/lib/query-client";
 
@@ -77,6 +77,7 @@ import type { RunLaunchRequest } from "./run-setup";
 import * as authoringApi from "./authoring-client";
 import * as fixtures from "./fixtures";
 import * as datasetApi from "./dataset-client";
+import { datasetFacetsFromZero } from "./dataset-facets-zero";
 import { useDatasetRestFallback } from "./dataset-zero-fallback";
 import { datasetCollectionFromZero, datasetDetailFromZero } from "./datasets-zero";
 import * as forkComparisonApi from "./fork-comparison-client";
@@ -580,11 +581,51 @@ export function useInfiniteOwnTaskRows(
 
 /* ── corpus browsing ──────────────────────────────────────────────────── */
 
+/** Read Library domain and capability facets from Zero stored pairs when signed in, falling back to REST otherwise. */
 export function useDatasetFacets(devUserId: string, filters: datasetApi.DatasetFilters = {}) {
-  return useBenchmarkQuery({
-    queryKey: [...queryKeys.datasets(devUserId), "facets", filters],
-    queryFn: ({ signal }) => datasetApi.fetchDatasetFacets(filters, signal),
+  const taskTextSearch = Boolean(filters.q?.trim()) && Boolean(filters.searchTasks);
+  const zeroEnabled = Boolean(devUserId) && !taskTextSearch;
+  const zero = useZeroDatasetFacets(zeroEnabled);
+  const zeroSnapshot = zero && typeof zero === "object" && "pairs" in zero ? zero : undefined;
+  const zeroData = useMemo(
+    /** Compute Library facet counts from stored Zero pairs when taxonomy version and marks are fresh. */
+    () => (zeroSnapshot ? datasetFacetsFromZero(zeroSnapshot, filters) : undefined),
+    [zeroSnapshot, filters],
+  );
+  const zeroWaiting = zeroEnabled && zero === ZERO_PENDING;
+  const restEnabled = !zeroWaiting && zeroData === undefined;
+  const query = useDatasetRestFallback({
+    queryKey: [...queryKeys.datasets(devUserId), "facets", filters] as const,
+    queryFn: /** Read Library facets from REST when Zero cannot answer. */ (signal) =>
+      datasetApi.fetchDatasetFacets(filters, signal),
+    restEnabled,
+    zeroAnswer: zeroData,
   });
+  if (zeroData !== undefined) {
+    return {
+      ...query,
+      data: zeroData,
+      error: null,
+      isError: false as const,
+      isPending: false as const,
+      isLoading: false as const,
+      isSuccess: true as const,
+      status: "success" as const,
+    };
+  }
+  if (zeroWaiting) {
+    return {
+      ...query,
+      data: undefined,
+      error: null,
+      isError: false as const,
+      isPending: true as const,
+      isLoading: true as const,
+      isSuccess: false as const,
+      status: "pending" as const,
+    };
+  }
+  return query;
 }
 
 /** Read Library cards from Zero when unfiltered and signed in, falling back to REST otherwise. */

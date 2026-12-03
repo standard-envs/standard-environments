@@ -512,12 +512,15 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'datasetPipelines.runs', args: {limit: 25}}, {name: 'datasetPipelines.runCount', args: {}},
     {name: 'customBenchmarks.get', args: {benchmarkId}}, {name: 'customBenchmarks.community', args: {}},
     {name: 'datasets.list', args: {}}, {name: 'datasets.get', args: {datasetId: taskId}},
+    {name: 'datasets.facets', args: {}}, {name: 'datasets.facetState', args: {}},
+    {name: 'datasets.viewerOnlyFacetMemberCount', args: {}},
     {name: 'canonicalBenchmarks.tasks', args: {datasetId: taskId, limit: 50}}, {name: 'canonicalBenchmarks.taskCount', args: {datasetId: taskId}}];
   assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(KEYED_QUERIES).sort());
   // The own run-group list uses the viewer's own key. The reads below need no permission keys.
   // The People and Activity tables filter `owner_key` directly; those tests are elsewhere, not an EXISTS on a key table.
   const noKeys = ['viewer.generation', 'viewer.profile', 'apiKeys.own', 'repoSources.own', 'people.names',
     'vault.credentials', 'vault.options', 'vault.endpoints', 'datasets.list', 'datasets.get',
+    'datasets.facets', 'datasets.facetState',
     'organizations.named', 'organizations.github', 'githubOrganizations.own',
     'people.accounts', 'people.invitations', 'people.state',
     'activity.inFlight', 'activity.inFlightDeltas', 'activity.launches',
