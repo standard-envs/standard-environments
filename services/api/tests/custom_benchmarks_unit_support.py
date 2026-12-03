@@ -74,6 +74,11 @@ class Result:
         (row,) = self.rows
         return row
 
+    def scalar_one(self) -> Any:
+        """The only row's only value, as a read of the database clock takes it."""
+        ((value,),) = self.rows
+        return value
+
     def one_or_none(self) -> Any:
         """The one row, or None when the statement found nothing."""
         return self.rows[0] if self.rows else None

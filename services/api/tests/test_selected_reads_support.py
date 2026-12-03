@@ -43,3 +43,27 @@ async def test_a_flush_keys_each_new_row_only_as_its_insert_would() -> None:
     assert named.benchmark_id == kept
     assert task.campaign_id is None
     assert task.task_id is None
+
+
+async def test_a_scalar_read_takes_its_keyed_answer_before_the_shared_queue() -> None:
+    """A `scalar` or `scalars` read gets the answer queued for what it selects, and a
+    read with no keyed answer falls back to the base session's queue."""
+    task, other = uuid4(), uuid4()
+    session = Reads(
+        {("status",): ["open"], ("task_id",): [[task]]},
+        scalar=["shared"],
+        scalars=[[other]],
+    )
+
+    assert await session.scalar(sa.select(Campaign.status)) == "open"
+    assert await session.scalar(sa.select(Campaign.harness)) == "shared"
+    assert list(await session.scalars(sa.select(CampaignTask.task_id))) == [task]
+    assert list(await session.scalars(sa.select(CampaignTask.ordinal))) == [other]
+
+
+async def test_a_keyed_scalar_of_the_wrong_entity_fails() -> None:
+    """A keyed `scalar` answer holding another table's entity fails the type check."""
+    session = Reads({("Campaign",): [CampaignTask()]})
+
+    with pytest.raises(AssertionError):
+        await session.scalar(sa.select(Campaign))
