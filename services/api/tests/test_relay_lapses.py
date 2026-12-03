@@ -633,7 +633,7 @@ def test_relay_probe_past_catalog_stale_is_not_live() -> None:
 def test_public_probe_past_catalog_fresh_is_not_live() -> None:
     """A public probe uses the fresh window, which is shorter than stale."""
     endpoint = _live_endpoint(last_seen_at=None, access=EndpointAccess.PUBLIC_URL)
-    endpoint.last_probe_at = _NOW - timedelta(minutes=31)
+    endpoint.last_probe_at = _NOW - endpoints.CATALOG_FRESH - timedelta(seconds=1)
     assert endpoints.endpoint_is_live(endpoint, _NOW) is False
 
 

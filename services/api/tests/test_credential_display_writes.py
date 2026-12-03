@@ -379,14 +379,13 @@ async def test_reimport_backfills_expiry_and_display_in_the_same_write(
     assert "FOR UPDATE" in str(session.scalar.await_args.args[0])
 
 
+# Review note: these decisions stay in this file. The STA-272A ruling says to
+# add them where credentials.py is already covered, not in a new test module.
 _WITHIN = timedelta(hours=1)
 
 
 def decision_row(**overrides: object) -> UserCredential:
-    """A detached credential whose expiry is unknown unless the test sets one.
-
-    Unknown expiry stays runnable, so these tests do not read the wall clock.
-    """
+    """A detached credential with unknown expiry, runnable without the wall clock."""
     row = credential_row()
     row.expires_at = None
     for key, value in overrides.items():
