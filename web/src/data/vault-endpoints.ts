@@ -46,6 +46,8 @@ export function useVaultEndpoints(userId: string, replica: EndpointReplica) {
     ? replica.zeroReadRevokedAt : undefined;
   const restEndpoints = replica === undefined || endpointRevokedAt !== undefined;
   const committedSource = useRef({ key: endpointKey, zeroAnswered: 0, zeroLive: false });
+  // Review, shown invalid: each observer reads its own materialized Zero view (`zero-reads.tsx`), so its held
+  // rows are as new as its own view's answer; there is no one shared transition to stamp.
   useLayoutEffect(/** Order committed complete Zero answers, which outrank REST reads begun before them. */ () => {
     const zeroLive = Array.isArray(replica);
     const prior = committedSource.current.key === endpointKey ? committedSource.current.zeroAnswered : 0;
@@ -110,12 +112,14 @@ export function useVaultEndpoints(userId: string, replica: EndpointReplica) {
       controller.signal.throwIfAborted();
       return rows.filter(/** REST authenticates the owner; history contains only revoked rows. */ (row) => !!row.revokedAt);
     } catch (error) {
-      // History is the list route: while Zero has not answered, its 403 has the list read decide for every observer.
-      // Review: a 401 withdraws nothing on purpose. `refusedAccess` is 403 only; a 401 keeps rows until the next read.
+      // History is the list route: while Zero has not answered, its 403 is the list's refusal for every observer.
+      // Review: a 401 withdraws nothing on purpose. App-wide, only a 403 drops read rows (`query-client.ts`).
       const { zeroAnswered, zeroLive } = committedSource.current;
-      if (!controller.signal.aborted && refusedAccess(error) && !zeroLive && began > zeroAnswered) {
-        void queryClient.fetchQuery({ queryKey: endpointKey, queryFn: readEndpointList, staleTime: 0 })
-          .catch(/** The shared query error reports the list read's own answer. */ () => undefined);
+      if (!controller.signal.aborted && error instanceof api.ApiRequestError && refusedAccess(error) && !zeroLive && began > zeroAnswered) {
+        refusedListReads.set(error, began);
+        await queryClient.cancelQueries({ queryKey: endpointKey, exact: true });
+        queryClient.getQueryCache().find({ queryKey: endpointKey, exact: true })
+          ?.setState({ data: undefined, dataUpdatedAt: 0, error, errorUpdatedAt: Date.now(), status: "error" });
       }
       throw error;
     } finally {
@@ -126,6 +130,8 @@ export function useVaultEndpoints(userId: string, replica: EndpointReplica) {
   const heldEndpointData = !endpointRefusal && (endpointRevokedAt === undefined || !endpointResetting)
     ? sameOwnerAnswer?.rows : undefined;
   const restEndpointData = restEndpoints ? visibleEndpoints ?? heldEndpointData : heldEndpointData;
+  // Review, shown invalid: a live Zero answer carries its own authority (withdrawal arrives as `zeroReadRevokedAt`),
+  // so a REST refusal read for another observer does not hide it, as on main.
   const data = Array.isArray(replica) ? replica : restEndpointData;
   return {
     queryKey: endpointKey,

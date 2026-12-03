@@ -745,7 +745,7 @@ it.each([false, true])("applies a late REST refusal to every observer unless Zer
   }
 });
 
-it.each(["rest", "pending", "answered", "live"] as const)("withdraws held rows on a refused history read only while Zero has not answered; replica=%s", /** The history read is the list route, so its 403 has the list read decide. */ async (replica) => {
+it.each(["rest", "pending", "answered", "live"] as const)("applies a refused history read as the list's refusal only while Zero has not answered; replica=%s", /** The history read is the list route, so its 403 withdraws without another read. */ async (replica) => {
   installFakeEventSource();
   zero.credentials.mockReturnValue([]);
   zero.options.mockReturnValue(undefined);
@@ -754,19 +754,22 @@ it.each(["rest", "pending", "answered", "live"] as const)("withdraws held rows o
     id: ownerEndpoint.endpointId, label: "REST-owned relay", access: "relay", hasUpstreamKey: false,
     anthropicDialect: false, status: "connected", createdAt: "2026-12-02T00:00:00Z", models: [],
   };
-  const forbidden = new api.ApiRequestError("Endpoint access forbidden", 403);
   const history = Promise.withResolvers<readonly ModelEndpoint[]>();
-  let granted = true;
-  const read = vi.spyOn(api, "fetchEndpoints").mockImplementation(/** The server grants list reads until access is withdrawn. */ (_signal, includeRevoked) => {
+  const older = Promise.withResolvers<readonly ModelEndpoint[]>();
+  let lists = 0;
+  const read = vi.spyOn(api, "fetchEndpoints").mockImplementation(/** Answer the first list read and hold every later one. */ (_signal, includeRevoked) => {
     if (includeRevoked) return history.promise;
-    return granted ? Promise.resolve([saved]) : Promise.reject(forbidden);
+    return ++lists === 1 ? Promise.resolve([saved]) : older.promise;
   });
   const client = createQueryClient();
   client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retry: false, gcTime: Infinity } });
+  const key = queryKeys.endpoints("dev-contributor");
   const { Wrapper } = liveWrapper(client);
   const vault = renderHook(/** One viewer's Vault. */ () => useVault("dev-contributor"), { wrapper: Wrapper });
   try {
     await waitFor(/** Wait for the initial authorized rows. */ () => expect(vault.result.current.resources.endpoints).toHaveLength(1));
+    // A list read begun before the refusal is still in flight wherever REST can read.
+    act(/** Start an older list read. */ () => { void client.refetchQueries({queryKey: key, exact: true}); });
     if (replica === "pending") {
       zero.endpoints.mockReturnValue(ZERO_PENDING);
       vault.rerender();
@@ -780,12 +783,16 @@ it.each(["rest", "pending", "answered", "live"] as const)("withdraws held rows o
       vault.rerender();
     }
     const held = vault.result.current.resources.endpoints;
-    granted = false;
-    await act(/** Refuse the history read. */ async () => { history.reject(forbidden); expect(await failure).toBe(forbidden); });
-
     const withdrawn = replica === "rest" || replica === "pending";
-    await waitFor(/** Let the list read answer. */ () => expect(vault.result.current.resources.endpoints).toEqual(withdrawn ? undefined : held));
-    expect(read.mock.calls.filter(/** List reads only. */ ([, includeRevoked]) => !includeRevoked)).toHaveLength({ rest: 2, pending: 2, answered: 1, live: 0 }[replica]);
+    const forbidden = new api.ApiRequestError("Endpoint access forbidden", 403);
+    await act(/** Refuse the history read. */ async () => { history.reject(forbidden); expect(await failure).toBe(forbidden); });
+    await act(/** Let the older list read answer late. */ async () => older.resolve([saved]));
+
+    await waitFor(/** Settle the shared query. */ () => expect(client.isFetching({queryKey: key})).toBe(0));
+    expect(vault.result.current.resources.endpoints).toEqual(withdrawn ? undefined : held);
+    expect(vault.result.current.endpointsError).toBe(replica === "rest" ? forbidden : null);
+    expect(client.getQueryState(key)?.error ?? null).toBe(withdrawn ? forbidden : null);
+    expect(read.mock.calls.filter(/** List reads only. */ ([, includeRevoked]) => !includeRevoked)).toHaveLength(replica === "live" ? 0 : 2);
   } finally {
     vault.unmount();
     client.clear();
