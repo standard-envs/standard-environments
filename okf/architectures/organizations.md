@@ -55,22 +55,28 @@ There is no separate `billing` role (principal decision, 2026-12-03).
 
 ## Provisioning and backfill
 
-- **First sign-in:** `_create_identity` in `services/api/src/ge_api/services/identity.py`
-  creates one `Organization(kind=PERSONAL, name="Personal", created_by=user.user_id)`
-  and one `OrganizationMember(role=OWNER, user_id=user.user_id)` in the same
-  `resolve()` transaction as the new `User`, `Identity`, and `Contributor` rows.
-  A revoked session aborts before `User` insertion and creates no organization.
-  (Local dev fixture helpers such as `testing.py` and `cli._ensure_user` are
-  outside WorkOS sign-in and are not wired here.)
-- **Migration backfill (`20261203_organizations.py`):** runs at deploy, seeding
-  the singleton `Standard Environments` (`internal`) organization, one
-  `Personal` (`personal`) organization and `owner` membership per existing user,
-  and `Standard Environments` memberships for every `admin` (`owner`) and `dev`
-  (`member`) as of migration time. Later role changes do not sync
-  `organization_members` in PR A; step 2's `launch_organization(user_id)` routes
-  `admin`/`dev` launches directly by current `users.role`, and step 3 adds
-  membership management. All four backfill statements are idempotent
-  (`WHERE NOT EXISTS` / `ON CONFLICT DO NOTHING`).
+- **Database trigger (`trg_users_personal_organization`):** `20261203_organizations.py`
+  installs an `AFTER INSERT ON users` trigger (`ensure_personal_organization()`)
+  before running its backfill. Every `INSERT INTO users` — including accounts
+  created by the previous API revision during the migrate-to-deploy window as
+  well as CLI/dev helpers — immediately receives its `Personal` (`personal`)
+  organization and `owner` membership row in the same transaction via
+  `ON CONFLICT DO NOTHING`.
+- **First sign-in (`_create_identity`):** `services/api/src/ge_api/services/identity.py`
+  also calls idempotent `ensure_personal_organization(session, user.user_id)`
+  inside `resolve()`'s transaction (using `ON CONFLICT (created_by) WHERE kind = 'personal' DO NOTHING`
+  and `ON CONFLICT (organization_id, user_id) DO NOTHING` so it composes cleanly
+  with the trigger). A revoked session aborts before `User` insertion and
+  creates no organization.
+- **Migration backfill (`20261203_organizations.py`):** runs at deploy after
+  installing the trigger, seeding the singleton `Standard Environments`
+  (`internal`) organization, one `Personal` (`personal`) organization and
+  `owner` membership per existing user, and `Standard Environments` memberships
+  for every `admin` (`owner`) and `dev` (`member`) as of migration time. Later
+  role changes do not sync `organization_members` in PR A; step 2's
+  `launch_organization(user_id)` routes `admin`/`dev` launches directly by
+  current `users.role`, and step 3 adds membership management. All four backfill
+  statements are idempotent (`WHERE NOT EXISTS` / `ON CONFLICT DO NOTHING`).
 
 ## Rollout boundary (steps 2–3)
 

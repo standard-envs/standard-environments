@@ -1,36 +1,36 @@
 - note: "okf/architectures/organizations.md"
   by: "agent9/sta-65-organizations-tables"
-  at: "2026-12-03T21:06:51.856840Z"
+  at: "2026-12-03T22:17:53.127600Z"
   kind: reread
   status: pass
   method: "Read organizations.md and task-orgs.md against ports/identity.py, db/tables/identity.py, services/identity.py, 20261203_organizations.py, and test_organizations_identity.py."
 - note: "okf/architectures/task-orgs.md"
   by: "agent9/sta-65-organizations-tables"
-  at: "2026-12-03T21:06:51.856840Z"
+  at: "2026-12-03T22:17:53.127600Z"
   kind: reread
   status: pass
   method: "Read organizations.md and task-orgs.md against ports/identity.py, db/tables/identity.py, services/identity.py, 20261203_organizations.py, and test_organizations_identity.py."
 - note: "okf/architectures/in-app-docs.md"
   by: "agent9/sta-65-organizations-tables"
-  at: "2026-12-03T21:06:53.626049Z"
+  at: "2026-12-03T22:17:54.782014Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: db/tables/__init__.py only exports Organization and OrganizationMember; none of in-app-docs, run-submission, or task-qa behavior changed."
+  method: "Dependency-only: searched in-app-docs.md, run-submission.md, and task-qa.md for organizations, organization_members, OrganizationKind, OrganizationRole, and tables/__init__; only frontmatter source listings and historical attestation lines matched, since db/tables/__init__.py only adds Organization and OrganizationMember exports. The rest of those notes was not re-read."
 - note: "okf/architectures/run-submission.md"
   by: "agent9/sta-65-organizations-tables"
-  at: "2026-12-03T21:06:53.626049Z"
+  at: "2026-12-03T22:17:54.782014Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: db/tables/__init__.py only exports Organization and OrganizationMember; none of in-app-docs, run-submission, or task-qa behavior changed."
+  method: "Dependency-only: searched in-app-docs.md, run-submission.md, and task-qa.md for organizations, organization_members, OrganizationKind, OrganizationRole, and tables/__init__; only frontmatter source listings and historical attestation lines matched, since db/tables/__init__.py only adds Organization and OrganizationMember exports. The rest of those notes was not re-read."
 - note: "okf/architectures/task-qa.md"
   by: "agent9/sta-65-organizations-tables"
-  at: "2026-12-03T21:06:53.626049Z"
+  at: "2026-12-03T22:17:54.782014Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: db/tables/__init__.py only exports Organization and OrganizationMember; none of in-app-docs, run-submission, or task-qa behavior changed."
+  method: "Dependency-only: searched in-app-docs.md, run-submission.md, and task-qa.md for organizations, organization_members, OrganizationKind, OrganizationRole, and tables/__init__; only frontmatter source listings and historical attestation lines matched, since db/tables/__init__.py only adds Organization and OrganizationMember exports. The rest of those notes was not re-read."
 - note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
   by: "agent9/sta-65-organizations-tables"
-  at: "2026-12-03T21:31:33.601613Z"
+  at: "2026-12-03T22:17:56.340452Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: ports/identity.py only adds OrganizationKind, OrganizationRole, and default organization name constants; ADR-0010's Role, Principal.is_admin, and Principal.is_owner rules are unchanged."
+  method: "Dependency-only: searched adr-0010-invite-only-hosted-dev.md for organizations, organization_members, OrganizationKind, OrganizationRole, and ports/identity; only the frontmatter source listing and an earlier attestation matched, since ports/identity.py only adds OrganizationKind, OrganizationRole, and name constants while Role/is_admin/is_owner are unchanged. The rest of ADR-0010 was not re-read."

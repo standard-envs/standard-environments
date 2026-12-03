@@ -16,6 +16,37 @@ KIND_VALUES = ("personal", "shared", "internal")
 ROLE_ENUM = "organization_role"
 ROLE_VALUES = ("owner", "member")
 
+ENSURE_PERSONAL_ORGANIZATION_FUNCTION_SQL = """
+CREATE FUNCTION ensure_personal_organization() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+    org_id uuid;
+BEGIN
+    INSERT INTO organizations (name, kind, created_by)
+    VALUES ('Personal', 'personal'::organization_kind, NEW.user_id)
+    ON CONFLICT (created_by) WHERE kind = 'personal' DO NOTHING
+    RETURNING organization_id INTO org_id;
+    IF org_id IS NULL THEN
+        SELECT organization_id INTO org_id
+        FROM organizations
+        WHERE kind = 'personal'::organization_kind AND created_by = NEW.user_id;
+    END IF;
+    IF org_id IS NOT NULL THEN
+        INSERT INTO organization_members (organization_id, user_id, role)
+        VALUES (org_id, NEW.user_id, 'owner'::organization_role)
+        ON CONFLICT (organization_id, user_id) DO NOTHING;
+    END IF;
+    RETURN NEW;
+END;
+$$
+""".strip()
+
+ENSURE_PERSONAL_ORGANIZATION_TRIGGER_SQL = """
+CREATE TRIGGER trg_users_personal_organization
+AFTER INSERT ON users FOR EACH ROW
+EXECUTE FUNCTION ensure_personal_organization()
+""".strip()
+
 BACKFILL_INTERNAL_ORGANIZATION_SQL = """
 INSERT INTO organizations (name, kind, created_by)
 SELECT 'Standard Environments', 'internal'::organization_kind, NULL
@@ -146,6 +177,8 @@ def upgrade() -> None:
         "organization_members",
         ["user_id"],
     )
+    op.execute(ENSURE_PERSONAL_ORGANIZATION_FUNCTION_SQL)
+    op.execute(ENSURE_PERSONAL_ORGANIZATION_TRIGGER_SQL)
     op.execute(BACKFILL_INTERNAL_ORGANIZATION_SQL)
     op.execute(BACKFILL_PERSONAL_ORGANIZATIONS_SQL)
     op.execute(BACKFILL_PERSONAL_MEMBERS_SQL)
@@ -153,7 +186,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Drop `organization_members`, `organizations`, and their enums."""
+    """Drop trigger, function, `organization_members`, `organizations`, and enums."""
+    op.execute("DROP TRIGGER trg_users_personal_organization ON users")
+    op.execute("DROP FUNCTION ensure_personal_organization()")
     op.drop_index("ix_organization_members_user", table_name="organization_members")
     op.drop_table("organization_members")
     op.drop_index("uq_organizations_internal_singleton", table_name="organizations")

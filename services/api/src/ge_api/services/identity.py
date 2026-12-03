@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
@@ -79,6 +80,49 @@ def _session_revoked(provider: str, session_id: str) -> sa.Exists:
     )
 
 
+async def ensure_personal_organization(session: AsyncSession, user_id: str) -> None:
+    """Idempotently ensure *user_id* has their personal organization and owner row."""
+    await session.execute(
+        pg_insert(Organization)
+        .values(
+            organization_id=uuid4(),
+            name=PERSONAL_ORGANIZATION_NAME,
+            kind=OrganizationKind.PERSONAL,
+            created_by=user_id,
+        )
+        .on_conflict_do_nothing(
+            index_elements=[Organization.created_by],
+            index_where=sa.text("kind = 'personal'"),
+        )
+    )
+    await session.execute(
+        pg_insert(OrganizationMember)
+        .from_select(
+            ["organization_id", "user_id", "role"],
+            sa.select(
+                Organization.organization_id,
+                sa.literal(user_id, sa.Text()),
+                sa.cast(
+                    sa.literal(
+                        OrganizationRole.OWNER.value,
+                        OrganizationMember.role.type,
+                    ),
+                    OrganizationMember.role.type,
+                ),
+            ).where(
+                Organization.kind == OrganizationKind.PERSONAL,
+                Organization.created_by == user_id,
+            ),
+        )
+        .on_conflict_do_nothing(
+            index_elements=[
+                OrganizationMember.organization_id,
+                OrganizationMember.user_id,
+            ]
+        )
+    )
+
+
 async def _create_identity(
     session: AsyncSession,
     provider: str,
@@ -105,7 +149,6 @@ async def _create_identity(
     ).scalar_one_or_none()
     if user is None:
         return None
-    organization_id = uuid4()
     session.add_all(
         [
             Identity(provider=provider, subject=subject, user_id=user.user_id),
@@ -114,20 +157,10 @@ async def _create_identity(
                 handle=user.user_id,
                 status=ContributorStatus.QUALIFYING,
             ),
-            Organization(
-                organization_id=organization_id,
-                name=PERSONAL_ORGANIZATION_NAME,
-                kind=OrganizationKind.PERSONAL,
-                created_by=user.user_id,
-            ),
-            OrganizationMember(
-                organization_id=organization_id,
-                user_id=user.user_id,
-                role=OrganizationRole.OWNER,
-            ),
         ]
     )
     await session.flush()
+    await ensure_personal_organization(session, user.user_id)
     await ensure_account_profile(session, user.user_id)
     return user
 

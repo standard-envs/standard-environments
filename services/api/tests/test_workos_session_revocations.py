@@ -238,6 +238,7 @@ async def test_identity_write_uses_its_own_revocation_snapshot(
     guarded_writes = []
     stored_writes = []
     ensure_profile = AsyncMock()
+    ensure_organization = AsyncMock()
     project_profile = AsyncMock()
     notify_pages = AsyncMock()
 
@@ -294,6 +295,9 @@ async def test_identity_write_uses_its_own_revocation_snapshot(
         identity_service, "claim_profile_lookup", AsyncMock(return_value=True)
     )
     monkeypatch.setattr(identity_service, "ensure_account_profile", ensure_profile)
+    monkeypatch.setattr(
+        identity_service, "ensure_personal_organization", ensure_organization
+    )
     monkeypatch.setattr(identity_service, "write_account_profile", project_profile)
     monkeypatch.setattr(
         "ge_api.services.live_changes.notify_leaderboard_pages", notify_pages
@@ -312,6 +316,7 @@ async def test_identity_write_uses_its_own_revocation_snapshot(
     assert guarded_writes == [write]
     assert (principal is not None) == (revocation == "other_session")
     assert session.add_all.call_count == int(allowed and write == "account")
+    assert ensure_organization.await_count == int(allowed and write == "account")
     assert ensure_profile.await_count == int(allowed and write == "account")
     assert project_profile.await_count == int(allowed and write == "profile")
     assert notify_pages.await_count == int(allowed and write == "profile")
