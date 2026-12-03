@@ -362,8 +362,9 @@ the commit (see "Marks and the rebuild"). The writers:
   Every row these access triggers queue, the grant's included since STA-316, is flagged as
   added (`queued_by_insert`, so it counts as no removal) and as `drain_only`. Since revokes,
   unpublishes, member drops and role changes before STA-316 queued nothing, its migration
-  queues each distinct member family across all custom benchmarks once, flagged the same
-  way, a one-time pass the worker's drain rebuilds in its normal batches.
+  queues once each distinct family a custom benchmark holds or one of its groups' slots
+  names (a slot keeps a family that left), flagged the same way, a one-time pass the
+  worker's drain rebuilds in its normal batches.
   `project_pending` sends a batch whose own rows are all drain-only to the background drain
   even for one family, whatever older rows of that family still wait, an older removal
   included, so no request that changes access projects in its own commit, where a revoke

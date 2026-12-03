@@ -129,9 +129,9 @@ def test_the_role_flip_names_every_admin_role() -> None:
     assert "JOIN run_group_tasks m ON m.group_id = g.group_id" in sql
 
 
-def test_the_upgrade_queues_every_member_family_once_for_the_drain() -> None:
+def test_the_upgrade_queues_every_benchmark_family_once_for_the_drain() -> None:
     """Access changes before this revision queued nothing, so the upgrade queues each
-    custom-benchmark member family once, drain-only, and does no rebuild inline."""
+    family a custom benchmark holds or one of its groups names, once and drain-only."""
     queued = [
         statement
         for statement in _executed("upgrade")
@@ -140,9 +140,11 @@ def test_the_upgrade_queues_every_member_family_once_for_the_drain() -> None:
 
     assert queued == [
         "INSERT INTO score_refresh_queue(task_org, task_name, queued_by_insert,"
-        " drain_only) SELECT DISTINCT t.org, t.name, true, true"
-        " FROM custom_benchmark_tasks m"
-        " JOIN tasks t ON t.task_id = m.task_id"
+        " drain_only) SELECT DISTINCT t.org, t.name, true, true FROM tasks t"
+        " WHERE t.task_id IN (SELECT m.task_id FROM custom_benchmark_tasks m"
+        " UNION SELECT r.task_id FROM run_group_tasks r"
+        " JOIN run_groups g ON g.group_id = r.group_id"
+        " WHERE g.custom_benchmark_id IS NOT NULL)"
     ]
 
 
