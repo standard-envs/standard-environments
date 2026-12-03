@@ -3106,8 +3106,8 @@ class GcpBatchRunner:
         return shape.need if disk is None else replace(shape.need, boot_disk_gb=disk)
 
     async def handle_boot_disk(self, job_id: UUID) -> int | None:
-        """The boot disk *job_id*'s handle launches with, a regrade-only job's being its
-        grader's as it runs no agent; None before it has a handle."""
+        """The boot disk *job_id*'s handle launches with: its grader's for a
+        regrade-only job, which runs no agent; None before it has a handle."""
         typed = await self.read_typed_handle(job_id)
         if typed is None:
             return None
@@ -3447,8 +3447,8 @@ class GcpBatchRunner:
         return typed.boot_disk_gb or self._settings.boot_disk_gb
 
     async def _grader_disk(self, typed: GcpBatchHandle) -> int | None:
-        """The grader's disk from the size of the agent tree it stores; None keeps the
-        job's disk, as do no tree and a missing or corrupt manifest."""
+        """The grader's disk, sized from the agent tree it stores; None keeps the job's
+        disk, as when there is no tree or its manifest is missing or corrupt."""
         digest = typed.agent.output_digest
         if digest is None:
             return None
