@@ -40,3 +40,10 @@
   status: pass
   method: "reread the public-site footer paragraph against landing/tests/footer-style.mjs after the round-4 fix"
   details: "Changed the Harbor-reading sentence: each string's escapes are decoded before strings join (\"\\48\" \"arbor\" shows Harbor), and a var( inside a string stays text while only var() outside strings is replaced; checked against stringEnd, shownText, varAt and harborValue, with footer-style.test.mjs 6/6 and landing-build.test.mjs 50/50."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-347-footer-guard-followup-2"
+  at: "2026-12-03T22:38:56.856693Z"
+  kind: reread
+  status: pass
+  method: "reread the public-site footer paragraph against landing/tests/footer-style.mjs after the round-5 fix (shownText, CONTINUATION); the rest of main-vm.md was not reread"
+  details: "The Harbor check now drops a backslash before a newline inside a string, so a string continued across lines still shows Harbor."

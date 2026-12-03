@@ -76,6 +76,10 @@ test("a style value names Harbor only when the text it shows does", () => {
     ['"\\000048arbor"', true],
     ['"\\48arbor"', false],
     ['"\\48" "arbor"', true],
+    // A `\` before a newline inside a string continues the line and shows nothing; an escaped `\` before a raw newline ends the string.
+    ['"Har\\\nbor"', true],
+    ['"Har\\\r\nbor"', true],
+    ['"Har\\\\\nbor"', false],
     ['var(--h) "arbor"', true],
     ['"var(--harbor)"', true],
     ['"var(--brand)"', false],
@@ -115,6 +119,14 @@ test("a footer style attribute is checked like a rule aimed at its element", () 
   const page = ["x.html", '<html><body><footer style="--footer-label: var(--brand)"><a href="/x" style="background: var(--button)">x</a></footer></body></html>'];
   assert.deepEqual(footerReach(buttonAim, css, [page]), ['x.html: a style="background: var(--button)"']);
   assert.deepEqual(footerReach(harborAim, css, [page]), ["x.html: footer::after"]);
+});
+
+/** Checks footerReach reports a stylesheet rule that styles a footer link as a button in one of its states, or gives an ancestor
+ * a button color the link inherits, and does not report a button rule that reaches no footer element. */
+test("a footer rule styled as a button is reported in any link state and through an ancestor's color", () => {
+  const css = "footer a:hover { background: var(--button) } footer nav { color: var(--button-text) } .button { background: var(--button) }";
+  const page = ["x.html", '<html><body><footer><nav><a href="/x">x</a></nav></footer></body></html>'];
+  assert.deepEqual(footerReach(buttonAim, css, [page]), ["x.html: footer a:hover", "x.html: footer nav"]);
 });
 
 /** Checks footerReach reads a `::marker`, which shows generated content on a list item, and a property name written with escapes. */

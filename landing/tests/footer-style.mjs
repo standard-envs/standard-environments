@@ -39,6 +39,9 @@ function inSomeState(selector) {
 /** A CSS escape: `\` and up to six hex digits, with one optional space after, or `\` and one other character. */
 const ESCAPE = /\\([\da-f]{1,6})\s?|\\(.)/iy;
 
+/** A line continuation, `\` before a newline, which CSS drops from a string's text; outside a string it is no escape. */
+const CONTINUATION = String.raw`\\(?:\r\n|[\n\r\f])`;
+
 /** Reads one escape's parts as the character it stands for, U+FFFD for a code point CSS refuses. */
 function decoded(hex, char) {
   if (!hex) return char;
@@ -114,8 +117,8 @@ function stringEnd(value, at) {
   return Math.min(i, value.length);
 }
 
-/** Reads a value as the text it shows: each string's escapes decoded on their own, as `"\48" "arbor"` shows `H` then `arbor`,
- * and strings with only space between them joined, as `"Har" "bor"` shows one word. */
+/** Reads a value as the text it shows: each string decoded alone, escapes read and line continuations dropped, as `"\48" "arbor"`
+ * shows `H` then `arbor`, and strings with only space between them joined, as `"Har" "bor"` shows one word. */
 function shownText(value) {
   let text = "";
   let gap = "";
@@ -125,7 +128,7 @@ function shownText(value) {
       continue;
     }
     const end = stringEnd(value, i);
-    text += (gap.trim() ? gap : "") + value.slice(i + 1, end).replace(new RegExp(ESCAPE.source, "gi"), /** Decodes one escape. */ (_, hex, char) => decoded(hex, char));
+    text += (gap.trim() ? gap : "") + value.slice(i + 1, end).replace(new RegExp(`${CONTINUATION}|${ESCAPE.source}`, "gi"), /** Drops a continuation or decodes an escape. */ (_, hex, char) => (hex || char ? decoded(hex, char) : ""));
     gap = "";
     i = end;
   }
