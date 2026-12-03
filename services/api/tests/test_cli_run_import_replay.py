@@ -26,7 +26,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import CliJobImport, Job, JobSubmission, Trial, TrialAnalysis
 from ge_api.services import cli_run_import, results, score_projection
-from ge_api.services.cli_run_artifacts import CliTrialArtifact, DatasetRunInventory
+from ge_api.services.cli_run_artifacts import (
+    CliAnalysisArtifact,
+    CliTrialArtifact,
+    DatasetRunInventory,
+)
 from ge_api.services.cli_run_import import CliRunImportConflict, apply_cli_run_import
 from ge_api.services.results import _TrialCandidate
 from ge_core.adapters.local_storage import LocalFileStorage
@@ -121,28 +125,28 @@ def _transient_job(job_id: UUID) -> Job:
 
 
 def _transient_submission(
-    job_id: UUID, kind: str, task_id: UUID, status: RunStatus
+    job_id: UUID,
+    kind: str,
+    task_id: UUID,
+    status: RunStatus,
+    artifact: CliTrialArtifact | CliAnalysisArtifact,
 ) -> JobSubmission:
-    """Build a retained run or analysis submission with status-matched failures."""
-    failed = status is not RunStatus.SUCCEEDED
-    return JobSubmission(
+    """Seed importer defaults and retained failure fields for replay."""
+    submission = cli_run_import._submission(
         job_id=job_id,
         kind=kind,
-        submitted_by=ADMIN.user_id,
         task_id=task_id,
+        payload=cli_run_import._candidate_payload(artifact),
+        principal=ADMIN,
         status=status,
-        terminal_status=status,
-        environment="docker",
-        harbor_job_config={},
-        attempts=0,
-        max_attempts=3,
-        orchestration="external",
-        deployment="local",
-        last_error="retained failure" if failed else None,
-        failure_stage="agent" if failed else None,
-        failure_reason="AgentTimeoutError" if failed else None,
-        failure_retryable=True if failed else None,
     )
+    submission.deployment = "local"
+    if status is not RunStatus.SUCCEEDED:
+        submission.last_error = "retained failure"
+        submission.failure_stage = "agent"
+        submission.failure_reason = "AgentTimeoutError"
+        submission.failure_retryable = True
+    return submission
 
 
 def _transient_trial(job_id: UUID, candidate: _TrialCandidate) -> Trial:
@@ -203,13 +207,14 @@ def _replay_fixture(
         artifact.analysis.source_analysis_trial_id,
     )
     run_submission = _transient_submission(
-        run_job_id, cli_run_import.HARBOR_RUN_KIND, task.task_id, run_status
+        run_job_id, cli_run_import.HARBOR_RUN_KIND, task.task_id, run_status, artifact
     )
     analysis_submission = _transient_submission(
         analysis_job_id,
         cli_run_import.TRIAL_ANALYZE_KIND,
         task.task_id,
         analysis_status,
+        artifact.analysis,
     )
     report_timestamp = datetime(2026, 8, 25, 22, 0, tzinfo=UTC)
     run_trial = _transient_trial(run_job_id, artifact.trial_candidate)
