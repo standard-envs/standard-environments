@@ -19,3 +19,52 @@
   status: pass
   method: "Read worker startup, stored row digest and REST fallback against the projection-version regression."
   details: "Version 8 uses the existing worker startup asks to rebuild previously stored run costs after receipt replay. REST falls back while the new shape builds and Zero receives updated rows after commit."
+- note: "okf/architectures/campaigns.md"
+  by: "gemini/agent9"
+  at: "2026-12-03T12:52:49.810595Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cost_usd, retained_metrics, recorded_cost_scope, replay, and run_public_read; rest of note not read."
+  details: "Dependency on run-submission.md only; PR #3257 only changes Runs read cost selection from complete retained coverage and run_list_rows projection version 8."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "gemini/agent9"
+  at: "2026-12-03T12:52:49.810595Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cost_usd, retained_metrics, recorded_cost_scope, replay, and run_public_read; rest of note not read."
+  details: "Dependency on run-submission.md only; PR #3257 only changes Runs read cost selection from complete retained coverage and run_list_rows projection version 8."
+- note: "okf/architectures/task-qa.md"
+  by: "gemini/agent9"
+  at: "2026-12-03T12:52:49.810595Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cost_usd, retained_metrics, recorded_cost_scope, replay, and run_public_read; rest of note not read."
+  details: "Dependency on run-submission.md only; PR #3257 only changes Runs read cost selection from complete retained coverage and run_list_rows projection version 8."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "gemini/agent9"
+  at: "2026-12-03T12:52:49.810595Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cost_usd, retained_metrics, recorded_cost_scope, replay, and run_public_read; rest of note not read."
+  details: "Dependency on run-submission.md only; PR #3257 only changes Runs read cost selection from complete retained coverage and run_list_rows projection version 8."
+- note: "okf/runbooks/worker-loop.md"
+  by: "gemini/agent9"
+  at: "2026-12-03T12:52:49.810595Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cost_usd, retained_metrics, recorded_cost_scope, replay, and run_public_read; rest of note not read."
+  details: "Dependency on run-submission.md only; PR #3257 only changes Runs read cost selection from complete retained coverage and run_list_rows projection version 8."
+- note: "okf/architectures/docs-authoring.md"
+  by: "gemini/agent9"
+  at: "2026-12-03T12:52:51.010956Z"
+  kind: reread
+  status: pass
+  method: "Read Initial guides section and searched for runs.json, Runs guide, replay, and cost against the 1-sentence docs_seed/runs.json diff."
+  details: "docs_seed/runs.json only clarifies that complete measured cost replaces provisional/zero on replay; docs-authoring.md remains accurate."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "gemini/agent9"
+  at: "2026-12-03T12:52:52.325409Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for run_public_read, cost_usd, retained_metrics, and replay and read payload-patching passage against runs.py diff; rest of note not read."
+  details: "runs.py only adjusts run_public_read cost_usd selection from complete retained coverage; outcome classification and payload patching are unchanged."

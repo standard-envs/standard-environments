@@ -182,6 +182,29 @@ def test_runs_cost_after_matching_receipt_backfill(
     assert stats.cost_usd == stored
 
 
+def test_runs_cost_ignores_zero_trajectory_inventory_on_replay() -> None:
+    """An empty trajectory inventory cannot replace a stored zero as complete cost."""
+    row = _fake_run_row(trial_ids=(), failure_trial_id=None)
+    retained = {
+        "total_trajectories": 0,
+        "observed_trajectories": 0,
+        "known_cost_usd": 1.25,
+        "cost_usd_covered_trajectories": 0,
+        "missing_trajectory_inventory": False,
+    }
+    stats = Job(
+        job_id=row.job.job_id,
+        cost_usd=0.0,
+        cost_measurement_source=CostMeasurementSource.HARBOR_CONTEXT,
+        harbor_payload={"n_total_trials": 2, RETAINED_METRICS_KEY: retained},
+    )
+
+    read = run_public_read(replace(row, stats=stats, retained_metrics=retained))
+
+    assert read.cost_usd == 0.0
+    assert stats.cost_usd == 0.0
+
+
 @pytest.mark.parametrize("stored_version", [6, 7])
 async def test_run_list_refreshes_stored_cost_after_receipt_replay(
     monkeypatch: pytest.MonkeyPatch, stored_version: int
