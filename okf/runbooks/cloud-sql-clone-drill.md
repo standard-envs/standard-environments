@@ -137,14 +137,16 @@ gcloud sql instances list --project=$P --account=$A --filter="name~drill" --form
 
 ## 6. The check program
 
-Save the program below as `drill_check.py` outside the repository and run it from the
-repository root, whose environment has the Cloud SQL connector, `asyncpg` and LiteLLM
-1.109.0. It refuses any clone whose name does not end in `-drill-<mmdd>`, and prints one
-JSON object of counts and timestamps.
+Save the program below as `drill_check.py` outside the repository, set `CHECK` to that
+file's absolute path, and run it from the repository root, whose environment has the
+Cloud SQL connector, `asyncpg` and LiteLLM 1.109.0. It refuses any clone whose name does
+not end in `-drill-<mmdd>`, and prints one JSON object of counts and timestamps. It exits
+non-zero when the app checks still cannot read `alembic_version` after the read grant.
 
 ```sh
-uv run --with pynacl==1.6.2 python -I drill_check.py gateway $P $A ge-litellm-poc-pg-drill-<mmdd> "$T"
-uv run --with pynacl==1.6.2 python -I drill_check.py app $P $A ge-dev-pg-drill-<mmdd> "$T"
+CHECK=/absolute/path/outside/the/repo/drill_check.py
+uv run --with pynacl==1.6.2 python -I "$CHECK" gateway $P $A ge-litellm-poc-pg-drill-<mmdd> "$T"
+uv run --with pynacl==1.6.2 python -I "$CHECK" app $P $A ge-dev-pg-drill-<mmdd> "$T"
 ```
 
 ```python
@@ -169,6 +171,10 @@ from google.oauth2.credentials import Credentials
 
 CLONE_NAME = re.compile(r"-drill-\d{4}$")
 API = "https://sqladmin.googleapis.com/v1/projects/{p}/instances/{i}/users"
+
+
+class Reconnect(Exception):
+    """Raised by app() after granting pg_read_all_data, so main() reconnects once."""
 
 
 def gcloud(*args: str) -> str:
@@ -258,7 +264,7 @@ async def app(conn, out: dict) -> None:
             out["read_grant"] = f"refused: {type(exc).__name__}"
     if "alembic_version" not in out and out.get("read_grant", "").startswith("pg_read"):
         await conn.close()
-        raise RuntimeError("reconnect")
+        raise Reconnect
     out["databases"] = [r[0] for r in await conn.fetch("SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY 1")]
     out["schema_tables"] = await conn.fetchval(
         "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
@@ -334,11 +340,13 @@ async def main() -> None:
             try:
                 await (gateway(conn, out, master) if kind == "gateway" else app(conn, out))
                 break
-            except RuntimeError:
+            except Reconnect:
                 continue
             finally:
                 if not conn.is_closed():
                     await conn.close()
+        else:
+            sys.exit("alembic_version still unreadable after the read grant")
     finally:
         master = ""
         await connector.close_async()
@@ -350,8 +358,10 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-On 2026-12-03 the program ran with its clone-name check fixed to `-drill-1203`. The
-pattern check above is the only change since that run.
+Two things changed after the 2026-12-03 run, and the checks themselves did not. The
+clone-name check was fixed to `-drill-1203` and now accepts any `-drill-<mmdd>`. A second
+failed reconnect used to end the loop and print partial JSON with exit code 0, and now
+stops the program with an error.
 
 ## 2026-12-03 results
 
