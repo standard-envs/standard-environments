@@ -369,7 +369,7 @@ class _Store:
         """The live members holding only their origin's files."""
         # Review finding shown invalid: `unedited_forks` belongs to `fork_lineage`, so
         # this fake stands in for it and the builder's tests check what a build does
-        # with the set it returns; the lineage rules belong in `fork_lineage`'s own tests.
+        # with the set it returns; the lineage rules belong in that module's own tests.
         return {task_id for task_id in live if task_id in self.unedited}
 
     async def fork_for_user(
