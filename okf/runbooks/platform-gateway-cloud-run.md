@@ -11,7 +11,7 @@ tags:
   - model-gateway
   - gcp-batch
   - terraform
-timestamp: "2026-10-03T09:31:01Z"
+timestamp: "2026-12-03T00:15:00Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -235,7 +235,7 @@ plan diff, each with its fix already in `main.tf`:
 | --- | --- | --- |
 | `Invalid Tier (db-f1-micro) for (ENTERPRISE_PLUS) Edition` | The API defaults new instances to Enterprise Plus, which has no shared-core tiers | `edition = "ENTERPRISE"` (the ordinary edition, about $9/month) |
 | `Image '…@sha256:…' not found` | `docker push` to Artifact Registry stores a different manifest digest than the ghcr.io one Docker shows locally | `litellm_image` is the digest from `gcloud artifacts docker images describe` |
-| The revision exits 2 at startup: `Lost or could not establish v2 migration coordination with the database: P1001: Can't reach database server at `localhost:5432` | LiteLLM 1.109.0's v2 migration resolver (litellm-proxy-extras 0.4.113) drops the database URL's `host` query parameter before it connects with psycopg, so the `?host=/cloudsql/...` socket URL dials TCP on localhost | `USE_V2_MIGRATION_RESOLVER=false` keeps Prisma on the socket. A secret-backed `DIRECT_URL` puts the encoded socket in the URI authority for LiteLLM's psycopg index repair and request-log index builds; `DATABASE_URL` retains the Prisma form. |
+| The revision exits 2 at startup: `Lost or could not establish v2 migration coordination with the database: P1001: Can't reach database server at `localhost:5432` | LiteLLM 1.109.0's v2 migration resolver (litellm-proxy-extras 0.4.113) drops the database URL's `host` query parameter before it connects with psycopg, so the `?host=/cloudsql/...` socket URL dials TCP on localhost | `USE_V2_MIGRATION_RESOLVER=false` keeps Prisma on the socket. A secret-backed `DIRECT_URL` puts the encoded socket in the URI authority for LiteLLM's psycopg index repair and request-log index builds; `DATABASE_URL` and `LITELLM_DATABASE_URL` (the name `config.yaml` reads) both retain the Prisma form. |
 | `The user-provided container ran out of memory` | LiteLLM plus Prisma generation needs more than 1 GiB at startup | `memory = "2Gi"` |
 | Every plan shows the gateway's volumes or their mounts swapping places | Cloud Run returns the volumes and mounts in its own order, `config`, `callbacks`, `cloudsql` since the callbacks volume was added, and Terraform compares them by position | `main.tf` declares the volumes and their mounts in that order (2026-10-12 for `config` and `cloudsql`; `callbacks` moved ahead of `cloudsql` 2026-12-01, when the plan for PR 3044 showed them swapping) |
 
