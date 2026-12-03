@@ -906,6 +906,8 @@ test("no built style gives a footer link the button styling", () => {
   assert.deepEqual(footerReach(buttonAim, css, builtPages()), [], "these rules give footer links the button styling");
 });
 
+// Review finding shown invalid: a test's docstring sits on the line above its `test(` call, where most of this repo's
+// JS tests keep theirs, and documents the callback that call runs.
 /** Checks no built style shows Harbor in the footer as generated content, such as `footer::after { content: "Harbor" }`, which the footer's HTML and text checks cannot see. */
 test("no built style names Harbor in the footer", () => {
   assert.deepEqual(footerReach(harborAim, readAssets(site.out, ".css"), builtPages()), [], "these rules name Harbor in the footer");

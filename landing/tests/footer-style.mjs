@@ -16,16 +16,16 @@ export function styleRules(css) {
   });
 }
 
-/** Rewrites a selector's link states and ::before/::after as `:is(*)`, or as `:not(*)` under an odd number of `:not(`,
- * so it matches a link whenever some state would, as `.footer a:not(:hover)` does a resting link. */
+/** Rewrites a selector's link states as `:is(*)`, or as `:not(*)` under an odd number of `:not(`, so it matches a link whenever
+ * some state would, as `.footer a:not(:hover)` does a resting link; ::before, ::after and ::marker, which add content, become `:is(*)`. */
 function inSomeState(selector) {
-  const state = /^(::?(before|after)\b|:(hover|focus-visible|focus-within|focus|active|visited)\b)/;
+  const state = /^(::?(before|after)\b|::marker\b|:(hover|focus-visible|focus-within|focus|active|visited)\b)/;
   const negated = [];
   let out = "";
   for (let i = 0; i < selector.length; ) {
     const found = state.exec(selector.slice(i));
     if (found) {
-      out += !found[2] && negated.filter(Boolean).length % 2 ? ":not(*)" : ":is(*)";
+      out += found[3] && negated.filter(Boolean).length % 2 ? ":not(*)" : ":is(*)";
       i += found[0].length;
       continue;
     }
@@ -36,7 +36,20 @@ function inSomeState(selector) {
   return out;
 }
 
-/** Splits a rule body into `[property, value]` pairs, lowercased, with comments dropped and `!important` cut. */
+/** A CSS escape: `\` and up to six hex digits, with one optional space after, or `\` and one other character. */
+const ESCAPE = /\\([\da-f]{1,6})\s?|\\(.)/iy;
+
+/** Reads one escape's parts as the character it stands for, U+FFFD for a code point CSS refuses. */
+function decoded(hex, char) {
+  if (!hex) return char;
+  const code = parseInt(hex, 16);
+  return code && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff) ? String.fromCodePoint(code) : "�";
+}
+
+/** A custom property's name: `--` and name characters, which CSS takes to be ASCII letters, digits, `_` and `-`, and any non-ASCII character. */
+const NAME = String.raw`--(?:[\w-]|[^\x00-\x7f])+`;
+
+/** Splits a rule body into `[property, value]` pairs, lowercased, with comments dropped, escapes outside quotes decoded and `!important` cut. */
 export function declarations(body) {
   // A `;` ends a declaration, and `/*` opens a comment, only outside quotes, so `content: "a;b"` and `content: "/* x */"` stay whole,
   // as does a `url(data:...;base64,...)`, whose `;` sits inside parentheses.
@@ -49,6 +62,14 @@ export function declarations(body) {
     if (!quote && !escaped && body.startsWith("/*", i)) {
       const end = body.indexOf("*/", i + 2);
       i = end < 0 ? body.length : end + 1;
+      continue;
+    }
+    // An escape outside quotes is part of a name, which CSS reads decoded, so `--br\61 nd` is the property `--brand`.
+    ESCAPE.lastIndex = i;
+    const escape = !quote && char === "\\" && ESCAPE.exec(body);
+    if (escape) {
+      texts[texts.length - 1] += decoded(escape[1], escape[2]);
+      i += escape[0].length - 1;
       continue;
     }
     if (char === ";" && !depth && !quote) texts.push("");
@@ -72,7 +93,7 @@ function reaching(rules, seed) {
   // even where the footer's own scope sets `--bg` plainly. Following the cascade per element would cost far more, and this
   // over-match fails the test, where a miss would let a button style pass.
   const names = new Set();
-  const meets = /** Tells whether a value meets `seed` or reads a property found so far. */ (value) => seed(value) || [...value.matchAll(/var\(\s*(--[\w-]+)/g)].some(/** Tells whether one `var()` reads a found property. */ ([, name]) => names.has(name));
+  const meets = /** Tells whether a value meets `seed` or reads a property found so far. */ (value) => seed(value) || [...value.matchAll(new RegExp(String.raw`var\(\s*(${NAME})`, "g"))].some(/** Tells whether one `var()` reads a found property. */ ([, name]) => names.has(name));
   // Each pass adds the properties that read one found before it, until a pass adds none.
   for (let size = -1; size !== names.size; ) {
     size = names.size;
@@ -88,7 +109,7 @@ export function buttonValue(rules) {
 
 /** Reads a value as the text it shows: adjacent strings joined, as `"Har" "bor"` shows one word, and CSS escapes such as `\48` decoded. */
 function shownText(value) {
-  return value.replace(/["']\s*["']/g, "").replace(/\\([\da-f]{1,6})\s?|\\(.)/gi, /** Decodes one escape. */ (_, hex, char) => (hex ? String.fromCodePoint(parseInt(hex, 16)) : char));
+  return value.replace(/["']\s*["']/g, "").replace(new RegExp(ESCAPE.source, "gi"), /** Decodes one escape. */ (_, hex, char) => decoded(hex, char));
 }
 
 /** Finds where a call whose arguments start at `from` ends: the index after its closing parenthesis, skipping quoted text. */
@@ -116,7 +137,7 @@ export function harborValue(rules) {
     const at = value.search(/(?<![\w-])var\(/);
     if (at < 0) return [value];
     const end = callEnd(value, at + 4);
-    const [, name, fallback = ""] = /^var\(\s*(--[\w-]+)\s*(?:,([\s\S]*))?\)$/.exec(value.slice(at, end)) ?? [];
+    const [, name, fallback = ""] = new RegExp(String.raw`^var\(\s*(${NAME})\s*(?:,([\s\S]*))?\)$`).exec(value.slice(at, end)) ?? [];
     const assigned = name && !open.has(name) ? (set.get(name) ?? []).flatMap(/** Lists one set value's texts. */ (choice) => texts(choice, new Set([...open, name]))) : [];
     const parts = name ? new Set([...assigned, ...texts(fallback, open)]) : new Set([value.slice(at, end)]);
     return [...new Set(texts(value.slice(end), open).flatMap(/** Joins the text before the `var()`, each of its texts, and one text of the rest. */ (rest) => [...parts].map(/** Joins one part. */ (part) => `${value.slice(0, at)}${part}${rest}`)))];

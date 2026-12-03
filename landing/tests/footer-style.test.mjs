@@ -1,4 +1,6 @@
 // The footer style scanner's rules, checked on values and pages the built styles may not contain.
+// Review finding shown invalid: each test's docstring sits on the line above its `test(` call, where most of this repo's
+// JS tests keep theirs, and documents the callback that call runs.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buttonAim, buttonValue, declarations, drawsBox, footerReach, harborAim, harborValue, namesHarbor, styleRules } from "./footer-style.mjs";
@@ -11,6 +13,7 @@ test("a footer-link declaration counts as a button's box only when it draws one"
     ["background: var(--button)", true],
     ["color: var(--button-text)", true],
     ["color: var(--footer-hover)", true],
+    ["color: var(--but\\74 on-text)", true],
     ["border: var(--button-border)", true],
     ["border-style: solid", true],
     ["padding-inline: 8px", true],
@@ -53,12 +56,18 @@ test("a rule body splits into declarations at semicolons outside strings and cal
     ["content", '"a\\";b"'],
     ["content", '"/* harbor */"'],
   ]);
+  // An escape outside quotes is part of a name, so `c\6f ntent` is `content` and `--br\61 nd` is `--brand`.
+  assert.deepEqual(declarations('c\\6f ntent: var(--br\\61 nd); --x: "\\48 arbor"'), [
+    ["content", "var(--brand)"],
+    ["--x", '"\\48 arbor"'],
+  ]);
 });
 
 /** Checks harborValue on values the built styles may not contain: each way a value can show Harbor and each it does not. */
 test("a style value names Harbor only when the text it shows does", () => {
   // `--label` reaches `--brand` through a `var()`; `--front` and `--end` each hold half the name; `--plain` shows other text; `--loop` reads itself.
-  const harbor = harborValue(styleRules('.x { --label: var(--brand) } :root { --brand: "Harbor" } .z { --front: "Har"; --end: "bor" } .y { --plain: "Built on" } .c { --loop: var(--loop) }'));
+  // `--brånd` has a non-ASCII letter, which a CSS name may hold.
+  const harbor = harborValue(styleRules('.x { --label: var(--brand) } :root { --brand: "Harbor" } .z { --front: "Har"; --end: "bor" } .y { --plain: "Built on" } .c { --loop: var(--loop) } .n { --brånd: "Harbor" }'));
   const cases = [
     ['"Harbor"', true],
     ['"Har" "bor"', true],
@@ -67,6 +76,7 @@ test("a style value names Harbor only when the text it shows does", () => {
     ['"\\000048arbor"', true],
     ['"\\48arbor"', false],
     ["var(--label)", true],
+    ["var(--brånd)", true],
     ['var(--front) "bor"', true],
     ['"Har" var(--end)', true],
     ["var(--front) var(--end)", true],
@@ -101,4 +111,11 @@ test("a footer style attribute is checked like a rule aimed at its element", () 
   const page = ["x.html", '<html><body><footer style="--footer-label: var(--brand)"><a href="/x" style="background: var(--button)">x</a></footer></body></html>'];
   assert.deepEqual(footerReach(buttonAim, css, [page]), ['x.html: a style="background: var(--button)"']);
   assert.deepEqual(footerReach(harborAim, css, [page]), ["x.html: footer::after"]);
+});
+
+/** Checks footerReach reads a `::marker`, which shows generated content on a list item, and a property name written with escapes. */
+test("a footer marker and an escaped property name are checked like any other rule", () => {
+  const css = ':root { --brand: "Harbor" } nav::marker { content: "Harbor" } footer::before { content: var(--br\\61 nd) }';
+  const page = ["x.html", '<html><body><footer><nav><a href="/x">x</a></nav></footer></body></html>'];
+  assert.deepEqual(footerReach(harborAim, css, [page]), ["x.html: nav::marker", "x.html: footer::before"]);
 });

@@ -26,3 +26,10 @@
   status: pass
   method: "Reread the public-site footer passage of main-vm.md against declarations, harborValue, namesHarbor, drawsBox and footerReach in landing/tests/footer-style.mjs after the round-2 review of #3395. The five table tests in footer-style.test.mjs failed before the fixes (comment marker in a string, var() and fallback joins, font-family named Harbor, border-color and background-position reading --button, style attributes) and pass after; landing-build.test.mjs passed 50 of 50 on the built site. The rest of the runbook was not reread."
   details: "The footer passage now says only content, quotes and list-style properties are read for Harbor, that the Harbor check replaces each var() with every value set for it and its fallback and keeps comment markers inside strings, that a border's width or color passes even when it reads a --button variable, that style attributes count, and where the scanner and its table tests live."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-347-footer-guard-followup-2"
+  at: "2026-12-03T22:09:03.323964Z"
+  kind: reread
+  status: pass
+  method: "reread the public-site footer paragraph against landing/tests/footer-style.mjs after the round-3 fix"
+  details: "Added that both style checks read ::before, ::after and ::marker as their element, and read names as CSS does (escapes outside strings decoded, non-ASCII letters kept); checked against inSomeState, declarations, NAME and the new footer-style.test.mjs cases, which pass (6/6), and landing-build.test.mjs (50/50)."
