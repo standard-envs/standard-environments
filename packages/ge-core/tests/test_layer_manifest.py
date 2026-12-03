@@ -265,6 +265,7 @@ _SIZED = '{"entries":[{"digest":"%s","mode":"0644","path":"a","size":%s}],"versi
         b"\xff",
         b'{"entries":[{"dir":true,"path":"a"}',
         b'{"entries":[{"dir":true,"path":"a"}{"dir":true,"path":"b"}],"version":3}',
+        b'{"entries":[{"dir":true,"path":"a"},],"version":3}',
         b'{"entries":[1],"version":3}',
         b'{"entries":[],"version":9}',
         (_SIZED % (DIGEST, "-1")).encode(),
@@ -276,6 +277,7 @@ _SIZED = '{"entries":[{"digest":"%s","mode":"0644","path":"a","size":%s}],"versi
         "not-utf8",
         "cut-off",
         "no-comma",
+        "trailing-comma",
         "bare-value",
         "unknown-version",
         "negative-size",
@@ -283,8 +285,10 @@ _SIZED = '{"entries":[{"digest":"%s","mode":"0644","path":"a","size":%s}],"versi
         "boolean-size",
     ],
 )
-def test_anything_but_a_layer_manifest_has_no_logical_bytes(data: bytes) -> None:
-    """A malformed manifest raises rather than yield a size, so its grader keeps the
-    job's disk as an unreadable tree's does."""
+def test_the_sum_refuses_every_manifest_the_decoder_refuses(data: bytes) -> None:
+    """Both read through one parser, so a manifest the decoder refuses yields no size
+    either, and its grader keeps the job's disk as an unreadable tree's does."""
+    with pytest.raises(LayerManifestError):
+        decode_layer_manifest(data)
     with pytest.raises(LayerManifestError):
         manifest_logical_bytes(data)

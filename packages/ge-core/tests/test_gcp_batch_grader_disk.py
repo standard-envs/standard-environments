@@ -151,7 +151,7 @@ async def test_a_tree_read_fault_fails_rather_than_shrinking_the_grader_disk(
 async def test_a_tree_is_summed_off_the_event_loop_without_its_entry_list(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The size comes from the streaming sum, which takes ~0.35 s on a 1,000,000-entry
+    """The size comes from the streaming sum, which takes ~0.5 s on a 1,000,000-entry
     manifest, run in a worker thread; a whole decode there held 600 MiB."""
     from ge_core.adapters import gcp_batch_runner
 

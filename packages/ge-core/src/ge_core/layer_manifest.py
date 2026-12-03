@@ -11,7 +11,7 @@ import stat
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ge_core.file_digest import sha256_file
 
@@ -337,6 +337,11 @@ def _mode(raw: object) -> int:
     return raw
 
 
+def _is_size(raw: object) -> bool:
+    """Whether *raw* is a file size: a non-negative integer, never a bool."""
+    return isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0
+
+
 def _encode(entries: Sequence[LayerEntry], *, version: int) -> bytes:
     payload: list[dict[str, object]] = []
     seen: set[str] = set()
@@ -356,11 +361,7 @@ def _encode(entries: Sequence[LayerEntry], *, version: int) -> bytes:
             continue
         if not isinstance(entry.digest, str) or not _DIGEST.fullmatch(entry.digest):
             raise LayerManifestError(f"invalid digest for layer file {path!r}")
-        if (
-            not isinstance(entry.size, int)
-            or isinstance(entry.size, bool)
-            or entry.size < 0
-        ):
+        if not _is_size(entry.size):
             raise LayerManifestError(f"invalid size for layer file {path!r}")
         files.add(path)
         item: dict[str, object] = {
@@ -388,89 +389,101 @@ def encode_layer_manifest(entries: Sequence[LayerEntry]) -> bytes:
     return _encode(entries, version=LINK_VERSION if linked else VERSION)
 
 
-def decode_layer_manifest(data: bytes) -> tuple[LayerEntry, ...]:
-    """The validated entries of a canonical manifest; anything else is refused."""
-    try:
-        raw = json.loads(data)
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-        raise LayerManifestError("layer manifest is not UTF-8 JSON") from exc
-    if not isinstance(raw, Mapping) or set(raw) != {"entries", "version"}:
-        raise LayerManifestError("layer manifest has unexpected fields")
-    version = raw["version"]
-    if version not in {LEGACY_VERSION, VERSION, LINK_VERSION}:
-        raise LayerManifestError(f"unsupported layer manifest version {version!r}")
-    if not isinstance(raw["entries"], list):
-        raise LayerManifestError("layer manifest entries must be a list")
+_VERSIONS = frozenset({LEGACY_VERSION, VERSION, LINK_VERSION})
+_MANIFEST_HEAD = '{"entries":['
+_MANIFEST_TAIL = re.compile(r'\],"version":([0-9]+)\}\Z')
 
-    entries: list[LayerEntry] = []
-    for item in raw["entries"]:
+
+def _manifest_items(data: bytes) -> tuple[int, Iterator[Mapping[str, Any]]]:
+    """A manifest's version and its entries as parsed JSON objects, read one at a time
+    so a caller that only sums them never holds the list."""
+    try:
+        text = data.decode()
+    except UnicodeDecodeError as exc:
+        raise LayerManifestError("layer manifest is not UTF-8 JSON") from exc
+    tail = _MANIFEST_TAIL.search(text)
+    if not text.startswith(_MANIFEST_HEAD) or tail is None:
+        raise LayerManifestError("layer manifest has unexpected fields")
+    version = int(tail[1])
+    if version not in _VERSIONS:
+        raise LayerManifestError(f"unsupported layer manifest version {version!r}")
+    return version, _items(text, len(_MANIFEST_HEAD), tail.start())
+
+
+def _items(text: str, at: int, end: int) -> Iterator[Mapping[str, Any]]:
+    """The comma-separated JSON objects of *text* from *at* up to *end*."""
+    decoder = json.JSONDecoder()
+    while at < end:
+        try:
+            item, at = decoder.raw_decode(text, at)
+        except json.JSONDecodeError as exc:
+            raise LayerManifestError("layer manifest is not UTF-8 JSON") from exc
         if not isinstance(item, Mapping):
             raise LayerManifestError("layer entry must be an object")
-        directory = item.get("dir") is True
-        allowed = {"dir", "path"} if directory else {"digest", "path", "size"}
-        if not directory and version >= VERSION:
-            allowed.add("mode")
-        optional = {"link"} if not directory and version == LINK_VERSION else set()
-        if set(item) - optional != allowed:
-            raise LayerManifestError("layer entry has unexpected fields")
-        mode = None
-        if not directory:
-            raw_mode = item.get("mode")
-            mode = (
-                REGULAR_MODE
-                if version == LEGACY_VERSION
-                else _TEXT_TO_MODE.get(raw_mode)
-                if isinstance(raw_mode, str)
-                else None
-            )
-            if mode is None:
-                raise LayerManifestError("file mode must be portable 0644 or 0755")
-        entries.append(
-            LayerEntry(
-                path=_path(item.get("path")),
-                digest=None if directory else item.get("digest"),
-                size=None if directory else item.get("size"),
-                directory=directory,
-                mode=mode,
-                link=item.get("link"),
-            )
+        yield item
+        if at < end - 1 and text[at] == ",":
+            at += 1
+        elif at != end:
+            raise LayerManifestError("layer entries must be comma-separated")
+
+
+def _file_size(item: Mapping[str, Any]) -> int | None:
+    """A parsed entry's file size, None for a directory; a file whose size is not a
+    non-negative integer raises `LayerManifestError`."""
+    if item.get("dir") is True:
+        return None
+    size = item.get("size")
+    if not _is_size(size):
+        raise LayerManifestError("invalid size for a layer file")
+    return size
+
+
+def _entry(item: Mapping[str, Any], version: int) -> LayerEntry:
+    """One parsed entry, checked against the fields and modes of its *version*."""
+    size = _file_size(item)
+    directory = size is None
+    allowed = {"dir", "path"} if directory else {"digest", "path", "size"}
+    if not directory and version >= VERSION:
+        allowed.add("mode")
+    optional = {"link"} if not directory and version == LINK_VERSION else set()
+    if set(item) - optional != allowed:
+        raise LayerManifestError("layer entry has unexpected fields")
+    mode = None
+    if not directory:
+        raw_mode = item.get("mode")
+        mode = (
+            REGULAR_MODE
+            if version == LEGACY_VERSION
+            else _TEXT_TO_MODE.get(raw_mode)
+            if isinstance(raw_mode, str)
+            else None
         )
+        if mode is None:
+            raise LayerManifestError("file mode must be portable 0644 or 0755")
+    return LayerEntry(
+        path=_path(item.get("path")),
+        digest=None if directory else item.get("digest"),
+        size=size,
+        directory=directory,
+        mode=mode,
+        link=item.get("link"),
+    )
+
+
+def decode_layer_manifest(data: bytes) -> tuple[LayerEntry, ...]:
+    """The validated entries of a canonical manifest; anything else is refused."""
+    version, items = _manifest_items(data)
+    entries = [_entry(item, version) for item in items]
     if _encode(entries, version=version) != data:
         raise LayerManifestError("layer manifest is not canonically encoded")
     return tuple(entries)
 
 
-_MANIFEST_HEAD = '{"entries":['
-_MANIFEST_TAIL = re.compile(r'\],"version":([0-9]+)\}')
-
-
 def manifest_logical_bytes(data: bytes) -> int:
-    """The file bytes a manifest records, summed one entry at a time so no entry list
-    is built; anything but a layer manifest raises `LayerManifestError`."""
-    try:
-        text = data.decode()
-        if not text.startswith(_MANIFEST_HEAD):
-            raise LayerManifestError("layer manifest has unexpected fields")
-        decoder, at, total = json.JSONDecoder(), len(_MANIFEST_HEAD), 0
-        while text[at] != "]":
-            item, at = decoder.raw_decode(text, at)
-            if not isinstance(item, dict):
-                raise LayerManifestError("layer entry must be an object")
-            if item.get("dir") is not True:
-                size = item.get("size")
-                if not isinstance(size, int) or isinstance(size, bool) or size < 0:
-                    raise LayerManifestError("invalid size for a layer file")
-                total += size
-            if text[at] == ",":
-                at += 1
-            elif text[at] != "]":
-                raise LayerManifestError("layer entries must be comma-separated")
-    except (UnicodeDecodeError, json.JSONDecodeError, IndexError) as exc:
-        raise LayerManifestError("layer manifest is not UTF-8 JSON") from exc
-    tail = _MANIFEST_TAIL.fullmatch(text, at)
-    if tail is None or int(tail[1]) not in {LEGACY_VERSION, VERSION, LINK_VERSION}:
-        raise LayerManifestError("layer manifest has unexpected fields")
-    return total
+    """The file bytes a manifest records, read by the decoder's own parser but summed
+    entry by entry, so no entry list is built."""
+    _, items = _manifest_items(data)
+    return sum(_file_size(item) or 0 for item in items)
 
 
 async def read_layer_manifest(

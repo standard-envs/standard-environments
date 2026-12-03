@@ -3475,7 +3475,7 @@ class GcpBatchRunner:
                 ),
             )
             # Summed off the loop with no entry list: 1,000,000 directories (29 MB)
-            # take ~0.35 s and 28 MiB, where a whole decode held 600 MiB.
+            # take ~0.5 s and 28 MiB, where a whole decode held 600 MiB.
             return await asyncio.to_thread(manifest_logical_bytes, raw)
         # Review finding shown invalid: a manifest over 32 MiB (`TooLarge`) also fails
         # ingest, which reads each phase manifest under that bound (batch_evidence.py),
