@@ -324,7 +324,9 @@ describe("useDatasets over Zero", /** Cover Library card reads over Zero and RES
     // Late REST fallback resolving after Zero reconnects must not erase the newer Zero marker.
     let resolveLate!: (value: datasetApi.DatasetCollection) => void;
     fetch.mockImplementationOnce(/** Hold the disconnect REST call in flight until Zero reconnects. */ () =>
-      new Promise<datasetApi.DatasetCollection>((resolve) => { resolveLate = resolve; }),
+      new Promise<datasetApi.DatasetCollection>(/** Capture resolver to settle the stale REST read later. */ (resolve) => {
+        resolveLate = resolve;
+      }),
     );
     fetch.mockResolvedValue({ items: [{ ...staleCollection.items[0]!, scoredRunCount: 15 }], total: 1 });
 
@@ -366,9 +368,19 @@ describe("useDatasets over Zero", /** Cover Library card reads over Zero and RES
       items: [{ ...staleCollection.items[0]!, scoredRunCount: 7 }],
       total: 1,
     };
+    const newerCollection: datasetApi.DatasetCollection = {
+      items: [{ ...staleCollection.items[0]!, scoredRunCount: 11 }],
+      total: 1,
+    };
+    let resolveInFlight!: (value: datasetApi.DatasetCollection) => void;
     const fetch = vi.spyOn(datasetApi, "fetchDatasets")
-      .mockResolvedValueOnce(staleCollection)
-      .mockResolvedValue(freshCollection);
+      .mockImplementationOnce(/** Hold the initial REST read in flight while an incomplete Zero row arrives. */ () =>
+        new Promise<datasetApi.DatasetCollection>(/** Capture resolver for the initial REST read. */ (resolve) => {
+          resolveInFlight = resolve;
+        }),
+      )
+      .mockResolvedValueOnce(freshCollection)
+      .mockResolvedValue(newerCollection);
     const client = createQueryClient();
     /** Provide production 30 s staleTime defaults. */
     function ProdWrapper({ children }: { children: ReactNode }) {
@@ -376,13 +388,21 @@ describe("useDatasets over Zero", /** Cover Library card reads over Zero and RES
     }
 
     replica.list = undefined;
-    const hook = renderHook(/** Seed cached REST answer first. */ () => useDatasets("dev-contributor"), { wrapper: ProdWrapper });
-    await waitFor(/** Wait for initial cached REST answer. */ () => expect(hook.result.current.data?.items[0]?.scoredRunCount).toBe(1));
+    const hook = renderHook(/** Start initial REST read first. */ () => useDatasets("dev-contributor"), { wrapper: ProdWrapper });
+    await waitFor(/** Wait for the initial REST request to start. */ () => expect(fetch).toHaveBeenCalledTimes(1));
 
+    // Incomplete Zero row arriving while REST is in flight must trigger a follow-up REST read after settlement.
     replica.list = [zeroPublication({ dataset: null })];
     hook.rerender();
-    await waitFor(/** Incomplete Zero row falls back to a fresh REST read. */ () => expect(fetch).toHaveBeenCalledTimes(2));
-    await waitFor(/** Rendered cards update from fresh REST. */ () => expect(hook.result.current.data?.items[0]?.scoredRunCount).toBe(7));
+    resolveInFlight(staleCollection);
+    await waitFor(/** Superseded in-flight REST read triggers a fresh second read after settling. */ () => expect(fetch).toHaveBeenCalledTimes(2));
+    await waitFor(/** Rendered cards catch up to the post-Zero REST response. */ () => expect(hook.result.current.data?.items[0]?.scoredRunCount).toBe(7));
+
+    // Another incomplete Zero row while REST is cached and idle also bypasses the 30 s cache.
+    replica.list = [zeroPublication({ dataset: null })];
+    hook.rerender();
+    await waitFor(/** Idle cached REST also refetches on a new incomplete Zero row. */ () => expect(fetch).toHaveBeenCalledTimes(3));
+    await waitFor(/** Rendered cards update from the third REST read. */ () => expect(hook.result.current.data?.items[0]?.scoredRunCount).toBe(11));
     client.clear();
   });
 });
@@ -535,7 +555,9 @@ describe("useDataset over Zero", /** Cover canonical benchmark detail header rea
     // Late detail REST fallback resolving after Zero reconnects must not erase the newer marker.
     let resolveLate!: (value: datasetApi.DatasetDetail) => void;
     fetch.mockImplementationOnce(/** Hold the detail fallback in flight until Zero reconnects. */ () =>
-      new Promise<datasetApi.DatasetDetail>((resolve) => { resolveLate = resolve; }),
+      new Promise<datasetApi.DatasetDetail>(/** Capture resolver to settle the stale detail REST read later. */ (resolve) => {
+        resolveLate = resolve;
+      }),
     );
     fetch.mockResolvedValue({ ...staleDetail, scoredRunCount: 15 });
 
@@ -583,9 +605,15 @@ describe("useDataset over Zero", /** Cover canonical benchmark detail header rea
         createdAt: "2026-07-01T12:00:00.000Z",
       },
     };
+    let resolveInFlight!: (value: datasetApi.DatasetDetail) => void;
     const fetch = vi.spyOn(datasetApi, "fetchDataset")
-      .mockResolvedValueOnce(staleDetail)
-      .mockResolvedValue({ ...staleDetail, scoredRunCount: 7 });
+      .mockImplementationOnce(/** Hold the initial detail REST read in flight while an incomplete Zero row arrives. */ () =>
+        new Promise<datasetApi.DatasetDetail>(/** Capture resolver for the initial detail REST read. */ (resolve) => {
+          resolveInFlight = resolve;
+        }),
+      )
+      .mockResolvedValueOnce({ ...staleDetail, scoredRunCount: 7 })
+      .mockResolvedValue({ ...staleDetail, scoredRunCount: 11 });
     const client = createQueryClient();
     /** Provide production 30 s staleTime defaults. */
     function ProdWrapper({ children }: { children: ReactNode }) {
@@ -593,13 +621,21 @@ describe("useDataset over Zero", /** Cover canonical benchmark detail header rea
     }
 
     replica.detail = undefined;
-    const hook = renderHook(/** Seed cached REST detail first. */ () => useDataset(APEX_ID, "dev-contributor"), { wrapper: ProdWrapper });
-    await waitFor(/** Wait for initial cached REST detail. */ () => expect(hook.result.current.data?.scoredRunCount).toBe(1));
+    const hook = renderHook(/** Start initial detail REST read first. */ () => useDataset(APEX_ID, "dev-contributor"), { wrapper: ProdWrapper });
+    await waitFor(/** Wait for initial detail REST request to start. */ () => expect(fetch).toHaveBeenCalledTimes(1));
 
+    // Incomplete Zero detail arriving while REST is in flight must trigger a follow-up REST read after settlement.
     replica.detail = zeroPublication({ dataset: null });
     hook.rerender();
-    await waitFor(/** Incomplete Zero detail falls back to a fresh REST read. */ () => expect(fetch).toHaveBeenCalledTimes(2));
-    await waitFor(/** Rendered detail updates from fresh REST. */ () => expect(hook.result.current.data?.scoredRunCount).toBe(7));
+    resolveInFlight(staleDetail);
+    await waitFor(/** Superseded in-flight detail REST read triggers a fresh second read after settling. */ () => expect(fetch).toHaveBeenCalledTimes(2));
+    await waitFor(/** Rendered detail catches up to the post-Zero REST response. */ () => expect(hook.result.current.data?.scoredRunCount).toBe(7));
+
+    // Another incomplete Zero detail while REST is cached and idle also bypasses the 30 s cache.
+    replica.detail = zeroPublication({ dataset: null });
+    hook.rerender();
+    await waitFor(/** Idle cached REST detail also refetches on a new incomplete Zero row. */ () => expect(fetch).toHaveBeenCalledTimes(3));
+    await waitFor(/** Rendered detail updates from the third REST read. */ () => expect(hook.result.current.data?.scoredRunCount).toBe(11));
     client.clear();
   });
 });
