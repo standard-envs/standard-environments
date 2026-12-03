@@ -413,20 +413,21 @@ async def test_a_draft_run_is_refused_when_the_viewer_cannot_read_the_draft(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A draft the viewer may not open takes the stream with it."""
-    monkeypatch.setattr(
-        trial_stream, "get_draft", AsyncMock(side_effect=AuthoringNotFound("gone"))
-    )
+    get_draft = AsyncMock(side_effect=AuthoringNotFound("gone"))
+    monkeypatch.setattr(trial_stream, "get_draft", get_draft)
+    draft_id = uuid4()
     session = _db(
         scalar={
             **CLEAR,
             "validity_gate_runs.draft_revision_id": uuid4(),
-            "draft_revisions.draft_id": uuid4(),
+            "draft_revisions.draft_id": draft_id,
         }
     )
 
     refused = await _may_read_job_stream(session, VIEWER, _job(), None, TRIAL)
 
     assert refused == (False, None, None)
+    get_draft.assert_awaited_once_with(session, VIEWER, draft_id)
 
 
 @pytest.mark.parametrize("role", [Role.ADMIN, Role.DEV])
@@ -520,7 +521,8 @@ async def test_a_recheck_reloads_the_job_fresh_and_reads_by_its_submitter() -> N
     session.get.assert_awaited_once()
     assert session.get.await_args.args == (JobSubmission, job.job_id)
     assert session.get.await_args.kwargs["populate_existing"] is True
-    assert len(session.get.await_args.kwargs["options"]) == 1
+    (loader,) = session.get.await_args.kwargs["options"]
+    assert loader.strategy == (("lazy", "raise"),)
 
 
 async def test_a_recheck_through_a_trial_reloads_it_fresh_and_uses_its_submitter() -> (
@@ -567,13 +569,14 @@ async def test_a_draft_stream_closes_when_the_draft_can_no_longer_be_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A revoked or deleted draft ends its stream."""
-    monkeypatch.setattr(
-        trial_stream, "get_draft", AsyncMock(side_effect=AuthoringNotFound("gone"))
-    )
+    get_draft = AsyncMock(side_effect=AuthoringNotFound("gone"))
+    monkeypatch.setattr(trial_stream, "get_draft", get_draft)
+    draft_id, session = uuid4(), _db()
 
     assert not await may_continue_trial_stream(
-        _db(), VIEWER, _resolved(draft_id=uuid4())
+        session, VIEWER, _resolved(draft_id=draft_id)
     )
+    get_draft.assert_awaited_once_with(session, VIEWER, draft_id)
 
 
 async def test_a_task_set_with_no_tasks_reads_nothing() -> None:
