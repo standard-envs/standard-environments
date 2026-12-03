@@ -5,19 +5,20 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import * as api from "./compute-usage-client";
-import { useCloudRunDays, useUsageAccuracy, useUsageMonth, useUsageMonths, useUsageUsers } from "./compute-usage-hooks";
+import { useCloudRunDays, useUsageAccuracy, useUsageAttempts, useUsageFeatures, useUsageMonth, useUsageMonths, useUsageUsers } from "./compute-usage-hooks";
 
-const replica = vi.hoisted(() => ({ answer: undefined as unknown, view: [] as unknown[] }));
+const replica = vi.hoisted(() => ({ answer: undefined as unknown, view: [] as unknown[], attempts: [] as unknown[] }));
 vi.mock("@/lib/zero-reads", () => ({
   useZeroComputeUsageIndex: () => replica.answer,
-  // One answer for every read, unless a test gives the month view its own.
+  // One answer for every read, unless a test gives the month view or attempts read its own.
   useZeroComputeUsageMonth: () => replica.view.length > 0 ? replica.view[0] : replica.answer,
   useZeroComputeUsageMarkups: () => Array.isArray(replica.answer) ? [] : replica.answer,
   useZeroComputeUsagePendingMonths: () => Array.isArray(replica.answer) ? [] : replica.answer,
   useZeroComputeUsagePendingViews: () => Array.isArray(replica.answer) ? [] : replica.answer,
+  useZeroComputeUsageAttempts: () => replica.attempts.length > 0 ? replica.attempts[0] : (Array.isArray(replica.answer) ? [] : replica.answer),
   isZeroRevoked: (value: unknown) => typeof value === "object" && value !== null && "zeroReadRevokedAt" in value,
 }));
-afterEach(() => { cleanup(); vi.restoreAllMocks(); replica.view = []; });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); replica.view = []; replica.attempts = []; });
 
 // Review finding (#3311, test callbacks need docstrings) does not hold: a test's name describes its case, as in most of the repo's tests.
 it("uses REST when Zero is unavailable", async () => {
@@ -138,6 +139,183 @@ it.each([
   expect(hook.result.current.months.data?.months.map((each) => each.month)).toEqual(["2026-11"]);
   expect(hook.result.current.month.data).toBeUndefined();
   expect([months.mock.calls.length, month.mock.calls.length]).toEqual([0, gets]);
+  hook.unmount();
+  client.clear();
+});
+
+it("re-reads open features and attempts from REST on a Zero-to-REST fallback so they agree with People", async () => {
+  replica.answer = undefined;
+  let version: "stale" | "fresh" = "stale";
+  const baseTotals = {
+    attempts: 1, estimate: { cents: 10, atMarkupCents: null, state: "value" as const },
+    billed: { cents: 0, atMarkupCents: null, state: "value" as const },
+    allocated: { cents: 0, atMarkupCents: null, state: "value" as const },
+    running: 0, unpriced: 0, pendingExport: 0, unmatched: 0, gpuBilledCents: 0, gpuAllocatedCents: 0,
+  };
+  const usersRead = vi.spyOn(api, "fetchUsageUsers").mockImplementation(async () => [
+    { ...baseTotals, userId: "alice", attempts: version === "stale" ? 1 : 2 },
+  ]);
+  const featuresRead = vi.spyOn(api, "fetchUsageFeatures").mockImplementation(async () => [
+    { ...baseTotals, feature: version === "stale" ? "old_feature" : "fresh_feature", attempts: version === "stale" ? 1 : 2 },
+  ]);
+  const attemptsRead = vi.spyOn(api, "fetchUsageAttempts").mockImplementation(async () => ({
+    attempts: [], page: 1, pageSize: 50, total: version === "stale" ? 1 : 2,
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  /** The test's query client around the hooks. */
+  function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
+  const query = { month: "2026-11", userId: "alice", feature: null, sort: "started" as const, page: 1 };
+  const hook = renderHook(() => ({
+    users: useUsageUsers("2026-11"),
+    features: useUsageFeatures("2026-11", "alice"),
+    attempts: useUsageAttempts(query),
+  }), { wrapper: Wrapper });
+  await waitFor(() => expect([
+    hook.result.current.users.data?.[0]?.attempts,
+    hook.result.current.features.data?.[0]?.feature,
+    hook.result.current.attempts.data?.total,
+  ]).toEqual([1, "old_feature", 1]));
+
+  const storedTotals = {
+    attempts: 1, estimate_cents: 10, billed_cents: 0, allocated_cents: 0,
+    running: 0, unpriced: 0, pending_export: 0, unmatched: 0, gpu_billed_cents: 0, gpu_allocated_cents: 0,
+  };
+  replica.answer = [{ id: "months", ready: true, ownerKey: "audience:owner", monthIndex: [{ month: "2026-11", closed: false, latest_usage_date: null }] }];
+  replica.view = [[{
+    month: "2026-11", ownerKey: "audience:owner", document: {
+      lines: {
+        month: "2026-11", user_micros: 0, platform_micros: 0, always_on_micros: 0, unattributed_micros: 0,
+        credits_micros: 0, carried_in_micros: 0, carried_in_months: [], rounding_residual_micros: 0,
+        latest_usage_date: null, always_on_by_service: [],
+      },
+      totals: storedTotals, user_paid: storedTotals,
+      users: [{ user_id: "alice", ...storedTotals }],
+      user_features: { alice: [{ feature: "live_feature", ...storedTotals }] },
+      accuracy: [], days: [], close: null,
+    },
+  }]];
+  replica.attempts = [[{
+    attemptId: "00000000-0000-4000-8000-000000000001", month: "2026-11", userId: "alice", feature: "live_feature",
+    startedAtKey: "2026-11-10T10:00:00.000000Z", attemptKey: "a-1", hasEstimate: true, estimateCents: 10,
+    hasBilled: false, billedCents: 0, outcome: "succeeded", ownerKey: "audience:owner",
+    document: {
+      attempt_id: "00000000-0000-4000-8000-000000000001", attempt_key: "a-1", feature: "live_feature",
+      lane: "gcpbatch", phase: null, machine_type: null, source: "live", started_at: "2026-11-10T10:00:00Z",
+      running_at: null, ended_at: null, outcome: "succeeded", reason: null, payer: null, payer_rule_version: null,
+      approximations: [],
+      estimate: { cents: 10, state: "value" },
+      billed: { cents: null, state: "pending_export" },
+      allocated: { cents: null, state: "pending_export" },
+      parts: [],
+    },
+  }]];
+  hook.rerender();
+
+  version = "fresh";
+  replica.answer = undefined;
+  replica.view = [];
+  replica.attempts = [];
+  hook.rerender();
+  await waitFor(() => expect(hook.result.current.users.data?.[0]?.attempts).toBe(2));
+  await waitFor(() => expect([
+    hook.result.current.features.data?.[0]?.feature,
+    hook.result.current.attempts.data?.total,
+  ]).toEqual(["fresh_feature", 2]));
+  expect(usersRead).toHaveBeenCalledTimes(2);
+  expect(featuresRead).toHaveBeenCalledTimes(2);
+  expect(attemptsRead).toHaveBeenCalledTimes(2);
+  hook.unmount();
+  client.clear();
+});
+
+it("resets cached pre-Zero attempt pages for a user so returning to page 1 after fallback re-reads REST", async () => {
+  replica.answer = undefined;
+  let version: "stale" | "fresh" = "stale";
+  const attemptsRead = vi.spyOn(api, "fetchUsageAttempts").mockImplementation(async ({ page }) => ({
+    attempts: [], page, pageSize: 50, total: version === "stale" ? 60 : 75,
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  /** The test's query client around the hook. */
+  function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
+  const hook = renderHook(
+    ({ page }: { page: number }) => useUsageAttempts({ month: "2026-11", userId: "alice", feature: null, sort: "started", page }),
+    { wrapper: Wrapper, initialProps: { page: 1 } },
+  );
+  await waitFor(() => expect(hook.result.current.data?.total).toBe(60));
+  hook.rerender({ page: 2 });
+  await waitFor(() => expect(attemptsRead).toHaveBeenCalledTimes(2));
+
+  const totals = {
+    attempts: 60, estimate_cents: 60, billed_cents: 0, allocated_cents: 0,
+    running: 0, unpriced: 0, pending_export: 0, unmatched: 0, gpu_billed_cents: 0, gpu_allocated_cents: 0,
+  };
+  replica.answer = [{ id: "months", ready: true, ownerKey: "audience:owner", monthIndex: [{ month: "2026-11", closed: false, latest_usage_date: null }] }];
+  replica.view = [[{
+    month: "2026-11", ownerKey: "audience:owner", document: {
+      lines: {
+        month: "2026-11", user_micros: 0, platform_micros: 0, always_on_micros: 0, unattributed_micros: 0,
+        credits_micros: 0, carried_in_micros: 0, carried_in_months: [], rounding_residual_micros: 0,
+        latest_usage_date: null, always_on_by_service: [],
+      },
+      totals, user_paid: totals,
+      users: [{ user_id: "alice", ...totals }],
+      user_features: { alice: [{ feature: "harbor_run", ...totals }] },
+      accuracy: [], days: [], close: null,
+    },
+  }]];
+  replica.attempts = [[]];
+  hook.rerender({ page: 2 });
+
+  version = "fresh";
+  replica.answer = undefined;
+  replica.view = [];
+  replica.attempts = [];
+  hook.rerender({ page: 1 });
+  await waitFor(() => expect(hook.result.current.data?.total).toBe(75));
+  expect(attemptsRead.mock.calls.map(([q]) => q.page)).toEqual([1, 2, 1]);
+  hook.unmount();
+  client.clear();
+});
+
+it.each([
+  ["waits with no GET while it is pending", ZERO_PENDING, 0],
+  ["falls back to its own GET while it is unavailable", undefined, 1],
+  ["is refused with no GET once it is revoked", { zeroReadRevokedAt: 1 }, 0],
+] as const)("serves features from Zero while the attempts read, out of step, %s", (_how, attemptsState, gets) => {
+  const totals = {
+    attempts: 1, estimate_cents: 10, billed_cents: 0, allocated_cents: 0,
+    running: 0, unpriced: 0, pending_export: 0, unmatched: 0, gpu_billed_cents: 0, gpu_allocated_cents: 0,
+  };
+  replica.answer = [{ id: "months", ready: true, ownerKey: "audience:owner", monthIndex: [{ month: "2026-11", closed: false, latest_usage_date: null }] }];
+  replica.view = [[{
+    month: "2026-11", ownerKey: "audience:owner", document: {
+      lines: {
+        month: "2026-11", user_micros: 0, platform_micros: 0, always_on_micros: 0, unattributed_micros: 0,
+        credits_micros: 0, carried_in_micros: 0, carried_in_months: [], rounding_residual_micros: 0,
+        latest_usage_date: null, always_on_by_service: [],
+      },
+      totals, user_paid: totals,
+      users: [{ user_id: "alice", ...totals }],
+      user_features: { alice: [{ feature: "harbor_run", ...totals }] },
+      accuracy: [], days: [], close: null,
+    },
+  }]];
+  replica.attempts = [attemptsState];
+  /** A read that never answers. */
+  const never = () => new Promise<never>(() => undefined);
+  const features = vi.spyOn(api, "fetchUsageFeatures").mockImplementation(never);
+  const attempts = vi.spyOn(api, "fetchUsageAttempts").mockImplementation(never);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** The test's query client around the hooks. */
+  function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
+  const query = { month: "2026-11", userId: "alice", feature: null, sort: "started" as const, page: 1 };
+  const hook = renderHook(() => ({
+    features: useUsageFeatures("2026-11", "alice"),
+    attempts: useUsageAttempts(query),
+  }), { wrapper: Wrapper });
+  expect(hook.result.current.features.data?.map((each) => each.feature)).toEqual(["harbor_run"]);
+  expect(hook.result.current.attempts.data).toBeUndefined();
+  expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([0, gets]);
   hook.unmount();
   client.clear();
 });

@@ -1,7 +1,7 @@
 """The projection consumer preserves work and progresses across failing passes."""
 
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import cast
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID
@@ -10,9 +10,15 @@ import pytest
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ge_api.db.tables import ComputeUsageAttempt
 from ge_api.services import compute_usage_stored as stored
-from ge_api.services.compute_usage import MonthLines
-from ge_core.metering.usage import BILL_DAY
+from ge_api.services.compute_usage import (
+    AttemptFacts,
+    AttemptNumbers,
+    MonthLines,
+    _view,
+)
+from ge_core.metering.usage import BILL_DAY, UsageSource
 
 
 @pytest.mark.parametrize("failure", ["numbers", "month"])
@@ -112,18 +118,26 @@ async def test_global_view_ask_rebuilds_index_and_keeps_new_asks(monkeypatch) ->
     ]
     statements = [call.args[0] for call in session.execute.await_args_list]
     writes = [
-        stmt.compile(dialect=postgresql.dialect()).params for stmt in statements[1:4]
+        stmt.compile(dialect=postgresql.dialect()).params
+        for stmt in statements
+        if getattr(getattr(stmt, "table", None), "name", None)
+        == "compute_usage_month_views"
     ]
     assert [(row["month"], row["listed"]) for row in writes] == [
         ("2026-08", False),
         ("2026-09", False),
         ("2026-11", True),
     ]
-    cleared = statements[4].compile(dialect=postgresql.dialect()).params
-    assert list(cleared.values()) == [
+    cleared_stmts = [
+        stmt.compile(dialect=postgresql.dialect()).params
+        for stmt in statements
+        if getattr(getattr(stmt, "table", None), "name", None)
+        == "compute_usage_view_asks"
+    ]
+    assert list(cleared_stmts[0].values()) == [
         [1, 2]
     ]  # An ask committed during the build has a new id.
-    state = statements[5].compile(dialect=postgresql.dialect()).params
+    [state] = _state_writes(session)
     assert state["ready"] is True
     assert state["month_index"] == [
         {"month": "2026-11", "closed": False, "latest_usage_date": "2026-11-04"}
@@ -178,7 +192,12 @@ async def test_pending_month_is_not_rebuilt_or_cleared_by_global_ask(
 
     lines.assert_awaited_once_with(session, "2026-11")
     statements = [call.args[0] for call in session.execute.await_args_list]
-    cleared = statements[2].compile(dialect=postgresql.dialect()).params
+    cleared = [
+        stmt.compile(dialect=postgresql.dialect()).params
+        for stmt in statements
+        if getattr(getattr(stmt, "table", None), "name", None)
+        == "compute_usage_view_asks"
+    ][0]
     assert list(cleared.values()) == [[3]]
     written = [
         getattr(getattr(stmt, "table", None), "name", None) for stmt in statements
@@ -271,3 +290,86 @@ async def test_index_never_lists_a_line_whose_ask_the_pass_missed(monkeypatch) -
         "closed": False,
         "latest_usage_date": "2026-11-05",
     } not in (published)
+
+
+async def test_store_views_upserts_only_changed_attempt_rows_and_prunes_removed(
+    monkeypatch,
+) -> None:
+    """Skip unchanged attempts, upsert dirty ones, and prune removed rows."""
+    at = datetime(2026, 10, 12, 15, tzinfo=UTC)
+    kept_id = UUID("00000000-0000-4000-8000-000000000041")
+    dirty_id = UUID("00000000-0000-4000-8000-000000000042")
+    stale_id = UUID("00000000-0000-4000-8000-000000000043")
+    kept_view = _view(
+        AttemptFacts(kept_id, "k-41", "alice", "runs", "gcpbatch", at),
+        None,
+        AttemptNumbers(estimate=5),
+        at.date(),
+    )
+    dirty_view = _view(
+        AttemptFacts(dirty_id, "k-42", "alice", "runs", "gcpbatch", at),
+        None,
+        AttemptNumbers(estimate=12),
+        at.date(),
+    )
+    dirty_attempt = ComputeUsageAttempt(
+        attempt_id=dirty_id,
+        attempt_key="k-42",
+        user_id="alice",
+        feature="runs",
+        lane="gcpbatch",
+        phase="run",
+        machine_type="n2-standard-4",
+        source=UsageSource.LIVE,
+        started_at=at,
+        approximations=[],
+    )
+    session = AsyncMock()
+    session.scalars.side_effect = [[], []]
+    session.execute.return_value = MagicMock()
+    session.execute.return_value.all.return_value = [(7, "2026-10")]
+    monkeypatch.setattr(stored, "_locked", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        stored, "months", AsyncMock(return_value=[("2026-10", False, None)])
+    )
+    monkeypatch.setattr(
+        stored,
+        "stored_month_lines",
+        AsyncMock(return_value=(MonthLines("2026-10"), {})),
+    )
+    monkeypatch.setattr(
+        stored, "attempt_views", AsyncMock(return_value=[kept_view, dirty_view])
+    )
+    monkeypatch.setattr(
+        stored,
+        "_existing_attempt_fingerprints",
+        AsyncMock(
+            return_value={
+                kept_id: stored.attempt_fingerprint(
+                    kept_view,
+                    version=stored.VIEWS_VERSION,
+                    owner_key=stored.OWNER_AUDIENCE_KEY,
+                ),
+                stale_id: ("alice", "runs", "old", "running", False, 2, "x", []),
+            }
+        ),
+    )
+    read_rows = AsyncMock(return_value={dirty_id: (dirty_attempt, None)})
+    monkeypatch.setattr(stored, "attempt_rows", read_rows)
+    monkeypatch.setattr(stored, "month_close", AsyncMock(return_value=None))
+
+    assert await stored.store_views(session)
+
+    # Only the changed/new attempt is fetched from compute_usage_attempts.
+    read_rows.assert_awaited_once_with(session, [dirty_id])
+    attempt_stmts = [
+        str(call.args[0].compile(dialect=postgresql.dialect()))
+        for call in session.execute.await_args_list
+        if getattr(getattr(call.args[0], "table", None), "name", None)
+        == "compute_usage_attempt_views"
+    ]
+    assert len(attempt_stmts) == 2
+    assert "ON CONFLICT (attempt_id) DO UPDATE" in attempt_stmts[0]
+    assert "IS DISTINCT FROM" in attempt_stmts[0]
+    assert attempt_stmts[1].startswith("DELETE FROM compute_usage_attempt_views")
+    assert "ANY" in attempt_stmts[1]

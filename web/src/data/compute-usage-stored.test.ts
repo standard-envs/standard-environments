@@ -1,6 +1,15 @@
 import { expect, it } from "vitest";
 
-import { nextUsageBoundary, priceAtMarkup } from "./compute-usage-stored";
+import {
+  attemptsTotal,
+  emptyUsageMonth,
+  nextUsageBoundary,
+  priceAtMarkup,
+  storedAttemptsWire,
+  storedFeaturesWire,
+  type StoredAttemptDocument,
+  type StoredUsageMonth,
+} from "./compute-usage-stored";
 
 // Review finding (#3311, test callbacks need docstrings) does not hold: a test's name describes its case, as in most of the repo's tests.
 it("prices whole cents with halves away from zero, as Markup.price does", () => {
@@ -24,4 +33,74 @@ it("starts a future markup at UTC midnight and ignores ones already in effect", 
   ];
   expect(new Date(nextUsageBoundary(markups, Date.parse("2026-11-13T23:00:00Z"))).toISOString()).toBe("2026-11-14T00:00:00.000Z");
   expect(new Date(nextUsageBoundary(markups, Date.parse("2026-11-14T00:00:00Z"))).toISOString()).toBe("2026-12-01T08:00:00.000Z");
+});
+
+it("maps stored user features and total counts with half-up markup or null markup", () => {
+  const base = emptyUsageMonth("2026-11");
+  const totals = {
+    attempts: 3, estimate_cents: 15, billed_cents: -15, allocated_cents: 0,
+    running: 0, unpriced: 0, pending_export: 0, unmatched: 0, gpu_billed_cents: 5, gpu_allocated_cents: 0,
+  };
+  const doc: StoredUsageMonth = {
+    ...base,
+    users: [{ user_id: "alice", ...totals, attempts: 4 }],
+    user_features: {
+      alice: [
+        { feature: "harbor_run", ...totals },
+        { feature: "trial_eval", ...totals, attempts: 1, estimate_cents: 1 },
+      ],
+    },
+  };
+  const markup = { markupId: "m1", multiplier: "1.5", effectiveFrom: "2026-08-01" };
+  expect(storedFeaturesWire(doc, "alice", markup)).toMatchObject([
+    { feature: "harbor_run", estimate_at_markup_cents: 23, billed_at_markup_cents: -23, allocated_at_markup_cents: 0 },
+    { feature: "trial_eval", estimate_at_markup_cents: 2 },
+  ]);
+  expect(storedFeaturesWire(doc, "alice", null)[0]).toMatchObject({
+    estimate_at_markup_cents: null, billed_at_markup_cents: null, allocated_at_markup_cents: null,
+  });
+  expect(storedFeaturesWire(doc, "bob", markup)).toEqual([]);
+  expect([
+    attemptsTotal(doc, "alice", null),
+    attemptsTotal(doc, "alice", "harbor_run"),
+    attemptsTotal(doc, "alice", "missing"),
+    attemptsTotal(doc, "bob", null),
+  ]).toEqual([4, 3, 0, 0]);
+});
+
+it("prices stored attempt documents with half-up markup and preserves null cents", () => {
+  const doc: StoredAttemptDocument = {
+    attempt_id: "00000000-0000-4000-8000-000000000001",
+    attempt_key: "run-1",
+    feature: "harbor_run",
+    lane: "gcpbatch",
+    phase: "run",
+    machine_type: "g2-standard-4",
+    source: "live",
+    started_at: "2026-11-10T10:00:00Z",
+    running_at: null,
+    ended_at: "2026-11-10T10:05:00Z",
+    outcome: "succeeded",
+    reason: null,
+    payer: "user",
+    payer_rule_version: "v1",
+    approximations: [],
+    estimate: { cents: 15, state: "value" },
+    billed: { cents: -1, state: "value" },
+    allocated: { cents: null, state: "pending_export" },
+    parts: [{ part: "gpu:nvidia-l4", billed_cents: -1, allocated_cents: null }],
+  };
+  const markup = { markupId: "m1", multiplier: "1.5", effectiveFrom: "2026-08-01" };
+  const priced = storedAttemptsWire([{ document: doc }], { page: 1, pageSize: 50, total: 1, sort: "started" }, markup);
+  expect(priced.attempts[0]).toMatchObject({
+    estimate: { cents: 15, at_markup_cents: 23, state: "value" },
+    billed: { cents: -1, at_markup_cents: -2, state: "value" },
+    allocated: { cents: null, at_markup_cents: null, state: "pending_export" },
+  });
+  const unpriced = storedAttemptsWire([{ document: doc }], { page: 1, pageSize: 50, total: 1, sort: "started" }, null);
+  expect(unpriced.attempts[0]).toMatchObject({
+    estimate: { cents: 15, at_markup_cents: null, state: "value" },
+    billed: { cents: -1, at_markup_cents: null, state: "value" },
+    allocated: { cents: null, at_markup_cents: null, state: "pending_export" },
+  });
 });

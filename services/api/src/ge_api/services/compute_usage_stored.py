@@ -6,10 +6,11 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Sequence
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import (
@@ -17,6 +18,7 @@ from ge_api.db.tables import (
     ComputeUsageAmount,
     ComputeUsageAttempt,
     ComputeUsageAttemptNumbers,
+    ComputeUsageAttemptView,
     ComputeUsageDayAsk,
     ComputeUsageMonthAsk,
     ComputeUsageMonthLines,
@@ -29,7 +31,9 @@ from ge_api.services.compute_usage import (
     LINES_VERSION,
     NUMBERS_VERSION,
     AttemptNumbers,
+    AttemptView,
     attempt_numbers,
+    attempt_rows,
     attempt_views,
     cloud_run_pools,
     lines_document,
@@ -38,7 +42,12 @@ from ge_api.services.compute_usage import (
     months,
     stored_month_lines,
 )
-from ge_api.services.compute_usage_projection import month_document, month_index
+from ge_api.services.compute_usage_projection import (
+    attempt_fingerprint,
+    attempt_view_rows,
+    month_document,
+    month_index,
+)
 from ge_api.services.user_permissions import OWNER_AUDIENCE_KEY
 from ge_api.services.worker_wakes import wait_for_change, worker_wakes
 from ge_core.metering.usage import BILL_DAY, AmountKind
@@ -55,7 +64,9 @@ FIRST_BACKOFF_SECONDS = 1.0
 _LOCK_CLASS = 1526
 _NUMBERS_LOCK = "numbers"
 _VIEWS_LOCK = "views"
-VIEWS_VERSION = 1
+VIEWS_VERSION = 2
+#: Stay under asyncpg's 32,767 bind-parameter wire limit (14 columns per row).
+_ATTEMPT_VIEW_BATCH = 2000
 
 
 async def _locked(session: AsyncSession, key: str) -> bool:
@@ -219,6 +230,126 @@ async def store_month(session: AsyncSession, month: str) -> bool:
     return True
 
 
+async def _existing_attempt_fingerprints(
+    session: AsyncSession, month: str
+) -> dict[UUID, tuple[Any, ...]]:
+    """Stored mutable fingerprints for *month* so unchanged attempts skip rebuild."""
+    numbers = sa.cast(
+        sa.func.jsonb_build_array(
+            ComputeUsageAttemptView.document["estimate"],
+            ComputeUsageAttemptView.document["billed"],
+            ComputeUsageAttemptView.document["allocated"],
+            ComputeUsageAttemptView.document["parts"],
+        ),
+        JSONB,
+    )
+    rows = (
+        await session.execute(
+            sa.select(
+                ComputeUsageAttemptView.attempt_id,
+                ComputeUsageAttemptView.user_id,
+                ComputeUsageAttemptView.feature,
+                ComputeUsageAttemptView.started_at_key,
+                ComputeUsageAttemptView.outcome,
+                ComputeUsageAttemptView.document["ended_at"].astext.is_not(None),
+                ComputeUsageAttemptView.version,
+                ComputeUsageAttemptView.owner_key,
+                numbers,
+            ).where(ComputeUsageAttemptView.month == month)
+        )
+    ).all()
+    return {row[0]: tuple(row[1:]) for row in rows}
+
+
+async def _sync_attempt_views(
+    session: AsyncSession, month: str, month_views: Sequence[AttemptView]
+) -> None:
+    """Upsert only changed or new attempt rows for *month* and prune removed ones."""
+    if not month_views:
+        await session.execute(
+            sa.delete(ComputeUsageAttemptView).where(
+                ComputeUsageAttemptView.month == month
+            )
+        )
+        return
+    existing = await _existing_attempt_fingerprints(session, month)
+    dirty_views = [
+        view
+        for view in month_views
+        if existing.get(view.attempt.attempt_id)
+        != attempt_fingerprint(
+            view, version=VIEWS_VERSION, owner_key=OWNER_AUDIENCE_KEY
+        )
+    ]
+    if dirty_views:
+        rows = await attempt_rows(
+            session, [view.attempt.attempt_id for view in dirty_views]
+        )
+        projected = attempt_view_rows(
+            month,
+            dirty_views,
+            rows,
+            version=VIEWS_VERSION,
+            owner_key=OWNER_AUDIENCE_KEY,
+        )
+        for start in range(0, len(projected), _ATTEMPT_VIEW_BATCH):
+            batch = projected[start : start + _ATTEMPT_VIEW_BATCH]
+            stmt = insert(ComputeUsageAttemptView).values(batch)
+            await session.execute(
+                stmt.on_conflict_do_update(
+                    index_elements=[ComputeUsageAttemptView.attempt_id],
+                    set_={
+                        "month": stmt.excluded.month,
+                        "user_id": stmt.excluded.user_id,
+                        "feature": stmt.excluded.feature,
+                        "started_at_key": stmt.excluded.started_at_key,
+                        "attempt_key": stmt.excluded.attempt_key,
+                        "has_estimate": stmt.excluded.has_estimate,
+                        "estimate_cents": stmt.excluded.estimate_cents,
+                        "has_billed": stmt.excluded.has_billed,
+                        "billed_cents": stmt.excluded.billed_cents,
+                        "outcome": stmt.excluded.outcome,
+                        "document": stmt.excluded.document,
+                        "version": stmt.excluded.version,
+                        "owner_key": stmt.excluded.owner_key,
+                        "computed_at": sa.func.now(),
+                    },
+                    where=sa.or_(
+                        ComputeUsageAttemptView.month != stmt.excluded.month,
+                        ComputeUsageAttemptView.user_id != stmt.excluded.user_id,
+                        ComputeUsageAttemptView.feature != stmt.excluded.feature,
+                        ComputeUsageAttemptView.started_at_key
+                        != stmt.excluded.started_at_key,
+                        ComputeUsageAttemptView.attempt_key
+                        != stmt.excluded.attempt_key,
+                        ComputeUsageAttemptView.has_estimate
+                        != stmt.excluded.has_estimate,
+                        ComputeUsageAttemptView.estimate_cents
+                        != stmt.excluded.estimate_cents,
+                        ComputeUsageAttemptView.has_billed != stmt.excluded.has_billed,
+                        ComputeUsageAttemptView.billed_cents
+                        != stmt.excluded.billed_cents,
+                        ComputeUsageAttemptView.outcome != stmt.excluded.outcome,
+                        ComputeUsageAttemptView.document.is_distinct_from(
+                            stmt.excluded.document
+                        ),
+                        ComputeUsageAttemptView.version != stmt.excluded.version,
+                        ComputeUsageAttemptView.owner_key != stmt.excluded.owner_key,
+                    ),
+                )
+            )
+    current_ids = {view.attempt.attempt_id for view in month_views}
+    removed_ids = list(existing.keys() - current_ids)
+    if removed_ids:
+        await session.execute(
+            sa.delete(ComputeUsageAttemptView).where(
+                ComputeUsageAttemptView.month == month,
+                ComputeUsageAttemptView.attempt_id
+                == sa.any_(sa.literal(removed_ids, sa.ARRAY(sa.Uuid))),
+            )
+        )
+
+
 async def store_views(session: AsyncSession) -> bool:
     """Rebuild ready views, clear captured asks, and retry locked or pending work."""
     if not await _locked(session, _VIEWS_LOCK):
@@ -242,10 +373,11 @@ async def store_views(session: AsyncSession) -> bool:
     built = wanted - blocked
     for month in sorted(built):
         lines, pools = await stored_month_lines(session, month)
+        month_views = await attempt_views(session, month)
         document = month_document(
             lines,
             pools,
-            await attempt_views(session, month),
+            month_views,
             await month_close(session, month),
         )
         stmt = insert(ComputeUsageMonthView).values(
@@ -267,6 +399,7 @@ async def store_views(session: AsyncSession) -> bool:
                 },
             )
         )
+        await _sync_attempt_views(session, month, month_views)
     # A pending month's stored lines are still stale. Keep its asks, including a
     # global ask that covers it, until its own month pass commits.
     answered = [
@@ -360,7 +493,14 @@ async def ask_for_stale_rows(factory: async_sessionmaker[AsyncSession]) -> None:
         sa.select(every.c.month)
         .outerjoin(views, views.month == every.c.month)
         .where(
-            sa.or_(views.month.is_(None), views.version != VIEWS_VERSION),
+            sa.or_(
+                views.month.is_(None),
+                views.version != VIEWS_VERSION,
+                sa.exists().where(
+                    ComputeUsageAttemptView.month == every.c.month,
+                    ComputeUsageAttemptView.version != VIEWS_VERSION,
+                ),
+            ),
             ~sa.exists().where(ComputeUsageViewAsk.month == every.c.month),
         )
     )

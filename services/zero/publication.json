@@ -312,6 +312,24 @@
       ]
     },
     {
+      "table": "compute_usage_attempt_views",
+      "columns": [
+        "attempt_id",
+        "attempt_key",
+        "billed_cents",
+        "document",
+        "estimate_cents",
+        "feature",
+        "has_billed",
+        "has_estimate",
+        "month",
+        "outcome",
+        "owner_key",
+        "started_at_key",
+        "user_id"
+      ]
+    },
+    {
       "table": "compute_usage_markup_views",
       "columns": [
         "effective_from",

@@ -11,7 +11,8 @@ import { queries } from "../../../services/zero/src/queries";
 import type { BoardPart } from "@/data/analyze-board";
 import type { ZeroOwnPick, ZeroPluginCard, ZeroRolePick, ZeroSharedPick } from "@/data/plugin-cards-zero";
 import type { CampaignTask } from "@/data/campaigns-client";
-import type { StoredMarkup, StoredMonthIndexEntry, StoredUsageMonth } from "@/data/compute-usage-stored";
+import type { AttemptSort } from "@/data/compute-usage-client";
+import type { StoredAttemptDocument, StoredMarkup, StoredMonthIndexEntry, StoredUsageMonth } from "@/data/compute-usage-stored";
 import type { DatasetPipelineDefinition, DatasetPipelineRun, DatasetPipelinePage, PipelinePageRequest } from "@/data/dataset-pipeline-client";
 import type { Role } from "@/contracts";
 import { API_BASE_URL } from "@/lib/api-base";
@@ -589,6 +590,31 @@ export function useZeroComputeUsagePendingMonths(month: string | null, enabled: 
 /** At most one waiting rebuild of the month's view; empty when none waits. */
 export function useZeroComputeUsagePendingViews(month: string | null, enabled: boolean): ZeroComputeUsageAsk[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   return useZeroRows(usageId("computeUsage.pendingViews", month), openUsagePendingViews, pickUsageAsk, enabled, { emptyIsAnswer: true, read: "computeUsage.pendingViews" });
+}
+/** Arguments for one bounded window of a person's stored compute usage attempts. */
+export type ZeroComputeUsageAttemptsArgs = {
+  readonly month: string;
+  readonly userId: string;
+  readonly feature?: string;
+  readonly sort: AttemptSort;
+  readonly limit: number;
+};
+/** One stored compute usage attempt row from `compute_usage_attempt_views`. */
+export type ZeroComputeUsageAttempt = { attemptId: string; document: StoredAttemptDocument; ownerKey: string };
+/** Open one sorted window of a person's stored attempts, keyed by its serialised args. */
+const openUsageAttempts = (zero: Zero<Schema>, key: string) =>
+  zero.materialize(queries.computeUsage.attempts(JSON.parse(key) as ZeroComputeUsageAttemptsArgs), { ttl: 60 }) as FileView;
+/** An attempt view row copied to the fields the drill-down needs. */
+const pickUsageAttempt = ({ attemptId, document, ownerKey }: ZeroComputeUsageAttempt): ZeroComputeUsageAttempt => ({ attemptId, document, ownerKey });
+/** One user-month's stored attempts in REST's sort order, bounded to *args.limit*. */
+export function useZeroComputeUsageAttempts(
+  args: ZeroComputeUsageAttemptsArgs | undefined,
+  enabled: boolean,
+): ZeroComputeUsageAttempt[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroRows(args ? JSON.stringify(args) : undefined, openUsageAttempts, pickUsageAttempt, enabled, {
+    emptyIsAnswer: true,
+    read: "computeUsage.attempts",
+  });
 }
 
 /** One eval set a connected repository keeps as a benchmark. */

@@ -157,14 +157,21 @@ const attemptsWireSchema = z.object({
 });
 
 /** The REST bodies the page reads, which the stored views are turned into as well. */
+export type NumberWire = z.infer<typeof numberWireSchema>;
 export type MarkupWire = z.infer<typeof markupWireSchema>;
 export type TotalsWire = z.infer<typeof totalsWireSchema>;
 export type MonthsWire = z.infer<typeof monthsWireSchema>;
 export type MonthWire = z.infer<typeof monthWireSchema>;
 export type MonthCloseWire = z.infer<typeof closeWireSchema>;
 export type UserWire = z.infer<typeof userWireSchema>;
+export type FeatureWire = z.infer<typeof featureWireSchema>;
 export type AccuracyWire = z.infer<typeof accuracyWireSchema>;
 export type CloudRunDayWire = z.infer<typeof cloudRunDayWireSchema>;
+export type AttemptWire = z.infer<typeof attemptWireSchema>;
+export type AttemptsWire = z.infer<typeof attemptsWireSchema>;
+
+/** Attempts per drill-down page, matching `PAGE_SIZE` in `ge_api/routers/compute_usage.py`. */
+export const USAGE_ATTEMPTS_PAGE_SIZE = 50;
 
 export interface UsageNumber {
   readonly cents: number | null;
@@ -495,8 +502,12 @@ export async function fetchUsageFeatures(
   userId: string,
   signal?: AbortSignal,
 ): Promise<UsageFeature[]> {
-  const wire = z.array(featureWireSchema).parse(await usageJson(`${userPath(month, userId)}/features`, { signal }));
-  return wire.map((row) => ({ ...totals(row), feature: row.feature }));
+  return z.array(featureWireSchema).parse(await usageJson(`${userPath(month, userId)}/features`, { signal })).map(usageFeature);
+}
+
+/** One feature's row as the page reads it. */
+export function usageFeature(row: FeatureWire): UsageFeature {
+  return { ...totals(row), feature: row.feature };
 }
 
 /** One page of a person's attempts for *month*. */
@@ -506,9 +517,13 @@ export async function fetchUsageAttempts(
 ): Promise<UsageAttempts> {
   const params = new URLSearchParams({ sort: query.sort, page: String(query.page) });
   if (query.feature) params.set("feature", query.feature);
-  const wire = attemptsWireSchema.parse(
+  return usageAttempts(attemptsWireSchema.parse(
     await usageJson(`${userPath(query.month, query.userId)}/attempts?${params}`, { signal }),
-  );
+  ));
+}
+
+/** One page of attempts as the page reads it. */
+export function usageAttempts(wire: AttemptsWire): UsageAttempts {
   return {
     page: wire.page,
     pageSize: wire.page_size,
