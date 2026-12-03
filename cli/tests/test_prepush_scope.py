@@ -2174,6 +2174,8 @@ def test_a_shared_component_selects_the_suite_of_every_plugin_that_bakes_it() ->
     assert "packages/plugins/run-analysis/tests" in roots
     assert "packages/plugins/task-qa/tests" in roots
     assert "packages/plugins/shared/tests" not in roots
+    # alert-triage has a suite but bakes no shared component, so it stays out.
+    assert "packages/plugins/alert-triage/tests" not in roots
 
 
 def test_shared_component_code_is_owned_by_every_plugin_that_bakes_it() -> None:

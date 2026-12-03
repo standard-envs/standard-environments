@@ -513,6 +513,27 @@ def test_a_keyed_bullet_outside_its_section_is_refused_not_read_as_an_owner(monk
         ra_common.diagnosis()
 
 
+@pytest.mark.parametrize("bullet", ["  - `data_error` (", "- `` ("])
+def test_an_indented_or_empty_keyed_bullet_is_refused_not_dropped(monkeypatch, bullet):
+    """Markdown allows a bullet three spaces in, and a key may be left empty; neither form is read, so it is refused."""
+    edited_method(monkeypatch, "- `data_error` (", bullet)
+    with pytest.raises(ra_common.Fatal, match="cannot read"):
+        ra_common.diagnosis()
+
+
+def test_an_indented_section_heading_still_holds_its_keys(monkeypatch):
+    """A heading up to three spaces in is still a heading; its section's keys are read, not reported missing."""
+    edited_method(monkeypatch, "\n### Grader Rating\n", "\n  ### Grader Rating\n")
+    assert "great" in ra_common.diagnosis()["ratings"]
+
+
+def test_the_brief_demotes_an_indented_heading_and_refuses_one_it_cannot_nest():
+    """An indented heading nests one level deeper too; a level-six heading has no deeper level, so it is refused."""
+    assert ra_plan.demoted(["  ## Rules", "#hashtag"]) == ["  ### Rules", "#hashtag"]
+    with pytest.raises(ra_common.Fatal, match="###### Deepest"):
+        ra_plan.demoted(["###### Deepest"])
+
+
 @pytest.mark.parametrize(
     ("before", "repeat", "kind"),
     [
