@@ -3,9 +3,10 @@ and the store functions each operation calls, so no test needs a database."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from copy import copy
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any, NamedTuple, cast
 from uuid import UUID, uuid4
 
@@ -80,8 +81,8 @@ class _Result:
 
 
 class _Session:
-    """The session a builder uses: each read answers from a queue, and each write and
-    rollback is recorded for the test to read."""
+    """The session a builder uses: each read answers from a queue, each write is kept,
+    and a rollback undoes the member writes the store made through it."""
 
     def __init__(
         self,
@@ -97,6 +98,7 @@ class _Session:
         self.scalar_batches = [list(batch) for batch in scalars]
         self.gets = gets or {}
         self.added: list[Any] = []
+        self.undo: list[Callable[[], None]] = []
         self.rolled_back = False
 
     async def execute(self, _statement: object) -> _Result:
@@ -129,7 +131,9 @@ class _Session:
                 row.proposal_id = uuid4()
 
     async def rollback(self) -> None:
-        """Record that the call undid its writes."""
+        """Undo the store's member writes, latest first, and record the rollback."""
+        while self.undo:
+            self.undo.pop()()
         self.rolled_back = True
 
 
@@ -372,9 +376,13 @@ class _Store:
         # with the set it returns; the lineage rules belong in that module's own tests.
         return {task_id for task_id in live if task_id in self.unedited}
 
+    def _stage(self, db: _Session) -> None:
+        """Let *db*'s rollback put the members back as they are now."""
+        db.undo.append(partial(setattr, self, "members", dict(self.members)))
+
     async def fork_for_user(
         self,
-        _db: object,
+        db: _Session,
         _storage: object,
         _principal: object,
         task_ids: list[UUID],
@@ -389,6 +397,7 @@ class _Store:
                 refused = ForkRefused(f"{task_id} is not runnable")
                 refused.task_id = task_id
                 raise refused
+        self._stage(db)
         for parent in task_ids:
             fork = self.forks[parent]
             follows = self.catalog[parent][0].digest
@@ -420,7 +429,7 @@ class _Store:
 
     async def set_member_order(
         self,
-        _db: object,
+        db: _Session,
         _principal: object,
         _benchmark_id: UUID,
         order: list[UUID],
@@ -429,6 +438,7 @@ class _Store:
         """Record the order the build set, and keep only the members it names, in it."""
         self._raise("set_member_order")
         self.orders.append(order)
+        self._stage(db)
         self.members = {task_id: self.members[task_id] for task_id in order}
 
     async def update_custom_benchmark(
