@@ -3,17 +3,31 @@ models per credential kind and the listings still requested (plan U4, KTD1/KTD2)
 
 from __future__ import annotations
 
+from datetime import datetime
 from uuid import UUID
 
+import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import User, UserCliModels
 from ge_api.services.user_cli_models import (
     ListingClaim,
     ListingGroup,
+    _checked,
+    _entry,
+    asks_for,
+    bound_catalog_fields,
+    group_entries,
+    group_key,
+    last_attempt,
+    last_listed_with,
+    legacy_request_sign_ins,
     listing_groups,
+    listing_sign_in,
     record_listing,
+    request_covers,
     request_listing,
+    unusable_sign_ins,
 )
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.user import Role
@@ -106,3 +120,208 @@ def test_anthropic_listing_groups_follow_harness_lock_order() -> None:
     """A refresh takes the same ordered group locks as revocation and startup."""
     rows = listing_groups(CredentialProvider.ANTHROPIC, KEY)
     assert [row.harness or row.id for row in rows] == ["anthropic", "claude-code"]
+
+
+def _group(
+    kind: CredentialKind = SUB,
+    sign_in: UUID | None = None,
+    harness: str = "codex",
+) -> ListingGroup:
+    """One made-up user's group, shared by kind unless `sign_in` names its key."""
+    return ListingGroup(user_id="lister", harness=harness, kind=kind, sign_in=sign_in)
+
+
+def _stored(
+    *,
+    listed_at: str,
+    models: list[dict[str, str]] | None = None,
+    unusable: list[str] | None = None,
+    checked_at: str | None = None,
+    listed_with: str | None = None,
+) -> dict[str, object]:
+    """One listing as `_entry` stores it, stamped by `_checked` when tried again."""
+    held = [] if models is None else models
+    refused = () if unusable is None else tuple(unusable)
+    entry = _entry(
+        models=held,
+        reason=None if held else "credential_unusable",
+        reported_version=None,
+        listed_at=datetime.fromisoformat(listed_at),
+        listed_with=listed_with,
+        unusable=refused,
+    )
+    if checked_at is None:
+        return entry
+    return _checked(entry, datetime.fromisoformat(checked_at), "0.1", refused)
+
+
+_GOOD = [{"id": "made-up"}]
+_EARLY = "2026-12-02T12:00:00+00:00"
+_LATER = "2026-12-03T12:00:00+00:00"
+_NEWEST = "2026-12-04T12:00:00+00:00"
+
+
+def test_a_shared_cli_lists_without_its_sign_in() -> None:
+    """Codex keeps one list per kind, so the sign-in is not part of the group."""
+    assert listing_sign_in("codex", A) is None
+
+
+def test_a_per_key_cli_lists_that_sign_in() -> None:
+    """muse-code keeps a list per key, so the group is that sign-in."""
+    assert listing_sign_in("muse-code", A) == A
+
+
+def test_an_unknown_harness_lists_no_sign_in() -> None:
+    """A harness with no listing row has nothing to key a list by."""
+    assert listing_sign_in("no-such-cli", A) is None
+
+
+@pytest.mark.parametrize(("sign_in", "key"), [(None, SUB.value), (A, str(A))])
+def test_a_groups_key_is_the_kind_or_its_one_sign_in(
+    sign_in: UUID | None, key: str
+) -> None:
+    """A shared list is stored under the kind; a per-key list under that key."""
+    assert group_key(SUB, sign_in) == key
+
+
+def test_bound_fields_follow_the_providers_bindings() -> None:
+    """grok-build's two launch options are the fields one listing covers."""
+    assert bound_catalog_fields("grok-build") == ("efforts", "context_windows")
+
+
+def test_an_unknown_harness_binds_no_catalog_field() -> None:
+    """A harness with no listing row binds nothing, so no backfill is armed."""
+    assert bound_catalog_fields("no-such-cli") == ()
+
+
+def test_a_kind_keeps_only_versions_that_stored_it() -> None:
+    """A credential-id key from an older release is not this kind's list."""
+    own = _stored(listed_at=_EARLY, models=_GOOD)
+    versions = {
+        "0.1": {SUB.value: own},
+        "0.2": {KEY.value: _stored(listed_at=_LATER, models=_GOOD)},
+        str(A): {str(A): _stored(listed_at=_NEWEST, models=_GOOD)},
+    }
+    assert group_entries(versions, SUB.value) == {"0.1": own}
+
+
+def test_the_newest_try_names_the_unusable_sign_ins() -> None:
+    """A later check beats a list that was stored more recently."""
+    versions = {
+        "0.1": {
+            SUB.value: _stored(
+                listed_at=_EARLY,
+                models=_GOOD,
+                unusable=[str(A)],
+                checked_at=_NEWEST,
+            )
+        },
+        "0.2": {SUB.value: _stored(listed_at=_LATER, unusable=[str(B)])},
+    }
+    assert unusable_sign_ins(versions, SUB.value) == frozenset({str(A)})
+
+
+def test_a_group_with_no_entry_has_no_unusable_sign_in() -> None:
+    """Nothing tried means no sign-in is refused."""
+    assert unusable_sign_ins({}, SUB.value) == frozenset()
+
+
+def test_the_newest_good_list_names_who_listed_it() -> None:
+    """A later failed try does not replace the newest list that has models."""
+    versions = {
+        "0.1": {SUB.value: _stored(listed_at=_EARLY, models=_GOOD, listed_with=str(A))},
+        "0.2": {SUB.value: _stored(listed_at=_LATER, listed_with=str(B))},
+    }
+    assert last_listed_with(versions, SUB.value) == str(A)
+
+
+def test_a_group_with_no_good_list_names_no_lister() -> None:
+    """A group whose tries all failed was listed by nobody."""
+    versions = {"0.1": {SUB.value: _stored(listed_at=_EARLY, listed_with=str(A))}}
+    assert last_listed_with(versions, SUB.value) is None
+
+
+@pytest.mark.parametrize(
+    ("checked_at", "tried"),
+    [(None, _EARLY), (_NEWEST, _NEWEST)],
+)
+def test_an_entry_was_tried_at_its_latest_stamp(
+    checked_at: str | None, tried: str
+) -> None:
+    """A kept list was last tried when it was checked, else when it was stored."""
+    entry = _stored(listed_at=_EARLY, models=_GOOD, checked_at=checked_at)
+    assert last_attempt(entry) == datetime.fromisoformat(tried)
+
+
+def test_a_request_asks_only_for_its_kind_and_key() -> None:
+    """The request names this group's kind and, for a per-key row, its key."""
+    request = {"kind": KEY.value, "sign_in": str(A)}
+    assert asks_for(request, _group(KEY, A, "muse-code")) is True
+
+
+def test_a_shared_request_asks_for_the_shared_group() -> None:
+    """A kind request with no sign-in asks for that kind's one shared group."""
+    request = {"kind": SUB.value}
+    group = _group(SUB)
+    assert asks_for(request, group) is True
+    assert request_covers(request, group) is True
+
+
+def test_a_request_for_another_key_does_not_ask_for_this_group() -> None:
+    """A different key of the same kind is a different group."""
+    request = {"kind": KEY.value, "sign_in": str(B)}
+    assert asks_for(request, _group(KEY, A, "muse-code")) is False
+
+
+def test_a_request_covers_the_group_it_asks_for() -> None:
+    """Asking for the group covers it even when the ask list is still empty."""
+    request = {"kind": KEY.value, "sign_in": str(A), "asked": []}
+    assert request_covers(request, _group(KEY, A, "muse-code")) is True
+
+
+def test_an_old_request_covers_its_key() -> None:
+    """A pre-upgrade request names the key and has no kind."""
+    request = {"credential_id": str(A)}
+    assert request_covers(request, _group(KEY, A, "muse-code")) is True
+
+
+def test_a_typed_request_does_not_cover_a_different_kind() -> None:
+    """A kind on the old credential id keeps it from matching a different group."""
+    request = {"credential_id": str(A), "kind": SUB.value, "asked": []}
+    assert request_covers(request, _group(KEY, A, "muse-code")) is False
+
+
+def test_a_kind_request_covers_a_key_it_named() -> None:
+    """A kind-wide request covers a key it listed under asked."""
+    request = {"kind": KEY.value, "sign_in": str(B), "asked": [str(A)]}
+    assert request_covers(request, _group(KEY, A, "muse-code")) is True
+
+
+def test_an_unsplit_request_covers_every_key_of_its_kind() -> None:
+    """A kind request with no key and an empty ask list still covers each key."""
+    request = {"kind": KEY.value, "sign_in": None, "asked": []}
+    assert request_covers(request, _group(KEY, A, "muse-code")) is True
+
+
+def test_a_split_request_skips_a_key_it_did_not_name() -> None:
+    """A request already pinned to another key does not cover this one."""
+    request = {"kind": KEY.value, "sign_in": str(B), "asked": [str(B)]}
+    assert request_covers(request, _group(KEY, A, "muse-code")) is False
+
+
+def test_a_shared_group_is_not_covered_by_another_kinds_request() -> None:
+    """A shared group is covered only by a request that asks for it."""
+    request = {"kind": KEY.value, "sign_in": None, "asked": []}
+    assert request_covers(request, _group(SUB)) is False
+
+
+def test_legacy_requests_keep_only_the_untyped_sign_ins() -> None:
+    """Only a credential id with no kind is a pre-upgrade per-key ask."""
+    found = legacy_request_sign_ins(
+        [
+            {"credential_id": str(A)},
+            {"credential_id": str(B), "kind": KEY.value},
+            {"kind": SUB.value},
+        ]
+    )
+    assert found == [A]
