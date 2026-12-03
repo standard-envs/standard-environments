@@ -1306,6 +1306,7 @@ async def test_a_stale_endpoint_is_handed_to_defer() -> None:
     )
     assert result == 1
     assert [item[2] for item in handed] == [f"re-probe of {endpoint_id}"]
+    assert endpoint_id in handed[0][1].args
 
 
 async def test_reprobe_reports_how_many_endpoints_it_hands_off() -> None:
@@ -1364,6 +1365,9 @@ async def test_a_claim_another_process_holds_is_not_probed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A claim update that matches nothing does not probe."""
+
+    # Review note: the lost claim is the update returning nothing. _unclaimed is
+    # SQL, so it stays executed, not pinned (STA-272D). A database test is barred.
     endpoint = _public_endpoint()
     not_due = _MOMENT - timedelta(seconds=1)
     transport = await _reprobe(
