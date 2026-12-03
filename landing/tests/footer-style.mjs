@@ -107,34 +107,59 @@ export function buttonValue(rules) {
   return reaching(rules, /** Finds a `--button` variable. */ (value) => /var\(\s*--button/.test(value));
 }
 
-/** Reads a value as the text it shows: adjacent strings joined, as `"Har" "bor"` shows one word, and CSS escapes such as `\48` decoded. */
+/** Finds the closing quote of the string that opens at `at`, stepping over each escaped character, or the value's end if none. */
+function stringEnd(value, at) {
+  let i = at + 1;
+  while (i < value.length && value[i] !== value[at]) i += value[i] === "\\" ? 2 : 1;
+  return Math.min(i, value.length);
+}
+
+/** Reads a value as the text it shows: each string's escapes decoded on their own, as `"\48" "arbor"` shows `H` then `arbor`,
+ * and strings with only space between them joined, as `"Har" "bor"` shows one word. */
 function shownText(value) {
-  return value.replace(/["']\s*["']/g, "").replace(new RegExp(ESCAPE.source, "gi"), /** Decodes one escape. */ (_, hex, char) => decoded(hex, char));
+  let text = "";
+  let gap = "";
+  for (let i = 0; i < value.length; i++) {
+    if (value[i] !== '"' && value[i] !== "'") {
+      gap += value[i];
+      continue;
+    }
+    const end = stringEnd(value, i);
+    text += (gap.trim() ? gap : "") + value.slice(i + 1, end).replace(new RegExp(ESCAPE.source, "gi"), /** Decodes one escape. */ (_, hex, char) => decoded(hex, char));
+    gap = "";
+    i = end;
+  }
+  return text + gap;
 }
 
 /** Finds where a call whose arguments start at `from` ends: the index after its closing parenthesis, skipping quoted text. */
 function callEnd(value, from) {
   let depth = 1;
-  let quote = "";
   let i = from;
   for (; i < value.length && depth; i++) {
-    if (quote) {
-      if (value[i] === "\\") i++;
-      else if (value[i] === quote) quote = "";
-    } else if (value[i] === '"' || value[i] === "'") quote = value[i];
+    if (value[i] === '"' || value[i] === "'") i = stringEnd(value, i);
     else depth += value[i] === "(" ? 1 : value[i] === ")" ? -1 : 0;
   }
   return i;
 }
 
-/** Builds a check for a value that shows Harbor once each `var()` in it is replaced by a value the rules set for that property
- * or by its fallback, so `var(--front) "bor"` with `--front: "Har"` shows Harbor, as does `"Har" var(--none,) "bor"`. */
+/** Finds the first `var(` call outside strings, or -1; inside a string, CSS shows `var(` as written. */
+function varAt(value) {
+  for (let i = 0; i < value.length; i++) {
+    if (value[i] === '"' || value[i] === "'") i = stringEnd(value, i);
+    else if (value.startsWith("var(", i) && !/[\w-]/.test(value[i - 1] ?? "")) return i;
+  }
+  return -1;
+}
+
+/** Builds a check for a value that shows Harbor once each `var()` outside its strings is replaced by a value the rules set for that
+ * property or by its fallback, so `var(--front) "bor"` with `--front: "Har"` shows Harbor, as does `"Har" var(--none,) "bor"`. */
 export function harborValue(rules) {
   const set = new Map();
   for (const { body } of rules) for (const [property, value] of declarations(body)) if (property.startsWith("--")) set.set(property, [...(set.get(property) ?? []), value]);
   // A property read again while its own value is replaced is a cycle; CSS then uses only its fallback.
   const texts = /** Lists each text a value can show, every `var()` replaced in turn, with `open` naming properties being replaced. */ (value, open) => {
-    const at = value.search(/(?<![\w-])var\(/);
+    const at = varAt(value);
     if (at < 0) return [value];
     const end = callEnd(value, at + 4);
     const [, name, fallback = ""] = new RegExp(String.raw`^var\(\s*(${NAME})\s*(?:,([\s\S]*))?\)$`).exec(value.slice(at, end)) ?? [];

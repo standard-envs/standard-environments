@@ -66,8 +66,8 @@ test("a rule body splits into declarations at semicolons outside strings and cal
 /** Checks harborValue on values the built styles may not contain: each way a value can show Harbor and each it does not. */
 test("a style value names Harbor only when the text it shows does", () => {
   // `--label` reaches `--brand` through a `var()`; `--front` and `--end` each hold half the name; `--plain` shows other text; `--loop` reads itself.
-  // `--brånd` has a non-ASCII letter, which a CSS name may hold.
-  const harbor = harborValue(styleRules('.x { --label: var(--brand) } :root { --brand: "Harbor" } .z { --front: "Har"; --end: "bor" } .y { --plain: "Built on" } .c { --loop: var(--loop) } .n { --brånd: "Harbor" }'));
+  // `--brånd` has a non-ASCII letter, which a CSS name may hold; `--h` holds an escape its closing quote ends.
+  const harbor = harborValue(styleRules('.x { --label: var(--brand) } :root { --brand: "Harbor" } .z { --front: "Har"; --end: "bor" } .y { --plain: "Built on" } .c { --loop: var(--loop) } .n { --brånd: "Harbor" } .h { --h: "\\48" }'));
   const cases = [
     ['"Harbor"', true],
     ['"Har" "bor"', true],
@@ -75,6 +75,10 @@ test("a style value names Harbor only when the text it shows does", () => {
     ['"\\48 arbor"', true],
     ['"\\000048arbor"', true],
     ['"\\48arbor"', false],
+    ['"\\48" "arbor"', true],
+    ['var(--h) "arbor"', true],
+    ['"var(--harbor)"', true],
+    ['"var(--brand)"', false],
     ["var(--label)", true],
     ["var(--brånd)", true],
     ['var(--front) "bor"', true],
