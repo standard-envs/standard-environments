@@ -3,6 +3,7 @@ analysis, or the analysis records why there is none, with the CLI's token counts
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -10,13 +11,17 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.sql import operators
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
 from ge_api.db.tables import (
     Analysis,
 )
+from ge_api.services import plugin_results
 from ge_api.services.plugin_results import file_plugin_result
 from ge_core.adapters.cloud_run_jobs import ExecutionState
+from ge_core.layer_manifest import LayerEntry
 from ge_core.plugin_exec import PluginResult, store_report
 from ge_core.run_plugins import plugin
 
@@ -341,11 +346,7 @@ def _a_report_token() -> str:
 async def test_an_outcome_reads_cancelled_failed_and_ready(monkeypatch) -> None:
     """Cancelled is cancelled; no result, a failed CLI, a missing report and a
     credential-shaped path each fail with their reason; a good report records ready."""
-    from ge_api.services import plugin_results
     from ge_api.services.analyses import ENTRY_FILE
-    from ge_core.adapters.cloud_run_jobs import ExecutionState
-    from ge_core.layer_manifest import LayerEntry
-    from ge_core.plugin_exec import PluginResult
 
     assert await plugin_results._outcome(
         None, ExecutionState.CANCELLED, None, None
@@ -416,10 +417,9 @@ async def test_a_recorded_report_needs_its_entry_file_and_counts_its_folders(
 ) -> None:
     """A report without its entry file is refused; an unreadable one is refused; a
     good one stores a manifest that lists its files and their folders."""
-    from ge_api.services import plugin_results
     from ge_api.services.analyses import ENTRY_FILE
     from ge_api.services.task_tree import TaskFileUnsupported
-    from ge_core.layer_manifest import LayerEntry, decode_layer_manifest
+    from ge_core.layer_manifest import decode_layer_manifest
 
     with pytest.raises(plugin_results.ReportRefused, match=f"has no {ENTRY_FILE}"):
         await plugin_results._record(object(), [LayerEntry("results.csv")])
@@ -471,10 +471,6 @@ async def test_filing_a_result_sets_the_columns_or_leaves_a_filed_run_alone(
 ) -> None:
     """A queued run takes the outcome's status, error, manifest and token counts; an
     already-filed run keeps its row and has its trees and usage retained."""
-    from ge_api.services import plugin_results
-    from ge_core.layer_manifest import LayerEntry
-    from ge_core.plugin_exec import PluginResult
-
     report_files = (LayerEntry("SUMMARY.md", "sha256:" + "3" * 64, 4, mode=0o644),)
     ready = plugin_results._Outcome(
         plugin_results.AnalysisStatus.READY,
@@ -536,6 +532,14 @@ async def test_filing_a_result_sets_the_columns_or_leaves_a_filed_run_alone(
     assert notified == ["a"]
     assert session.flush.await_count == 1
     assert session.execute.await_count == 1
+    statement = session.execute.await_args.args[0]
+    where = statement.whereclause
+    assert where.operator is operators.eq
+    assert (where.left.name, where.right.value) == ("analysis_id", "a")
+    compiled = str(statement.compile(dialect=postgresql.dialect()))
+    assert "analysis_events.analysis_id = " in compiled
+    update = statement.compile(dialect=postgresql.dialect()).params
+    assert {"label": "fixed"} in update.values()
 
     retained, discarded = [], []
 
@@ -549,8 +553,6 @@ async def test_filing_a_result_sets_the_columns_or_leaves_a_filed_run_alone(
 
     monkeypatch.setattr(plugin_results, "remember_deleted_analysis_trees", remembered)
     monkeypatch.setattr(plugin_results, "retain_final_usage", retained_usage)
-    from datetime import UTC, datetime
-
     ended = datetime(2026, 12, 1, 9, 30, tzinfo=UTC)
     session.reset_mock()
     analysis.status = plugin_results.AnalysisStatus.READY
