@@ -80,6 +80,7 @@ async def test_a_transient_failure_is_retried_in_a_fresh_savepoint(state) -> Non
     assert await sp._isolated(session, work) is None
 
     assert len(session.savepoints) == 2
+    assert work.await_count == 2
 
 
 async def test_a_failure_that_stays_transient_stops_after_the_attempts() -> None:
@@ -121,8 +122,8 @@ async def test_a_lock_order_error_is_never_swallowed() -> None:
 
 
 async def test_a_failed_family_keeps_its_rows_stamped_and_remembered(caplog) -> None:
-    """A failure is logged by family and stamps its queue rows with the error, and the
-    session remembers the rows so its commit leaves them for the next change."""
+    """A failure is logged by family and stamps its queue rows with the time and the
+    error; the session remembers the rows so its commit leaves them for the next try."""
     session = _session()
     session.info[sp.FAILED_KEY] = {1}
 
@@ -134,6 +135,7 @@ async def test_a_failed_family_keeps_its_rows_stamped_and_remembered(caplog) -> 
     )
     assert [3, 4] in _params(session)
     assert "ValueError: boom" in _params(session)
+    assert "failed_at=clock_timestamp()" in str(session.execute.await_args.args[0])
     assert session.info[sp.FAILED_KEY] == {1, 3, 4}
 
 
@@ -327,6 +329,21 @@ async def test_the_run_end_read_is_given_the_jobs_and_the_runs_in_the_plan(
     ends.runs_ended.assert_awaited_once()
     assert ends.runs_ended.await_args.args[1:] == ({JOB}, {RUN})
     assert plan.jobs == {JOB}
+
+
+async def test_the_runs_the_run_end_read_closed_go_to_both_run_readers(
+    monkeypatch,
+) -> None:
+    """The jobs and the families of the runs that ended are read for exactly the runs
+    the run-end read closed, not the runs the drain planned."""
+    closed = {uuid4()}
+    ends = _ends(monkeypatch, closed=closed, finished={JOB}, ended={OTHER})
+
+    session, plan = await _decided([_queued(1, JOB)], alive=(JOB,), planned={RUN})
+
+    assert ends.run_jobs.await_args.args == (session, closed)
+    assert ends.run_families.await_args.args == (session, closed)
+    assert (plan.finished, plan.ended) == ({JOB}, {OTHER})
 
 
 async def test_a_task_change_needs_no_trial_or_job_read(monkeypatch) -> None:

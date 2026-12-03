@@ -197,6 +197,7 @@ class _Stages:
         """Patch every stage the drain imports for *rows*; *options* choose what
         fails, which families are skipped and what each family decides."""
         self.calls: list[tuple[Any, ...]] = []
+        self.projections: dict[tuple[str, str], tuple[Any, list[Any], Any]] = {}
         self.rows, self.options = rows, options
         self.clock = _clock(monkeypatch)
         alive = options.get("alive", [row.queue_id for row in rows])
@@ -277,10 +278,11 @@ class _Stages:
         return self.options.get("unmarked", 0)
 
     async def project(
-        self, _s: Any, org: str, name: str, plan: sp._Plan, _tally: Any
+        self, session: Any, org: str, name: str, plan: sp._Plan, tally: Any
     ) -> None:
         """Spend `PROJECT_SECONDS` projecting the family, or fail as asked."""
         self.calls.append(("project", (org, name)))
+        self.projections[(org, name)] = (session, plan.rows, tally)
         self.clock.now += PROJECT_SECONDS
         if (org, name) in self.options.get("project_fails", ()):
             raise RuntimeError(f"project {name}")
@@ -337,6 +339,12 @@ async def test_the_stages_take_their_locks_in_order_and_follow_what_projected(
     assert stages.args("decide") == [(A, {RUN}), (B, {RUN})]
     assert stages.args("lock_owners") == [({A, B, C},)]
     assert stages.args("project") == [(A,), (B,)]
+    assert {k: v[1] for k, v in stages.projections.items()} == {
+        A: [ROWS[0]],
+        B: [ROWS[1], ROWS[2]],
+    }
+    assert all(v[0] is stages.session for v in stages.projections.values())
+    assert all(v[2] is stages.tally for v in stages.projections.values())
     assert stages.args("follow_jobs") == [({J1, J2}, {B})]
     assert stages.args("follow_comparisons") == [({J1, J2},)]
     assert stages.tally.families == 2
