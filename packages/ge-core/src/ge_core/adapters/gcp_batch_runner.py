@@ -3478,7 +3478,9 @@ class GcpBatchRunner:
                     self._tree_store(clients, trees, job_id), digest
                 ),
             )
-            return tree_resources(decode_layer_manifest(raw))["logical_bytes"]
+            # Off the loop, as ingest decodes the same tree: 150,000 files take ~0.7 s.
+            entries = await asyncio.to_thread(decode_layer_manifest, raw)
+            return tree_resources(entries)["logical_bytes"]
         # Review finding shown invalid: a manifest over 32 MiB (`TooLarge`) also fails
         # ingest, which reads each phase manifest under that bound (batch_evidence.py),
         # so a larger grader disk would not save the job.

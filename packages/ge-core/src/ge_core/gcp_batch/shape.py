@@ -419,9 +419,9 @@ def boot_disk_gb(
 
 
 def grader_boot_disk_gb(agent_disk: int, tree_bytes: int, *, cap: int) -> int | None:
-    """The agent's disk plus twice its tree, at most *cap*; None when that is no larger
-    than the agent's disk, which the grader then keeps."""
-    extra = BOOT_DISK_GRADER_TREE_FACTOR * tree_bytes // GIB
+    """The agent's disk plus twice its tree rounded up to a GB, at most *cap*; None when
+    that is no larger than the agent's disk, which the grader then keeps."""
+    extra = math.ceil(BOOT_DISK_GRADER_TREE_FACTOR * tree_bytes / GIB)
     wanted = min(agent_disk + extra, cap)
     return wanted if wanted > agent_disk else None
 

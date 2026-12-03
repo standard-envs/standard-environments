@@ -10,6 +10,7 @@ import asyncio
 import errno
 import importlib
 import json
+import threading
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import replace
@@ -96,7 +97,12 @@ from ge_core.gcp_batch.testing import (
 from ge_core.gcp_batch.usage import PhaseUsage
 from ge_core.harbor.batch_evidence import inspect_batch_runs
 from ge_core.harbor.evidence import FilesystemEvidence
-from ge_core.layer_manifest import REGULAR_MODE, LayerEntry, encode_layer_manifest
+from ge_core.layer_manifest import (
+    REGULAR_MODE,
+    LayerEntry,
+    decode_layer_manifest,
+    encode_layer_manifest,
+)
 from ge_core.models.market import CredentialSource
 from ge_core.ports.runner import (
     JobSpec,
@@ -1307,7 +1313,7 @@ async def _stored_tree(h: Harness, size: int) -> str:
 
 @pytest.mark.parametrize(
     ("tree_bytes", "grader_disk"),
-    [(400 * 1024**2, 50), (120 * GIB, 290), (400 * GIB, 500)],
+    [(400 * 1024**2, 51), (120 * GIB, 290), (400 * GIB, 500)],
     ids=["small-tree", "large-tree", "clamped-at-the-estate-cap"],
 )
 async def test_a_grader_disk_holds_the_agent_tree_twice(
@@ -1411,6 +1417,31 @@ async def test_a_tree_read_fault_fails_rather_than_shrinking_the_grader_disk(
 
     with pytest.raises(Unavailable):
         await h.runner._grader_disk(typed)
+
+
+async def test_a_tree_manifest_is_decoded_off_the_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 150,000-file manifest decodes in about 0.7 s, so it runs in a worker thread
+    as ingest's read of the same tree does (`batch_evidence.load_phase_tree`)."""
+    from ge_core.adapters import gcp_batch_runner
+
+    loop_thread = threading.get_ident()
+    threads: list[int] = []
+
+    def decode(raw: bytes) -> tuple[LayerEntry, ...]:
+        """Record the thread the decode runs on."""
+        threads.append(threading.get_ident())
+        return decode_layer_manifest(raw)
+
+    monkeypatch.setattr(gcp_batch_runner, "decode_layer_manifest", decode)
+    h = Harness(tmp_path)
+    handle = await h.launch(h.spec())
+    typed = GcpBatchHandle.model_validate_json(handle.external_ref or "{}")
+    typed.agent.output_digest = await _stored_tree(h, 120 * GIB)
+
+    assert await h.runner._grader_disk(typed) == 290
+    assert threads and loop_thread not in threads
 
 
 async def test_a_regrade_only_submit_whose_tree_read_fails_writes_nothing(

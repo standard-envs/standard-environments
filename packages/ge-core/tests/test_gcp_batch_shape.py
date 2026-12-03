@@ -155,6 +155,13 @@ def test_a_grader_disk_is_never_below_its_agent_disk():
     assert grader_boot_disk_gb(50, 10 * GIB, cap=500) == 70
 
 
+def test_a_fractional_tree_rounds_the_grader_disk_up():
+    """Two copies of an 800 MiB tree take 1.5625 GiB, so the grader gets 2 GB more,
+    not the 1 GB a rounded-down sum leaves; an empty tree adds nothing."""
+    assert grader_boot_disk_gb(50, 800 * 1024**2, cap=500) == 52
+    assert grader_boot_disk_gb(50, 0, cap=500) is None
+
+
 async def _launched(tmp_path, monkeypatch, toml: bytes, **kwargs):
     """Submit through the adapter with *toml* as the task's task.toml."""
     from ge_core.gcp_batch.testing import Harness
