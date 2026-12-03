@@ -2941,7 +2941,7 @@ same-selection refresh failures, and superseded-model replays (isolated in
 used by the active launch so removed Studio models never delay or block an
 unrelated launch; failed or superseded refreshes stay unverified across Retry
 launch until a fresh owner-detail read succeeds even after an editor unmounts, and
-independent superseded endpoints re-fetch concurrently before reconciliation. A read of another server checked only because it shares the alias prefix does not refuse the launch when one of those servers confirms the model, and an alias still missing from the feed is read again on the next launch. Revoking the endpoint or
+independent superseded endpoints re-fetch concurrently before reconciliation. A read of another server checked only because it shares the alias prefix does not refuse the launch when one of those servers confirms the model, and an alias still missing from the feed stays marked until a snapshot lists it, including across a launch that selects another model. Revoking the endpoint or
 removing the model clears the editor. Ordinary page entry
 reads endpoints from Zero. Failed verification preserves the saved requested
 settings in the rebound editor. Applying or following a standalone load also

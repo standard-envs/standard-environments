@@ -764,7 +764,7 @@ describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /*
       saveModelSettings: /** This check reads the server and does not save settings. */ async () => undefined,
       pendingStudioRefreshes: new Set(),
       unverifiedStudioModels: unverified,
-      unresolvedPrefixEndpoints: new Set(),
+      unresolvedPrefixEndpoints: new Map(),
       save,
       stale: /** The launch under check is still current. */ () => false,
       fetchEndpoint,
@@ -817,7 +817,7 @@ describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /*
       saveModelSettings: /** This check reads the server and does not save settings. */ async () => undefined,
       pendingStudioRefreshes: new Set(),
       unverifiedStudioModels: unverified,
-      unresolvedPrefixEndpoints: new Set(),
+      unresolvedPrefixEndpoints: new Map(),
       save,
       stale: /** The launch under check is still current. */ () => false,
       fetchEndpoint,
@@ -849,7 +849,7 @@ describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /*
       saveModelSettings: /** This check reads the server and does not save settings. */ async () => undefined,
       pendingStudioRefreshes: new Set(),
       unverifiedStudioModels: unverified,
-      unresolvedPrefixEndpoints: new Set(),
+      unresolvedPrefixEndpoints: new Map(),
       save,
       stale: /** The launch under check is still current. */ () => false,
       fetchEndpoint: /** Return the page server; the assertion is about the stored model. */ async () => page,
@@ -884,7 +884,7 @@ describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /*
       saveModelSettings: /** This check reads the server and does not save settings. */ async () => undefined,
       pendingStudioRefreshes: new Set(),
       unverifiedStudioModels: unverified,
-      unresolvedPrefixEndpoints: new Set(),
+      unresolvedPrefixEndpoints: new Map(),
       save: createStudioSave(),
       stale: /** The launch under check is still current. */ () => false,
       fetchEndpoint: /** Fail the prefix read so the refusal can keep that error. */ async () => { throw readError; },
@@ -922,7 +922,7 @@ describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /*
       saveModelSettings: /** This check reads the server and does not save settings. */ async () => undefined,
       pendingStudioRefreshes: new Set(),
       unverifiedStudioModels: unverified,
-      unresolvedPrefixEndpoints: new Set([siblingId]),
+      unresolvedPrefixEndpoints: new Map([[siblingId, new Set(["sh-1a2b3c4d-other"])]]),
       save: createStudioSave(),
       stale: /** The launch under check is still current. */ () => false,
       fetchEndpoint: /** Fail the selected server and leave the prefix sibling pending. */ async (endpointId: string) => {
@@ -938,6 +938,52 @@ describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /*
     expect(outcome).toBeInstanceOf(Error);
     expect((outcome as Error).message).toBe("Could not read the selected server.");
     releaseSibling(sibling);
+    h.cleanup();
+  });
+
+  it("keeps a missing alias marked when a later launch selects another model", /** Switching models must not forget an alias the feed still lacks. */ async () => {
+    const missing = "sh-1a2b3c4d-nemotron-q8";
+    const h = setupStudioHarness({ detailMode: "immediate", pick: "judge", taskCount: 1 });
+    const page = api.endpointFromWire(api.endpointWireSchema.parse({
+      ...h.oldDisplay, endpoint_id: ENDPOINT_ID, created_at: CREATED_AT,
+      last_seen_at: null, revoked_at: null, status: "connected",
+    }));
+    const present = page.models[0]!.gatewayAlias;
+    const marker = new Map<string, Set<string>>();
+    const unverified = new Map<string, { endpointId: string; modelId: string; previousAliases: Set<string> }>();
+    recordUnverifiedStudioModel(unverified, ENDPOINT_ID, page.models[0]!);
+    let fetches = 0;
+    /** Return the page server and count the read. */
+    const fetchEndpoint = async () => {
+      fetches += 1;
+      return page;
+    };
+    /** Run one launch check against the shared marker. */
+    const launch = (judgeModel: string) => verifyLaunchStudioRefreshes({
+      groups: [[{ harness: "grok-build" }]],
+      judgeBackend: "self-hosted",
+      judgeModel,
+      endpoints: [page],
+      freshRestEndpoints: /** No REST snapshot is active for this check. */ () => undefined,
+      saveModelSettings: /** This check reads the server and does not save settings. */ async () => undefined,
+      pendingStudioRefreshes: new Set(),
+      unverifiedStudioModels: unverified,
+      unresolvedPrefixEndpoints: marker,
+      save: createStudioSave(),
+      stale: /** The launch under check is still current. */ () => false,
+      fetchEndpoint,
+      applyEndpointDetail: /** Keep the fetched server so a present alias can finish. */ (current, launchSave) => {
+        launchSave?.endpoints.set(current.id, current);
+      },
+    });
+    await expect(launch(missing)).rejects.toThrow("The Studio model is no longer available on this endpoint. Review the selection and retry launch.");
+    expect(marker.has(ENDPOINT_ID)).toBe(true);
+    unverified.clear();
+    await launch(present);
+    expect(marker.has(ENDPOINT_ID)).toBe(true);
+    const before = fetches;
+    await expect(launch(missing)).rejects.toThrow("The Studio model is no longer available on this endpoint. Review the selection and retry launch.");
+    expect(fetches).toBeGreaterThan(before);
     h.cleanup();
   });
 });

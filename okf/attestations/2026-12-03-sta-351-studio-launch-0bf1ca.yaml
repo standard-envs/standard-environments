@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: Searched the note for benchmark-run-launcher, studio-launch-verification, and Studio reconciliation. The launcher path appears only in the covers list. The note does not restate the launch read. The rest of the note was not read."
   details: "The launcher change does not alter Task QA conversations."
+- note: "okf/architectures/run-submission.md"
+  by: "agent8"
+  at: "2026-12-03T20:17:51.561553Z"
+  kind: reread
+  status: pass
+  method: "Read the Studio reconciliation paragraph that names studio-launch-verification.ts, including the prefix-only sentence and the missing-alias sentence now saying the marker stays until a snapshot lists it. The rest of the note was not read."
+  details: "A still-missing alias stays marked across a launch that selects another model, and is cleared when a snapshot lists it."
