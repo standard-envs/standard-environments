@@ -942,7 +942,10 @@ function declarations(body) {
 function drawsBox([property, value]) {
   if (value.includes("var(--button")) return true;
   if (!/^(background|padding|border(?!-(collapse|spacing)$))(-[\w-]+)?$/.test(property)) return false;
-  const parts = value.split(/[\s,]+/);
+  // Each function call, innermost first, becomes one `fn` part, so a zero inside a color never counts as a width.
+  let flat = value;
+  while (/[\w-]*\([^()]*\)/.test(flat)) flat = flat.replace(/[\w-]*\([^()]*\)/g, "fn");
+  const parts = flat.split(/[\s,]+/);
   const zero = /^[+-]?(0+\.?0*|\.0+)([a-z]+|%)?$/;
   if (parts.every(/** Tells whether one part draws nothing. */ (part) => zero.test(part) || /^(none|transparent|#[\da-f]{3}0|#[\da-f]{6}00)$/.test(part))) return false;
   const shorthand = /^border(-(top|right|bottom|left|block|inline)(-(start|end))?)?$/.test(property);
