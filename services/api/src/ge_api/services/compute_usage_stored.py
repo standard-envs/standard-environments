@@ -293,13 +293,12 @@ async def drain_asks(factory: async_sessionmaker[AsyncSession]) -> bool:
         except Exception:  # noqa: BLE001 -- one month must not hold up the others
             logger.exception("compute usage month pass failed month=%s", month)
             failed = True
-    if not failed:
-        try:
-            async with factory() as session, session.begin():
-                failed = not await store_views(session)
-        except Exception:  # noqa: BLE001 -- failed views leave their asks for retry
-            logger.exception("compute usage view pass failed")
-            failed = True
+    try:
+        async with factory() as session, session.begin():
+            failed |= not await store_views(session)
+    except Exception:  # noqa: BLE001 -- failed views leave their asks for retry
+        logger.exception("compute usage view pass failed")
+        failed = True
     return failed
 
 

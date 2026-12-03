@@ -1,0 +1,107 @@
+"""The projection consumer preserves work and progresses across failing passes."""
+
+from contextlib import asynccontextmanager
+from datetime import date
+from typing import cast
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from ge_api.services import compute_usage_stored as stored
+from ge_api.services.compute_usage import MonthLines
+
+
+@pytest.mark.parametrize("failure", ["numbers", "month"])
+async def test_view_pass_runs_when_an_unrelated_pass_fails(
+    monkeypatch, failure
+) -> None:
+    session = AsyncMock()
+    session.scalars.return_value = ["2026-10"]
+
+    @asynccontextmanager
+    async def factory():
+        yield session
+
+    @asynccontextmanager
+    async def transaction():
+        yield
+
+    session.begin = transaction
+    monkeypatch.setattr(
+        stored, "store_numbers", AsyncMock(return_value=failure != "numbers")
+    )
+    monkeypatch.setattr(
+        stored, "store_month", AsyncMock(return_value=failure != "month")
+    )
+    views = AsyncMock(return_value=True)
+    monkeypatch.setattr(stored, "store_views", views)
+
+    assert (
+        await stored.drain_asks(cast(async_sessionmaker[AsyncSession], factory)) is True
+    )
+    views.assert_awaited_once_with(session)
+
+
+async def test_global_view_ask_rebuilds_index_and_keeps_new_asks(monkeypatch) -> None:
+    """A global ask covers listed and previously projected months, not later asks."""
+    session = AsyncMock()
+    session.execute.return_value = MagicMock()
+    session.execute.return_value.all.return_value = [(1, None), (2, "2026-09")]
+    session.scalars.return_value = ["2026-08"]
+    monkeypatch.setattr(stored, "_locked", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        stored,
+        "months",
+        AsyncMock(return_value=[("2026-11", False, date(2026, 11, 4))]),
+    )
+    lines = AsyncMock(side_effect=lambda _session, month: (MonthLines(month), {}))
+    monkeypatch.setattr(stored, "stored_month_lines", lines)
+    monkeypatch.setattr(stored, "attempt_views", AsyncMock(return_value=[]))
+    monkeypatch.setattr(stored, "month_close", AsyncMock(return_value=None))
+
+    assert await stored.store_views(session)
+
+    assert [call.args[1] for call in lines.await_args_list] == [
+        "2026-08",
+        "2026-09",
+        "2026-11",
+    ]
+    statements = [call.args[0] for call in session.execute.await_args_list]
+    writes = [
+        stmt.compile(dialect=postgresql.dialect()).params for stmt in statements[1:4]
+    ]
+    assert [(row["month"], row["listed"]) for row in writes] == [
+        ("2026-08", False),
+        ("2026-09", False),
+        ("2026-11", True),
+    ]
+    cleared = statements[4].compile(dialect=postgresql.dialect()).params
+    assert list(cleared.values()) == [
+        [1, 2]
+    ]  # An ask committed during the build has a new id.
+    state = statements[5].compile(dialect=postgresql.dialect()).params
+    assert state["ready"] is True
+    assert state["month_index"] == [
+        {"month": "2026-11", "closed": False, "latest_usage_date": "2026-11-04"}
+    ]
+
+
+async def test_targeted_view_ask_does_not_rebuild_other_months(monkeypatch) -> None:
+    session = AsyncMock()
+    session.execute.return_value = MagicMock()
+    session.execute.return_value.all.return_value = [(7, "2026-10")]
+    monkeypatch.setattr(stored, "_locked", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        stored, "months", AsyncMock(return_value=[("2026-11", False, None)])
+    )
+    lines = AsyncMock(return_value=(MonthLines("2026-10"), {}))
+    monkeypatch.setattr(stored, "stored_month_lines", lines)
+    monkeypatch.setattr(stored, "attempt_views", AsyncMock(return_value=[]))
+    monkeypatch.setattr(stored, "month_close", AsyncMock(return_value=None))
+
+    assert await stored.store_views(session)
+
+    lines.assert_awaited_once_with(session, "2026-10")
+    session.scalars.assert_not_awaited()
