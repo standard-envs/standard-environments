@@ -926,7 +926,12 @@ did not move, and RewardKit is unchanged.
 - `test_two_starts_take_the_host_lock_in_turn_and_disjoint_cores` in the same file starts two
   environments at once and fails if either picks its cores or runs `up` without the host flock.
   `test_a_task_that_leaves_pin_cpus_unset_starts_main_unpinned` fails if a task without the
-  field gets a `cpuset` or its start reads other containers' cores. The file is a
-  `HARBOR_READERS` row, so a pin move runs it.
+  field gets a `cpuset` or its start reads other containers' cores.
+  `test_pin_cpus_without_cpus_warns_and_starts_main_unpinned` fails if a task with
+  `pin_cpus` and no `cpus` stops starting, gets a `cpuset` or logs no warning.
+  `test_the_pin_refuses_cores_it_cannot_give_before_main_starts` fails if a fractional
+  `cpus` or a Windows host gets past the start's first Compose command, or if more cores than
+  the host holds are not refused before `up`. These are the rules the in-app task-format
+  guide states. The file is a `HARBOR_READERS` row, so a pin move runs it.
 - The alert-triage eval turns the field on, and its generator sizes `main` to the Batch lane's
   default machine type ([alert-triage.md](alert-triage.md)).

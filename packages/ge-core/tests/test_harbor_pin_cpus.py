@@ -7,6 +7,7 @@ import asyncio
 import fcntl
 import importlib
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -185,3 +186,70 @@ async def test_a_task_that_leaves_pin_cpus_unset_starts_main_unpinned(
 
     assert [(main.get("cpus"), "cpuset" in main) for main in mains] == [(4.0, False)]
     env._pinned_cpusets.assert_not_awaited()
+
+
+@pytest.mark.parametrize("environment", ENVIRONMENTS)
+async def test_pin_cpus_without_cpus_warns_and_starts_main_unpinned(
+    environment: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`pin_cpus` on a task with no `cpus` logs a warning and starts main with no
+    `cpuset`, reading no other container's cores."""
+    monkeypatch.setattr(docker_module, "CPUSET_LOCK_PATH", tmp_path / "cpuset.lock")
+    monkeypatch.delenv(CONTAINER_CPUS_ENV, raising=False)
+    config = {"docker_image": "ubuntu:24.04", "pin_cpus": True}
+    env = _faked_environment(environment, tmp_path, "no-cpus", config)
+    env._pinned_cpusets = AsyncMock(return_value=["0-1"])
+    env.logger = MagicMock()
+    mains: list[dict[str, Any]] = []
+
+    async def compose(command: list[str], *args: Any, **kwargs: Any) -> MagicMock:
+        """Fake Compose: `up` records main's resources from the override it is given."""
+        if command[0] == "up":
+            override = yaml.safe_load(env._resources_compose_path.read_text())
+            mains.append(override["services"]["main"])
+        return MagicMock()
+
+    env._run_docker_compose_command = compose
+    await env.start(force_build=False)
+
+    assert ["cpuset" in main for main in mains] == [False]
+    env._pinned_cpusets.assert_not_awaited()
+    warnings = [str(call.args[0]) for call in env.logger.warning.call_args_list]
+    assert any("pin_cpus" in warning for warning in warnings)
+
+
+@pytest.mark.parametrize("environment", ENVIRONMENTS)
+@pytest.mark.parametrize(
+    ("cpus", "platform", "error", "refusal", "ran"),
+    [
+        (2.5, "linux", ValueError, "whole number of CPUs", []),
+        (4, "win32", RuntimeError, "POSIX host", []),
+        (16, "linux", ValueError, "cannot pin 16 cores", ["down"]),
+    ],
+    ids=["fractional", "windows", "above-host"],
+)
+async def test_the_pin_refuses_cores_it_cannot_give_before_main_starts(
+    environment: str,
+    cpus: float,
+    platform: str,
+    error: type[Exception],
+    refusal: str,
+    ran: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A fractional `cpus` or a Windows host fails the start before any Compose
+    command, and more cores than the 12-CPU host holds fail it before `up`."""
+    monkeypatch.setattr(docker_module, "CPUSET_LOCK_PATH", tmp_path / "cpuset.lock")
+    monkeypatch.setattr(docker_module, "sys", SimpleNamespace(platform=platform))
+    monkeypatch.delenv(CONTAINER_CPUS_ENV, raising=False)
+    config = {"docker_image": "ubuntu:24.04", "cpus": cpus, "pin_cpus": True}
+    env = _faked_environment(environment, tmp_path, "refused", config)
+    env._pinned_cpusets = AsyncMock(return_value=["0-1"])
+    env._run_docker_compose_command = AsyncMock(return_value=MagicMock())
+
+    with pytest.raises(error, match=refusal):
+        await env.start(force_build=False)
+
+    commands = env._run_docker_compose_command.await_args_list
+    assert [call.args[0][0] for call in commands] == ran
