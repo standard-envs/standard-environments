@@ -20,42 +20,45 @@ from ge_core.models.task import SHARE_SCOPED, TaskVisibility
 
 
 def test_task_key_rows_gates_signed_in_and_private_keys_by_visibility() -> None:
-    """task_key_rows enforces audience, origin, archive, and share-scope guards."""
+    """task_key_rows binds audience, origin, archive, and share guards per lateral."""
     rows_sql = " ".join(task_key_sql()[0].split())
 
     assert "CREATE FUNCTION task_key_rows(targets uuid[])" in rows_sql
-    assert f"'{EVIDENCE_KEY}'" in rows_sql
-    assert f"'{SIGNED_IN_KEY}' WHERE audience.signed_in" in rows_sql
-    assert f"visibility = '{TaskVisibility.BENCHMARK.value}'" in rows_sql
+    audience_sql, held_sql = rows_sql.split("AS signed_in) audience", 1)
+
+    assert f"t.visibility = '{TaskVisibility.BENCHMARK.value}'" in audience_sql
     assert (
-        f"visibility = '{TaskVisibility.LISTED.value}'"
+        f"t.visibility = '{TaskVisibility.LISTED.value}'"
         f" AND t.state = '{ReviewState.ACCEPTED.value}'"
-    ) in rows_sql
-    assert "FROM task_run_returns" in rows_sql
-
+    ) in audience_sql
+    assert "FROM task_run_returns" in audience_sql
     unapproved_guard = (
-        f"generated_origin IS DISTINCT FROM '{GENERATED_ORIGIN_UNAPPROVED}'"
+        f"t.generated_origin IS DISTINCT FROM '{GENERATED_ORIGIN_UNAPPROVED}'"
     )
-    assert unapproved_guard in rows_sql
-    assert "FROM custom_benchmark_tasks" in rows_sql
-    assert "JOIN custom_benchmarks" in rows_sql
-    assert "visibility = 'public'" in rows_sql
-    assert "archived_at IS NULL" in rows_sql
-    assert "deletion_started_at IS NULL" in rows_sql
+    assert (
+        f"({unapproved_guard} AND EXISTS (SELECT 1 FROM custom_benchmark_tasks m "
+        "JOIN custom_benchmarks b ON b.benchmark_id = m.benchmark_id "
+        "WHERE m.task_id = t.task_id AND b.visibility = 'public' "
+        "AND b.archived_at IS NULL AND b.deletion_started_at IS NULL))"
+    ) in audience_sql
 
-    assert "'user:' || t.contributor_id WHERE NOT audience.signed_in" in rows_sql
+    assert f"'{EVIDENCE_KEY}'" in held_sql
+    assert f"'{SIGNED_IN_KEY}' WHERE audience.signed_in" in held_sql
+    assert "'user:' || t.contributor_id WHERE NOT audience.signed_in" in held_sql
     scoped = ", ".join(f"'{value}'" for value in sorted(v.value for v in SHARE_SCOPED))
-    assert "FROM task_shares" in rows_sql
-    assert f"visibility IN ({scoped})" in rows_sql
-    assert "WHERE NOT audience.signed_in" in rows_sql
-    assert "bench:" in rows_sql
+    assert (
+        "FROM task_shares s "
+        f"WHERE NOT audience.signed_in AND t.visibility IN ({scoped})"
+    ) in held_sql
+    assert (
+        f"SELECT 'bench:' || m.benchmark_id FROM custom_benchmark_tasks m "
+        f"WHERE NOT audience.signed_in AND {unapproved_guard} AND m.task_id = t.task_id"
+    ) in held_sql
 
 
-def test_task_key_sql_orders_locks_and_registers_all_source_triggers() -> None:
-    """refresh_task_keys locks operator keys before writes and binds every source."""
-    statements = task_key_sql()
-    refresh_sql = statements[1]
-    triggers_norm = " ".join("\n".join(statements[2:]).split())
+def test_refresh_task_keys_locks_operator_row_before_deleting_and_inserting() -> None:
+    """refresh_task_keys short-circuits empty input and locks operator keys first."""
+    refresh_sql = task_key_sql()[1]
 
     assert "CREATE FUNCTION refresh_task_keys(targets uuid[])" in refresh_sql
     assert "IF cardinality(targets) = 0 THEN RETURN; END IF;" in " ".join(
@@ -69,6 +72,12 @@ def test_task_key_sql_orders_locks_and_registers_all_source_triggers() -> None:
     insert_pos = refresh_sql.index("INSERT INTO task_keys")
     assert lock_pos < delete_pos < insert_pos
     assert "ON CONFLICT DO NOTHING;" in refresh_sql
+
+
+def test_task_key_sql_registers_all_source_triggers_and_columns() -> None:
+    """task_key_sql wires every source table's named query and statement triggers."""
+    statements = task_key_sql()
+    triggers_norm = " ".join("\n".join(statements[2:]).split())
 
     expected_columns = {
         "tasks": (

@@ -125,16 +125,31 @@ def test_may_run_task_checks_author_admin_or_benchmark_reference() -> None:
     assert may_run_task(stranger, imported_ref) is True
 
 
-def test_visible_to_and_runnable_to_cover_anonymous_admin_and_contributor() -> None:
-    """Role, anonymous benchmark scope, and edit vs read rules compile accurately."""
+def _assert_contributor_common_branches(branches: list[str], scoped: str) -> None:
+    """Assert branches shared by contributor read and execute access."""
+    assert "true" not in branches
+    assert "tasks.contributor_id = 'contrib-1'" in branches
+    assert "tasks.visibility = 'benchmark'" in branches
+    assert "tasks.visibility = 'listed' AND tasks.state = 'accepted'" in branches
+    assert any(
+        f"tasks.visibility IN ({scoped}) AND (EXISTS (" in branch
+        and "task_shares.user_id = 'contrib-1'" in branch
+        for branch in branches
+    )
+    assert any(
+        "custom_benchmarks.visibility = 'public'" in branch for branch in branches
+    )
+
+
+def test_visible_to_anonymous_audience_and_benchmark_scope() -> None:
+    """Anonymous reads cover curated tasks or scoped benchmark members safely."""
     contrib = Principal(user_id="contrib-1", role=Role.CONTRIBUTOR)
     bench_id = uuid4()
 
     with pytest.raises(ValueError, match="identity-free audience"):
         visible_to(contrib, benchmark_id=bench_id)
 
-    anon_curated_sql = _compile(visible_to(None))
-    assert anon_curated_sql == "tasks.visibility = 'benchmark'"
+    assert _compile(visible_to(None)) == "tasks.visibility = 'benchmark'"
 
     anon_bench_clause = visible_to(None, benchmark_id=bench_id)
     assert isinstance(anon_bench_clause, BooleanClauseList)
@@ -142,20 +157,34 @@ def test_visible_to_and_runnable_to_cover_anonymous_admin_and_contributor() -> N
     anon_branches = [_compile(part) for part in anon_bench_clause.clauses]
     assert len(anon_branches) == 5
     assert "true" not in anon_branches
-    anon_bench_sql = _compile(anon_bench_clause)
     assert "tasks.visibility = 'benchmark'" in anon_branches
     assert "tasks.visibility = 'listed' AND tasks.state = 'accepted'" in anon_branches
-    assert "custom_benchmarks.benchmark_id =" in anon_bench_sql
-    assert str(bench_id) in anon_bench_sql
-    assert "NOT (custom_benchmarks.visibility = 'public'" in anon_bench_sql
     assert any(
         "task_run_returns.fork_task_id = tasks.task_id" in branch
         for branch in anon_branches
     )
+    scoped_branch = next(branch for branch in anon_branches if str(bench_id) in branch)
+    assert "custom_benchmarks.benchmark_id =" in scoped_branch
+    assert (
+        "NOT (custom_benchmarks.visibility = 'public' "
+        "AND custom_benchmarks.archived_at IS NULL "
+        "AND custom_benchmarks.deletion_started_at IS NULL)"
+    ) in scoped_branch
+    assert (
+        "AND NOT (EXISTS (SELECT 1 FROM tasks AS tasks_1 "
+        "WHERE tasks_1.task_id = custom_benchmark_tasks.task_id "
+        "AND tasks_1.generated_origin = 'unapproved'))"
+    ) in scoped_branch
 
-    admin_sql = _compile(visible_to(Principal(user_id="op", role=Role.ADMIN)))
-    assert admin_sql == "true"
 
+def test_visible_to_grants_admin_unconditional_access() -> None:
+    """Admin visibility compiles directly to literal true."""
+    assert _compile(visible_to(Principal(user_id="op", role=Role.ADMIN))) == "true"
+
+
+def test_visible_to_and_runnable_to_distinguish_read_and_edit_grants() -> None:
+    """Contributor reads include view grants and forks; runs require edit grants."""
+    contrib = Principal(user_id="contrib-1", role=Role.CONTRIBUTOR)
     read_clause = visible_to(contrib)
     run_clause = runnable_to(contrib)
     assert isinstance(read_clause, BooleanClauseList)
@@ -167,19 +196,9 @@ def test_visible_to_and_runnable_to_cover_anonymous_admin_and_contributor() -> N
     run_branches = [_compile(part) for part in run_clause.clauses]
     assert len(read_branches) == 7
     assert len(run_branches) == 6
-    assert "true" not in read_branches
-    assert "true" not in run_branches
     scoped = ", ".join(f"'{value}'" for value in sorted(SHARE_SCOPED))
-    for branch_list in (read_branches, run_branches):
-        assert "tasks.contributor_id = 'contrib-1'" in branch_list
-        assert "tasks.visibility = 'benchmark'" in branch_list
-        assert "tasks.visibility = 'listed' AND tasks.state = 'accepted'" in branch_list
-        assert any(
-            f"tasks.visibility IN ({scoped}) AND (EXISTS (" in b
-            and "task_shares.user_id = 'contrib-1'" in b
-            for b in branch_list
-        )
-        assert any("custom_benchmarks.visibility = 'public'" in b for b in branch_list)
+    _assert_contributor_common_branches(read_branches, scoped)
+    _assert_contributor_common_branches(run_branches, scoped)
 
     assert any(
         "custom_benchmark_shares.user_id = 'contrib-1'" in branch
