@@ -927,6 +927,28 @@ function inSomeState(selector) {
   return out;
 }
 
+/** Splits a rule body into `[property, value]` pairs, lowercased, with comments dropped and `!important` cut. */
+function declarations(body) {
+  return body.replace(/\/\*[\s\S]*?\*\//g, "").split(";").flatMap(/** Cuts one declaration at its first colon. */ (text) => {
+    const colon = text.indexOf(":");
+    return colon < 0 ? [] : [[text.slice(0, colon).trim().toLowerCase(), text.slice(colon + 1).replace(/!important\s*$/i, "").trim().toLowerCase()]];
+  });
+}
+
+// Review finding shown invalid: drawsBox has no test of its own, since planting in landing.css a rule it must flag
+// and one it must pass is its red-then-green proof, recorded in this PR's OKF attestation.
+/** Tells whether a declaration draws a button's box: any `--button` value, or a background, padding or border property
+ * unless every part is a zero length, none or a clear color, or it is a border shorthand with zero width or no style. */
+function drawsBox([property, value]) {
+  if (value.includes("var(--button")) return true;
+  if (!/^(background|padding|border(?!-(collapse|spacing)$))(-[\w-]+)?$/.test(property)) return false;
+  const parts = value.split(/[\s,]+/);
+  const zero = /^[+-]?(0+\.?0*|\.0+)([a-z]+|%)?$/;
+  if (parts.every(/** Tells whether one part draws nothing. */ (part) => zero.test(part) || /^(none|transparent|#[\da-f]{3}0|#[\da-f]{6}00)$/.test(part))) return false;
+  const shorthand = /^border(-(top|right|bottom|left|block|inline)(-(start|end))?)?$/.test(property);
+  return !(shorthand && parts.some(/** Finds a zero width or a none or hidden style. */ (part) => zero.test(part) || /^(none|hidden)$/.test(part)));
+}
+
 /** Checks no built style reaches a footer link, in any state or theme, with a button's box or colors, by matching each selector on every page. */
 test("no built style gives a footer link the button styling", () => {
   const css = readAssets(site.out, ".css");
@@ -934,13 +956,6 @@ test("no built style gives a footer link the button styling", () => {
   assert.ok(sheets.some(/** Finds the site's button rule. */ ({ selectors }) => selectors.includes(".button")), "the built styles have no button rule");
   // A theme is a root `data-theme` value the built styles name, which the theme script sets after load.
   const themes = [null, ...new Set([...css.matchAll(/\[data-theme="?([\w-]+)"?\]/g)].map(/** Reads one theme's name. */ ([, theme]) => theme))];
-  // A box is any `--button` value, or a background, padding or border property set to more than a 0, none or transparent
-  // reset, `!important` or not; custom properties, border-collapse and border-spacing draw none.
-  // Review finding shown invalid: this pattern has no test of its own, since planting in landing.css a rule it must flag
-  // and one it must pass is its red-then-green proof, recorded in this PR's OKF attestation.
-  const buttonBox = /var\(--button|(^|[;\s])(background|padding|border(?!-(collapse|spacing)\b))(-[\w-]+)?\s*:(?!\s*(0|none|transparent)\s*(!important\s*)?(;|$))/;
-  // `a { color: inherit }` hands a link its ancestors' color, so a rule giving any of them a button color counts too.
-  const buttonColor = /(^|[;\s])color\s*:[^;]*var\(--button/;
   // Keyframe stops and the pseudo-elements left after `inSomeState` (::selection, ::backdrop) draw no link box and are skipped.
   const noBox = /^(from|to|[\d.]+%)$|::|:(first-line|first-letter)\b/;
   const found = new Set();
@@ -960,8 +975,9 @@ test("no built style gives a footer link the button styling", () => {
     for (const theme of themes) {
       if (theme) document.documentElement.setAttribute("data-theme", theme);
       else document.documentElement.removeAttribute("data-theme");
-      for (const { selectors, body } of [...sheets, ...inline].filter(/** Keeps rules that draw a button's box or colors. */ ({ body }) => buttonBox.test(body))) {
-        const reached = buttonColor.test(body) ? lineage : anchors;
+      for (const { selectors, body } of [...sheets, ...inline].filter(/** Keeps rules that draw a button's box or colors. */ ({ body }) => declarations(body).some(drawsBox))) {
+        // `a { color: inherit }` hands a link its ancestors' color, so a rule giving any of them a button color counts too.
+        const reached = declarations(body).some(/** Finds a button text color. */ ([property, value]) => property === "color" && value.includes("var(--button")) ? lineage : anchors;
         for (const selector of selectors) {
           const rest = inSomeState(selector);
           if (noBox.test(rest)) continue;
