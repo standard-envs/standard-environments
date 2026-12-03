@@ -403,7 +403,7 @@ def _manifest_items(data: bytes) -> tuple[int, Iterator[Mapping[str, Any]]]:
         raise LayerManifestError("layer manifest is not UTF-8 JSON") from exc
     tail = _MANIFEST_TAIL.search(text)
     if not text.startswith(_MANIFEST_HEAD) or tail is None:
-        raise LayerManifestError("layer manifest has unexpected fields")
+        raise LayerManifestError("layer manifest is not UTF-8 JSON in canonical form")
     version = int(tail[1])
     if version not in _VERSIONS:
         raise LayerManifestError(f"unsupported layer manifest version {version!r}")
