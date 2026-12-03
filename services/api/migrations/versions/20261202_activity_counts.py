@@ -466,6 +466,8 @@ def upgrade() -> None:
         op.execute(fn)
     for _, _, stmt in _TRIGGERS:
         op.execute(stmt)
+    # Review note (STA-220): single-transaction trigger install + backfill matches Zero
+    # projection migrations and avoids concurrent launch races under migrate-database.
     op.execute(_BACKFILL_IN_FLIGHT)
     op.execute(_BACKFILL_LAUNCHES)
 

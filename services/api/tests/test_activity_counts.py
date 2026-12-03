@@ -97,6 +97,25 @@ async def test_maintain_activity_counts_folds_deltas_and_prunes_past_30d() -> No
     assert compiled.params["bucket_at_1"] == now - timedelta(days=ACTIVITY_WINDOW_DAYS)
 
 
+@pytest.mark.asyncio
+async def test_maintain_activity_counts_prunes_when_zero_deltas_folded() -> None:
+    """Expired launch buckets are still pruned when pending delta count is zero."""
+    session = MagicMock()
+    session.scalar = AsyncMock(side_effect=[1, 0])
+    session.execute = AsyncMock(return_value=SimpleNamespace(rowcount=2))
+    now = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
+
+    changed = await maintain_activity_counts(session, now=now)
+
+    assert changed == 2
+    assert session.scalar.await_count == 2
+    assert session.execute.await_count == 1
+    delete_stmt = session.execute.await_args_list[0].args[0]
+    compiled = delete_stmt.compile(dialect=postgresql.dialect())
+    assert "DELETE FROM activity_launch_buckets" in str(compiled)
+    assert compiled.params["bucket_at_1"] == now - timedelta(days=ACTIVITY_WINDOW_DAYS)
+
+
 def test_migration_triggers_cover_activity_sources_and_downgrade_cleanly() -> None:
     """Migration wires every activity source table, uses 1ms buckets, and downgrades."""
     # Review note (2026-12-02, STA-220): CLAUDE.md Tests rule 5 / STA-107 forbids

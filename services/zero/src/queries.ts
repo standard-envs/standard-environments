@@ -147,6 +147,8 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'customBenchmarks.get': benchmarkArgs, 'customBenchmarks.community': viewerArgs,
   'datasets.list': viewerArgs, 'datasets.get': datasetArgs,
 };
+// Review note (STA-220): mirrors `ACTIVITY_WINDOW_DAYS = 30` in `ge_api/services/activity.py`
+// and `WINDOWS = [7, 30]` in `activity.tsx`; Node cannot share Python constants without a generated JSON artifact.
 /** Widest rolling plugin-launch window served to the owner's Activity section (30 days). */
 const ACTIVITY_WINDOW_DAYS = 30;
 const ACTIVITY_WINDOW_MS = ACTIVITY_WINDOW_DAYS * 24 * 60 * 60 * 1000;
@@ -527,17 +529,17 @@ export const queries = defineQueries({
   },
   activity: {
     // Owner-only in-flight work counts, unfolded deltas, and 30d 1ms launch buckets.
-    inFlight: defineQuery(viewerArgs, ({ctx}) => {
+    inFlight: defineQuery(viewerArgs, /** Owner-only folded in-flight work counts. */ ({ctx}) => {
       const keys = ctx.keys;
       const rows = zql.activityInFlightCounts;
       return keys ? rows.where('ownerKey', 'IN', keys) : rows;
     }),
-    inFlightDeltas: defineQuery(viewerArgs, ({ctx}) => {
+    inFlightDeltas: defineQuery(viewerArgs, /** Owner-only unfolded in-flight work deltas. */ ({ctx}) => {
       const keys = ctx.keys;
       const rows = zql.activityInFlightDeltas;
       return keys ? rows.where('ownerKey', 'IN', keys) : rows;
     }),
-    launches: defineQuery(viewerArgs, ({ctx}) => {
+    launches: defineQuery(viewerArgs, /** Owner-only 30-day 1-ms plugin launch buckets. */ ({ctx}) => {
       const keys = ctx.keys;
       // Review note (STA-220): mirrors `organizations.github` to bound initial sync;
       // `maintain_activity_counts` prunes >30d rows in Postgres (replicated as deletes to open tabs)
