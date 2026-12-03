@@ -5024,6 +5024,8 @@ class JobService:
         if job.terminalization_attempts >= job.max_attempts:
             return await self._finalize_terminalization_failure(session, job)
 
+        job_id, run_id = job.job_id, job.workflow_run_id
+
         # Spend-only rows can commit while terminal bookkeeping is still pending.
         # Only a row with an ingested result can go straight to cleanup.
         held = await session.get(Job, job.job_id, populate_existing=True)
@@ -5055,12 +5057,11 @@ class JobService:
             terminal_scrub = await self._live_preview_scrubber(session, job)
         except Exception as exc:  # noqa: BLE001 -- never publish without exact scrub
             if not is_schema_programming_error(exc):
-                logger.exception(
-                    "credential scrubber resolution failed for %s", job.job_id
-                )
+                logger.exception("credential scrubber resolution failed for %s", job_id)
             return await self._retry_after_terminal_error(
                 session,
-                job,
+                job_id,
+                run_id,
                 f"credential scrubber resolution failed: {type(exc).__name__}: {exc}",
                 cause=exc,
             )
@@ -5138,7 +5139,8 @@ class JobService:
                 error = f"harbor reported success but wrote no result: {exc}"
                 return await self._retry_after_terminal_error(
                     session,
-                    job,
+                    job_id,
+                    run_id,
                     error,
                     missing_result_usage=(gateway_usage, judge_usage),
                 )
@@ -5147,7 +5149,6 @@ class JobService:
                 usage is not None and usage.requests > 0
                 for usage in (gateway_usage, judge_usage)
             ):
-                job_id = job.job_id
                 claimed = await self._commit_missing_result_spend(
                     session, job, gateway_usage, judge_usage
                 )
@@ -5157,11 +5158,12 @@ class JobService:
             await record_job_serving_providers(session, job.job_id, gateway_usage)
         except Exception as exc:  # noqa: BLE001
             if not is_schema_programming_error(exc):
-                logger.exception("ingest failed for job %s", job.job_id)
+                logger.exception("ingest failed for job %s", job_id)
             error = f"ingest failed: {type(exc).__name__}: {exc}"
             return await self._retry_after_terminal_error(
                 session,
-                job,
+                job_id,
+                run_id,
                 error,
                 cause=exc,
                 missing_result_usage=(gateway_usage, judge_usage),
@@ -5178,10 +5180,11 @@ class JobService:
                 )
             except Exception as exc:  # noqa: BLE001 -- retry terminal bookkeeping
                 if not is_schema_programming_error(exc):
-                    logger.exception("gate bookkeeping failed for job %s", job.job_id)
+                    logger.exception("gate bookkeeping failed for job %s", job_id)
                 return await self._retry_after_terminal_error(
                     session,
-                    job,
+                    job_id,
+                    run_id,
                     f"gate bookkeeping failed: {type(exc).__name__}: {exc}",
                     cause=exc,
                     missing_result_usage=pending_spend,
@@ -5197,12 +5200,11 @@ class JobService:
                 )
             except Exception as exc:  # noqa: BLE001 -- retry terminal bookkeeping
                 if not is_schema_programming_error(exc):
-                    logger.exception(
-                        "Harbor checks bookkeeping failed for %s", job.job_id
-                    )
+                    logger.exception("Harbor checks bookkeeping failed for %s", job_id)
                 return await self._retry_after_terminal_error(
                     session,
-                    job,
+                    job_id,
+                    run_id,
                     f"Harbor checks bookkeeping failed: {type(exc).__name__}: {exc}",
                     cause=exc,
                     missing_result_usage=pending_spend,
@@ -5220,20 +5222,19 @@ class JobService:
                 )
             except Exception as exc:  # noqa: BLE001 -- retry terminal bookkeeping
                 if not is_schema_programming_error(exc):
-                    logger.exception(
-                        "trial analysis bookkeeping failed for %s", job.job_id
-                    )
+                    logger.exception("trial analysis bookkeeping failed for %s", job_id)
                 return await self._retry_after_terminal_error(
                     session,
-                    job,
+                    job_id,
+                    run_id,
                     f"trial analysis bookkeeping failed: {type(exc).__name__}: {exc}",
                     cause=exc,
                     missing_result_usage=pending_spend,
                 )
 
-        # The gateway records the job's outcome, so a timeout 0 is promoted first.
-        current = await self._promote_graded_agent_errors(session, job, current)
         try:
+            # The gateway records the job's outcome, so a timeout 0 is promoted first.
+            current = await self._promote_graded_agent_errors(session, job, current)
             await self._reconcile_model_usage(
                 session,
                 job,
@@ -5242,44 +5243,59 @@ class JobService:
             )
         except Exception as exc:  # noqa: BLE001 -- retry terminal reconciliation
             if not is_schema_programming_error(exc):
-                logger.exception("model usage reconciliation failed for %s", job.job_id)
+                logger.exception("model usage reconciliation failed for %s", job_id)
             return await self._retry_after_terminal_error(
                 session,
-                job,
+                job_id,
+                run_id,
                 f"model usage reconciliation failed: {type(exc).__name__}: {exc}",
                 cause=exc,
                 missing_result_usage=pending_spend,
             )
 
-        before_demotion = current
-        current = await self._demote_failed_attempts(session, job, current)
-        demoted = current is not before_demotion
-        await self._reconcile_terminal_previews(
-            session,
-            job,
-            state={
-                RunStatus.SUCCEEDED: LiveStreamState.COMPLETE,
-                RunStatus.FAILED: LiveStreamState.FAILED,
-                RunStatus.CANCELLED: LiveStreamState.CANCELLED,
-            }[current.status],
-            scrub=terminal_scrub or _reject_untrusted_artifact,
-        )
+        commit_started = False
+        try:
+            before_demotion = current
+            current = await self._demote_failed_attempts(session, job, current)
+            demoted = current is not before_demotion
+            await self._reconcile_terminal_previews(
+                session,
+                job,
+                state={
+                    RunStatus.SUCCEEDED: LiveStreamState.COMPLETE,
+                    RunStatus.FAILED: LiveStreamState.FAILED,
+                    RunStatus.CANCELLED: LiveStreamState.CANCELLED,
+                }[current.status],
+                scrub=terminal_scrub or _reject_untrusted_artifact,
+            )
 
-        await self._record_provider_metadata(job)
-        await self._record_retained_evidence_digests(session, job)
-        current = await self._record_terminal_failure(
-            session, job, current, demoted=demoted
-        )
+            await self._record_provider_metadata(job)
+            await self._record_retained_evidence_digests(session, job)
+            current = await self._record_terminal_failure(
+                session, job, current, demoted=demoted
+            )
 
-        # A demotion (166) flips `current` after terminal_status was committed
-        # in `_claim_and_finish_observed_terminal`; keep the row in agreement.
-        job.terminal_status = current.status
-        job.terminal_error = current.error
+            # A demotion (166) flips `current` after terminal_status was committed
+            # in `_claim_and_finish_observed_terminal`; keep the row in agreement.
+            job.terminal_status = current.status
+            job.terminal_error = current.error
 
-        # Receipt publication and relational replacement must be durable before
-        # irreversible cleanup begins. A crash after this boundary re-enters
-        # terminalization and converges idempotently; it never reopens launch.
-        await session.commit()
+            # Publish the result before irreversible cleanup. A retry can see it
+            # if the transaction committed but acknowledgement was lost.
+            commit_started = True
+            await session.commit()
+        except Exception as exc:  # noqa: BLE001 -- retry terminal bookkeeping
+            if not is_schema_programming_error(exc):
+                logger.exception("terminal bookkeeping failed for job %s", job_id)
+            return await self._retry_after_terminal_error(
+                session,
+                job_id,
+                run_id,
+                f"terminal bookkeeping failed: {type(exc).__name__}: {exc}",
+                cause=exc,
+                missing_result_usage=pending_spend,
+                maybe_committed=current if commit_started else None,
+            )
 
         return await self._cleanup_and_ack_terminal(session, job, current, ingested)
 
@@ -5773,16 +5789,16 @@ class JobService:
     async def _retry_after_terminal_error(
         self,
         session: AsyncSession,
-        job: JobSubmission,
+        job_id: UUID,
+        run_id: str | None,
         error: str,
         *,
         cause: BaseException | None = None,
         missing_result_usage: tuple[GatewayUsage | None, GatewayUsage | None]
         | None = None,
+        maybe_committed: RunHandle | None = None,
     ) -> PollOutcome:
         """Roll back partial ingest and relock the row for this run."""
-        job_id = job.job_id
-        run_id = job.workflow_run_id
         await session.rollback()
         claimed = await self._relock_owned(session, job_id, run_id)
         if claimed is None:
@@ -5793,6 +5809,12 @@ class JobService:
             await session.commit()
             await assert_database_schema_current(self._sessionmaker)
             raise WorkerRestartRequired(error)
+        if maybe_committed is not None:
+            held = await session.get(Job, job_id, populate_existing=True)
+            if held is not None and held.has_ingested_result:
+                return await self._cleanup_and_ack_terminal(
+                    session, claimed, maybe_committed, ingested=None
+                )
         return await self._retry_terminalization(
             session, claimed, error, missing_result_usage=missing_result_usage
         )

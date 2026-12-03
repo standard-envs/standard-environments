@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import Job, Trial
 from ge_api.services.payload_patch import patched
 from ge_api.services.retained_agent_metadata import atif_count, atif_number
+from ge_api.services.retained_metrics import combine_trial_summaries
 from ge_core.harbor.step_agents import steps_with_agent
 from ge_core.harbor.trajectory_metrics import (
     RETAINED_METRICS_KEY,
@@ -195,6 +196,11 @@ async def project_retained_job_metrics(
     harbor_replay_costs: Mapping[UUID, tuple[float, bool] | None],
 ) -> None:
     """Reconcile retained Job projections while preserving recorded currency."""
+    gateway_cost = (
+        atif_number({"cost": gateway_usage.spend_usd}, "cost")
+        if gateway_usage is not None
+        else None
+    )
     if (
         n_trials == expected_trials
         and n_trials
@@ -328,11 +334,6 @@ async def project_retained_job_metrics(
                         )
                         else None
                     )
-                gateway_cost = (
-                    atif_number({"cost": gateway_usage.spend_usd}, "cost")
-                    if gateway_usage is not None
-                    else None
-                )
                 if (
                     gateway_cost is not None
                     and gateway_cost > 0
@@ -392,3 +393,43 @@ async def project_retained_job_metrics(
                     .where(Job.job_id == job_id)
                     .values(**aggregate_values)
                 )
+                return
+
+    # Review finding (a failed-only snapshot replaces the cost) shown invalid: every
+    # spend path counts failed rows as metered (`record_job_spend_without_result`,
+    # `_merge_gateway_usage`) because LiteLLM logs what it charged on them; answered
+    # requests (`_successful_gateway_requests`) decide only the run outcome.
+    if (
+        previous_source is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+        and previous_cost is not None
+        and (reported_cost is None or reported_cost <= previous_cost)
+        and gateway_usage is not None
+        and gateway_usage.requests > 0
+        and gateway_cost is not None
+        and gateway_cost > previous_cost
+        and not any(
+            candidate.evidence.agent_record is not None
+            for candidate in trial_candidates
+        )
+    ):
+        summaries = (
+            await session.scalars(
+                sa.select(Trial.harbor_payload[RETAINED_METRICS_KEY]).where(
+                    Trial.job_id == job_id
+                )
+            )
+        ).all()
+        summary = with_recorded_job_cost(
+            combine_trial_summaries(summaries, expected_trials), gateway_cost
+        )
+        values: dict[str, Any] = {
+            "cost_usd": gateway_cost,
+            "cost_measurement_source": CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT,
+        }
+        if summary is not None:
+            values["harbor_payload"] = patched(
+                Job.harbor_payload, {RETAINED_METRICS_KEY: summary}
+            )
+        await session.execute(
+            sa.update(Job).where(Job.job_id == job_id).values(**values)
+        )

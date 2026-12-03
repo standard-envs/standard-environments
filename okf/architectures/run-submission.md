@@ -1738,6 +1738,10 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   leave the six result trial counters unset until a Harbor result is ingested.
   Earlier recorded agent spend survives a matching copied harness estimate in a
   recovered result, and a larger gateway reading raises that spend.
+  A partial result or missing retained summary can refresh an earlier gateway
+  amount when the gateway reports a larger total for metered requests and the
+  result has neither a higher Harbor cost nor a verified agent record.
+  The Runs cost column reads this job-level total while usage retains partial coverage.
   `GcpBatchRunner.collect` reads `result.json` from the shipped grader manifest
   (`phase_tree`, SN-U11), so any replica collects without a tree on its host.
 - **A regrade may switch to any judge.** When `REWARDKIT_JUDGE` differs from the
