@@ -2182,6 +2182,16 @@ def test_a_plugin_prompt_selects_its_suite() -> None:
     assert "packages/plugins/alert-triage/tests" in roots
 
 
+def test_a_named_doc_fixture_runs_its_readers_and_not_the_root() -> None:
+    """A fixture a test names runs that test, never the whole owning suite, so a scoped
+    push does not grow into unrelated tests."""
+    parts = ("services", "api", "tests", "data", "notes.md")
+    roots, _, _ = gate.touched_surfaces(["/".join(parts)])
+
+    assert "services/api/tests/test_prompt_workspaces_api.py" in roots
+    assert "services/api/tests" not in roots
+
+
 def test_a_doc_in_a_root_with_no_runnable_tests_selects_no_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
