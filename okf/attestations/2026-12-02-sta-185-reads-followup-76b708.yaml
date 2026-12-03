@@ -1,0 +1,49 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-185-reads-followup"
+  at: "2026-12-02T09:13:16.303571Z"
+  kind: reread
+  status: pass
+  method: "Read the contracts-terraform section (from '`contracts-terraform` first runs' to the TMPDIR paragraph) against this branch's scripts/terraform_roots.py (tested, TEST_FILES, reads, _read_calls, _evaluated, _through_link, problems) and the Makefile's contracts-terraform recipe; the rest of the runbook was not reread."
+  details: "A tested root now needs a .tftest.hcl or .tftest.json file in tests/, not just the folder; JSON string values are decoded before reads are found; check refuses a read through a symlink."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-185-reads-followup"
+  at: "2026-12-02T09:32:33.241480Z"
+  kind: reread
+  status: pass
+  method: "Reread the contracts-terraform section (from its first paragraph to the TMPDIR paragraph) against scripts/terraform_roots.py (tested, TEST_FILES, reads, _read_calls, _evaluated, _through_link, problems), scripts/run_touched_tests.py (_terraform_read_changed, contract_targets) and the Makefile recipe; the rest of the runbook was not reread."
+  details: "A root counts as tested with a test file beside its .tf files or in tests/; an undecodable JSON string is skipped; a tree whose reads cannot be listed selects contracts-terraform."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-185-reads-followup"
+  at: "2026-12-02T10:26:28.340111Z"
+  kind: reread
+  status: pass
+  method: "Reread the reads paragraph (from 'It also adds it for each file a tested root reads' to 'A tree whose reads cannot be listed') against scripts/terraform_roots.py (JSON_STRING, PATTERN, _read_calls, _evaluated, _through_link, problems, reads); the rest of the runbook was not reread."
+  details: "JSON object keys are decoded and read as templates like values; a fileset with a literal pattern refuses only links among the files that pattern selects, while a [class] or {a,b} pattern or a non-literal one checks the whole folder; the link check stops at the first link."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-185-reads-followup"
+  at: "2026-12-02T10:58:31.797440Z"
+  kind: reread
+  status: pass
+  method: "Reread the reads paragraph (from 'It also adds it for each file a tested root reads' to 'A tree whose reads cannot be listed') against scripts/terraform_roots.py (PATTERN, _read_calls, _through_link, problems); the rest of the runbook was not reread."
+  details: "A fileset pattern of one part (no / or **) limits the link check to its own matches in the folder; any other pattern walks the whole folder without following a link."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-185-reads-followup"
+  at: "2026-12-02T11:51:32.515075Z"
+  kind: reread
+  status: pass
+  method: "Reread the contracts-terraform section (from '`contracts-terraform` first runs' to 'A tree whose reads cannot be listed') against scripts/terraform_roots.py (JSON_TOKEN, LITERAL_JSON, _literal, _evaluated, _tf_dirs, _read_calls, tested, reads, problems); the rest of the runbook was not reread."
+  details: "Terraform JSON's variable default and description and output description are skipped for reads, as Terraform takes them literally; only files count as test or .tf files, so a folder named like one neither makes a root tested nor its parent a Terraform folder."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-185-reads-followup"
+  at: "2026-12-02T12:38:15.771759Z"
+  kind: reread
+  status: pass
+  method: "Reread the reads paragraph (from 'It also adds it for each file a tested root reads' to 'The pushed tree's registry and Terraform files decide') against scripts/terraform_roots.py (NEXT_STRING, PATTERN, _code, _read_calls, _through_link) and Terraform 1.17.0 probes of fileset over symlinks and file() over link/..; the rest of the runbook was not reread."
+  details: "A one-part fileset pattern counts only the files it selects, so a matched link to a folder is not refused (Terraform's fileset skips it; a ** pattern follows it); a comment beside the pattern no longer hides it; a path's .. is resolved by name before the link check, as Terraform does."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-185-reads-followup"
+  at: "2026-12-02T13:04:45.023372Z"
+  kind: reread
+  status: pass
+  method: "Reread the reads paragraph (from 'It also adds it for each file a tested root reads' to 'The pushed tree's registry and Terraform files decide') against scripts/terraform_roots.py (_through_link, NEXT_STRING, PATTERN, _read_calls); the rest of the runbook was not reread."
+  details: "A one-part fileset pattern counts every path it selects again, a matched link to a folder included, since its target can later become a file the selection does not see change (reverts the round-5 folder-link skip)."

@@ -625,6 +625,20 @@ TERRAFORM_TOOLING = {
 }
 
 
+def _terraform_read_changed(paths: list[str]) -> bool:
+    """Whether a path is at or below a file a tested root reads; a tree whose reads
+    cannot be listed counts as changed, so the contract's `check` reports why."""
+    try:
+        reads = terraform_reads(Path.cwd())
+    except Exception:
+        return True
+    # Review (#3227), shown invalid: "a change to a linked read's target is missed".
+    # A link cannot land unseen: adding or retargeting one changes the read, a path
+    # below it, the files a linked folder replaced or the .tf naming it, so `check`
+    # runs and refuses the link before any later push can change its target.
+    return any(Path(path).is_relative_to(file) for file in reads for path in paths)
+
+
 def contract_targets(paths: list[str]) -> list[str]:
     """Select contracts from their inputs; gate definitions retain every contract."""
     if any(path in {"Makefile", "scripts/run_touched_tests.py"} for path in paths):
@@ -658,11 +672,7 @@ def contract_targets(paths: list[str]) -> list[str]:
         (path.startswith("infra/") and path.endswith(TERRAFORM_INPUTS))
         or path in TERRAFORM_TOOLING
         for path in paths
-    ) or any(
-        Path(path).is_relative_to(file)
-        for file in terraform_reads(Path.cwd())
-        for path in paths
-    ):
+    ) or _terraform_read_changed(paths):
         targets.append("contracts-terraform")
     if python_config or any(
         path.startswith(("services/api/", "packages/"))

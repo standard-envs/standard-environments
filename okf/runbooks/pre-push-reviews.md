@@ -630,9 +630,12 @@ check Deploy's `terraform` job runs after the merge ([main VM runbook](main-vm.m
 problem it finds, such as a file read the selection below cannot follow, fails the push instead
 of Deploy; Deploy still runs it too. The tree's own script, called by relative path, judges
 each tree by that tree's rules, never by a newer Makefile's. The target
-then runs `init -backend=false` and `test` in each root `infra/terraform-roots.toml` names with
-a `tests/` folder, in registry order, as `scripts/terraform_roots.py tested` lists them; an
-empty list exits red, so the target cannot pass by testing nothing. The shared hook also runs
+then runs `init -backend=false` and `test` in each root `infra/terraform-roots.toml` names
+that holds a `.tftest.hcl` or `.tftest.json` file beside its `.tf` files or in `tests/`, in
+registry order, as `scripts/terraform_roots.py tested` lists them; a root whose `tests/` holds
+only fixtures is left out, because `terraform test` passes a root with no test file without running a test.
+Terraform reads only files, so a folder named like a test, `.tf` or `.tf.json` file does not
+make a root tested or make its parent a Terraform folder. An empty list exits red, so the target cannot pass by testing nothing. The shared hook also runs
 this recipe in older pushed trees, whose own script has no `tested`, so that list comes from the
 script beside the Makefile, with `--repo .`. Both calls go through `uv run --no-project`, so an
 older tree's own `pyproject.toml` is never read or synced, and a tree with no registry runs
@@ -647,10 +650,30 @@ reads, such as `infra/main-vm/startup.sh` or `infra/litellm/callbacks/`'s Python
 root's Terraform test files (`.tftest.hcl` and `.tftest.json`, in the root or its `tests/`)
 count the same way, since `path.module` there is still the root. A call
 counts where Terraform evaluates it, including inside a string's or heredoc's `${...}`, and
-never in a comment or in a string's or heredoc's literal text. The pushed tree's registry and
+never in a comment or in a string's or heredoc's literal text. In a `.tf.json` or
+`.tftest.json` file each JSON string is decoded first and read as a template, object keys
+included, because Terraform reads an expression object's keys as templates. An escaped
+quote therefore cannot hide a call's path. `reads` and `check` skip a variable's `default`
+and `description` and an output's `description`, keys and values alike, because Terraform's
+JSON syntax takes them literally (`LITERAL_JSON` lists them). A string JSON cannot decode is
+skipped, since Terraform refuses that file. `check` refuses a read whose path is a symlink, holds
+one or passes through a linked folder, since the selection matches changed paths at or below
+the read and never follows a link to its target. For a `fileset` whose literal pattern has
+one part (no `/` or `**`), only the paths that pattern selects in the folder count. A
+matched link to a folder counts too. Terraform 1.17's `fileset` skips it today, but its
+target can later become a file, which `fileset` reads while the pre-push selection sees
+no change. A
+comment beside the pattern argument does not hide the pattern. Any
+other pattern counts the whole folder, which the check walks without following a link: one
+that can reach a subfolder, one with a `[class]` or `{a,b}` set, or one that is not literal.
+A path's `..` is resolved by name before the link check, as Terraform resolves it before
+reading, so `${path.module}/link/../x` reads `<module>/x`.
+The pushed tree's registry and
 Terraform files decide, and a tree with no registry reads nothing. The selector reads the
 roots only when no Terraform input or tooling file changed, so a pushed registry that TOML
-cannot parse still selects the contract, whose `check` call then fails on it.
+cannot parse still selects the contract, whose `check` call then fails on it. A tree whose
+reads cannot be listed, such as a registry entry with no `path` or a `.tf` file that is not
+UTF-8, selects the contract too, so `check` reports the cause instead of the hook crashing.
 
 Terraform's plugins listen on a unix socket made under `TMPDIR`, and macOS refuses a
 socket path over 104 bytes. A gate's contracts folder is 83 bytes (with a `/Users/djb`

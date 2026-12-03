@@ -11,6 +11,7 @@ import shutil
 import stat
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -99,17 +100,57 @@ def test_deploy_lists_the_roots_each_job_takes() -> None:
 
 
 def test_the_gate_tests_each_root_with_a_tests_folder(tmp_path: Path) -> None:
-    """Each root with tests/ is tested, applied or exempt; a module is not."""
+    """Each root with a test file in tests/ is tested, applied or exempt; a module is
+    not, nor is a root whose tests/ holds only a fixture."""
     repo = _repo(
         tmp_path,
         **{
             "infra/app/tests/app.tftest.hcl": "",
             "infra/app/bootstrap/tests/state.tftest.hcl": "",
             "infra/modules/db/tests/db.tftest.hcl": "",
+            "infra/litellm/gcp/tests/fixture.json": "",
         },
     )
 
     assert _roots().tested(repo) == ["infra/app", "infra/app/bootstrap"]
+
+
+def test_a_root_with_a_test_file_beside_its_tf_files_is_tested(tmp_path: Path) -> None:
+    """`terraform test` also runs a test file in the root itself, so a root holding one
+    is tested without a tests/ folder, and its parent root is not."""
+    repo = _repo(tmp_path, **{"infra/app/bootstrap/state.tftest.json": "{}"})
+
+    assert _roots().tested(repo) == ["infra/app/bootstrap"]
+
+
+@pytest.mark.parametrize(
+    "kind",
+    ["x.tftest.hcl", "x.tftest.json", "tests/x.tftest.hcl", "tests/x.tftest.json"],
+)
+def test_each_kind_of_test_file_makes_a_root_tested_and_a_folder_so_named_does_not(
+    tmp_path: Path, kind: str
+) -> None:
+    """A test file of each kind `terraform test` reads makes a root tested. A folder of
+    that name holds no test, and `terraform test` passes a root holding only one."""
+    repo = _repo(tmp_path, **{f"infra/app/{kind}": ""})
+    (repo / "infra/app/bootstrap" / kind).mkdir(parents=True)
+
+    assert _roots().tested(repo) == ["infra/app"]
+
+
+def test_a_folder_named_like_a_terraform_file_is_not_one(tmp_path: Path) -> None:
+    """Terraform reads only files, so a folder named `x.tf` or `x.tf.json` neither makes
+    its parent a Terraform folder nor is read as a Terraform file."""
+    repo = _repo(
+        tmp_path,
+        **{
+            "infra/app/tests/app.tftest.hcl": "",
+            "infra/app/conf.tf.json/a.txt": "",
+            "infra/docs/notes.tf/b.txt": "",
+        },
+    )
+
+    assert (_roots().problems(repo), _roots().reads(repo)) == ([], [])
 
 
 @pytest.mark.parametrize(
@@ -139,13 +180,13 @@ def test_the_tested_command_lists_roots_and_refuses_none(
 # owner ruled this finding a nit (test_plugin_role_runs.py's note); these tests share
 # `_roots` and `_repo` with the rest of the file.
 def _reading(path: str) -> str:
-    """A .tf file whose one local reads *path* below its own folder."""
+    """A .tf file whose one local reads *path* relative to `${path.module}`."""
     return 'locals {\n  x = file("${path.module}/' + path + '")\n}\n'
 
 
 def test_reads_resolves_the_files_each_tested_root_reads(tmp_path: Path) -> None:
-    """A tested root's `${path.module}` reads in .tf and test files resolve, split over
-    lines, commented or interpolated; untested roots, modules, tests/*.tf go unread."""
+    """A tested root's `${path.module}` reads in .tf, .tf.json and test files resolve,
+    split, commented or interpolated; untested roots, modules, tests/*.tf go unread."""
     asserted = (
         'run "r" {\n  assert {\n'
         '    condition     = file("${path.module}/tests/fixture.json") != ""\n'
@@ -160,8 +201,10 @@ def test_reads_resolves_the_files_each_tested_root_reads(tmp_path: Path) -> None
     )
     commented = (
         'locals {\n  c = file(\n    "${path.module}/c.txt" # why\n  )\n'
-        '  d = file("${path.module}/d.txt" /* why */)\n}\n'
+        '  d = file("${path.module}/d.txt" /* why */)\n'
+        '  e = file(/* why */ "${path.module}/e.txt")\n}\n'
     )
+    json_read = '{"locals": {"x": "${file(\\"${path.module}/x.sh\\")}"}}\n'
     repo = _repo(
         tmp_path,
         **{
@@ -172,6 +215,7 @@ def test_reads_resolves_the_files_each_tested_root_reads(tmp_path: Path) -> None
             "infra/app/quoted.tf": quoted,
             "infra/app/heredoc.tf": heredoc,
             "infra/app/commented.tf": commented,
+            "infra/app/main.tf.json": json_read,
             "infra/app/tests/helper.tf": _reading("fixture.json"),
             "infra/litellm/gcp/reads.tf": _reading("../config.yaml"),
             "infra/modules/db/reads.tf": _reading("schema.sql"),
@@ -181,13 +225,31 @@ def test_reads_resolves_the_files_each_tested_root_reads(tmp_path: Path) -> None
     assert _roots().reads(repo) == [
         "infra/app/c.txt",
         "infra/app/d.txt",
+        "infra/app/e.txt",
         "infra/app/h.tpl",
         "infra/app/root.json",
         "infra/app/tests/fixture.json",
         "infra/app/tpl/cfg.yaml",
+        "infra/app/x.sh",
         "infra/in/string.sh",
         "infra/scripts/start.sh",
     ]
+
+
+def test_a_json_string_terraform_cannot_decode_is_skipped(tmp_path: Path) -> None:
+    """A JSON string with an invalid escape is skipped, as Terraform refuses the file
+    anyway; a later string's read is listed, and refused on its own raw line."""
+    text = (
+        r'{"locals": {"a": "\q",' + "\n"
+        r'  "b": "\n\n${file(var.p)} ${file(\"${path.module}/b.txt\")}"}}'
+    )
+    repo = _repo(
+        tmp_path,
+        **{"infra/app/tests/app.tftest.hcl": "", "infra/app/main.tf.json": text},
+    )
+
+    assert _roots().reads(repo) == ["infra/app/b.txt"]
+    assert UNFOLLOWED.format("infra/app/main.tf.json:2") in _roots().problems(repo)
 
 
 @pytest.mark.parametrize(
@@ -215,6 +277,26 @@ def test_prose_that_names_a_file_function_is_not_a_read(
     """Text Terraform never evaluates, in a string, comment or heredoc, is not a call,
     so `check` passes a root that only mentions one."""
     assert _roots().problems(_repo(tmp_path, **{"infra/app/notes.tf": text})) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"variable": {"p": {"default": '${file("a.txt")}'}}},
+        {"variable": {"p": {"default": {'${file("a.txt")}': ['${file("b.txt")}']}}}},
+        {"variable": [{"p": {"description": '${file("a.txt")}'}}]},
+        {"output": {"o": {"value": 1, "description": '${file("a.txt")}'}}},
+    ],
+    ids=["default", "nested-default", "description-in-a-list", "output-description"],
+)
+def test_a_value_terraform_json_takes_literally_is_not_a_read(
+    tmp_path: Path, body: dict[str, Any]
+) -> None:
+    """Terraform's JSON syntax takes a variable's default and description and an
+    output's description literally, so a call written in one is not a read."""
+    files = {"infra/app/notes.tf.json": json.dumps(body)}
+
+    assert _roots().problems(_repo(tmp_path, **files)) == []
 
 
 def test_a_tree_without_the_registry_reads_nothing(tmp_path: Path) -> None:
@@ -249,7 +331,7 @@ UNFOLLOWED = (
         ),
         (
             "infra/app/main.tf.json",
-            '{"locals": {"x": "${file(\\"${path.module}/x.sh\\")}"}}\n',
+            '{"locals": {"x": "${join(\\"\\", [file(var.script)])}"}}\n',
             UNFOLLOWED.format("infra/app/main.tf.json:1"),
         ),
         (
@@ -283,6 +365,26 @@ UNFOLLOWED = (
             'locals {\n  x = file("${path.module}/data/" + var.name)\n}\n',
             UNFOLLOWED.format("infra/app/reads.tf:2"),
         ),
+        (
+            "infra/app/main.tf.json",
+            '{"locals": {"m": {"${file(var.p)}": 1}}}\n',
+            UNFOLLOWED.format("infra/app/main.tf.json:1"),
+        ),
+        (
+            "infra/app/main.tf.json",
+            '{"variable": {"p": {"validation": {"error_message": "${file(var.p)}"}}}}',
+            UNFOLLOWED.format("infra/app/main.tf.json:1"),
+        ),
+        (
+            "infra/app/main.tf.json",
+            '{"output": {"o": {"value": "${file(var.p)}", "description": "x"}}}\n',
+            UNFOLLOWED.format("infra/app/main.tf.json:1"),
+        ),
+        (
+            "infra/app/main.tf.json",
+            '{"locals": {"description": "${file(var.p)}"}}\n',
+            UNFOLLOWED.format("infra/app/main.tf.json:1"),
+        ),
     ],
     ids=[
         "variable",
@@ -295,6 +397,10 @@ UNFOLLOWED = (
         "test-json",
         "root-test-json",
         "suffix",
+        "json-key",
+        "json-validation",
+        "json-output-value",
+        "json-local-named-description",
     ],
 )
 def test_a_read_the_selection_cannot_follow_is_refused(
@@ -303,6 +409,156 @@ def test_a_read_the_selection_cannot_follow_is_refused(
     """`check` names the file and line of a read the pre-push selection would miss, in
     any root, tested or not, and any read at all in a module."""
     assert _roots().problems(_repo(tmp_path, **{path: text})) == [problem]
+
+
+@pytest.mark.parametrize(
+    ("call", "link", "target", "read"),
+    [
+        ('file("${path.module}/run.sh")', "infra/app/run.sh", "shared/a.sh", "run.sh"),
+        (
+            'fileset("${path.module}/conf", "*")',
+            "infra/app/conf/a.sh",
+            "shared/a.sh",
+            "conf",
+        ),
+        ('file("${path.module}/data/a.sh")', "infra/app/data", "shared", "data/a.sh"),
+    ],
+    ids=["file", "below-a-folder", "folder-on-the-way"],
+)
+def test_a_read_through_a_symlink_is_refused(
+    tmp_path: Path, call: str, link: str, target: str, read: str
+) -> None:
+    """`check` refuses a read whose path is, holds or passes through a symlink: the
+    selection matches changed paths at or below the read, never the link's target."""
+    repo = _repo(tmp_path, **{"infra/app/reads.tf": f"locals {{\n  x = {call}\n}}\n"})
+    _write(repo, {"shared/a.sh": ""})
+    (repo / link).parent.mkdir(parents=True, exist_ok=True)
+    os.symlink(repo / target, repo / link)
+
+    assert _roots().problems(repo) == [
+        f"infra/app/reads.tf:2 reads infra/app/{read} through a symlink, which the"
+        " pre-push selection does not follow"
+    ]
+
+
+# Review (#3227), shown invalid: "split the read tests into their own module". This is
+# the one test module for scripts/terraform_roots.py, as each script has one, and
+# larger ones stand (test_prepush_scope.py, 2,814 lines); a split is not this fix.
+@pytest.mark.parametrize(
+    ("pattern", "link", "target", "refused"),
+    [
+        ("*.json", "notes.txt", "shared/a.sh", False),
+        ("*.json", "b.json", "shared/a.json", True),
+        ("**/*.json", "sub", "shared", True),
+        ("{a,b}.txt", "notes.md", "shared/a.sh", True),
+        ("**/*.json", "sub", "other", True),
+        ("*.json", "assets.json", "shared", True),
+    ],
+    ids=[
+        "unselected",
+        "selected",
+        "selected-below-a-linked-folder",
+        "brace-set",
+        "linked-folder-without-a-match",
+        "selected-link-to-a-folder",
+    ],
+)
+def test_a_fileset_refuses_only_links_its_pattern_selects(
+    tmp_path: Path, pattern: str, link: str, target: str, refused: bool
+) -> None:
+    """A one-segment fileset pattern limits the link check to what it selects; one that
+    can reach a subfolder, or a `{a,b}` set, checks the whole folder."""
+    call = f'fileset("${{path.module}}/conf", "{pattern}")'
+    repo = _repo(tmp_path, **{"infra/app/reads.tf": f"locals {{\n  x = {call}\n}}\n"})
+    files = ("infra/app/conf/a.json", "shared/a.sh", "shared/a.json", "other/a.sh")
+    _write(repo, dict.fromkeys(files, ""))
+    os.symlink(repo / target, repo / "infra/app/conf" / link)
+
+    refusal = (
+        "infra/app/reads.tf:2 reads infra/app/conf through a symlink, which the"
+        " pre-push selection does not follow"
+    )
+    assert _roots().problems(repo) == ([refusal] if refused else [])
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        'fileset("${path.module}/conf", /* note */ "*.json")',
+        'fileset("${path.module}/conf", "*.json" /* note */)',
+        'fileset("${path.module}/conf", # note\n    "*.json")',
+    ],
+    ids=["before-the-pattern", "after-the-pattern", "line-comment"],
+)
+@pytest.mark.parametrize(("link", "refused"), [("notes.txt", False), ("b.json", True)])
+def test_a_comment_beside_a_fileset_pattern_keeps_the_pattern(
+    tmp_path: Path, call: str, link: str, refused: bool
+) -> None:
+    """Terraform reads a fileset's pattern past a comment, so the link check still
+    counts only the links that pattern selects."""
+    repo = _repo(tmp_path, **{"infra/app/reads.tf": f"locals {{\n  x = {call}\n}}\n"})
+    _write(repo, {"infra/app/conf/a.json": "", "shared/a.json": ""})
+    os.symlink(repo / "shared/a.json", repo / "infra/app/conf" / link)
+
+    refusal = (
+        "infra/app/reads.tf:2 reads infra/app/conf through a symlink, which the"
+        " pre-push selection does not follow"
+    )
+    assert _roots().problems(repo) == ([refusal] if refused else [])
+
+
+@pytest.mark.parametrize(
+    ("link", "target", "yields", "pattern"),
+    [
+        ("infra/app/conf/a.sh", "shared/a.sh", 1, None),
+        ("infra/app/conf", "shared", 0, None),
+        ("infra/app/conf/sub", "shared", 1, "**/*.json"),
+    ],
+    ids=["link-inside", "linked-read", "recursive-pattern"],
+)
+def test_the_link_check_stops_at_the_first_link(
+    tmp_path: Path, link: str, target: str, yields: int, pattern: str | None
+) -> None:
+    """The check stops at the first link it meets: a linked read never starts the walk
+    of its target, and a link inside a folder ends it, whatever the fileset pattern."""
+    _write(tmp_path, {"shared/a.sh": ""})
+    (tmp_path / link).parent.mkdir(parents=True, exist_ok=True)
+    os.symlink(tmp_path / target, tmp_path / link)
+
+    def walk(self: Path, pattern: str) -> Iterator[Path]:
+        """Yield the link *yields* times, then fail: walking further is the bug."""
+        for _ in range(yields):
+            yield tmp_path / link
+        raise AssertionError(f"walked {self} past the first link")
+
+    with patch.object(Path, "rglob", walk):
+        assert _roots()._through_link(tmp_path, "infra/app/conf", pattern)
+
+
+@pytest.mark.parametrize("pattern", [None, "*.json", "**/*.json"])
+def test_the_link_check_runs_on_the_oldest_python_the_project_allows(
+    tmp_path: Path, pattern: str | None
+) -> None:
+    """requires-python is 3.12, whose Path.glob and rglob take no `recurse_symlinks`, so
+    each pattern kind is checked through 3.12's signatures (mypy targets 3.13)."""
+    _write(tmp_path, {"infra/app/conf/a.json": ""})
+    glob = Path.glob
+
+    def glob_312(
+        self: Path, pattern: str, *, case_sensitive: bool | None = None
+    ) -> Iterator[Path]:
+        """Path.glob as Python 3.12 declares it."""
+        return glob(self, pattern, case_sensitive=case_sensitive)
+
+    def rglob_312(
+        self: Path, pattern: str, *, case_sensitive: bool | None = None
+    ) -> Iterator[Path]:
+        """Path.rglob as Python 3.12 declares it; 3.13's own rglob calls self.glob
+        with `recurse_symlinks`, so this one goes to the real glob directly."""
+        return glob(self, f"**/{pattern}", case_sensitive=case_sensitive)
+
+    with patch.object(Path, "glob", glob_312), patch.object(Path, "rglob", rglob_312):
+        assert not _roots()._through_link(tmp_path, "infra/app/conf", pattern)
 
 
 def test_a_read_inside_a_template_is_refused(tmp_path: Path) -> None:

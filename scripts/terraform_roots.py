@@ -9,7 +9,8 @@ import posixpath
 import re
 import sys
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +36,22 @@ LITERAL = re.compile(r'"\$\{path\.module\}/([^"$%\\]+)"')
 ARGUMENT_END = re.compile(r"\s*[,)]")
 #: A heredoc's opening `<<MARKER` or `<<-MARKER`, its template body starting next line.
 HEREDOC = re.compile(r"<<-?([A-Za-z_][\w-]*)\n")
+#: A JSON string, with the `:` after it when it is a key, or a bracket or brace that
+#: opens or closes a value.
+JSON_TOKEN = re.compile(r'("(?:[^"\\]|\\.)*")(\s*:)?|[\[\]{}]')
+#: Where Terraform's JSON syntax takes a value literally. Each row lists keys from the
+#: file's top; "*" matches any name, and a list between two keys is skipped.
+LITERAL_JSON = (
+    ("variable", "*", "default"),
+    ("variable", "*", "description"),
+    ("output", "*", "description"),
+)
+#: A fileset's last argument, a string with no interpolation, as `_code` shows it. Its
+#: text and any comment beside it are blank there, so PATTERN reads the source's text.
+NEXT_STRING = re.compile(r'\s*,\s*"( *)"\s*\)')
+#: A fileset's literal pattern. A `[class]` or `{a,b}` set is left out, as Python's
+#: glob reads it differently, so the link check walks the whole folder.
+PATTERN = re.compile(r'(?!/)[^"$%\\\[\]{}]+')
 #: Where `terraform test` finds a root's test files: the root itself and its tests/.
 TEST_FILES = (
     "*.tftest.hcl",
@@ -47,7 +64,9 @@ TEST_FILES = (
 def _tf_dirs(repo: Path) -> set[str]:
     """Every directory under infra/ with .tf files, roots and modules alike."""
     return {
-        tf.parent.relative_to(repo).as_posix() for tf in (repo / "infra").rglob("*.tf")
+        tf.parent.relative_to(repo).as_posix()
+        for tf in (repo / "infra").rglob("*.tf")
+        if tf.is_file()
     }
 
 
@@ -109,32 +128,111 @@ def _code(text: str, template: bool = False) -> str:
 
 def _read_calls(
     folder: Path, repo: Path, tests: bool = False
-) -> Iterator[tuple[str, str | None]]:
+) -> Iterator[tuple[str, str | None, str | None]]:
     """Each read Terraform evaluates in *folder*'s .tf, .tf.json and (with *tests*) test
-    files, as its `file:line` and the repo path read, or None when it is not literal."""
+    files: its `file:line`, the repo path read or None, and a fileset's pattern."""
     base = folder.relative_to(repo).as_posix()
     kinds = ("*.tf", "*.tf.json", *(TEST_FILES if tests else ()))
-    for tf in sorted(path for kind in kinds for path in folder.glob(kind)):
+    for tf in sorted(
+        path for kind in kinds for path in folder.glob(kind) if path.is_file()
+    ):
         text = tf.read_text()
-        code = _code(text)
-        for call in READ_CALL.finditer(code):
-            line = text.count("\n", 0, call.start()) + 1
-            literal = LITERAL.match(text, call.end())
-            if literal and not ARGUMENT_END.match(code, literal.end()):
-                literal = None
-            read = posixpath.normpath(f"{base}/{literal[1]}") if literal else None
-            yield f"{tf.relative_to(repo).as_posix()}:{line}", read
-            if call[1] == "templatefile" and read and (repo / read).is_file():
-                yield from _template_reads(repo, read)
+        for start, source, template in _evaluated(tf, text):
+            code = _code(source, template)
+            for call in READ_CALL.finditer(code):
+                # Review (pre-push), shown invalid: "a JSON read's line counts raw text
+                # at a decoded offset". JSON forbids a raw newline in a string and
+                # decoding never lengthens one, so the offset stays on the token's line.
+                line = text.count("\n", 0, start + call.start()) + 1
+                # Review (#3197), shown invalid: "a comment between `(` and the
+                # path hides it". READ_CALL matches `_code`'s output, where that
+                # comment is blank, so `call.end()` is the path's opening quote in
+                # *source* too.
+                literal = LITERAL.match(source, call.end())
+                if literal and not ARGUMENT_END.match(code, literal.end()):
+                    literal = None
+                # Review (#3227), shown invalid: "normalizing drops a link Terraform
+                # follows before `..`". Terraform cleans the joined path before it
+                # reads, so for `${path.module}/link/../x` 1.17 reads `<module>/x`,
+                # not `x` in the link target's parent folder.
+                read = posixpath.normpath(f"{base}/{literal[1]}") if literal else None
+                glob = NEXT_STRING.match(code, literal.end()) if literal else None
+                argument = source[glob.start(1) : glob.end(1)] if glob else ""
+                fileset = call[1] == "fileset" and PATTERN.fullmatch(argument)
+                pattern = argument if fileset else None
+                yield f"{tf.relative_to(repo).as_posix()}:{line}", read, pattern
+                if call[1] == "templatefile" and read and (repo / read).is_file():
+                    yield from _template_reads(repo, read)
 
 
-def _template_reads(repo: Path, template: str) -> Iterator[tuple[str, None]]:
+def _literal(keys: list[str | None]) -> bool:
+    """Whether LITERAL_JSON names the JSON value under *keys*, None marking a list."""
+    named = [key for key in keys if key is not None]
+    return any(
+        len(named) >= len(row)
+        and all(part in ("*", key) for part, key in zip(row, named, strict=False))
+        for row in LITERAL_JSON
+    )
+
+
+def _evaluated(path: Path, text: str) -> Iterator[tuple[int, str, bool]]:
+    """*path*'s evaluated text as (offset, source, is a template): a native file whole,
+    or each JSON string, key or value, decoded, unless it is in a LITERAL_JSON value."""
+    if path.suffix != ".json":
+        yield 0, text, False
+        return
+    # Each open object's current key ("" before its first) or None for an open list.
+    keys: list[str | None] = []
+    for token in JSON_TOKEN.finditer(text):
+        string, is_key = token[1], token[2]
+        if string is None:
+            if token[0] in "[{":
+                keys.append("" if token[0] == "{" else None)
+            elif keys:
+                keys.pop()
+            continue
+        # A string JSON cannot decode is skipped: Terraform refuses the file anyway.
+        try:
+            source = json.loads(string)
+        except ValueError:
+            continue
+        # Keys are scanned too. A review asked to skip them, but Terraform evaluates an
+        # expression object's keys as templates: a local keyed `${file("x")}` makes
+        # `terraform plan` read x (the refused-read test's `json-key` case).
+        within = keys
+        if is_key and keys and keys[-1] is not None:
+            keys[-1] = source
+            within = keys[:-1]
+        if not _literal(within):
+            yield token.start(), source, True
+
+
+def _through_link(repo: Path, read: str, pattern: str | None = None) -> bool:
+    """Whether *read*, a folder on its path or a path below it is a symlink; a one-part
+    fileset *pattern* reads only the folder's own files, so only its matches count."""
+    folder = repo / read
+    on_path = (folder, *(repo / part for part in Path(read).parents[:-1]))
+    below: Iterable[Path]
+    if not folder.is_dir():
+        below = ()
+    elif pattern is None or "/" in pattern or "**" in pattern:
+        below = folder.rglob("*")
+    else:
+        # Review (#3227), shown invalid: "a matched link to a folder is refused, though
+        # fileset skips it". Its target folder can later become a file. fileset then
+        # reads that file while the pre-push selection sees no change, so every match
+        # counts.
+        below = folder.glob(pattern)
+    return any(path.is_symlink() for path in chain(on_path, below))
+
+
+def _template_reads(repo: Path, template: str) -> Iterator[tuple[str, None, None]]:
     """Each read in a templatefile *template*'s interpolations, as its `file:line`; no
     `${path.module}` anchors a path there, so the selection cannot follow one."""
     text = (repo / template).read_text()
     for call in READ_CALL.finditer(_code(text, template=True)):
         line = text.count("\n", 0, call.start()) + 1
-        yield f"{template}:{line}", None
+        yield f"{template}:{line}", None, None
 
 
 def _one_root(job: str, count: int) -> str:
@@ -187,17 +285,24 @@ def problems(repo: Path = REPO_ROOT) -> list[str]:
         if not f"{path}/".startswith(GATEWAY)
     ]
     for entry in roots:
-        found += [
-            f'{where} reads a path other than "${{path.module}}/<literal>", which the'
-            " pre-push selection cannot follow"
-            for where, read in _read_calls(repo / entry.get("path", ""), repo, True)
-            if read is None
-        ]
+        for where, read, pattern in _read_calls(
+            repo / entry.get("path", ""), repo, True
+        ):
+            if read is None:
+                found.append(
+                    f'{where} reads a path other than "${{path.module}}/<literal>",'
+                    " which the pre-push selection cannot follow"
+                )
+            elif _through_link(repo, read, pattern):
+                found.append(
+                    f"{where} reads {read} through a symlink, which the pre-push"
+                    " selection does not follow"
+                )
     for entry in modules:
         found += [
             f"{where} reads a file from a module, which the pre-push selection does not"
             " follow"
-            for where, _ in _read_calls(repo / entry.get("path", ""), repo)
+            for where, _, _ in _read_calls(repo / entry.get("path", ""), repo)
         ]
     return found
 
@@ -209,27 +314,34 @@ def deployed(repo: Path = REPO_ROOT, job: str = "terraform") -> list[str]:
 
 
 def tested(repo: Path = REPO_ROOT) -> list[str]:
-    """Each registry root, applied or exempt, that has a tests/ folder, in order."""
+    """Each registry root, applied or exempt, with a test file beside its .tf files or
+    in tests/, in order; `terraform test` passes a root holding none without a test."""
     # Review (Open Code Review), shown invalid: the registry is a reviewed file of the
     # same tree as the Makefile that runs this list, so a root outside infra/ runs only
     # that tree's own code, as one under infra/ would; contracts-terraform runs `check`
     # first, which refuses it as holding no .tf files.
     roots = _registry(repo).get("roots", [])
     return [
-        entry["path"] for entry in roots if (repo / entry["path"] / "tests").is_dir()
+        entry["path"]
+        for entry in roots
+        if any(
+            path.is_file()
+            for kind in TEST_FILES
+            for path in (repo / entry["path"]).glob(kind)
+        )
     ]
 
 
 def reads(repo: Path = REPO_ROOT) -> list[str]:
-    """Each repo path a tested root's own .tf reads, so a change to it runs Terraform's
-    tests; a tree with no registry reads none."""
+    """Each repo path a tested root's .tf, .tf.json and test files read, so a change to
+    it runs Terraform's tests; a tree with no registry reads none."""
     if not (repo / REGISTRY).is_file():
         return []
     return sorted(
         {
             read
             for root in tested(repo)
-            for _, read in _read_calls(repo / root, repo, tests=True)
+            for _, read, _ in _read_calls(repo / root, repo, tests=True)
             if read is not None
         }
     )
@@ -306,7 +418,7 @@ def main(argv: list[str] | None = None) -> int:
         if not roots:
             print(
                 f"::error title=No Terraform root tested::{REGISTRY} names no root"
-                " with a tests/ folder",
+                " with a .tftest.hcl or .tftest.json file",
                 file=sys.stderr,
             )
             return 1
