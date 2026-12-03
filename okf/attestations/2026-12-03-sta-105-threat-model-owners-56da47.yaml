@@ -3,5 +3,5 @@
   at: "2026-12-03T20:48:46.759086Z"
   kind: reread
   status: pass
-  method: "Read TM-01, TM-27, TM-29, TM-30, TM-31..35, TM-36, TM-38, Risk acceptance, and Source review against Dave's STA-105 Linear decisions; unrelated rows and live infrastructure were not re-verified."
+  method: "Read TM-29 (ge_core/config.py import_task_queue, ge_worker/settings.py max_concurrent_imports, repo_import.py FOLDERS_IN_FLIGHT), TM-30 (existing 2026-12-02 Risk acceptance record and row), TM-31..35 (ge_worker/schedules.py workos-identity, web/next.config.ts response headers, run_purge.py preview_purge), TM-36 (plugin_runs.external_order), and TM-38 (ge_gateway_runtime/main.py _as_litellm_key, se_key_access.stop_se_key, wake_gateway_sync_asks, infra/litellm/config.yaml) against the changed passages and Dave's STA-105 decisions in plans/orchestrator-dave-answers-1203.md; unrelated rows and live infrastructure were not re-verified."
   details: "Renewed TM-29, TM-36, TM-38 narrowly to 2027-03-01 with owner Dave; assigned owner Dave to TM-30 (renewed 2026-12-02, expiry unchanged) and TM-31..35 (2027-03-01 review dates on TM-31, TM-33..35; 2027-01-01 kept on TM-32); left TM-01 and TM-27 pending on their controls."
