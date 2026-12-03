@@ -156,7 +156,7 @@ async def _enqueue(scene: SimpleNamespace, **kwargs: Any) -> TrialAnalysis:
             "credential_id": None,
             "submitted_by": USER,
             "environment": "gcpbatch",
-            # Always a meter: the one caller passes one, and the next PR requires it.
+            # Always a meter: the one caller, the trials router, passes one.
             "meter": object(),
             **kwargs,
         },
