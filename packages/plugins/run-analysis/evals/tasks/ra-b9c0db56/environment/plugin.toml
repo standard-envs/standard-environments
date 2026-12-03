@@ -15,9 +15,8 @@ entry = "src/plugin/skills/analyze-runs/SKILL.md"
 include = ["src/scripts", "src/config"]
 # Components under packages/plugins/shared/ baked at their own name: the Task QA method the task brief inlines.
 shared = ["failure-analysis"]
-# Review (PR 3288, a refined METHOD.md drifting from diagnosis.toml) does not hold: a revision overlays
-# this skill only, so Task QA's copy moves only by a reviewed PR; ra_check refuses blocks off the registry;
-# and the Prompts overlay rule offers every prose file, so leaving it out would split the two lists.
+# METHOD.md stays editable like every prose file the Prompts overlay offers: a revision overlays this
+# skill only, so Task QA's copy moves only by a reviewed PR, and ra_check refuses blocks off the registry.
 editable = ["SKILL.md", "failure-analysis/METHOD.md", "scripts/templates/TASK-BRIEF.md.tmpl", "scripts/templates/GROUP-BRIEF.md.tmpl", "scripts/templates/MASTER-BRIEF.md.tmpl", "scripts/templates/SUGGESTION-RULES.md"]
 
 [inputs]
