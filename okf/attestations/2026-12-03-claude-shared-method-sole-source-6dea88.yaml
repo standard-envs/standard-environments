@@ -54,3 +54,10 @@
   status: pass
   method: "reread"
   details: "Final check step now says the run's stored editable prose, METHOD.md included, replaces the image's copy; read against plugin_exec.final_check and _revised_prose."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/shared-method-sole-source"
+  at: "2026-12-03T19:36:53.080614Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Registries paragraph now says every false-pass clause marks its ratings; read against ra_common.diagnosis and test_every_false_pass_clause_marks_its_ratings."

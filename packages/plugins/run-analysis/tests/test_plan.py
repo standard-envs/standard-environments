@@ -538,6 +538,14 @@ def test_a_second_pass_line_is_refused(monkeypatch):
         ra_common.diagnosis()
 
 
+def test_every_false_pass_clause_marks_its_ratings(monkeypatch):
+    """A second clause barring another rating binds ra_check too, not only the brief."""
+    rule = 'you cannot rate its performance as "Great".**'
+    edited_method(monkeypatch, rule, f'{rule} Likewise, you cannot rate its performance as "Good".')
+    ratings = ra_common.diagnosis()["ratings"]
+    assert ratings["great"].get("refused_on_false_pass") and ratings["good"].get("refused_on_false_pass")
+
+
 @pytest.mark.parametrize(
     ("old", "new"),
     [
