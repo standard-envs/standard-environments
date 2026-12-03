@@ -12,7 +12,13 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
-from row_shape_support import scored_criterion, scored_reward, unset_required
+from row_shape_support import (
+    DIGEST,
+    is_stored_digest,
+    scored_criterion,
+    scored_reward,
+    unset_required,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -44,6 +50,12 @@ STRANGER = Principal(user_id="stranger", role=Role.CONTRIBUTOR)
 ADMIN = Principal(user_id="admin", role=Role.ADMIN)
 FINISHED = datetime(2026, 12, 1, tzinfo=UTC)
 FAILURE = AttemptFailure("agent", AGENT_ENVIRONMENT_ERROR, "sandbox exited", False)
+# A recorded configuration as ingest writes it: document, digest, no reason.
+RECORDED = {
+    "evaluation_config": {"harness": "codex", "model_name": "gpt-6"},
+    "evaluation_config_digest": DIGEST,
+    "evaluation_config_unrecorded": None,
+}
 
 
 class _Result(list[Any]):
@@ -76,6 +88,14 @@ def _trial(**fields: Any) -> Trial:
             **fields,
         }
     )
+
+
+def test_a_recorded_trial_carries_its_config_digest_and_no_unrecorded_reason() -> None:
+    """A recorded configuration comes with a valid digest and no reason, never apart."""
+    trial = _trial(**RECORDED)
+    assert trial.evaluation_config is not None
+    assert is_stored_digest(trial.evaluation_config_digest)
+    assert trial.evaluation_config_unrecorded is None
 
 
 def _session(
@@ -193,9 +213,7 @@ def test_a_refusal_is_labelled_and_never_counts_as_a_no_answer() -> None:
 def test_a_scored_trial_off_the_leaderboards_says_why_and_others_say_nothing() -> None:
     """Only a counted trial with no recorded evaluation config names its reason."""
     named = projection.trial_read(_trial(), OWNER, scored=True)
-    recorded = projection.trial_read(
-        _trial(evaluation_config_digest="sha256:aa"), OWNER, scored=True
-    )
+    recorded = projection.trial_read(_trial(**RECORDED), OWNER, scored=True)
     unscored = projection.trial_read(_trial(), OWNER, scored=False)
     assert named.leaderboard_unrecorded is not None
     assert named.leaderboard_unrecorded.reason == "no_model_info"

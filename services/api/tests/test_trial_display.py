@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
-from row_shape_support import unset_required
+from row_shape_support import DIGEST, is_stored_digest, unset_required
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -78,7 +78,7 @@ def _loaded(
         task_name="task",
         agent_name="codex",
         credential_source=CredentialSource.UNKNOWN,
-        artifacts_digest="sha256:aa",
+        artifacts_digest=DIGEST,
         finished_at=FINISHED if finished else None,
         harbor_payload={"agent_result": {"n_output_tokens": 3}},
     )
@@ -89,6 +89,7 @@ def test_the_loaded_trial_carries_every_column_ingest_writes() -> None:
     """The fixture sets each required `Trial` column, as ingest does."""
     trial, _ = _loaded()
     assert unset_required(trial) == []
+    assert is_stored_digest(trial.artifacts_digest)
 
 
 def _row(loaded: Loaded, **fields: Any) -> TrialDisplayProjection:

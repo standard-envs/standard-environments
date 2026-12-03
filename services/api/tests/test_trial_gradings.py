@@ -9,7 +9,13 @@ from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
-from row_shape_support import scored_criterion, scored_reward, unset_required
+from row_shape_support import (
+    DIGEST,
+    is_stored_digest,
+    scored_criterion,
+    scored_reward,
+    unset_required,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobSubmission, Trial, TrialCriterionResult, TrialReward
@@ -72,17 +78,42 @@ def test_the_criterion_helper_is_a_scored_row_the_table_accepts() -> None:
     assert None not in (row.score, row.passed)
 
 
-def _job(job_id: UUID | None, purpose: str, day: int, **fields: Any) -> JobSubmission:
-    """A transient job of the given grading *purpose*, submitted on December *day*."""
+def _job(
+    job_id: UUID | None,
+    purpose: str,
+    day: int,
+    root: Trial | None = None,
+    **fields: Any,
+) -> JobSubmission:
+    """A job of *purpose* on December *day*; a regrade names its *root* trial."""
+    if purpose == "additional" and root is None:
+        raise ValueError("an additional grading regrades a trial")
     return JobSubmission(
         **{
             "job_id": job_id,
             "grading_purpose": purpose,
+            "retry_of_trial_id": None if root is None else root.trial_id,
             "status": RunStatus.SUCCEEDED,
             "submitted_at": _at(day),
             **fields,
         }
     )
+
+
+def test_a_regrade_job_names_the_trial_it_regrades_as_the_table_requires() -> None:
+    """Only the original's job has no root; an additional job needs one."""
+    root = _trial()
+    assert _job(root.job_id, "replace", 1).retry_of_trial_id is None
+    assert _job(uuid4(), "replace", 2, root).retry_of_trial_id == root.trial_id
+    assert _job(uuid4(), "additional", 3, root).retry_of_trial_id == root.trial_id
+    with pytest.raises(ValueError, match="regrades a trial"):
+        _job(uuid4(), "additional", 4)
+
+
+def test_the_digest_helper_accepts_only_the_shape_the_tables_store() -> None:
+    """A full sha256 digest passes; a short one, a bare hash and None do not."""
+    assert is_stored_digest(DIGEST)
+    assert not any(map(is_stored_digest, ["sha256:aa", "a" * 64, None]))
 
 
 # The counted-grade and visibility SQL is not asserted here; the rows carry the
@@ -141,10 +172,10 @@ async def test_the_counted_grading_leads_then_the_original_then_regrades_oldest_
     original = _trial()
     newest, oldest, middle = _trial(), _trial(), _trial()
     rows: list[tuple[Trial, JobSubmission | None, bool | None]] = [
-        (middle, _job(middle.job_id, "additional", 3), None),
+        (middle, _job(middle.job_id, "additional", 3, original), None),
         (original, _job(original.job_id, "replace", 1), False),
-        (newest, _job(newest.job_id, "replace", 5), True),
-        (oldest, _job(oldest.job_id, "additional", 2), False),
+        (newest, _job(newest.job_id, "replace", 5, original), True),
+        (oldest, _job(oldest.job_id, "additional", 2, original), False),
     ]
     walk = root_of(original)
     result = await gradings.trial_gradings(_session(rows), VIEWER, newest)
@@ -197,7 +228,7 @@ async def test_a_grading_with_no_trial_yet_is_shown_by_its_job_status_and_judge(
 ) -> None:
     """A queued regrade shows its job's status and judge, but no grade or criteria."""
     original = _trial()
-    queued = _job(uuid4(), "additional", 4, status=RunStatus.PENDING)
+    queued = _job(uuid4(), "additional", 4, original, status=RunStatus.PENDING)
     root_of(original)
     asked: list[set[UUID]] = []
     real = gradings.judge_selectors_for_jobs
@@ -245,8 +276,8 @@ async def test_each_grading_carries_the_judge_its_own_job_ran_with(
     session = _session(
         [
             (original, _job(original.job_id, "replace", 1), False),
-            (regrade, _job(regrade.job_id, "replace", 2), True),
-            (unjudged, _job(unjudged.job_id, "additional", 3), False),
+            (regrade, _job(regrade.job_id, "replace", 2, original), True),
+            (unjudged, _job(unjudged.job_id, "additional", 3, original), False),
         ],
         judge_env=[
             (original.job_id, "REWARDKIT_JUDGE", "claude"),
@@ -283,7 +314,7 @@ async def test_rewards_and_criteria_group_under_their_own_trial_and_set_the_show
     session = _session(
         [
             (first, _job(first.job_id, "replace", 1), True),
-            (second, _job(second.job_id, "additional", 2), False),
+            (second, _job(second.job_id, "additional", 2, first), False),
         ],
         rewards=rewards,
         criteria=criteria,
@@ -323,7 +354,7 @@ async def test_a_task_sentinel_reads_as_zero_after_agent_work_and_as_unscored_wi
     session = _session(
         [
             (worked, _job(worked.job_id, "replace", 1), True),
-            (idle, _job(idle.job_id, "additional", 2), False),
+            (idle, _job(idle.job_id, "additional", 2, worked), False),
         ],
         rewards=sentinel,
     )

@@ -1,14 +1,23 @@
-"""Transient rows shaped as production writes them, and a check for unset columns."""
+"""Transient rows shaped as production writes them, and checks on their shape."""
 
+import re
 from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
 
+from ge_api.db.base import PG_DIGEST_REGEX
 from ge_api.db.tables import TrialCriterionResult, TrialReward
 from ge_api.services.results import criterion_row_values
 from ge_core.harbor.reward_details import CriterionResult
 from ge_core.models.trial import RewardStatus
+
+DIGEST = "sha256:" + "a" * 64
+
+
+def is_stored_digest(value: str | None) -> bool:
+    """Whether *value* is a digest in the shape the tables' format checks accept."""
+    return value is not None and re.search(PG_DIGEST_REGEX, value) is not None
 
 
 def unset_required(row: Any) -> list[str]:
