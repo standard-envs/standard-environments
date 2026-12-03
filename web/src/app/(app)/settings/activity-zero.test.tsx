@@ -366,7 +366,8 @@ describe("Activity over Zero", /** UI integration tests for `<Activity />` with 
     const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
     const fetchMock = vi.fn(/** Serve sequential REST fallback Activity payloads. */ async (input: string) => {
       if (input.startsWith(apiUrl("/admin/activity"))) {
-        const next = responses.shift() ?? responses.at(-1);
+        const next = responses.shift();
+        if (!next) throw new Error(`unexpected extra activity fetch: ${input}`);
         return Response.json(next);
       }
       throw new Error(`unexpected ${input}`);
@@ -417,5 +418,59 @@ describe("Activity over Zero", /** UI integration tests for `<Activity />` with 
     });
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(setTimeoutSpy.mock.calls.length).toBe(callsWhenEmpty);
+  });
+
+  it("refetches REST fallback when a clamped timer wakes past expiry after tab suspension", /** Verify clamped MAX_TIMEOUT_MS timer checks firedAt >= nextExpiry before falling into else. */ async () => {
+    const start = new Date("2026-12-02T12:00:00.000Z").getTime();
+    const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
+    const responses = [
+      {
+        since: new Date(start - thirtyDaysMs).toISOString(),
+        in_flight: [],
+        plugin_use: [{ plugin: "run-analysis", launches: 1, users: 1 }],
+        plugin_use_by_user: [{ plugin: "run-analysis", user_id: "user_amy", launches: 1 }],
+        oldest_launch_at: new Date(start).toISOString(),
+      },
+      {
+        since: new Date(start + 1).toISOString(),
+        in_flight: [],
+        plugin_use: [],
+        plugin_use_by_user: [],
+        oldest_launch_at: null,
+      },
+    ];
+
+    vi.useFakeTimers();
+    vi.setSystemTime(start);
+    const fetchMock = vi.fn(/** Serve suspended-tab REST fallback payloads. */ async (input: string) => {
+      if (input.startsWith(apiUrl("/admin/activity"))) {
+        const next = responses.shift();
+        if (!next) throw new Error(`unexpected extra activity fetch: ${input}`);
+        return Response.json(next);
+      }
+      throw new Error(`unexpected ${input}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    replica.inFlight = undefined;
+    replica.names = [{ userId: "user_amy", displayName: "Amy", role: "contributor" }];
+
+    open();
+    await act(/** Flush initial REST fetch. */ async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const plugins = screen.getByRole("table", { name: "Plugins" });
+    expect(within(plugins).getByText("run-analysis")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Simulate OS/tab suspension so wall clock reaches `start + 30d + 10ms` when the clamped timer fires.
+    vi.setSystemTime(start + thirtyDaysMs + 10 - MAX_TIMEOUT_MS);
+    await act(/** Fire clamped MAX_TIMEOUT_MS timer after simulated suspension. */ async () => {
+      await vi.advanceTimersByTimeAsync(MAX_TIMEOUT_MS);
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(within(plugins).queryByText("run-analysis")).not.toBeInTheDocument();
+    expect(within(plugins).getByText("No plugin was launched in this window.")).toBeInTheDocument();
   });
 });

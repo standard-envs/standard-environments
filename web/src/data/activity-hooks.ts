@@ -164,13 +164,14 @@ export function useActivity(days: number) {
     if (nextExpiry === undefined) return;
     const delay = Math.max(0, nextExpiry - Date.now());
     const timer = setTimeout(/** Advance clock past boundary, refetching REST cleanly from at least `nextExpiry`. */ () => {
-      if (delay <= MAX_TIMEOUT_MS) {
-        const crossedAt = Math.max(Date.now(), nextExpiry);
+      const firedAt = Date.now();
+      if (firedAt >= nextExpiry || delay <= MAX_TIMEOUT_MS) {
+        const crossedAt = Math.max(firedAt, nextExpiry);
         boundaryFloorRef.current = Math.max(boundaryFloorRef.current, crossedAt);
         setNow(crossedAt);
-        if (fallback) void refetchRest({ cancelRefetch: false });
+        if (fallback) void refetchRest();
       } else {
-        setNow(Date.now());
+        setNow(firedAt);
       }
     }, Math.min(delay, MAX_TIMEOUT_MS));
     return /** Cancel pending boundary timeout cleanly. */ () => clearTimeout(timer);

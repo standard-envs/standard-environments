@@ -217,3 +217,14 @@ async def test_read_activity_aggregates_grouped_jobs_and_tracks_oldest_launch() 
         InFlight("jobs", "modal_run", "pending", 1),
     ]
     assert result.oldest_launch_at == older
+
+    stmts = [call.args[0] for call in session.execute.await_args_list]
+    jobs_sql = str(stmts[0].compile(dialect=postgresql.dialect())).lower()
+    assert "from job_submissions" in jobs_sql
+    assert "group by job_submissions.kind, job_submissions.status" in jobs_sql
+    for idx in (2, 4, 5):
+        launch_sql = str(stmts[idx].compile(dialect=postgresql.dialect())).lower()
+        assert "min(" in launch_sql
+        assert "created_at)" in launch_sql
+        assert "created_at >=" in launch_sql
+        assert "group by" in launch_sql
