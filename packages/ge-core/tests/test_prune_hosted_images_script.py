@@ -845,8 +845,7 @@ def _pruned(module, monkeypatch, name: str, *extra: str) -> set[str]:
 def test_a_digest_an_eval_bundle_pins_outlives_the_keep_floor(
     name: str, tmp_path: Path, monkeypatch
 ) -> None:
-    """STA-327: Deploy deleted the plugin-run build alert-triage's bundle pins, twice
-    in two days; a bundle's digest is held like a payload's."""
+    """A digest an eval bundle pins outlives the keep floor, held like a payload's."""
     module = _load()
     older = {"sha256:x-image", "sha256:x-attestation", "sha256:x-index"}
     pinned = {_PINNED, "sha256:a-image", "sha256:a-attestation"}

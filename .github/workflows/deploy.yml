@@ -339,6 +339,8 @@ jobs:
           fi
           # Every eval bundle's pinned digests stay, so a new plugin's bundle needs no edit here.
           # They come from this job's checkout, which sets no `ref:`; an older `ref:` would let the prune delete a newer pin.
+          # Review note: a pin merged while this job runs is first seen by the next release's prune; a read made
+          # before the delete cannot close that gap, so the repair is a re-pin to a live build (STA-319).
           shopt -s nullglob
           bundles=()
           for bundle in packages/plugins/*/evals/generator/bundle.toml; do
