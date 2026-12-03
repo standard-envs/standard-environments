@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 import pytest
 from custom_benchmarks_unit_support import ADMIN, OWNER, Result
 from selected_reads_support import Reads, asked, bound
+from sqlalchemy.dialects import postgresql
 from test_campaign_carries import EXISTS, GROUPS, LIVE, campaign, group
 from test_campaign_carries import seams as seams  # noqa: F401 -- fixture
 
@@ -126,6 +127,9 @@ async def test_an_end_cancels_each_group_then_locks_and_ends_the_still_live_camp
     assert first.ended_at is not None and first.ended_at == first.updated_at
     assert second.ended_at is None
     assert ids in bound(session.asked[GROUPS][0])
+    # Every end locks groups in id order, so two ends sharing groups cannot deadlock.
+    locked = session.asked[GROUPS][0].compile(dialect=postgresql.dialect())
+    assert str(locked).endswith("ORDER BY run_groups.group_id FOR UPDATE")
     assert [g.group_id for g in groups] in bound(session.asked[EXISTS][0])
 
 

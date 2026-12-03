@@ -19,6 +19,7 @@ from sqlalchemy.dialects import postgresql
 from test_campaign_claims import join
 
 from ge_api.db.tables import Campaign, RunGroup, Trial, TrialOutcome, User
+from ge_api.schemas import CampaignJoinRead
 from ge_api.services import (
     campaigns,
     custom_benchmarks,
@@ -336,6 +337,20 @@ async def test_a_key_with_no_group_replays_nothing() -> None:
     assert await campaigns._replay(session, here, OWNER) is None
     assert here.campaign_id in bound(session.asked[GROUP][0])
     assert ("count", "max") not in session.asked
+
+
+async def test_a_key_its_own_group_holds_replays_that_groups_claims() -> None:
+    """A repeat finds the group its starter made under the join's campaign key on this
+    campaign, and replays that group's claimed count and last ordinal."""
+    here, found = join(), uuid4()
+    session = Reads({GROUP: [found], ("count", "max"): [[(3, 7)]]})
+
+    assert await campaigns._replay(session, here, OWNER) == CampaignJoinRead(
+        campaign_id=here.campaign_id, group_id=found, claimed=3, last_ordinal=7
+    )
+    key = f"campaign:{here.campaign_id}:{here.key}"
+    assert {here.campaign_id, OWNER.user_id, key} <= set(bound(session.asked[GROUP][0]))
+    assert found in bound(session.asked[("count", "max")][0])
 
 
 @pytest.mark.parametrize(
