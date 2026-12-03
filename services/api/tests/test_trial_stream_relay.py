@@ -17,9 +17,11 @@ from trial_stream_support import (
     LOCATED,
     STEPS,
     TRIAL,
+    UNOWNED_FAILURE,
     VIEWER,
     _attempt,
     _db,
+    _failure,
     _job,
     _meta,
     _opener,
@@ -59,15 +61,15 @@ from ge_core.ports.runner import RunStatus
 
 def test_a_failed_attempt_streams_failed_and_hides_its_message_from_strangers() -> None:
     """Everyone sees the failure's code; only its owner sees the message."""
-    trial = _attempt(failure={"code": "oom", "message": "path /srv/x"})
+    trial = _attempt(failure=_failure("oom", "path /srv/x"))
 
-    assert _attempt_failure(trial, VIEWER) == {"code": "oom"}
+    assert _attempt_failure(trial, VIEWER) == UNOWNED_FAILURE
     assert trial.harbor_payload[ATTEMPT_FAILURE_KEY]["message"] == "path /srv/x"
 
 
 def test_the_owner_of_a_failed_attempt_sees_its_message() -> None:
     """The owner reads the bounded detail, as on the trial read."""
-    failure = {"code": "oom", "message": "path /srv/x"}
+    failure = _failure("oom", "path /srv/x")
 
     assert (
         _attempt_failure(_attempt(VIEWER.user_id, failure=failure), VIEWER) == failure
@@ -92,7 +94,7 @@ def test_a_failed_attempt_with_no_detail_streams_the_bare_failed_code(
         _trial(harbor_payload=None),
         _trial(harbor_payload="failed"),
         _trial(harbor_payload={}),
-        _attempt(outcome="succeeded", failure={"code": "oom"}),
+        _attempt(outcome="succeeded", failure=_failure()),
     ],
     ids=["no trial", "no payload", "payload not a dict", "no outcome", "succeeded"],
 )
@@ -103,12 +105,13 @@ def test_an_attempt_that_did_not_fail_streams_no_failure(trial: Trial | None) ->
 
 async def test_the_attempt_failure_is_reread_by_trial_id() -> None:
     """Ingest can commit after resolve, so the failure is read from the row again."""
-    trial = _attempt(failure={"code": "oom"})
+    trial = _attempt(failure=_failure())
     session = _db(get={Trial: trial})
 
-    assert await current_attempt_failure(session, trial.trial_id, VIEWER) == {
-        "code": "oom"
-    }
+    assert (
+        await current_attempt_failure(session, trial.trial_id, VIEWER)
+        == UNOWNED_FAILURE
+    )
     assert session.get.await_args.args == (Trial, trial.trial_id)
 
 
@@ -124,7 +127,7 @@ def test_a_finished_job_closes_its_stream_from_the_trial_row(
     status: RunStatus, state: LiveStreamState
 ) -> None:
     """Nothing live is left, so the stream is the trial's row and ends at once."""
-    job, trial = _stored_job(status=status), _attempt(failure={"code": "oom"})
+    job, trial = _stored_job(status=status), _attempt(failure=_failure())
     draft, task, requested = uuid4(), uuid4(), uuid4()
 
     resolved = _finished_from_database(job, trial, VIEWER, draft, task, requested)
@@ -142,7 +145,7 @@ def test_a_finished_job_closes_its_stream_from_the_trial_row(
         task,
         requested,
     )
-    assert resolved.attempt_failure == {"code": "oom"}
+    assert resolved.attempt_failure == UNOWNED_FAILURE
     assert resolved.relay is not None and resolved.relay.trial_name == TRIAL
     assert isinstance(resolved.relay.reader, _NothingPushed)
 

@@ -19,7 +19,11 @@ from ge_api.services.run_outputs import (
 from ge_api.services.trial_stream import (
     ResolvedTrialStream,
 )
-from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
+from ge_core.harbor.attempt_outcome import (
+    ATTEMPT_FAILURE_KEY,
+    ATTEMPT_OUTCOME_KEY,
+    AttemptFailure,
+)
 from ge_core.lanes import REMOTE_PHASE_LANES
 from ge_core.live_trajectory import (
     LiveStreamMeta,
@@ -58,7 +62,8 @@ def _db(
     get: dict[Any, Any] | None = None,
     chain: list[Any] | None = None,
 ) -> Any:
-    """A session answering each read by the column it selects, not by read order."""
+    """A session answering each read by what it selects, "table.column" or the table
+    for a whole-row select, not by read order."""
     # Review finding shown invalid: the where clauses (`_live_name_clause`, the trial,
     # share and campaign predicates) stay unpinned, because pinning them needs a
     # database test (CLAUDE.md Tests 5) or a SQL-text assert (STA-264 brief), and both
@@ -157,6 +162,15 @@ def _attempt(
     if failure is not None:
         payload[ATTEMPT_FAILURE_KEY] = failure
     return _trial(submitted_by=owner, harbor_payload=payload)
+
+
+def _failure(code: str = "oom", message: str | None = "disk") -> dict[str, Any]:
+    """A stored agent failure as production writes it: `AttemptFailure.projection()`."""
+    return AttemptFailure("agent", code, message, False).projection()
+
+
+#: What a viewer who does not own the trial sees of `_failure()`: all but the message.
+UNOWNED_FAILURE = {"phase": "agent", "code": "oom", "retryable": False}
 
 
 def _stored_job(

@@ -19,6 +19,7 @@ from trial_stream_support import (
     VIEWER,
     _attempt,
     _db,
+    _failure,
     _meta,
     _opener,
     _reader_answering,
@@ -159,7 +160,7 @@ async def test_a_pushed_stream_resolves_to_its_relay_with_the_ids_the_database_a
 ) -> None:
     """The relay stays open, with the trial id and failure the database adds."""
     job, store = _stored_job(), _store()
-    trial = _attempt(VIEWER.user_id, failure={"code": "oom", "message": "disk"})
+    trial = _attempt(VIEWER.user_id, failure=_failure())
     _reader_answering(monkeypatch, _meta(job.job_id))
     session = _world(job, trial, relayed=(trial.trial_id,))
 
@@ -174,7 +175,7 @@ async def test_a_pushed_stream_resolves_to_its_relay_with_the_ids_the_database_a
         job.task_id,
     )
     assert resolved.authorization_trial_id is None
-    assert resolved.attempt_failure == {"code": "oom", "message": "disk"}
+    assert resolved.attempt_failure == _failure()
     assert resolved.relay is not None and resolved.relay.store is store
     store.close.assert_not_awaited()
 
@@ -382,7 +383,7 @@ async def test_a_stored_tree_is_replayed_once_with_the_trials_failure(
 ) -> None:
     """A finished trial's stored steps replay from its tree, ending in its failure."""
     job = _stored_job(status=RunStatus.FAILED)
-    trial = _attempt(VIEWER.user_id, failure={"code": "oom", "message": "disk"})
+    trial = _attempt(VIEWER.user_id, failure=_failure())
     meta = _meta(job.job_id)
     _located(monkeypatch, LOCATED)
     artifacts = _stored_tree(
@@ -400,7 +401,7 @@ async def test_a_stored_tree_is_replayed_once_with_the_trials_failure(
     steps, _ = await resolved.relay.reader.steps(TRIAL, after_sequence=0, after_step=0)
     assert [step["step_id"] for step in steps] == [1, 2]
     assert resolved.meta == meta
-    assert resolved.attempt_failure == {"code": "oom", "message": "disk"}
+    assert resolved.attempt_failure == _failure()
     assert resolved.trial_dir is None
     assert artifacts.opens == 1
     artifacts.aclose.assert_awaited_once()
@@ -507,7 +508,7 @@ async def test_a_trial_folder_streams_with_the_failure_of_the_trial_its_meta_nam
 ) -> None:
     """A folder's meta names its ingested trial, whose failure the stream carries."""
     job = _stored_job(status=RunStatus.RUNNING, lane=LOCAL_LANE)
-    trial = _attempt(VIEWER.user_id, failure={"code": "oom", "message": "disk"})
+    trial = _attempt(VIEWER.user_id, failure=_failure())
     meta = _meta(job.job_id).model_copy(update={"trial_id": trial.trial_id})
     _located(monkeypatch, SimpleNamespace(local=tmp_path))
     _folder(monkeypatch, tmp_path)
@@ -517,5 +518,5 @@ async def test_a_trial_folder_streams_with_the_failure_of_the_trial_its_meta_nam
     resolved = await _resolve(_world(job, trial), make_stream_ref(job.job_id, TRIAL))
 
     assert resolved is not None
-    assert resolved.attempt_failure == {"code": "oom", "message": "disk"}
+    assert resolved.attempt_failure == _failure()
     assert resolved.authorization_trial_id is None
