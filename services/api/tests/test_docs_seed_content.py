@@ -905,6 +905,21 @@ def test_tasks_guide_says_which_benchmarks_a_chat_refuses():
     assert "does not start when the builder is off" in text
 
 
+def test_studio_launch_guide_explains_endpoint_verification_recovery():
+    """The guide says what blocks a Studio launch and how to recover."""
+    text = _text(
+        _block(
+            "settings-credentials",
+            "settings-credentials-self-hosted-servers-studio-launch",
+        )
+    )
+
+    assert "reads the owned endpoint again before continuing" in text
+    assert "refuses to continue if the read fails or the endpoint was revoked" in text
+    assert "Retry launch after a failed read" in text
+    assert "select a model from another active endpoint" in text
+
+
 def test_self_hosted_guide_states_the_copied_settings_budget():
     """The guide gives the byte budget a model's copied settings are held to, and that
     a model over it is listed but refused a run."""

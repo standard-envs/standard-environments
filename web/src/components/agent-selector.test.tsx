@@ -4393,7 +4393,71 @@ describe("Studio load form (studio-load layer 2)", () => {
     // One change's read fails, and its retries after 1, 2 and 4 s fail too.
     await act(async () => { emitChange([subject!]); await vi.advanceTimersByTimeAsync(7_000); });
     expect(onLoadStudioProgress).toHaveBeenCalledTimes(4);
-    expect(settled).toHaveBeenCalledWith("1a2b3c4d-0000-4000-8000-000000000001");
+    expect(settled).toHaveBeenCalledWith("1a2b3c4d-0000-4000-8000-000000000001", expect.objectContaining({gatewayAlias: ALIAS}));
+  });
+
+  it("shows a Studio verification failure after terminal progress and stops following", async () => {
+    vi.useFakeTimers();
+    installFakeEventSource();
+    const { Wrapper } = liveWrapper();
+    const endpointId = "1a2b3c4d-0000-4000-8000-000000000001";
+    const verificationError = "Could not read the Studio endpoint.";
+    const onLoadStudioModel = vi.fn(async () => ({
+      state: "loading" as const,
+      phase: null,
+      fraction: null,
+      bytesLoaded: null,
+      bytesTotal: null,
+      error: null,
+      startedAt: null,
+    }));
+    const onLoadStudioProgress = vi.fn(async () => ({
+      state: "loaded" as const,
+      phase: null,
+      fraction: null,
+      bytesLoaded: null,
+      bytesTotal: null,
+      error: null,
+      startedAt: null,
+    }));
+    const onStudioLoadSettled = vi.fn(async () => {
+      throw new Error(verificationError);
+    });
+    render(
+      <AgentSelector
+        {...selectorRoster([studioAgent()])}
+        targets={[{ harness: "goose", providerModelId: ALIAS }]}
+        onTargetsChange={vi.fn()}
+        endpoints={[studioEndpoint({
+          nativeContextLength: 262144,
+          contextLength: 40553,
+          parallelSlots: 4,
+          ggufVariant: "UD-IQ1_M",
+          speculativeDecoding: true,
+          serverBuild: null,
+        })]}
+        onLoadStudioModel={onLoadStudioModel}
+        onUnloadStudioModel={vi.fn()}
+        onLoadStudioProgress={onLoadStudioProgress}
+        onStudioLoadSettled={onStudioLoadSettled}
+      />,
+      { wrapper: Wrapper },
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /^load$/i }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(onLoadStudioModel).toHaveBeenCalledOnce();
+    const [subject] = streamSubjects();
+    expect(subject).toMatch(/^endpoints:/);
+    await act(async () => {
+      emitChange([subject!]);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(onLoadStudioProgress).toHaveBeenCalledOnce();
+    expect(onStudioLoadSettled).toHaveBeenCalledWith(endpointId, expect.objectContaining({gatewayAlias: ALIAS}));
+    expect(screen.getByText(verificationError)).toBeVisible();
+    expect(streamSubjects()).not.toContain(subject);
   });
 
   it("reports reload activity through onStudioLoadActive (PR 409 round 4)", async () => {

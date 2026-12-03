@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { useStudioAliasHandoff } from "@/lib/use-studio-alias-handoff";
+import { useStudioModelBindings } from "@/lib/use-studio-model-bindings";
 import { useModelSettings } from "@/lib/use-model-settings";
 import { ModelSettingsForm } from "@/components/model-settings-form";
 import { findStudioLoadModel } from "@/lib/self-hosted";
@@ -18,7 +20,7 @@ import {
   withRosterCredentials,
 } from "@/components/run-setup";
 import { Button } from "@/components/ui/button";
-import type { ModelEndpoint, RunTargetSelection } from "@/contracts";
+import type { EndpointModel, ModelEndpoint, RunTargetSelection } from "@/contracts";
 import {
   cardRow,
   harnessVersionsFor,
@@ -27,7 +29,7 @@ import {
   siblingDuplicateRefusal,
   siblingRunGroups,
 } from "@/lib/harness-versions";
-import { ApiRequestError, HarnessVersionRequestError, type CredentialModelListing } from "@/data/client";
+import { ApiRequestError, fetchEndpoint, HarnessVersionRequestError, type CredentialModelListing } from "@/data/client";
 import { useAgentCatalog } from "@/data/agent-catalog-hooks";
 import { queryKeys, useCorpusTasks, usePickerRoster, useVault, useVersionFallbackRows } from "@/data/hooks";
 import {
@@ -73,6 +75,11 @@ export const MAX_SUBSET_TASKS = 500;
 type TaskSelectionMode = "all" | "subset";
 /** A lane provider from the server registry; the radios render whatever it lists. */
 type RunLane = string;
+
+interface StudioSave {
+  rekeyed: boolean;
+  readonly endpoints: Map<string, ModelEndpoint>;
+}
 
 interface PendingLaunch {
   readonly key: string;
@@ -269,7 +276,6 @@ function BenchmarkRunLauncherIntent({
   // Shares the query cache with `useJudgeSetup`'s own vault call; this one
   // reads the endpoint list the studio load form and launch gate both need.
   const vault = useVault(devUserId);
-  const endpoints = vault.resources.endpoints ?? [];
 
   const [selectionMode, setSelectionMode] =
     useState<TaskSelectionMode>("all");
@@ -387,6 +393,14 @@ function BenchmarkRunLauncherIntent({
   // A response lands only while mounted and on the selection it was launched for.
   const mounted = useRef(true);
   const currentSelectionKey = useRef(controlledSelectionKey);
+  const studioAliasHandoff = useStudioAliasHandoff(
+    vault.resources.endpoints ?? [],
+    [...targets.map((target) => target.providerModelId), judge.judgeModel],
+    `${devUserId}:${controlledSelectionKey}`,
+  );
+  const endpoints = studioAliasHandoff.endpoints;
+  const studioJudgeModels = useStudioModelBindings(endpoints, [judge.judgeModel], `${devUserId}:${controlledSelectionKey}`);
+  const currentStudioPicks = useRef({ targets, judgeModel: judge.judgeModel });
   const page = tasks.data;
   const rows = page?.items ?? [];
   const people = usePersonNames(rows.map((task) => task.org));
@@ -451,7 +465,7 @@ function BenchmarkRunLauncherIntent({
     // Raw (possibly-undefined) resource, not the `[]` fallback below: the
     // gate must distinguish "still loading" from "resolved, none registered".
     credentialListingRefusal(roster, targets, credentialListings) ??
-    studioLoadRefusal(roster, targets, vault.resources.endpoints, activeStudioLoads) ??
+    studioLoadRefusal(roster, targets, vault.resources.endpoints ? endpoints : undefined, activeStudioLoads) ??
     samplingPendingRefusal(targets, pendingSampling) ??
     judge.judgeCatalogRefusal ??
     // Review findings shown invalid: a loaded catalog is never empty (see the seeding effect below), so that
@@ -475,8 +489,8 @@ function BenchmarkRunLauncherIntent({
   // 423: the worker loads an unloaded Studio target; say what loads and what it evicts.
   const loadNotices = useMemo(
     () =>
-      studioLoadNotices(roster, targets, vault.resources.endpoints, judge.judgeModel),
-    [roster, targets, vault.resources.endpoints, judge.judgeModel],
+      studioLoadNotices(roster, targets, vault.resources.endpoints ? endpoints : undefined, judge.judgeModel),
+    [roster, targets, vault.resources.endpoints, endpoints, judge.judgeModel],
   );
   const loadNoticeText =
     loadNotices.length > 0 ? loadNotices.map(studioLoadNoticeText).join(" ") : null;
@@ -546,7 +560,8 @@ function BenchmarkRunLauncherIntent({
 
   useLayoutEffect(() => {
     currentSelectionKey.current = controlledSelectionKey;
-  }, [controlledSelectionKey]);
+    currentStudioPicks.current = { targets, judgeModel: judge.judgeModel };
+  }, [controlledSelectionKey, judge.judgeModel, targets]);
 
   useEffect(() => {
     mounted.current = true;
@@ -624,32 +639,55 @@ function BenchmarkRunLauncherIntent({
     });
   }
 
-  const settingsRekeyed = useRef(false);
+  const studioSave = useRef<StudioSave | null>(null);
 
-  /** Keep selections attached to the same model when a variant changes its alias. */
-  function refreshStudioSettings(endpointId: string) {
-    // Load and terminal progress actions already await the endpoint query refresh.
+  /** Reuse the awaited endpoint list for the REST fallback when its query is active. */
+  function freshRestEndpoints() {
+    const query = queryClient.getQueryCache().find<readonly ModelEndpoint[]>({
+      queryKey: queryKeys.endpoints(devUserId),
+      exact: true,
+    });
+    return query?.isActive()
+      && query.state.status === "success"
+      && query.state.fetchStatus === "idle"
+      && !query.state.isInvalidated
+      && query.state.data
+      ? studioAliasHandoff.reconcile(query.state.data)
+      : undefined;
+  }
+
+  /** Reconcile the model's new alias before a settings save can release a launch. */
+  async function refreshStudioSettings(endpointId: string, selectedModel: EndpointModel) {
     const previous = endpoints.find((endpoint) => endpoint.id === endpointId);
-    const current = queryClient.getQueryData<readonly ModelEndpoint[]>(queryKeys.endpoints(devUserId))
-      ?.find((endpoint) => endpoint.id === endpointId);
-    const aliases = new Map(previous?.models.flatMap((model) => {
-      const next = current?.models.find((candidate) => candidate.modelId === model.modelId);
+    if (!previous) return;
+    // Zero can still have the old display when the load finishes.
+    const current = freshRestEndpoints()?.find((endpoint) => endpoint.id === endpointId)
+      ?? await fetchEndpoint(endpointId);
+    if (!mounted.current || currentSelectionKey.current !== controlledSelectionKey) return;
+    if (current.revokedAt) throw new Error("The Studio endpoint was revoked.");
+    // Run can join a manual settings save while the detail request is in flight.
+    const save = studioSave.current;
+    if (save) save.endpoints.set(endpointId, current);
+    studioAliasHandoff.remember(current, selectedModel);
+    const previousModels = [...previous.models.filter((model) => model.modelId !== selectedModel.modelId), selectedModel];
+    const aliases = new Map(previousModels.flatMap((model) => {
+      const next = current.models.find((candidate) => candidate.modelId === model.modelId);
       return next && next.gatewayAlias !== model.gatewayAlias ? [[model.gatewayAlias, next.gatewayAlias]] : [];
     }));
     if (!aliases.size) return;
-    if (targets.some((target) => target.providerModelId && aliases.has(target.providerModelId))) {
-      settingsRekeyed.current = true;
+    // The user can choose a different judge while a manual save awaits detail.
+    const { targets: currentTargets, judgeModel } = currentStudioPicks.current;
+    const judgeAlias = aliases.get(judgeModel);
+    if (save && (judgeAlias
+      || currentTargets.some((target) => target.providerModelId && aliases.has(target.providerModelId)))) {
+      save.rekeyed = true;
     }
     setTargets((previousTargets) => previousTargets.map((target) => {
       const alias = target.providerModelId && aliases.get(target.providerModelId);
       if (!alias) return target;
       return {...target, providerModelId: alias};
     }));
-    const judgeAlias = aliases.get(judge.judgeModel);
-    if (judgeAlias) {
-      settingsRekeyed.current = true;
-      judge.pickJudgeModel(judgeAlias);
-    }
+    if (judgeAlias) judge.pickJudgeModel(judgeAlias);
   }
 
   /** Apply settings and submit each compatible sibling group under one launch key. */
@@ -764,15 +802,16 @@ function BenchmarkRunLauncherIntent({
     setIsSubmitting(true);
     setError(null);
     let created: readonly RunGroup[] = [];
+    const save: StudioSave = { rekeyed: false, endpoints: new Map() };
+    studioSave.current = save;
     try {
-      settingsRekeyed.current = false;
       await modelSettings.save(groups.map((group) => [
         ...group.flatMap((target) => target.providerModelId ? [target.providerModelId] : []),
         ...(judge.judgeBackend && judge.judgeModel ? [judge.judgeModel] : []),
       ]));
-      if (settingsRekeyed.current) throw new Error("Model variant updated. Review the refreshed selection and retry launch.");
+      if (save.rekeyed) throw new Error("Model variant updated. Review the refreshed selection and retry launch.");
       const studioJudge = judge.judgeBackend && findStudioLoadModel(
-        queryClient.getQueryData<readonly ModelEndpoint[]>(queryKeys.endpoints(devUserId)) ?? [],
+        (freshRestEndpoints() ?? endpoints).map((endpoint) => save.endpoints.get(endpoint.id) ?? endpoint),
         judge.judgeModel,
       );
       if (studioJudge && !studioJudge.model.judgeCertified) {
@@ -833,6 +872,7 @@ function BenchmarkRunLauncherIntent({
       if (stale()) return;
       setError(cause instanceof Error ? cause : new Error("Run group launch failed"));
     } finally {
+      if (studioSave.current === save) studioSave.current = null;
       if (created.length > 0) {
         void Promise.all([
           queryClient.invalidateQueries({
@@ -1051,18 +1091,18 @@ function BenchmarkRunLauncherIntent({
               const onUnload = vault.actions["endpoints.unload"];
               const onLoadProgress = vault.actions["endpoints.loadProgress"];
               if (!onSave || !onLoad || !onUnload || !onLoadProgress) return null;
-              const found = findStudioLoadModel(endpoints, judge.judgeModel);
+              const found = studioJudgeModels.get(judge.judgeModel);
               if (!judge.judgeBackend || !found || targets.some((target) =>
                 target.providerModelId === found.model.gatewayAlias)) return null;
               return <ModelSettingsForm
-                key={`${found.endpointId}:${found.model.gatewayAlias}`}
+                key={`${found.endpointId}:${found.model.modelId}`}
                 endpointId={found.endpointId} model={found.model}
                 onSave={onSave}
                 onSaveReady={(save) => modelSettings.register({endpointId: found.endpointId, gatewayAlias: found.model.gatewayAlias}, save)}
                 onLoad={onLoad}
                 onUnload={onUnload}
                 onLoadProgress={onLoadProgress}
-                onLoaded={() => refreshStudioSettings(found.endpointId)}
+                onLoaded={() => refreshStudioSettings(found.endpointId, found.model)}
                 onActiveChange={(active) => onStudioLoadActive(found.model.gatewayAlias, active)}
               />;
             })()}

@@ -210,7 +210,11 @@ variant before a load succeeds. A mismatch shows requested and actual values
 and retains the entered settings. **Run** applies pending settings and waits for
 verification before submitting. Sampling-only changes do not reload the model.
 Saved load settings survive page refreshes and feed automatic reloads; a manual
-load waits for running trials on the endpoint to finish.
+load waits for running trials on the endpoint to finish. If a variant changes the
+model alias, the launcher updates the selected target and judge to the new
+alias. A launch that was waiting on those settings asks you to review the new
+selection and retry. The launcher checks the current judge certification on
+the saved endpoint before sending the run.
 
 Without a saved request, optional fields use the last reported load settings.
 Each run records them: KV cache type and extra arguments determine its round.

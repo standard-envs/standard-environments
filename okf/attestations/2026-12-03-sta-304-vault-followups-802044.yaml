@@ -1,0 +1,49 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-12-03T00:19:25.522154Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for Studio, aliases, agent selector and launch references. Campaigns already refuse self-hosted targets and judges. The other hits describe worker admission, OpenRouter selection, and QA or review workflows. Those sections and their underlying contracts do not participate in Studio launcher reconciliation. The remainder of each note was not re-read."
+  details: "The launcher awaits its Studio callback and reconciles aliases and judge certification before submission."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/agent4"
+  at: "2026-12-03T00:19:25.522154Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for Studio, aliases, agent selector and launch references. Campaigns already refuse self-hosted targets and judges. The other hits describe worker admission, OpenRouter selection, and QA or review workflows. Those sections and their underlying contracts do not participate in Studio launcher reconciliation. The remainder of each note was not re-read."
+  details: "The launcher awaits its Studio callback and reconciles aliases and judge certification before submission."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/agent4"
+  at: "2026-12-03T00:19:25.522154Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for Studio, aliases, agent selector and launch references. Campaigns already refuse self-hosted targets and judges. The other hits describe worker admission, OpenRouter selection, and QA or review workflows. Those sections and their underlying contracts do not participate in Studio launcher reconciliation. The remainder of each note was not re-read."
+  details: "The launcher awaits its Studio callback and reconciles aliases and judge certification before submission."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/agent4"
+  at: "2026-12-03T00:19:25.522154Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for Studio, aliases, agent selector and launch references. Campaigns already refuse self-hosted targets and judges. The other hits describe worker admission, OpenRouter selection, and QA or review workflows. Those sections and their underlying contracts do not participate in Studio launcher reconciliation. The remainder of each note was not re-read."
+  details: "The launcher awaits its Studio callback and reconciles aliases and judge certification before submission."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/agent4"
+  at: "2026-12-03T00:19:25.522154Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for Studio, aliases, agent selector and launch references. Campaigns already refuse self-hosted targets and judges. The other hits describe worker admission, OpenRouter selection, and QA or review workflows. Those sections and their underlying contracts do not participate in Studio launcher reconciliation. The remainder of each note was not re-read."
+  details: "The launcher awaits its Studio callback and reconciles aliases and judge certification before submission."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent4"
+  at: "2026-12-03T00:19:25.522154Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for Studio, aliases, agent selector and launch references. Campaigns already refuse self-hosted targets and judges. The other hits describe worker admission, OpenRouter selection, and QA or review workflows. Those sections and their underlying contracts do not participate in Studio launcher reconciliation. The remainder of each note was not re-read."
+  details: "The launcher awaits its Studio callback and reconciles aliases and judge certification before submission."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent4"
+  at: "2026-12-03T00:58:56.254005Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the seed format and Update from repo passages against the amended settings-credentials guide. The change adds one paragraph with its existing source references and target bindings. The rest of the note was not re-read."
+  details: "The Studios guide tells readers when a variant rename requires retrying and when to renew judge certification."

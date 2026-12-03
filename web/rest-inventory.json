@@ -315,7 +315,7 @@
     {"method":"POST","path":"/settings/credentials/{credential_id}/models/refresh","tag":"settings","summary":"List again each model list one of your own sign-ins belongs to","kind":"write","files":["src/data/api-keys-client.ts","src/data/client.ts"]},
     {"method":"GET","path":"/settings/endpoints","tag":"settings","summary":"List your endpoints","kind":"page-read","files":["src/data/api-keys-client.ts","src/data/client.ts"]},
     {"method":"POST","path":"/settings/endpoints","tag":"settings","summary":"Register a self-hosted model server","kind":"write","files":["src/data/api-keys-client.ts","src/data/client.ts"]},
-    {"method":"GET","path":"/settings/endpoints/{endpoint_id}","tag":"settings","summary":"One endpoint","kind":"page-read","files":["src/data/api-keys-client.ts"]},
+    {"method":"GET","path":"/settings/endpoints/{endpoint_id}","tag":"settings","summary":"One endpoint","kind":"page-read","files":["src/data/api-keys-client.ts","src/data/client.ts"]},
     {"method":"PATCH","path":"/settings/endpoints/{endpoint_id}","tag":"settings","summary":"Edit an endpoint","kind":"write","files":["src/data/api-keys-client.ts","src/data/client.ts"]},
     {"method":"DELETE","path":"/settings/endpoints/{endpoint_id}","tag":"settings","summary":"Revoke an endpoint","kind":"write","files":["src/data/api-keys-client.ts","src/data/client.ts"]},
     {"method":"PATCH","path":"/settings/endpoints/{endpoint_id}/models/{gateway_alias}","tag":"settings","summary":"Declare a model's quantization: the override after a rejected report","kind":"write","files":["src/data/api-keys-client.ts","src/data/client.ts"]},

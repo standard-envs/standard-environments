@@ -337,20 +337,19 @@ export function StudioLoadForm({
           return;
         }
         setStatus(next);
-        if (next.state === "loaded") {
-          stopFollowing();
+        // Idle also ends the follow. With no tracked job, reconcile the endpoint.
+        if (next.state === "loading") return;
+        stopFollowing();
+        const settled = followTokenRef.current;
+        try {
           await onLoaded();
-        } else if (next.state === "failed") {
-          stopFollowing();
-          await onLoaded();
-        } else if (next.state === "idle") {
-          // The API no longer tracks this job; waiting on it would never
-          // resolve, so a re-check is the only way forward.
-          stopFollowing();
-          await onLoaded();
+        } catch (error) {
+          if (followTokenRef.current === settled && next.state !== "failed") {
+            setStatus(idleStatus("failed", error instanceof Error ? error.message : "Could not verify Studio settings"));
+          }
         }
       })
-      .catch((error: unknown) => {
+      .catch(async (error: unknown) => {
         if (followTokenRef.current !== token) return;
         // A sample that cannot reach the API leaves the load running, for up to SAMPLE_OUTAGE_MS.
         if (sampled && outageContinues()) {
@@ -364,9 +363,12 @@ export function StudioLoadForm({
             error instanceof Error ? error.message : "load progress failed",
           ),
         );
-        // The server-side load may have finished while the reads failed; a
-        // re-check reads the cached state honestly.
-        onLoaded();
+        // The server-side load may have finished while progress was unavailable.
+        try {
+          await onLoaded();
+        } catch {
+          // Keep the progress failure already shown by the form.
+        }
       });
   }
 

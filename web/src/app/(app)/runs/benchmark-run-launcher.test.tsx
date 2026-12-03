@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentRosterEntry, Credential } from "@/contracts";
 import type { JudgeSourceCatalog } from "@/data/client";
 import { JUDGE_SOURCE_LEVELS } from "@/data/judge-source-levels.fixture";
-import type { CorpusTask, CorpusTaskPage } from "@/data/dataset-client";
+import type { CorpusTaskPage } from "@/data/dataset-client";
 import * as datasetApi from "@/data/dataset-client";
 import * as agentCatalogApi from "@/data/agent-catalog-client";
 import * as api from "@/data/client";
@@ -22,73 +22,17 @@ import * as skillOverlaysApi from "@/data/skill-overlays-client";
 import { launchDraftSlot, readLaunchDraft, writeLaunchDraft } from "@/lib/launch-draft";
 
 import { BenchmarkRunLauncher, MAX_SUBSET_TASKS, asPickedCards } from "./benchmark-run-launcher";
+import {
+  EMPTY_GROUP_DETAIL,
+  judgeCredential,
+  runGroup,
+  task,
+  LAUNCHER_TEST_DATASET_ID as DATASET_ID,
+} from "./benchmark-run-launcher.test-support";
 
-const DATASET_ID = "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11";
 const OTHER_DATASET_ID = "7c2a5b3d-5b2f-5b0f-9a3c-3a1a1c7eab22";
 const CREDENTIAL_ID = "d13b3791-bba3-4ba8-a328-ad21f0696510";
 const JUDGE_CREDENTIAL_ID = "8b5d42ab-2692-4787-8f92-1bc591dff778";
-const EMPTY_GROUP_DETAIL = {
-  customBenchmarkId: null,
-  trialDataVisible: true,
-  totalTaskCount: 1,
-  comparisonFingerprint: null,
-  comparisonId: null,
-  attempts: {
-    completeCount: 0,
-    scoredCount: 0,
-    voidCount: 0,
-    unscoredCount: 0,
-    failedCount: 0,
-    noAnswerCount: 0,
-    refusalCount: 0,
-    totalCount: 1,
-  },
-  elapsedSeconds: null,
-  costUsd: null,
-  harborAggregates: [],
-  quotaPaced: null,
-  stockout: null,
-} as const;
-
-function runGroup(overrides: Partial<RunGroup> = {}): RunGroup {
-  return {
-    ...EMPTY_GROUP_DETAIL,
-    groupId: "63e9790c-66c5-489b-90de-09fe18ed07fa",
-    datasetId: DATASET_ID,
-    datasetManifestDigest: `sha256:${"a".repeat(64)}`,
-    taskSetDigest: `sha256:${"b".repeat(64)}`,
-    selectedTaskCount: 1,
-    targetCount: 1,
-    nAttempts: 1,
-    plannedTrialCount: 1,
-    submittedBy: "dev-contributor",
-    createdAt: "2026-08-31T15:00:00Z",
-    environment: "docker",
-    targets: [{ harness: "aider", modelName: "openrouter/vendor/model", reasoningEffort: null, modelProvider: null, credentialSource: null, judge: null }],
-    children: [],
-    progress: {
-      queuedCount: 1,
-      runningCount: 0,
-      placingCount: 0,
-      acquiringCapacityCount: 0,
-      bootingCount: 0,
-      gradingCount: 0,
-      agentPlacingCount: 0,
-      agentAcquiringCapacityCount: 0,
-      agentBootingCount: 0,
-      agentRunningCount: 0,
-      graderPlacingCount: 0,
-      graderAcquiringCapacityCount: 0,
-      graderBootingCount: 0,
-      graderRunningCount: 0,
-      terminalCount: 0,
-      succeededCount: 0,
-      failedCount: 0,
-      cancelledCount: 0,
-    },
-    ...overrides,
-  };
-}
 
 const JUDGE_SOURCES: readonly JudgeSourceCatalog[] = [
   {
@@ -122,24 +66,6 @@ const OPENROUTER_JUDGE_SOURCES: readonly JudgeSourceCatalog[] = [
   },
 ];
 
-function judgeCredential(id: string, label: string): Credential {
-  return {
-    id,
-    provider: "openai",
-    kind: "oauth_subscription",
-    label,
-    fingerprint: `sha256:${id}`,
-    hint: "auth.json",
-    credentialSource: "byo_oauth",
-    health: "valid",
-    usable: true,
-    isDefault: false,
-    createdAt: "2026-08-31T12:00:00Z",
-    // As routers/settings.py `_read` serves every subscription row (442).
-    defaultMaxConcurrency: 2,
-  };
-}
-
 function runCredential(
   provider: Credential["provider"] = "openrouter",
 ): Credential {
@@ -155,25 +81,6 @@ function runCredential(
     usable: true,
     isDefault: true,
     createdAt: "2026-08-31T12:00:00Z",
-  };
-}
-
-function task(index: number): CorpusTask {
-  return {
-    id: `${String(index).padStart(8, "0")}-ccea-4887-b7f7-d8e53cd0d2f3`,
-    org: "apex-agents",
-    name: `apex-${index}`,
-    title: `Task ${index}`,
-    domain: "finance",
-    category: null,
-    difficulty: "hard",
-    state: "accepted",
-    version: 1,
-    digest: `sha256:${String(index).repeat(64).slice(0, 64)}`,
-    tags: [],
-    appSlugs: [],
-    createdAt: "2026-08-21T12:00:00Z",
-    provenance: "benchmark_reference",
   };
 }
 
@@ -3009,6 +2916,7 @@ describe("BenchmarkRunLauncher", () => {
     expect(submit.mock.calls[0]?.[0].run.env?.REWARDKIT_JUDGE).toBe(`openai/${updatedAlias}`);
     expect(refresh).not.toHaveBeenCalled();
   });
+
 
   it("offers no spend limit on a gateway launch and sends none", async () => {
     const submit = vi
