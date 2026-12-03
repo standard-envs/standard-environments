@@ -200,6 +200,8 @@ def test_card_facts_carry_what_each_manifest_declares() -> None:
     assert chat["launch_levels"] == ["everyone", "admins", "off"]
 
 
+# Review finding (also pin the table and column DDL), shown invalid: `alembic check`
+# compared them with the models, and an applied migration never changes.
 def _migration_sql(monkeypatch: pytest.MonkeyPatch, action: str) -> str:
     """The SQL one direction of the card migration runs, with no database."""
     versions = Path(__file__).parents[1] / "migrations/versions"

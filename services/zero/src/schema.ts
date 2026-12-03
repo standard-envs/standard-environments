@@ -78,6 +78,8 @@ const vaultEndpoints = table('vaultEndpoints').from('vault_endpoint_rows').colum
 const pluginCards = table('pluginCards').from('plugin_cards').columns({
   plugin: string(), launch: string(), card: json(),
 }).primaryKey('plugin');
+// Review finding (cap `agentOptions` before replicating it), kept: no measured or
+// experienced incident calls for a size limit (CLAUDE.md, Code rule 12).
 /** The columns one saved plugin pick keeps, the same in each of its three tables. */
 const pickColumns = {
   agent: string().optional(), model: string().optional(), pickedModel: string().from('picked_model').optional(),

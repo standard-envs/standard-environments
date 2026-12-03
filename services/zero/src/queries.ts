@@ -522,6 +522,7 @@ export const queries = defineQueries({
   },
   plugins: {
     // `harbor-checks` is `PICK_PLUGIN` in `services/api/src/ge_api/services/harbor_checks.py`: its card shows at any switch.
+    // Review finding (store a visible-to-all column instead), kept: the id is the saved row's key, a literal in the web too.
     cards: defineQuery(viewerArgs, /** Every card for an admin; else those open to everyone and Harbor checks'. */ ({ctx}) => mayReadAdminRows(ctx) === false
       ? zql.pluginCards.where(/** Open to everyone, or Harbor checks' card. */ ({or, cmp}) => or(cmp('launch', 'everyone'), cmp('plugin', 'harbor-checks')))
       : zql.pluginCards),

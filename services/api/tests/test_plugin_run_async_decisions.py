@@ -285,9 +285,12 @@ async def test_off_on_an_everyone_card_saves_the_pick_as_the_admins_own(
     monkeypatch.setattr(plugin_runs, "load", lambda name: _found())
     monkeypatch.setattr(plugin_runs, "_checked_picks", picks)
     monkeypatch.setattr(plugin_runs, "_write_own_picks", writes)
-    monkeypatch.setattr(
-        plugin_runs, "_write_pick", lambda row, pick: shared.append(pick)
-    )
+
+    async def keeps(_session, _row, pick):
+        """Record the shared pick write."""
+        shared.append(pick)
+
+    monkeypatch.setattr(plugin_runs, "_write_pick", keeps)
     monkeypatch.setattr(plugin_runs, "mark_access_looks", marks)
     session = AsyncMock()
     row = PluginSettings(plugin="review", launch=PluginLaunch.EVERYONE)

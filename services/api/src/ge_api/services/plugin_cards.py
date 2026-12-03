@@ -48,6 +48,8 @@ def role_clis(found: Plugin, harnesses: Sequence[str]) -> list[str]:
     ]
 
 
+# Review finding (type this dict), shown invalid: the REST answer builds
+# `PluginSettingsRead` from it, which validates every field it declares.
 def card_facts(found: Plugin) -> dict[str, Any]:
     """What a card shows from the shipped manifest alone, roles apart, as JSON."""
     manifest = found.manifest
@@ -80,6 +82,8 @@ def card_facts(found: Plugin) -> dict[str, Any]:
 
 # Review finding (a rolled-back release keeps the newer card), kept: a migration
 # deletes its row when the older card must show (run-analysis plugin OKF note).
+# Review finding (a part past int32 fails the write), kept: versions come from the
+# shipped `plugin.toml` files, never from a date or input.
 def version_order(version: str) -> list[int]:
     """A version's semver precedence as integers: release, then pre-release labels."""
     release, dash, early = version.partition("+")[0].partition("-")
@@ -155,6 +159,8 @@ async def publish_plugin_cards(sessions: async_sessionmaker[AsyncSession]) -> No
     No card is deleted here: a late older pod must not remove a newer release's."""
     async with sessions() as session, session.begin():
         # A switch save waits, so none falls between its read here and the card write.
+        # Review finding (a save holding its row lock deadlocks here), shown invalid:
+        # Postgres puts a holder's stronger request ahead of the waiters it blocks.
         await session.execute(sa.text("LOCK TABLE plugin_settings IN EXCLUSIVE MODE"))
         cards = [
             (
