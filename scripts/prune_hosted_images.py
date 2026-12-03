@@ -4,11 +4,14 @@ One pass per row of `build_hosted_image.IMAGES`, by exact package name: the regi
 own cleanup policy matches by prefix, so `web` would take every `webbench-*` task image.
 
 Keep the two newest builds, the release and later builds, and digests recorded in
-the supplied release payloads.
+the supplied release payloads and eval bundles.
 
     uv run python scripts/prune_hosted_images.py            # prints what would go
     uv run python scripts/prune_hosted_images.py --delete --release sha-<commit>
 """
+
+# Review note: main's module docstring was already 11 lines; this branch adds only
+# "and eval bundles" to it, and Code rule 2's two-line limit covers what a change adds.
 
 from __future__ import annotations
 
@@ -17,8 +20,9 @@ import json
 import re
 import subprocess
 import sys
+import tomllib
 import urllib.request
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -246,6 +250,43 @@ def payload_holds(paths: Sequence[Path], registry: str) -> dict[str, set[str]]:
     return holds
 
 
+def _strings(node: Any) -> Iterator[str]:
+    """Every string a parsed TOML value holds, at any depth."""
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, dict):
+        for child in node.values():
+            yield from _strings(child)
+    elif isinstance(node, list):
+        for child in node:
+            yield from _strings(child)
+
+
+def bundle_holds(paths: Sequence[Path], registry: str) -> dict[str, set[str]]:
+    """Read the image digests each eval bundle pins, by package (STA-327)."""
+    image = re.compile(
+        rf"{re.escape(registry)}/(?P<name>[^:@]+)(?::[^@]+)?@(?P<digest>.+)"
+    )
+    holds: dict[str, set[str]] = {}
+    for path in paths:
+        try:
+            bundle = tomllib.loads(path.read_text())
+        except tomllib.TOMLDecodeError as exc:
+            raise ValueError(f"{path.name}: {exc}") from exc
+        for value in _strings(bundle):
+            if not value.startswith(f"{registry}/"):
+                continue
+            found = image.fullmatch(value)
+            if not found or not _DIGEST.fullmatch(found["digest"]):
+                # Fail closed: skipping an unreadable pin would delete its image.
+                # Deploy only warns; the next release retries after a fix.
+                raise ValueError(f"{path.name}: invalid image reference {value!r}")
+            # A pin for a package outside IMAGES is held too, and takes effect
+            # once that image's row joins IMAGES.
+            holds.setdefault(found["name"], set()).add(found["digest"])
+    return holds
+
+
 def main(argv: list[str] | None = None) -> int:
     """Prune each named image, all rows by default; 1 when a delete was refused."""
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
@@ -261,6 +302,13 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         help="hold the image digests recorded in this release payload",
     )
+    parser.add_argument(
+        "--keep-bundle",
+        action="append",
+        type=Path,
+        default=[],
+        help="hold the image digests this eval bundle pins",
+    )
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument(
         "--skip", action="append", default=[], help="an image to leave unpruned"
@@ -271,6 +319,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"not a hosted image: {', '.join(unknown)}")
     try:
         holds = payload_holds(args.keep_payload, args.registry)
+        for package, digests in bundle_holds(args.keep_bundle, args.registry).items():
+            holds.setdefault(package, set()).update(digests)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     token = _gcloud("auth", "print-access-token").strip() if args.delete else ""

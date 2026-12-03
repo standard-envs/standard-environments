@@ -337,12 +337,24 @@ jobs:
             echo "::warning title=Old images not pruned::no readable previous successful release payload"
             exit 0
           fi
+          # Every eval bundle's pinned digests stay, so a new plugin's bundle needs no edit here.
+          # They come from this job's checkout, which sets no `ref:`; an older `ref:` would let the prune delete a newer pin.
+          # Review note: a pin merged while this job runs is first seen by the next release's prune; a read made
+          # before the delete cannot close that gap, so the repair is a re-pin to a live build (STA-319).
+          # Review note: with no `shell:`, Linux steps run under `bash -e {0}`, so `shopt` and arrays work; this job's earlier
+          # `[[ =~ ]]` and array steps already rely on it (Deploy run 47155340311, 2026-12-03).
+          shopt -s nullglob
+          bundles=()
+          for bundle in packages/plugins/*/evals/generator/bundle.toml; do
+            bundles+=(--keep-bundle "$bundle")
+          done
           # Beast's own registry login deletes; the deployer account this job holds cannot.
           # A Zero VM this release could not point keeps a build this release does not name.
           env -u CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE -u GOOGLE_APPLICATION_CREDENTIALS \
             uv run python scripts/prune_hosted_images.py --delete --release "sha-${COMMIT}" \
             --keep-payload "$RUNNER_TEMP/payload.json" \
             --keep-payload "$RUNNER_TEMP/previous-payload.json" \
+            "${bundles[@]}" \
             ${ZERO_KEPT:+--skip zero} \
             || echo "::warning title=Old images not pruned::the next release retries"
 

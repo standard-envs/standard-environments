@@ -1,0 +1,28 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-327-prune-keeps-bundle-pins"
+  at: "2026-12-03T07:46:22.243950Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Deploy row's prune sentences (keep rules, payload holds, the new bundle hold, the lasts-only-while-named sentence, the malformed-bundle stop) against scripts/prune_hosted_images.py bundle_holds and main, and the deploy.yml step 'Delete superseded builds of the hosted images'; ran test_prune_hosted_images_script.py (46 passed). Not read: the rest of the row (gateway, terraform, Zero, Error Reporting)."
+  details: "STA-327: the prune also holds every digest an eval bundle names, globbed by the Deploy step; the hold ends when a re-pin drops the digest."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-327-prune-keeps-bundle-pins"
+  at: "2026-12-03T07:46:23.355381Z"
+  kind: reread
+  status: unknown
+  method: "Re-read the generator paragraph's pin sentence against bundle.toml's [images] plugin_run (now sha-e37cf7613e @ 139436fb, checked live by gcloud describe 2026-12-03 07:43Z) and the Deploy prune hold in scripts/prune_hosted_images.py; ran the alert-triage eval tests that read the bundle (108 passed, 2 xfailed). Not read: the rest of the note, unchanged by this PR."
+  details: "STA-327: the pinned image is kept by Deploy's prune while bundle.toml names it; the pin moved to the build of e37cf7613e.\nRetraction: Retracted: the stamp named the first re-pin (e37cf7613e @ 139436fb), which a Deploy's prune deleted; re-attested below against the live pin."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-327-prune-keeps-bundle-pins"
+  at: "2026-12-03T14:37:46.736256Z"
+  kind: reread
+  status: unknown
+  method: "Re-read the generator paragraph's pin sentence (line 194: pinned by digest, Deploy's prune keeps it while bundle.toml names it) against bundle.toml's [images] plugin_run (now sha-087960c98f @ 803d6fbe; gcloud describe answered 2026-12-03 14:37Z). Ran the alert-triage eval tests plus the prune and deploy script tests (276 passed, 2 xfailed). Not re-read this pass: scripts/prune_hosted_images.py and the rest of the note; main changed neither since the first stamp (git log e37cf7613e..origin/main on both is empty)."
+  details: "STA-327: the pin moved to the build of 087960c98f, because Deploy's prune deleted the first re-pin (139436fb) before this PR merged.\nRetraction: Retraction only: the 14:37Z stamp named the second pin (087960c98f @ 803d6fbe), which a Deploy's prune deleted (not in the registry at 17:13Z); a new stamp below covers the live pin.\nRetracted: the stamp named 803d6fbe, now gone; re-attested against the post-STA-340 pin."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-327-prune-keeps-bundle-pins"
+  at: "2026-12-03T18:44:12.228589Z"
+  kind: reread
+  status: pass
+  method: "Re-read the generator paragraph's pin sentence (line 194: pinned by digest, Deploy's prune keeps it while bundle.toml names it) against bundle.toml's [images] plugin_run (now sha-cdf020c16d @ cd718512, which holds STA-340's COREPACK_HOME=/opt/corepack in its image config; gcloud describe answered 2026-12-03 18:44Z). Ran the alert-triage eval tests plus the prune and deploy script tests (277 passed, 2 xfailed). Not re-read this pass: the rest of the note, whose other changes on main (STA-340, STA-341) came in through the rebase, and scripts/prune_hosted_images.py, unchanged by main since the first stamp."
+  details: "STA-327: the pin moved to the build of cdf020c16d (after STA-340), because Deploy's prune deleted the second pin (087960c98f @ 803d6fbe) before this PR merged."

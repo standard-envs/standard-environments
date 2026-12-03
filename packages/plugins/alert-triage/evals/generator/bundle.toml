@@ -19,9 +19,9 @@ opened_timeout_sec = 120
 [images]
 # The other evals' Python pin, for the sidecar and the verifier.
 python = "python:3.13-slim@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c"
-# Production's plugin-run image, which `main` is built from: the newest image built from the main branch, at 9f3725dc82
-# (2026-12-02), which holds STA-318's start-test-postgres (0bb13d8b93).
-plugin_run = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/plugin-run:sha-9f3725dc82f6ac8fedfd32faa36e9dd774af6a7f@sha256:1b73b8316cb033174e7806613f0593b521685aca546d72357e7802a79af94fad"
+# Production's plugin-run image, which `main` is built from: the newest image built from the main branch, at cdf020c16d
+# (2026-12-03), which holds STA-340's shared COREPACK_HOME. Deploy's prune keeps the digest named here until a re-pin drops it (STA-327).
+plugin_run = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/plugin-run:sha-cdf020c16dc1422addcaf9b12ee7c78445136079@sha256:cd71851217863220e639517c4dc384c28be51b867b3289d72d1dbcf3f1258869"
 # Where that image keeps the app, and so each plugin (WORKDIR in images/control-plane/Dockerfile).
 app = "/app"
 # What the builds fetch: git from Debian for the sidecar, its packages from PyPI.
