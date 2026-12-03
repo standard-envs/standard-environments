@@ -50,21 +50,48 @@ def test_a_missing_or_unreadable_manifest_is_a_lost_collection(tmp_path) -> None
     assert collection_failed(tmp_path / "multi")
 
 
+def _without(field: str) -> dict[str, object]:
+    """An `ok` copy row missing *field*."""
+    return {k: v for k, v in _copy_row("ok").items() if k != field}
+
+
 @pytest.mark.parametrize(
     "text",
     [
         json.dumps([{**_copy_row("ok"), "destination": []}]),
         json.dumps([{**_copy_row("ok"), "service": {"name": "main"}}]),
         "[" * 100_000 + "]" * 100_000,
+        json.dumps([{**_copy_row("ok"), "destination": None}]),
+        json.dumps([_without("destination")]),
+        json.dumps([_without("status")]),
+        json.dumps([_copy_row("lost")]),
+        json.dumps([_without("type")]),
+        "null",
     ],
-    ids=["list-destination", "mapping-service", "nested-past-recursion"],
+    ids=[
+        "list-destination",
+        "mapping-service",
+        "nested-past-recursion",
+        "null-destination",
+        "missing-destination",
+        "missing-status",
+        "unknown-status",
+        "missing-type",
+        "null-manifest",
+    ],
 )
 def test_a_malformed_manifest_is_a_lost_collection_not_a_crash(
     tmp_path, text: str
 ) -> None:
-    """Harbor's `ArtifactManifestEntry` refuses these rows as unreadable, so they
-    count as lost instead of raising out of ingest (review on #3359)."""
-    assert collection_failed(_manifest(tmp_path / "trial", text))
+    """Harbor's own reader refuses each manifest as unreadable, so it counts as lost
+    instead of raising out of ingest or passing as a good copy (reviews on #3359)."""
+    from harbor.trial.regrade import RegradeError, read_artifact_manifest
+
+    unit = _manifest(tmp_path / "trial", text)
+
+    with pytest.raises(RegradeError, match="unreadable"):
+        read_artifact_manifest(unit)
+    assert collection_failed(unit)
 
 
 def test_a_failed_copy_counts_by_service_as_harbor_judges_it(tmp_path) -> None:

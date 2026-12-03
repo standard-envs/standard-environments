@@ -320,6 +320,19 @@ async def test_a_cancelled_docker_read_kills_its_process(tmp_path: Path):
         os.kill(int(pid_file.read_text()), 0)
 
 
+def _copy_row(status: str) -> dict[str, object]:
+    """One `/app` row as Harbor's `ArtifactManifest.to_json_data` writes it."""
+    return {
+        "source": "/app",
+        "destination": "artifacts/app",
+        "type": "directory",
+        "status": status,
+        "service": None,
+        "exclude": ["node_modules", "__pycache__"],
+        "provenance": 1,
+    }
+
+
 def test_only_a_trial_whose_agent_finished_counts_a_lost_collection(tmp_path: Path):
     """Harbor also collects from a dead container after a trial's own exception, at
     the top or in a step; that trial, and one with no agent output, keep their cause."""
@@ -331,7 +344,7 @@ def test_only_a_trial_whose_agent_finished_counts_a_lost_collection(tmp_path: Pa
 
     def trial(name: str, payload: dict) -> None:
         """One Harbor trial dir: *payload* as result.json and a failed `/app` row."""
-        row = {"source": "/app", "destination": "artifacts/app", "status": "failed"}
+        row = _copy_row("failed")
         (tmp_path / name / "artifacts").mkdir(parents=True)
         (tmp_path / name / "result.json").write_text(json.dumps(payload))
         (tmp_path / name / "artifacts" / "manifest.json").write_text(json.dumps([row]))
@@ -374,7 +387,7 @@ def test_a_finished_multi_step_trial_counts_a_failed_copy_in_one_step(tmp_path: 
         (tmp_path / trial).mkdir()
         (tmp_path / trial / "result.json").write_text(json.dumps(payload))
         for name, status in (("solve", "ok"), ("grade", grade_status)):
-            row = {"source": "/app", "destination": "artifacts/app", "status": status}
+            row = _copy_row(status)
             unit = tmp_path / trial / "steps" / name / "artifacts"
             unit.mkdir(parents=True)
             (unit / "manifest.json").write_text(json.dumps([row]))

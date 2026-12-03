@@ -10,6 +10,7 @@ from typing import Any
 from harbor.constants import MAIN_SERVICE_NAME
 from harbor.job import CANCELLED_ERROR_TYPE
 from harbor.models.task.config import TaskConfig
+from harbor.models.trial.artifact_manifest import ArtifactManifestEntry
 
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
@@ -250,16 +251,12 @@ def collection_failed(trial_dir: TaskPath) -> bool:
         # incident (CLAUDE.md Code rule 12), and none is recorded.
         try:
             rows = json.loads((unit / "artifacts" / "manifest.json").read_bytes())
+            if not isinstance(rows, list):
+                return True
+            # Harbor's regrade reads each row through this model and refuses the whole
+            # manifest as unreadable when one fails (pydantic's error is a ValueError).
+            entries = [ArtifactManifestEntry.model_validate(row) for row in rows]
         except (OSError, ValueError, RecursionError):
-            return True
-        # Harbor's `ArtifactManifestEntry` refuses a non-string service or destination
-        # as unreadable, and either would be an unhashable key below.
-        if not isinstance(rows, list) or not all(
-            isinstance(r, Mapping)
-            and isinstance(r.get("service"), str | None)
-            and isinstance(r.get("destination"), str | None)
-            for r in rows
-        ):
             return True
         # Review finding shown invalid: Harbor's regrade groups rows by service and
         # source, then takes the latest row at each declared destination (regrade.py's
@@ -267,11 +264,11 @@ def collection_failed(trial_dir: TaskPath) -> bool:
         # clears a `failed` one at another destination the task also declares.
         latest = {
             (
-                row.get("service") or MAIN_SERVICE_NAME,
-                str(row.get("source", "")).rstrip("/"),
-                row.get("destination"),
-            ): row.get("status")
-            for row in rows
+                entry.service or MAIN_SERVICE_NAME,
+                entry.source.rstrip("/"),
+                entry.destination,
+            ): entry.status
+            for entry in entries
         }
         if "failed" in latest.values():
             return True

@@ -188,6 +188,23 @@ async def test_a_not_scored_verifier_beside_a_lost_copy_keeps_its_own_cause(
     assert failure is not None and failure["code"] == "verifier_not_scored"
 
 
+async def test_a_grader_refusal_beside_a_lost_copy_keeps_its_own_cause(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A grader whose details say it did not score recorded a reason first, so that
+    cause is kept (`classify_grader_refusal` runs before the lost copy, #3359)."""
+    evidence = results._TrialEvidence(
+        collection_lost=True,
+        reward_details={"quality/score": {"unscored": "1 of 1 checks errored"}},
+    )
+
+    failure = await _stored_failure(monkeypatch, evidence)
+
+    assert failure is not None
+    assert (failure["phase"], failure["code"]) == ("verifier", "verifier_not_scored")
+    assert failure["message"] == "1 of 1 checks errored"
+
+
 def test_an_imported_run_whose_copy_was_lost_imports_failed() -> None:
     """CLI import status fails a lost copy with no agent error, as live ingest does."""
     payload = _payload(finished_at="2026-12-03T12:00:00Z")
