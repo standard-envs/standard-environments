@@ -26,12 +26,12 @@ from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal, Role
 
 
-def _compile(clause: ColumnElement[Any]) -> tuple[str, dict[str, Any]]:
-    """Compile a SQLAlchemy boolean expression with PostgreSQL dialect."""
+def _compile(clause: ColumnElement[Any]) -> str:
+    """Compile a SQLAlchemy boolean expression with PostgreSQL literal binds."""
     compiled = clause.compile(
         dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
     )
-    return " ".join(str(compiled).split()), dict(compiled.params)
+    return " ".join(str(compiled).split())
 
 
 def test_benchmark_grant_public_benchmark_and_is_published_predicates() -> None:
@@ -39,8 +39,8 @@ def test_benchmark_grant_public_benchmark_and_is_published_predicates() -> None:
     principal = Principal(user_id="viewer-1", role=Role.CONTRIBUTOR)
     bench_id = uuid4()
 
-    read_sql, read_params = _compile(benchmark_grant(principal, bench_id, edit=False))
-    edit_sql, _edit_params = _compile(benchmark_grant(principal, bench_id, edit=True))
+    read_sql = _compile(benchmark_grant(principal, bench_id, edit=False))
+    edit_sql = _compile(benchmark_grant(principal, bench_id, edit=True))
     assert "custom_benchmark_shares.benchmark_id =" in read_sql
     assert "custom_benchmark_shares.user_id =" in read_sql
     assert "custom_benchmark_shares.can_edit IS true" not in read_sql
@@ -48,7 +48,7 @@ def test_benchmark_grant_public_benchmark_and_is_published_predicates() -> None:
     assert str(bench_id) in read_sql
     assert "viewer-1" in read_sql
 
-    pub_sql, _ = _compile(public_benchmark())
+    pub_sql = _compile(public_benchmark())
     assert "custom_benchmarks.visibility = 'public'" in pub_sql
     assert "custom_benchmarks.archived_at IS NULL" in pub_sql
     assert "custom_benchmarks.deletion_started_at IS NULL" in pub_sql
@@ -60,17 +60,17 @@ def test_benchmark_grant_public_benchmark_and_is_published_predicates() -> None:
 def test_unapproved_origin_returned_fork_and_public_member_predicates() -> None:
     """Origin approval, returned forks, and public members bind expected joins."""
     task_id = uuid4()
-    origin_sql, _ = _compile(unapproved_origin(task_id))
+    origin_sql = _compile(unapproved_origin(task_id))
     assert ".task_id =" in origin_sql
     assert ".generated_origin = 'unapproved'" in origin_sql
     assert str(task_id) in origin_sql
 
-    fork_sql, _ = _compile(returned_fork())
+    fork_sql = _compile(returned_fork())
     assert "task_run_returns.fork_task_id = tasks.task_id" in fork_sql
     assert "task_run_returns.parent_task_id =" in fork_sql
     assert ".visibility = 'benchmark'" in fork_sql
 
-    member_sql, _ = _compile(public_member())
+    member_sql = _compile(public_member())
     assert "custom_benchmark_tasks.task_id" in member_sql
     assert "custom_benchmarks.benchmark_id = custom_benchmark_tasks.benchmark_id" in (
         member_sql
@@ -84,14 +84,14 @@ def test_shared_task_enforces_contributor_or_admin_authority_for_edits() -> None
     lab_user = Principal(user_id="lab-1", role=Role.LAB)
     contrib = Principal(user_id="contrib-1", role=Role.CONTRIBUTOR)
 
-    denied_sql, _ = _compile(shared_task(lab_user, edit=True))
+    denied_sql = _compile(shared_task(lab_user, edit=True))
     assert denied_sql == "false"
 
-    read_sql, _ = _compile(shared_task(lab_user, edit=False))
+    read_sql = _compile(shared_task(lab_user, edit=False))
     assert "custom_benchmark_shares.can_edit IS true" not in read_sql
     assert "custom_benchmarks.archived_at IS NULL" not in read_sql
 
-    edit_sql, _ = _compile(shared_task(contrib, edit=True))
+    edit_sql = _compile(shared_task(contrib, edit=True))
     assert "custom_benchmarks.archived_at IS NULL" in edit_sql
     assert "custom_benchmarks.deletion_started_at IS NULL" in edit_sql
     assert "custom_benchmark_shares.can_edit IS true" in edit_sql
@@ -124,12 +124,10 @@ def test_visible_to_and_runnable_to_cover_anonymous_admin_and_contributor() -> N
     with pytest.raises(ValueError, match="identity-free audience"):
         visible_to(contrib, benchmark_id=bench_id)
 
-    anon_curated_sql, _ = _compile(visible_to(None))
+    anon_curated_sql = _compile(visible_to(None))
     assert anon_curated_sql == "tasks.visibility = 'benchmark'"
 
-    anon_bench_sql, anon_bench_params = _compile(
-        visible_to(None, benchmark_id=bench_id)
-    )
+    anon_bench_sql = _compile(visible_to(None, benchmark_id=bench_id))
     assert "tasks.visibility = 'benchmark'" in anon_bench_sql
     assert "tasks.visibility = 'listed' AND tasks.state = 'accepted'" in anon_bench_sql
     assert "custom_benchmarks.benchmark_id =" in anon_bench_sql
@@ -137,11 +135,11 @@ def test_visible_to_and_runnable_to_cover_anonymous_admin_and_contributor() -> N
     assert "NOT (custom_benchmarks.visibility = 'public'" in anon_bench_sql
     assert "task_run_returns.fork_task_id = tasks.task_id" in anon_bench_sql
 
-    admin_sql, _ = _compile(visible_to(Principal(user_id="op", role=Role.ADMIN)))
+    admin_sql = _compile(visible_to(Principal(user_id="op", role=Role.ADMIN)))
     assert admin_sql == "true"
 
-    read_sql, _ = _compile(visible_to(contrib))
-    run_sql, _ = _compile(runnable_to(contrib))
+    read_sql = _compile(visible_to(contrib))
+    run_sql = _compile(runnable_to(contrib))
     assert "task_shares.user_id =" in read_sql
     assert "task_run_returns.fork_task_id = tasks.task_id" in read_sql
     assert "custom_benchmark_shares.can_edit IS true" not in read_sql
