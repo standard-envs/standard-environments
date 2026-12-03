@@ -106,3 +106,10 @@
   status: pass
   method: "Reread the Admin guide Compute usage entry against settings-admin.json's Close month paragraph after the round-4 fix; the rest of the note was not reread."
   details: "Added that a failed close turns the buttons back on, as the guide now says."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dave/sta-221-compute-usage-zero-read"
+  at: "2026-12-03T14:08:00.773555Z"
+  kind: reread
+  status: pass
+  method: "Reread the Compute usage drill-down sentences against useFollowsStoredMonth's invalidation in compute-usage-hooks.ts and the new cached-page and staggered-state tests; the rest of the note was not reread."
+  details: "Added that a rebuild or markup change marks every person's cached drill-down of the month stale by prefix and refetches only the shown reads, once."

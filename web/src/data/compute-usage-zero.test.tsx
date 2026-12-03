@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -52,6 +52,13 @@ function wrapper() {
   };
 }
 
+/** Flushes React's effects and pending promises, then requires every read idle, so no
+ * fetch is running or queued when a test counts the GETs. */
+async function settle(reads: () => readonly { fetchStatus: string }[]) {
+  await act(async () => undefined);
+  expect(reads().map((read) => read.fetchStatus)).toEqual(reads().map(() => "idle"));
+}
+
 /** Spies on the five billing GETs, none of which answers. */
 function billingReads() {
   /** A read that never answers. */
@@ -65,6 +72,7 @@ function billingReads() {
   ];
 }
 
+// Review finding (#3311, test callbacks need docstrings) does not hold: a test's name describes its case, as in most of the repo's tests.
 it("uses stored month views without billing GETs and keeps exact half-up prices", () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-12-02T12:00:00Z"));
@@ -178,14 +186,14 @@ it("waits for a deep-linked month's first stored view before reading a person's 
   const attempts = vi.spyOn(api, "fetchUsageAttempts").mockResolvedValue({ attempts: [], page: 1, pageSize: 50, total: 0 });
   const query = { month: "2026-11", userId: "alice", feature: null, sort: "started" as const, page: 1 };
   const hook = renderHook(() => [useUsageFeatures("2026-11", "alice"), useUsageAttempts(query)], { wrapper: wrapper() });
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await settle(() => hook.result.current);
   expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([0, 0]);
 
   replica.month = stored.month;
   replica.pendingViews = [];
   hook.rerender();
   await waitFor(() => expect(hook.result.current.every((read) => read.isSuccess)).toBe(true));
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await settle(() => hook.result.current);
   expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([1, 1]);
 });
 
@@ -209,7 +217,7 @@ it("does not refetch an empty month's features and attempts on a plain re-render
   await waitFor(() => expect(hook.result.current.every((read) => read.isSuccess)).toBe(true));
   hook.rerender();
   hook.rerender();
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await settle(() => hook.result.current);
   expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([1, 1]);
 });
 
@@ -223,7 +231,7 @@ it("refetches a person's features and attempts once when the markup in effect ch
   const future = { markupId: "00000000-0000-4000-8000-000000000003", multiplier: "3", effectiveFrom: "2999-01-01", ownerKey: "audience:owner" };
   replica.markups = [...stored.markups, future];
   hook.rerender();
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await settle(() => hook.result.current);
   expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([1, 1]);
 
   const current = { markupId: "00000000-0000-4000-8000-000000000002", multiplier: "2", effectiveFrom: "2026-11-01", ownerKey: "audience:owner" };
@@ -247,8 +255,8 @@ it("reads no person's features or attempts once refused", async () => {
   const features = vi.spyOn(api, "fetchUsageFeatures").mockResolvedValue([]);
   const attempts = vi.spyOn(api, "fetchUsageAttempts").mockResolvedValue({ attempts: [], page: 1, pageSize: 50, total: 0 });
   const query = { month: "2026-11", userId: "alice", feature: null, sort: "started" as const, page: 1 };
-  renderHook(() => [useUsageFeatures("2026-11", "alice"), useUsageAttempts(query)], { wrapper: wrapper() });
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  const hook = renderHook(() => [useUsageFeatures("2026-11", "alice"), useUsageAttempts(query)], { wrapper: wrapper() });
+  await settle(() => hook.result.current);
   expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([0, 0]);
 });
 
@@ -269,6 +277,27 @@ it("refetches a person's cached features and attempts when they mount again, as 
   replica.month = [{ ...stored.month[0], version: 2, document: { ...stored.month[0].document } }];
   drill();
   await waitFor(() => expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([2, 2]));
+  client.clear();
+});
+
+it("refetches a cached attempts page the owner returns to after the stored month is rebuilt", async () => {
+  const attempts = vi.spyOn(api, "fetchUsageAttempts").mockResolvedValue({ attempts: [], page: 1, pageSize: 50, total: 0 });
+  // The app's 30 s staleTime, so page 1 is still fresh when the owner comes back to it.
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  /** The test's query client around the hook. */
+  function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
+  const hook = renderHook(({ page }: { page: number }) => useUsageAttempts({ month: "2026-11", userId: "alice", feature: null, sort: "started", page }), {
+    wrapper: Wrapper, initialProps: { page: 1 },
+  });
+  await waitFor(() => expect(hook.result.current.isSuccess).toBe(true));
+  hook.rerender({ page: 2 });
+  await waitFor(() => expect(attempts).toHaveBeenCalledTimes(2));
+
+  replica.month = [{ ...stored.month[0], version: 2, document: { ...stored.month[0].document } }];
+  hook.rerender({ page: 2 });
+  await waitFor(() => expect(attempts).toHaveBeenCalledTimes(3));
+  hook.rerender({ page: 1 });
+  await waitFor(() => expect(attempts.mock.calls.map(([query]) => query.page)).toEqual([1, 2, 2, 1]));
   client.clear();
 });
 
@@ -306,7 +335,7 @@ it.each([["through a connecting read", true], ["directly", false]])("refetches R
   replica.state = stored.state;
   hook.rerender();
   await waitFor(() => expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([2, 2]));
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await settle(() => hook.result.current);
   expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([2, 2]);
   client.clear();
 });

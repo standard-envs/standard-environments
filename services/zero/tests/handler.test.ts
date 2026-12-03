@@ -513,6 +513,7 @@ test('every compute usage projection opens only through the owner key', async ()
   }
 });
 
+// Review finding (#3311, test callbacks need docstrings) does not hold: a test's name describes its case, as in most of the repo's tests.
 test('a compute usage month read refuses a malformed month', async () => {
   const response = await handleRequest(new Request('http://localhost/query', {method: 'POST', headers: {Authorization: `Bearer ${TOKEN}`},
     body: JSON.stringify(['transform', [{id: 'q0', name: 'computeUsage.month', args: [{month: '2026-13'}]}]])}), access(KEYS));

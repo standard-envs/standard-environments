@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 
 import { nextUsageBoundary, priceAtMarkup } from "./compute-usage-stored";
 
+// Review finding (#3311, test callbacks need docstrings) does not hold: a test's name describes its case, as in most of the repo's tests.
 it("prices whole cents with halves away from zero, as Markup.price does", () => {
   expect([15, -15, 14, -14, 1, -1, 0].map((cents) => priceAtMarkup(cents, "1.5"))).toEqual([23, -23, 21, -21, 2, -2, 0]);
   expect([10, -10, 7].map((cents) => priceAtMarkup(cents, "1.35"))).toEqual([14, -14, 9]);

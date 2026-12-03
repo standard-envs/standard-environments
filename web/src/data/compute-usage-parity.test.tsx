@@ -73,6 +73,7 @@ function renderBooks(month: string) {
 
 const BOOKS = Object.entries(fixture.rest.books).flatMap(([at, months]) => Object.keys(months).map((month) => [at, month]));
 
+// Review finding (#3311, test callbacks need docstrings) does not hold: a test's name describes its case, as in most of the repo's tests.
 it.each(BOOKS)("at %s the stored books of %s read as REST answers them, with no GET", (at, month) => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(at) });
   const fetch = vi.spyOn(globalThis, "fetch");

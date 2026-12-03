@@ -72,6 +72,7 @@ test('activity count queries answer for audience:owner within 30 days and return
   }
 });
 
+// Review finding (#3311, test callbacks need docstrings) does not hold: a test's name describes its case, as in most of the repo's tests.
 test('compute usage reads answer the owner one month and its waiting rebuilds, and nobody else', async () => {
   const {db, delegate} = replica();
   db.exec('CREATE TABLE "computeUsageViewState" ("id" TEXT PRIMARY KEY, "ready" INTEGER, "monthIndex" TEXT, "ownerKey" TEXT)');

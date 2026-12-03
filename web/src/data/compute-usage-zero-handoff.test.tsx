@@ -7,17 +7,19 @@ import { ZERO_PENDING } from "@/lib/zero-connection";
 import * as api from "./compute-usage-client";
 import { useCloudRunDays, useUsageAccuracy, useUsageMonth, useUsageMonths, useUsageUsers } from "./compute-usage-hooks";
 
-const replica = vi.hoisted(() => ({ answer: undefined as unknown }));
+const replica = vi.hoisted(() => ({ answer: undefined as unknown, view: [] as unknown[] }));
 vi.mock("@/lib/zero-reads", () => ({
   useZeroComputeUsageIndex: () => replica.answer,
-  useZeroComputeUsageMonth: () => replica.answer,
+  // One answer for every read, unless a test gives the month view its own.
+  useZeroComputeUsageMonth: () => replica.view.length > 0 ? replica.view[0] : replica.answer,
   useZeroComputeUsageMarkups: () => Array.isArray(replica.answer) ? [] : replica.answer,
   useZeroComputeUsagePendingMonths: () => Array.isArray(replica.answer) ? [] : replica.answer,
   useZeroComputeUsagePendingViews: () => Array.isArray(replica.answer) ? [] : replica.answer,
   isZeroRevoked: (value: unknown) => typeof value === "object" && value !== null && "zeroReadRevokedAt" in value,
 }));
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); replica.view = []; });
 
+// Review finding (#3311, test callbacks need docstrings) does not hold: a test's name describes its case, as in most of the repo's tests.
 it("uses REST when Zero is unavailable", async () => {
   replica.answer = undefined;
   const read = vi.spyOn(api, "fetchUsageMonths").mockResolvedValue({ months: [], markup: null });
@@ -114,6 +116,28 @@ it("drops REST's figures with no GET once Zero answers while its first backfill 
   expect(hook.result.current.data).toBeUndefined();
   await waitFor(() => expect(hook.result.current).toMatchObject({ data: undefined, isLoading: true }));
   expect(read).toHaveBeenCalledOnce();
+  hook.unmount();
+  client.clear();
+});
+
+it.each([
+  ["waits with no GET while it is pending", ZERO_PENDING, 0],
+  ["falls back to its own GET while it is unavailable", undefined, 1],
+  ["is refused with no GET once it is revoked", { zeroReadRevokedAt: 1 }, 0],
+] as const)("serves the months from Zero while the month view, out of step, %s", (_how, view, gets) => {
+  replica.answer = [{ id: "months", ready: true, ownerKey: "audience:owner", monthIndex: [{ month: "2026-11", closed: false, latest_usage_date: null }] }];
+  replica.view = [view];
+  /** A read that never answers. */
+  const never = () => new Promise<never>(() => undefined);
+  const months = vi.spyOn(api, "fetchUsageMonths").mockImplementation(never);
+  const month = vi.spyOn(api, "fetchUsageMonth").mockImplementation(never);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** The test's query client around the hooks. */
+  function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
+  const hook = renderHook(() => ({ months: useUsageMonths(), month: useUsageMonth("2026-11") }), { wrapper: Wrapper });
+  expect(hook.result.current.months.data?.months.map((each) => each.month)).toEqual(["2026-11"]);
+  expect(hook.result.current.month.data).toBeUndefined();
+  expect([months.mock.calls.length, month.mock.calls.length]).toEqual([0, gets]);
   hook.unmount();
   client.clear();
 });

@@ -179,9 +179,10 @@ export function useCloudRunDays(month: string | null) {
 }
 
 /** Hold a drill-down read until the month's stored document arrives (and always once refused), then
- *  refetch it when a document arrives or the markup in effect changes, so it agrees with People. */
-function useFollowsStoredMonth(month: string, queryKey: QueryKey): { ready: boolean; refused: boolean } {
+ *  mark the month's drill-downs stale when a document arrives or the markup in effect changes, so they agree with People. */
+function useFollowsStoredMonth(month: string): { ready: boolean; refused: boolean } {
   const client = useQueryClient();
+  const drills = useMemo(() => [...computeUsageKeys.month(month), "user"], [month]);
   const books = useStoredBooks(month);
   const now = useUsageClock(books.source === "zero" ? books.markups : undefined);
   const markupId = currentMarkup(books.markups, now)?.markupId ?? null;
@@ -190,9 +191,11 @@ function useFollowsStoredMonth(month: string, queryKey: QueryKey): { ready: bool
   useEffect(() => {
     const before = seen.current;
     const moved = document !== before.document || markupId !== before.markupId;
-    if (document !== undefined && moved) void client.invalidateQueries({ queryKey, exact: true });
+    // Every person's cached drill-down of the month goes stale and the shown ones refetch once,
+    // with no cancel, since the features and attempts hooks both ask.
+    if (document !== undefined && moved) void client.invalidateQueries({ queryKey: drills }, { cancelRefetch: false });
     seen.current = { document, markupId };
-  }, [client, document, markupId, queryKey]);
+  }, [client, document, markupId, drills]);
   const refused = books.source === "refused";
   if (refused || books.source === "pending") return { ready: false, refused };
   return { ready: !(books.source === "zero" && document === undefined), refused };
@@ -201,7 +204,7 @@ function useFollowsStoredMonth(month: string, queryKey: QueryKey): { ready: bool
 /** One person's features for a month. */
 export function useUsageFeatures(month: string, userId: string) {
   const queryKey = useMemo(() => [...computeUsageKeys.month(month), "user", userId, "features"], [month, userId]);
-  const { ready, refused } = useFollowsStoredMonth(month, queryKey);
+  const { ready, refused } = useFollowsStoredMonth(month);
   const read = useQuery({
     queryKey,
     queryFn: ({ signal }) => fetchUsageFeatures(month, userId, signal),
@@ -226,7 +229,7 @@ export function useUsageAttempts(query: {
     () => [...computeUsageKeys.month(month), "user", userId, "attempts", { month, userId, feature, sort, page }],
     [month, userId, feature, sort, page],
   );
-  const { ready, refused } = useFollowsStoredMonth(month, queryKey);
+  const { ready, refused } = useFollowsStoredMonth(month);
   const read = useQuery({
     queryKey,
     queryFn: ({ signal }) => fetchUsageAttempts(query, signal),

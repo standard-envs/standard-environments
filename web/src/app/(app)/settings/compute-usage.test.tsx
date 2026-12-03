@@ -485,6 +485,7 @@ describe("ComputeUsage", () => {
     expect(within(confirm).getByRole("button", { name: "Cancel" })).toBeDisabled();
   });
 
+  // Review finding (#3311, test callbacks need docstrings) does not hold: a test's name describes its case, as in most of the repo's tests.
   it("shows a failed close and lets the admin retry or cancel", async () => {
     /** Whether the next close POST fails. */
     let fails = true;
