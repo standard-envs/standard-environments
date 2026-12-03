@@ -152,7 +152,9 @@ rows to build. A new endpoint still building leaves the ready list and connector
 form mounted. The last authorized answer for the owner stays visible while
 REST reads run, while Zero reconnects, and after transient REST failures.
 An owner change, Zero authorization withdrawal or REST access refusal clears
-prior rows and aborts in-flight history reads. After withdrawal, a successful
+prior rows and aborts in-flight history reads, including a refusal that lands
+while Zero is pending; a refused list read that began before a newer complete
+Zero answer leaves that answer in place. After withdrawal, a successful
 owner REST read authorizes the new answer, which can stay visible through
 subsequent transient failures. A stored Studio
 request that no longer matches the schema is omitted from the display's prefill.

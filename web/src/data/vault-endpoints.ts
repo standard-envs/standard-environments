@@ -29,10 +29,12 @@ export function useVaultEndpoints(userId: string, replica: EndpointReplica) {
   const endpointRevokedAt = replica && typeof replica === "object" && "zeroReadRevokedAt" in replica
     ? replica.zeroReadRevokedAt : undefined;
   const restEndpoints = replica === undefined || endpointRevokedAt !== undefined;
-  const committedSource = useRef({ key: endpointKey, rest: restEndpoints });
-  useLayoutEffect(/** Only the committed owner and source can withdraw a held answer. */ () => {
-    committedSource.current = { key: endpointKey, rest: restEndpoints };
-  }, [endpointKey, restEndpoints]);
+  const committedSource = useRef({ key: endpointKey, zeroAnswers: 0 });
+  useLayoutEffect(/** Count committed complete Zero answers, which outrank REST reads begun before them. */ () => {
+    const zeroAnswers = committedSource.current.zeroAnswers + (Array.isArray(replica) ? 1 : 0);
+    committedSource.current = { key: endpointKey, zeroAnswers };
+  }, [endpointKey, replica]);
+  const [refusals, setRefusals] = useState(0);
 
   const [endpointAnswer, setEndpointAnswer] = useState<EndpointAnswer>();
   const sameOwnerAnswer = endpointAnswer?.key === endpointKey ? endpointAnswer : undefined;
@@ -46,12 +48,14 @@ export function useVaultEndpoints(userId: string, replica: EndpointReplica) {
   const endpoints = useQuery({
     queryKey: endpointKey,
     queryFn: /** An authorization refusal discards the held answer alongside the shared REST cache. */ async ({ signal }) => {
+      const { zeroAnswers } = committedSource.current;
       try {
         return await api.fetchEndpoints(signal);
       } catch (error) {
-        if (!signal.aborted && committedSource.current.rest && committedSource.current.key === endpointKey
+        if (!signal.aborted && committedSource.current.key === endpointKey && committedSource.current.zeroAnswers === zeroAnswers
           && error instanceof api.ApiRequestError && refusedAccess(error)) {
           setEndpointAnswer(/** A refused owner answer cannot return during a retry. */ (current) => current?.key === endpointKey ? undefined : current);
+          setRefusals(/** End this owner's history reads, also while Zero is pending. */ (count) => count + 1);
         }
         throw error;
       }
@@ -82,7 +86,7 @@ export function useVaultEndpoints(userId: string, replica: EndpointReplica) {
   const historyScope = useMemo(
     /** A new viewer or authority gets an independent group of optional history requests. */ () => ({ requests: new Set<AbortController>() }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- These authorization boundaries replace the request group.
-    [userId, endpointRevokedAt, endpointRefusal],
+    [userId, endpointRevokedAt, endpointRefusal, refusals],
   );
   useEffect(/** Cancel only in-flight history requests; StrictMode cleanup leaves later clicks usable. */ () => () => {
     for (const controller of historyScope.requests) controller.abort();

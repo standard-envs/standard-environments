@@ -686,6 +686,62 @@ it("keeps newer Zero endpoints when an older live REST request is refused", /** 
   }
 });
 
+it.each([false, true])("applies a late REST refusal during Zero pending unless Zero answered after the request began; answered=%s", /** Only a newer complete Zero answer outranks the refused request. */ async (answered) => {
+  installFakeEventSource();
+  zero.credentials.mockReturnValue([]);
+  zero.options.mockReturnValue(undefined);
+  const saved: ModelEndpoint = {
+    id: ownerEndpoint.endpointId, label: "REST-owned relay", access: "relay", hasUpstreamKey: false,
+    anthropicDialect: false, status: "connected", createdAt: "2026-12-02T00:00:00Z", models: [],
+  };
+  const request = Promise.withResolvers<readonly ModelEndpoint[]>();
+  let requestSignal: AbortSignal | undefined;
+  let historySignal: AbortSignal | undefined;
+  const read = vi.spyOn(api, "fetchEndpoints").mockResolvedValueOnce([saved])
+    .mockImplementation(/** Keep the second owner check and an explicit history read in flight. */ (signal, includeRevoked) => {
+      if (includeRevoked) {
+        historySignal = signal;
+        return new Promise(/** The history transport never answers. */ () => {});
+      }
+      requestSignal = signal;
+      return request.promise;
+    });
+  const client = createQueryClient();
+  client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retry: false, gcTime: Infinity } });
+  const key = queryKeys.endpoints("dev-contributor");
+  const { Wrapper } = liveWrapper(client);
+  const vault = renderHook(/** Hold the first authorized REST answer through a later owner check. */ () => useVault("dev-contributor"), { wrapper: Wrapper });
+  try {
+    await waitFor(/** Wait for the initial authorized REST rows. */ () => expect(vault.result.current.resources.endpoints).toEqual([saved]));
+    act(/** Open revoked history under the same authority. */ () => { void vault.result.current.actions["endpoints.listRevoked"]?.(); });
+    act(/** Start the next owner check before Zero becomes pending. */ () => { void client.refetchQueries({queryKey: key, exact: true}); });
+    await waitFor(/** Observe the second request's live cancellation signal. */ () => expect(requestSignal).toBeDefined());
+    if (answered) {
+      zero.endpoints.mockReturnValue([ownerEndpoint]);
+      vault.rerender();
+    }
+    const held = vault.result.current.resources.endpoints;
+    expect(held).toMatchObject([{ label: answered ? "workstation" : "REST-owned relay" }]);
+    zero.endpoints.mockReturnValue(ZERO_PENDING);
+    vault.rerender();
+    expect(requestSignal?.aborted).toBe(false);
+    expect(vault.result.current.resources.endpoints).toEqual(held);
+    expect(historySignal?.aborted).toBe(false);
+    const forbidden = new api.ApiRequestError("Endpoint access forbidden", 403);
+    await act(/** Refuse the same authority without a newer Zero answer. */ async () => request.reject(forbidden));
+    await waitFor(/** Confirm the refused request cleared its shared cache. */ () => expect(client.getQueryState(key)?.error).toBe(forbidden));
+
+    expect(requestSignal?.aborted).toBe(false);
+    expect(client.getQueryData(key)).toBeUndefined();
+    expect(vault.result.current.resources.endpoints).toEqual(answered ? held : undefined);
+    expect(historySignal?.aborted).toBe(!answered);
+    expect(read).toHaveBeenCalledTimes(3);
+  } finally {
+    vault.unmount();
+    client.clear();
+  }
+});
+
 it.each([false, true])("keeps the latest authorized answer on a network failure; REST previously succeeded=%s", /** A transient failure preserves Zero before REST succeeds and the latest REST answer afterwards. */ async (previousSuccess) => {
   installFakeEventSource();
   zero.credentials.mockReturnValue([]);
