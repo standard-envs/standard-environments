@@ -22,11 +22,11 @@ export function styleRules(css) {
     } else if (css[i] === "{") {
       const head = list.trim();
       const scope = open.at(-1)?.scope;
-      // A `@counter-style` keeps its name and reaches no element; a value that names the style shows its symbols.
-      const counter = /^@counter-style\s+(\S+)$/i.exec(head)?.[1].toLowerCase();
+      // A `@counter-style` keeps its name, escapes decoded, and reaches no element; a value that names the style shows its symbols.
+      const counter = new RegExp(String.raw`^@counter-style\s+(${IDENT})$`, "i").exec(head)?.[1];
       // An at-rule such as `@media` inside a rule applies its declarations to that rule's selectors; one outside any rule has none.
       const selectors = counter ? [] : head.startsWith("@") ? scope?.selectors : head && selectorList(head).map(/** Reads one selector inside its parent's. */ (selector) => (scope ? nestedIn(selector, scope.selectors) : selector));
-      const rule = selectors ? { selectors, body: "", ...(counter && { counter }) } : null;
+      const rule = selectors ? { selectors, body: "", ...(counter && { counter: identName(counter) }) } : null;
       if (rule) rules.push(rule);
       open.push({ from, at: i, cuts: [], rule, scope: head.startsWith("@") ? scope : (rule ?? scope) });
       [list, from] = ["", i + 1];
@@ -114,6 +114,44 @@ function decoded(hex, char) {
 
 /** A custom property's name: `--` and name characters, which CSS takes to be ASCII letters, digits, `_` and `-`, and any non-ASCII character. */
 const NAME = String.raw`--(?:[\w-]|[^\x00-\x7f])+`;
+
+/** A CSS name written with any mix of name characters and escapes, as `m\61 rk` writes `mark`. */
+const IDENT = String.raw`(?:[\w-]|[^\x00-\x7f]|\\[\da-f]{1,6}\s?|\\[^\n\r\f])+`;
+
+/** Reads a CSS name as the lowercase name it writes, each escape decoded. */
+function identName(text) {
+  return text.replace(new RegExp(ESCAPE.source, "gi"), /** Decodes one escape. */ (_, hex, char) => decoded(hex, char)).toLowerCase();
+}
+
+/** Lists the names a declaration's value can use as counter styles: each name outside its strings, except the first argument of
+ * `counter()` or `counters()`, which names the counter itself, so `counter(item)` uses `decimal` and not a style named `item`. */
+function styleNames(value) {
+  return unquoted(value).replace(new RegExp(String.raw`(counters?\(\s*)${IDENT}`, "g"), "$1").match(new RegExp(IDENT, "g")) ?? [];
+}
+
+/** A symbol in a counter-style descriptor: a string, or a run of other text up to a space or comma. */
+const SYMBOL = /"(?:[^"\\]|\\[\s\S])*"?|'(?:[^'\\]|\\[\s\S])*'?|[^\s,"']+/g;
+
+/** Lists the text each symbol in a counter-style descriptor draws, each string decoded; `declarations()` has decoded the rest. */
+function symbolTexts(value) {
+  return (value.match(SYMBOL) ?? []).map(/** Reads one symbol's text. */ (symbol) => (/^["']/.test(symbol) ? shownText(symbol) : symbol));
+}
+
+/** Tells whether `word` shows inside some run of `texts` joined in any order, each used any number of times; `declarations()` has
+ * lowercased both. */
+function joins(texts, word) {
+  if (texts.some(/** Tells whether one text holds the word. */ (part) => part.includes(word))) return true;
+  // `ends` holds each length `i` such that some run of texts can end with the word's first `i` characters.
+  const ends = new Set();
+  for (let i = 1; i < word.length; i++) if (texts.some(/** Tells whether one text ends with the word's start. */ (part) => part.endsWith(word.slice(0, i)))) ends.add(i);
+  for (let i = 1; i < word.length; i++) {
+    for (const part of ends.has(i) ? texts : []) {
+      if (part.startsWith(word.slice(i))) return true;
+      if (word.startsWith(part, i)) ends.add(i + part.length);
+    }
+  }
+  return false;
+}
 
 /** Splits a rule body into `[property, value]` pairs, lowercased, with comments dropped, escapes outside quotes decoded and `!important` cut. */
 export function declarations(body) {
@@ -249,6 +287,8 @@ function callAt(value, name) {
 
 /** Replaces each `attr()` outside strings with the attribute it names on `element`, written as a string, or with its fallback
  * when the element has none. Each quote, `\` or line break in the attribute is escaped, so the text shows as written. */
+// Review note (#3407): `ATTR(title)` is not missed here, because `declarations()` lowercases each value before this reads it,
+// so the call arrives as `attr(title)`; "a footer rule's attr() is read from each element the rule reaches" checks that case.
 function withAttributes(value, element) {
   const at = callAt(value, "attr");
   if (at < 0) return value;
@@ -265,11 +305,13 @@ export function harborValue(rules) {
   const counters = new Map();
   for (const { body } of rules) for (const [property, value] of declarations(body)) if (property.startsWith("--")) set.set(property, [...(set.get(property) ?? []), value]);
   for (const { counter, body } of rules) if (counter) counters.set(counter, [...(counters.get(counter) ?? []), ...declarations(body)]);
-  // A counter style shows its symbols and affixes, and those of each style its `system: extends` or `fallback` names.
-  const counterShows = /** Tells whether the counter style `name` can show Harbor, `seen` naming the styles already followed. */ (name, seen) =>
-    !seen.has(name) &&
-    (counters.get(name) ?? []).some(/** Tells whether one descriptor shows Harbor or leads to a style that does. */ ([descriptor, value]) =>
-      /^(symbols|additive-symbols|prefix|suffix|negative|pad)$/.test(descriptor) ? /harbor/i.test(shownText(value)) : /^(system|fallback)$/.test(descriptor) && value.split(/\s+/).some(/** Follows one named style. */ (next) => counterShows(next, new Set([...seen, name]))));
+  // A counter style draws its symbols and affixes, and those of each style its `system: extends` or `fallback` names, joined in any
+  // order as a numeric, alphabetic or additive style joins its symbols, so pieces that spell Harbor together are reported.
+  const drawn = /** Lists the texts the counter style `name` draws, `seen` naming the styles already followed. */ (name, seen) =>
+    seen.has(name)
+      ? []
+      : (counters.get(name) ?? []).flatMap(/** Lists one descriptor's texts, or those of the styles it names. */ ([descriptor, value]) =>
+          /^(symbols|additive-symbols|prefix|suffix|negative|pad)$/.test(descriptor) ? symbolTexts(value) : /^(system|fallback)$/.test(descriptor) ? value.split(/\s+/).flatMap(/** Follows one named style. */ (next) => drawn(next, new Set([...seen, name]))) : []);
   // A property read again while its own value is replaced is a cycle; CSS then uses only its fallback.
   const texts = /** Lists each text a value can show, every `var()` replaced in turn, with `open` naming properties being replaced. */ (value, open) => {
     const at = callAt(value, "var");
@@ -282,7 +324,7 @@ export function harborValue(rules) {
   };
   return /** Tells whether some text the value can show names Harbor, each `attr()` read from `element` when one is given. */ (value, element) =>
     texts(value, new Set()).some(/** Searches one text and each counter style it names. */ (text) =>
-      /harbor/i.test(shownText(element ? withAttributes(text, element) : text)) || unquoted(text).split(/[\s,()]+/).some(/** Reads one word as a counter style's name. */ (name) => counterShows(name, new Set())));
+      /harbor/i.test(shownText(element ? withAttributes(text, element) : text)) || styleNames(text).some(/** Reads one counter style the text uses. */ (name) => joins(drawn(name, new Set()), "harbor")));
 }
 
 /** A property that renders its value as text: `content`, `quotes` or a list marker. */

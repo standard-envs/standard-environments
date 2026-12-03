@@ -84,6 +84,13 @@ test("a brace inside a string, comment or unquoted url() leaves its rule whole",
   ]);
   const page = ["x.html", '<html><body><footer><a href="/x">x</a></footer></body></html>'];
   assert.deepEqual(footerReach(harborAim, css, [page]), ["x.html: footer::after"]);
+  // An escaped brace is text too, so `\}` in a custom property neither ends its rule nor hides the Harbor after it.
+  const escaped = '.a\\{ { --x: \\}; } footer::after { --y: \\}; content: "Harbor" }';
+  assert.deepEqual(styleRules(escaped), [
+    { selectors: [".a\\{"], body: " --x: \\}; " },
+    { selectors: ["footer::after"], body: ' --y: \\}; content: "Harbor" ' },
+  ]);
+  assert.deepEqual(footerReach(harborAim, escaped, [page]), ["x.html: footer::after"]);
 });
 
 /** Checks a nested rule keeps its declarations out of its parent's and reads its selector inside the parent's, an at-rule nested in a
@@ -203,18 +210,49 @@ test("a counter style shows Harbor through each descriptor that draws text", () 
   for (const [name] of styles) assert.equal(harbor(`counter(n, ${name})`), !["loop", "plain"].includes(name), name);
 });
 
-/** Checks footerReach reads each `attr()` from the footer element a rule reaches, or its fallback where that element has no such
- * attribute, does not decode an escape in the attribute's text, and leaves `attr(` inside a string as text. */
+/** Checks a counter style whose pieces spell Harbor only when joined is reported: a prefix and a symbol, a style and the one it
+ * extends, a numeric style's digits and an additive style's symbols, while pieces that spell "Harbour" pass. */
+test("a counter style whose symbols and affixes spell Harbor only together is reported", () => {
+  const harbor = harborValue(
+    styleRules(
+      '@counter-style a { system: cyclic; prefix: "Har"; symbols: "bor" } @counter-style b { system: cyclic; symbols: "bor" } @counter-style c { system: extends b; prefix: "Har" } ' +
+        '@counter-style d { system: numeric; symbols: "bor" "Har" } @counter-style e { system: additive; additive-symbols: 2 "Ha", 1 rb, 1 "or" } @counter-style f { symbols: "Har" "bour" }',
+    ),
+  );
+  assert.deepEqual(["a", "b", "c", "d", "e", "f"].filter(/** Keeps a style that shows Harbor. */ (name) => harbor(name)), ["a", "c", "d", "e"]);
+});
+
+/** Checks a `@counter-style` name written with escapes, with or without the space that ends one, and in any case, is read as the name
+ * a value or another style's `extends` uses. */
+test("a counter style named with escapes is matched to its use", () => {
+  const css =
+    '@counter-style m\\61 rk { symbols: "Harbor" } @counter-style T\\61G { symbols: "Harbor" } @counter-style b\\000061 r { symbols: "Harbor" } ' +
+    '@counter-style lead { system: extends m\\61 rk } @counter-style plain { symbols: "*" }';
+  const harbor = harborValue(styleRules(css));
+  assert.deepEqual(["mark", "tag", "bar", "lead", "plain"].map(/** Checks one use. */ (name) => harbor(name)), [true, true, true, true, false]);
+});
+
+/** Checks `counter()` and `counters()` read their first argument as the counter's own name, and a string as text, so a counter or
+ * string named like a style that shows Harbor passes, while a style named in the style argument is reported. */
+test("a counter() or counters() call uses only its style argument as a counter style", () => {
+  const harbor = harborValue(styleRules('@counter-style item { system: cyclic; symbols: "Harbor" }'));
+  const values = ["counter(item)", 'counters(item, ".")', "counter( item )", 'counter(n) "." counter(item)', '"item"', "counter(n, item)", 'counters(n, ".", item)'];
+  assert.deepEqual(values.map(/** Checks one value. */ (value) => harbor(value)), [false, false, false, false, false, true, true]);
+});
+
+/** Checks footerReach reads each `attr()`, in any case, from the footer element a rule reaches, or its fallback where that element has
+ * no such attribute, does not decode an escape in the attribute's text, and leaves `attr(` inside a string as text. */
 test("a footer rule's attr() is read from each element the rule reaches", () => {
   const css = [
     'footer a::after { content: attr(title) "bor" }',
+    'footer nav a::after { content: ATTR( Title ) "bor" }',
     'nav::before { content: attr(data-label, "Har") "bor" }',
     'footer [href="/y"]::before { content: attr(title) "bor" }',
     'footer [href="/z"]::before { content: attr(title) }',
     'footer a::marker { content: "attr(title)" "bor" }',
   ].join(" ");
   const page = ["x.html", '<html><body><footer><nav><a href="/x" title="Har">x</a><a href="/y" title="Port">y</a><a href="/z" title="\\48 arbor">z</a></nav></footer></body></html>'];
-  assert.deepEqual(footerReach(harborAim, css, [page]), ["x.html: footer a::after", "x.html: nav::before"]);
+  assert.deepEqual(footerReach(harborAim, css, [page]), ["x.html: footer a::after", "x.html: footer nav a::after", "x.html: nav::before"]);
 });
 
 /** Checks footerReach reads a `::marker`, which shows generated content on a list item, and a property name written with escapes. */
