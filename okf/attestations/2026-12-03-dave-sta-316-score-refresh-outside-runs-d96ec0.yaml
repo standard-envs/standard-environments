@@ -123,3 +123,17 @@
   status: unknown
   method: "Dependency-only: named because cli.py changed (users set-role drains its score rows after its commit). Searched each note for set-role, set_role, users set, _run_users, drain_queued, score drain and drain starter; the hits in live-events, run-outcome-classification, security-threat-model and dataset-taxonomy-publication describe the score drain in general or API keys, none the set-role command. The rest of each note was not read."
   details: "No change to what these notes describe."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/dave-sta-316-score-refresh-outside-runs"
+  at: "2026-12-03T11:08:39.393516Z"
+  kind: reread
+  status: pass
+  method: "worker-loop.md: re-read the 'Three cases still project in the commit' sentence against score_projection.project_pending and cli._run_users_set_role (set_score_drain_starter(_leave_queued), cleared in finally, drain_queued after commit). analyze-board.md: re-read the access-trigger paragraph's one-time pass sentence against QUEUE_MEMBERS and upgrade() in 20261202_benchmark_access_marks_boards.py, and the member-edit sentence. The rest of each note was not re-read."
+  details: "set-role is no longer a no-starter example: it waits through its commit and drains after; the upgrade queues each family a custom benchmark holds or its groups' slots name once, drain-only."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave-sta-316-score-refresh-outside-runs"
+  at: "2026-12-03T11:08:39.393516Z"
+  kind: reread
+  status: pass
+  method: "worker-loop.md: re-read the 'Three cases still project in the commit' sentence against score_projection.project_pending and cli._run_users_set_role (set_score_drain_starter(_leave_queued), cleared in finally, drain_queued after commit). analyze-board.md: re-read the access-trigger paragraph's one-time pass sentence against QUEUE_MEMBERS and upgrade() in 20261202_benchmark_access_marks_boards.py, and the member-edit sentence. The rest of each note was not re-read."
+  details: "set-role is no longer a no-starter example: it waits through its commit and drains after; the upgrade queues each family a custom benchmark holds or its groups' slots name once, drain-only."

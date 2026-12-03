@@ -58,8 +58,8 @@ async def test_the_queue_read_selects_the_fields_routing_reads() -> None:
 
 
 async def test_drain_only_rows_project_inline_without_a_starter() -> None:
-    """A process that names no drain starter, such as `ge users set-role`, projects in
-    its commit, since nothing else would."""
+    """A process that names no drain starter, such as a migration or a script, projects
+    in its commit, since nothing else would."""
     rows = [Row(1, "org", "task", None, True, True, True)]
     request, drain = await _project(rows, starter=False)
 
