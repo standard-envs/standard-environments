@@ -52,6 +52,12 @@ from ge_api.services.human_review_bindings import review_binding
 from ge_api.services.owner_trust import TrustRefused, trust_task
 from ge_api.services.private_versions import follow_pushed_version
 from ge_api.services.repo_blobs import CopiedBlob, copy_blob, kept_blobs, record_blob
+from ge_api.services.repo_import_pointers import (
+    allowed_pointer_manifests,
+    expand_pointers,
+    parse_folder_pointers,
+    parse_kept_pointers,
+)
 from ge_api.services.repo_sources import (
     ManifestReport,
     commit_tree,
@@ -77,11 +83,7 @@ from ge_core.github_app import (
     TreeEntry,
 )
 from ge_core.human_review import ReviewSettings
-from ge_core.layer_manifest import (
-    LayerEntry,
-    decode_layer_manifest,
-    read_layer_manifest,
-)
+from ge_core.layer_manifest import LayerEntry
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -96,10 +98,9 @@ from ge_core.repo_tasks import (
     POINTER_SUFFIX,
     REGULAR_MODES,
     FolderFiles,
+    StorePointer,
     at_or_under,
     folder_files,
-    parse_pointer,
-    pointed_files,
     task_folders,
 )
 from ge_core.secret_scan import (
@@ -109,7 +110,7 @@ from ge_core.secret_scan import (
     platform_key,
     scan_rules,
 )
-from ge_core.storage_stream import TooLarge, run_blocking
+from ge_core.storage_stream import TooLarge
 
 logger = logging.getLogger(__name__)
 
@@ -598,54 +599,6 @@ async def _keep_copy(
     await session.commit()
 
 
-async def _pointer_bytes(
-    storage: ObjectStorage, entry: TreeEntry, kept: Mapping[str, StoredObject]
-) -> bytes:
-    """A pointer file's bytes from its stored copy."""
-    # Review note (PR 1288): a prefix read, unverified; only an object altered in the
-    # store could differ from its digest, and every run's read checks each digest.
-    stored = kept[entry.sha]
-    if stored.size_bytes == 0:
-        return b""
-    return await storage.get_prefix(stored.digest, stored.size_bytes)
-
-
-async def _pointed(
-    storage: ObjectStorage,
-    files: Sequence[TreeEntry],
-    kept: Mapping[str, StoredObject],
-) -> dict[str, TreeEntry]:
-    """The files the folder's `*.cas.toml` pointers name in the content store, by path;
-    ValueError for a bad pointer, a missing manifest or a path git already holds."""
-    committed = {entry.path for entry in files}
-    found: dict[str, TreeEntry] = {}
-    for entry in files:
-        if not entry.path.endswith(POINTER_SUFFIX):
-            continue
-        pointer = parse_pointer(entry.path, await _pointer_bytes(storage, entry, kept))
-        # Review note (eval cases plan, principal-approved 2026-10-14): no owner check;
-        # the store keys everything by sha256, so naming one takes knowing its digest.
-        # An owner check would need a new record of who staged each manifest.
-        try:
-            manifest = await read_layer_manifest(storage, pointer.manifest)
-        except FileNotFoundError as exc:
-            raise ValueError(
-                f"{entry.path}: {pointer.manifest} is not in the content store"
-            ) from exc
-        # On the blocking pool: a 100,000-entry manifest takes about a second of CPU.
-        decoded = await run_blocking(decode_layer_manifest, manifest)
-        for named in pointed_files(entry.path, pointer, decoded):
-            if named.path in committed or named.path in found:
-                raise ValueError(
-                    f"{named.path} is both committed and named by a pointer"
-                )
-            found[named.path] = named
-            # The bundle's own entry cap, met here so no later manifest is read.
-            if len(committed) + len(found) > MAX_BUNDLE_ENTRIES:
-                raise ValueError(f"bundle has more than {MAX_BUNDLE_ENTRIES} entries")
-    return found
-
-
 def _layer(entry: TreeEntry) -> LayerEntry:
     """A tree entry as a layer entry by git sha, for limits read off the tree."""
     return LayerEntry(entry.path, entry.sha, entry.size, mode=REGULAR_MODES[entry.mode])
@@ -747,6 +700,29 @@ async def read_folder(
             session, source.source_id, (entry.sha for entry in listing.files)
         )
         await session.commit()
+        parsed_pointers = await parse_folder_pointers(
+            storage,
+            github,
+            token,
+            source.full_name,
+            listing.files,
+            kept,
+            reads=reads,
+        )
+        pointed: dict[str, TreeEntry] = {}
+        if parsed_pointers:
+            allowed = await allowed_pointer_manifests(
+                session,
+                source.owner_id,
+                {pointer.manifest for _, pointer in parsed_pointers},
+            )
+            await session.commit()
+            pointed = await expand_pointers(
+                storage,
+                {entry.path for entry in listing.files},
+                parsed_pointers,
+                allowed,
+            )
         missing = {e.sha: e for e in listing.files if e.sha not in kept}
         scanned = {e.sha for e in listing.files if not _is_archive(e.path)}
         kept |= await _copy_blobs(
@@ -760,7 +736,6 @@ async def read_folder(
             key_prefix,
             reads,
         )
-        pointed = await _pointed(storage, listing.files, kept)
         entries = [
             LayerEntry(e.path, kept[e.sha].digest, e.size, mode=REGULAR_MODES[e.mode])
             for e in listing.files
@@ -995,7 +970,7 @@ async def prefetch_blobs(
         reads,
         skip_refused=True,
     )
-    await _scan_pointed(session, storage, listed, kept, key_prefix)
+    await _scan_pointed(session, storage, source.owner_id, listed, kept, key_prefix)
 
 
 def _by_folder(
@@ -1027,18 +1002,36 @@ def _by_folder(
 async def _scan_pointed(
     session: AsyncSession,
     storage: ObjectStorage,
+    owner_id: str,
     listed: Mapping[str, Sequence[TreeEntry]],
     kept: Mapping[str, StoredObject],
     key_prefix: str,
 ) -> None:
     """Check once, one folder at a time, the files the page's pointers name that have
     no verdict yet; a folder its own read would refuse is skipped for that read."""
+    ready: list[
+        tuple[str, Sequence[TreeEntry], list[tuple[TreeEntry, StorePointer]]]
+    ] = []
+    manifests: set[str] = set()
     for folder, files in listed.items():
         pointers = [e for e in files if e.path.endswith(POINTER_SUFFIX)]
         if not pointers or any(e.sha not in kept for e in pointers):
             continue
         try:
-            named = await _pointed(storage, files, kept)
+            folder_parsed = await parse_kept_pointers(storage, pointers, kept)
+        except (ValueError, FileNotFoundError):
+            continue
+        manifests.update(pointer.manifest for _, pointer in folder_parsed)
+        ready.append((folder, files, folder_parsed))
+    if not ready:
+        return
+    allowed = await allowed_pointer_manifests(session, owner_id, manifests)
+    await session.commit()
+    for folder, files, folder_parsed in ready:
+        try:
+            named = await expand_pointers(
+                storage, {entry.path for entry in files}, folder_parsed, allowed
+            )
             _check_limits([_layer(e) for e in [*files, *named.values()]])
         except (ValueError, FileNotFoundError, TooLarge, UploadRefused):
             continue
