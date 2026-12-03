@@ -406,6 +406,7 @@ def test_a_plugin_test_selects_its_own_plugin_suite_without_going_full():
     selected = plan(["packages/plugins/alert-triage/tests/test_eval_world_sources.py"])
     assert selected["mode"] == "touched PR surfaces"
     assert selected["unmapped"] == []
+    assert selected["python"] is True
     assert selected["matrix"]["include"] == [
         {"surface": "plugins", "paths": "packages/plugins/alert-triage/tests"}
     ]
