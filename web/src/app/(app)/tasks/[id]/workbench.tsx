@@ -561,7 +561,7 @@ export function Workbench({
               <TaskFiles task={task} devUserId={identity.userId} initialFile={initialFile} />
             </TaskPageSection>
             <TaskPageSection id="runs" label="Runs" root={definitionPane} lazy focused={openView === "runs"}>
-              <TaskRunsSection task={task} devUserId={identity.userId} />
+              <TaskRunsSection task={task} devUserId={identity.userId} scrollRoot={definitionPane} />
             </TaskPageSection>
             <TaskPageSection id="gate" label="Gate checks" root={definitionPane} focused={openView === "gate"}>
               <TaskGateEvidence task={task} />

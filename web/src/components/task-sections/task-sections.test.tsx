@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { StrictMode, type ReactElement } from "react";
+import { createRef, StrictMode, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GateCheck, Task } from "@/contracts";
@@ -17,6 +17,7 @@ import {
   TaskEnvironment,
   TaskFiles,
   TaskGateEvidence,
+  TaskPageSection,
   TaskRunsSection,
 } from "./task-sections";
 
@@ -204,6 +205,7 @@ beforeEach(() => {
 afterEach(() => {
   Reflect.deleteProperty(Element.prototype, "getAnimations");
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 it("heads each section with its plain label and counts, as the instruction and criteria headers do", async () => {
@@ -420,7 +422,10 @@ describe("TaskRunsSection", () => {
     expect(await screen.findByText("claude-code")).toBeInTheDocument();
     expect(screen.getByText(/claude-sonnet-5 · 16 steps · 21 calls/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open claude-code run" })).toHaveAttribute("href", "/bench/corpus-trial-1");
-    expect(datasetApi.fetchTaskRuns).toHaveBeenCalledWith(TASK_ID, DIGEST, expect.anything());
+    expect(datasetApi.fetchTaskRuns).toHaveBeenCalledWith(
+      expect.objectContaining({ id: TASK_ID, org: "mercor", name: "apex-0001" }),
+      expect.anything(),
+    );
   });
 
   /** A run row shows the version it ran on, and the header counts runs of every version. */
@@ -438,6 +443,38 @@ describe("TaskRunsSection", () => {
     expect(screen.getByText(/^3 runs/)).toBeInTheDocument();
   });
 
+  it("includes the older page in the run count, mean duration and recorded cost", async () => {
+    const recent = Array.from({ length: 50 }, (_, index) => ({
+      trial_id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+      task_id: TASK_ID,
+      task_version: 2,
+      agent_name: "codex",
+      model_name: "gpt-6.1-sol",
+      exception_type: null,
+      started_at: "2026-11-20T12:00:00Z",
+      finished_at: "2026-11-20T12:01:00Z",
+      cost_usd: 1,
+    }));
+    const older = {
+      ...recent[0],
+      trial_id: "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+      task_id: "b6ba3404-be9b-4d25-acbb-5c82a1f4bc16",
+      task_version: 1,
+      started_at: "2026-10-01T12:00:00Z",
+      finished_at: "2026-10-01T12:52:00Z",
+      cost_usd: 5,
+    };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.includes("/versions?")) return Response.json({ items: [], total: 0, limit: 50, offset: 0 });
+      const offset = Number(new URL(url, "https://example.test").searchParams.get("offset"));
+      return Response.json({ items: [...recent, older].slice(offset, offset + 50), total: 51, limit: 50, offset });
+    }));
+    show(<TaskRunsSection task={task()} devUserId={USER} />);
+
+    expect(await screen.findByText(/^(50|51) runs · mean/)).toHaveTextContent("51 runs · mean 2:00 · $55.00");
+    expect(screen.getByText("v1")).toBeInTheDocument();
+  });
+
   it("states who can see runs and routes to the runs surface when there are none", async () => {
     vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(NO_RUNS);
     show(<TaskRunsSection task={task()} devUserId={USER} />);
@@ -445,6 +482,19 @@ describe("TaskRunsSection", () => {
     expect(await screen.findByText("No visible runs")).toBeInTheDocument();
     expect(screen.getByText(/everyone’s runs for a public task/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Browse all runs/ })).toHaveAttribute("href", "/runs");
+  });
+
+  it("reloads the run history when the reader tries again after a failed load", async () => {
+    const load = vi.spyOn(datasetApi, "fetchTaskRuns")
+      .mockRejectedValueOnce(new datasetApi.DatasetRequestError("Service unavailable", 503))
+      .mockResolvedValueOnce(runs());
+    show(<TaskRunsSection task={task()} devUserId={USER} />);
+
+    expect(await screen.findByText("Runs unavailable")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByRole("table")).toBeVisible();
+    expect(load).toHaveBeenCalledTimes(2);
   });
 
   it("reads a reviewed run's preference when its grader wrote no reward", async () => {
@@ -529,6 +579,151 @@ describe("TaskRunsSection", () => {
     const [solved, unsolved] = await screen.findAllByText("1.00");
     expect(unsolved.className).not.toBe(solved.className);
     expect(screen.getByText("0.98").className).toBe(unsolved.className);
+  });
+
+  it("reads analysis and job details only when a run row comes near", async () => {
+    const near = analyzable(USER).items[0];
+    const far = {
+      ...near,
+      agent: "claude-code",
+      trialId: "7c2d4e10-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+      jobId: "6774db92-7c34-46c8-bf1e-341461258471",
+      href: "/trials/7c2d4e10-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+    };
+    let notify!: (entries: Pick<IntersectionObserverEntry, "target" | "isIntersecting">[]) => void;
+    const observe = vi.fn();
+    const observer = { observe, unobserve: vi.fn(), disconnect: vi.fn() };
+    vi.stubGlobal("IntersectionObserver", vi.fn(function MockObserver(callback: typeof notify) {
+      notify = callback;
+      return observer;
+    }));
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [near, far] });
+    const history = vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
+    const trial = vi.spyOn(trialStream, "fetchTrialAnalysis").mockResolvedValue(null);
+    const jobRead = vi.mocked(api.fetchJob);
+    stubLaunchOptions();
+    show(<TaskRunsSection task={task()} devUserId={USER} />);
+
+    const nearRow = (await screen.findByRole("link", { name: "Open codex run" })).closest("tr")!;
+    const farRow = screen.getByRole("link", { name: "Open claude-code run" }).closest("tr")!;
+    expect(history).not.toHaveBeenCalled();
+    expect(trial).not.toHaveBeenCalled();
+    expect(jobRead).not.toHaveBeenCalled();
+    expect(observe).toHaveBeenCalledWith(nearRow);
+    expect(observe).toHaveBeenCalledWith(farRow);
+
+    act(() => notify([
+      { target: nearRow, isIntersecting: true },
+      { target: farRow, isIntersecting: false },
+    ]));
+
+    expect(await within(nearRow).findByRole("button", { name: "SE analyze" })).toBeVisible();
+    expect(history).toHaveBeenCalledExactlyOnceWith({ kind: "jobs", jobIds: [JOB_ID] }, expect.anything());
+    expect(trial).toHaveBeenCalledExactlyOnceWith(near.trialId);
+    expect(jobRead).toHaveBeenCalledExactlyOnceWith(JOB_ID);
+    expect(within(farRow).queryByRole("button", { name: "SE analyze" })).toBeNull();
+  });
+
+  it("scrolls to the linked Harbor report after a run row grows", async () => {
+    const linked = analyzable(USER).items[0];
+    const analysisId = "40d7460c-4d0f-48e1-b2d8-a9ea175f9a2e";
+    const initialUrl = window.location.href;
+    const scrollIntoView = vi.fn();
+    vi.stubGlobal("IntersectionObserver", class {
+      observe = vi.fn();
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    });
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [runs().items[0], linked] });
+    vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
+    vi.spyOn(trialStream, "fetchTrialAnalysis").mockResolvedValue(null);
+    const attempt = vi.spyOn(trialStream, "fetchTrialAnalysisAttempt").mockResolvedValue({
+      jobId: analysisId, sourceTrialId: linked.trialId, status: "succeeded",
+      agent: "codex", model: "gpt-5.4-mini", reportAvailable: true, report: null, error: null,
+    });
+    const reportBody = Promise.withResolvers<string>();
+    const report = vi.spyOn(trialStream, "fetchTrialAnalysisReport").mockReturnValue(reportBody.promise);
+    stubLaunchOptions();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    window.history.replaceState(null, "", `?analysisTrial=${linked.trialId}&analysis=${analysisId}`);
+
+    try {
+      const pane = createRef<HTMLDivElement>();
+      show(
+        <div ref={pane}>
+          <TaskPageSection id="runs" label="Runs" root={pane} focused>
+            <TaskRunsSection task={task()} devUserId={USER} scrollRoot={pane} />
+          </TaskPageSection>
+        </div>,
+      );
+
+      const row = (await screen.findByRole("link", { name: "Open codex run" })).closest("tr")!;
+      expect(scrollIntoView.mock.contexts[0]).toBe(screen.getByRole("region", { name: "Runs" }));
+
+      await waitFor(() => expect(report).toHaveBeenCalledWith(linked.trialId, analysisId));
+      const panel = await screen.findByRole("region", { name: "Harbor analysis" });
+      expect(scrollIntoView.mock.contexts).not.toContain(panel);
+      row.style.height = "180px";
+      reportBody.resolve("## Saved Harbor report");
+
+      expect(await within(panel).findByRole("heading", { name: "Saved Harbor report" })).toBeVisible();
+      expect(scrollIntoView.mock.contexts.at(-1)).toBe(panel);
+      expect(scrollIntoView.mock.contexts).not.toContain(row);
+      expect(attempt).toHaveBeenCalledWith(linked.trialId, analysisId);
+    } finally {
+      window.history.replaceState(null, "", initialUrl);
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    }
+  });
+
+  it("restores a newly linked offscreen Harbor report on popstate", async () => {
+    const near = { ...analyzable(USER).items[0], jobId: null };
+    const linkedId = "7c2d4e10-1d3f-4a52-9a1e-1b0a0c0d0e0f";
+    const linked = { ...near, agent: "claude-code", trialId: linkedId, href: `/trials/${linkedId}` };
+    const analysisId = "40d7460c-4d0f-48e1-b2d8-a9ea175f9a2e";
+    const initialUrl = window.location.href;
+    const scrollIntoView = vi.fn();
+    let notify!: (entries: Pick<IntersectionObserverEntry, "target" | "isIntersecting">[]) => void;
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(callback: typeof notify) { notify = callback; }
+      observe = vi.fn();
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    });
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [near, linked] });
+    vi.spyOn(trialStream, "fetchTrialAnalysis").mockResolvedValue(null);
+    vi.spyOn(trialStream, "fetchTrialAnalysisHistory").mockResolvedValue({ items: [], total: 0 });
+    const attempt = vi.spyOn(trialStream, "fetchTrialAnalysisAttempt").mockResolvedValue({
+      jobId: analysisId, sourceTrialId: linkedId, status: "succeeded",
+      agent: "claude-code", model: "claude-sonnet-5", reportAvailable: true, report: null, error: null,
+    });
+    const report = vi.spyOn(trialStream, "fetchTrialAnalysisReport").mockResolvedValue("## Report restored on navigation");
+    Element.prototype.scrollIntoView = scrollIntoView;
+
+    try {
+      show(<TaskRunsSection task={task()} devUserId={USER} />);
+      const nearRow = (await screen.findByRole("link", { name: "Open codex run" })).closest("tr")!;
+      const linkedRow = screen.getByRole("link", { name: "Open claude-code run" }).closest("tr")!;
+      act(() => notify([{ target: nearRow, isIntersecting: true }]));
+      await userEvent.click(await within(nearRow).findByRole("button", { name: /^History/ }));
+      const previousPanel = await screen.findByRole("region", { name: "Harbor analysis" });
+      expect(within(linkedRow).queryByRole("button", { name: "Analyze" })).toBeNull();
+      expect(attempt).not.toHaveBeenCalled();
+
+      act(() => {
+        window.history.replaceState(null, "", `?analysisTrial=${linkedId}&analysis=${analysisId}`);
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+
+      expect(await screen.findByRole("heading", { name: "Report restored on navigation" })).toBeVisible();
+      expect(previousPanel).not.toBeInTheDocument();
+      expect(within(linkedRow).getByRole("button", { name: "Analyze" })).toBeVisible();
+      expect(report).toHaveBeenCalledWith(linkedId, analysisId);
+      expect(scrollIntoView.mock.contexts.at(-1)).toBe(screen.getByRole("region", { name: "Harbor analysis" }));
+    } finally {
+      window.history.replaceState(null, "", initialUrl);
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    }
   });
 
   it("offers SE analyze on the run's job to the person who launched it", async () => {

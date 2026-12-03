@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { Task } from "@/contracts";
@@ -13,6 +14,7 @@ import * as lanesApi from "@/data/run-groups-client";
 import { IdentityProvider } from "@/lib/identity";
 import type { TaskSection } from "@/lib/task-links";
 
+import TaskWorkbenchPage from "./page";
 import { Workbench } from "./workbench";
 
 const navigation = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
@@ -64,7 +66,7 @@ function scrollNear(section: string) {
 }
 
 /** Mounts the real task page with hermetic API seams. */
-function renderTaskPage(task: Task = TASK, options: { view?: TaskSection; file?: string } = {}) {
+function renderTaskPage(task: Task = TASK, options: { view?: TaskSection; file?: string; workbench?: ReactElement } = {}) {
   vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockResolvedValue({ task, criteria: { aggregation: "weighted_mean", criteria: [] } });
   vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [] });
   vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue([
@@ -85,7 +87,7 @@ function renderTaskPage(task: Task = TASK, options: { view?: TaskSection; file?:
   const page = (file?: string) => (
     <IdentityProvider initialIdentity={{ userId: VIEWER, displayName: "Viewer", role: "contributor", canReview: false }}>
       <QueryClientProvider client={client}>
-        <Workbench taskId={TASK_ID} initialView={options.view} initialFile={file} />
+        {options.workbench ?? <Workbench taskId={TASK_ID} initialView={options.view} initialFile={file} />}
       </QueryClientProvider>
     </IdentityProvider>
   );
@@ -150,10 +152,35 @@ it("reads the bundle manifest and the runs only once their sections come near", 
   await waitFor(() => expect(datasetApi.fetchTaskManifest).toHaveBeenCalledWith(TASK_ID, expect.anything()));
   expect(datasetApi.fetchTaskRuns).not.toHaveBeenCalled();
 
+  vi.mocked(datasetApi.fetchTaskRuns).mockResolvedValue({ items: [{
+    trialId: "run-1",
+    agent: "codex",
+    model: null,
+    taskVersion: 3,
+    reward: null,
+    stepCount: null,
+    toolCallCount: null,
+    durationMs: null,
+    costUsd: null,
+    exceptionType: null,
+    attemptOutcome: null,
+    attemptFailure: null,
+    startedAt: null,
+    finishedAt: null,
+    source: "api",
+    canAnalyze: true,
+    href: "/trials/run-1",
+  }] });
   scrollNear("Runs");
-  await screen.findByText("No visible runs");
+  const row = (await screen.findByRole("link", { name: "Open codex run" })).closest("tr")!;
+  const rowObserver = FakeObserver.instances.find((item) => item.targets.includes(row));
+  expect(rowObserver?.options?.root).toBe(screen.getByTestId("task-definition-scroll"));
+  expect(rowObserver?.options?.rootMargin).toBe("100px 0px");
   expect(datasetApi.fetchTaskRuns).toHaveBeenCalledTimes(1);
-  expect(datasetApi.fetchTaskRuns).toHaveBeenCalledWith(TASK_ID, DIGEST, expect.anything());
+  expect(datasetApi.fetchTaskRuns).toHaveBeenCalledWith(
+    expect.objectContaining({ id: TASK_ID, org: TASK.org, name: TASK.name }),
+    expect.anything(),
+  );
 });
 
 it("opens at a cited file in the Files section from ?view=files&file=", async () => {
@@ -163,6 +190,18 @@ it("opens at a cited file in the Files section from ?view=files&file=", async ()
   expect(await within(files).findByLabelText("Preview a/b.md")).toHaveTextContent("# cited");
   expect(scrolledTo()).toEqual([files]);
   expect(datasetApi.fetchTaskFile).toHaveBeenCalledWith(TASK_ID, "a/b.md", expect.anything());
+});
+
+it("opens Runs for a saved Harbor analysis link without a section view", async () => {
+  const workbench = await TaskWorkbenchPage({
+    params: Promise.resolve({ id: TASK_ID }),
+    searchParams: Promise.resolve({ analysis: "saved-analysis", analysisTrial: "source-trial" }),
+  });
+  renderTaskPage(TASK, { workbench });
+
+  const runs = await screen.findByRole("region", { name: "Runs" });
+  expect(scrolledTo()).toContain(runs);
+  expect(await within(runs).findByText("No visible runs")).toBeVisible();
 });
 
 it("names the task by its title beside the slug", async () => {

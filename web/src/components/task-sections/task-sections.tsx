@@ -23,6 +23,7 @@ import { AnalyzeControl } from "@/components/analyze-control";
 import { LeaderboardUnrecordedNotice } from "@/components/leaderboard-unrecorded-notice";
 import { SourceBrowser } from "@/components/source-browser";
 import { TrialAnalysisControl } from "@/components/trial-analysis-control";
+import { Button } from "@/components/ui/button";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import type { GateCheck, QualityCheckCriterion, Task } from "@/contracts";
 import { fetchJob } from "@/data/client";
@@ -361,35 +362,144 @@ function statusLabel(status: GateCheck["status"]) {
 }
 
 /** The runs of this task across its versions that the viewer may read, with outcome, cost and trace links. */
-export function TaskRunsSection({ task, devUserId }: { task: Task; devUserId: string }) {
-  const runs = useTaskRuns(task.id, task.digest, devUserId, true);
-  return <div className={styles.root}><RunsWorkspace runs={runs} devUserId={devUserId} /></div>;
+export function TaskRunsSection({ task, devUserId, scrollRoot }: {
+  task: Task;
+  devUserId: string;
+  scrollRoot?: RefObject<HTMLElement | null>;
+}) {
+  const runs = useTaskRuns(task, devUserId, true);
+  return <div className={styles.root}><RunsWorkspace runs={runs} devUserId={devUserId} scrollRoot={scrollRoot} /></div>;
 }
 
 /** The visible runs' header counts and table, or why they are unavailable. */
-function RunsWorkspace({ runs, devUserId }: { runs: ReturnType<typeof useTaskRuns>; devUserId: string }) {
-  if (runs.error) return <div className={styles.workspace}><EmptyCopy icon={<XCircle />} title="Runs unavailable" body={runs.error.message} /></div>;
+function RunsWorkspace({ runs, devUserId, scrollRoot }: {
+  runs: ReturnType<typeof useTaskRuns>;
+  devUserId: string;
+  scrollRoot?: RefObject<HTMLElement | null>;
+}) {
+  if (runs.error) {
+    return (
+      <div className={styles.workspace}>
+        <EmptyCopy icon={<XCircle />} title="Runs unavailable" body={runs.error.message} action={
+          <Button type="button" size="sm" disabled={runs.isFetching} onClick={() => void runs.refetch()}>
+            Try again
+          </Button>
+        } />
+      </div>
+    );
+  }
   if (!runs.data) return <div className={styles.workspace}><ExplorerLoading /></div>;
   const totalCost = retainedRunCostsLabel(runs.data.items);
   const durations = runs.data.items.filter((run) => run.durationMs !== null).map((run) => run.durationMs as number);
   const meanDuration = durations.length ? durations.reduce((sum, value) => sum + value, 0) / durations.length : null;
   const count = runs.data.items.length;
   const detail = count ? `${count} ${count === 1 ? "run" : "runs"} · mean ${meanDuration === null ? "—" : formatDuration(meanDuration)} · ${totalCost}` : undefined;
-  return <><SectionHeader label="Runs" detail={detail} /><div className={styles.workspace}>{count ? <RunsTable runs={runs.data} devUserId={devUserId} /> : <EmptyCopy icon={<Activity />} title="No visible runs" body="Your runs—and everyone’s runs for a public task—will appear here when available." action={<Link href="/runs">Browse all runs <ArrowUpRight size={14} /></Link>} />}</div></>;
+  return <><SectionHeader label="Runs" detail={detail} /><div className={styles.workspace}>{count ? <RunsTable runs={runs.data} devUserId={devUserId} scrollRoot={scrollRoot} /> : <EmptyCopy icon={<Activity />} title="No visible runs" body="Your runs—and everyone’s runs for a public task—will appear here when available." action={<Link href="/runs">Browse all runs <ArrowUpRight size={14} /></Link>} />}</div></>;
 }
 
 /** One row per visible run with its outcome, configuration, error, duration, cost and actions. */
-function RunsTable({ runs, devUserId }: { runs: TaskRuns; devUserId: string }) {
+function RunsTable({ runs, devUserId, scrollRoot }: {
+  runs: TaskRuns;
+  devUserId: string;
+  scrollRoot?: RefObject<HTMLElement | null>;
+}) {
   // Every row's Harbor analysis portals into one panel, so only the last one opened shows.
   const [harborTrial, setHarborTrial] = useState<string | null>(null);
   const [votesShown, setVotesShown] = useState<ReadonlySet<string>>(() => new Set());
+  const runRows = useRef<HTMLTableSectionElement>(null);
+  const [eagerActions] = useState(() => typeof IntersectionObserver === "undefined");
+  const [seenActions, setSeenActions] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    const body = runRows.current;
+    if (eagerActions || !body) return;
+    const observer = new IntersectionObserver((entries) => {
+      const near: string[] = [];
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const id = (entry.target as HTMLTableRowElement).dataset.pendingRunActions;
+        if (id) near.push(id);
+        observer.unobserve(entry.target);
+      }
+      if (near.length) setSeenActions((seen) => new Set([...seen, ...near]));
+    }, { root: scrollRoot?.current, rootMargin: "100px 0px" });
+    for (const row of body.querySelectorAll("tr[data-pending-run-actions]")) observer.observe(row);
+    return () => observer.disconnect();
+  }, [eagerActions, runs.items, scrollRoot]);
+
+  useEffect(() => {
+    /** A direct report link can load its row's analysis while the row is offscreen. */
+    function mountLinkedAnalysis(event?: PopStateEvent) {
+      const params = new URLSearchParams(window.location.search);
+      const trial = params.get("analysisTrial");
+      if (!trial || !params.get("analysis") || !runs.items.some((run) => run.canAnalyze && run.trialId === trial)) return;
+      if (!eagerActions) setSeenActions((seen) => seen.has(trial) ? seen : new Set([...seen, trial]));
+      if (event) setHarborTrial(trial);
+    }
+    mountLinkedAnalysis();
+    window.addEventListener("popstate", mountLinkedAnalysis);
+    return () => window.removeEventListener("popstate", mountLinkedAnalysis);
+  }, [eagerActions, runs.items]);
   /** Open or close one trial's votes row under its run. */
   const toggleVotes = (trialId: string) => setVotesShown((current) => {
     const next = new Set(current);
     if (next.has(trialId)) next.delete(trialId); else next.add(trialId);
     return next;
   });
-  return <><Card className={styles.runTableCard} variant="secondary"><Card.Content><table className={`${styles.nativeTable} ${styles.runTable}`}><thead><tr><th>Outcome</th><th>Agent configuration</th><th>Error</th><th>Duration</th><th>Cost</th><th /></tr></thead><tbody>{runs.items.map((run) => <Fragment key={run.trialId}><tr><td><span className={run.attemptOutcome === "failed" ? styles.rewardFail : preferenceLabel(run.humanPreference, run.reward) === null ? rewardClass(run.reward, run.solved) : `${rewardClass(run.reward, run.solved)} ${styles.rewardText}`}>{run.attemptOutcome === "failed" ? "Failed" : <PreferenceOrReward preference={run.humanPreference} trialId={run.trialId} reward={run.reward} votes={{ shown: votesShown.has(run.trialId), onToggle: () => toggleVotes(run.trialId) }}>{run.reward === null ? "—" : run.reward.toFixed(2)}</PreferenceOrReward>}</span>{run.reward !== null && run.rewardDimension && run.rewardDimension !== "reward" && preferenceLabel(run.humanPreference, run.reward) === null ? <small className={styles.rewardDimension}>{run.rewardDimension}</small> : null}<LeaderboardUnrecordedNotice reasons={run.leaderboardUnrecorded ? [run.leaderboardUnrecorded] : []} className="mt-1 max-w-[28ch]" /></td><td><strong>{run.agent}{run.taskVersion ? <Chip size="sm" className={styles.runVersion}><Chip.Label>v{run.taskVersion}</Chip.Label></Chip> : null}</strong><code>{displayModelName(run.model) ?? "no model"}{run.stepCount !== null ? ` · ${run.stepCount} steps` : ""}{run.toolCallCount !== null ? ` · ${run.toolCallCount} calls` : ""}</code></td><td><RunError run={run} /></td><td><Clock3 size={13} /> {run.durationMs === null ? "—" : formatDuration(run.durationMs)}</td><td><CircleDollarSign size={13} /> {retainedCostLabel(run.costUsd, run.retainedMetrics, "—")}</td><td><RunActions run={run} devUserId={devUserId} harborShown={harborTrial === null ? undefined : harborTrial === run.trialId} onHarborShow={() => setHarborTrial(run.trialId)} /></td></tr>{votesShown.has(run.trialId) ? <PreferenceVotesRow trialId={run.trialId} colSpan={6} /> : null}</Fragment>)}</tbody></table></Card.Content></Card><div id="harbor-task-analysis-panel" /></>;
+  return (
+    <>
+      <Card className={styles.runTableCard} variant="secondary">
+        <Card.Content>
+          <table className={`${styles.nativeTable} ${styles.runTable}`}>
+            <thead><tr><th>Outcome</th><th>Agent configuration</th><th>Error</th><th>Duration</th><th>Cost</th><th /></tr></thead>
+            <tbody ref={runRows}>
+              {runs.items.map((run) => {
+                const hasAnalysis = Boolean(run.jobId || run.canAnalyze);
+                const showActions = eagerActions || seenActions.has(run.trialId);
+                const preference = preferenceLabel(run.humanPreference, run.reward);
+                const grade = rewardClass(run.reward, run.solved);
+                const failed = run.attemptOutcome === "failed";
+                const rewardStyle = preference === null ? grade : `${grade} ${styles.rewardText}`;
+                const outcomeClass = failed ? styles.rewardFail : rewardStyle;
+                const rewardText = run.reward === null ? "—" : run.reward.toFixed(2);
+                return (
+                  <Fragment key={run.trialId}>
+                    <tr data-pending-run-actions={hasAnalysis && !showActions ? run.trialId : undefined}>
+                      <td>
+                        <span className={outcomeClass}>
+                          {failed ? "Failed" : (
+                            <PreferenceOrReward preference={run.humanPreference} trialId={run.trialId} reward={run.reward} votes={{ shown: votesShown.has(run.trialId), onToggle: () => toggleVotes(run.trialId) }}>
+                              {rewardText}
+                            </PreferenceOrReward>
+                          )}
+                        </span>
+                        {run.reward !== null && run.rewardDimension && run.rewardDimension !== "reward" && preference === null ? <small className={styles.rewardDimension}>{run.rewardDimension}</small> : null}
+                        <LeaderboardUnrecordedNotice reasons={run.leaderboardUnrecorded ? [run.leaderboardUnrecorded] : []} className="mt-1 max-w-[28ch]" />
+                      </td>
+                      <td>
+                        <strong>{run.agent}{run.taskVersion ? <Chip size="sm" className={styles.runVersion}><Chip.Label>v{run.taskVersion}</Chip.Label></Chip> : null}</strong>
+                        <code>{displayModelName(run.model) ?? "no model"}{run.stepCount !== null ? ` · ${run.stepCount} steps` : ""}{run.toolCallCount !== null ? ` · ${run.toolCallCount} calls` : ""}</code>
+                      </td>
+                      <td><RunError run={run} /></td>
+                      <td><Clock3 size={13} /> {run.durationMs === null ? "—" : formatDuration(run.durationMs)}</td>
+                      <td><CircleDollarSign size={13} /> {retainedCostLabel(run.costUsd, run.retainedMetrics, "—")}</td>
+                      <td>
+                        <div className={styles.runActions}>
+                          {showActions && hasAnalysis ? <RunAnalysisActions run={run} devUserId={devUserId} harborShown={harborTrial === null ? undefined : harborTrial === run.trialId} onHarborShow={() => setHarborTrial(run.trialId)} /> : null}
+                          <Link href={run.href} aria-label={`Open ${run.agent} run`} className={styles.traceLink}><ArrowUpRight size={16} /></Link>
+                        </div>
+                      </td>
+                    </tr>
+                    {votesShown.has(run.trialId) ? <PreferenceVotesRow trialId={run.trialId} colSpan={6} /> : null}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+        </Card.Content>
+      </Card>
+      <div id="harbor-task-analysis-panel" />
+    </>
+  );
 }
 
 /** Why a run errored: the platform's failure code when it classified one, else the exception; the tooltip has both. */
@@ -400,8 +510,8 @@ function RunError({ run }: { run: TaskRun }) {
   return <Chip color="warning" size="sm"><Chip.Label title={detail || undefined}>{label}</Chip.Label></Chip>;
 }
 
-/** A run's GE and Harbor analyze controls, GE's earlier reports to pick from, and its trace link. */
-function RunActions({ run, devUserId, harborShown, onHarborShow }: { run: TaskRun; devUserId: string; harborShown?: boolean; onHarborShow: () => void }) {
+/** A run's GE and Harbor analyze controls with access to earlier reports. */
+function RunAnalysisActions({ run, devUserId, harborShown, onHarborShow }: { run: TaskRun; devUserId: string; harborShown?: boolean; onHarborShow: () => void }) {
   const router = useRouter();
   const { identity, capabilities } = useIdentity();
   const [picked, setPicked] = useState<string>();
@@ -415,7 +525,7 @@ function RunActions({ run, devUserId, harborShown, onHarborShow }: { run: TaskRu
   });
   useLiveSubjects([job.data && !TERMINAL_JOB_STATUSES.has(job.data.status) && liveSubject.job(run.jobId)], jobKey);
   return (
-    <div className={styles.runActions}>
+    <>
       {run.jobId ? (
         <AnalyzeControl
           target={{ kind: "jobs", jobIds: [run.jobId] }}
@@ -428,6 +538,7 @@ function RunActions({ run, devUserId, harborShown, onHarborShow }: { run: TaskRu
       {run.canAnalyze ? (
         <TrialAnalysisControl
           panelTargetId="harbor-task-analysis-panel"
+          revealLinkedReport
           trialId={run.trialId}
           devUserId={devUserId}
           agent={run.agent}
@@ -437,10 +548,7 @@ function RunActions({ run, devUserId, harborShown, onHarborShow }: { run: TaskRu
           onShow={onHarborShow}
         />
       ) : null}
-      <Link href={run.href} aria-label={`Open ${run.agent} run`} className={styles.traceLink}>
-        <ArrowUpRight size={16} />
-      </Link>
-    </div>
+    </>
   );
 }
 

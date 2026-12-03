@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
@@ -26,6 +26,7 @@ export function TrialAnalysisControl({
   agent,
   title,
   panelTargetId,
+  revealLinkedReport,
   shown,
   onShow,
 }: {
@@ -35,6 +36,7 @@ export function TrialAnalysisControl({
   model: string | null;
   title?: string;
   panelTargetId?: string;
+  revealLinkedReport?: boolean;
   /** False hides this panel while a sibling control sharing the target shows its own. */
   shown?: boolean;
   /** Called when this control opens its panel, so the owner can hide the others. */
@@ -59,6 +61,7 @@ export function TrialAnalysisControl({
   const [offset, setOffset] = useState(0);
   const [credentialId, setCredentialId] = useState("");
   const [analysisModel, setAnalysisModel] = useState("");
+  const panelRef = useRef<HTMLElement>(null);
   const panelTarget = useSyncExternalStore(
     subscribeLocation,
     () => (panelTargetId ? document.getElementById(panelTargetId) : null),
@@ -85,11 +88,18 @@ export function TrialAnalysisControl({
     queryFn: () => fetchTrialAnalysisHistory(trialId, offset),
     enabled: historyOpen,
   });
+  const canReadReport = Boolean(value?.reportAvailable || value?.report);
   const report = useQuery({
     queryKey: [...key, "report", value?.jobId],
     queryFn: () => fetchTrialAnalysisReport(trialId, value!.jobId),
-    enabled: open && Boolean(value?.reportAvailable || value?.report),
+    enabled: open && canReadReport,
   });
+  const reportReady = selected.isError || (Boolean(value) && (!canReadReport || !report.isPending));
+  useEffect(() => {
+    if (revealLinkedReport && panelTarget && open && restoredId && pickedId === undefined && reportReady) {
+      panelRef.current?.scrollIntoView({ block: "start" });
+    }
+  }, [open, panelTarget, pickedId, reportReady, restoredId, revealLinkedReport]);
   const readiness = useQuery({
     queryKey: [...key, "readiness"],
     queryFn: () => fetchTrialAnalysisReadiness(trialId),
@@ -151,6 +161,7 @@ export function TrialAnalysisControl({
 
   const panel = open ? (
     <section
+      ref={panelRef}
       aria-label="Harbor analysis"
       className="w-full min-w-0 border-y border-border bg-panel p-4 text-left text-[13px]"
     >

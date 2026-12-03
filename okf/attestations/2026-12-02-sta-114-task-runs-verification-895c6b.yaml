@@ -1,0 +1,119 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:07:56.190677Z"
+  kind: reread
+  status: pass
+  method: "Read the task Runs and seed-guide passages against fetchTaskRuns, the two existing list routes and the three paging, totals and corpus regressions. The rest of each note was not re-read."
+  details: "The task page reads the complete visible trial history and joins bundled entries to the visibility-filtered task version history."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:07:56.190677Z"
+  kind: reread
+  status: pass
+  method: "Read the task Runs and seed-guide passages against fetchTaskRuns, the two existing list routes and the three paging, totals and corpus regressions. The rest of each note was not re-read."
+  details: "The task page reads the complete visible trial history and joins bundled entries to the visibility-filtered task version history."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:07:56.190677Z"
+  kind: reread
+  status: pass
+  method: "Read the task Runs and seed-guide passages against fetchTaskRuns, the two existing list routes and the three paging, totals and corpus regressions. The rest of each note was not re-read."
+  details: "The task page reads the complete visible trial history and joins bundled entries to the visibility-filtered task version history."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:07:58.018047Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for fetchTaskRuns, the task Runs section, all_versions, the version list route and bundled corpus. Checked the outcome and analysis passages that name the task page. No matched passage describes the paging or version join that changed. The notes were not read in full."
+  details: "The task page changes which visible rows it fetches. Existing trial outcomes, analysis controls and other reads keep their contracts."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:07:58.018047Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for fetchTaskRuns, the task Runs section, all_versions, the version list route and bundled corpus. Checked the outcome and analysis passages that name the task page. No matched passage describes the paging or version join that changed. The notes were not read in full."
+  details: "The task page changes which visible rows it fetches. Existing trial outcomes, analysis controls and other reads keep their contracts."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:07:58.018047Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for fetchTaskRuns, the task Runs section, all_versions, the version list route and bundled corpus. Checked the outcome and analysis passages that name the task page. No matched passage describes the paging or version join that changed. The notes were not read in full."
+  details: "The task page changes which visible rows it fetches. Existing trial outcomes, analysis controls and other reads keep their contracts."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:07:58.018047Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for fetchTaskRuns, the task Runs section, all_versions, the version list route and bundled corpus. Checked the outcome and analysis passages that name the task page. No matched passage describes the paging or version join that changed. The notes were not read in full."
+  details: "The task page changes which visible rows it fetches. Existing trial outcomes, analysis controls and other reads keep their contracts."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:07:58.018047Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for fetchTaskRuns, the task Runs section, all_versions, the version list route and bundled corpus. Checked the outcome and analysis passages that name the task page. No matched passage describes the paging or version join that changed. The notes were not read in full."
+  details: "The task page changes which visible rows it fetches. Existing trial outcomes, analysis controls and other reads keep their contracts."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:07:58.018047Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for fetchTaskRuns, the task Runs section, all_versions, the version list route and bundled corpus. Checked the outcome and analysis passages that name the task page. No matched passage describes the paging or version join that changed. The notes were not read in full."
+  details: "The task page changes which visible rows it fetches. Existing trial outcomes, analysis controls and other reads keep their contracts."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:07:58.018047Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for fetchTaskRuns, the task Runs section, all_versions, the version list route and bundled corpus. Checked the outcome and analysis passages that name the task page. No matched passage describes the paging or version join that changed. The notes were not read in full."
+  details: "The task page changes which visible rows it fetches. Existing trial outcomes, analysis controls and other reads keep their contracts."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:19:41.467750Z"
+  kind: reread
+  status: pass
+  method: "Read the REST inventory note against its generator and checked the regenerated path row for the task versions read."
+  details: "The existing GET /tasks/{org}/{name}/versions is now a page read through dataset-client.ts."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:36:09.139831Z"
+  kind: reread
+  status: pass
+  method: "Read the Runs error and retry behavior against useTaskRuns, createQueryClient, and the second-page 503 regression."
+  details: "The task Runs read inherits the shared client retry once on a failed load. The client does not retry a 403."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:46:28.522089Z"
+  kind: reread
+  status: pass
+  method: "Read the task history passages against the concurrent history reads and the regression cases for a new trial, a queued trial starting and a transient server error."
+  details: "Trial and version histories start together. An overlapping row ID or changing total fails the load and uses the shared retry."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:46:28.522089Z"
+  kind: reread
+  status: pass
+  method: "Read the task history passages against the concurrent history reads and the regression cases for a new trial, a queued trial starting and a transient server error."
+  details: "Trial and version histories start together. An overlapping row ID or changing total fails the load and uses the shared retry."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:46:30.142615Z"
+  kind: reread
+  status: pass
+  method: "Read the Workbench Runs passage against the guide seed and restored the date next to its ticket citation."
+  details: "Restored the dated STA-114 citation."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:57:29.291877Z"
+  kind: reread
+  status: pass
+  method: "Read the Workbench Runs guide and task section against the shared row observer, run actions, retry button and the offscreen and error recovery regressions."
+  details: "Job and analysis reads begin as rows approach the viewport. The error view offers Try again to reload the complete history."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/lane4"
+  at: "2026-12-02T21:57:29.291877Z"
+  kind: reread
+  status: pass
+  method: "Read the Workbench Runs guide and task section against the shared row observer, run actions, retry button and the offscreen and error recovery regressions."
+  details: "Job and analysis reads begin as rows approach the viewport. The error view offers Try again to reload the complete history."

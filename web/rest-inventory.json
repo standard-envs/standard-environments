@@ -384,7 +384,7 @@
     {"method":"GET","path":"/task-qa/sessions/{session_id}/turns/{turn_id}/sources/{source_id}","tag":"task-qa","summary":"Read Cited Source","kind":"page-read","files":["src/data/task-qa-client.ts"]},
     {"method":"GET","path":"/tasks","tag":"tasks","summary":"Search tasks","kind":"page-read","files":["src/data/client.ts","src/data/dataset-client.ts"]},
     {"method":"GET","path":"/tasks/facets","tag":"tasks","summary":"Distinct values and counts for one task column","kind":"page-read","files":["src/data/dataset-client.ts"]},
-    {"method":"GET","path":"/tasks/{org}/{name}/versions","tag":"tasks","summary":"Every version of one task","kind":"api-read","files":[]},
+    {"method":"GET","path":"/tasks/{org}/{name}/versions","tag":"tasks","summary":"Every version of one task","kind":"page-read","files":["src/data/dataset-client.ts"]},
     {"method":"GET","path":"/tasks/{task_id}","tag":"tasks","summary":"Task detail","kind":"page-read","files":["src/data/authoring-client.ts","src/data/client.ts","src/data/dataset-client.ts"]},
     {"method":"POST","path":"/tasks/{task_id}/delete","tag":"tasks","summary":"Confirm Task Delete","kind":"write","files":["src/data/custom-benchmarks-client.ts"]},
     {"method":"POST","path":"/tasks/{task_id}/delete/preview","tag":"tasks","summary":"Preview Task Delete","kind":"page-read","files":["src/data/custom-benchmarks-client.ts"]},
