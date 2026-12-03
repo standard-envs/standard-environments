@@ -150,6 +150,15 @@ def test_storage_past_240_gib_launches_at_the_cap():
     assert boot_disk_gb(task, 0, default=50, cap=500) == 500
 
 
+def test_storage_exactly_at_the_cap_counted_once_launches():
+    """480 GiB of storage needs exactly 480 + 20 = 500 GB counted once, which is not
+    past the 500 GB cap, so it launches on the cap."""
+    task = declared_task(
+        PAYMENTS.replace(b"storage_mb = 10240", b"storage_mb = 491520")
+    )
+    assert boot_disk_gb(task, 0, default=50, cap=500) == 500
+
+
 def test_storage_past_the_cap_counted_once_is_refused():
     """490 GiB of storage needs 490 + 20 GB even counted once, past the 500 GB cap."""
     task = declared_task(
