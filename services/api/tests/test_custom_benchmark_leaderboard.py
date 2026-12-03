@@ -3,6 +3,7 @@ toward, the samples that match it, and the page a viewer reads, with no database
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Iterable
 from hashlib import sha256
 from types import SimpleNamespace
@@ -20,6 +21,7 @@ from ge_api.db.tables import (
     BenchmarkMembershipSnapshot,
     CustomBenchmark,
     CustomBenchmarkTask,
+    LeaderboardTaskTotals,
     RunGroup,
     RunGroupTask,
     RunGroupTaskRevision,
@@ -32,6 +34,7 @@ from ge_api.services.leaderboard_scoring import (
     BenchmarkRevisionNotFound,
     ScoredConfiguration,
 )
+from ge_api.services.leaderboard_totals import stored_evidence
 from ge_api.services.run_groups import (
     custom_benchmark_membership_digest,
     snapshot_digest,
@@ -46,6 +49,8 @@ RETAINED = ("BenchmarkMembershipSnapshot",)
 COUNTS = ("digest", "jsonb_array_length")
 FAMILIES = ("task_id", "org", "name")
 SOURCE = ("group_id", "created_at", "task_id", "coalesce", "name")
+USAGE = ("trial_id", "usage")
+SORT = [("model", True)]
 CONFIG: dict[str, Any] = {
     "model_provider": "openai",
     "model_quantization": None,
@@ -66,11 +71,18 @@ class Reads(Session):
         """Queue *answers* by what a read selects; *queues* are the base session's."""
         super().__init__(**queues)
         self.answers = {key: list(batches) for key, batches in answers.items()}
+        self.asked: defaultdict[tuple[str, ...], list[Any]] = defaultdict(list)
 
+    # Review finding shown invalid: an unqueued read gets no rows and a leftover answer
+    # fails nothing. Requiring every read would pin the query plan, not the result
+    # (STA-264). A dropped read still fails the asserts on what it would have returned.
     async def execute(self, statement: Any, *_args: object) -> Result:
-        """The next answer queued for what *statement* selects; no rows when none is."""
+        """The next answer queued for what *statement* selects (no rows when none is),
+        keeping *statement* in `asked`."""
         selected = statement.column_descriptions
-        batches = self.answers.get(tuple(column["name"] for column in selected), [])
+        key = tuple(column["name"] for column in selected)
+        self.asked[key].append(statement)
+        batches = self.answers.get(key, [])
         rows = batches.pop(0) if batches else []
         for row in rows:
             for value, column in zip(row, selected, strict=True):
@@ -84,7 +96,14 @@ def seams(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """The reads the module imports by name, answered from what a test sets: score state
     by task id, scored configurations, a stored page and a saved comparison's page."""
     state = SimpleNamespace(
-        queued=set(), failed=set(), scored={}, scored_over=[], stored=None, compared=[]
+        queued=set(),
+        failed=set(),
+        scored={},
+        scored_over=[],
+        matched=[],
+        stored=None,
+        stored_asked=[],
+        compared=[],
     )
 
     async def scores_state(_session: object, task_ids: Iterable[UUID]) -> Any:
@@ -92,13 +111,16 @@ def seams(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         ids = set(task_ids)
         return bool(ids & state.queued), bool(ids & state.failed)
 
-    async def score_samples(_session: object, _samples: object, keys: Any) -> Any:
-        """The configurations the test scored, noting the task keys asked for."""
+    async def score_samples(_session: object, samples: Any, keys: Any) -> Any:
+        """The configurations the test scored, noting the matched samples and the task
+        keys asked for."""
         state.scored_over.append(list(keys))
+        state.matched.append(samples)
         return state.scored
 
-    async def stored_leaderboard_page(*_args: object, **_kwargs: object) -> Any:
-        """The page the store holds, if the test stored one."""
+    async def stored_leaderboard_page(*_args: object, **asked: object) -> Any:
+        """The page the store holds, if the test stored one, noting what was asked."""
+        state.stored_asked.append(asked)
         return state.stored
 
     async def comparison_leaderboard(
@@ -106,13 +128,24 @@ def seams(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         held: Any,
         viewer: Any,
         group: Any,
-        *_args: object,
-        **_: object,
+        partition_id: str | None,
+        limit: int,
+        offset: int,
+        **options: object,
     ) -> Any:
-        """A saved comparison's page, noting its group and whether the viewer's
+        """A saved comparison's page, noting what was asked and whether the viewer's
         admission slot was held while it was computed."""
         slot = leaderboard_admission.PRINCIPAL_SLOTS.get(viewer.user_id)
-        state.compared.append((group.group_id, slot is not None and slot.locked()))
+        state.compared.append(
+            {
+                "group_id": group.group_id,
+                "slot_held": slot is not None and slot.locked(),
+                "partition_id": partition_id,
+                "limit": limit,
+                "offset": offset,
+                **options,
+            }
+        )
         return answered(held, "comparison")
 
     for seam in (
@@ -282,10 +315,21 @@ def saved(group: LeaderboardComparisonGroup, versions: list[Task]) -> dict[str, 
     }
 
 
-def bound(samples: sa.CTE) -> list[Any]:
-    """The query parameters the matched samples bind: exact digests and families."""
-    compiled = sa.select(samples).compile(dialect=postgresql.dialect())
-    return list(compiled.params.values())
+def bound(statement: sa.CTE | sa.Select[Any]) -> list[Any]:
+    """The values a read binds (for matched samples: digests, families and pools)."""
+    query = sa.select(statement) if isinstance(statement, sa.CTE) else statement
+    return list(query.compile(dialect=postgresql.dialect()).params.values())
+
+
+def asked_digests(session: Reads) -> set[Any]:
+    """Every snapshot digest the retained-snapshot reads asked for."""
+    return {
+        value
+        for read in session.asked[RETAINED]
+        for values in bound(read)
+        if isinstance(values, list)
+        for value in values
+    }
 
 
 async def test_a_run_is_proven_only_when_its_slots_hash_to_its_stamp() -> None:
@@ -311,6 +355,7 @@ async def test_a_run_is_proven_only_when_its_slots_hash_to_its_stamp() -> None:
     assert known == {proven.dataset_manifest_digest: exact(first, second)}
     assert overrides == {proven.group_id: {str(second.task_id): ran}}
     assert retained == {kept.digest: kept.members}
+    assert kept.digest in asked_digests(session)
 
 
 async def test_each_run_counts_toward_the_membership_it_ran() -> None:
@@ -355,6 +400,7 @@ async def test_each_run_counts_toward_the_membership_it_ran() -> None:
     }
     assert unresolved == [older.group_id]
     assert unavailable is False
+    assert kept.digest in asked_digests(session)
 
 
 @pytest.mark.parametrize("setting", ["source", "versions", "tasks", "revision"])
@@ -434,9 +480,10 @@ async def test_an_any_version_member_matches_the_family_its_task_names(
             str(legacy.task_id): "*",
         }
     rows = [] if gone else [(legacy.task_id, legacy.org, legacy.name)]
+    pool = str(uuid4())
 
     samples = await lb._matching_samples(
-        Reads({FAMILIES: [rows]}), board(), OWNER, members, {str(uuid4()): "c"}
+        Reads({FAMILIES: [rows]}), board(), OWNER, members, {pool: "c"}
     )
 
     if gone:
@@ -448,6 +495,26 @@ async def test_an_any_version_member_matches_the_family_its_task_names(
             str(family.task_id): ["acme", "family"],
             str(legacy.task_id): ["acme", "legacy"],
         } in bound(samples)
+        assert [pool] in bound(samples)
+
+
+async def test_given_evidence_is_matched_without_its_executed_version() -> None:
+    """Samples come from the stored evidence a caller passes, less its executed version,
+    since the private scope numbers every version as one."""
+    pinned, owner_id, pool = task("pinned"), uuid4(), str(uuid4())
+    totals = LeaderboardTaskTotals
+    given = stored_evidence(
+        sa.select(totals).where(totals.owner_id == owner_id).subquery()
+    )
+
+    samples = await lb._matching_samples(
+        Reads({}), board(), OWNER, exact(pinned), {pool: "c"}, given
+    )
+
+    assert samples is not None
+    assert owner_id in bound(samples)
+    assert "executed_version" in given.c
+    assert "executed_version" not in samples.c
 
 
 async def test_a_page_ranks_complete_configurations_and_lists_the_rest_apart(
@@ -497,6 +564,57 @@ async def test_a_board_with_no_runs_scores_nothing(seams: SimpleNamespace) -> No
     assert seams.scored_over == []
 
 
+async def test_a_page_scores_the_evidence_given_then_sorts_and_pages_it(
+    seams: SimpleNamespace,
+) -> None:
+    """The board is scored over the stored evidence a caller passes, then sorted and
+    paged as asked, and its stored usage is read only when asked for."""
+    held, first, owner_id = board(), task("first"), uuid4()
+    run, slots = launched(held, [first])
+    pool = str(run.group_id)
+    seams.scored = {key: scored(key, pool, [first], rounds=1) for key in "abcd"}
+    root = seams.scored["c"].samples[0]["root_trial_id"]
+    usage = {
+        "source_started_at": "2026-12-01T10:00:00+00:00",
+        "source_finished_at": "2026-12-01T10:01:00+00:00",
+    }
+    session = Reads(
+        {
+            MEMBERS: [[member(held, 0, first)]],
+            RUNS: [[(run,)]],
+            SLOTS: [slots],
+            USAGE: [[(root, usage)]],
+        }
+    )
+    totals = LeaderboardTaskTotals
+    given = stored_evidence(
+        sa.select(totals).where(totals.owner_id == owner_id).subquery()
+    )
+
+    page = await lb.benchmark_leaderboard(
+        session,
+        held,
+        OWNER,
+        revision=None,
+        limit=2,
+        offset=1,
+        include_usage=False,
+        sort=SORT,
+        evidence=given,
+    )
+
+    assert owner_id in bound(seams.matched[0])
+    assert [row.configuration_id for row in page.items] == ["c", "b"]
+    assert (page.total, page.limit, page.offset) == (4, 2, 1)
+    assert [e.completion_seconds for row in page.items for e in row.evidence] == [
+        None,
+        None,
+    ]
+
+
+# Review finding shown invalid: `_snapshot_visible` decides which snapshots a viewer
+# may see in SQL with no Python decision, so only its SQL text could pin it, which
+# STA-264 bars. The rows queued here are the ones that filter returns to the owner.
 @pytest.mark.parametrize("asked", ["current", "unknown"])
 async def test_a_page_lists_each_revision_a_viewer_can_see(
     seams: SimpleNamespace, asked: str
@@ -646,16 +764,20 @@ async def test_a_group_page_comes_from_the_saved_group_asked_for(
         {MEMBERS: [[member(held, 0, first)]]},
         scalars=[[] if untouched else [saved(group, [first])]],
     )
+    given = stored_evidence(LeaderboardTaskTotals.__table__)
 
     page = await lb.benchmark_leaderboard(
         session,
         held,
         OWNER,
         revision=None,
-        limit=10,
-        offset=0,
+        limit=7,
+        offset=3,
         group_id=LEGACY_GROUP_ID if untouched else group.group_id,
+        partition_id="frontier-a",
         include_usage=False,
+        sort=SORT,
+        evidence=given,
     )
 
     if untouched:
@@ -663,7 +785,18 @@ async def test_a_group_page_comes_from_the_saved_group_asked_for(
         assert seams.compared == []
     else:
         assert page.revision == "comparison"
-        assert seams.compared == [(group.group_id, False)]
+        assert seams.compared == [
+            {
+                "group_id": group.group_id,
+                "slot_held": False,
+                "partition_id": "frontier-a",
+                "limit": 7,
+                "offset": 3,
+                "include_usage": False,
+                "sort": SORT,
+                "evidence": given,
+            }
+        ]
 
 
 @pytest.mark.parametrize("untouched", [False, True])
@@ -710,10 +843,29 @@ async def test_a_stored_page_answers_first_and_only_a_live_read_takes_a_slot(
         held,
         OWNER,
         revision=None,
-        limit=10,
-        offset=0,
+        limit=7,
+        offset=3,
         group_id=group.group_id,
+        partition_id="frontier-a",
+        include_usage=False,
+        sort=SORT,
     )
 
+    asked = {"partition_id": "frontier-a", "limit": 7, "offset": 3, "sort": SORT}
     assert page.revision == ("stored" if stored else "comparison")
-    assert seams.compared == ([] if stored else [(group.group_id, True)])
+    assert seams.stored_asked == [
+        asked | {"revision": None, "group_id": group.group_id}
+    ]
+    assert seams.compared == (
+        []
+        if stored
+        else [
+            asked
+            | {
+                "group_id": group.group_id,
+                "slot_held": True,
+                "include_usage": False,
+                "evidence": None,
+            }
+        ]
+    )
