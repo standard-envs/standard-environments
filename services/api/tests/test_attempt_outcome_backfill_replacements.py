@@ -6,10 +6,8 @@ from __future__ import annotations
 from typing import cast
 from uuid import UUID
 
+from attempt_outcome_backfill_support import _trial
 from sqlalchemy.ext.asyncio import AsyncSession
-from test_attempt_outcome_backfill import (
-    _trial,
-)
 
 from ge_api.db.tables import Job, JobSubmission, Trial, TrialReward
 from ge_core.harbor.attempt_outcome import (
@@ -69,7 +67,7 @@ async def test_failing_a_trial_errors_a_retry_chain_longer_than_the_recursion_li
 
     from ge_api.services import replacement_failure as backfill
 
-    links = [_trial(412) for _ in range(sys.getrecursionlimit() + 10)]
+    links = [_trial(usage=412) for _ in range(sys.getrecursionlimit() + 10)]
     following = {
         link.trial_id: [after] for link, after in zip(links, links[1:], strict=False)
     }
@@ -85,6 +83,10 @@ async def test_failing_a_trial_errors_a_retry_chain_longer_than_the_recursion_li
         async def execute(self, _statement):
             """One row for each update or delete."""
             return SimpleNamespace(rowcount=1)
+
+        async def get(self, *_args):
+            """No job row for a trial's job id, so the walk starts from the trial."""
+            return None
 
         async def scalar(self, statement):
             """The payload a one-trial `||` UPDATE stores, read off its parameters."""

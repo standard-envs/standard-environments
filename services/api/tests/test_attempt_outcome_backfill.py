@@ -3,45 +3,9 @@ the classification is applied to the stored documents."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
-
-from ge_api.db.tables import Trial
-from ge_core.models.market import CredentialSource
-
-FINISHED = {"started_at": "2026-09-03T17:32:58Z", "finished_at": "2026-09-03T17:33:38Z"}
-
-
-def _trial(
-    usage: int, *, trial_id: UUID | None = None, payload_extra: dict | None = None
-) -> Trial:
-    payload = {
-        "agent_result": {
-            "n_input_tokens": usage,
-            "n_cache_tokens": 0,
-            "n_output_tokens": usage,
-            "cost_usd": None,
-        },
-        "agent_execution": FINISHED,
-        "verifier_result": {"rewards": {"reward": 0.0}},
-        **(payload_extra or {}),
-    }
-    return Trial(
-        trial_id=trial_id or uuid4(),
-        trial_name="legacy",
-        task_name="apex-agents/world226-bs-01",
-        agent_name="goose",
-        model_name="openrouter/x:free",
-        model_provider="openai",
-        submitted_by="dev-admin",
-        credential_source=CredentialSource.UNKNOWN,
-        n_input_tokens=usage,
-        n_output_tokens=usage,
-        started_at=datetime(2026, 9, 3, 17, 32, tzinfo=UTC),
-        harbor_payload=payload,
-    )
 
 
 def _no_demotions(monkeypatch) -> None:
