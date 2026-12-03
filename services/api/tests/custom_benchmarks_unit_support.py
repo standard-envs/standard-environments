@@ -60,6 +60,10 @@ class Result:
         """The rows, as a `for` over the result reads them."""
         return iter(self.rows)
 
+    def mappings(self) -> Result:
+        """The same rows, which a test queues as dicts when the code reads by column."""
+        return self
+
     def all(self) -> list[Any]:
         """Every row."""
         return list(self.rows)
@@ -120,6 +124,10 @@ class Session:
     async def scalars(self, _statement: object) -> Scalars:
         """The next queued batch; a read the test did not expect raises IndexError."""
         return Scalars(self.scalar_batches.pop(0))
+
+    async def get(self, model: type, key: object) -> Any:
+        """The stored row of *model* under *key*, or None when there is none."""
+        return self.gets.get((model, key))
 
     async def get_one(self, model: type, key: object) -> Any:
         """The stored row of *model* under *key*, which must be there."""
