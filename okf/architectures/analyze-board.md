@@ -962,8 +962,23 @@ in sample order (trial id breaks a tie, which the live order leaves open), with 
 checks that a fold has every `group_evidence` column a reader reads, and another reads the
 compiled SQL: each array unnests back into the column it was written from, in one order, and
 a judge is read at its 0-based position. With no test database since STA-107, no test runs
-the fold's SQL. No build or read uses it yet: STA-155 moves the
-builds onto it and STA-156 the reads.
+the fold's SQL.
+
+Since STA-155 (2026-12-03) the builds read the table. `leaderboard_totals.folded_evidence`
+gives an owner's stored rows as `group_evidence` would: a creator's row for a family where
+one exists, else the community's (anti-joined on `task_key`). It returns None while the
+owner's own scope has no rows, and that build reads live. The benchmark group build
+(`analyze_stats._refresh_group`, legacy and comparison groups), the dataset group build
+(`_refresh_dataset_group`, a custom group as its creator) and the setup build
+(`leaderboard_model_groups.build_model_group_settings`, a dataset's custom setup as its
+creator) pass it as `evidence`. The legacy matcher (`custom_benchmark_leaderboard.
+_matching_samples`) takes `task_digest`, `job_id`, `task_name` and `ran_task_id` from the
+evidence instead of joining `trials`, and drops the fold's `executed_version`: the private
+scope numbers every version as one, live evidence carries none, and the scorer would report
+it. GET reads stay live until STA-156, and the statistics inputs, `_failed_attempts`,
+rounds, judge and campaign reads stay live too. A 3-config, 6-task and a 10-config,
+33-task seed built every stored row identically live and folded (legacy, comparison
+combined and separate, benchmark setup, dataset public and custom groups and setups).
 
 The score drain writes the table in the projection's commit
 (`score_projection._project_and_mark`, `leaderboard_totals.store_task_totals`). Each call
@@ -971,7 +986,11 @@ takes the owners `mark_family_boards` returned, the held score's owners included
 its families, and the families it scores; a plan that marks nothing, such as a launch,
 scores none, since it changed no evidence and the drain locked none of its holders. It reads
 `analyze_stats.returned_parents` once over all of them, so an owner's filled families are its
-own plus the parent of each returned fork of them. Each custom group or setup creator on a
+own plus the parent of each returned fork of them. Since STA-155 every holder of a scored
+family whose owner lock the drain holds (`lock_order.held_owners` over each board kind's
+`holdings`) gets that family rewritten too, even when the score marks none of its boards,
+such as a benchmark holding it only through its member list; one that began holding it after
+those locks were taken holds no attempt of it yet. Each custom group or setup creator on a
 dataset among the owners or holding one of those families (`with_creators`) is rewritten over
 only the families their dataset asks (`leaderboard_totals._store_creators`): a creator's own
 run marks no board where no group of theirs compares the family, yet their pool counts it.
@@ -986,8 +1005,7 @@ each such row is their whole pool for that family. The drain reads those familie
 creator at once (`leaderboard_totals.private_families`), deletes the creator rows of each
 dataset's asked families in one statement keyed by (dataset, family), and inserts only the
 private ones, so a score stores the community pool once however many creators the dataset has.
-A reader folds a creator's row for a family, else the community row (the rule STA-155's
-readers follow). The evidence is `group_evidence` over a benchmark's private group scope
+A reader folds a creator's row for a family, else the community row (`folded_evidence`, above). The evidence is `group_evidence` over a benchmark's private group scope
 as its owner reads it, a dataset's community pool, or a creator's `creator_scope`, joined to
 `trial_outcomes` for the sample order key and to the slot task for `task_key`
 (`keyed_evidence`). So a regrade that changes the kept attempt, a removal and a fork's round

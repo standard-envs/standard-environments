@@ -329,16 +329,29 @@ async def test_an_owner_with_no_rows_is_stored_whole(monkeypatch):
     }
 
 
-def _held(monkeypatch, stored: set, pools: dict | None = None) -> tuple:
-    """Datasets hold *pools* (none by default), the owners in *stored* have rows, and
-    locks pass; returns the dataset holdings and lock mocks."""
+def _held(
+    monkeypatch,
+    stored: set,
+    pools: dict | None = None,
+    benchmarks: dict | None = None,
+    locked_out: frozenset = frozenset(),
+) -> tuple:
+    """Datasets hold *pools* and benchmarks *benchmarks* (none by default), *stored*
+    have rows, and every holder but *locked_out* is locked; returns the mocks."""
     holdings, locked = AsyncMock(return_value=pools or {}), AsyncMock()
     kinds = (
-        SimpleNamespace(kind="benchmark"),
+        SimpleNamespace(
+            kind="benchmark", holdings=AsyncMock(return_value=benchmarks or {})
+        ),
         SimpleNamespace(kind="dataset", holdings=holdings),
     )
     monkeypatch.setattr(leaderboard_totals, "BOARD_OWNERS", kinds)
     monkeypatch.setattr(leaderboard_totals, "lock_owners", locked)
+    monkeypatch.setattr(
+        leaderboard_totals,
+        "held_owners",
+        lambda session, found: set(found) - locked_out,
+    )
     monkeypatch.setattr(
         leaderboard_totals, "stored_owners", AsyncMock(return_value=stored)
     )
@@ -363,7 +376,38 @@ async def test_a_creators_own_run_rewrites_their_pool_with_no_board_marked(monke
 
     holdings.assert_awaited_once_with(session, {FAMILY}, None)
     locked.assert_awaited_once_with(session, [dataset])
-    assert [call.args[1:] for call in stored.await_args_list] == [(pool, {FAMILY})]
+    assert [call.args[1:] for call in stored.await_args_list] == [
+        (("dataset", dataset, ""), None),
+        (pool, {FAMILY}),
+    ]
+
+
+async def test_a_benchmark_holding_a_scored_family_with_no_marked_board_rewrites_it(
+    monkeypatch,
+):
+    """A benchmark whose task list or runs hold the scored family is rewritten though
+    no board of it was marked (#3118 review); one this drain did not lock is not."""
+    quiet, late = uuid4(), uuid4()
+    _held(
+        monkeypatch,
+        {STORED, ("benchmark", quiet, ""), ("benchmark", late, "")},
+        benchmarks={quiet: {FAMILY, SIBLING}, late: {FAMILY}},
+        locked_out=frozenset({late}),
+    )
+    monkeypatch.setattr(
+        leaderboard_totals, "returned_parents", AsyncMock(return_value={})
+    )
+    stored = AsyncMock()
+    monkeypatch.setattr(leaderboard_totals, "store_owner_totals", stored)
+
+    await leaderboard_totals.store_task_totals(
+        SimpleNamespace(), {OWNER: {FAMILY}}, {FAMILY}
+    )
+
+    assert {call.args[1]: call.args[2] for call in stored.await_args_list} == {
+        STORED: {FAMILY},
+        ("benchmark", quiet, ""): {FAMILY},
+    }
 
 
 async def test_a_score_stores_the_community_once_and_only_its_private_creators(

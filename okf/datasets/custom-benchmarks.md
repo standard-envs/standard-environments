@@ -2219,6 +2219,11 @@ previously loaded legacy settings, which Task QA shares across its inventory req
 Exact task/version and namespace/name matching use separate keyed joins over JSON
 membership parameters, avoiding a task-by-trial Cartesian match or per-task SQL binds.
 Legacy wildcard family resolution also uses one bounded JSON parameter.
+Since STA-155 (2026-12-03) a board build gives the legacy matcher and the comparison scorer
+the benchmark's stored totals folded back into attempts (`leaderboard_totals.
+folded_evidence`, in `okf/architectures/analyze-board.md`) in place of the live evidence;
+the matcher then reads each attempt's task digest, job and task name from that evidence
+instead of joining `trials`. GET reads still score live.
 Serialization stays inside admission. Saved comparisons filter, partition and count
 their evidence in SQL too, with the exclusion reasons in this precedence: run group,
 task family, version range, harness, harness version, model ("Model not allowed",

@@ -1,0 +1,12 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/dave/sta-155-run-end-folds-totals"
+  at: "2026-12-03T05:35:27.448997Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because leaderboard_groups.py changed. Searched the note for leaderboard_groups, comparison and group_evidence: it lists the file only in covers and says nothing of comparison_leaderboard's evidence, which gained an optional evidence argument. The rest was not reread."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/dave/sta-155-run-end-folds-totals"
+  at: "2026-12-03T05:35:30.817104Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze-board.md changed. Searched the note for analyze-board: it cites only round completion on a Standard saved group, which STA-155 does not touch (STA-155 changes the totals section and the builds' evidence). The rest was not reread."

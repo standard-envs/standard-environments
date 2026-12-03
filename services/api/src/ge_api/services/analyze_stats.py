@@ -1229,9 +1229,15 @@ async def _refresh_group(
     saved = next(
         (g for g in saved_groups(listed) if g.group_id == group.group_id), None
     )
+    # Deferred, as `_rebuild_creator_totals` defers it, across the BOARD_OWNERS cycle.
+    from ge_api.services.leaderboard_totals import folded_evidence
+
     pages: list[BenchmarkLeaderboardPage] = []
     if saved is not None:
         group = saved
+        folded = await folded_evidence(
+            session, ("benchmark", benchmark.benchmark_id, "")
+        )
 
         async def page(partition_id: str | None) -> BenchmarkLeaderboardPage:
             """The whole group's leaderboard for one partition, as the page shows it."""
@@ -1245,6 +1251,7 @@ async def _refresh_group(
                     partition_id=partition_id,
                     limit=ALL_ROWS,
                     offset=0,
+                    evidence=folded,
                 )
 
         try:
@@ -1703,8 +1710,12 @@ async def _refresh_dataset_group(
         viewer = await DatabasePrincipalRepository.read_principal(
             session, group.created_by or ""
         )
+    # Deferred, as `_rebuild_creator_totals` defers it, across the BOARD_OWNERS cycle.
+    from ge_api.services.leaderboard_totals import folded_evidence
+
     page = None
     if group.kind == "public" or viewer is not None:
+        creator = group.created_by or "" if viewer is not None else ""
         try:
             with pass_lap("leaderboard"):
                 page = await score_saved_group(
@@ -1715,6 +1726,9 @@ async def _refresh_dataset_group(
                     partition_id=None,
                     limit=ALL_ROWS,
                     offset=0,
+                    evidence=await folded_evidence(
+                        session, ("dataset", dataset_id, creator)
+                    ),
                 )
         except BenchmarkRevisionNotFound:
             page = None

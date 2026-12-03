@@ -142,12 +142,14 @@ class ModelGroupContext:
 # Scoring, ranking and evidence classification live in their shared services.
 # Keeping the context helpers local preserves that single policy boundary.
 async def model_group_context(
-    session: AsyncSession, owner: ModelGroupOwner
+    session: AsyncSession, owner: ModelGroupOwner, evidence: sa.CTE | None = None
 ) -> ModelGroupContext:
-    """Load one authorized evidence source and the independent saved definitions."""
+    """Load one authorized evidence source, *evidence* when given, and the independent
+    saved definitions."""
     if owner.benchmark is not None:
         assert owner.principal is not None
-        evidence = benchmark_evidence(owner.benchmark, owner.principal)
+        if evidence is None:
+            evidence = benchmark_evidence(owner.benchmark, owner.principal)
         tasks = await visible_benchmark_group_tasks(
             session, owner.benchmark, owner.principal
         )
@@ -161,7 +163,8 @@ async def model_group_context(
         else:
             assert owner.principal is not None
             scope = creator_scope(owner.owner_id, owner.principal.user_id)
-        evidence = group_evidence(scope)
+        if evidence is None:
+            evidence = group_evidence(scope)
         tasks = list(
             await session.scalars(
                 sa.select(Task)
@@ -904,6 +907,7 @@ async def build_model_group_settings(
         read_setup_build_snapshot,
         setup_definition_digest,
     )
+    from ge_api.services.leaderboard_totals import Owner, folded_evidence
 
     snapshot = await read_setup_build_snapshot(session, settings_row)
     principal: Principal | None = None
@@ -935,7 +939,16 @@ async def build_model_group_settings(
         owner_id = settings_row.custom_benchmark_id or settings_row.dataset_id
         assert owner_id is not None
         owner = ModelGroupOwner(owner_id, principal, benchmark, settings_row.kind)
-        context = await model_group_context(session, owner)
+        totals: Owner = (
+            ("benchmark", owner_id, "")
+            if benchmark is not None
+            else ("dataset", owner_id, settings_row.created_by or "")
+            if settings_row.kind == "custom"
+            else ("dataset", owner_id, "")
+        )
+        context = await model_group_context(
+            session, owner, await folded_evidence(session, totals)
+        )
         if context.row is not None:
             snapshot = replace(
                 snapshot,

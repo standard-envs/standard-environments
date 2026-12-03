@@ -33,7 +33,7 @@ from ge_api.services.dataset_leaderboard import (
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_groups import group_evidence, private_group_scope
 from ge_api.services.leaderboard_scoring import kept_samples
-from ge_api.services.lock_order import lock_owners
+from ge_api.services.lock_order import held_owners, lock_owners
 
 logger = logging.getLogger(__name__)
 
@@ -228,6 +228,39 @@ def stored_evidence(totals: sa.FromClause) -> sa.CTE:
     )
 
 
+async def folded_evidence(session: AsyncSession, owner: Owner) -> sa.CTE | None:
+    """*owner*'s stored attempts as `group_evidence` reads them, a creator's row per
+    family else the community's; None while its own scope is unstored, read live."""
+    kind, owner_id, creator = owner
+    if not await stored_owners(session, [(kind, owner_id, "")]):
+        return None
+    totals = LeaderboardTaskTotals
+    own = sa.select(totals).where(
+        totals.owner_kind == kind, totals.owner_id == owner_id, totals.creator == ""
+    )
+    if creator:
+        mine = aliased(LeaderboardTaskTotals, name="creator_totals")
+        held = (
+            sa.select(mine.task_key)
+            .where(
+                mine.owner_kind == kind,
+                mine.owner_id == owner_id,
+                mine.creator == creator,
+                mine.task_key == totals.task_key,
+            )
+            .exists()
+        )
+        pool = own.where(~held).union_all(
+            sa.select(totals).where(
+                totals.owner_kind == kind,
+                totals.owner_id == owner_id,
+                totals.creator == creator,
+            )
+        )
+        return stored_evidence(pool.subquery("folded_totals"))
+    return stored_evidence(own.subquery("folded_totals"))
+
+
 async def owner_scope(session: AsyncSession, owner: Owner) -> RoundScope | None:
     """The rounds an owner's builder reads: a benchmark's as its owner, a dataset's
     pool or a creator's own pool; None once the benchmark or its owner left."""
@@ -378,8 +411,8 @@ async def store_task_totals(
     held: Mapping[tuple[str, UUID], Collection[Family]],
     scored: Collection[Family] = (),
 ) -> None:
-    """Rewrite each owner's *held* families and their forks' parents, an unstored one
-    whole, and those and *scored* for each holding dataset's creators."""
+    """Rewrite each owner's *held* families, each holder's *scored* ones, their forks'
+    parents, an unstored owner whole, and each holding dataset's creators."""
     asked = {*scored, *(f for fams in held.values() for f in fams)}
     if not asked:
         return
@@ -394,11 +427,20 @@ async def store_task_totals(
     # hold: publishing a dataset task drains its families under their family locks
     # (`project_then_mark`), which this drain holds; a fork's parent has the window each
     # later family's `mark_family_boards` lock already has.
-    datasets = next(board for board in BOARD_OWNERS if board.kind == "dataset")
     every = {*asked, *(p for f in asked for p in parents.get(f, ()))}
-    pools = await datasets.holdings(session, every, None)
+    holdings = {
+        board.kind: await board.holdings(session, every, None) for board in BOARD_OWNERS
+    }
+    pools = holdings["dataset"]
     await lock_owners(session, sorted(pools))
-    owners = await with_creators(session, held, pools)
+    # A holder whose boards a score marks none of still folds the family (#3118 review);
+    # one holding it only since the drain's owner locks holds no attempt of it yet.
+    counted = {*scored, *(p for f in scored for p in parents.get(f, ()))}
+    for kind, found in holdings.items():
+        for owner_id in held_owners(session, found):
+            if mine := found[owner_id] & counted:
+                filled.setdefault((kind, owner_id), set()).update(mine)
+    owners = await with_creators(session, filled, pools)
     creators = [owner for owner in owners if owner[2]]
     owners = [owner for owner in owners if not owner[2]]
     stored = await stored_owners(session, owners)
