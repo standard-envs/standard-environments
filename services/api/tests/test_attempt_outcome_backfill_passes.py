@@ -47,21 +47,19 @@ FAILED_ATTEMPT = {ATTEMPT_OUTCOME_KEY: "failed", ATTEMPT_FAILURE_KEY: FAILURE}
 FINISHED_AT = datetime(2026, 9, 3, 17, 33, 38, tzinfo=UTC)
 
 
-def _patching(monkeypatch: pytest.MonkeyPatch, *, persist: bool = True) -> None:
-    """Make `patch_payload` set and clear keys on the row; with *persist* false it
-    leaves the row as a rolled-back dry run does."""
+def _patching(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make `patch_payload` set and clear keys on the row, as the UPDATE does."""
 
     async def apply(
         session: Any, row: Any, keys: Any = None, *, clear: Any = (), guard: Any = ()
     ) -> bool:
-        """Set *keys* and drop *clear* on the row's payload, as the UPDATE does."""
-        if persist:
-            kept = {
-                key: value
-                for key, value in (row.harbor_payload or {}).items()
-                if key not in clear
-            }
-            row.harbor_payload = {**kept, **(keys or {})}
+        """Set *keys* and drop *clear* on the row's payload."""
+        kept = {
+            key: value
+            for key, value in (row.harbor_payload or {}).items()
+            if key not in clear
+        }
+        row.harbor_payload = {**kept, **(keys or {})}
         return True
 
     monkeypatch.setattr(attempt_outcome_backfill, "patch_payload", apply)
@@ -324,6 +322,7 @@ def _failed_graded(
             **(extra or {}),
         },
     )
+    trial.job_id = job_id
     trial.finished_at = FINISHED_AT if finished else None
     return trial
 
@@ -349,8 +348,9 @@ def _rescoring(
     counted: Collection[UUID] = (),
 ) -> Any:
     """A session for the rescore pass: *trials* match its failure query, with their
-    reward *rows*, the locked *jobs* and the *counted* ones among them."""
+    reward *rows*, the locked *jobs* and the *counted* ones; a rollback restores all."""
     return _db(
+        tracked=[*trials, *rows, *jobs],
         scalars={
             "trials.trial_id": [trial.trial_id for trial in trials],
             "trials": list(trials),
@@ -512,7 +512,6 @@ async def test_a_rescored_trial_with_no_job_is_counted_beside_one_that_has_a_job
     _demoting(monkeypatch)
     job = _failed_job()
     loose, owned = _failed_graded(), _failed_graded(job_id=job.job_id)
-    loose.job_id = None
     session = _rescoring(
         [loose, owned], [_failed_row(loose)], [job], counted=[job.job_id]
     )
@@ -528,11 +527,13 @@ async def test_a_rescored_trial_with_no_job_is_counted_beside_one_that_has_a_job
 async def test_a_dry_run_rolls_the_rescore_back_and_an_apply_keeps_it(
     monkeypatch: pytest.MonkeyPatch, dry_run: bool
 ) -> None:
-    """Both name the rescored trial; only the dry run's savepoint is rolled back."""
+    """Both name the rescored trial; a dry run's rollback leaves its payload and row as
+    stored, an apply keeps the rescore."""
     _patching(monkeypatch)
     _demoting(monkeypatch)
     trial = _failed_graded()
-    session = _rescoring([trial], [_failed_row(trial)])
+    row = _failed_row(trial)
+    session = _rescoring([trial], [row])
 
     rescored, _ = await _rescore_failed_graded_agent_errors(
         session, job_id=None, dry_run=dry_run
@@ -540,6 +541,9 @@ async def test_a_dry_run_rolls_the_rescore_back_and_an_apply_keeps_it(
 
     assert rescored == [trial.trial_id]
     assert [s.rollback.await_count for s in session.savepoints] == [int(dry_run)]
+    assert (ATTEMPT_FAILURE_KEY in trial.harbor_payload, row.kind) == (
+        (True, "agent_failed") if dry_run else (False, None)
+    )
 
 
 def _graded_timeout(
@@ -563,6 +567,7 @@ def _graded_timeout(
         },
     )
     trial.exception_type = "AgentTimeoutError"
+    trial.job_id = job_id
     trial.finished_at = FINISHED_AT if finished else None
     return trial
 
@@ -593,9 +598,10 @@ def _repairing(
     counted: Collection[UUID] = (),
     stored: Sequence[tuple[UUID, str | None, str | None]] = (),
 ) -> Any:
-    """A session for the timeout repair: *trials* match its query, with their reward
-    *rows*, the locked *jobs*, the *counted* ones and the failures *stored*."""
+    """A session for the timeout repair: *trials*, their reward *rows*, the locked
+    *jobs*, *counted* ones and *stored* failures; a rollback restores the first 3."""
     return _db(
+        tracked=[*trials, *rows, *jobs],
         scalars={
             "trials": list(trials),
             "trial_rewards": list(rows),
@@ -750,7 +756,6 @@ async def test_a_repaired_timeout_with_no_job_is_counted_beside_one_that_has_a_j
     _demoting(monkeypatch)
     job = _failed_job(error=None)
     loose, owned = _graded_timeout(), _graded_timeout(job_id=job.job_id)
-    loose.job_id = None
     session = _repairing(
         [loose, owned], [_scored_row(loose)], [job], counted=[job.job_id]
     )
@@ -843,7 +848,8 @@ async def test_a_timeout_without_a_complete_stored_grade_is_left(
 async def test_a_dry_run_rolls_the_repair_back_and_an_apply_keeps_it(
     monkeypatch: pytest.MonkeyPatch, dry_run: bool
 ) -> None:
-    """Both name the repaired trial; only the dry run's savepoint is rolled back."""
+    """Both name the repaired trial; a dry run's rollback leaves its timeout and score
+    reason as stored, an apply keeps the repair."""
     _patching(monkeypatch)
     _demoting(monkeypatch)
     trial = _graded_timeout()
@@ -855,6 +861,9 @@ async def test_a_dry_run_rolls_the_repair_back_and_an_apply_keeps_it(
 
     assert repaired == [trial.trial_id]
     assert [s.rollback.await_count for s in session.savepoints] == [int(dry_run)]
+    assert (trial.exception_type, SCORE_REASON_KEY in trial.harbor_payload) == (
+        ("AgentTimeoutError", True) if dry_run else (None, False)
+    )
 
 
 @pytest.mark.parametrize("dry_run", [False, True])
@@ -862,22 +871,22 @@ async def test_the_walk_reports_both_passes_and_spares_a_rescored_trials_retries
     monkeypatch: pytest.MonkeyPatch, dry_run: bool
 ) -> None:
     """The repair pass's jobs come first; a rescored trial's retries are not walked."""
-    # One `trials` list answers both passes' queries as the double cannot see where
-    # clauses, which stay unpinned (CLAUDE.md Tests 5, STA-264 brief); each pass's own
-    # guards keep the other's trial out.
-    # A dry run rolls back what the rescore pass cleared, so the stored failure stays.
-    _patching(monkeypatch, persist=not dry_run)
+    # One `trials` list answers both passes' queries (the double cannot see where
+    # clauses); each pass's own guards keep the other's trial out.
+    _patching(monkeypatch)
     _demoting(monkeypatch)
     _no_retries(monkeypatch)
     repair_job = _failed_job(error=None, job_id=UUID(int=9))
     rescore_job = _failed_job(job_id=UUID(int=2))
     timed_out = _graded_timeout(job_id=repair_job.job_id)
     stored = _failed_graded(job_id=rescore_job.job_id)
+    graded = _scored_row(timed_out)
     session = _db(
+        tracked=[timed_out, stored, graded, repair_job, rescore_job],
         scalars={
             "trials": [timed_out, stored],
             "trials.trial_id": [stored.trial_id],
-            "trial_rewards": [_scored_row(timed_out)],
+            "trial_rewards": [graded],
             "job_submissions": [repair_job, rescore_job],
             "job_submissions.job_id": [repair_job.job_id, rescore_job.job_id],
         },
@@ -900,3 +909,12 @@ async def test_the_walk_reports_both_passes_and_spares_a_rescored_trials_retries
     assert report.replacement_trial_ids == []
     # Each pass rolls its own savepoint back on a dry run.
     assert [s.rollback.await_count for s in session.savepoints] == [int(dry_run)] * 2
+    assert (
+        [job.status for job in (repair_job, rescore_job)],
+        timed_out.exception_type,
+        ATTEMPT_FAILURE_KEY in stored.harbor_payload,
+    ) == (
+        ([RunStatus.FAILED] * 2, "AgentTimeoutError", True)
+        if dry_run
+        else ([RunStatus.SUCCEEDED] * 2, None, False)
+    )

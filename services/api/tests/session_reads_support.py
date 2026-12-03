@@ -3,9 +3,13 @@ that stand a mock in for the database session."""
 
 from __future__ import annotations
 
+import copy
+from collections.abc import Sequence
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock, Mock
+
+import sqlalchemy as sa
 
 
 class Rows(list):
@@ -17,18 +21,37 @@ class Rows(list):
 
 
 class Savepoint:
-    """One `begin_nested` call's async context, keeping its own `rollback` mock."""
+    """One `begin_nested` call's async context; its `rollback` mock also restores the
+    tracked rows to how they stood when it opened."""
 
-    def __init__(self) -> None:
-        """Start with a rollback no one has awaited."""
-        self.rollback = AsyncMock()
+    def __init__(self, tracked: Sequence[Any] = ()) -> None:
+        """Track *tracked*, with a rollback no one has awaited."""
+        self.tracked = tracked
+        self.opened: list[tuple[Any, dict[str, Any]]] = []
+        self.rollback = AsyncMock(side_effect=self._restore)
 
     async def __aenter__(self) -> Savepoint:
-        """Open the savepoint and hand it to the `as` target."""
+        """Open the savepoint, noting each tracked row's columns, and hand it over."""
+        self.opened = [
+            (
+                row,
+                {
+                    column.key: copy.deepcopy(getattr(row, column.key))
+                    for column in sa.inspect(row).mapper.column_attrs
+                },
+            )
+            for row in self.tracked
+        ]
         return self
 
     async def __aexit__(self, *_: Any) -> None:
         """Close the savepoint without touching its rollback count."""
+
+    async def _restore(self) -> None:
+        """Set each tracked row's columns back to the values noted at the open."""
+        for row, columns in self.opened:
+            for key, value in columns.items():
+                setattr(row, key, value)
 
 
 def _column(statement: Any) -> str:
@@ -46,6 +69,7 @@ def _db(
     get: dict[Any, Any] | None = None,
     chain: list[Any] | None = None,
     executes: dict[str, Any] | None = None,
+    tracked: Sequence[Any] = (),
 ) -> Any:
     """A session answering each read by what it selects ("table.column", or the table
     for a whole row), not by read order; `execute` reads `executes`, else `chain`."""
@@ -79,8 +103,8 @@ def _db(
     savepoints: list[Savepoint] = []
 
     def begin() -> Savepoint:
-        """A new savepoint, kept in `savepoints` in the order the code opened them."""
-        savepoints.append(Savepoint())
+        """A new savepoint over the `tracked` rows, kept in `savepoints` as opened."""
+        savepoints.append(Savepoint(tracked))
         return savepoints[-1]
 
     return SimpleNamespace(
