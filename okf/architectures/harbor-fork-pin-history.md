@@ -913,7 +913,7 @@ did not move, and RewardKit is unchanged.
   cpuset in one `inspect` and write `cpuset` beside `cpus` in the resources override. The cores
   are the ones the fewest containers hold, lowest first, and the lock is held until `up` has
   created the container. The field is unset by default, and a task that leaves it unset dumps
-  and runs as before. A fractional count and a Windows host are refused before the build, and a
+  to the same `task.toml` and runs as before. A fractional count and a Windows host are refused before the build, and a
   count above the host's CPUs is refused under the lock. With no CPU limit, Harbor warns and does
   not pin. `/proc/cpuinfo` and `/proc/meminfo` still show the host, which would take LXCFS.
 - The count is `_resource_limit_value("cpu")`. That reads `_resource_value`, which GE's
@@ -923,5 +923,5 @@ did not move, and RewardKit is unchanged.
 - `test_the_pin_pins_main_to_the_cpus_ge_gives_it` in `packages/ge-core/tests/test_harbor_pin.py`
   (all three GE Docker environments, with the task's 4 CPUs and with a VM holding 2) fails on
   `fc9e9889` and passes on `be2359de`.
-- The alert-triage eval turns the field on, and its generator sizes `main` to the plugin lane's
-  machine type ([alert-triage.md](alert-triage.md)).
+- The alert-triage eval turns the field on, and its generator sizes `main` to the Batch lane's
+  default machine type ([alert-triage.md](alert-triage.md)).

@@ -969,23 +969,30 @@ def test_pinned_harbor_muse_code_accepts_a_task_s_mcp_servers() -> None:
     ],
 )
 @pytest.mark.parametrize(
-    ("vm_cpus", "pinned"), [(None, 4), ("2", 2)], ids=["task", "vm"]
+    ("vm_cpus", "pinned"),
+    [(None, (4.0, "2-5")), ("2", (2.0, "2-3"))],
+    ids=["task", "vm"],
 )
-def test_the_pin_pins_main_to_the_cpus_ge_gives_it(
+async def test_the_pin_pins_main_to_the_cpus_ge_gives_it(
     environment: str,
     vm_cpus: str | None,
-    pinned: int,
+    pinned: tuple[float, str],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A task's `pin_cpus` reaches every GE Docker environment and pins main to the
-    cores GE's quota gives it: the task's `cpus`, or the VM's count when lower."""
+    """Every GE Docker environment writes a `cpuset` into main's Compose override, as
+    wide as GE's quota (the task's `cpus`, or the VM's when lower), on free cores."""
     import importlib
+    from unittest.mock import AsyncMock
 
+    import yaml
+    from harbor.environments.docker import docker as docker_module
     from harbor.models.task.config import EnvironmentConfig
     from harbor.models.trial.paths import TrialPaths
 
     from ge_core.harbor.guarded_environment import CONTAINER_CPUS_ENV
+
+    monkeypatch.setattr(docker_module, "CPUSET_LOCK_PATH", tmp_path / "cpuset.lock")
 
     module, name = environment.split(".")
     environment_class = getattr(
@@ -1005,5 +1012,14 @@ def test_the_pin_pins_main_to_the_cpus_ge_gives_it(
         trial_paths=paths,
         task_env_config=EnvironmentConfig.model_validate(config),
     )
+    # An 8-CPU engine with one container already on cores 0-1.
+    started._engine_output = AsyncMock(return_value="8")
+    started._pinned_cpusets = AsyncMock(return_value=["0-1"])
 
-    assert started._cpus_to_pin() == pinned
+    async with started._cpus_pinned(started._cpus_to_pin()):
+        override = started._resources_compose_path
+        assert override in started._docker_compose_paths
+        main = yaml.safe_load(override.read_text())["services"]["main"]
+    started._cleanup_resources_compose_file()
+
+    assert (main["cpus"], main["cpuset"]) == pinned

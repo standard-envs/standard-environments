@@ -602,6 +602,9 @@ def sized_from_peak(
 def room_mib(machine_type: str, at_once: int = 1) -> int:
     """The memory each of *at_once* trials may hold on *machine_type*, once the host's
     reserve is set aside."""
+    # Review note (STA-353 pre-push): a type under the reserve gives a negative room,
+    # but no caller passes one: `sized_from_peak` asks `sized_like` for the reserve
+    # too, and the alert-triage generator reads the Batch default, e2-standard-4.
     return (type_memory_mib(machine_type) - HOST_RESERVE_MIB) // at_once
 
 

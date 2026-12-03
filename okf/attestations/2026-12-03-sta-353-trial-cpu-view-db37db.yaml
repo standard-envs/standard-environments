@@ -32,3 +32,21 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because docs_seed/task-format.json changed. Searched the note for task-format, cpus, memory_mb, resource limit, task.toml and table; no passage describes the task-format guide's resource rows. The rest of the note was not read."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-353-trial-cpu-view"
+  at: "2026-12-03T20:18:04.046130Z"
+  kind: reread
+  status: pass
+  method: "After the pre-push review, re-read the generator bullet's sizing sentence against generate.py task_toml (GcpBatchSettings class default), shape.sized_for and machine_types.sized_like, running sized_like for e2-standard-2, e2-standard-4, e2-standard-8 and n2-standard-8 lanes at 4 vCPUs and 16384 MiB (each gave its family's 4-vCPU standard type); the rest of the note was not re-read."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/sta-353-trial-cpu-view"
+  at: "2026-12-03T20:18:06.129933Z"
+  kind: reread
+  status: pass
+  method: "After the pre-push review, re-read the 2026-12-03 section's alert-triage bullet against generate.py task_toml, which reads GcpBatchSettings().machine_type, the Batch lane's class default; the rest of the note was not re-read."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/sta-353-trial-cpu-view"
+  at: "2026-12-03T20:19:06.246653Z"
+  kind: reread
+  status: pass
+  method: "After the noslop pass, re-read the #116 bullet's unset-field sentence against the pinned Harbor's EnvironmentConfig.pin_cpus description (unset is off and keeps dumped task.toml files unchanged); the rest of the note was not re-read."

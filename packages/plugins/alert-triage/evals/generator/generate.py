@@ -409,6 +409,10 @@ retries = {b["healthcheck"]["retries"]}
 def task_toml(b: dict[str, Any], plugin_: Plugin, case: dict[str, Any], slug: str) -> str:
     """task.toml for one case: one step, its verifier apart and offline, fed by the two collect hooks."""
     a, timeout = b["agent"], plugin_.manifest.agent_timeout_sec
+    # Review note (STA-353 pre-push): the class default, not the host's `Settings()`, so the
+    # committed tasks regenerate the same everywhere; a lane on another type sizes a lone
+    # trial's VM from these values in its own family (`shape.sized_for`: e2-standard-8 and
+    # e2-standard-2 both give e2-standard-4), so main's pin spans the whole VM.
     machine_type = GcpBatchSettings().machine_type
     artifacts = ",\n".join(
         f'  {{ source = "{sidecar.OUT}/{name}", service = "{SERVICE}", destination = "{name}" }}'
@@ -461,7 +465,7 @@ build_timeout_sec = {float(a["build_timeout_sec"])}
 workdir = "{a["home"]}"
 # Public until a dry trial shows how an allowlist meets the sidecar's aliases.
 network_mode = "public"
-# The plugin lane's VM ({machine_type}) less the host's reserve, on whole cores so nproc counts what main gets.
+# The Batch lane's default type ({machine_type}) less the host's reserve, on whole cores so nproc counts what main gets.
 cpus = {machine_vcpus(machine_type)}
 memory_mb = {room_mib(machine_type)}
 pin_cpus = {json.dumps(a["pin_cpus"])}
