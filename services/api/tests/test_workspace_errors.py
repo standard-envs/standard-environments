@@ -20,7 +20,12 @@ from ge_api.services.task_tree import (
     TaskTreeUnavailable,
 )
 from ge_api.workspace_errors import workspace_error
-from scripts.surface_map import imported as source_imports
+from scripts.surface_map import (
+    UNRESOLVED_DYNAMIC_IMPORT,
+)
+from scripts.surface_map import (
+    imported as source_imports,
+)
 
 SOURCE = Path(ge_api.__file__).parent
 
@@ -40,48 +45,27 @@ def _module_sources() -> dict[str, Path]:
 
 @cache
 def _api_imports(module: str) -> set[str]:
-    """Return source-backed API imports executed while a module loads."""
-    # The shared resolver handles import syntax; this scope walk keeps only imports
-    # Python executes while loading the module, not imports inside function bodies.
+    """Return source-backed imports and unresolved loaders in an API module."""
     sources = _module_sources()
     source = sources.get(module)
     if source is None:
         return set()
     source_text = source.read_text(encoding="utf-8")
-    if "ge_api" not in source_text and "from ." not in source_text:
+    if not any(
+        token in source_text
+        for token in ("ge_api", "from .", "importlib", "__import__", "find_spec")
+    ):
         return set()
     package = module if source.name == "__init__.py" else module.rpartition(".")[0]
-    import_nodes: list[ast.stmt] = []
-    pending: list[ast.AST] = list(ast.parse(source_text).body)
-    while pending:
-        node = pending.pop()
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            pending.extend(node.decorator_list)
-            pending.extend(ast.iter_child_nodes(node.args))
-            pending.extend(getattr(node, "type_params", ()))
-            if node.returns is not None:
-                pending.append(node.returns)
-            continue
-        if isinstance(node, ast.Lambda):
-            pending.extend(ast.iter_child_nodes(node.args))
-            continue
-        if isinstance(node, ast.ClassDef):
-            pending.extend(node.decorator_list)
-            pending.extend(node.bases)
-            pending.extend(node.keywords)
-            pending.extend(node.body)
-            continue
-        if isinstance(node, (ast.Import, ast.ImportFrom)):
-            import_nodes.append(node)
-        elif isinstance(node, ast.Call):
-            import_nodes.append(ast.Expr(value=node))
-        pending.extend(ast.iter_child_nodes(node))
-    imports = source_imports(ast.Module(body=import_nodes, type_ignores=[]), package)
+    imports = source_imports(ast.parse(source_text), package)
     return {
         imported
         for imported in imports
-        if (imported == "ge_api" or imported.startswith("ge_api."))
-        and imported in sources
+        if imported == UNRESOLVED_DYNAMIC_IMPORT
+        or (
+            (imported == "ge_api" or imported.startswith("ge_api."))
+            and imported in sources
+        )
     }
 
 
@@ -92,7 +76,7 @@ def _imports_module(start: str, target: str) -> bool:
     discovered = set(pending)
     while pending:
         module = pending.pop()
-        if module == target:
+        if module in (target, UNRESOLVED_DYNAMIC_IMPORT):
             return True
         for imported in _api_imports(module):
             if imported not in discovered:
@@ -148,6 +132,34 @@ def test_workspace_import_scan_resolves_aliased_dynamic_import(
     _api_imports.cache_clear()
     try:
         assert "ge_api.routers.prompt_workspaces" in _api_imports("ge_api.routers.jobs")
+    finally:
+        _api_imports.cache_clear()
+
+
+def test_workspace_import_scan_fails_closed_for_computed_helper_imports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unresolved loader in a module-level helper can load the sibling router."""
+    jobs = tmp_path / "jobs.py"
+    jobs.write_text(
+        "import importlib\n"
+        "\ndef load_sibling():\n"
+        "    importlib.import_module(target_name())\n"
+        "\nload_sibling()\n",
+        encoding="utf-8",
+    )
+    sibling = tmp_path / "prompt_workspaces.py"
+    sibling.write_text("ROUTE = True\n", encoding="utf-8")
+    sources = {
+        "ge_api.routers.jobs": jobs,
+        "ge_api.routers.prompt_workspaces": sibling,
+    }
+    monkeypatch.setattr(sys.modules[__name__], "_module_sources", lambda: sources)
+    _api_imports.cache_clear()
+    try:
+        assert _imports_module(
+            "ge_api.routers.jobs", "ge_api.routers.prompt_workspaces"
+        )
     finally:
         _api_imports.cache_clear()
 

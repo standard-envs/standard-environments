@@ -109,6 +109,12 @@ def test_literal_dynamic_import_resolves_its_importlib_alias() -> None:
     )
 
 
+def test_unresolved_dynamic_import_is_marked_as_unknown() -> None:
+    """A computed loader target must not disappear from the import graph."""
+    module = ast.parse("import importlib\nimportlib.import_module(resolve_target())\n")
+    assert "<unresolved dynamic import>" in sm.imported(module, "ge_api.routers.jobs")
+
+
 @pytest.mark.parametrize("text", ["def broken(:\n", None])
 def test_a_file_that_cannot_be_compared_counts_as_changed(text: str | None) -> None:
     """A syntax error or a deletion selects tests instead of hiding the change."""

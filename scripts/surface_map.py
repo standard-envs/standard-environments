@@ -45,6 +45,7 @@ IMPORT_LOADERS = {
     "importlib.util": frozenset({"find_spec"}),
 }
 NAME_LOADERS = frozenset(name for names in IMPORT_LOADERS.values() for name in names)
+UNRESOLVED_DYNAMIC_IMPORT = "<unresolved dynamic import>"
 #: Names too common to say which code a test is about.
 GENERIC = frozenset(
     {
@@ -216,7 +217,7 @@ def _loads_by_name(func: ast.expr, names: set[str]) -> bool:
 
 def imported(module: ast.Module, package: str) -> set[str]:
     """Dotted names *module* imports anywhere, a `from` naming its submodules and a
-    literal loader call's module, relative ones resolved against *package*."""
+    loader call's module, relative ones resolved against *package*."""
     names: set[str] = set()
     loaders = _loader_names(module)
     for node in ast.walk(module):
@@ -232,6 +233,8 @@ def imported(module: ast.Module, package: str) -> set[str]:
             first = node.args[0] if node.args else None
             if isinstance(first, ast.Constant) and isinstance(first.value, str):
                 names.add(_absolute(first.value, node))
+            else:
+                names.add(UNRESOLVED_DYNAMIC_IMPORT)
     return names
 
 
