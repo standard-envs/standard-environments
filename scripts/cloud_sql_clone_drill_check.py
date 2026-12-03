@@ -13,6 +13,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -20,13 +21,29 @@ import asyncpg
 from google.cloud.sql.connector import create_async_connector
 from google.oauth2.credentials import Credentials
 
-#: The only instances this check logs in to (okf/runbooks/cloud-sql-clone-drill.md).
-CLONE_NAME = re.compile(r"-drill-\d{4}$")
+#: A clone is <source instance>-drill-<mmdd> (okf/runbooks/cloud-sql-clone-drill.md).
+CLONE_NAME = re.compile(r"(?P<source>.+)-drill-(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])")
 USERS_API = (
     "https://sqladmin.googleapis.com/v1/projects/{project}/instances/{instance}/users"
 )
-REGION = "us-east1"
 MASTER_KEY_SECRET = "ge-litellm-poc-master-key"
+
+
+@dataclass(frozen=True)
+class Kind:
+    """One drill check: its live source instance and the clone login and database."""
+
+    source: str
+    user: str
+    database: str
+    #: The login already exists on the instance, so only its password is set.
+    user_exists: bool
+
+
+KINDS = {
+    "gateway": Kind("ge-litellm-poc-pg", "litellm", "litellm", user_exists=True),
+    "app": Kind("ge-dev-pg", "drill_reader", "ge", user_exists=False),
+}
 
 
 class Reconnect(Exception):
@@ -65,6 +82,16 @@ def newest_report(newest: datetime | None, point: datetime) -> dict[str, Any]:
     }
 
 
+def refusal(kind: str, clone: str, point: datetime) -> str | None:
+    """Why the check must not run against *clone*, or None when it may."""
+    match = CLONE_NAME.fullmatch(clone)
+    if kind not in KINDS or match is None or match["source"] != KINDS[kind].source:
+        return f"refusing: {clone} is not a {kind} -drill-<mmdd> clone"
+    if point.tzinfo is None:
+        return "refusing: the restore point has no zone; end it in Z"
+    return None
+
+
 def decrypt_counts(values: list[Any], master: str) -> tuple[int, int]:
     """Count the strings in *values* and how many of them decrypt under *master*."""
     from litellm.proxy.common_utils.encrypt_decrypt_utils import (
@@ -95,13 +122,12 @@ async def gateway(conn: Any, out: dict[str, Any], master: str) -> None:
         "saved_key_decrypted": 0,
     }
     for row in creds:
-        saved = row["credential_name"].startswith("ge-sk-cred-")
         values, decrypted = decrypt_counts(
             list((json.loads(row["v"]) or {}).values()), master
         )
         stats["values"] += values
         stats["decrypted"] += decrypted
-        if saved:
+        if row["credential_name"].startswith("ge-sk-cred-"):
             stats["saved_key_rows"] += 1
             stats["saved_key_values"] += values
             stats["saved_key_decrypted"] += decrypted
@@ -130,7 +156,7 @@ async def gateway(conn: Any, out: dict[str, Any], master: str) -> None:
 
 
 async def app(conn: Any, out: dict[str, Any]) -> None:
-    """Schema head, databases, largest tables and newest created_at on the app clone."""
+    """Schema head, databases, table sizes and newest created_at on the app clone."""
     out["database"] = await conn.fetchval("SELECT current_database()")
     out["search_path"] = await conn.fetchval("SELECT current_setting('search_path')")
     found = await conn.fetch(
@@ -143,6 +169,7 @@ async def app(conn: Any, out: dict[str, Any]) -> None:
     out["schema_usage"] = await conn.fetchval(
         "SELECT has_schema_privilege($1, 'USAGE')", schema
     )
+    granted = False
     try:
         out["alembic_version"] = await conn.fetchval(
             f'SELECT version_num FROM "{schema}".alembic_version'
@@ -150,10 +177,11 @@ async def app(conn: Any, out: dict[str, Any]) -> None:
     except (asyncpg.InsufficientPrivilegeError, asyncpg.UndefinedTableError):
         try:
             await conn.execute("GRANT pg_read_all_data TO CURRENT_USER")
+            granted = True
             out["read_grant"] = "pg_read_all_data granted on the clone"
         except asyncpg.PostgresError as exc:
             out["read_grant"] = f"refused: {type(exc).__name__}"
-    if "alembic_version" not in out and out.get("read_grant", "").startswith("pg_read"):
+    if granted:
         raise Reconnect
     out["databases"] = [
         r[0]
@@ -162,17 +190,17 @@ async def app(conn: Any, out: dict[str, Any]) -> None:
         )
     ]
     out["schema_tables"] = await conn.fetchval(
-        "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+        "SELECT count(*) FROM pg_class c "
+        "JOIN pg_namespace n ON n.oid = c.relnamespace "
         "WHERE n.nspname = $1 AND c.relkind IN ('r', 'p')",
         schema,
     )
-    out["largest_tables"] = {
+    out["table_row_estimates"] = {
         r[0]: r[1]
         for r in await conn.fetch(
             "SELECT c.relname, c.reltuples::bigint FROM pg_class c "
             "JOIN pg_namespace n ON n.oid = c.relnamespace "
-            "WHERE n.nspname = $1 AND c.relkind = 'r' "
-            "ORDER BY c.reltuples DESC LIMIT 10",
+            "WHERE n.nspname = $1 AND c.relkind = 'r' ORDER BY c.reltuples DESC",
             schema,
         )
     }
@@ -201,83 +229,72 @@ async def app(conn: Any, out: dict[str, Any]) -> None:
 
 
 def set_clone_password(
-    kind: str, project: str, clone: str, token: str, password: str
-) -> tuple[str, str, str]:
-    """Give the check's login a fresh password on the clone.
-    Returns (user, database, SQL Admin operation)."""
+    kind: Kind, project: str, clone: str, token: str, password: str
+) -> str:
+    """Give the kind's login a fresh password on the clone; returns the operation."""
     url = USERS_API.format(project=project, instance=clone)
-    body = {"password": password}
+    body = {"name": kind.user, "password": password}
+    if not kind.user_exists:
+        try:
+            return sql_admin("POST", url, token, body)
+        except urllib.error.HTTPError as exc:
+            if exc.code != 409:
+                raise
+    return sql_admin("PUT", f"{url}?name={kind.user}", token, body)
+
+
+def failure(kind: str, out: dict[str, Any]) -> str | None:
+    """Why a finished run did not prove the restore, or None when it did."""
+    if kind == "app" and "alembic_version" not in out:
+        return "alembic_version unreadable: the app check did not finish"
     if kind == "gateway":
-        return (
-            "litellm",
-            "litellm",
-            sql_admin("PUT", f"{url}?name=litellm", token, {"name": "litellm", **body}),
-        )
-    try:
-        return (
-            "drill_reader",
-            "ge",
-            sql_admin("POST", url, token, {"name": "drill_reader", **body}),
-        )
-    except urllib.error.HTTPError as exc:
-        if exc.code != 409:
-            raise
-    return (
-        "drill_reader",
-        "ge",
-        sql_admin(
-            "PUT", f"{url}?name=drill_reader", token, {"name": "drill_reader", **body}
-        ),
-    )
+        tables = ("credentials", "models")
+        checked = sum(out[t]["values"] for t in tables)
+        missed = checked - sum(out[t]["decrypted"] for t in tables)
+        if not checked:
+            return "no stored values to decrypt: the gateway check proved nothing"
+        if missed:
+            return f"{missed} stored values did not decrypt under the master key"
+    return None
 
 
 async def main(argv: list[str]) -> None:
     """Set a throwaway login on the clone, run the checks, print counts and timings."""
     kind, project, account, clone, point_iso = argv[:5]
-    if not CLONE_NAME.search(clone) or kind not in ("gateway", "app"):
-        sys.exit(f"refusing: {clone} is not a -drill-<mmdd> clone")
     point = datetime.fromisoformat(point_iso.replace("Z", "+00:00"))
+    if reason := refusal(kind, clone, point):
+        sys.exit(reason)
+    spec = KINDS[kind]
     started = time.monotonic()
     token = gcloud("auth", "print-access-token", f"--account={account}")
-    password = secrets.token_urlsafe(24)
-    user, db, op = set_clone_password(kind, project, clone, token, password)
-    gcloud(
-        "sql",
-        "operations",
-        "wait",
-        op,
-        f"--project={project}",
-        f"--account={account}",
-        "--timeout=unlimited",
+    scope = (f"--project={project}", f"--account={account}")
+    connection_name = gcloud(
+        "sql", "instances", "describe", clone, *scope, "--format=value(connectionName)"
     )
+    password = secrets.token_urlsafe(24)
+    op = set_clone_password(spec, project, clone, token, password)
+    gcloud("sql", "operations", "wait", op, *scope, "--timeout=unlimited")
     out: dict[str, Any] = {
         "kind": kind,
         "clone": clone,
         "restore_point": point_iso,
-        "login": f"{user} (clone-only password)",
+        "login": f"{spec.user} (clone-only password)",
     }
     master = ""
     if kind == "gateway":
-        master = gcloud(
-            "secrets",
-            "versions",
-            "access",
-            "latest",
-            f"--secret={MASTER_KEY_SECRET}",
-            f"--project={project}",
-            f"--account={account}",
-        )
+        secret = f"--secret={MASTER_KEY_SECRET}"
+        master = gcloud("secrets", "versions", "access", "latest", secret, *scope)
     connector = await create_async_connector(
         credentials=Credentials(token=token), refresh_strategy="lazy"
     )
     try:
         for _attempt in range(2):
             conn = await connector.connect_async(
-                f"{project}:{REGION}:{clone}",
+                connection_name,
                 "asyncpg",
-                user=user,
+                user=spec.user,
                 password=password,
-                db=db,
+                db=spec.database,
             )
             out["first_query_at_s"] = round(time.monotonic() - started, 1)
             try:
@@ -296,8 +313,8 @@ async def main(argv: list[str]) -> None:
     out.update(newest_report(out.pop("_newest", None), point))
     out["checks_seconds"] = round(time.monotonic() - started, 1)
     print(json.dumps(out, indent=1, default=str))
-    if kind == "app" and "alembic_version" not in out:
-        sys.exit("alembic_version unreadable: the app check did not finish")
+    if reason := failure(kind, out):
+        sys.exit(reason)
 
 
 if __name__ == "__main__":

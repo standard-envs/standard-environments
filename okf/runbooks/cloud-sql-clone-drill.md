@@ -124,13 +124,12 @@ rows and `LiteLLM_VerificationToken`. It compares the newest of
 **App.** The check prints `alembic_version` and the database list. The operator compares
 the version with `uv run alembic heads` on main, which matches only when no migration
 merged after the restore point, and checks that the databases `ge`, `temporal`,
-`temporal_visibility` and `alert_triage` exist. The check counts
-the tables in `public` and lists the ten largest by `pg_class.reltuples`, because the
-statistics views read zero on a fresh clone. It finds the newest `max(created_at)` over every
-table that has the column. A table without a
-timestamp, such as `session_revocations` (only `provider` and `session_id`), cannot show
-whether rows written after the point are missing, so the newest-row result covers only the
-tables it read.
+`temporal_visibility` and `alert_triage` exist. The check counts the tables in `public`
+and prints each one's row estimate from `pg_class.reltuples`, because the statistics views
+read zero on a fresh clone. It finds the newest `max(created_at)` over every table that has
+the column. A table without a timestamp, such as `session_revocations` (only `provider` and
+`session_id`), cannot show whether rows written after the point are missing, so the
+newest-row result covers only the tables it read.
 
 ## 5. Delete
 
@@ -153,17 +152,23 @@ uv run --with pynacl==1.6.2 python -I scripts/cloud_sql_clone_drill_check.py gat
 uv run --with pynacl==1.6.2 python -I scripts/cloud_sql_clone_drill_check.py app $P $A ge-dev-pg-drill-<mmdd> "$T"
 ```
 
-It refuses any clone whose name does not end in `-drill-<mmdd>` before it calls anything,
-and prints one JSON object of counts and timestamps. When the app check cannot read
-`alembic_version`, because the read grant was refused or a reconnect did not help, it
-prints what it did read and exits non-zero. `cli/tests/test_cloud_sql_clone_drill_check.py`
-tests the name check, the reconnect and both failures.
+Before it calls anything, it refuses a clone that is not its own check's live instance
+plus `-drill-<mmdd>` with a real month and day, so `gateway` never touches the app clone,
+and it refuses a restore point without a zone. It reads the clone's connection name from
+`gcloud sql instances describe` and prints one JSON object of counts and timestamps. It
+prints what it read and exits non-zero when the app check cannot read `alembic_version`
+(the read grant was refused, or a reconnect did not help), or when any stored gateway
+value fails to decrypt or there is none to decrypt.
+`cli/tests/test_cloud_sql_clone_drill_check.py` tests each refusal, the reconnect, the
+login's create-or-reset, the decrypt counts and every failure.
 
-The 2026-12-03 run used an earlier copy of the program, and the checks themselves have not
-changed since. Three other things have:
+The 2026-12-03 run used an earlier copy of the program. These things have changed since:
 
-- The name check was fixed to `-drill-1203`, and now accepts any `-drill-<mmdd>`.
-- An unreadable `alembic_version` printed partial JSON with exit code 0, and now exits non-zero.
+- The name check was fixed to `-drill-1203`, and now takes any real `-drill-<mmdd>` of the
+  check's own instance.
+- An unreadable `alembic_version`, or a gateway value that did not decrypt, printed JSON
+  with exit code 0, and now exits non-zero.
+- The app check printed only the ten largest tables, and now prints every table.
 - A 30 s per-table statement timeout and a 600 s wait on the password change were removed.
   No table and no wait came near them.
 
