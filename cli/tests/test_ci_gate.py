@@ -292,7 +292,7 @@ def test_aggregate_rejects_failed_prerequisite(dependency):
     [
         (
             ["services/api/src/ge_api/main.py"],
-            {"api-1", "api-2", "api-3", "core", "tools"},
+            {"api-1", "api-2", "api-3", "core", "plugins", "tools"},
             False,
         ),
         (
@@ -314,7 +314,7 @@ def test_aggregate_rejects_failed_prerequisite(dependency):
         (["web/src/components/example.tsx"], {"tools"}, True),
         (
             ["services/api/src/ge_api/main.py", "web/src/example.test.ts"],
-            {"api-1", "api-2", "api-3", "core", "tools"},
+            {"api-1", "api-2", "api-3", "core", "plugins", "tools"},
             True,
         ),
         # A doc's code blocks are read by the temp-folder guard in cli/tests.
