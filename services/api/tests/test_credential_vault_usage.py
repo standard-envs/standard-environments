@@ -571,10 +571,123 @@ async def test_secret_for_read_uses_refreshed_or_rotated_ref_and_handles_store_e
 
 
 @pytest.mark.anyio
-async def test_check_usage_covers_refreshable_unsupported_errors_and_admin_links(
+async def test_check_usage_isolates_refresh_store_and_provider_failures(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """check_credential_usage isolates per-row failures and links admin spend."""
+    """check_credential_usage isolates refresh, SecretStore, and provider errors."""
+    unsupported = _make_usage_credential(
+        CredentialProvider.GOOGLE,
+        CredentialKind.API_KEY,
+        label="google-unsupported",
+        secret_ref="vault://google",
+    )
+    refresh_ok = _make_usage_credential(
+        CredentialProvider.OPENAI,
+        CredentialKind.OAUTH_SUBSCRIPTION,
+        label="codex-ok",
+        secret_ref="vault://codex-ok",
+    )
+    refresh_fail = _make_usage_credential(
+        CredentialProvider.OPENAI,
+        CredentialKind.OAUTH_SUBSCRIPTION,
+        label="codex-fail",
+        secret_ref="vault://codex-fail",
+    )
+    missing_secret = _make_usage_credential(
+        CredentialProvider.DEEPSEEK,
+        CredentialKind.API_KEY,
+        label="deepseek-missing",
+        secret_ref="vault://missing",
+    )
+    kms_error = _make_usage_credential(
+        CredentialProvider.OPENROUTER,
+        CredentialKind.API_KEY,
+        label="openrouter-kms",
+        secret_ref="vault://kms-error",
+    )
+    provider_error = _make_usage_credential(
+        CredentialProvider.ANTHROPIC,
+        CredentialKind.OAUTH_SUBSCRIPTION,
+        label="claude-error",
+        secret_ref="vault://claude-error",
+    )
+    rows = [
+        unsupported,
+        refresh_ok,
+        refresh_fail,
+        missing_secret,
+        kms_error,
+        provider_error,
+    ]
+    monkeypatch.setattr(usage, "list_credentials", AsyncMock(return_value=rows))
+
+    async def fake_secret_get(ref: str) -> str:
+        """Return synthetic secrets or simulate missing/broken vault entries."""
+        if ref == "vault://missing":
+            raise SecretNotFound(ref)
+        if ref == "vault://kms-error":
+            raise RuntimeError("kms unreachable")
+        return f"secret:{ref}"
+
+    store = AsyncMock()
+    store.get.side_effect = fake_secret_get
+
+    async def fake_refresh(
+        _session: object,
+        _store: object,
+        *,
+        credential_id: object,
+        **_kwargs: object,
+    ) -> SimpleNamespace:
+        """Succeed for codex-ok and refuse codex-fail."""
+        if credential_id == refresh_fail.credential_id:
+            raise OAuthRefreshRefused("revoked grant")
+        return SimpleNamespace(secret_ref="vault://codex-refreshed")
+
+    monkeypatch.setattr(usage, "refresh_subscription_credential_if_due", fake_refresh)
+
+    async def fake_read_usage(
+        provider: CredentialProvider,
+        _kind: CredentialKind,
+        secret: str,
+        **_kwargs: object,
+    ) -> UsageRead:
+        """Return ok read or raise on Anthropic error row."""
+        if provider is CredentialProvider.ANTHROPIC:
+            raise RuntimeError("network reset")
+        return UsageRead(UsageStatus.OK, f"ok:{secret}")
+
+    monkeypatch.setattr(usage, "read_usage", fake_read_usage)
+
+    reports = await usage.check_credential_usage(
+        AsyncMock(), store, user_id="owner", http=AsyncMock()
+    )
+    by_id = {report.credential_id: report for report in reports}
+
+    assert by_id[unsupported.credential_id].read.status is UsageStatus.UNSUPPORTED
+    assert (
+        by_id[refresh_ok.credential_id].read.detail
+        == "ok:secret:vault://codex-refreshed"
+    )
+    assert by_id[refresh_fail.credential_id].read == UsageRead(
+        UsageStatus.UNAVAILABLE, "The sign-in needs to be connected again."
+    )
+    assert by_id[missing_secret.credential_id].read == UsageRead(
+        UsageStatus.UNAVAILABLE, "The stored credential could not be read."
+    )
+    assert by_id[kms_error.credential_id].read == UsageRead(
+        UsageStatus.UNAVAILABLE, "The stored credential could not be read."
+    )
+    assert by_id[provider_error.credential_id].read == UsageRead(
+        UsageStatus.UNAVAILABLE, "The provider did not answer."
+    )
+
+
+@pytest.mark.anyio
+async def test_check_usage_assigns_admin_spend_and_suppresses_revoked_admin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Assigned API keys inherit live admin spend while revoked admins stay hidden."""
     live_admin = _make_usage_credential(
         CredentialProvider.OPENAI,
         CredentialKind.ADMIN_KEY,
@@ -614,98 +727,36 @@ async def test_check_usage_covers_refreshable_unsupported_errors_and_admin_links
         hint="...3333",
         admin_credential_id=uuid4(),
     )
-    refresh_ok = _make_usage_credential(
-        CredentialProvider.OPENAI,
-        CredentialKind.OAUTH_SUBSCRIPTION,
-        label="codex-ok",
-        secret_ref="vault://codex-ok",
-    )
-    refresh_fail = _make_usage_credential(
-        CredentialProvider.OPENAI,
-        CredentialKind.OAUTH_SUBSCRIPTION,
-        label="codex-fail",
-        secret_ref="vault://codex-fail",
-    )
-    missing_secret = _make_usage_credential(
-        CredentialProvider.DEEPSEEK,
-        CredentialKind.API_KEY,
-        label="deepseek-missing",
-        secret_ref="vault://missing",
-    )
-    kms_error = _make_usage_credential(
-        CredentialProvider.OPENROUTER,
-        CredentialKind.API_KEY,
-        label="openrouter-kms",
-        secret_ref="vault://kms-error",
-    )
-    provider_error = _make_usage_credential(
-        CredentialProvider.ANTHROPIC,
-        CredentialKind.OAUTH_SUBSCRIPTION,
-        label="claude-error",
-        secret_ref="vault://claude-error",
-    )
     every = [
         live_admin,
         revoked_admin,
         key_with_live_admin,
         key_with_dead_admin,
         key_with_missing_admin,
-        refresh_ok,
-        refresh_fail,
-        missing_secret,
-        kms_error,
-        provider_error,
     ]
     monkeypatch.setattr(usage, "list_credentials", AsyncMock(return_value=every))
 
-    async def fake_secret_get(ref: str) -> str:
-        """Return synthetic secrets or simulate missing/broken vault entries."""
-        if ref == "vault://missing":
-            raise SecretNotFound(ref)
-        if ref == "vault://kms-error":
-            raise RuntimeError("kms unreachable")
-        return f"secret:{ref}"
-
     store = AsyncMock()
-    store.get.side_effect = fake_secret_get
+    store.get.side_effect = lambda ref: f"secret:{ref}"
 
-    async def fake_refresh(
-        _session: object,
-        _store: object,
-        *,
-        credential_id: object,
-        **_kwargs: object,
-    ) -> SimpleNamespace:
-        """Succeed for codex-ok and refuse codex-fail."""
-        if credential_id == refresh_fail.credential_id:
-            raise OAuthRefreshRefused("revoked grant")
-        return SimpleNamespace(secret_ref="vault://codex-refreshed")
-
-    monkeypatch.setattr(usage, "refresh_subscription_credential_if_due", fake_refresh)
-
-    async def fake_read_usage(
-        provider: CredentialProvider,
-        kind: CredentialKind,
-        secret: str,
+    async def fake_admin_usage(
+        _provider: CredentialProvider,
+        _kind: CredentialKind,
+        _secret: str,
         **_kwargs: object,
     ) -> UsageRead:
-        """Return spend for admin/codex or raise on Anthropic error row."""
-        if provider is CredentialProvider.ANTHROPIC:
-            raise RuntimeError("network reset")
-        if provider is CredentialProvider.OPENAI and kind is CredentialKind.ADMIN_KEY:
-            return UsageRead(
-                UsageStatus.OK,
-                "admin spend",
-                spent=UsageBalance("3.50", "USD", "Used"),
-                key_spend=(KeySpend("1111", UsageBalance("0.42", "USD", "Used")),),
-            )
-        return UsageRead(UsageStatus.OK, f"ok:{secret}")
+        """Return synthetic admin-key spend map keyed by key tail."""
+        return UsageRead(
+            UsageStatus.OK,
+            "admin spend",
+            spent=UsageBalance("3.50", "USD", "Used"),
+            key_spend=(KeySpend("1111", UsageBalance("0.42", "USD", "Used")),),
+        )
 
-    monkeypatch.setattr(usage, "read_usage", fake_read_usage)
+    monkeypatch.setattr(usage, "read_usage", fake_admin_usage)
 
-    session = AsyncMock()
     reports = await usage.check_credential_usage(
-        session, store, user_id="owner", http=AsyncMock()
+        AsyncMock(), store, user_id="owner", http=AsyncMock()
     )
     by_id = {report.credential_id: report for report in reports}
 
@@ -723,22 +774,6 @@ async def test_check_usage_covers_refreshable_unsupported_errors_and_admin_links
     assert (
         by_id[key_with_missing_admin.credential_id].read.status
         is UsageStatus.UNSUPPORTED
-    )
-    assert (
-        by_id[refresh_ok.credential_id].read.detail
-        == "ok:secret:vault://codex-refreshed"
-    )
-    assert by_id[refresh_fail.credential_id].read == UsageRead(
-        UsageStatus.UNAVAILABLE, "The sign-in needs to be connected again."
-    )
-    assert by_id[missing_secret.credential_id].read == UsageRead(
-        UsageStatus.UNAVAILABLE, "The stored credential could not be read."
-    )
-    assert by_id[kms_error.credential_id].read == UsageRead(
-        UsageStatus.UNAVAILABLE, "The stored credential could not be read."
-    )
-    assert by_id[provider_error.credential_id].read == UsageRead(
-        UsageStatus.UNAVAILABLE, "The provider did not answer."
     )
 
     links = usage._admin_links([revoked_admin, key_with_dead_admin])

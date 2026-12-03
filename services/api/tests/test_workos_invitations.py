@@ -33,7 +33,7 @@ def _invite_payload(
         "expires_at": "2026-12-10T00:00:00Z",
         "created_at": "2026-12-03T00:00:00Z",
         "token": "sensitive-token-should-be-ignored",
-        "accept_url": "https://example.com/accept?token=sensitive",
+        "accept_invitation_url": "https://example.com/accept?token=sensitive",
     }
     if extra:
         payload.update(extra)
@@ -145,16 +145,26 @@ async def test_invitations_send_resend_and_revoke_round_trip() -> None:
         created_at=datetime(2026, 12, 3, 0, 0, tzinfo=UTC),
     )
     assert not hasattr(sent, "token")
-    assert not hasattr(sent, "accept_url")
+    assert not hasattr(sent, "accept_invitation_url")
     assert resent.id == "invitation_01RES"
     assert revoked.state == "revoked"
-    assert calls[0] == (
-        "POST",
-        "https://api.workos.com/user_management/invitations",
-        b'{"email":"person@example.com"}',
-    )
-    assert calls[1][1].endswith("/invitation_01RES/resend")
-    assert calls[2][1].endswith("/invitation_01REV/revoke")
+    assert calls == [
+        (
+            "POST",
+            "https://api.workos.com/user_management/invitations",
+            b'{"email":"person@example.com"}',
+        ),
+        (
+            "POST",
+            "https://api.workos.com/user_management/invitations/invitation_01RES/resend",
+            b"",
+        ),
+        (
+            "POST",
+            "https://api.workos.com/user_management/invitations/invitation_01REV/revoke",
+            b"",
+        ),
+    ]
 
 
 @pytest.mark.anyio

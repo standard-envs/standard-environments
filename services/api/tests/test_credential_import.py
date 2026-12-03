@@ -20,7 +20,11 @@ from sqlalchemy.sql import Select
 from ge_api.db.session import _WAKE_KEY
 from ge_api.db.tables import UserCredential
 from ge_api.services import credential_import
-from ge_api.services.credentials import EXPIRY_WARNING_WINDOW, CredentialConflict
+from ge_api.services.credentials import (
+    EXPIRY_WARNING_WINDOW,
+    CredentialConflict,
+    store_credential_display,
+)
 from ge_core.models.credential import (
     CredentialHealth,
     CredentialKind,
@@ -106,17 +110,14 @@ def _isolate_local_sources(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
         monkeypatch.delenv(env_name, raising=False)
 
 
-@pytest.mark.anyio
-async def test_import_credentials_reports_imported_backfill_dry_run_and_refused(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """Import reports unreadable, skipped, backfilled, refused, and imported rows."""
-    salt = "synthetic-salt"
+def _seed_import_sources(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, exp_ts: int
+) -> str:
+    """Populate isolated unreadable, Codex, and env sources; return raw Codex JSON."""
     claude_file = tmp_path / "claude-creds.json"
     claude_file.write_bytes(b"{not-valid-json")
     monkeypatch.setattr(credential_import, "CLAUDE_CREDENTIALS_FILE", claude_file)
 
-    exp_ts = 1_900_000_000
     codex_secret_raw = json.dumps(
         {
             "auth_mode": "chatgpt",
@@ -130,6 +131,61 @@ async def test_import_credentials_reports_imported_backfill_dry_run_and_refused(
 
     monkeypatch.setenv("ANTHROPIC_API_KEY", "synth-anthropic-bad-shape")
     monkeypatch.setenv("GOOGLE_API_KEY", "synth-google-imported-key-012345")
+    return codex_secret_raw
+
+
+@pytest.mark.anyio
+async def test_import_credentials_dry_run_skips_writes_and_reports_unreadable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Dry run emits skipped/unreadable outcomes without touching store or session."""
+    _seed_import_sources(monkeypatch, tmp_path, exp_ts=1_900_000_000)
+
+    async def forbid_register(*_args: object, **_kwargs: object) -> UserCredential:
+        """Fail if dry_run attempts to register a discovered credential."""
+        raise AssertionError("register_credential must not run during dry_run")
+
+    monkeypatch.setattr(credential_import, "register_credential", forbid_register)
+    db_session, session = _fake_session()
+    store = AsyncMock()
+
+    dry_report = await credential_import.import_credentials(
+        db_session,
+        store,
+        user_id="owner-1",
+        salt="synthetic-salt",
+        include_env=True,
+        dry_run=True,
+    )
+    assert dry_report.unreadable == 1
+    assert dry_report.imported == 0
+    assert dry_report.refused == 0
+    assert [o.status for o in dry_report.outcomes] == [
+        "unreadable",
+        "skipped",
+        "skipped",
+        "skipped",
+        "skipped",
+    ]
+    assert all(
+        o.detail == "dry run" for o in dry_report.outcomes if o.status == "skipped"
+    )
+    store.put.assert_not_awaited()
+    assert session.scalar_statements == []
+    assert session.executed_statements == []
+    assert session.flushed == 0
+    assert session.sync_session.info == {}
+
+
+@pytest.mark.anyio
+async def test_import_credentials_reports_imported_backfill_and_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Import records unreadable, backfilled conflicts, refusals, and imports."""
+    salt = "synthetic-salt"
+    exp_ts = 1_900_000_000
+    frozen_now = datetime(2026, 12, 3, tzinfo=UTC)
+    codex_secret_raw = _seed_import_sources(monkeypatch, tmp_path, exp_ts=exp_ts)
 
     existing_row = UserCredential(
         credential_id=uuid4(),
@@ -147,29 +203,6 @@ async def test_import_credentials_reports_imported_backfill_dry_run_and_refused(
         scalar_results=[existing_row], expiring_session_ids=[live_session_id]
     )
     store = AsyncMock()
-
-    dry_report = await credential_import.import_credentials(
-        db_session,
-        store,
-        user_id="owner-1",
-        salt=salt,
-        include_env=True,
-        dry_run=True,
-    )
-    assert dry_report.unreadable == 1
-    assert dry_report.imported == 0
-    assert dry_report.refused == 0
-    assert [o.status for o in dry_report.outcomes] == [
-        "unreadable",
-        "skipped",
-        "skipped",
-        "skipped",
-        "skipped",
-    ]
-    assert all(
-        o.detail == "dry run" for o in dry_report.outcomes if o.status == "skipped"
-    )
-    assert existing_row.expires_at is None
 
     async def fake_register(
         _session: object,
@@ -201,6 +234,11 @@ async def test_import_credentials_reports_imported_backfill_dry_run_and_refused(
         )
 
     monkeypatch.setattr(credential_import, "register_credential", fake_register)
+    monkeypatch.setattr(
+        credential_import,
+        "store_credential_display",
+        lambda row: store_credential_display(row, now=frozen_now),
+    )
 
     report = await credential_import.import_credentials(
         db_session,
