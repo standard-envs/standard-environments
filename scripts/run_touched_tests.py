@@ -482,6 +482,13 @@ def python_test_root(path: str) -> str:
     return surface_map.test_root(path)
 
 
+def in_registered_test_root(path: str) -> bool:
+    """Whether *path* sits in a test root the gate runs, not a folder that only holds
+    fixtures (a generated eval task's own `tests/`), which CI has no partition for."""
+    mine = Path(python_test_root(path)).resolve()
+    return mine in {root.resolve() for root in surface_map.test_roots(Path.cwd())}
+
+
 def root_has_runnable_tests(root: str) -> bool:
     directory = Path(root)
     return any(
@@ -1623,7 +1630,7 @@ def _touched_surfaces(
             python_roots.append(TEMP_GUARD)
             if "/" in path:
                 python_roots.extend(_suites_naming(path))
-            if "/tests/" in path and path.startswith(PYTHON_TEST_ROOTS):
+            if "/tests/" in path and in_registered_test_root(path):
                 # A doc under a test root is test data: its readers, else its suite.
                 python_roots.extend(tests_reaching(path))
             elif path.startswith("packages/plugins/") and python_surface(path) is None:
@@ -1672,7 +1679,11 @@ def _touched_surfaces(
             # `lint` covers them; a test naming one still runs.
             python_roots.extend(_suites_naming(path))
         elif "/tests/" in path and path.startswith(PYTHON_TEST_ROOTS):
-            python_roots.extend(tests_reaching(path))
+            if in_registered_test_root(path):
+                python_roots.extend(tests_reaching(path))
+            elif not admitted(path) and not deleted_unread(path):
+                # A fixture in a folder CI has no partition for: fail closed on it.
+                unknown.append(path)
         elif python_surface(path):
             # A file deleted or edited here may be read by a test in another package.
             named = _suites_naming(path)

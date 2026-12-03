@@ -403,11 +403,14 @@ test that rebuilds and compares them, migrations by
 import runs that plugin's own suite; the next tree is a row. A file in a plugin folder
 that is neither Python nor under its `tests/` — the manifest, a prompt, an asset — runs
 that plugin's suite when the folder has one, unless an `OWNED_TREES` row names the one
-test that owns it; since 2026-11-12 a folder with none selects
-no suite, because pytest exits 4 on a path that is not there. Since 2026-12-03 (STA-330)
+test that owns it; since 2026-11-12 a folder with none, or with only helpers,
+selects no suite, because pytest exits 4 or 5 on what cannot run. Since 2026-12-03 (STA-330)
 that is the only plugin rule that names a suite from a path: a plugin's Python source
 keeps the map's import selection as every other source does, and before then a manifest
-edit ran only the CLI test that names `plugin.toml` and never the plugin's own suite. These static links are
+edit ran only the CLI test that names `plugin.toml` and never the plugin's own suite. A
+document inside a test root is test data too: it runs the tests that read it, else that
+root, and a nested `tests` folder no registered root holds (a generated eval task's own)
+is never selected. These static links are
 candidates, not proof that the source executed. Empty initializers also require
 links: adding or removing one can change package resolution.
 

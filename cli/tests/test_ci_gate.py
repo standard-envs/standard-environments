@@ -433,6 +433,33 @@ def test_an_unnamed_plugin_asset_stays_on_touched_surfaces():
     selected = plan([asset])
     assert selected["mode"] == "touched PR surfaces"
     assert selected["unmapped"] == []
+    assert selected["python"] is True
+    assert selected["matrix"]["include"] == [
+        {"surface": "plugins", "paths": "packages/plugins/alert-triage/tests"}
+    ]
+
+
+def test_an_eval_task_fixture_does_not_fail_the_plan_over():
+    """A generated task's fixture is owned by its generator test, and its own `tests/`
+    folder is no partition, so the plan stays touched instead of running all."""
+    fixture = "/".join(
+        (
+            "packages",
+            "plugins",
+            "run-analysis",
+            "evals",
+            "tasks",
+            "ra-00000000",
+            "steps",
+            "master",
+            "tests",
+            "rubric",
+            "x.md",
+        )
+    )
+    selected = plan([fixture])
+    assert selected["mode"] == "touched PR surfaces"
+    assert selected["unmapped"] == []
 
 
 def test_unknown_source_fails_over_to_full_coverage():

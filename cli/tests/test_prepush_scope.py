@@ -2235,6 +2235,32 @@ def test_a_doc_inside_a_test_root_runs_its_suite(
     assert suite in roots
 
 
+@pytest.mark.parametrize("suffix", ["x.json", "x.md"])
+def test_an_eval_task_fixture_keeps_its_generator_and_no_folder_of_its_own(
+    suffix: str,
+) -> None:
+    """A generated task's own `tests/` folder is no CI partition: its generator test
+    owns the file, and naming that folder would plan every suite."""
+    parts = (
+        "packages",
+        "plugins",
+        "run-analysis",
+        "evals",
+        "tasks",
+        "ra-00000000",
+        "steps",
+        "master",
+        "tests",
+        "rubric",
+        suffix,
+    )
+    roots, _, unknown = gate.touched_surfaces(["/".join(parts)])
+
+    assert "packages/plugins/run-analysis/tests/test_eval_generator.py" in roots
+    assert "/".join(parts[:9]) not in roots
+    assert unknown == []
+
+
 def test_a_plugin_owned_tree_file_keeps_its_one_owner() -> None:
     """The registry row names the one test that rebuilds an eval task, so the plugin's
     whole suite does not also run (Tests rule 1)."""

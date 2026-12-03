@@ -1,14 +1,14 @@
 - note: "okf/architectures/knowledge-integrity.md"
   by: "pi/sta-330-plugin-files-select-their-suite"
-  at: "2026-12-03T11:59:15.467002Z"
+  at: "2026-12-03T12:35:45.112544Z"
   kind: reread
   status: pass
-  method: "Read the edited sentence and its paragraph against scripts/run_touched_tests.py plugin_asset_suite, python_surface, _runnable_folder and _touched_surfaces, and against the seven new selection tests in cli/tests/test_prepush_scope.py, three of them red before their fix; the rest of the note was not re-read."
-  details: "One sentence in the Application-source-selection paragraph: a plugin's non-Python file retains that plugin's suite unless an owned tree names the one test that owns it, while its Python source keeps the map's selection."
+  method: "Read the edited sentences against scripts/run_touched_tests.py plugin_asset_suite, python_surface, in_registered_test_root, _runnable_folder and _touched_surfaces, and against the nine new selection tests in cli/tests/test_prepush_scope.py, five of them red before their fix; the rest of the note was not re-read."
+  details: "One sentence in the Application-source-selection paragraph: a plugin's non-Python file retains that plugin's suite unless an owned tree names the one test, its Python source keeps the map's selection, and a document inside a test root runs its readers or that root."
 - note: "okf/runbooks/pre-push-reviews.md"
   by: "pi/sta-330-plugin-files-select-their-suite"
-  at: "2026-12-03T11:16:41.352897Z"
+  at: "2026-12-03T12:35:46.367461Z"
   kind: reread
   status: pass
-  method: "Read the rewritten passage and the two sentences before it against scripts/run_touched_tests.py _touched_surfaces, plugin_asset_suite, python_surface, _tree_owners and PLUGIN_EVAL_TESTS, and against the plugin tests in cli/tests/test_prepush_scope.py (25 pass, the owned-tree one red before its fix); the rest of the runbook was not re-read."
-  details: "The plugin-selection passage in Before the push: a non-Python plugin file other than a test runs that plugin's suite, the manifest case named, unless an owned tree names its one test; a plugin's Python source keeps the map's selection."
+  method: "Read the rewritten passage and the two sentences before it against scripts/run_touched_tests.py _touched_surfaces, plugin_asset_suite, in_registered_test_root, tests_reaching, _tree_owners and PLUGIN_EVAL_TESTS, and against the plugin and test-root tests in cli/tests/test_prepush_scope.py (32 pass, six red before their fix); the rest of the runbook was not re-read."
+  details: "The plugin-selection passage: a non-Python plugin file runs that plugin's suite unless an owned tree owns it, a folder with no runnable tests selects none, and a document inside a test root runs its readers or that root."
