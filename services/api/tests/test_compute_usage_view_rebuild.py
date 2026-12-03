@@ -14,7 +14,7 @@ from ge_api.services.compute_usage import MonthLines
 
 
 @pytest.mark.parametrize("failure", ["numbers", "month"])
-async def test_view_pass_runs_when_an_unrelated_pass_fails(
+async def test_view_pass_waits_for_numbers_but_not_an_unrelated_month(
     monkeypatch, failure
 ) -> None:
     session = AsyncMock()
@@ -41,7 +41,10 @@ async def test_view_pass_runs_when_an_unrelated_pass_fails(
     assert (
         await stored.drain_asks(cast(async_sessionmaker[AsyncSession], factory)) is True
     )
-    views.assert_awaited_once_with(session)
+    if failure == "numbers":
+        views.assert_not_awaited()
+    else:
+        views.assert_awaited_once_with(session)
 
 
 async def test_global_view_ask_rebuilds_index_and_keeps_new_asks(monkeypatch) -> None:
@@ -49,7 +52,7 @@ async def test_global_view_ask_rebuilds_index_and_keeps_new_asks(monkeypatch) ->
     session = AsyncMock()
     session.execute.return_value = MagicMock()
     session.execute.return_value.all.return_value = [(1, None), (2, "2026-09")]
-    session.scalars.return_value = ["2026-08"]
+    session.scalars.side_effect = [[], ["2026-08"]]
     monkeypatch.setattr(stored, "_locked", AsyncMock(return_value=True))
     monkeypatch.setattr(
         stored,
@@ -90,6 +93,7 @@ async def test_global_view_ask_rebuilds_index_and_keeps_new_asks(monkeypatch) ->
 
 async def test_targeted_view_ask_does_not_rebuild_other_months(monkeypatch) -> None:
     session = AsyncMock()
+    session.scalars.return_value = []
     session.execute.return_value = MagicMock()
     session.execute.return_value.all.return_value = [(7, "2026-10")]
     monkeypatch.setattr(stored, "_locked", AsyncMock(return_value=True))
@@ -104,4 +108,33 @@ async def test_targeted_view_ask_does_not_rebuild_other_months(monkeypatch) -> N
     assert await stored.store_views(session)
 
     lines.assert_awaited_once_with(session, "2026-10")
-    session.scalars.assert_not_awaited()
+
+
+async def test_pending_month_is_not_rebuilt_or_cleared_by_global_ask(
+    monkeypatch,
+) -> None:
+    session = AsyncMock()
+    session.execute.return_value = MagicMock()
+    session.execute.return_value.all.return_value = [
+        (1, None),
+        (2, "2026-10"),
+        (3, "2026-11"),
+    ]
+    session.scalars.side_effect = [["2026-10"], []]
+    monkeypatch.setattr(stored, "_locked", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        stored,
+        "months",
+        AsyncMock(return_value=[("2026-10", False, None), ("2026-11", False, None)]),
+    )
+    lines = AsyncMock(return_value=(MonthLines("2026-11"), {}))
+    monkeypatch.setattr(stored, "stored_month_lines", lines)
+    monkeypatch.setattr(stored, "attempt_views", AsyncMock(return_value=[]))
+    monkeypatch.setattr(stored, "month_close", AsyncMock(return_value=None))
+
+    assert not await stored.store_views(session)
+
+    lines.assert_awaited_once_with(session, "2026-11")
+    statements = [call.args[0] for call in session.execute.await_args_list]
+    cleared = statements[2].compile(dialect=postgresql.dialect()).params
+    assert list(cleared.values()) == [[3]]

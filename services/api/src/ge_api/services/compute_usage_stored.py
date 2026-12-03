@@ -220,7 +220,7 @@ async def store_month(session: AsyncSession, month: str) -> bool:
 
 
 async def store_views(session: AsyncSession) -> bool:
-    """Rebuild the requested month views and clear only the asks this pass saw."""
+    """Rebuild ready views, clear captured asks, and retry locked or pending work."""
     if not await _locked(session, _VIEWS_LOCK):
         return False
     asks = (
@@ -230,13 +230,15 @@ async def store_views(session: AsyncSession) -> bool:
     ).all()
     if not asks:
         return True
+    pending = set(await session.scalars(sa.select(ComputeUsageMonthAsk.month)))
     index = await months(session)
     listed = {month for month, _, _ in index}
     wanted = {month for _, month in asks if month is not None}
     if any(month is None for _, month in asks):
         wanted.update(listed)
         wanted.update(await session.scalars(sa.select(ComputeUsageMonthView.month)))
-    for month in sorted(wanted):
+    blocked = wanted & pending
+    for month in sorted(wanted - blocked):
         lines, pools = await stored_month_lines(session, month)
         document = month_document(
             lines,
@@ -263,24 +265,35 @@ async def store_views(session: AsyncSession) -> bool:
                 },
             )
         )
-    await _clear(session, ComputeUsageViewAsk, [ask_id for ask_id, _ in asks])
+    # A pending month's stored lines are still stale. Keep its asks, including a
+    # global ask that covers it, until its own month pass commits.
+    answered = [
+        ask_id
+        for ask_id, month in asks
+        if (month is None and not blocked)
+        or (month is not None and month not in blocked)
+    ]
+    await _clear(session, ComputeUsageViewAsk, answered)
     await session.execute(
         sa.update(ComputeUsageViewState)
         .where(ComputeUsageViewState.id == "months")
         .values(ready=True, month_index=month_index(index))
     )
-    return True
+    return not blocked
 
 
 async def drain_asks(factory: async_sessionmaker[AsyncSession]) -> bool:
     """Answer every ask once, the numbers in one commit and each month in its own; True
     when a pass failed or met a held lock, leaving its asks for the retry."""
     failed = False
+    numbers_ready = False
     try:
         async with factory() as session, session.begin():
-            failed = not await store_numbers(session)
+            numbers_ready = await store_numbers(session)
+            failed = not numbers_ready
     except Exception:  # noqa: BLE001 -- the months must not wait on the numbers
         logger.exception("compute usage numbers pass failed")
+        numbers_ready = False
         failed = True
     async with factory() as session:
         asked = list(
@@ -293,12 +306,13 @@ async def drain_asks(factory: async_sessionmaker[AsyncSession]) -> bool:
         except Exception:  # noqa: BLE001 -- one month must not hold up the others
             logger.exception("compute usage month pass failed month=%s", month)
             failed = True
-    try:
-        async with factory() as session, session.begin():
-            failed |= not await store_views(session)
-    except Exception:  # noqa: BLE001 -- failed views leave their asks for retry
-        logger.exception("compute usage view pass failed")
-        failed = True
+    if numbers_ready:
+        try:
+            async with factory() as session, session.begin():
+                failed |= not await store_views(session)
+        except Exception:  # noqa: BLE001 -- failed views leave their asks for retry
+            logger.exception("compute usage view pass failed")
+            failed = True
     return failed
 
 
