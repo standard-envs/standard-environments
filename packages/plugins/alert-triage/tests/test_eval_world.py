@@ -31,7 +31,7 @@ CASE_KEYS = {
     "case": {"origin", "goal", "blocker", "alert", "repository", "fix", "world"},
     "alert": {"source", "ref", "email", "policy", "logger", "state", "fired_again", "package", "template"},
     "repository": {"commit", "on_top"},
-    "fix": {"paths", "notes"},
+    "fix": {"paths", "notes", "patch"},
     "world": {
         "gate",
         "codex",
@@ -188,6 +188,7 @@ def test_every_case_names_its_right_end_and_a_world_a_fake_can_build() -> None:
         assert isinstance(notes, list) and all(isinstance(n, str) and n.startswith("okf/") for n in notes), (
             f"{slug}: notes are paths under okf/"
         )
+        assert "patch" not in fix or (PLUGIN / fix["patch"]).is_file(), f"{slug}: no such patch {fix.get('patch')}"
         assert ("blocker" in case) == (case["goal"] == "needs_you"), f"{slug}: a blocker goes with needs_you only"
         assert alert["source"] in {sender["source"] for sender in senders}, slug
         assert alert["ref"] and (PLUGIN / alert["email"]).is_file(), f"{slug}: no such mail {alert['email']}"

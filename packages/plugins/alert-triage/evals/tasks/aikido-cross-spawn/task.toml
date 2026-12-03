@@ -27,11 +27,15 @@ allowed_hosts = ["deb.debian.org", "pypi.org", "files.pythonhosted.org"]
 
 [metadata.ge.source_images]
 "python:3.13-slim@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c" = "docker.io/library/python@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c"
-"us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/plugin-run:sha-7b2c798a8afe8462e55d92a12ea545114ac8e27c@sha256:317d8dea853236bc58fd73702fa08084ae0e4abea23386e503cf01c342cf8d5e" = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/plugin-run:sha-7b2c798a8afe8462e55d92a12ea545114ac8e27c@sha256:317d8dea853236bc58fd73702fa08084ae0e4abea23386e503cf01c342cf8d5e"
+"us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/plugin-run:sha-9f3725dc82f6ac8fedfd32faa36e9dd774af6a7f@sha256:1b73b8316cb033174e7806613f0593b521685aca546d72357e7802a79af94fad" = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/plugin-run:sha-9f3725dc82f6ac8fedfd32faa36e9dd774af6a7f@sha256:1b73b8316cb033174e7806613f0593b521685aca546d72357e7802a79af94fad"
 
 [agent]
 timeout_sec = 3600.0
 user = "triage"
+
+# Set around the oracle's solve.sh only; an agent run never reads it.
+[solution.env]
+GE_SUBAGENT_REVIEWER_MODEL = "claude-sonnet-5-5"
 
 [environment]
 build_timeout_sec = 1200.0

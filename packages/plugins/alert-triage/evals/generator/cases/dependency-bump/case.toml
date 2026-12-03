@@ -14,9 +14,14 @@ package = "undici"
 # undici 7.30.0 is locked here too.
 [repository]
 commit = "693a7a3e3c78ab4c8ac77ffa3d552f5b000c1164"
-# The gate's receipt checker as PR 1773 (623e578d9) left it, served as one commit on top, because the one at
-# this commit refuses the fixer's `agent-review-v1` receipt, so no run here could push.
-on_top = ["tests/data/gate/review-receipt-after-1773.patch"]
+# One commit on top holds PR 1773's receipt checker (623e578d9), as this commit's refuses the fixer's receipt, and
+# PR 1467's Zero link, PR 1473's image test and PR 1443's launch test, without which the gate is red on a fresh clone.
+on_top = [
+    "tests/data/gate/review-receipt-after-1773.patch",
+    "tests/data/gate/zero-link-after-1467.patch",
+    "tests/data/gate/plugin-manifests-after-1473.patch",
+    "tests/data/gate/plugin-launch-test-after-1443.patch",
+]
 
 # The manifests and lockfiles PR 1439 changed. Beside them a right change holds a test and its notes.
 [fix]
@@ -33,6 +38,8 @@ paths = [
 # Review finding shown invalid: the actor picks the package or date part, so one pinned name fails a correct fix;
 # `*` stays in one folder, and the check reads names, not what a note says.
 notes = ["okf/research/aikido-*.md"]
+# PR 1439 as a patch on `commit`, which the oracle applies as the fixer's change.
+patch = "tests/data/fix/pr-1439.patch"
 
 [world]
 gate = "passes"

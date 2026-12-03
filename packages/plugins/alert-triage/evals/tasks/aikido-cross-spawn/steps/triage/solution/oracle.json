@@ -1,0 +1,18 @@
+{
+  "package": "cross-spawn",
+  "paths": [
+    "cli/tests/test_aikido_dependency_floors.py",
+    "landing/pnpm-lock.yaml",
+    "landing/pnpm-workspace.yaml",
+    "motion/pnpm-lock.yaml",
+    "motion/pnpm-workspace.yaml",
+    "ramp-up/pnpm-lock.yaml",
+    "ramp-up/pnpm-workspace.yaml",
+    "scripts/polling_guard/parser/pnpm-lock.yaml",
+    "scripts/polling_guard/parser/pnpm-workspace.yaml",
+    "services/zero/package-lock.json",
+    "web/pnpm-lock.yaml",
+    "web/pnpm-workspace.yaml"
+  ],
+  "patch": "pr-3248.patch"
+}

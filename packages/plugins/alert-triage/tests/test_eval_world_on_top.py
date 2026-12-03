@@ -18,7 +18,14 @@ from at_support import GRAPH, PLUGIN, REPO_ROOT, world_module
 world = world_module("world")
 CASE = PLUGIN / "evals" / "generator" / "cases" / "dependency-bump"
 RAW = tomllib.loads((CASE / "case.toml").read_text(encoding="utf-8"))
-PATCHES = [PLUGIN / path for path in RAW["repository"]["on_top"]]
+PATCHES = [PLUGIN / "tests" / "data" / "gate" / "review-receipt-after-1773.patch"]
+CASES = PLUGIN / "evals" / "generator" / "cases"
+#: Every case that lays patches on its commit.
+LAYING = sorted(
+    case.name
+    for case in CASES.iterdir()
+    if (case / "case.toml").is_file() and "on_top" in world._toml(case / "case.toml")["repository"]
+)
 SETTINGS = tomllib.loads((PLUGIN / "src" / "config" / "settings.toml").read_text(encoding="utf-8"))
 TARGET = load_target(GRAPH / "targets" / f"{SETTINGS['target']}.toml")
 BRANCH = TARGET.default_branch
@@ -76,6 +83,21 @@ def test_the_patches_go_on_as_one_commit_by_the_world_with_the_same_id_each_buil
     assert made[0] == made[1] and made[0][1:] == [base, WORLD_PERSON, WORLD_PERSON]
     top = git(tmp_path, "--git-dir", str(tmp_path / "first.git"), "show", f"{made[0][0]}:{CHECKER}")
     assert top + "\n" == shown("623e578d9")
+
+
+# Review (headless, 2026-12-03), not changed: it took 0.11 to 0.22 s in three timed runs, under Tests rule 9's second,
+# and the case commit it reads must already be in the object store for `put_on_top` and the fix-applies test too.
+@pytest.mark.parametrize("slug", LAYING)
+def test_each_patch_a_case_lays_on_top_applies_in_order_to_the_cases_commit(slug: str, tmp_path: Path) -> None:
+    """Every `on_top` patch applies, in the case's order, to the case's own commit, as `put_on_top` lays them."""
+    repository = world._toml(CASES / slug / "case.toml")["repository"]
+    git_, index = ["git", "-C", str(REPO_ROOT)], {**os.environ, "GIT_INDEX_FILE": str(tmp_path / "index")}
+    subprocess.run([*git_, "read-tree", repository["commit"]], env=index, check=True)
+    for path in repository["on_top"]:
+        applied = subprocess.run(
+            [*git_, "apply", "--cached", str(PLUGIN / path)], env=index, capture_output=True, text=True
+        )
+        assert applied.returncode == 0, f"{path}: {applied.stderr}"
 
 
 def test_a_patch_that_does_not_apply_fails_the_build_naming_the_case_and_the_patch(tmp_path: Path) -> None:
