@@ -86,6 +86,8 @@ def _scene(
             JobSubmission: {job.job_id: job for job in (source, *jobs)},
         }
     )
+    # Both reads select whole TrialAnalysis rows, so a column key cannot tell them
+    # apart; they answer in call order and their where clauses stay unpinned (Tests 5).
     session.scalar = AsyncMock(side_effect=[active, previous])
     session.add = MagicMock(side_effect=events.append)
     session.flush = AsyncMock(side_effect=lambda: events.append("flush"))
@@ -154,10 +156,16 @@ async def _enqueue(scene: SimpleNamespace, **kwargs: Any) -> TrialAnalysis:
             "credential_id": None,
             "submitted_by": USER,
             "environment": "gcpbatch",
+            # Always a meter: the one caller passes one, and the next PR requires it.
             "meter": object(),
             **kwargs,
         },
     )
+
+
+def _scopes(args: tuple[Any, ...]) -> list[str]:
+    """The advisory-lock scopes among the bind parameters of one `execute` call."""
+    return [params["scope"] for params in args[1:]]
 
 
 def _job_row(scene: SimpleNamespace) -> JobSubmission:
@@ -209,19 +217,35 @@ async def test_a_source_without_retained_outputs_is_refused_before_the_lock(
         await _enqueue(scene)
 
     assert refused.value.code == BLOCKED_ARTIFACT_UNAVAILABLE
-    assert all(len(ask.args) == 1 for ask in scene.session.execute.await_args_list)
+    taken = [
+        s for ask in scene.session.execute.await_args_list for s in _scopes(ask.args)
+    ]
+    assert taken == []
 
 
 async def test_the_trial_is_locked_by_its_id_before_the_duplicate_check() -> None:
-    """The advisory lock names this trial, so two launches for it queue behind each
-    other."""
+    """The advisory lock names this trial and is taken before the duplicate check, so
+    two launches for it queue behind each other."""
     active, job = _running()
     scene = _scene(active=active, jobs=(job,))
+    order: list[str] = []
+    execute, scalar = scene.session.execute, scene.session.scalar
+
+    async def locked(*args: Any, **kwargs: Any) -> Any:
+        """Record each lock's scope, then answer as the session would."""
+        order.extend(f"lock {scope}" for scope in _scopes(args))
+        return await execute(*args, **kwargs)
+
+    async def checked(*args: Any, **kwargs: Any) -> Any:
+        """Record the duplicate check, then answer as the session would."""
+        order.append("duplicate check")
+        return await scalar(*args, **kwargs)
+
+    scene.session.execute, scene.session.scalar = locked, checked
 
     await _enqueue(scene)
 
-    lock = scene.session.execute.await_args_list[-1]
-    assert lock.args[1] == {"scope": f"trial-analysis:{scene.trial.trial_id}"}
+    assert order == [f"lock trial-analysis:{scene.trial.trial_id}", "duplicate check"]
 
 
 async def test_a_running_analysis_is_returned_when_nothing_is_asked_for(

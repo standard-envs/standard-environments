@@ -27,6 +27,7 @@ from trial_analysis_support import (
 from ge_api.db.tables import TrialAnalysis
 from ge_api.services import trial_analysis
 from ge_api.services.trial_analysis import TrialAnalysisRefused
+from ge_core.lanes import REMOTE_PHASE_LANES
 
 WRAPPER_DIGEST = "sha256:" + "11" * 32
 STORED = "sha256:" + "cd" * 32
@@ -66,6 +67,8 @@ def _assembly(
 
     def assemble(*, trial_dir: Path, dest: Path, **given: Any) -> None:
         """Record the call and the snapshot, wait on the gate, then write a task."""
+        # Read with the default encoding, as build_wrapper writes; Python's UTF-8 mode
+        # (PEP 540) makes that UTF-8 even under a C locale.
         snapshot = {
             str(path.relative_to(trial_dir)): path.read_text()
             for path in sorted(trial_dir.rglob("*"))
@@ -204,7 +207,7 @@ async def test_a_first_launch_without_storage_keeps_the_wrapper_local(
     session.flush.assert_awaited_once()
 
 
-@pytest.mark.parametrize("lane", [REMOTE])
+@pytest.mark.parametrize("lane", sorted(REMOTE_PHASE_LANES))
 async def test_a_remote_first_launch_publishes_a_scratch_wrapper_then_removes_it(
     monkeypatch, tmp_path, lane
 ) -> None:
@@ -313,6 +316,8 @@ async def test_a_cancelled_launch_waits_for_its_build_before_it_ends(
 ) -> None:
     """A launch cancelled mid-build, even twice or with the build failing, ends only
     after the build thread has finished, and records and uploads nothing."""
+    # The 5 s waits only bound a failing run; the gate holds the build until released,
+    # so a passing run never waits on them.
     built = _assembly(monkeypatch, tmp_path, gate=True, error=error)
     rows = _first_launch(monkeypatch)
     storage = _storage()
