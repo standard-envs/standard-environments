@@ -663,6 +663,66 @@ def test_a_forward_release_is_judged_against_the_database_head_too() -> None:
     assert "exit 0" not in before_check
 
 
+@pytest.mark.parametrize(
+    ("event", "paused", "expected", "deferred"),
+    [
+        ("workflow_run", "false", 0, True),
+        ("workflow_dispatch", "false", 1, False),
+        ("workflow_run", "true", 1, False),
+    ],
+    ids=["automatic", "manual", "paused"],
+)
+def test_resolve_defers_an_older_release_only_on_an_unpaused_automatic_run(
+    tmp_path: Path, event: str, paused: str, expected: int, deferred: bool
+) -> None:
+    """Exercise the Resolve step with the schema lookup's deferral contract."""
+    lookup = tmp_path / "infra/main-vm/last-release.sh"
+    lookup.parent.mkdir(parents=True)
+    lookup.write_text(
+        "#!/usr/bin/env bash\n"
+        'case "$1" in\n'
+        '  payload) echo "{}" ;;\n'
+        "  schema-sha)\n"
+        '    echo "schema lookup: migration is still running" >&2\n'
+        '    [[ "${2:-}" == "$COMMIT" ]] && exit 75\n'
+        "    exit 1 ;;\n"
+        "  *) exit 99 ;;\n"
+        "esac\n"
+    )
+    lookup.chmod(0o755)
+    env_file = tmp_path / "github-env"
+    env_file.touch()
+    (resolve,) = [
+        step
+        for step in _workflow()["jobs"]["apply"]["steps"]
+        if step.get("name", "").startswith("Resolve the release")
+    ]
+
+    assert resolve["env"]["EVENT"] == "${{ github.event_name }}"
+    assert resolve["env"]["PAUSED"] == "${{ vars.DEPLOY_PAUSED }}"
+
+    done = subprocess.run(
+        ["bash", "-c", resolve["run"]],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "BUILT": "" if event == "workflow_dispatch" else "{}",
+            "COMMIT": "a" * 40,
+            "EVENT": event,
+            "PAUSED": paused,
+            "GITHUB_ENV": str(env_file),
+            "RUNNER_TEMP": str(tmp_path),
+        },
+        capture_output=True,
+        text=True,
+    )
+
+    assert done.returncode == expected, done.stderr
+    assert "schema lookup: migration is still running" in done.stderr
+    assert env_file.read_text() == ("SUPERSEDED=true\n" if deferred else "")
+    assert not (tmp_path / "applied").exists()
+
+
 def _point_plugin_job(tmp_path: Path, payload: dict[str, str]) -> tuple[int, str]:
     """Run deploy.yml's plugin-job step on *payload*, on the VM's metadata as main_vm.tf
     writes it."""

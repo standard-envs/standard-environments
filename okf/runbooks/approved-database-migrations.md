@@ -91,6 +91,12 @@ its migrate run. The `database-migration-dev` environment has a `main` branch po
 required reviewers (GitHub API, 2026-11-02), so nothing waits on a person: the owner actor
 and workflow restrictions are the authorization boundary.
 
+Deploy reports an unfinished migration's state. An unpaused automatic Deploy
+skips its apply when the unfinished migration's commit is a strict descendant
+of its release commit on fetched `main`. The Migrate completion event starts the newer Deploy
+after success, with its own schema check. Failed or unknown schema records
+still hold deployment, including manual rollbacks.
+
 The job exchanges GitHub's OIDC token for the dedicated Cloud SQL
 migrator identity. The job starts the pinned Cloud SQL Auth Proxy, installs the
 locked API environment, runs `scripts/migrate.py`, and requires

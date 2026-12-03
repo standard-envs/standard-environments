@@ -753,7 +753,10 @@ then `python -m ge_api.db.schema_revision`, which
 reads those scripts without running them, with beast's own git login), and that run
 must have succeeded, since a failed run may have committed its upgrade first
 ([approved migrations](approved-database-migrations.md)). The check also stops a
-release when a later merge's migration took the shared queue before it.
+release when a later merge's migration took the shared queue before it. An
+unpaused automatic Deploy skips its apply when the unfinished migration's
+commit is a strict descendant of its release commit on fetched `main`. A
+manual or paused Deploy still requires a known, compatible schema before applying.
 Clear `DEPLOY_PAUSED` once the fix is on `main`.
 
 When `main` moves mid-chain:
@@ -814,6 +817,14 @@ by the released commit or by its `pending` job deciding `deploy=false` (its `app
 skipped). Never infer a no-op from the merge's own paths: `pending` diffs everything since
 the last successful release and retries a failed one. Report build, migrate, deploy and browser checks separately, and keep
 following a run that is still going.
+
+When a failed-job Deploy rerun reports that it deferred to a newer migration,
+follow that commit's Migrate and the Deploy triggered by its successful
+completion. The older rerun has skipped its release. In the STA-344 incident,
+Deploy 47135793591 read Migrate 47141560111 while it was still in progress.
+Migrate then succeeded and triggered Deploy 47141946777, which released both
+commits. A failed migration still holds deployment as described in
+[approved migrations](approved-database-migrations.md).
 
 A network blip no longer fails a release stage by itself. `scripts/retry_network.sh` runs
 a `gh` read or Deployment status POST (in Deploy, Migrate's guard, deployment scan and
