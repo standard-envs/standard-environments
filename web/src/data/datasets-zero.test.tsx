@@ -293,6 +293,7 @@ describe("useDatasets over Zero", /** Cover Library card reads over Zero and RES
       .mockResolvedValueOnce(staleCollection)
       .mockResolvedValue(freshCollection);
     const client = createQueryClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
     /** Provide production 30 s staleTime defaults. */
     function ProdWrapper({ children }: { children: ReactNode }) {
       return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
@@ -307,16 +308,18 @@ describe("useDatasets over Zero", /** Cover Library card reads over Zero and RES
     expect(second.result.current.data?.items[0]?.scoredRunCount).toBe(1);
     expect(fetch).toHaveBeenCalledTimes(1);
 
-    // Zero takes over with newer live data, then disconnects -> must refetch REST immediately.
+    // Zero takes over with newer live data (without clearing shared BenchmarkCacheProvider via invalidateQueries), then disconnects -> must refetch REST immediately.
     replica.list = [zeroPublication({ signedInScoredRunCount: 9 })];
     second.rerender();
     expect(second.result.current.fromZero).toBe(true);
     expect(second.result.current.data?.items[0]?.scoredRunCount).toBe(9);
+    expect(invalidate).not.toHaveBeenCalled();
 
     replica.list = undefined;
     second.rerender();
     await waitFor(/** Losing Zero refetches REST instead of serving the pre-Zero cache. */ () => expect(fetch).toHaveBeenCalledTimes(2));
     await waitFor(/** Fresh REST response replaces the stale pre-Zero count. */ () => expect(second.result.current.data?.items[0]?.scoredRunCount).toBe(9));
+    expect(invalidate).not.toHaveBeenCalled();
     client.clear();
   });
 });

@@ -587,28 +587,16 @@ export function useDatasetFacets(devUserId: string, filters: datasetApi.DatasetF
   });
 }
 
-/** Invalidate a cached REST key once live Zero answers so a later disconnect refetches instead of serving stale 30 s cache. */
-function useInvalidateRestAfterZero(
-  queryKey: readonly unknown[],
-  zeroLive: boolean,
-  restEnabled: boolean,
-): void {
-  const queryClient = useQueryClient();
-  const wasZeroKeyRef = useRef<string | null>(null);
-  const keyHash = hashKey(queryKey);
-  useEffect(() => {
-    if (zeroLive) {
-      wasZeroKeyRef.current = keyHash;
-      void queryClient.invalidateQueries({ queryKey, exact: true, refetchType: "none" });
-      return;
-    }
-    if (wasZeroKeyRef.current === keyHash && restEnabled) {
-      wasZeroKeyRef.current = null;
-      void queryClient.invalidateQueries({ queryKey, exact: true });
-    }
-    // `keyHash` tracks value equality of `queryKey` without re-running on fresh array references.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queryClient, keyHash, zeroLive, restEnabled]);
+const zeroServedByClient = new WeakMap<QueryClient, Set<string>>();
+
+/** Track query-key hashes that received live Zero data for *client* without clearing shared caches. */
+function zeroServedKeys(client: QueryClient): Set<string> {
+  let keys = zeroServedByClient.get(client);
+  if (!keys) {
+    keys = new Set();
+    zeroServedByClient.set(client, keys);
+  }
+  return keys;
 }
 
 /** Read Library cards from Zero when unfiltered and signed in, falling back to REST otherwise. */
@@ -627,11 +615,21 @@ export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilter
   // pre-datasets server, where `datasets.list` is also absent and Zero falls back.
   const restEnabled = !zeroWaiting && zeroData === undefined;
   const queryKey = [...queryKeys.datasets(devUserId), filters] as const;
-  useInvalidateRestAfterZero(queryKey, zeroData !== undefined, restEnabled);
+  const keyHash = hashKey(queryKey);
+  const served = zeroServedKeys(useQueryClient());
+  useEffect(() => {
+    if (zeroData !== undefined) served.add(keyHash);
+  }, [served, keyHash, zeroData]);
+  const refetchAfterZero = restEnabled && served.has(keyHash);
   const query = useBenchmarkQuery({
     queryKey,
-    queryFn: ({ signal }) => datasetApi.fetchDatasets(signal, filters),
+    queryFn: async ({ signal }) => {
+      const result = await datasetApi.fetchDatasets(signal, filters);
+      served.delete(keyHash);
+      return result;
+    },
     enabled: restEnabled,
+    ...(refetchAfterZero ? { staleTime: 0 } : {}),
   });
   if (zeroData !== undefined) {
     return {
@@ -675,16 +673,28 @@ export function useDataset(datasetId: string, devUserId: string) {
   );
   const zeroWaiting = zeroEnabled && zero === ZERO_PENDING;
   const restEnabled = !zeroWaiting && zeroData === undefined;
+  // Review note: `useZeroDataset` uses `useZeroDisplay`, which keeps a shown row across
+  // a transient reconnect (matching `useZeroCustomBenchmark`); when the client closes or
+  // the row falls back to REST, `served` triggers an immediate refetch without clearing cache.
   const queryKey = queryKeys.dataset(datasetId, devUserId);
-  useInvalidateRestAfterZero(queryKey, zeroData !== undefined, restEnabled);
+  const keyHash = hashKey(queryKey);
+  const served = zeroServedKeys(useQueryClient());
+  useEffect(() => {
+    if (zeroData !== undefined) served.add(keyHash);
+  }, [served, keyHash, zeroData]);
+  const refetchAfterZero = restEnabled && served.has(keyHash);
   const query = useBenchmarkQuery({
     queryKey,
     // `null` rather than `undefined`: TanStack Query treats an `undefined`
     // resolution as a bug and throws, and "the route is not deployed" is a
     // legitimate answer this surface has to render.
-    queryFn: async ({ signal }) =>
-      (await datasetApi.fetchDataset(datasetId, signal)) ?? null,
+    queryFn: async ({ signal }) => {
+      const result = (await datasetApi.fetchDataset(datasetId, signal)) ?? null;
+      served.delete(keyHash);
+      return result;
+    },
     enabled: restEnabled,
+    ...(refetchAfterZero ? { staleTime: 0 } : {}),
   });
   if (zeroData !== undefined) {
     return {

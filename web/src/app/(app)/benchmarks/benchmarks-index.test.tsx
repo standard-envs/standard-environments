@@ -24,7 +24,7 @@ const zeroReplica = vi.hoisted(/** Control Zero Library rows without altering RE
 
 vi.mock("@/lib/zero-reads", /** Stub only `useZeroDatasets` so existing REST tests stay unchanged. */ async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
-  useZeroDatasets: /** Return controlled replica rows when enabled. */ (enabled: boolean) =>
+  useZeroDatasets: /** Expose mocked Zero rows to `useDatasets` without a live provider. */ (enabled: boolean) =>
     enabled ? zeroReplica.list : undefined,
 }));
 
