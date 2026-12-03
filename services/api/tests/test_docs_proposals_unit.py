@@ -1,5 +1,6 @@
 """Unit checks for documentation proposal decisions and snapshots."""
 
+from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
@@ -19,7 +20,7 @@ def proposal(**changes):
         base_revision_id=uuid4(),
         kind="replace",
         target_block_id="intro",
-        blocks="[]",
+        blocks='[ {"id": "intro", "type": "paragraph", "content": []} ]',
         title=None,
         slug=None,
         parent_id=None,
@@ -27,7 +28,7 @@ def proposal(**changes):
         status="pending",
         author_id="author",
         author_name="Author",
-        created_at="time",
+        created_at=datetime(2026, 12, 3, tzinfo=UTC),
         accepted_revision_id=None,
         decision_note=None,
         decided_by=None,
@@ -224,14 +225,11 @@ async def test_rejection_refuses_an_empty_reason_without_committing():
     session.commit.assert_not_awaited()
 
 
-@pytest.mark.parametrize(
-    ("is_admin", "expected_revision"), [(False, None), (True, "private-draft")]
-)
-async def test_proposal_listing_hides_private_accepted_revision_from_readers(
-    is_admin, expected_revision
-):
+@pytest.mark.parametrize("is_admin", [False, True])
+async def test_proposal_listing_hides_private_accepted_revision_from_readers(is_admin):
     """Readers never get a draft revision ID, while operators retain it."""
-    row = proposal(accepted_revision_id="private-draft")
+    accepted_revision = uuid4()
+    row = proposal(status="accepted", accepted_revision_id=accepted_revision)
     result_rows = Mock(tuples=Mock(return_value=[(row.id, 1)]))
     session = namespace(
         scalar=AsyncMock(return_value=1),
@@ -242,7 +240,9 @@ async def test_proposal_listing_hides_private_accepted_revision_from_readers(
         session, namespace(is_admin=is_admin), None, None, 10, 0
     )
     assert result["total"] == 1
-    assert result["items"][0]["accepted_revision_id"] == expected_revision
+    assert result["items"][0]["accepted_revision_id"] == (
+        accepted_revision if is_admin else None
+    )
     assert result["items"][0]["id"] == row.id
 
 

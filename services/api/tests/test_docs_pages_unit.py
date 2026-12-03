@@ -283,17 +283,20 @@ async def test_reader_cannot_look_up_a_private_draft():
 @pytest.mark.parametrize("query", [None, "hello"])
 async def test_page_list_includes_excerpt_only_for_search(query):
     """Search results carry excerpts while neither list exposes snapshot content."""
+    from datetime import UTC, datetime
     from unittest.mock import AsyncMock
+    from uuid import uuid4
 
-    page = namespace(id="page", published_revision_id="live")
+    page_id, revision_id = uuid4(), uuid4()
+    page = namespace(id=page_id, published_revision_id=revision_id)
     revision = namespace(
-        id="live",
+        id=revision_id,
         slug="guide",
         title="Guide",
         parent_id=None,
         position=0,
         targets="[]",
-        created_at="now",
+        created_at=datetime(2026, 12, 3, tzinfo=UTC),
         blocks="[]",
         source_refs='["secret"]',
     )

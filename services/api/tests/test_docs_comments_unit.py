@@ -1,5 +1,6 @@
 """Unit checks for documentation discussion anchors and audience boundaries."""
 
+from datetime import UTC, datetime
 from typing import Literal
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
@@ -14,9 +15,9 @@ from ge_api.services import docs_comments
 def comment(**changes):
     """Supply the persisted comment fields used by the response projection."""
     fields = dict(
-        id="comment",
-        page_id="page",
-        revision_id="old",
+        id=uuid4(),
+        page_id=uuid4(),
+        revision_id=uuid4(),
         block_id="intro",
         quote=None,
         start=None,
@@ -28,7 +29,7 @@ def comment(**changes):
         public=True,
         author_id="reader",
         author_name="Reader",
-        created_at="time",
+        created_at=datetime(2026, 12, 3, tzinfo=UTC),
     )
     return namespace(**(fields | changes))
 
