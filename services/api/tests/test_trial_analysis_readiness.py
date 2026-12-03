@@ -442,8 +442,7 @@ async def test_an_agent_no_credential_can_run_is_blocked(monkeypatch) -> None:
 
 async def test_a_spendless_agent_without_a_credential_asks_for_one(monkeypatch) -> None:
     """A spendless agent has no requirement to name, so the request is general."""
-    # True matches enqueue, which needs a credential for every agent but `nop`; the
-    # earlier blocks still say False for this agent (STA-350), so they are not pinned.
+    # True matches enqueue, which needs a credential for every agent but `nop`.
     _candidates(monkeypatch, None)
     source = _source()
 
