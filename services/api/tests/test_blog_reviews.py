@@ -1,9 +1,11 @@
 """Blog draft reviews: admins and devs run rounds and read everything; a reviewer's link
 opens only their own comments, and only the open round they belong to takes new ones."""
 
+from typing import Any
 from uuid import uuid4
 
 import jwt
+import pytest
 
 from ge_api.services import signed_tokens
 from ge_api.testing import as_user
@@ -75,3 +77,207 @@ def test_kept_version_routes_describe_their_raw_bodies_in_openapi() -> None:
     assert page["content"] == {"text/html": {"schema": {"type": "string"}}}
     served = paths["/blog/review/files/{name}"]["get"]["responses"]["200"]
     assert served["content"] == {"*/*": binary}
+
+
+@pytest.mark.parametrize("path", ["/blog/guide/", "/blog/drafts/_access/"])
+def test_public_or_internal_route_is_not_a_reviewable_draft(path):
+    """Review rounds cannot be attached to public or internal draft routes."""
+    from fastapi import HTTPException
+
+    from ge_api.services import blog_reviews
+
+    with pytest.raises(HTTPException) as caught:
+        blog_reviews.draft_path(path)
+    assert caught.value.status_code == 400
+
+
+def reviewer_token(subject, post="/blog/drafts/guide/"):
+    """Sign a synthetic review-link token without using a real secret."""
+    return jwt.encode(
+        {
+            "iss": "ge-api",
+            "aud": "ge-blog-review",
+            "sub": str(subject),
+            "post": post,
+            "iat": 1_700_000_000,
+            "jti": str(uuid4()),
+        },
+        "k" * 32,
+        algorithm="HS256",
+    )
+
+
+def review_settings():
+    """Supply a synthetic review key without loading machine settings."""
+    from pydantic import SecretStr
+
+    from ge_api.settings import ApiSettings
+
+    return ApiSettings.model_construct(blog_draft_signing_secret=SecretStr("k" * 32))
+
+
+@pytest.mark.parametrize("case", ["missing", "revoked", "other_post"])
+async def test_review_link_rejects_inaccessible_reviewer(case):
+    """Deleted, revoked, or differently scoped reviewer links are refused."""
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException
+
+    from ge_api.services import blog_reviews
+
+    reviewer_id = uuid4()
+    reviewer: Any = SimpleNamespace(
+        id=reviewer_id,
+        post_path="/blog/drafts/guide/",
+        revoked_at=None,
+    )
+    if case == "missing":
+        reviewer = None
+    elif case == "revoked":
+        reviewer.revoked_at = datetime(2026, 12, 3, tzinfo=UTC)
+    else:
+        reviewer.post_path = "/blog/drafts/other/"
+    session: Any = SimpleNamespace(get=AsyncMock(return_value=reviewer))
+    with pytest.raises(HTTPException) as caught:
+        await blog_reviews.reviewer_for(
+            session, reviewer_token(reviewer_id), review_settings()
+        )
+    assert caught.value.status_code == 401
+
+
+async def test_reviewer_can_read_only_their_own_comments():
+    """The compiled reviewer listing retains its reviewer-ID predicate."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.dialects import postgresql
+
+    from ge_api.db.tables import BlogReviewComment
+    from ge_api.services import blog_reviews
+
+    reviewer: Any = SimpleNamespace(id=uuid4())
+    session: Any = SimpleNamespace(execute=AsyncMock(return_value=[]))
+    assert await blog_reviews.own_comments(session, reviewer) == []
+    statement = session.execute.await_args.args[0]
+    compiled = statement.compile(dialect=postgresql.dialect())
+    assert statement.whereclause.compare(BlogReviewComment.reviewer_id == reviewer.id)
+    assert reviewer.id in compiled.params.values()
+
+
+async def test_export_applies_every_requested_scope():
+    """Author exports retain post, round, and reviewer restrictions together."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    import sqlalchemy as sa
+    from sqlalchemy.dialects import postgresql
+
+    from ge_api.db.tables import BlogReviewComment, BlogReviewRound
+    from ge_api.services import blog_reviews
+
+    path = "/blog/drafts/guide/"
+    round_id, reviewer_id = uuid4(), uuid4()
+    session: Any = SimpleNamespace(execute=AsyncMock(return_value=[]))
+    assert await blog_reviews.export_rows(session, path, round_id, reviewer_id) == []
+    statement = session.execute.await_args.args[0]
+    compiled = statement.compile(dialect=postgresql.dialect())
+    expected = sa.and_(
+        BlogReviewRound.post_path == path,
+        BlogReviewComment.round_id == round_id,
+        BlogReviewComment.reviewer_id == reviewer_id,
+    )
+    assert statement.whereclause.compare(expected)
+    assert {path, round_id, reviewer_id} <= set(compiled.params.values())
+
+
+def test_csv_export_neutralizes_formula_cells():
+    """Spreadsheet formulas are exported as literal text, not formulas."""
+    import csv
+    import io
+
+    from ge_api.services import blog_reviews
+
+    result = "".join(
+        blog_reviews.csv_lines([{"body": "=1+1", "reviewer_name": "Reader"}])
+    )
+    [row] = list(csv.DictReader(io.StringIO(result)))
+    assert row["body"] == "'=1+1"
+    assert row["reviewer_name"] == "Reader"
+
+
+def test_csv_export_with_no_comments_contains_only_the_header():
+    """An empty review export retains its column names without inventing a row."""
+    import csv
+    import io
+
+    from ge_api.services import blog_reviews
+
+    reader = csv.DictReader(io.StringIO("".join(blog_reviews.csv_lines([]))))
+    assert reader.fieldnames is not None
+    assert "body" in reader.fieldnames
+    assert list(reader) == []
+
+
+async def test_matching_active_review_link_is_accepted():
+    """A valid link resolves its active reviewer for the same draft."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api.services import blog_reviews
+
+    reviewer: Any = SimpleNamespace(
+        id=uuid4(), post_path="/blog/drafts/guide/", revoked_at=None
+    )
+    session: Any = SimpleNamespace(get=AsyncMock(return_value=reviewer))
+    result = await blog_reviews.reviewer_for(
+        session, reviewer_token(reviewer.id), review_settings()
+    )
+    assert result is reviewer
+
+
+def test_reviewer_email_and_name_are_normalized():
+    """Reviewer addresses are lower-cased and blank names become absent."""
+    from ge_api.services import blog_reviews
+
+    reviewer = blog_reviews.ReviewerIn(email=" Reader@Example.com ", name="   ")
+    assert reviewer.email == "reader@example.com"
+    assert reviewer.name is None
+
+
+def test_invalid_reviewer_email_is_rejected():
+    """A reviewer without an address and domain cannot be invited."""
+    from pydantic import ValidationError
+
+    from ge_api.services import blog_reviews
+
+    with pytest.raises(ValidationError):
+        blog_reviews.ReviewerIn(email="reader@")
+
+
+def test_draft_build_files_cannot_escape_the_asset_directory():
+    """Stored build-file names cannot contain a parent path."""
+    from pydantic import ValidationError
+
+    from ge_api.services import blog_reviews
+
+    with pytest.raises(ValidationError):
+        blog_reviews.FileNamesIn(names=["../secret.js"])
+
+
+def test_blank_review_comments_are_rejected():
+    """A reviewer cannot submit a comment that contains only whitespace."""
+    from pydantic import ValidationError
+
+    from ge_api.services import blog_reviews
+
+    with pytest.raises(ValidationError):
+        blog_reviews.CommentIn(
+            block_id="intro",
+            block_kind="p",
+            block_order=0,
+            block_text="Text",
+            source_sha256="a" * 64,
+            body="  ",
+        )
