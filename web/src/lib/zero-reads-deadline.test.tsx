@@ -6,7 +6,7 @@ import { useActiveRuns, useRuns } from "@/data/runs-hooks";
 import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
 import { fallbacks, visitFresh } from "@/test/beacons";
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
-import { ZeroReadProvider, useZeroBoardParts, useZeroCommunityBenchmarks, useZeroReplica, useZeroRows, useZeroRunList, useZeroTrialDisplay } from "./zero-reads";
+import { ZeroReadProvider, useZeroBoardParts, useZeroCommunityBenchmarks, useZeroReplica, useZeroRows, useZeroRunList, useZeroRunsByFamily, useZeroTrialDisplay } from "./zero-reads";
 import { connectTo, openRows, pickRow, resetSync, runRow, sync } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
@@ -148,6 +148,26 @@ it("keeps a run window's preference part as the replica updates it", async () =>
     expect(screen.getByTestId("preferences")).toHaveTextContent('"preferred_count":2');
     act(() => sync.listeners[0]([{ ...runRow("a1"), preferenceParts: [{ preference: { human_preference: null } }] }], "complete"));
     expect(screen.getByTestId("preferences")).toHaveTextContent('"human_preference":null');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+/** A family's rows keep the graded flag and outcome parts the table folds totals from. */
+it("keeps a tested family's graded flag and outcome parts", async () => {
+  slowReplica();
+  try {
+    /** Show what `runs.byFamily` delivers for a family. */
+    function Probe() {
+      const rows = useZeroRunsByFamily("example/bench", true);
+      return <span data-testid="family">{Array.isArray(rows) ? JSON.stringify(rows[0]) : "waiting"}</span>;
+    }
+    render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.listeners).toHaveLength(1));
+    expect(sync.queries[0]).toEqual({ family: "example/bench" });
+    act(() => sync.listeners[0]([{ ...runRow("a1"), graded: true, outcomeParts: [{ outcomes: { t1: { configuration: "digest", eligible: true, graded: true, solved: true, reward: 1, grades: [] } } }] }], "complete"));
+    expect(screen.getByTestId("family")).toHaveTextContent('"graded":true');
+    expect(screen.getByTestId("family")).toHaveTextContent('"eligible":true');
   } finally {
     vi.useRealTimers();
   }

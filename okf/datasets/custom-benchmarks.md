@@ -1499,8 +1499,9 @@ owner is not an admin). STA-107 deleted `test_follow_origin.py`, which covered e
   total and shows no pass@k. A regraded trial shows its grade count ("· 2 grades"),
   which includes every judge's grading the viewer may read (Add a judge, 2026-10-23); an
   added judge's grading never lists a run of its own.
-  "Scores are still updating" or "may be stale" appears when the family's stored
-  outcomes are queued or their last update failed. A group is one task version and one
+  "Scores are still updating" or "may be stale" appears on the REST fallback when the
+  family's stored outcomes are queued or their last update failed; a Zero-fed expansion
+  shows no such banner, because its rows arrive live. A group is one task version and one
   public configuration digest, the same key the totals use; the digest carries frozen
   sampling and whether the run continued, so neither splits a group on its own. Mixed or unresolved
   configurations stay separate; speed-only load settings and lane counts do not split rounds.

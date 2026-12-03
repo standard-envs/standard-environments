@@ -44,7 +44,7 @@ function binaryPassAtK(successes: number, graded: number): Record<string, number
 }
 
 /** One trial's outcome as the reader sees it, with every grade the held keys open. */
-type Collected = { body: Outcome; full: boolean; grades: Set<string> };
+type Collected = { body: Outcome; grades: Set<string> };
 
 /** *row*'s public outcome json, which the API publishes for every reader of the run. */
 function publicOutcomes(row: ZeroRunRow): Record<string, unknown> {
@@ -55,6 +55,7 @@ function publicOutcomes(row: ZeroRunRow): Record<string, unknown> {
 /** A run's outcomes, keyed by trial id: the row's public json plus every held part, one entry per trial. */
 function outcomesOf(row: ZeroRunRow): Map<string, Collected> {
   const merged = new Map<string, Collected>();
+  /** Fold one trial's json into its entry, keeping the fuller body and every grade seen. */
   const add = (trialId: string, raw: unknown) => {
     const parsed = outcomeSchema.safeParse(raw);
     const seen = merged.get(trialId);
@@ -63,7 +64,7 @@ function outcomesOf(row: ZeroRunRow): Map<string, Collected> {
     const grades = new Set([...(seen?.grades ?? []), ...parsed.data.grades]);
     // A part a key opens for its grades alone carries no outcome; a body that arrives later is the trial's.
     const body = full || !seen ? parsed.data : seen.body;
-    merged.set(trialId, { body, full: full || seen?.full === true, grades });
+    merged.set(trialId, { body, grades });
   };
   for (const [trialId, body] of Object.entries(publicOutcomes(row))) add(trialId, body);
   for (const part of row.outcomeParts ?? []) {

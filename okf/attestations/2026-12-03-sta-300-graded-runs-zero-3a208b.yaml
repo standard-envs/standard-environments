@@ -70,3 +70,15 @@
   kind: reread
   status: pass
   method: "Reread the Tasks-view paragraph after the review: the revoked-grant sentence was corrected to say the expansion shows unavailable and reads no REST there, matching the component branch and the Runs list's revoked window; read that branch in task-graded-runs.tsx and the fallback list again. The rest of the note was not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent10/sta-300-graded-runs-zero"
+  at: "2026-12-03T21:17:15.353912Z"
+  kind: reread
+  status: pass
+  method: "Reread the graded-runs totals and status sentences after the PR review: the stale/updating banner is now described as the REST fallback's, with the Zero-fed expansion showing none because its rows arrive live; read that branch in task-graded-runs.tsx. The rest of each note was not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent10/sta-300-graded-runs-zero"
+  at: "2026-12-03T21:17:15.353912Z"
+  kind: reread
+  status: pass
+  method: "Reread the graded-runs totals and status sentences after the PR review: the stale/updating banner is now described as the REST fallback's, with the Zero-fed expansion showing none because its rows arrive live; read that branch in task-graded-runs.tsx. The rest of each note was not re-read."

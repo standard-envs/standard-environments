@@ -1334,7 +1334,8 @@ describe("BenchmarkDetail", () => {
     expect(await screen.findAllByRole("table", { name: "Graded runs" })).toHaveLength(2);
     // One shared continuation read serves both opened expansions.
     expect(batch).toHaveBeenCalledTimes(1);
-    expect(batch).toHaveBeenCalledWith(expect.arrayContaining(tasks.map((item) => item.id)), 20, expect.anything(), 0);
+    const opened = [...(batch.mock.calls[0]?.[0] ?? [])].sort();
+    expect(opened).toEqual(tasks.map((item) => item.id).sort());
     expect(individual).not.toHaveBeenCalled();
     expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Select Task 2" })).not.toBeChecked();
@@ -1372,7 +1373,8 @@ describe("BenchmarkDetail", () => {
     expect(await screen.findByLabelText("0 graded trials")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Show all graded runs" }));
     await waitFor(() => expect(batch).toHaveBeenCalledTimes(1));
-    expect(batch).toHaveBeenCalledWith(expect.arrayContaining(expected.map((item) => item.id)), 20, expect.anything(), 0);
+    const opened = [...(batch.mock.calls[0]?.[0] ?? [])].sort();
+    expect(opened).toEqual(expected.map((item) => item.id).sort());
     expect(screen.getAllByRole("table", { name: "Graded runs" })).toHaveLength(expected.length);
     expect(screen.getByRole("columnheader", { name: "Graded trials" })).toBeInTheDocument();
   });

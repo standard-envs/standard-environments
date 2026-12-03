@@ -2674,7 +2674,8 @@ The completed-runs table reads them through the outcome parts `runs.byFamily` pu
 (2026-10-20, PR 1137); leaderboards, comparison groups and rounds since 2026-10-21; catalog counters
 move in a later layer, after `ge-ingest score-projection-check` reports no differences.
 Each leaderboard response carries `scores_updating` and `scores_stale` for its tasks'
-families, and the page says so, as the runs table does. A family is updating while rows another
+families, and the page says so, as the runs table's REST fallback does; a Zero-fed expansion
+shows no such banner, since its rows arrive live. A family is updating while rows another
 transaction left wait for the score drain or the score worker's start-up pass, and stale while a failed
 projection's rows wait for the family's next change or the next start; its writes still commit
 either way. Every reader (`score_state.py`'s

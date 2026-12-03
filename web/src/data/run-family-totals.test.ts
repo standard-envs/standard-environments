@@ -119,6 +119,13 @@ describe("familyTotals", () => {
     expect(totals.get(`${TASK} ${DIGEST}`)?.trialCount).toBe(1);
   });
 
+  it("counts an eligible but ungraded outcome without a pass rate", () => {
+    const { totals } = familyTotals([row(1, { outcomes: {
+      [TRIALS[0]]: { configuration: DIGEST, eligible: true, graded: false, solved: null, reward: null, grades: [] },
+    } })]);
+    expect(totals.get(`${TASK} ${DIGEST}`)).toMatchObject({ trialCount: 1, gradedCount: 0, successCount: 0, passAtK: {} });
+  });
+
   it("skips an ineligible outcome in the totals but keeps its grade count", () => {
     const { totals, gradeCounts } = familyTotals([row(1, { outcomes: {
       [TRIALS[0]]: { configuration: DIGEST, eligible: false, graded: true, solved: true, reward: 1, grades: ["a", "b"] },
