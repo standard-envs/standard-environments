@@ -584,13 +584,17 @@ def classify_step_failures(
     agent_record: Mapping[str, Any] | None = None,
     reward_errors: Mapping[str, Any] | None = None,
     grading_only: bool = False,
+    allow_budget_zero: bool = True,
 ) -> AttemptFailure | None:
     """A multi-step trial is a failed attempt when a step raised other than a counted
     agent error or a cancellation; a split run's agent steps are in its agent record."""
     if _cancelled(trial_result.get("exception_info")):
         return None  # the run's cancellation outranks any step's earlier failure
-    graded = _successful_grade(trial_result, reward_errors) or ungraded_agent_error(
-        trial_result, agent_record=agent_record, reward_errors=reward_errors
+    graded = _successful_grade(trial_result, reward_errors) or (
+        allow_budget_zero
+        and ungraded_agent_error(
+            trial_result, agent_record=agent_record, reward_errors=reward_errors
+        )
     )
     failed = [
         (step.get("step_name") or "unnamed", failure)

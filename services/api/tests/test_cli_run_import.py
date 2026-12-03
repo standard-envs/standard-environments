@@ -29,6 +29,7 @@ from ge_api.services.cli_run_import import (
 )
 from ge_api.services.results import _TrialCandidate, _TrialEvidence
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.harbor.evidence import EvidenceAuthority, EvidenceReason
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.runner import RunStatus
@@ -656,8 +657,22 @@ def test_import_distinguishes_provider_rejection_from_a_call_free_safety_refusal
     assert cli_run_import._status(payload) == status
 
 
-def test_import_scores_a_split_budget_error_with_no_reward() -> None:
-    """A completed split grade with no verifier reward counts as zero."""
+@pytest.mark.parametrize("stepped", [False, True])
+@pytest.mark.parametrize(
+    ("authority", "reason", "read_sidecars", "status"),
+    [
+        ("batch_attested", None, True, RunStatus.SUCCEEDED),
+        ("invalid", "batch_source_trial_mismatch", False, RunStatus.FAILED),
+    ],
+)
+def test_import_scores_a_split_budget_error_only_with_readable_grader_evidence(
+    authority: EvidenceAuthority,
+    reason: EvidenceReason | None,
+    read_sidecars: bool,
+    status: RunStatus,
+    stepped: bool,
+) -> None:
+    """An import needs readable Batch grading evidence to synthesize a zero."""
     finished = "2026-10-07T13:00:00Z"
     agent = {
         "finished_at": finished,
@@ -674,9 +689,19 @@ def test_import_scores_a_split_budget_error_with_no_reward() -> None:
         "verifier": {"started_at": "2026-10-07T12:59:00Z"},
         "verifier_result": None,
     }
-    evidence = _TrialEvidence(agent_record=agent, authority="batch_attested")
+    evidence = _TrialEvidence(
+        agent_record=(
+            {"finished_at": finished, "step_results": [{"step_name": "solve", **agent}]}
+            if stepped
+            else agent
+        ),
+        authority=authority,
+        reason=reason,
+        batch_tree=True,
+        reward_details_present=read_sidecars,
+    )
 
-    assert cli_run_import._status(grader, evidence=evidence) == RunStatus.SUCCEEDED
+    assert cli_run_import._status(grader, evidence=evidence) == status
 
 
 @pytest.mark.parametrize(

@@ -19,3 +19,31 @@
   status: pass
   method: "Read Initial guides and the Read a trial failure-table rows against agent scoring, Batch evidence and the current Harbor one-machine path."
   details: "Updated Read a trial on provider refusals, budget zeros and the current lane gap."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-345-scoring-policy"
+  at: "2026-12-03T20:47:32.222400Z"
+  kind: reread
+  status: pass
+  method: "Read the scoring, Batch attestation and CLI import passages against _TrialEvidence.allow_budget_zero, _scored_result, classify_step_failures and the persisted reward cases."
+  details: "Require checked Batch grader sidecars for synthesized budget zeros. Preserve earned numeric grades and the protected numeric projection rule."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-345-scoring-policy"
+  at: "2026-12-03T20:47:32.222400Z"
+  kind: reread
+  status: pass
+  method: "Read the scoring, Batch attestation and CLI import passages against _TrialEvidence.allow_budget_zero, _scored_result, classify_step_failures and the persisted reward cases."
+  details: "Require checked Batch grader sidecars for synthesized budget zeros. Preserve earned numeric grades and the protected numeric projection rule."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/sta-345-scoring-policy"
+  at: "2026-12-03T20:47:32.222400Z"
+  kind: reread
+  status: pass
+  method: "Read the scoring, Batch attestation and CLI import passages against _TrialEvidence.allow_budget_zero, _scored_result, classify_step_failures and the persisted reward cases."
+  details: "Require checked Batch grader sidecars for synthesized budget zeros. Preserve earned numeric grades and the protected numeric projection rule."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-345-scoring-policy"
+  at: "2026-12-03T20:48:38.589292Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for the dataset-loading dependency, CLI import and rewardless grading. Read the dependency references, rather than rechecking the orchestration implementation."
+  details: "The Batch grading admission change leaves Temporal workflow steps and execution untouched."

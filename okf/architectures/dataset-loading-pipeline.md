@@ -443,14 +443,15 @@ remains eligible when Harbor produced finite, successful grades, including aggre
 namespaced step score. Shared dimension collection preserves duplicate and unnamed
 step namespaces and refuses malformed, conflicting or nonfinite step rewards. This applies to real-agent and paired analyzer imports,
 including protected evidence. The importer retains the earned score and raw Harbor
-record while clearing the effective error. A timeout the verifier left with no
-reward and no reward error is read as a graded 0 (`scored_agent_error`) at ingest,
-in import status and replay (`_status`), and in analyzer selection. The protected
+record while clearing the effective error. A finished budget-exhausted attempt
+whose verifier started and left no reward or grading error reads as a graded 0 at
+ingest, in import status and replay (`_status`), and in analyzer selection. On Batch,
+assigning 0 requires checked grader sidecars from bound evidence. The protected
 `numeric-grading-v1` projection still refuses it: that derivative discloses only the
 grader's own numbers, and this grader wrote none. Missing evidence, failed graders and
 proven zero-model-call attempts still fail the existing completion checks. Since
 2026-10-14 so does a multi-step run in which any step raised other than a cancellation or an
-error whose reward Harbor counts beside the trial's successful grade, its `reward` with finite dimensions and no reward error a root error would fail on (a rewardless timed-out step is the 0 above)
+error whose reward Harbor counts beside the trial's successful grade, its `reward` with finite dimensions and no reward error a root error would fail on (an eligible rewardless budget-exhausted step counts as described above)
 (`classify_step_failures`, including a step only the agent-phase record holds):
 import status is `failed` and grade admission refuses it, as live ingest does ("failed attempt (step)" in run-outcome-classification.md).
 A split Batch run whose grader result holds no agent error takes its agent record's: an error Harbor

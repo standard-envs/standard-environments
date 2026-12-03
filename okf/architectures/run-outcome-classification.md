@@ -518,7 +518,10 @@ function. GE reads Harbor's trial and step rewards as written (`reward_dimension
 computes no multi-step mean, so a trial stored under an earlier pin keeps the reward it was
 graded with until it is regraded ([harbor-fork-chain.md](harbor-fork-chain.md)).
 A finished budget-exhausted attempt whose verifier started and left no reward
-(`budget_zero_key`) scores 0. Ingest uses `zero_reward_view` to write `reward: 0.0` and
+(`budget_zero_key`) scores 0. On Batch, the grader sidecars must have been checked
+under attestation, or in a readable grader-only regrade backed by its source checks.
+A Batch phase or binding mismatch leaves an attempt without a reward unscored.
+Ingest uses `zero_reward_view` to write `reward: 0.0` and
 keeps the raw Harbor result. Only `_ge_timeout_zero` enters the timeout counts. The
 worker's `_promote_graded_agent_errors` accepts either zero marker for a `harbor_run`
 with full inventory and a counted trial, provided some attempt succeeded

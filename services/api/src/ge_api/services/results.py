@@ -239,6 +239,7 @@ from ge_core.harbor.attempt_outcome import (
     zero_reward_view,
 )
 from ge_core.harbor.batch_evidence import (
+    BATCH_INVALID_REASONS,
     agent_phase_result,
     agent_phase_trial_dir,
     agent_phase_window,
@@ -468,6 +469,22 @@ class _TrialEvidence:
     harbor_commit: str | None = None
     #: Nothing scored and the agent run's artifact copy failed (`collection_lost`).
     collection_lost: bool = False
+
+    @property
+    def allow_budget_zero(self) -> bool:
+        """A Batch zero needs a bound grader whose reward-error files were readable."""
+        if not timeout_grade_evidence(self.authority):
+            return False
+        if (
+            self.batch_tree
+            or self.authority == "batch_attested"
+            or self.reason in BATCH_INVALID_REASONS
+        ):
+            return self.reward_details_present and (
+                self.authority == "batch_attested"
+                or self.reason == "batch_regrade_agent_elsewhere"
+            )
+        return True
 
     @property
     def source_agent(self) -> _SourceAgentEvidence:
@@ -1836,6 +1853,7 @@ async def _regrade_source_failure(
             {**trial_result, "step_results": []},
             agent_record=agent.record,
             reward_errors=reward_errors,
+            allow_budget_zero=scored_error,
         )
         return failure if failure is not None and failure.phase == "agent" else None
     failure = recorded_agent_failure(source_payload or {})
@@ -1934,6 +1952,7 @@ async def _regrade_source_failure(
         {**trial_result, "step_results": []},
         agent_record=agent.record,
         reward_errors=reward_errors,
+        allow_budget_zero=scored_error,
     )
     return (
         step_failure
@@ -2151,7 +2170,7 @@ async def ingest_trial_result(
             agent_record=evidence.agent_record,
             reward_errors=reward_errors,
         )
-        if error_evidence
+        if evidence.allow_budget_zero
         else None
     )
     scored_error = error_evidence and graded_agent_error(
@@ -2243,6 +2262,7 @@ async def ingest_trial_result(
             agent_record=evidence.agent_record,
             reward_errors=reward_errors,
             grading_only=grading_only,
+            allow_budget_zero=evidence.allow_budget_zero,
         )
         or (
             None

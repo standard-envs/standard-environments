@@ -446,8 +446,9 @@ local lanes have no grader hand-off and are unchanged. A job where only some tri
 lack agent output still goes to the grader, and its other trials are graded there.
 A finished two-VM trial whose verifier started can be attested without a reward when
 its recorded exceptions all come from Harbor's exhausted-budget cause. It still needs
-the phase, source, task and manifest bindings. Ingest checks the verifier sidecars
-and accepts zero only if no reward or grading failure is recorded (STA-345).
+the phase, source, task and manifest bindings. Live ingest and CLI import require
+the verifier sidecars to have been checked before assigning zero when the verifier
+wrote no reward or grading failure (STA-345).
 On gcpbatch, a job ended at its agent phase attests only failure records; any record
 there that carries rewards or agent output is marked `batch_grader_incomplete` and is
 not scored, and so is one where no record, the trial's own or any step's, carries an
