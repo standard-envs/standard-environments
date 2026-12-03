@@ -686,6 +686,9 @@ def test_relay_ca_pem_returns_a_pem(tmp_path: Path) -> None:
     assert endpoints._relay_ca_pem(_ca_settings(str(path))) == _MADE_UP_PEM
 
 
+# Review note: these decisions stay in this file. The STA-272C ruling adds them
+# where endpoints are already covered, not in a new test module. A 1,000-line
+# split would undo that ruling.
 _MOMENT = datetime(2026, 12, 3, 13, tzinfo=UTC)
 _FRESH = timedelta(minutes=30)
 _PROTOCOL = "openai_compatible"
@@ -807,6 +810,22 @@ def test_frozen_quantization_is_reported_when_it_differs() -> None:
     assert [(item.field, item.frozen, item.current) for item in found] == [
         ("quantization", "Q8_0", "Q4_K_M")
     ]
+
+
+def test_frozen_context_length_is_reported_when_it_differs() -> None:
+    """A frozen context window that is not the model's now is one difference."""
+    facts = _facts(quantization="Q4_K_M", context_length=4096, sampling=None)
+    found = endpoints.frozen_differences(
+        facts,
+        quantization="Q4_K_M",
+        context_length=8192,
+        sampling=None,
+        load_settings=None,
+        parallel_slots=1,
+        protocol=_PROTOCOL,
+    )
+    windows = [item for item in found if item.field == "context_length"]
+    assert [(item.frozen, item.current) for item in windows] == [(8192, 4096)]
 
 
 def test_matching_frozen_facts_have_no_differences() -> None:

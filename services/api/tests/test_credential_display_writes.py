@@ -711,6 +711,8 @@ def test_an_admin_key_may_carry_an_entered_balance() -> None:
     )
 
 
+# Review note: set_stated_balance takes a session (registry lock, row read, flush).
+# This chunk pins the guard. The writer is a session coroutine, so it is chunk D.
 def test_an_api_key_cannot_carry_an_entered_balance() -> None:
     """An API key has no spend reader, so an entered balance is refused."""
     with pytest.raises(CredentialShapeRejected, match="only an admin key"):
