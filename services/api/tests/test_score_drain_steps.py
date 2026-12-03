@@ -12,6 +12,7 @@ from uuid import uuid4
 import pytest
 from score_drain_support import _queued, _session
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.sql.dml import Delete
 
 from ge_api.services import (
     analyze_rebuild,
@@ -149,12 +150,15 @@ async def test_a_long_error_is_stamped_to_the_column_width() -> None:
 
 
 async def test_a_dequeue_deletes_the_rows_it_names() -> None:
-    """The delete binds exactly the queue ids it was given."""
+    """A DELETE of the score queue binds exactly the queue ids it was given."""
     session = _session()
 
     await sp._dequeue(session, [5, 6])
 
     session.execute.assert_awaited_once()
+    statement = session.execute.await_args.args[0]
+    assert isinstance(statement, Delete)
+    assert statement.entity_description["entity"] is sp.ScoreRefreshQueue
     assert [5, 6] in _params(session)
 
 
