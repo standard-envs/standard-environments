@@ -90,3 +90,47 @@ async def test_membership_counts_applies_the_viewer_rule(monkeypatch) -> None:
     await dataset_reads.membership_counts(session, viewer, DATASET, [TASK])
 
     visible.assert_called_once_with(viewer)
+
+
+def test_the_statement_refresh_is_set_based() -> None:
+    """Every set-based source statement is one trigger; membership INSERTs keep the
+    row upsert."""
+    path = (
+        Path(__file__).parents[1]
+        / "migrations/versions/20261204_canonical_member_statement_triggers.py"
+    )
+    spec = spec_from_file_location("canonical_task_statement_migration", path)
+    assert spec is not None and spec.loader is not None
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    op = MagicMock()
+    with patch.object(module, "op", op):
+        module.upgrade()
+
+    executed = "\n".join(call.args[0] for call in op.execute.call_args_list)
+    assert executed.count("FOR EACH STATEMENT") == 6
+    assert executed.count("REFERENCING") == 6
+    assert "pg_advisory_xact_lock" not in executed
+    assert "CREATE TRIGGER canonical_member_membership_insert AFTER INSERT" in executed
+    assert "DELETE FROM canonical_dataset_task_members" in executed
+    assert "ON CONFLICT (dataset_id, ordinal) DO UPDATE" in executed
+    assert "ORDER BY m.dataset_id, m.ordinal" in executed
+    assert "CREATE TRIGGER canonical_member_statement_task" in executed
+    assert "CREATE TRIGGER canonical_member_statement_taxonomy_insert" in executed
+    assert "CREATE TRIGGER canonical_member_statement_membership_delete" in executed
+    assert "IS DISTINCT FROM" in executed
+    assert "EXECUTE FUNCTION refresh_member_tasks_task_update()" in executed
+
+    down = MagicMock()
+    with patch.object(module, "op", down):
+        module.downgrade()
+    downgraded = "\n".join(call.args[0] for call in down.execute.call_args_list)
+    assert "CREATE OR REPLACE FUNCTION upsert_canonical_task_members" in downgraded
+    assert "CREATE OR REPLACE FUNCTION refresh_member_for_task" in downgraded
+    assert "CREATE OR REPLACE FUNCTION refresh_member_from_membership" in downgraded
+    assert "CREATE TRIGGER canonical_member_after_task" in downgraded
+    assert "CREATE TRIGGER canonical_member_after_taxonomy" in downgraded
+    assert "CREATE TRIGGER canonical_member_after_membership" in downgraded
+    assert "DROP FUNCTION IF EXISTS refresh_member_tasks(uuid[], boolean)" in downgraded
+    assert "DROP TRIGGER IF EXISTS canonical_member_statement_task" in downgraded
+    assert "DROP TRIGGER IF EXISTS canonical_member_statement_taxonomy" in downgraded

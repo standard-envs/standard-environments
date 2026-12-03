@@ -2372,6 +2372,15 @@ describe("BenchmarkDetail runs tab", () => {
     ).toBeInTheDocument();
   });
 
+  it("reports a failed derived membership walk with its alert", /** The derived corpus has no page-counts route; its names read is the counts source. */ async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(corpusPage(0, 1));
+    vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockRejectedValue(new Error("derived counts unavailable"));
+
+    renderDetail(datasetApi.DERIVED_CORPUS_ID);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("derived counts unavailable");
+  });
+
   it("passes the derived corpus sentinel to the membership walk", /** `/benchmarks/benchmark` is the corpus, not an empty dataset id. */ async () => {
     const names = vi.spyOn(datasetApi, "fetchBenchmarkTaskNames");
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(corpusPage(0, 1));
