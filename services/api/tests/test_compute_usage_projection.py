@@ -53,6 +53,20 @@ def test_month_document_sums_users_lanes_and_cloud_run_days() -> None:
     assert document["close"] is None
 
 
+def test_month_document_counts_an_open_user_attempt_as_user_paid() -> None:
+    """An attempt a user still has open earns margin until its close says otherwise."""
+    at = datetime(2026, 11, 10, 17, tzinfo=UTC)
+    user = AttemptFacts(UUID(int=4), "user", "alice", "feature", "gcpbatch", at)
+    document = month_document(
+        MonthLines("2026-11"),
+        {},
+        [_view(user, None, AttemptNumbers(estimate=7), at.date())],
+        None,
+    )
+    assert document["user_paid"]["estimate_cents"] == 7
+    assert document["totals"]["estimate_cents"] == 7
+
+
 def test_month_document_preserves_negative_cost_and_payer() -> None:
     """Negative adjustments count in totals, but platform-paid work adds no margin."""
     at = datetime(2026, 11, 10, 17, tzinfo=UTC)

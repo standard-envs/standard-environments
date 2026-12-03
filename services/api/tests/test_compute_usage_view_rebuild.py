@@ -75,7 +75,10 @@ async def test_an_allocation_rewrite_asks_for_its_attempts_months(monkeypatch) -
     ]
     view_asks = [item for item in compiled if "compute_usage_view_asks" in str(item)]
     assert len(view_asks) == 1
-    assert str(attempt_id) in f"{view_asks[0]} {view_asks[0].params}"
+    ask = f"{view_asks[0]} {view_asks[0].params}"
+    assert str(attempt_id) in ask
+    assert "started_at" in ask
+    assert "YYYY-MM" in ask
     day_clears = [item for item in compiled if "compute_usage_day_asks" in str(item)]
     assert any(value == [9] for item in day_clears for value in item.params.values())
 
