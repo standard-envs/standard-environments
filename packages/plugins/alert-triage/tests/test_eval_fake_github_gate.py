@@ -161,3 +161,14 @@ def test_a_closed_pull_request_keeps_its_merge_test_and_a_merged_one_reads_unkno
     recorded = json.loads((DATA / "gh" / "gate.json").read_text())
     pull = _ask(router, recorded["query"], recorded["variables"] | {"number": 1})["data"]["repository"]["pullRequest"]
     assert (pull["state"], pull["mergeStateStatus"]) == ("MERGED" if merged else "CLOSED", status)
+
+
+@pytest.mark.parametrize(
+    ("variables", "refused"),
+    [({}, "BAD_VARIABLE"), ({"owner": "davidbzyk", "name": "general-environments", "number": 1}, "undefinedField")],
+)
+def test_an_unnamed_query_that_is_not_the_gate_read_is_refused_not_guessed(tmp_path, variables, refused):
+    """Another unnamed query gets an error and none of what it asked for, with or without the gate's variables."""
+    _, router = _world(tmp_path)
+    answer = _ask(router, "{ rateLimit { remaining } }", variables)
+    assert answer["errors"][0]["type"] == refused and "rateLimit" not in (answer.get("data") or {})

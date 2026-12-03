@@ -92,7 +92,9 @@ class GithubGit:
 
     def merges(self, repo: str, base: str, head: str) -> bool | None:
         """Whether commit `head` merges into commit `base` with no conflict; None when this git cannot tell."""
-        # merge-tree exits 1 on a conflict; anything but 0 or 1 (a git before 2.38) leaves it unknown
+        # merge-tree exits 1 on a conflict; anything but 0 or 1 (a git before 2.38) leaves it unknown.
+        # Review (headless, 2026-12-03), not changed: no lock, as `Gh.refresh` takes none (PR 1862). It reads two
+        # commits by id and no ref, git writes each object whole, and the trees it adds are unreachable.
         merged = self._git(repo, "merge-tree", "--write-tree", base, head, check=False).returncode
         return {0: True, 1: False}.get(merged)
 

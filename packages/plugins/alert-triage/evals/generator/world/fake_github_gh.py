@@ -153,6 +153,9 @@ class Gh:
             "Reviews": ("query", self._by_number),
             "ResolveReviewThread": ("mutation", self._resolve),
             # `finish report`'s gate read (`GATE_QUERY`) is the one recorded operation sent with no name.
+            # Review (headless, 2026-12-03), not changed: another unnamed query gets this row's refusal, as a named
+            # `PullRequestByNumber` with no variables does, since every row is picked by name alone; a field
+            # outside the gate's answer is `undefinedField`, so nothing is guessed (`test_eval_fake_github_gate.py`).
             "": ("query", self._by_number),
         }
 
@@ -287,6 +290,9 @@ class Gh:
 
     def _commits(self, row: Mapping[str, Any]) -> list[dict[str, Any]]:
         """A pull request's copied commits as the graph shows them, each with its one author."""
+        # Review (headless, 2026-12-03), not changed: the gate's `commits(last:1)` gets them all, oldest first. Its
+        # oid is compared only from a second page, and with threads in one page and every rollup null the gate
+        # reads one page here, so that commit changes no verdict (`github-review-rounds.md`, "The gate read").
         mail = {f"{u['id']}+{u['login']}@users.noreply.github.com": u for u in self._users.values()}
         nodes = []
         for commit in row.get("commits", []):
@@ -371,6 +377,9 @@ class Gh:
     def _merge_state(self, repo: str, row: Mapping[str, Any]) -> str:
         """GitHub's merge state from git's merge test of the head into its base. A merged pull request reads UNKNOWN,
         as merged 3286 did on 2026-12-03, while closed 2791 kept CLEAN."""
+        # Review (headless, 2026-12-03), not changed: a draft gets its merge test too, not DRAFT. Of eight public open
+        # drafts read on 2026-12-03 none read DRAFT and NimbleBrainInc/nimblebrain#2373 read CLEAN, and
+        # `_ready_blockers` gives a draft the same blockers under CLEAN or DRAFT.
         base, tip = self._git.refs(repo).get(f"refs/heads/{row['base']}"), row.get("tip")
         if row["merged"] or not base or not tip:
             return "UNKNOWN"
