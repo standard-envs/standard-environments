@@ -93,7 +93,12 @@ TOTALS_COLUMNS = (
     "successes",
     *(stored for stored, _ in ATTEMPTS),
     "judges",
+    "writer_version",
 )
+
+#: The `writer_version` this code writes; older pods' drains skip unmarked holders, so
+#: their rows (the column default, 1) are unstored until rewritten whole (STA-155).
+WRITER_VERSION = 2
 
 
 def family_key(org: str, name: str) -> str:
@@ -184,6 +189,7 @@ def totals_select(evidence: sa.CTE, owner: Owner) -> sa.Select[Any]:
         counted.c.successes,
         *(listed.c[stored] for stored, _ in ATTEMPTS),
         listed.c.judges,
+        sa.literal(WRITER_VERSION, sa.SmallInteger).label("writer_version"),
     ).join(counted, sa.and_(*(listed.c[key] == counted.c[key] for key in keys)))
 
 
@@ -230,12 +236,12 @@ def stored_evidence(totals: sa.FromClause) -> sa.CTE:
 
 async def folded_evidence(session: AsyncSession, owner: Owner) -> sa.CTE | None:
     """*owner*'s stored attempts as `group_evidence` reads them, a creator's row per
-    family else the community's; None (read live) while any of its rows are unstored."""
+    family else the community's; None (read live) while the owner is unstored."""
     kind, owner_id, creator = owner
     if not await stored_owners(session, [(kind, owner_id, "")]):
         return None
-    # A save after a pass's totals step, or a failed step, leaves private families
-    # rowless with no mark to come, so the build reads live (STA-155 pre-push review).
+    # A creator's keys must be their private families, none missing or stale; a save
+    # after a pass's totals step, or a failed step, can leave either, so it reads live.
     if creator and await _private_gaps(session, [owner]):
         return None
     totals = LeaderboardTaskTotals
@@ -316,7 +322,7 @@ async def with_creators(
 
 
 async def stored_owners(session: AsyncSession, owners: Iterable[Owner]) -> set[Owner]:
-    """Those of *owners* with any totals row."""
+    """Those of *owners* with totals rows, each written at `WRITER_VERSION` or later."""
     key = (
         LeaderboardTaskTotals.owner_kind,
         LeaderboardTaskTotals.owner_id,
@@ -328,7 +334,10 @@ async def stored_owners(session: AsyncSession, owners: Iterable[Owner]) -> set[O
     return {
         (kind, owner_id, creator)
         for kind, owner_id, creator in await session.execute(
-            sa.select(*key).where(sa.tuple_(*key).in_(wanted)).distinct()
+            sa.select(*key)
+            .where(sa.tuple_(*key).in_(wanted))
+            .group_by(*key)
+            .having(sa.func.min(LeaderboardTaskTotals.writer_version) >= WRITER_VERSION)
         )
     }
 
@@ -446,7 +455,7 @@ async def store_task_totals(
         for owner_id in held_owners(session, found)
         if (kind, owner_id) not in filled and (mine := found[owner_id] & counted)
     }
-    # A rowless one reads live until stored whole, so storing it each score is waste.
+    # An unstored one reads live until stored whole, so storing it each score is waste.
     rowed = await stored_owners(session, [(*owner, "") for owner in unmarked])
     filled.update((o, mine) for o, mine in unmarked.items() if (*o, "") in rowed)
     owners = await with_creators(session, filled, pools)
@@ -565,7 +574,7 @@ async def _private_gaps(
 
 
 async def _store_gap(session: AsyncSession, owner: Owner) -> bool:
-    """Under the caller's owner lock, store *owner* whole if rowless, or sync a creator
+    """Under the caller's owner lock, store *owner* whole if unstored, or sync a creator
     to their private families; returns whether anything was written."""
     if not owner[2]:
         if await stored_owners(session, [owner]):
@@ -593,7 +602,7 @@ async def _store_gap(session: AsyncSession, owner: Owner) -> bool:
 async def _sync_pending(
     sessions: async_sessionmaker[AsyncSession], pending: Iterable[Owner], caller: str
 ) -> tuple[int, Exception | None]:
-    """Sync each of *pending* still rowless, or still off its private families, under
+    """Sync each of *pending* still unstored, or still off its private families, under
     its owner lock, each in its own commit; returns the count and the first failure."""
     done = 0
     failed: Exception | None = None
@@ -632,7 +641,7 @@ async def store_new_creators(
 
 
 async def backfill_task_totals(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Store each rowless board owner whole and each creator's unstored private family,
+    """Store each unstored board owner whole and each creator's unstored private family,
     each in its own commit under the drain's owner lock, so none is left half stored."""
     started = time.monotonic()
     # Review finding (#3118, catch a failed owner read) does not hold: `project_queued`
@@ -660,7 +669,7 @@ async def backfill_task_totals(sessions: async_sessionmaker[AsyncSession]) -> in
         (time.monotonic() - started) * 1000,
     )
     # A failed owner fails the pass once the rest are stored, so `project_queued`
-    # arms its retry, which stores only the owners still without rows.
+    # arms its retry, which stores only the owners still unstored.
     if failed is not None:
         raise failed
     return done

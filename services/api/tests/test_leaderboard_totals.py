@@ -217,6 +217,48 @@ def test_a_root_is_kept_once_per_slot_family():
     }
 
 
+async def _stored_check() -> tuple[list[str], int]:
+    """The owner key `stored_owners` groups by and the least writer version it takes."""
+    session = SimpleNamespace(execute=AsyncMock(return_value=[]))
+    await leaderboard_totals.stored_owners(session, [STORED])
+    compiled = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    check = re.search(
+        r"GROUP BY (.*?)\s+HAVING min\(leaderboard_task_totals\.writer_version\) >= "
+        r"%\((\w+)\)s",
+        str(compiled),
+    )
+    assert check is not None
+    return check.group(1).split(", "), compiled.params[check.group(2)]
+
+
+async def test_an_owner_holding_an_older_writers_row_reads_live():
+    """A row written without the column (the default an older pod's drain leaves) keeps
+    its owner unstored, so builds read it live until the start pass stores it whole."""
+    key, least = await _stored_check()
+    default = LeaderboardTaskTotals.__table__.c.writer_version.server_default.arg
+
+    assert key == [
+        f"leaderboard_task_totals.{name}"
+        for name in ("owner_kind", "owner_id", "creator")
+    ]
+    assert least > int(default)
+
+
+async def test_a_rewritten_owner_folds():
+    """A rewrite fills each column `TOTALS_COLUMNS` names, its writer version among
+    them, at a version `stored_owners` takes, so the owner's builds fold its rows."""
+    totals = leaderboard_totals.totals_select(_evidence(_rows()), STORED)
+    written = totals.compile(dialect=postgresql.dialect())
+    stamp = re.search(r"%\((\w+)\)s AS writer_version", str(written))
+    _, least = await _stored_check()
+
+    assert [column.name for column in totals.selected_columns] == list(
+        leaderboard_totals.TOTALS_COLUMNS
+    )
+    assert stamp is not None
+    assert written.params[stamp.group(1)] >= least
+
+
 async def test_a_deleted_benchmark_takes_its_totals_in_its_own_commit(monkeypatch):
     """With no foreign key on totals, the benchmark's commit removes its rows, and its
     owner lock then waits out a drain that wrote some unseen, whose rows go after."""

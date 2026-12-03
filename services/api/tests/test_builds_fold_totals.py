@@ -1,6 +1,7 @@
 """Each run-end board build scores its owner's stored totals (STA-155): a benchmark's,
 a dataset's community, or a creator's rows over the community's; reads stay live."""
 
+import re
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
@@ -211,6 +212,30 @@ async def test_a_benchmark_folds_only_its_own_scope(monkeypatch):
     assert "leaderboard_task_totals.creator = ''" in sql and "UNION" not in sql
 
 
+#: The fold's columns a legacy group hands the scorer under their own names.
+SCORED = (
+    "round_pool",
+    "config_digest",
+    "config",
+    "reward",
+    "solved",
+    "trial_id",
+    "root_trial_id",
+    "order_started_at",
+    "root_agent_job_id",
+    "root_finished_at",
+    "task_id",
+    "ran_task_id",
+    "task_org",
+    "family_name",
+    "task_digest",
+    "task_name",
+    "job_id",
+    "judge",
+    "sample_rank",
+)
+
+
 def _fold() -> sa.CTE:
     """A fold of the totals table, as a build hands it over."""
     return leaderboard_totals.stored_evidence(LeaderboardTaskTotals.__table__)
@@ -235,6 +260,50 @@ async def test_a_legacy_group_matches_the_evidence_it_is_handed():
     assert "FROM stored_evidence" in sql
     assert "trial_outcomes" not in sql and " trials" not in sql
     assert "stored_evidence.ran_task_id = CAST(anon_1.key AS UUID)" in sql
+
+
+async def test_a_legacy_group_scores_each_folded_field_it_matches():
+    """An exact member matches the attempt's ran task and digest, a family member its
+    ran task's family, both in the chosen pools, and each scored field is the fold's."""
+    benchmark = SimpleNamespace(benchmark_id=uuid4(), owner_id=OWNER.user_id)
+    pool = str(uuid4())
+    samples = await custom_benchmark_leaderboard._matching_samples(
+        SimpleNamespace(),
+        benchmark,
+        OWNER,
+        {str(uuid4()): "sha-1", str(uuid4()): '*["org", "name"]'},
+        {pool: "Run 1"},
+        _fold(),
+    )
+
+    assert samples is not None
+    compiled = sa.select(samples).compile(dialect=postgresql.dialect())
+    fold, matched = str(compiled).split("leaderboard_samples AS")
+    for column in ("round_pool", "config_digest", "config"):
+        assert f"leaderboard_task_totals.{column} AS {column}," in fold
+    exact, family = matched.split(" UNION ALL ")
+    assert (
+        "ON stored_evidence.ran_task_id = CAST(anon_1.key AS UUID) AND"
+        " stored_evidence.task_digest = anon_1.value" in exact
+    )
+    assert (
+        "JOIN tasks AS tasks_1 ON tasks_1.task_id = stored_evidence.ran_task_id"
+        in family
+    )
+    org = re.search(r"tasks_1\.org = \(anon_2\.value ->> %\((\w+)\)s\)", family)
+    name = re.search(r"tasks_1\.name = \(anon_2\.value ->> %\((\w+)\)s\)", family)
+    assert org and name
+    assert (compiled.params[org[1]], compiled.params[name[1]]) == (0, 1)
+    assert compiled.params["round_pool_1"] == [pool]
+    for branch in (exact, family):
+        assert (
+            "WHERE stored_evidence.round_pool IN (__[POSTCOMPILE_round_pool_1])"
+            in branch
+        )
+        for column in SCORED:
+            assert f"stored_evidence.{column} AS {column}," in branch
+        assert "stored_evidence.config_digest AS config_key" in branch
+        assert "stored_evidence.task_id AS executed_task_id" in branch
 
 
 async def test_a_legacy_group_reports_no_version_from_folded_rows():

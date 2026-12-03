@@ -967,10 +967,11 @@ the fold's SQL.
 Since STA-155 (2026-12-03) the builds read the table. `leaderboard_totals.folded_evidence`
 gives an owner's stored rows as `group_evidence` would: a creator's row for a family where
 one exists, else the community's (anti-joined on `task_key`). It returns None while the
-owner's own scope has no rows, and that build reads live. For a creator it also returns None
-while their rows are not their private families (`_private_gaps`): a first save landing after
-a pass's totals step, or a failed step, leaves private families rowless with no mark to come,
-and a fold would store community numbers for them. The benchmark group build
+owner's own scope is unstored (`stored_owners`: no rows, or a row below `WRITER_VERSION`, see
+below), and that build reads live. For a creator it also returns None while their stored keys
+are not exactly their private families (`_private_gaps`), with none missing and none stale: a
+first save landing after a pass's totals step, or a failed step, leaves private families
+rowless with no mark to come, and a fold would store community numbers for them. The benchmark group build
 (`analyze_stats._refresh_group`, legacy and comparison groups), the dataset group build
 (`_refresh_dataset_group`, a custom group as its creator) and the setup build
 (`leaderboard_model_groups.build_model_group_settings`, a dataset's custom setup as its
@@ -993,8 +994,8 @@ own plus the parent of each returned fork of them. Since STA-155 every holder of
 family whose owner lock the drain holds (`lock_order.held_owners` over each board kind's
 `holdings`) and that already has rows gets that family rewritten too, even when the score
 marks none of its boards, such as a benchmark holding it only through its member list. One
-that began holding it after those locks were taken holds no attempt of it yet, and a rowless
-one reads live until it is stored whole, so neither is stored here. Each custom group or setup creator on a
+that began holding it after those locks were taken holds no attempt of it yet, and an
+unstored one reads live until it is stored whole, so neither is stored here. Each custom group or setup creator on a
 dataset among the owners or holding one of those families (`with_creators`) is rewritten over
 only the families their dataset asks (`leaderboard_totals._store_creators`): a creator's own
 run marks no board where no group of theirs compares the family, yet their pool counts it.
@@ -1030,7 +1031,7 @@ Zero does not publish the table.
 
 Each process's start pass (`score_projection._project_queued`, after its other backfills)
 runs `leaderboard_totals.backfill_task_totals`: every owner holding a row in any of its kind's
-board tables that has no totals row is stored whole, and each creator on those datasets whose
+board tables that is unstored (`stored_owners`) is stored whole, and each creator on those datasets whose
 rows are not their private families is synced to them (`_private_gaps`, `_store_gap`): the
 private families with no rows are stored and the rows of families not private deleted. Each
 owner is done in its own commit under the owner lock the drain takes
@@ -1040,7 +1041,7 @@ leaves the rest for the next start. Every published dataset has a rounds header 
 stored whole once a drain's `mark_family_boards` returns it (a setup or a `/rounds` change).
 A failure is logged per owner and the pass goes on; it logs
 `leaderboard totals backfill owners= stored= ms=`, then raises the first failure, so
-`project_queued` arms its one retry, which stores only the owners still without rows. The
+`project_queued` arms its one retry, which stores only the owners still unstored. The
 migration to these columns empties the table, which nothing read, so the first start pass
 after it refills every owner. STA-254's migration (`20261202_leaderboard_totals_sparse_creators`)
 deletes every creator row, so the next start pass stores only their private families. Its
@@ -1050,14 +1051,20 @@ still on the older code between the migration and the deploy may store a creator
 the next start pass or dataset rebuild drops those rows. The lists these reads and deletes
 take (creators, families, owners, (dataset, family) pairs) each bind one array per column
 (`db.base.in_arrays`), so a pass over many stays under asyncpg's 32767-parameter limit.
-STA-155's migration (`20261203_refill_benchmark_totals`) deletes every benchmark row, so the
-next start pass stores every benchmark that holds a board whole again. Rows stored before it
-could be stale: a score left an unmarked holder's rows alone, and before STA-316 an
-unpublish, archive, share revoke, member drop or admin-role change queued no family. The
-builds are the first reader, so the delete runs as they start folding (it moved here from
-STA-316's migration so it runs once). Dataset rows are left alone: every holding dataset is
-marked, and a dataset's scope reads no benchmark access. Its downgrade restores nothing,
-since the older code folds no totals and its start pass stores the rows again too.
+Since STA-155 each row carries `writer_version`. This code writes
+`leaderboard_totals.WRITER_VERSION` (2), and `stored_owners` takes an owner as stored only
+when none of its rows is below it, so an owner holding a row an older writer left reads live
+until the start pass or a drain stores it whole. Pods on older code leave the column default,
+1: their drain skips a score's unmarked holders, so rows they write between the migration and
+the deploy (a gap `DEPLOY_PAUSED` leaves open) can be stale, and a build folding them would
+show a wrong number. STA-155's migration (`20261203_leaderboard_totals_writer_version`) adds
+the column at 1 for every existing row, so the first start pass on this code stores every
+owner whole again, datasets included. Rows stored before it could be stale too: a score left
+an unmarked holder's rows alone, and before STA-316 an unpublish, archive, share revoke,
+member drop or admin-role change queued no family. The version replaces the earlier delete of
+every benchmark row, which it makes redundant. Only owners' own scopes are checked: a
+creator's rows are kept by their dataset's drain, which older pods run too, since every
+holding dataset is marked. Its downgrade drops the column.
 
 Since STA-255 (2026-12-02) a creator is stored when they become one, and since STA-254 only
 their private families. A custom group
