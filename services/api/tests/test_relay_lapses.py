@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
@@ -536,3 +537,141 @@ async def test_refresh_endpoint_notifies_only_on_relay_transition_and_commit(
     )
     await pub_session.commit()
     assert pub_session.delivered == []
+
+
+_NOW = datetime(2026, 12, 2, 12, tzinfo=UTC)
+_MADE_UP_PEM = "-----BEGIN CERTIFICATE-----\nmade-up\n-----END CERTIFICATE-----\n"
+
+
+def test_connected_relay_with_no_heartbeat_is_disconnected() -> None:
+    """A connected relay that has never been seen reads as disconnected."""
+    endpoint = _relay_endpoint(status=EndpointStatus.CONNECTED, last_seen_at=None)
+    assert endpoints.effective_status(endpoint, _NOW) is EndpointStatus.DISCONNECTED
+
+
+def test_connected_relay_older_than_relay_live_is_disconnected() -> None:
+    """A heartbeat older than RELAY_LIVE disconnects a connected relay."""
+    seen = _NOW - RELAY_LIVE - timedelta(seconds=1)
+    endpoint = _relay_endpoint(status=EndpointStatus.CONNECTED, last_seen_at=seen)
+    assert endpoints.effective_status(endpoint, _NOW) is EndpointStatus.DISCONNECTED
+
+
+def test_connected_relay_at_relay_live_stays_connected() -> None:
+    """A heartbeat exactly RELAY_LIVE old is still inside the window."""
+    endpoint = _relay_endpoint(
+        status=EndpointStatus.CONNECTED, last_seen_at=_NOW - RELAY_LIVE
+    )
+    assert endpoints.effective_status(endpoint, _NOW) is EndpointStatus.CONNECTED
+
+
+def test_fresh_relay_stays_connected() -> None:
+    """A heartbeat inside RELAY_LIVE leaves a connected relay connected."""
+    endpoint = _relay_endpoint(
+        status=EndpointStatus.CONNECTED,
+        last_seen_at=_NOW - timedelta(seconds=1),
+    )
+    assert endpoints.effective_status(endpoint, _NOW) is EndpointStatus.CONNECTED
+
+
+def test_public_endpoint_without_heartbeat_stays_connected() -> None:
+    """The heartbeat rule applies to relays; a public URL keeps its status."""
+    endpoint = _relay_endpoint(
+        status=EndpointStatus.CONNECTED,
+        last_seen_at=None,
+        access=EndpointAccess.PUBLIC_URL,
+    )
+    assert endpoints.effective_status(endpoint, _NOW) is EndpointStatus.CONNECTED
+
+
+def test_pending_relay_keeps_pending() -> None:
+    """A relay that is not connected is not rewritten as disconnected."""
+    endpoint = _relay_endpoint(status=EndpointStatus.PENDING, last_seen_at=None)
+    assert endpoints.effective_status(endpoint, _NOW) is EndpointStatus.PENDING
+
+
+def _live_endpoint(
+    *,
+    last_seen_at: datetime | None = None,
+    access: EndpointAccess = EndpointAccess.RELAY,
+) -> ModelEndpoint:
+    """A connected endpoint whose probe is fresh unless a test overrides it."""
+    endpoint = _relay_endpoint(
+        status=EndpointStatus.CONNECTED, last_seen_at=last_seen_at, access=access
+    )
+    endpoint.last_probe_at = _NOW - timedelta(minutes=1)
+    return endpoint
+
+
+def test_revoked_endpoint_is_not_live() -> None:
+    """A revoked_at refuses a row that otherwise still says connected."""
+    endpoint = _live_endpoint(last_seen_at=_NOW)
+    endpoint.revoked_at = _NOW
+    assert endpoints.endpoint_is_live(endpoint, _NOW) is False
+
+
+def test_relay_with_no_probe_is_not_live() -> None:
+    """A heartbeating relay with no probe is not runnable."""
+    endpoint = _live_endpoint(last_seen_at=_NOW)
+    endpoint.last_probe_at = None
+    assert endpoints.endpoint_is_live(endpoint, _NOW) is False
+
+
+def test_relay_probe_at_catalog_stale_is_live() -> None:
+    """A relay probe exactly CATALOG_STALE old is still runnable."""
+    endpoint = _live_endpoint(last_seen_at=_NOW)
+    endpoint.last_probe_at = _NOW - endpoints.CATALOG_STALE
+    assert endpoints.endpoint_is_live(endpoint, _NOW) is True
+
+
+def test_relay_probe_past_catalog_stale_is_not_live() -> None:
+    """A relay probe older than CATALOG_STALE is not runnable."""
+    endpoint = _live_endpoint(last_seen_at=_NOW)
+    endpoint.last_probe_at = _NOW - endpoints.CATALOG_STALE - timedelta(seconds=1)
+    assert endpoints.endpoint_is_live(endpoint, _NOW) is False
+
+
+def test_public_probe_past_catalog_fresh_is_not_live() -> None:
+    """A public probe uses the fresh window, which is shorter than stale."""
+    endpoint = _live_endpoint(last_seen_at=None, access=EndpointAccess.PUBLIC_URL)
+    endpoint.last_probe_at = _NOW - timedelta(minutes=31)
+    assert endpoints.endpoint_is_live(endpoint, _NOW) is False
+
+
+def test_public_probe_at_catalog_fresh_is_live() -> None:
+    """A public probe exactly CATALOG_FRESH old is still runnable."""
+    endpoint = _live_endpoint(last_seen_at=None, access=EndpointAccess.PUBLIC_URL)
+    endpoint.last_probe_at = _NOW - endpoints.CATALOG_FRESH
+    assert endpoints.endpoint_is_live(endpoint, _NOW) is True
+
+
+def _ca_settings(path: str | None) -> SimpleNamespace:
+    """Settings whose relay CA path is the only field the reader uses."""
+    return SimpleNamespace(relay=SimpleNamespace(tls_ca_file=path))
+
+
+def test_relay_ca_pem_refuses_when_unconfigured() -> None:
+    """Registration is refused when the platform has no TLS CA path."""
+    with pytest.raises(endpoints.EndpointRefused, match="no TLS CA"):
+        endpoints._relay_ca_pem(_ca_settings(None))
+
+
+def test_relay_ca_pem_refuses_unreadable(tmp_path: Path) -> None:
+    """Registration is refused when the configured CA path cannot be read."""
+    missing = tmp_path / "missing.pem"
+    with pytest.raises(endpoints.EndpointRefused, match="unreadable"):
+        endpoints._relay_ca_pem(_ca_settings(str(missing)))
+
+
+def test_relay_ca_pem_refuses_a_non_pem(tmp_path: Path) -> None:
+    """A file without a certificate header is refused."""
+    path = tmp_path / "ca.txt"
+    path.write_text("not a certificate\n", encoding="utf-8")
+    with pytest.raises(endpoints.EndpointRefused, match="not a PEM"):
+        endpoints._relay_ca_pem(_ca_settings(str(path)))
+
+
+def test_relay_ca_pem_returns_a_pem(tmp_path: Path) -> None:
+    """A PEM bundle is returned as the text the connector pins."""
+    path = tmp_path / "ca.pem"
+    path.write_text(_MADE_UP_PEM, encoding="utf-8")
+    assert endpoints._relay_ca_pem(_ca_settings(str(path))) == _MADE_UP_PEM
