@@ -401,26 +401,25 @@ def run_seconds(
 def boot_disk_gb(
     task: DeclaredTask, image_bytes: int, *, default: int, cap: int
 ) -> int:
-    """The boot disk: twice the image bytes (four times when the verifier is built on
-    the VM) plus twice the declared storage and the OS reserve.
-
-    Never below *default*; above *cap* raises ValueError."""
+    """Twice the image bytes (4x for a verifier built on the VM), twice the storage and
+    the OS reserve, from *default* to *cap*; ValueError if storage once passes *cap*."""
     factor = (
         BOOT_DISK_BUILT_VERIFIER_FACTOR
         if task.builds_verifier
         else BOOT_DISK_IMAGE_FACTOR
     )
-    wanted = math.ceil(
-        factor * image_bytes / GIB
-        + BOOT_DISK_STORAGE_FACTOR * task.storage_mib / 1024
-        + BOOT_DISK_OS_GIB
-    )
-    if wanted > cap:
+    images = factor * image_bytes / GIB
+    storage = task.storage_mib / 1024
+    # Storage counted once decides the refusal, as before 1614a8620: tasks sized to fit
+    # about 240 GB launch (2026-12-03), and their doubled disk is held to the cap.
+    needed = math.ceil(images + storage + BOOT_DISK_OS_GIB)
+    if needed > cap:
         raise ValueError(
-            f"the phase needs a {wanted} GB boot disk "
+            f"the phase needs a {needed} GB boot disk "
             f"({image_bytes / GIB:.1f} GiB of images) but the estate cap is {cap} GB"
         )
-    return max(default, wanted)
+    wanted = math.ceil(images + BOOT_DISK_STORAGE_FACTOR * storage + BOOT_DISK_OS_GIB)
+    return max(default, min(wanted, cap))
 
 
 def grader_boot_disk_gb(agent_disk: int, tree_bytes: int, *, cap: int) -> int | None:

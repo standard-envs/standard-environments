@@ -137,16 +137,18 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    Since 2026-10-29 `ge_core/gcp_batch/shape.py` derives, from each task's `task.toml` and the
    registry bytes of its images, the boot disk (twice the compressed image bytes, four times when the
    task's separate verifier environment is built on the grader VM, + twice the declared
-   storage + 20 GB, at least the default or the named disk, refused above the estate cap, and
+   storage + 20 GB, at least the default or the named disk and at most the estate cap, and
    derived when the task has image bytes or declares storage (storage alone counts since
    2026-11-14; before, a task with no readable image bytes kept the default). Since 2026-12-03
-   (STA-170) declared storage counts twice, for the sandbox's layer and Harbor's host copy of a
-   collected folder, which together filled trial 3a9217b9's 50 GB disk on 2026-12-01; before, it
-   counted once. A task whose need passes the estate cap is refused before launch, so a task
-   declaring more than 240 GiB of storage (2 x storage + 20 > 500 GB; large images lower it,
-   since factor x image GiB + 2 x storage + 20 must stay within the cap) is now refused where
-   it launched before. Only GCP Batch sizes a disk, so only GCP Batch launches are refused;
-   local lanes use the host's disk. The agent of a task its account has run before also gets at least the largest
+   (STA-170) declared storage counts twice in the disk a launch gets, for the sandbox's layer
+   and Harbor's host copy of a collected folder, which together filled trial 3a9217b9's 50 GB
+   disk on 2026-12-01; before, it counted once. The refusal still counts storage once: a task
+   is refused before launch only when factor x image GiB + storage + 20 passes the estate cap.
+   From 1614a8620 until this fix the refusal counted storage twice too, which refused tasks
+   sized on purpose to fit about 240 GB of storage. Such a task now launches on the cap and
+   can still fill it; a copy lost that way fails the run as `artifact_collection_failed`.
+   Only GCP Batch sizes a disk, so only GCP Batch launches are refused; local lanes
+   use the host's disk. The agent of a task its account has run before also gets at least the largest
    measured agent-phase peak + 20 GB, at most the estate cap. The worker stamps the launch's
    `agent_disk_peak_gib` with the largest `disk_peak_gib` any agent phase of the same task
    recorded in the account the launch is metered to (the job's `submitted_by`), over every

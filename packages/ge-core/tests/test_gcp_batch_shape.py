@@ -141,13 +141,21 @@ def test_declared_storage_counts_twice():
     assert boot_disk_gb(task, 0, default=50, cap=500) == 100
 
 
-def test_storage_past_240_gib_is_refused_now_it_counts_twice():
-    """250 GiB of declared storage launched on 270 GB before; counted twice it needs
-    2 x 250 + 20 = 520 GB, past the 500 GB estate cap, so it is refused."""
+def test_storage_past_240_gib_launches_at_the_cap():
+    """Tasks sized to fit about 240 GB (2026-12-03): 250 GiB of storage counted once
+    fits, so it launches with its doubled 520 GB held to the 500 GB cap."""
     task = declared_task(
         PAYMENTS.replace(b"storage_mb = 10240", b"storage_mb = 256000")
     )
-    with pytest.raises(ValueError, match="estate cap"):
+    assert boot_disk_gb(task, 0, default=50, cap=500) == 500
+
+
+def test_storage_past_the_cap_counted_once_is_refused():
+    """490 GiB of storage needs 490 + 20 GB even counted once, past the 500 GB cap."""
+    task = declared_task(
+        PAYMENTS.replace(b"storage_mb = 10240", b"storage_mb = 501760")
+    )
+    with pytest.raises(ValueError, match="needs a 510 GB boot disk.*estate cap"):
         boot_disk_gb(task, 0, default=50, cap=500)
 
 
@@ -691,6 +699,15 @@ async def test_declared_storage_alone_sizes_the_boot_disk(tmp_path, monkeypatch)
     100 GiB of storage; it now gets 2 x 100 + 20 GB."""
     big = PAYMENTS.replace(b"storage_mb = 10240", b"storage_mb = 102400")
     assert await _derived_disk(tmp_path, monkeypatch, big, 0) == 220
+
+
+async def test_240_gib_of_storage_and_an_image_launches_at_the_cap(
+    tmp_path, monkeypatch
+):
+    """Tasks sized to fit about 240 GB (2026-12-03): 2 x 10 + 240 + 20 GB counted once
+    fits the 500 GB cap, so the launch gets the cap, not a refusal."""
+    big = PAYMENTS.replace(b"storage_mb = 10240", b"storage_mb = 245760")
+    assert await _derived_disk(tmp_path, monkeypatch, big, 10) == 500
 
 
 async def test_a_quota_check_reads_the_disk_the_launch_gives(tmp_path, monkeypatch):

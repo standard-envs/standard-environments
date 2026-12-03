@@ -1,0 +1,14 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-170-refusal-fix"
+  at: "2026-12-03T14:35:22.978464Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because docs_seed/run-setup.json changed; searched the note for run-setup, boot disk and storage_mb: it says the Run setup boot disk row is not part of its slice (line 95); the rest was not re-read."
+  details: "Run setup's boot disk row now says a task is refused only when its images, storage_mb counted once and 20 GB pass the cap."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-170-refusal-fix"
+  at: "2026-12-03T14:35:24.492647Z"
+  kind: reread
+  status: pass
+  method: "Re-read the boot-disk sizing paragraph (VM Provisioning, lines 137-150) against shape.boot_disk_gb: the refusal at factor x image GiB + storage + 20 > cap and the disk factor x image GiB + 2 x storage + 20 held to the cap, with test_gcp_batch_shape's 250 GiB, 490 GiB and 240 GiB-plus-image cases. The rest of the note was not re-read."
+  details: "The refusal counts storage once again (as before 1614a8620); the doubled disk is clamped at the estate cap."
