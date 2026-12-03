@@ -1,0 +1,7 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "lane2/sta-318-start-test-postgres-non-root"
+  at: "2026-12-03T03:17:58.114059Z"
+  kind: reread
+  status: pass
+  method: "Read the image paragraph's start-test-postgres clause and the eval section's Open sentence on gate_setup against images/plugin-run/start-test-postgres.sh, both target rows (gate_setup, line 11), finish.py:166, plugin_exec._docker (no --user) and the Dockerfile (USER 0:0); ran tests/test_start_test_postgres.py (3 passed) and the existing runuser PATH test. The rest of the note was not re-read."
+  details: "A non-root caller of start-test-postgres exits 0 when a cluster already answers as ge and otherwise exits 1 saying root must start it; start.sh still starts none (STA-302)."
