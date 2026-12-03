@@ -85,12 +85,15 @@ def outcome(
 
 
 async def carry_rows(
-    session: Reads, covered: list[tuple[UUID, UUID]], campaign_id: UUID
+    session: Reads,
+    covered: list[tuple[UUID, UUID]],
+    campaign_id: UUID,
+    version: str = "0.156.0",
 ) -> dict[UUID, dict[str, Any]]:
-    """`_carry_rows` for a codex campaign with no options on `JUDGE`."""
+    """`_carry_rows` for a codex campaign at *version* with no options on `JUDGE`."""
     source = CampaignSource(dataset_id=uuid4())
     return await campaigns._carry_rows(
-        session, campaign_id, source, covered, "codex", "0.156.0", {}, JUDGE
+        session, campaign_id, source, covered, "codex", version, {}, JUDGE
     )
 
 
@@ -193,6 +196,24 @@ async def test_a_carry_keeps_each_tasks_first_score_on_the_campaigns_setup() -> 
     assert tiles[b]["trial_id"] == unnamed
     assert tiles[b]["contributor_label"] == "Contributor"
     assert tiles[b]["contributor_ref"] == contributor_ref(campaign_id, "u-bo")
+
+
+@pytest.mark.parametrize(
+    ("version", "any_release"), [("0.156.0", False), (UNPINNED_VERSION, True)]
+)
+async def test_a_carry_reads_its_own_release_or_any_when_unpinned(
+    version: str, any_release: bool
+) -> None:
+    """A pinned campaign's carry admits only scores on its release; an unpinned one
+    admits a score on any release its trial recorded."""
+    task = uuid4()
+    session = Reads({MEMBERS: [[(task, 0, "alpha")]], OUTCOMES: [[]]})
+
+    await carry_rows(session, [(task, uuid4())], uuid4(), version)
+
+    where = session.asked[OUTCOMES][0].whereclause
+    (releases,) = (c for c in where.clauses if "harness_version" in bound(c))
+    assert bound(releases) == [any_release, "harness_version", version]
 
 
 async def test_a_carry_with_no_covered_task_reads_nothing() -> None:
