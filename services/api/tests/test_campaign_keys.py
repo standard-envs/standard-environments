@@ -28,3 +28,9 @@ def test_the_installed_functions_and_triggers_are_the_ones_this_module_states() 
     stated = list(campaign_key_sql())
     assert ran[: len(stated)] == stated
     assert ran[len(stated) :] == [migration.BACKFILL]
+
+
+def test_the_migration_names_the_test_that_holds_its_copy_equal() -> None:
+    """A reader of the frozen copy finds its guard by the name the migration gives."""
+    guard = test_the_installed_functions_and_triggers_are_the_ones_this_module_states
+    assert f"`{guard.__name__}`" in MIGRATION.read_text()

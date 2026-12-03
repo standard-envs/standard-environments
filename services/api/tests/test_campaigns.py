@@ -284,13 +284,14 @@ def test_a_job_differs_from_the_lock_only_in_what_a_trial_records(
 ) -> None:
     """Each differing field is named once; a judge counts as the same when it is the
     same model at the same level, however its selectors spell it."""
-    assert campaigns._differences(
-        setup_of(snapshot()), setup_of(snapshot(**fields))
-    ) == (differences)
+    found = campaigns._differences(setup_of(snapshot()), setup_of(snapshot(**fields)))
+    assert found == differences
 
 
 #: The dataset count read: every member, then the public ones.
 COUNTS = ("count", "_no_label")
+#: The pin's copy of a benchmark's members onto its campaign.
+PIN = ("insert", "CampaignTask")
 
 
 @pytest.mark.parametrize(
@@ -358,7 +359,6 @@ async def test_pinning_copies_the_benchmark_members_and_counts_them() -> None:
     assert {campaign, benchmark} <= set(bound(pin))
 
 
-PIN = ("insert", "CampaignTask")
 #: A campaign read with its benchmark's name and org.
 NAMED = ("Campaign", "coalesce", "org")
 VIEWER = Principal(user_id="viewer-2", role=Role.CONTRIBUTOR)

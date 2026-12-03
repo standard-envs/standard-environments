@@ -62,10 +62,9 @@ class Reads(Session):
         self.asked[key].append(statement)
         batches = self.answers.get(key, [])
         answer = batches.pop(0) if batches else []
-        if isinstance(answer, Result):
-            return answer
-        for row in answer:
+        result = answer if isinstance(answer, Result) else Result(answer)
+        for row in result.rows:
             for value, column in zip(row, selected, strict=True):
                 if isinstance(column["type"], type):
                     assert isinstance(value, column["type"])
-        return Result(answer)
+        return result

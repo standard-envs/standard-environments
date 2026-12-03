@@ -13,8 +13,8 @@ down_revision: str | Sequence[str] | None = "a5c9e1f3b7d2"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-# A frozen copy of `services/campaign_keys.py`, which
-# `test_the_database_holds_the_functions_and_triggers_this_module_states` holds equal.
+# A frozen copy of `services/campaign_keys.py`, held equal to it by
+# `test_the_installed_functions_and_triggers_are_the_ones_this_module_states`.
 CAMPAIGN, SOURCE = "campaign_keys", "campaign_sources"
 SOURCES = (
     (

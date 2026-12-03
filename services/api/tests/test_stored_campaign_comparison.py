@@ -376,11 +376,17 @@ async def test_library_build_reads_its_dataset_pool_and_keeps_each_ordinal_mean(
         "model_name": "gpt-6-luna",
         "reasoning_effort": "high",
     }
+    # Review finding shown invalid: no row repeats a (digest, ordinal), as production's
+    # cannot here. A dataset pool groups by ordinal and grades every row 0, so only the
+    # shared-group pool keeps a newest grade, which the community build test holds.
     means.all.return_value = [
         ("other", config, 0, 0.5, 0, 0),
         ("other", config, 1, 0.25, 0, 0),
         ("campaign", config, 0, 1.0, 3, 0),
     ]
+    # Review finding shown invalid: reads are queued by position, as in the community
+    # build test, since `plan_as` sends a text statement `Reads` cannot key by what it
+    # selects.
     session.execute.side_effect = [plan, means, None, []]
 
     comparison = await build_campaign_comparison(session, CAMPAIGN_ID)
