@@ -623,11 +623,20 @@ def test_a_key_that_is_not_a_word_is_refused_not_skipped(monkeypatch):
         ["~~~", "# code", "~~~"],
         ["   ```", "# code", "   ```"],
         ["````md", "```", "# code", "````"],
+        ["```", "~~~", "# code", "```"],
+        ["~~~", "```", "# code", "~~~"],
     ],
 )
 def test_the_brief_keeps_code_in_every_fence_markdown_allows(fence):
     """Tilde and indented fences hold code too, and a shorter fence inside a longer one closes nothing."""
     assert ra_plan.demoted([*fence, "## After"]) == [*fence, "### After"]
+
+
+def test_a_fenced_example_row_is_code_not_a_registry_key(monkeypatch):
+    """A fenced example repeating a rating row is shown, not read, so it neither repeats a key nor goes unread."""
+    row = "| Good (`good`) | 0.10 or less |"
+    edited_method(monkeypatch, "### Grader Rating\n", f"### Grader Rating\n\n~~~md\n{row}\n- `x` y\n~~~\n")
+    assert ra_common.diagnosis()["ratings"]["good"]["max_gap"] == 0.10
 
 
 def unflagged_registry(monkeypatch):

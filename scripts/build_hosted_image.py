@@ -145,9 +145,8 @@ def _manifest_at_head(manifest: PurePosixPath) -> dict:
 
 
 def _plugin_paths() -> list[str]:
-    """Each plugin's manifest at HEAD, with `src/` for one the app runs (an external
-    plugin is only a card, and may have no `src/`), and the shared components a running
-    plugin's `[skill] shared` names; tests, evals and other folders stay out."""
+    """Each plugin's manifest at HEAD, plus the `src/` and `[skill] shared` components
+    of each plugin the app runs (an external one is just a card), and nothing else."""
     listed = subprocess.run(
         ["git", "-C", str(REPO_ROOT), "ls-tree", "-r", "--name-only", "HEAD"]
         + ["packages/plugins"],
