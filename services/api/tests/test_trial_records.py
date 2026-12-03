@@ -311,10 +311,10 @@ def _window_session(
     return _session(**reads), scalars
 
 
-def _bound(read: AsyncMock) -> Counter[Any]:
-    """The values the one statement awaited on *read* binds, as a multiset."""
+def _bound(read: AsyncMock) -> dict[str, Any]:
+    """The values the one statement awaited on *read* binds, by parameter name."""
     [(args, _)] = read.await_args_list
-    return Counter(args[0].compile().params.values())
+    return dict(args[0].compile().params)
 
 
 @pytest.mark.parametrize(
@@ -450,9 +450,12 @@ async def test_a_window_read_is_scoped_to_its_file_and_the_chunks_it_spans():
 
     await recorded_window(session, _record_file(), {"offset": 60_000})
 
-    expected = [RECORD, _record_file().path, 60_000 // TEXT_CHUNK_CHARS]
-    expected.append((60_000 + TEXT_WINDOW_CHARS) // TEXT_CHUNK_CHARS)
-    assert _bound(scalars) == Counter(expected)
+    assert _bound(scalars) == {
+        "record_id_1": RECORD,
+        "path_1": _record_file().path,
+        "position_1": 60_000 // TEXT_CHUNK_CHARS,
+        "position_2": (60_000 + TEXT_WINDOW_CHARS) // TEXT_CHUNK_CHARS,
+    }
 
 
 async def test_a_search_cursor_is_scoped_to_its_file_from_the_offsets_chunk():
@@ -463,7 +466,11 @@ async def test_a_search_cursor_is_scoped_to_its_file_from_the_offsets_chunk():
         _session(stream=stream), _record_file(), "needle", TEXT_CHUNK_CHARS + 50
     )
 
-    assert _bound(stream) == Counter([RECORD, _record_file().path, 1])
+    assert _bound(stream) == {
+        "record_id_1": RECORD,
+        "path_1": _record_file().path,
+        "position_1": 1,
+    }
 
 
 def _trajectory(*members: tuple[str, Any]) -> str:
@@ -950,7 +957,13 @@ async def test_a_page_read_is_scoped_to_its_file_at_the_offset_and_limit(
 
     await page(_session(**{read: mock}), _record_file(), 3, 7)
 
-    assert _bound(mock) == Counter([RECORD, _record_file().path, 3, 7])
+    # The statement numbers its anonymous binds as it renders them: limit, then offset.
+    assert _bound(mock) == {
+        "record_id_1": RECORD,
+        "path_1": _record_file().path,
+        "param_1": 7,
+        "param_2": 3,
+    }
 
 
 async def test_saved_groups_name_the_tasks_their_definitions_hold_in_order():
