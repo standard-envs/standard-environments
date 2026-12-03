@@ -1,3 +1,6 @@
+# Review (Actions review, 2026-12-03), not changed: PR 1773's own change to scripts/review_receipt.py as git wrote
+# it; applied, it gives that commit's blob (05ebc4fdc8 in 623e578d94), so its three-line comments are the checker's
+# text, and rewording one would serve a checker no commit holds. `git apply` starts at the first `diff --git` line.
 diff --git a/scripts/review_receipt.py b/scripts/review_receipt.py
 index b9abd1dcc5..05ebc4fdc8 100644
 --- a/scripts/review_receipt.py

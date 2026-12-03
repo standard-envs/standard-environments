@@ -343,6 +343,9 @@ class Reviewer:
         #: Each pull request's card, once a read has shown it.
         self._cards: dict[tuple[str, int], dict[str, Any]] = {}
 
+    # Review (headless, 2026-12-03), not changed: only a `gh` GraphQL call starts the reviews, as
+    # `evals/world/github-review-rounds.md` says. REST serves no card (`pulls/{n}` holds no comments and
+    # `issues/{n}/comments` is a 404), so a REST-only run sees none; a later start never credits a run sooner.
     def begin(self) -> None:
         """Start both reviews at the fake's clock on each open pull request's head they have not seen, changing no
         card; a pull request a refused create removed is forgotten, so one opened again under its number starts over."""
@@ -363,6 +366,9 @@ class Reviewer:
         (head, start, trigger), now = run, self._clock()
         ends = {kind: start + wait for kind, wait in REVIEW_SECONDS.items()}
         reviews = {kind: (end <= now, end if end <= now else start) for kind, end in ends.items()}
+        # Review (Greptile, 2026-12-03), not changed: the card is timed when Codex changed it, as GitHub times an
+        # edit, not when a read showed it. The goal asks that ready hold at that moment (`evals/goal.md`, item 5),
+        # so ready said at 90 s after both reviews ended at 60 s was true, and a re-read must not fault it.
         body, at = card(key[0], key[1], head, trigger, reviews), max(at for _, at in reviews.values())
         comment, was = self._cards.get(key), None
         if comment is None:

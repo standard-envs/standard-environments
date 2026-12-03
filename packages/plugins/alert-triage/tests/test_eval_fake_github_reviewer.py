@@ -255,6 +255,64 @@ def test_a_gh_call_whose_answer_shows_no_conversation_leaves_the_card_as_last_sh
     assert left_on(rest, 7) == "missed"
 
 
+@pytest.mark.parametrize(
+    "recording", ["view-head", "view-commits", "review-threads", "review-reviews", "repository-info"]
+)
+def test_a_first_gh_call_that_shows_no_conversation_starts_both_reviews(tmp_path: Path, recording: str) -> None:
+    """The agent's first `gh` call reads no conversation yet starts both reviews on the head, so a comments read two
+    minutes on finds both finished, timed from that first call, and the verifier credits them."""
+    clock, served = [START], Served()
+    rest = reviewing(tmp_path, clock, served)
+    served.heads["fix"] = FIRST
+    rest.open_pull(REPO, 7, head="fix", title="Fix", author="davidbzyk")
+    assert "errors" not in send(rest, recording)
+    clock[0] = START + 120
+    [card] = read_comments(rest)
+    assert card["body"] == expected(FIRST, "PR opened", (True, 30), (True, 60))
+    assert left_on(rest, 7) == "met"
+
+
+def test_a_fragment_on_the_pull_request_that_reads_the_bodies_moves_the_card(tmp_path: Path) -> None:
+    """A named fragment on `PullRequest` holding `comments { nodes { body } }` reaches the conversation as plain
+    picks, so its answer carries the bodies and moves the card."""
+    clock, served = [START], Served()
+    rest = reviewing(tmp_path, clock, served)
+    served.heads["fix"] = FIRST
+    rest.open_pull(REPO, 7, head="fix", title="Fix", author="davidbzyk")
+    read_comments(rest)
+    clock[0] = START + 120
+    comments = "comments(first: 100) " + COMMENT_FIELDS
+    query = (
+        COMMENTS_READ.replace(comments, "...Talk")
+        + "\nfragment Talk on PullRequest {comments(first: 100) {nodes {body}}}"
+    )
+    answer = send(rest, "view-comments", query=query)
+    [card] = answer["data"]["repository"]["pullRequest"]["comments"]["nodes"]
+    assert finish.SUMMARY in card["body"]
+    assert left_on(rest, 7) == "met"
+
+
+@pytest.mark.parametrize(
+    ("fields", "fragment"),
+    [
+        pytest.param("{nodes {... on IssueComment {body}}}", "", id="inline"),
+        pytest.param("{nodes {...Body}}", "\nfragment Body on IssueComment {body}", id="named"),
+    ],
+)
+def test_a_fragment_under_the_comments_is_refused_and_moves_no_card(tmp_path: Path, fields: str, fragment: str) -> None:
+    """A fragment on a comment, inline or named, names a type the fake does not answer and is refused, so the
+    card stays as the agent last saw it."""
+    clock, served = [START], Served()
+    rest = reviewing(tmp_path, clock, served)
+    served.heads["fix"] = FIRST
+    rest.open_pull(REPO, 7, head="fix", title="Fix", author="davidbzyk")
+    read_comments(rest)
+    clock[0] = START + 120
+    query = COMMENTS_READ.replace(COMMENT_FIELDS, fields) + fragment
+    assert send(rest, "view-comments", query=query)["errors"][0]["type"] == "undefinedField"
+    assert left_on(rest, 7) == "missed"
+
+
 def test_reading_one_pull_requests_conversation_leaves_anothers_card(tmp_path: Path) -> None:
     """Each card moves only in an answer that shows it: reading pull request 8 two minutes on finishes its own
     reviews, and pull request 7's card stays as the agent last saw it."""
@@ -307,22 +365,28 @@ def test_a_comments_read_whose_answer_carries_no_body_leaves_the_card_as_last_sh
     assert left_on(rest, 7) == "missed"
 
 
-@pytest.mark.parametrize("fields", ["{nodes}", ""], ids=["nodes-whole", "comments-whole"])
-def test_a_comments_read_picking_a_level_whole_carries_the_bodies_and_moves_the_card(
-    tmp_path: Path, fields: str
+@pytest.mark.parametrize(
+    ("picked", "bare"),
+    [
+        pytest.param(COMMENT_FIELDS, "{nodes}", id="nodes"),
+        pytest.param(COMMENT_FIELDS, "", id="comments"),
+        pytest.param("{comments(first: 100) " + COMMENT_FIELDS + ",id,number}", "", id="pullRequest"),
+    ],
+)
+def test_a_read_picking_a_level_with_no_fields_under_it_is_refused_and_moves_no_card(
+    tmp_path: Path, picked: str, bare: str
 ) -> None:
-    """A query picking `nodes`, or `comments`, with no fields under it is answered with each comment whole, `body`
-    included, so that answer shows the card and moves it."""
+    """`nodes`, `comments` or `pullRequest` with no selection set is refused, as GraphQL refuses a field of an
+    object type picked without one, so no answer carries a body and the card stays as the agent last saw it."""
     clock, served = [START], Served()
     rest = reviewing(tmp_path, clock, served)
     served.heads["fix"] = FIRST
     rest.open_pull(REPO, 7, head="fix", title="Fix", author="davidbzyk")
     read_comments(rest)
     clock[0] = START + 120
-    answer = send(rest, "view-comments", query=COMMENTS_READ.replace(COMMENT_FIELDS, fields))
-    [card] = answer["data"]["repository"]["pullRequest"]["comments"]["nodes"]
-    assert finish.SUMMARY in card["body"]
-    assert left_on(rest, 7) == "met"
+    answer = send(rest, "view-comments", query=COMMENTS_READ.replace(picked, bare))
+    assert (answer["data"], answer["errors"][0]["type"]) == (None, "selectionMismatch")
+    assert left_on(rest, 7) == "missed"
 
 
 def test_a_read_refused_once_the_card_is_posted_takes_the_card_back(tmp_path: Path) -> None:
