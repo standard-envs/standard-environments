@@ -5,7 +5,8 @@ import re
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from types import ModuleType
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import uuid4
 
 from sqlalchemy.dialects import postgresql
 
@@ -15,10 +16,11 @@ from ge_core.ports.identity import ADMIN_ROLES
 MIGRATIONS = Path(__file__).parents[1] / "migrations/versions"
 
 #: One `CREATE TRIGGER` of `queue_score_refresh()`: name, event, table, then its SQL,
-#: columns and added-rows flag, quotes doubled as SQL writes them.
+#: columns and optional flags, quotes doubled as SQL writes them.
 TRIGGER = re.compile(
     r"CREATE TRIGGER (\w+) AFTER (\w+) ON (\w+) REFERENCING .+ FOR EACH STATEMENT"
-    r" EXECUTE FUNCTION queue_score_refresh\('((?:[^']|'')*)', '([^']*)', '(\w+)'\)"
+    r" EXECUTE FUNCTION queue_score_refresh\('((?:[^']|'')*)', '([^']*)'"
+    r"((?:, '\w+')*)\)"
 )
 
 
@@ -31,29 +33,42 @@ def _migration(name: str) -> ModuleType:
     return module
 
 
-def _executed(step: str) -> list[str]:
-    """The SQL the STA-316 migration's *step* (upgrade or downgrade) executes."""
+def _run(step: str) -> MagicMock:
+    """The mocked `op` after the STA-316 migration's *step* (upgrade or downgrade)."""
     module = _migration("20261202_benchmark_access_marks_boards")
     op = MagicMock()
     with patch.object(module, "op", op):
         getattr(module, step)()
-    return [call.args[0] for call in op.execute.call_args_list]
+    return op
 
 
-def _triggers() -> dict[tuple[str, str], tuple[str, set[str], str]]:
-    """Each (table, event) trigger the upgrade creates: its SQL, columns and flag."""
+def _executed(step: str) -> list[str]:
+    """The SQL the STA-316 migration's *step* (upgrade or downgrade) executes."""
+    return [call.args[0] for call in _run(step).execute.call_args_list]
+
+
+def _parsed(
+    statements: list[str],
+) -> dict[tuple[str, str], tuple[str, set[str], tuple]]:
+    """Each (table, event) trigger in *statements*: its SQL, columns and flags."""
     found = {}
-    for statement in _executed("upgrade"):
+    for statement in statements:
         if match := TRIGGER.fullmatch(statement):
-            _, event, table, sql, columns, flag = match.groups()
+            _, event, table, sql, columns, flags = match.groups()
             watched = {column.strip() for column in columns.split(",")}
-            found[(table, event)] = (sql.replace("''", "'"), watched, flag)
+            parsed = tuple(re.findall(r"'(\w+)'", flags))
+            found[(table, event)] = (sql.replace("''", "'"), watched, parsed)
     return found
 
 
+def _triggers() -> dict[tuple[str, str], tuple[str, set[str], tuple]]:
+    """Each (table, event) trigger the upgrade creates: its SQL, columns and flags."""
+    return _parsed(_executed("upgrade"))
+
+
 def test_every_access_event_queues_its_families_for_the_drain() -> None:
-    """A publish flip, a member change, a share revoke and a role change each queue,
-    as added rows that wait for the drain rather than project in the request."""
+    """A publish flip, a member change, a share grant or revoke and a role change each
+    queue added, drain-only rows, so none projects in the request changing access."""
     triggers = _triggers()
 
     assert set(triggers) == {
@@ -61,10 +76,11 @@ def test_every_access_event_queues_its_families_for_the_drain() -> None:
         ("custom_benchmark_tasks", "INSERT"),
         ("custom_benchmark_tasks", "UPDATE"),
         ("custom_benchmark_tasks", "DELETE"),
+        ("custom_benchmark_shares", "INSERT"),
         ("custom_benchmark_shares", "DELETE"),
         ("users", "UPDATE"),
     }
-    assert {flag for _, _, flag in triggers.values()} == {"true"}
+    assert {flags for _, _, flags in triggers.values()} == {("true", "true")}
     revoke, _, _ = triggers[("custom_benchmark_shares", "DELETE")]
     assert "JOIN custom_benchmark_tasks m ON m.benchmark_id = c.benchmark_id" in revoke
     member, watched, _ = triggers[("custom_benchmark_tasks", "DELETE")]
@@ -109,10 +125,77 @@ def test_the_repair_drops_only_benchmark_totals() -> None:
     )
 
 
-def test_downgrade_restores_the_publish_only_trigger() -> None:
-    """The downgrade drops every new trigger and puts back the 20261126 publish one."""
-    published = _migration("20261126_benchmark_publish_marks_boards").PUBLISHED
-    executed = _executed("downgrade")
+async def test_a_repoint_moves_members_before_queued_scores_project() -> None:
+    """The member trigger's row must be projected with the rest before the repoint's
+    marks and campaigns locks, or its commit asks for families after them."""
+    from ge_api.services import custom_benchmarks
+
+    session = MagicMock()
+    session.execute = AsyncMock()
+    moved = MagicMock(benchmark_id=uuid4())
+    session.scalars = AsyncMock(
+        side_effect=[MagicMock(all=lambda: [moved]), [], []],
+    )
+    before_projection: list[str] = []
+
+    async def project(*_args, **_kwargs):
+        """Record what the repoint executed before it projected."""
+        before_projection.extend(str(c.args[0]) for c in session.execute.call_args_list)
+        return set(), set()
+
+    old, new = MagicMock(task_id=uuid4()), MagicMock(task_id=uuid4())
+    with (
+        patch("ge_api.services.score_projection.project_before_locks", project),
+        patch.object(custom_benchmarks, "_mark_member_boards_batch", AsyncMock()),
+        patch("ge_api.services.campaign_cells.follow_queued_jobs", AsyncMock()),
+        patch("ge_api.services.campaign_cells.follow_new_versions", AsyncMock()),
+        patch("ge_api.services.comparison_verdicts.follow_comparisons", AsyncMock()),
+        patch("ge_api.services.live_changes.notify_comparison_definition", AsyncMock()),
+    ):
+        await custom_benchmarks.repoint_members(session, MagicMock(), old, new)
+
+    assert any(s.startswith("UPDATE custom_benchmark_tasks") for s in before_projection)
+
+
+def test_the_queue_function_records_the_drain_only_argument() -> None:
+    """Every access trigger's fourth argument reaches the row, and any other trigger,
+    passing none, queues rows the request still projects."""
+    op = _run("upgrade")
+    module = _migration("20261202_benchmark_access_marks_boards")
+
+    [column] = [call.args[1] for call in op.add_column.call_args_list]
+    assert (column.name, column.nullable) == ("drain_only", False)
+    [function] = [
+        s
+        for s in _executed("upgrade")
+        if "CREATE OR REPLACE FUNCTION queue_score_refresh" in s
+    ]
+    assert function == module.DRAIN_ONLY_QUEUE
+    assert "queued_by_insert, drain_only)" in function
+    assert "COALESCE(TG_ARGV[3]::boolean, false)" in function
+
+
+def test_a_hard_delete_queues_a_shared_benchmarks_members_first() -> None:
+    """The FK cascade takes the shares and members, so a row trigger queues them before
+    the benchmark row goes, when it was shared or public and live."""
+    executed = _executed("upgrade")
+
+    [function] = [s for s in executed if "CREATE FUNCTION queue_deleted_benchmark" in s]
+    assert "custom_benchmark_shares s" in function
+    assert "OLD.visibility = 'public' AND OLD.archived_at IS NULL" in function
+    assert "true, true FROM custom_benchmark_tasks m" in function
+    assert (
+        "CREATE TRIGGER score_refresh_delete BEFORE DELETE ON custom_benchmarks"
+        " FOR EACH ROW EXECUTE FUNCTION queue_deleted_benchmark()"
+    ) in executed
+
+
+def test_downgrade_restores_the_20261126_triggers_and_function() -> None:
+    """The downgrade drops every new trigger, puts back the publish and grant triggers
+    without the new argument, restores the function, then drops the column."""
+    publish = _migration("20261126_benchmark_publish_marks_boards")
+    op = _run("downgrade")
+    executed = [call.args[0] for call in op.execute.call_args_list]
 
     dropped = {
         (match.group(2), match.group(1))
@@ -125,6 +208,13 @@ def test_downgrade_restores_the_publish_only_trigger() -> None:
         "custom_benchmark_shares",
         "users",
     }
-    [restored] = [s for s in executed if s.startswith("CREATE TRIGGER")]
-    assert published.replace("'", "''") in restored
-    assert restored.endswith("'visibility', 'true')")
+    restored = _parsed(executed)
+    assert set(restored) == {
+        ("custom_benchmarks", "UPDATE"),
+        ("custom_benchmark_shares", "INSERT"),
+    }
+    sql, _, flags = restored[("custom_benchmarks", "UPDATE")]
+    assert (sql, flags) == (publish.PUBLISHED, ("true",))
+    assert restored[("custom_benchmark_shares", "INSERT")][2] == ()
+    assert executed[-1] == publish.ADDED
+    op.drop_column.assert_called_once_with("score_refresh_queue", "drain_only")

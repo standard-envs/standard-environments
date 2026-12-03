@@ -18,3 +18,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because analyze-board.md changed. Searched campaigns.md for public_member, score_refresh, queue_score_refresh, queued_by_insert, benchmark share and admin; only line 62's published-benchmark conversion and line 60's closing rule mention the touched access rules, and neither makes a score-queue claim. The rest of the note was not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-316-score-refresh-outside-runs"
+  at: "2026-12-03T03:47:10.653681Z"
+  kind: reread
+  status: pass
+  method: "Read the edited member-edit, benchmark-share, member-trigger, admin-role, publish and insert-row passages against 20261202_benchmark_access_marks_boards.py (DRAIN_ONLY_QUEUE, TRIGGERS, DELETED), score_projection.project_pending and QUEUE_COLUMNS, custom_benchmarks.repoint_members and task_access.shared_task; checked by a real ge_test Postgres run of each event (upgrade, downgrade, re-upgrade) and of repoint, revoke, set-role and hard delete with and without a drain starter. The rest of the note was not re-read."
+  details: "STA-316 review fixes: access-trigger rows (grant included) are drain_only and wait for the drain even for one family when a starter exists; a BEFORE DELETE row trigger queues a shared or public benchmark's members before a hard delete's cascade; repoint_members updates members before project_before_locks; set-role without a starter still projects inline."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-316-score-refresh-outside-runs"
+  at: "2026-12-03T03:47:12.392852Z"
+  kind: reread
+  status: pass
+  method: "Read the edited 'Three cases still project in the commit' sentence against score_projection.project_pending (later = _is_bulk or all drain_only) and score_drain.can_drain; checked by the real-DB path run (revoke and set-role deferred with a starter, inline without). The rest of the note was not re-read."
+  details: "STA-316: the in-commit cases name the drain_only exception for one family and ge users set-role as a no-starter process."

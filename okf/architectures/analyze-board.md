@@ -285,7 +285,8 @@ the commit (see "Marks and the rebuild"). The writers:
   it projects in its commit and asks for the rebuild right after it, so nobody reads a
   removed trial on a stale board. A task insert's row (`queued_by_insert`, which a
   trigger's third argument also sets, as the benchmark publish trigger does) removes nothing,
-  so across several families it waits for the drain, which marks its boards there; until
+  so across several families it waits for the drain, which marks its boards there, as one
+  family does when every row is `drain_only` (STA-316's access triggers, below); until
   2026-11-06 a publish marked and projected every family it added inside its commit. `drain_queued` (the score drain) and `project_queued` (its
   start-up pass, which marks every dataset with tasks once for the round registry after its families)
   project queued families and mark the same way. Both first drop, in one
@@ -319,10 +320,10 @@ the commit (see "Marks and the rebuild"). The writers:
   still names it, while one saved in between stored what its editor showed and no longer does.
   Only a group left with no task keeps no board, and its row stays, blank (`_blank_board`).
   An add, drop or repoint on a benchmark that is published or has a share also queues the
-  member's family, flagged as added (`queued_by_insert`), so the boards of every account
-  whose reads the member opens or closes are marked by the same drain; a private benchmark
-  with no share queues none. Since STA-316 a trigger does this for every writer ("A member of
-  a published or shared benchmark is added, dropped or repointed" below).
+  member's family as a drain-only row, so the boards of every account whose reads the
+  member opens or closes are marked by the drain; a private benchmark with no share queues
+  none. Since STA-316 a trigger does this for every writer ("A member of a published or
+  shared benchmark is added, dropped or repointed" below).
 - **A trace is read; a case key is filled.** Both fire the same queue trigger, so they mark
   like a score change when the projection finds a changed input.
 - **A dataset is published; a dataset group is saved or removed.** `mark_dataset_boards`
@@ -348,20 +349,33 @@ the commit (see "Marks and the rebuild"). The writers:
   grant's migration queues every member family of every share already stored, one queue
   row per family, a one-time load that was not measured and has no cap. Since STA-316
   (2026-12-02) a delete queues the same families, since a revoke takes that version out of
-  the grantee's own benchmark scope and so out of its stored totals. Its rows are flagged
-  as added (`queued_by_insert`) and so wait for the drain. As unflagged rows they would
-  count as a removal (`_removes`), and the revoke's own commit would project every member
-  family. A viewer who lost a covered task already reads a stored leaderboard page live
-  (`viewer_may_read_stored_page` ends in `viewer_sees_every_task`).
+  the grantee's own benchmark scope and so out of its stored totals. A hard delete
+  (`benchmark_deletion.delete_benchmark`) takes the shares and members by FK cascade, which
+  no statement trigger can join, so a `BEFORE DELETE` row trigger on `custom_benchmarks`
+  (`queue_deleted_benchmark()`) queues the member families of a shared or public and live
+  benchmark before the row goes. Archive and deletion start leave a grant readable
+  (`shared_task` reads ignore them), so only the hard delete closes it.
+
+  Every row these access triggers queue, the grant's included since STA-316, is flagged as
+  added (`queued_by_insert`, so it counts as no removal) and as `drain_only`.
+  `project_pending` sends a batch that is all drain-only to the background drain even for
+  one family, so no request that changes access projects in its own commit, where a revoke
+  or role change holds the board-key lock (`lock_board_keys`) that a board rebuild takes
+  after marking. A process that names no drain starter (`can_drain()` false), such as
+  `ge users set-role`, still projects them in its commit, holding that lock; it is a rare,
+  operator-run command. A viewer who lost a covered task already reads a stored leaderboard
+  page live (`viewer_may_read_stored_page` ends in `viewer_sees_every_task`).
 - **A member of a published or shared benchmark is added, dropped or repointed.** Since
   STA-316 an insert, delete or `task_id` update on `custom_benchmark_tasks` queues that
   member's family when its benchmark is public or has a share. That is the check
   `custom_benchmarks._append_members` made in code before, and the trigger now replaces it
-  for every writer: `_rewrite_members`' drop, `repoint_members` and a hard delete. An
-  ordinal-only update queues nothing. The rows are flagged as added, as above.
+  for every writer: `_rewrite_members`' drop and `repoint_members`. A repoint runs its
+  member update before `project_before_locks`, so its row projects before the marks and
+  campaigns locks rather than in a commit after them. An ordinal-only update queues
+  nothing. The rows are drain-only, as above.
 - **An account enters or leaves the admin roles.** Since STA-316 an update of
   `users.role` into or out of `ADMIN_ROLES` (`admin`, `dev`) queues the slot family of every
-  run group of each benchmark that account owns, flagged as added. An admin reads every task
+  run group of each benchmark that account owns, as drain-only rows. An admin reads every task
   version (`visible_to`) and every group that is not owner-only
   (`benchmark_evaluation_access`), so the role decides that owner's private group scope.
   Any other role change queues nothing.
@@ -373,8 +387,8 @@ the commit (see "Marks and the rebuild"). The writers:
   benchmark's members. So a publish adds to what another owner's or creator's stored board
   may count, such as a regrade on a version only the publish makes readable, and an
   unpublish, an archive or a deletion start takes that away. The trigger passes a third
-  argument to `queue_score_refresh()` that sets `queued_by_insert`. Across several families
-  its rows therefore wait for the drain instead of projecting in the request's commit, the
+  argument to `queue_score_refresh()` that sets `queued_by_insert` and, since STA-316, a
+  fourth that sets `drain_only`, so its rows wait for the drain even for one family, the
   closing ones too. A stored page covering a trial its reader can no longer open fails
   `viewer_may_read_stored_page` (`stored_leaderboard.py`), and the read answers live until
   the drain's mark rebuilds the board. The 20261126 migration queued every member family of

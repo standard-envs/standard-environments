@@ -4,6 +4,7 @@ closes, so the drain rewrites every board's totals. Revision ID: b459c0cfaf31.""
 from pathlib import Path
 from runpy import run_path
 
+import sqlalchemy as sa
 from alembic import op
 
 revision = "b459c0cfaf31"
@@ -12,12 +13,36 @@ branch_labels = None
 depends_on = None
 
 _HERE = Path(__file__)
-#: The 20261126 publish-only trigger's SQL and columns, restored on downgrade.
+#: The 20261126 publish revision: its trigger's SQL and columns, and the queue function.
 _PUBLISH = run_path(str(_HERE.with_name("20261126_benchmark_publish_marks_boards.py")))
 #: A share's members' families, as the share grant's trigger queues them.
 SHARE_FAMILIES = run_path(
     str(_HERE.with_name("20261126_benchmark_share_marks_boards.py"))
 )["FAMILIES"]
+
+
+def _replaced(text: str, old: str, new: str) -> str:
+    """*text* with *old* replaced by *new*; a function that drifted raises instead."""
+    if old not in text:
+        raise RuntimeError("queue_score_refresh() no longer matches its 20261126 text")
+    return text.replace(old, new)
+
+
+#: `queue_score_refresh()` as the 20261126 publish revision left it.
+QUEUE = _PUBLISH["ADDED"]
+#: The same function, except an optional fourth trigger argument sets `drain_only`.
+DRAIN_ONLY_QUEUE = _replaced(
+    _replaced(
+        QUEUE,
+        "job_id, queued_by_insert)\n"
+        "   SELECT DISTINCT org, name, job_id, %L::boolean\n",
+        "job_id, queued_by_insert, drain_only)\n"
+        "   SELECT DISTINCT org, name, job_id, %L::boolean, %L::boolean\n",
+    ),
+    "COALESCE(TG_ARGV[2]::boolean, TG_OP = 'INSERT'));",
+    "COALESCE(TG_ARGV[2]::boolean, TG_OP = 'INSERT'),\n"
+    "  COALESCE(TG_ARGV[3]::boolean, false));",
+)
 
 #: `public_benchmark()` over one side of an update: published, not archived or deleting.
 LIVE = (
@@ -67,8 +92,27 @@ TRIGGERS = (
     ("custom_benchmark_tasks", "INSERT", NEW, MEMBERS, MEMBER_COLUMNS),
     ("custom_benchmark_tasks", "UPDATE", f"{OLD} {NEW}", MEMBERS, MEMBER_COLUMNS),
     ("custom_benchmark_tasks", "DELETE", OLD, MEMBERS, MEMBER_COLUMNS),
+    ("custom_benchmark_shares", "INSERT", NEW, SHARE_FAMILIES, "benchmark_id"),
     ("custom_benchmark_shares", "DELETE", OLD, SHARE_FAMILIES, "benchmark_id"),
     ("users", "UPDATE", f"{OLD} {NEW}", ROLE_FLIPS, ROLE_COLUMNS),
+)
+#: A hard delete's FK cascade takes a share and members with it, which no statement
+#: trigger can join any more, so the row trigger queues them before the row goes.
+DELETED = f"""
+CREATE FUNCTION queue_deleted_benchmark() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ INSERT INTO score_refresh_queue(task_org, task_name, queued_by_insert, drain_only)
+  SELECT DISTINCT t.org, t.name, true, true FROM custom_benchmark_tasks m
+  JOIN tasks t ON t.task_id = m.task_id
+  WHERE m.benchmark_id = OLD.benchmark_id AND ({LIVE.format("OLD")}
+   OR EXISTS (SELECT 1 FROM custom_benchmark_shares s
+    WHERE s.benchmark_id = OLD.benchmark_id));
+ RETURN OLD;
+END $$;
+"""
+DELETE_TRIGGER = (
+    "CREATE TRIGGER score_refresh_delete BEFORE DELETE ON custom_benchmarks"
+    " FOR EACH ROW EXECUTE FUNCTION queue_deleted_benchmark()"
 )
 #: Benchmark totals a past unpublish, revoke, member drop or role change left stale;
 #: the start pass's `backfill_task_totals` stores each rowless benchmark whole again.
@@ -77,31 +121,49 @@ DROP_BENCHMARK_TOTALS = (
 )
 
 
-def _create(table: str, event: str, transition: str, sql: str, columns: str) -> str:
-    """The trigger queuing *sql*'s families on *event*, as added rows for the drain."""
-    # A closing event hides only what `viewer_may_read_stored_page` already refuses a
-    # reader, so its rows wait for the drain too: a revoke projecting every member in
-    # its request is what the 20261126 share revision declined to add.
+def _create(
+    table: str,
+    event: str,
+    transition: str,
+    sql: str,
+    columns: str,
+    flags: tuple[str, ...] = ("true", "true"),
+) -> str:
+    """The trigger queuing *sql*'s families on *event*; *flags* are its optional
+    `queued_by_insert` and `drain_only` arguments."""
     argument = sql.replace("'", "''")
+    extra = "".join(f", '{flag}'" for flag in flags)
     return (
         f"CREATE TRIGGER score_refresh_{event.lower()} AFTER {event} ON {table}"
         f" REFERENCING {transition} FOR EACH STATEMENT"
-        f" EXECUTE FUNCTION queue_score_refresh('{argument}', '{columns}', 'true')"
+        f" EXECUTE FUNCTION queue_score_refresh('{argument}', '{columns}'{extra})"
     )
 
 
 def upgrade() -> None:
-    """Queue the families each access change opens or closes, and drop the benchmark
-    totals stored before, which the start pass stores again."""
+    """Queue the families each access change opens or closes as drain-only rows, and
+    drop the benchmark totals stored before, which the start pass stores again."""
+    op.add_column(
+        "score_refresh_queue",
+        sa.Column(
+            "drain_only", sa.Boolean(), nullable=False, server_default=sa.text("false")
+        ),
+    )
+    op.execute(DRAIN_ONLY_QUEUE)
     op.execute("DROP TRIGGER IF EXISTS score_refresh_update ON custom_benchmarks")
+    op.execute("DROP TRIGGER IF EXISTS score_refresh_insert ON custom_benchmark_shares")
     for trigger in TRIGGERS:
         op.execute(_create(*trigger))
+    op.execute(DELETED)
+    op.execute(DELETE_TRIGGER)
     op.execute(DROP_BENCHMARK_TOTALS)
 
 
 def downgrade() -> None:
-    """Drop these triggers and restore the 20261126 publish-only one; the start pass
-    stores the dropped totals again under either revision."""
+    """Restore the 20261126 publish and grant triggers and queue function; the start
+    pass stores the dropped totals again under either revision."""
+    op.execute("DROP TRIGGER IF EXISTS score_refresh_delete ON custom_benchmarks")
+    op.execute("DROP FUNCTION IF EXISTS queue_deleted_benchmark()")
     for table, event, *_ in TRIGGERS:
         op.execute(f"DROP TRIGGER IF EXISTS score_refresh_{event.lower()} ON {table}")
     op.execute(
@@ -111,5 +173,13 @@ def downgrade() -> None:
             f"{OLD} {NEW}",
             _PUBLISH["PUBLISHED"],
             _PUBLISH["COLUMNS"],
+            ("true",),
         )
     )
+    op.execute(
+        _create(
+            "custom_benchmark_shares", "INSERT", NEW, SHARE_FAMILIES, "benchmark_id", ()
+        )
+    )
+    op.execute(QUEUE)
+    op.drop_column("score_refresh_queue", "drain_only")

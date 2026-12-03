@@ -1122,7 +1122,7 @@ async def queue_parked_batch_trial(session: AsyncSession, job_id: UUID) -> None:
 
 async def project_pending(session: AsyncSession) -> None:
     """Project this transaction's changes and earlier rows of the same families; a bulk
-    change that removes nothing waits for the drain, and a failure marks its rows."""
+    or drain-only change that removes nothing waits for the drain; failures mark it."""
     # `before_commit` runs before the commit's own flush, so pending writes go first.
     await session.flush()
     mine = sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name).where(
@@ -1141,7 +1141,8 @@ async def project_pending(session: AsyncSession) -> None:
     queued = [row for row in queued if row.queue_id not in left]
     if not queued:
         return
-    if can_drain() and _is_bulk(queued) and not await _removes(session, queued):
+    later = _is_bulk(queued) or all(row.drain_only for row in queued)
+    if can_drain() and later and not await _removes(session, queued):
         request_score_drain(session)
         return
     await drain(session, queued)
@@ -1664,6 +1665,7 @@ QUEUE_COLUMNS = (
     ScoreRefreshQueue.task_name,
     ScoreRefreshQueue.job_id,
     ScoreRefreshQueue.queued_by_insert,
+    ScoreRefreshQueue.drain_only,
 )
 
 

@@ -1,0 +1,60 @@
+"""Rows a reader-access trigger queues as drain-only wait for the background drain even
+for one family; a process with no drain starter still projects them in its commit."""
+
+from collections import namedtuple
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from ge_api.services import score_projection
+
+#: One `score_refresh_queue` row as `QUEUE_COLUMNS` reads it.
+Row = namedtuple(
+    "Row", "queue_id task_org task_name job_id queued_by_insert drain_only"
+)
+
+
+async def _project(rows: list[Row], *, starter: bool) -> tuple[MagicMock, AsyncMock]:
+    """Run `project_pending` over *rows*; return the drain request and inline drain."""
+    session = MagicMock(info={})
+    session.flush = AsyncMock()
+    session.execute = AsyncMock(return_value=MagicMock(all=lambda: rows))
+    request, drain = MagicMock(), AsyncMock()
+    with (
+        patch.object(score_projection, "can_drain", lambda: starter),
+        patch.object(score_projection, "request_score_drain", request),
+        patch.object(score_projection, "drain", drain),
+    ):
+        await score_projection.project_pending(session)
+    return request, drain
+
+
+async def test_one_drain_only_family_waits_for_the_drain() -> None:
+    """A revoke of a one-member benchmark asks for the drain and projects nothing in the
+    request's commit, which holds the board-key lock."""
+    request, drain = await _project(
+        [Row(1, "org", "task", None, True, True)], starter=True
+    )
+
+    request.assert_called_once()
+    drain.assert_not_awaited()
+
+
+async def test_drain_only_rows_project_inline_without_a_starter() -> None:
+    """A process that names no drain starter, such as `ge users set-role`, projects in
+    its commit, since nothing else would."""
+    rows = [Row(1, "org", "task", None, True, True)]
+    request, drain = await _project(rows, starter=False)
+
+    request.assert_not_called()
+    drain.assert_awaited_once()
+    assert list(drain.await_args.args[1]) == rows
+
+
+async def test_a_task_insert_row_still_projects_in_its_commit() -> None:
+    """A one-family row that is not drain-only, such as a new task version's, keeps the
+    in-commit projection the writer reads its scores from."""
+    request, drain = await _project(
+        [Row(1, "org", "task", None, True, False)], starter=True
+    )
+
+    request.assert_not_called()
+    drain.assert_awaited_once()
