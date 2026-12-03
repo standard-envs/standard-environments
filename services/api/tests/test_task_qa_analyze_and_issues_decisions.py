@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import Analysis, CustomBenchmark, ImprovementIssue
-from ge_api.leaderboard_budget import LeaderboardCapacityExceeded
+from ge_api.leaderboard_budget import MAX_READ_ROWS, LeaderboardCapacityExceeded
 from ge_api.leaderboard_model_schemas import LeaderboardModelPage, LeaderboardModelRow
 from ge_api.schemas import (
     BenchmarkLeaderboardEvidence,
@@ -448,6 +448,7 @@ async def test_standard_rows_merges_items_incomplete_and_resolves_group_name(
     group_id = uuid4()
     bench = _benchmark()
     item_row = _row("c1", [_evidence(score=1.0)])
+    inc_collision = _row("c1", [_evidence(score=0.25)])
     inc_row = _row("c2", [_evidence(score=0.0)])
     page = BenchmarkLeaderboardPage(
         items=[item_row],
@@ -459,7 +460,7 @@ async def test_standard_rows_merges_items_incomplete_and_resolves_group_name(
         partition_id="part-1",
         revision="rev-9",
         revisions=[],
-        incomplete=[inc_row],
+        incomplete=[inc_collision, inc_row],
         unresolved_group_ids=[],
         building=True,
     )
@@ -476,9 +477,8 @@ async def test_standard_rows_merges_items_incomplete_and_resolves_group_name(
             """Return configured saved group dicts."""
             return saved
 
-    monkeypatch.setattr(
-        task_qa_analyze, "read_leaderboard", AsyncMock(return_value=page)
-    )
+    read_mock = AsyncMock(return_value=page)
+    monkeypatch.setattr(task_qa_analyze, "read_leaderboard", read_mock)
     monkeypatch.setattr(task_qa_analyze, "benchmark_owner", lambda _b: _Owner())
     selection = _selection(
         group_id=group_id,
@@ -488,13 +488,26 @@ async def test_standard_rows_merges_items_incomplete_and_resolves_group_name(
         evidence_digest="0" * 64,
     )
     db = cast(AsyncSession, Mock())
+    principal = _principal()
 
-    resolved = await _standard_rows(db, _principal(), bench, selection)
+    resolved = await _standard_rows(db, principal, bench, selection)
 
+    read_mock.assert_awaited_once_with(
+        db,
+        bench,
+        principal,
+        revision="rev-9",
+        group_id=group_id,
+        partition_id="part-1",
+        limit=MAX_READ_ROWS,
+        offset=0,
+        include_usage=False,
+    )
     assert resolved.revision == "rev-9"
     assert resolved.partition_id == "part-1"
     assert resolved.group_name == expected_name
     assert set(resolved.rows) == {"row:c1", "row:c2"}
+    assert resolved.rows["row:c1"] is inc_collision
     assert resolved.building is True
 
 
@@ -504,24 +517,25 @@ async def test_model_rows_keys_by_model_group_and_populates_extras(
     """_model_rows merges incomplete and items under group: ids with model_group."""
     bench = _benchmark()
     mg1, mg2 = uuid4(), uuid4()
+    item_mg1 = _model_row(mg1, "Alpha", [_evidence(score=1.0)])
+    inc_mg1 = _model_row(mg1, "Alpha Stale", [])
     page = LeaderboardModelPage(
-        items=[_model_row(mg1, "Alpha", [_evidence(score=1.0)])],
+        items=[item_mg1],
         total=1,
         limit=100,
         offset=0,
         benchmark_id=bench.benchmark_id,
         revision="rev-m",
         revisions=[],
-        incomplete=[_model_row(mg2, "Beta", [])],
+        incomplete=[inc_mg1, _model_row(mg2, "Beta", [])],
         unresolved_group_ids=[],
         building=False,
     )
-    monkeypatch.setattr(
-        task_qa_analyze, "model_group_context", AsyncMock(return_value=object())
-    )
-    monkeypatch.setattr(
-        task_qa_analyze, "model_group_page", AsyncMock(return_value=page)
-    )
+    ctx_sentinel = object()
+    ctx_mock = AsyncMock(return_value=ctx_sentinel)
+    page_mock = AsyncMock(return_value=page)
+    monkeypatch.setattr(task_qa_analyze, "model_group_context", ctx_mock)
+    monkeypatch.setattr(task_qa_analyze, "model_group_page", page_mock)
     selection = _selection(
         grouping="models",
         revision="rev-m",
@@ -532,10 +546,14 @@ async def test_model_rows_keys_by_model_group_and_populates_extras(
 
     resolved = await _model_rows(db, _principal(), bench, selection)
 
+    page_mock.assert_awaited_once_with(
+        db, ctx_sentinel, limit=MAX_READ_ROWS, include_usage=False
+    )
     assert resolved.revision == "rev-m"
     assert resolved.partition_id is None
     assert resolved.group_name == "Model groups"
     assert set(resolved.rows) == {f"group:{mg1}", f"group:{mg2}"}
+    assert resolved.rows[f"group:{mg1}"] is item_mg1
     assert resolved.extras == {
         f"group:{mg1}": {"model_group": "Alpha"},
         f"group:{mg2}": {"model_group": "Beta"},

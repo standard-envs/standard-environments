@@ -227,11 +227,18 @@ def test_approval_state_is_order_independent_and_tracks_every_field() -> None:
 async def test_prepare_approval_inputs_deduplicates_paths_and_binds_state(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """prepare_approval_inputs passes deduplicated change paths and real state."""
-    row = _session_row(benchmark_id=uuid4(), context={"task_ids": ["t1"]})
+    """prepare_approval_inputs passes deduplicated paths, row.context, and state."""
+    import json
+
+    bench_id = uuid4()
+    turn_id = uuid4()
+    row = _session_row(
+        benchmark_id=bench_id, context_revision=3, context={"task_ids": ["t1"]}
+    )
     proposal = _proposal_row(
         row.session_id,
-        uuid4(),
+        turn_id,
+        rationale="tighten",
         changes=[
             {"path": "a.md"},
             {"path": "b.md"},
@@ -240,7 +247,7 @@ async def test_prepare_approval_inputs_deduplicates_paths_and_binds_state(
     )
     discovery = PromptDiscovery(files=[{"path": "a.md"}])
     inputs = PromptInputs(discovery=discovery, prepared=None, committed_blobs={})
-    captured_paths: list[set[str]] = []
+    captured: list[tuple[dict[str, Any], set[str]]] = []
 
     async def fake_prepare(
         _db: Any,
@@ -248,11 +255,11 @@ async def test_prepare_approval_inputs_deduplicates_paths_and_binds_state(
         _principal: Any,
         _github: Any,
         _row: Any,
-        _ctx: Any,
+        ctx: dict[str, Any],
         paths: set[str],
     ) -> PromptInputs:
-        """Capture requested prompt paths and return stubbed PromptInputs."""
-        captured_paths.append(paths)
+        """Capture context and prompt paths and return stubbed PromptInputs."""
+        captured.append((ctx, paths))
         return inputs
 
     monkeypatch.setattr(task_qa_approval, "prepare_prompt_inputs", fake_prepare)
@@ -263,11 +270,13 @@ async def test_prepare_approval_inputs_deduplicates_paths_and_binds_state(
         db, storage, _principal(), None, row, proposal
     )
 
-    assert captured_paths == [{"a.md", "b.md"}]
-    assert result.discovery is discovery
-    assert result.prepared is None
-    assert result.committed_blobs == {}
-    assert result.state == approval_state(row, proposal)
+    assert captured == [({"task_ids": ["t1"]}, {"a.md", "b.md"})]
+    state_doc = json.loads(result.state)
+    assert state_doc["benchmark"] == str(bench_id)
+    assert state_doc["revision"] == 3
+    assert state_doc["turn"] == str(turn_id)
+    assert state_doc["rationale"] == "tighten"
+    assert state_doc["context"] == {"task_ids": ["t1"]}
 
 
 async def test_comparison_diffs_builds_real_unified_diffs_and_skips_unchanged(
@@ -533,13 +542,19 @@ async def test_prepare_experiment_freezes_collection_experiment_end_to_end(
         ),
     }
     turn = _turn_row(row.session_id, context={"task_ids": [str(t1), str(t2)]})
-    approved_bytes = b"after\n"
+    bytes_by_path = {"instruction.md": b"after\n", "extra.md": b"extra\n"}
     proposal = _proposal_row(
         row.session_id,
         turn.turn_id,
         changes=[
-            {"target": {"task_id": str(t1)}, "digest": digest(approved_bytes)},
-            {"target": {"task_id": str(t1)}, "digest": digest(approved_bytes)},
+            {
+                "target": {"task_id": str(t1), "path": "instruction.md"},
+                "digest": digest(bytes_by_path["instruction.md"]),
+            },
+            {
+                "target": {"task_id": str(t1), "path": "extra.md"},
+                "digest": digest(bytes_by_path["extra.md"]),
+            },
         ],
     )
     db = cast(
@@ -551,6 +566,22 @@ async def test_prepare_experiment_freezes_collection_experiment_end_to_end(
     )
     draft_map = {t1: _DraftHandle(d1), t2: _DraftHandle(d2)}
     rev_map = {t1: (r1, ["instruction.md"]), t2: (r2, [])}
+    verified_targets: list[dict[str, Any]] = []
+
+    async def fake_prompt_bytes(
+        _db: Any,
+        _st: Any,
+        _p: Any,
+        _gh: Any,
+        _row: Any,
+        target: dict[str, Any],
+        _inputs: Any,
+        _repo: Any,
+    ) -> bytes:
+        """Record verified target and return its corresponding approved bytes."""
+        verified_targets.append(target)
+        return bytes_by_path[target["path"]]
+
     monkeypatch.setattr(
         task_qa_comparisons,
         "authorize_context",
@@ -560,9 +591,7 @@ async def test_prepare_experiment_freezes_collection_experiment_end_to_end(
         task_qa_comparisons, "repository_benchmark", AsyncMock(return_value=None)
     )
     monkeypatch.setattr(
-        task_qa_comparisons,
-        "_prepared_prompt_bytes",
-        AsyncMock(return_value=approved_bytes),
+        task_qa_comparisons, "_prepared_prompt_bytes", fake_prompt_bytes
     )
     monkeypatch.setattr(
         task_qa_comparisons,
@@ -586,6 +615,10 @@ async def test_prepare_experiment_freezes_collection_experiment_end_to_end(
     )
 
     assert proposal.experiment is experiment
+    assert [target["path"] for target in verified_targets] == [
+        "instruction.md",
+        "extra.md",
+    ]
     assert experiment["task_ids"] == [str(t1), str(t2)]
     assert experiment["affected_task_ids"] == [str(t1)]
     assert experiment["task_drafts"] == {
