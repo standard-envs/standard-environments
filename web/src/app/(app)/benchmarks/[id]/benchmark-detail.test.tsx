@@ -2343,6 +2343,16 @@ describe("BenchmarkDetail runs tab", () => {
     ).toBeInTheDocument();
   });
 
+  it("passes the derived corpus sentinel to the membership walk", /** `/benchmarks/benchmark` is the corpus, not an empty dataset id. */ async () => {
+    const names = vi.spyOn(datasetApi, "fetchBenchmarkTaskNames");
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(corpusPage(0, 1));
+
+    renderDetail(datasetApi.DERIVED_CORPUS_ID);
+
+    expect(await screen.findByRole("table", { name: "Benchmark tasks" })).toBeInTheDocument();
+    expect(names).toHaveBeenCalledWith(datasetApi.DERIVED_CORPUS_ID, expect.anything());
+  });
+
   it("shows an empty replica page without waiting for counts", /** An empty filtered page is a complete answer. */ async () => {
     vi.mocked(useZeroCanonicalMemberPage).mockReturnValue({ items: [], total: 0, next: null });
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });

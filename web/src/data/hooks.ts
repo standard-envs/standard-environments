@@ -845,7 +845,7 @@ export function useCanonicalTaskPage(
   const restIds = useMemo(() => rest.data?.items.map((task) => task.id) ?? [], [rest.data]);
   const restPageFacts = useBenchmarkTaskPageCounts(devUserId, query.datasetId ?? "", restIds,
     enabled && !derived && zeroPage === undefined && rest.data !== undefined, live);
-  const legacy = useBenchmarkTaskNames(query.datasetId ?? "", devUserId,
+  const legacy = useBenchmarkTaskNames(query.datasetId ?? datasetApi.DERIVED_CORPUS_ID, devUserId,
     enabled && (derived ? rest.data !== undefined
       : (zeroPage === undefined && rest.data !== undefined && restPageFacts.isError)
         || (zeroPage !== undefined && countsFailed)), { live });
