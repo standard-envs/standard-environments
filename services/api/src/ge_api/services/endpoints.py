@@ -305,6 +305,10 @@ async def _insert_endpoint(
     local_port: int | None,
     public_url: str | None,
 ) -> tuple[ModelEndpoint, ConnectorBundle | None]:
+    # Review (PR 3354), declined: one account can hold every relay slot, and only a
+    # revoke frees one. A per-owner quota or lease is a cap with no recorded incident
+    # (Code rule 12); the runbook's answer to exhaustion is a wider
+    # GE_RELAY__PORT_RANGE.
     bundle: ConnectorBundle | None = None
     if access is EndpointAccess.PUBLIC_URL:
         if not public_url:
