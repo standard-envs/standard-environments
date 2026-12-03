@@ -17,15 +17,18 @@ from ge_api.services.compute_usage import MonthLines
 async def test_view_pass_waits_for_numbers_but_not_an_unrelated_month(
     monkeypatch, failure
 ) -> None:
+    """A month failure cannot block other views, but failed numbers can."""
     session = AsyncMock()
     session.scalars.return_value = ["2026-10"]
 
     @asynccontextmanager
     async def factory():
+        """Supply a session to each consumer pass."""
         yield session
 
     @asynccontextmanager
     async def transaction():
+        """Stand in for a session transaction."""
         yield
 
     session.begin = transaction
@@ -92,6 +95,7 @@ async def test_global_view_ask_rebuilds_index_and_keeps_new_asks(monkeypatch) ->
 
 
 async def test_targeted_view_ask_does_not_rebuild_other_months(monkeypatch) -> None:
+    """A targeted ask rebuilds only its requested month."""
     session = AsyncMock()
     session.scalars.return_value = []
     session.execute.return_value = MagicMock()
@@ -113,6 +117,7 @@ async def test_targeted_view_ask_does_not_rebuild_other_months(monkeypatch) -> N
 async def test_pending_month_is_not_rebuilt_or_cleared_by_global_ask(
     monkeypatch,
 ) -> None:
+    """A pending month keeps its view and asks while other months rebuild."""
     session = AsyncMock()
     session.execute.return_value = MagicMock()
     session.execute.return_value.all.return_value = [
