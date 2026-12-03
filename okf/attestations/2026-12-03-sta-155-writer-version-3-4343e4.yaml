@@ -11,3 +11,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because analyze-board.md changed. Searched the note for totals and writer_version: no match, so the version bump touches nothing it states. The rest was not reread."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave/sta-155-writer-version-3"
+  at: "2026-12-03T14:44:40.699932Z"
+  kind: reread
+  status: pass
+  method: "Reread the writer_version paragraph again after the review nits, against the writer_version column comment in db/tables/leaderboard_totals.py (server_default 1) and WRITER_VERSION and stored_owners in services/leaderboard_totals.py; the rest of the note was not reread."
+  details: "Pre-column code leaves the default 1, and a container still stopping in STA-155's release can write a row at 2 after the start pass, which reads live until a later drain or start pass stores it whole."
