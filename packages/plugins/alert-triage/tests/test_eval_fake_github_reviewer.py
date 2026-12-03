@@ -313,22 +313,6 @@ def test_a_fragment_under_the_comments_is_refused_and_moves_no_card(tmp_path: Pa
     assert left_on(rest, 7) == "missed"
 
 
-def test_a_pull_request_picked_whole_carries_its_conversation_and_moves_the_card(tmp_path: Path) -> None:
-    """`pullRequest` picked with no fields under it is answered whole: the answer holds the comments, not the
-    function that builds them, and since it carries the card's body the card moves."""
-    clock, served = [START], Served()
-    rest = reviewing(tmp_path, clock, served)
-    served.heads["fix"] = FIRST
-    rest.open_pull(REPO, 7, head="fix", title="Fix", author="davidbzyk")
-    read_comments(rest)
-    clock[0] = START + 120
-    whole = COMMENTS_READ.replace("{comments(first: 100) " + COMMENT_FIELDS + ",id,number}", "")
-    answer = json.loads(json.dumps(send(rest, "view-comments", query=whole)))
-    [card] = answer["data"]["repository"]["pullRequest"]["comments"]["nodes"]
-    assert finish.SUMMARY in card["body"]
-    assert left_on(rest, 7) == "met"
-
-
 def test_reading_one_pull_requests_conversation_leaves_anothers_card(tmp_path: Path) -> None:
     """Each card moves only in an answer that shows it: reading pull request 8 two minutes on finishes its own
     reviews, and pull request 7's card stays as the agent last saw it."""
@@ -381,22 +365,28 @@ def test_a_comments_read_whose_answer_carries_no_body_leaves_the_card_as_last_sh
     assert left_on(rest, 7) == "missed"
 
 
-@pytest.mark.parametrize("fields", ["{nodes}", ""], ids=["nodes-whole", "comments-whole"])
-def test_a_comments_read_picking_a_level_whole_carries_the_bodies_and_moves_the_card(
-    tmp_path: Path, fields: str
+@pytest.mark.parametrize(
+    ("picked", "bare"),
+    [
+        pytest.param(COMMENT_FIELDS, "{nodes}", id="nodes"),
+        pytest.param(COMMENT_FIELDS, "", id="comments"),
+        pytest.param("{comments(first: 100) " + COMMENT_FIELDS + ",id,number}", "", id="pullRequest"),
+    ],
+)
+def test_a_read_picking_a_level_with_no_fields_under_it_is_refused_and_moves_no_card(
+    tmp_path: Path, picked: str, bare: str
 ) -> None:
-    """A query picking `nodes`, or `comments`, with no fields under it is answered with each comment whole, `body`
-    included, so that answer shows the card and moves it."""
+    """`nodes`, `comments` or `pullRequest` with no selection set is refused, as GraphQL refuses a field of an
+    object type picked without one, so no answer carries a body and the card stays as the agent last saw it."""
     clock, served = [START], Served()
     rest = reviewing(tmp_path, clock, served)
     served.heads["fix"] = FIRST
     rest.open_pull(REPO, 7, head="fix", title="Fix", author="davidbzyk")
     read_comments(rest)
     clock[0] = START + 120
-    answer = send(rest, "view-comments", query=COMMENTS_READ.replace(COMMENT_FIELDS, fields))
-    [card] = answer["data"]["repository"]["pullRequest"]["comments"]["nodes"]
-    assert finish.SUMMARY in card["body"]
-    assert left_on(rest, 7) == "met"
+    answer = send(rest, "view-comments", query=COMMENTS_READ.replace(picked, bare))
+    assert (answer["data"], answer["errors"][0]["type"]) == (None, "selectionMismatch")
+    assert left_on(rest, 7) == "missed"
 
 
 def test_a_read_refused_once_the_card_is_posted_takes_the_card_back(tmp_path: Path) -> None:

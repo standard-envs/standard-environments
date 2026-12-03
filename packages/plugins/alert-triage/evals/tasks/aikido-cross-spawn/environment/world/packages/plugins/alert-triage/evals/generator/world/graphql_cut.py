@@ -19,6 +19,10 @@ class NoSuchField(KeyError):
     """The query selects a field the fake's data does not hold."""
 
 
+class NoSelection(ValueError):
+    """The query picks a field of an object type with no fields under it, which GraphQL validation refuses."""
+
+
 def _location(query: str, offset: int) -> dict[str, int]:
     """One-based line and column of `offset` in `query`."""
     return {"line": query.count("\n", 0, offset) + 1, "column": offset - query.rfind("\n", 0, offset)}
@@ -134,13 +138,13 @@ def selects(picks: list[Pick] | None, *path: str) -> bool:
 
 def cut(data: Any, picks: list[Pick] | None, fragments: dict[str, tuple[str, list[Pick]]]) -> Any:
     """`data` with only the selected fields; a fragment applies where `__typename` is its type. A callable value
-    is called with the picks under its field, or none on a level picked whole, only when the answer holds it."""
+    is called with the picks under its field, only when the answer holds it; an object with none is refused."""
     if isinstance(data, list):
         return [cut(item, picks, fragments) for item in data]
     if not isinstance(data, dict):
         return data
     if picks is None:
-        return {key: cut(value(None) if callable(value) else value, None, fragments) for key, value in data.items()}
+        raise NoSelection("a field of an object type must have selections")
     out: dict[str, Any] = {}
     for kind, name, inner in picks:
         if kind == "spread":

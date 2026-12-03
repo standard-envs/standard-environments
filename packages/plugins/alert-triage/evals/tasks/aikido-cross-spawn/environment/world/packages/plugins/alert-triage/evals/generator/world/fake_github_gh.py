@@ -8,7 +8,7 @@ from typing import Any, Protocol
 
 from exchange import Answer
 from fake_github_rounds import Reviewer, Rounds, association, page
-from graphql_cut import NoSuchField, Pick, cut, read_located, selects
+from graphql_cut import NoSelection, NoSuchField, Pick, cut, read_located, selects
 
 #: What the plugin's sign-in asks for and no more (`intake/github_sign_in.py` refuses a `workflow` grant).
 # Review (bot, 2026-11-14), not changed: not read from the plugin. A fake imports none of the code it
@@ -223,6 +223,8 @@ class Gh:
             refused = Refused("PARSE", "the query could not be read")
         except NoSuchField as missing:
             refused = Refused("undefinedField", f"Field {missing.args[0]!r} is not held by this fake")
+        except NoSelection as bare:
+            refused = Refused("selectionMismatch", str(bare))
         except Refused as said_no:
             refused = said_no
         for opened in set(self._pulls) - before:
@@ -321,6 +323,8 @@ class Gh:
     ) -> dict[str, Any]:
         """A pull request's conversation page, read only when a query selects it; picks that reach the comments'
         `body` mark the pull request shown, since only that answer shows Codex's card."""
+        # Review (Actions review, 2026-12-03), not changed: CLAUDE.md (Code rule 2, Git rule 8) puts a note like the
+        # one below at the code a finding named, with evidence a later review re-checks against the code, not trusts.
         # Review (OpenCodeReview, 2026-12-03), not changed: no fragment carries a body past this check. One on
         # `PullRequest` or `Repository` reaches `comments` as plain field picks; one under `comments` names a type
         # outside `graphql_cut.OBJECTS` (`IssueComment`, the connection) and is refused, or answers an empty list.
