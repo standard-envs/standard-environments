@@ -49,18 +49,28 @@ def _writers(
     monkeypatch: pytest.MonkeyPatch,
     *,
     dry_run: bool,
+    own: int = 0,
     errored: int = 0,
     retries: Sequence[UUID] = (),
 ) -> None:
-    """Stand in for the retry helpers: those of the path not taken raise if called."""
+    """Stand in for the retry helpers: those of the path not taken raise if called.
+    Failing a trial errors *own* rewards, failing its retries *errored*."""
 
-    async def write(
+    async def retries_only(
         session: Any, trial: Trial, failure: Any, *, replaced: list, jobs: set
     ) -> int:
         """Fail *trial*'s retries as apply does and return the rewards errored."""
         replaced.extend(retries)
         jobs.add(trial.job_id)
         return errored
+
+    async def trial_and_retries(
+        session: Any, trial: Trial, failure: Any, *, replaced: list, jobs: set
+    ) -> int:
+        """Fail *trial* and its retries, as apply does for one no pass has failed."""
+        return own + await retries_only(
+            session, trial, failure, replaced=replaced, jobs=jobs
+        )
 
     async def preview(
         session: Any, trial: Trial, failure: Any, *, stamped: dict, cleared: Any
@@ -75,10 +85,14 @@ def _writers(
         raise AssertionError("this path must not make this call")
 
     monkeypatch.setattr(
-        attempt_outcome_backfill, "fail_stored_attempt", barred if dry_run else write
+        attempt_outcome_backfill,
+        "fail_stored_attempt",
+        barred if dry_run else trial_and_retries,
     )
     monkeypatch.setattr(
-        attempt_outcome_backfill, "fail_replacements", barred if dry_run else write
+        attempt_outcome_backfill,
+        "fail_replacements",
+        barred if dry_run else retries_only,
     )
     monkeypatch.setattr(
         attempt_outcome_backfill,
@@ -163,7 +177,7 @@ async def test_an_apply_pass_fails_the_trial_whose_agent_made_no_model_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Zero usage fails the trial and its retries; a trial that used tokens is left."""
-    _writers(monkeypatch, dry_run=False, errored=3, retries=[RETRY])
+    _writers(monkeypatch, dry_run=False, own=2, errored=1, retries=[RETRY])
     empty, used = _trial(usage=0), _trial(usage=7)
 
     report, session = await _walk([empty, used])
@@ -181,7 +195,7 @@ async def test_the_rewards_errored_add_up_and_the_failed_jobs_are_sorted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Each failed trial adds its errored rewards, and its job is named in id order."""
-    _writers(monkeypatch, dry_run=False, errored=3)
+    _writers(monkeypatch, dry_run=False, own=1, errored=2)
     first, second = _trial(job_id=UUID(int=8)), _trial(job_id=UUID(int=1))
 
     report, _ = await _walk([first, second])
@@ -235,7 +249,7 @@ async def test_a_stored_failure_walks_only_its_retries(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A trial an earlier pass failed is not classified again, only its retries are."""
-    _writers(monkeypatch, dry_run=False, errored=2, retries=[RETRY])
+    _writers(monkeypatch, dry_run=False, own=4, errored=2, retries=[RETRY])
     stored = _trial(usage=0, extra=STORED_FAILURE)
 
     report, _ = await _walk(
