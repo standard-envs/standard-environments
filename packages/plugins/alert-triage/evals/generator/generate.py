@@ -367,19 +367,26 @@ def _source_image(ref: str) -> str:
 
 
 def healthcheck_block(b: dict[str, Any]) -> str:
-    """Harbor's check on `main`: one blocking directory watch for the file start.sh writes, then one try."""
+    """Harbor's check on `main`: the old sidecar probe for the job key, then one watch for the file start.sh writes."""
     opened = PurePosixPath(b["replay"]["opened"])
     directory, name = opened.parent.as_posix(), opened.name
-    watch = _directory_watch("/run/opened-watch.out", "/run/opened-watch.err").rstrip("\n")
-    command = f"""sh -c '
-{watch}
+    keys, key = sidecar.KEYS, world.JOB_KEY
+    key_watch = _directory_watch("/run/key-watch.out", "/run/key-watch.err").rstrip("\n")
+    opened_watch = _directory_watch("/run/opened-watch.out", "/run/opened-watch.err").rstrip("\n")
+    ready, opened_timeout = b["sidecar_ready_sec"], b["opened_timeout_sec"]
+    command = f"""set -eu
+timeout {ready} sh -c '
+{key_watch}
+' sh {keys} {key}
+timeout {opened_timeout} sh -c '
+{opened_watch}
 ' sh {directory} {name}
 """
-    return f"""# Harbor runs this once before agent setup. The command blocks until start.sh creates the file.
+    return f"""# Harbor runs this once before agent setup. The opened deadline starts after the job key.
 [environment.healthcheck]
 command = '''
 {command}'''
-timeout_sec = {float(b["opened_timeout_sec"])}
+timeout_sec = {float(ready) + float(opened_timeout)}
 retries = {b["healthcheck"]["retries"]}
 """
 
