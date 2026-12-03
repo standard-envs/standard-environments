@@ -213,6 +213,7 @@ from ge_api.services.retained_metrics import (
 from ge_api.services.trial_policy import agent_step_count, timeout_grade_evidence
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import DIGEST_FILES, open_bundle, task_reference_digest
+from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
@@ -223,6 +224,7 @@ from ge_core.harbor.attempt_outcome import (
     AttemptFailure,
     classify_agent_phase,
     classify_agent_record,
+    classify_collection_lost,
     classify_grader_attestation,
     classify_grader_refusal,
     classify_score_reason,
@@ -242,6 +244,7 @@ from ge_core.harbor.batch_evidence import (
     agent_phase_trial_dir,
     agent_phase_window,
     batch_job_dir,
+    has_any_rewards,
     inspect_batch_runs,
     read_batch_handle,
 )
@@ -266,6 +269,8 @@ from ge_core.harbor.pin import running_harbor_commit
 from ge_core.harbor.regrade_policy import (
     HARBOR_COMMIT_KEY,
     SOURCE_AGENT_OUTCOME_UNKNOWN,
+    collection_lost,
+    harbor_cancelled,
     source_agent_refusal,
 )
 from ge_core.harbor.reward_details import (
@@ -462,6 +467,8 @@ class _TrialEvidence:
     agent_trial_name: str | None = None
     #: The Harbor commit that wrote the record, for a run the platform launched.
     harbor_commit: str | None = None
+    #: Nothing scored and the agent run's artifact copy failed (`collection_lost`).
+    collection_lost: bool = False
 
     @property
     def source_agent(self) -> _SourceAgentEvidence:
@@ -608,6 +615,8 @@ def _read_trial_results(
     grader_windows: dict[TaskPath, dict[str, Any]] = {}
     batch_root = batch_job_dir(root)
     batch_tree = batch_root is not None
+    # `batch_job_dir` found `<job_dir>/<phase>/jobs/<job_id>`, so this names the phase.
+    grader_tree = batch_tree and root.parent.parent.name == BatchPhase.GRADER.value
     batch_handle = read_batch_handle(batch_root) if batch_root is not None else None
     batch_phase_digests = (
         (batch_handle.agent.output_digest, batch_handle.grader.output_digest)
@@ -719,6 +728,28 @@ def _read_trial_results(
             resolved_model_name = _resolved_model_name(trajectory_agent)
             # A batch grader trial's trajectory is not the agent CLI's own.
             reported_agent = _reported_agent(trajectory_agent)
+        # A Batch regrade's agent phase made the copy, so read its record and folder;
+        # a grader whose agent phase is unresolved holds no copy of its own to judge.
+        copy_source: tuple[TaskPath, Mapping[str, Any]] | None
+        if agent_trial is not None and agent_record is not None:
+            copy_source = (agent_trial, agent_record)
+        elif grader_tree:
+            copy_source = None
+        else:
+            copy_source = (result_path.parent, payload)
+        # Cancellation owns its outcome, whether the inspector read the receipt or
+        # refused the cancelled phase first (`batch_phase_not_succeeded`).
+        cancelled = evidence.authority == "absent" or harbor_cancelled(payload)
+        # Review findings shown invalid: neither `batch_grader_incomplete` nor a split
+        # grader's exception outranks a lost copy. Harbor's regrade refuses a failed or
+        # missing source copy before any verifier runs (_validate_artifact_coverage),
+        # so that grader's only exception is the RegradeError (STA-170 P4 ruling).
+        lost = (
+            not cancelled
+            and copy_source is not None
+            and not has_any_rewards(payload)
+            and collection_lost(*copy_source)
+        )
         candidates.append(
             _TrialCandidate(
                 result=payload,
@@ -757,6 +788,7 @@ def _read_trial_results(
                     grader_window=grader_windows.get(result_path),
                     agent_trial_name=agent_trial.name if agent_trial else None,
                     harbor_commit=harbor_commit,
+                    collection_lost=lost,
                     replay_payload_hmac=(
                         evidence.protected_payload_hmac
                         if evidence.replay_protected
@@ -2230,6 +2262,7 @@ async def ingest_trial_result(
             scrub(evidence.verifier_stdout) if evidence.verifier_stdout else None,
         )
         or classify_grader_refusal(evidence.reward_details)
+        or classify_collection_lost(evidence.collection_lost)
         or classify_grader_attestation(
             evidence.reason,
             verifier_stdout=(

@@ -135,6 +135,7 @@ from ge_core.gcp_batch.shape import (
     boot_disk_gb as derive_boot_disk_gb,
 )
 from ge_core.gcp_batch.usage import PhaseUsage
+from ge_core.harbor.attempt_outcome import ARTIFACT_COLLECTION_FAILED
 from ge_core.harbor.batch_evidence import PhaseTree, load_phase_tree
 from ge_core.harbor.compose_networks import resolved_bounded_compose
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
@@ -198,8 +199,6 @@ BATCH_JOB_FAILED = "batch_job_failed"
 #: A grader under limits lowered to its measured peak that was OOM-killed, timed out
 #: or went unwatched: its grade is not kept and its output regrades.
 GRADER_LOWERED_LIMIT_FAILURE = "grader_lowered_limit_failure"
-#: An agent phase whose trial records a failed artifact copy no grader can replay.
-ARTIFACT_COLLECTION_FAILED = "artifact_collection_failed"
 #: A capacity expiry while the group's own decision was globally paced (180):
 #: the worker's KTD11 blanket non-retryable rule carves out this one reason.
 CAPACITY_UNAVAILABLE_QUOTA_PACED = "capacity_unavailable_quota_paced"

@@ -1,0 +1,98 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-170-p4-collection-retry"
+  at: "2026-12-03T16:26:17.680097Z"
+  kind: reread
+  status: pass
+  method: "Read the new sentences against regrade_policy.collection_lost and collection_failed, attempt_outcome.classify_collection_lost, results._read_trial_results and the ingest chain, cli_run_import._status, cli_run_artifacts._completed_grade_attempt_failure and trial_policy.regradable_trial/rerunnable_trial; test_collection_lost_ingest.py fails before and passes after, and moving the classifier ahead of classify_verifier_phase fails its NOT SCORED case. The rest of the note was not re-read."
+  details: "STA-170 P4 (2026-12-03): the failed attempt (agent) row now names artifact_collection_failed: a trial with no reward whose agent recorded output without an exception and whose manifest is missing, unreadable or records a failed copy; classify_collection_lost runs after classify_grader_refusal and before classify_grader_attestation; such a trial is not regradable_trial; rows stored before P4 keep their code."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-170-p4-collection-retry"
+  at: "2026-12-03T16:26:19.317750Z"
+  kind: reread
+  status: pass
+  method: "Read the lost-collection paragraph against results._read_trial_results (agent_trial and agent_record for a Batch regrade, else the trial's own folder and record), regrade_policy.collection_lost and the ingest chain; the batch_grader_incomplete and batch_phase_not_succeeded cases in test_collection_lost_ingest.py fail before and pass after. The rest of the note was not re-read."
+  details: "STA-170 P4 (2026-12-03): a lost trial in a packed or settled split job is stored as artifact_collection_failed (agent phase) from its agent-phase record and folder, not verifier_not_scored or no failure code, so the group offers Retry failed instead of Regrade."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-170-p4-collection-retry"
+  at: "2026-12-03T16:26:21.009512Z"
+  kind: reread
+  status: pass
+  method: "Read that sentence against the ingest chain in results.py and trial_policy.regradable_trial (failed with a code other than verifier_not_scored is not regradable) and rerunnable_trial. The rest of the note was not re-read."
+  details: "STA-170 P4 (2026-12-03): the artifact_collection_failed registry sentence says ingest also stores it as a trial's attempt failure on every lane, so Retry failed reruns the trial and Regrade skips it."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-170-p4-collection-retry"
+  at: "2026-12-03T16:26:22.709768Z"
+  kind: reread
+  status: pass
+  method: "Read the new sentence against cli_run_import._status (both branches) and cli_run_artifacts._completed_grade_attempt_failure; the import-status and grade-admission tests in test_collection_lost_ingest.py fail with each source change reverted and pass with it. The rest of the note was not re-read."
+  details: "STA-170 P4 (2026-12-03): import status and grade admission fail a run with no reward and no agent error whose artifact copy failed, as artifact_collection_failed."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-170-p4-collection-retry"
+  at: "2026-12-03T16:26:30.859485Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (one sentence on artifact_collection_failed at ingest). Searched each body for classify_, collection, verifier_not_scored, regradable and artifact_collection_failed; no body hit. Not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-170-p4-collection-retry"
+  at: "2026-12-03T16:26:30.859485Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (one sentence on artifact_collection_failed at ingest). Searched each body for classify_, collection, verifier_not_scored, regradable and artifact_collection_failed; no body hit. Not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-170-p4-collection-retry"
+  at: "2026-12-03T16:26:32.536777Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched the body for collection, classify_, verifier_not_scored and regradable; the hits describe reading Harbor's collection manifest source and destination records, which P4 does not change. Not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-170-p4-collection-retry"
+  at: "2026-12-03T16:26:34.187298Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched the body for classify_, collection, verifier_not_scored, regradable and artifact_collection_failed; hits are task collections, classify_executions on saved groups and trace or artifact collection in refinement, none about attempt failure codes. Not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-170-p4-collection-retry"
+  at: "2026-12-03T16:26:35.866082Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched the body for classify_, collection, verifier_not_scored, regradable and artifact_collection_failed; the one hit is result collection surviving a worker restart, which P4 leaves alone. Not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-170-p4-collection-retry"
+  at: "2026-12-03T16:26:37.575469Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because docs_seed/retry-and-rerun.json changed (one paragraph's text). Searched the body for artifact_collection_failed and retry-and-rerun; the one hit is the USER_PAID_REASONS payer row, unchanged by P4. Not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-170-p4-collection-retry"
+  at: "2026-12-03T16:35:27.030920Z"
+  kind: reread
+  status: pass
+  method: "Read that clause against results._read_trial_results (grader_tree from batch_job_dir's <job_dir>/<phase>/jobs/<job_id> layout, copy_source) and batch_evidence.agent_phase_trial_dir; test_only_an_agent_tree_judges_a_batch_trial_by_its_own_folder fails its grader case before and passes after. The rest of the note was not re-read."
+  details: "STA-170 P4 local review (2026-12-03): a grader trial whose agent phase cannot be found is not judged for a lost copy, since its own folder holds no copy of the agent's."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-170-p4-collection-retry"
+  at: "2026-12-03T17:53:20.957891Z"
+  kind: reread
+  status: pass
+  method: "Read the added clause against results._read_trial_results (lost now requires evidence.authority != absent, which batch_evidence and evidence.py set only for trial_cancelled) and the ingest path that deletes a cancelled trial's rewards; test_a_cancelled_batch_grader_is_not_judged_by_its_agent_phase_copy fails before the change and passes after. The rest of the note was not re-read."
+  details: "STA-170 P4 review round 3 (2026-12-03): a cancelled trial is not judged for a lost copy, since its cancellation is its outcome."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-170-p4-collection-retry"
+  at: "2026-12-03T17:53:22.487504Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because docs_seed/retry-and-rerun.json changed (one clause added to the collection-failed paragraph). Searched the body for artifact_collection_failed, retry-and-rerun and cancelled trial; the one hit is the USER_PAID_REASONS payer row, unchanged. Not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-170-p4-collection-retry"
+  at: "2026-12-03T18:25:21.767435Z"
+  kind: reread
+  status: pass
+  method: "Read the two edited clauses against results._read_trial_results (cancelled = absent evidence or regrade_policy.harbor_cancelled on the trial's own payload, CANCELLED_ERROR_TYPE from harbor.job), batch_evidence._job_reason/_phases_reason and inspect_batch_runs (refuse before the receipts for a phase that did not succeed), and regrade_policy.collection_failed (non-string service or destination, or JSON past recursion, counts as unreadable, as Harbor's read_artifact_manifest refuses). The new tests fail before and pass after. The rest of the note was not re-read."
+  details: "STA-170 P4 review round 5 (2026-12-03): a cancelled trial is recognised by Harbor's CancelledError record too, and a manifest row Harbor's ArtifactManifestEntry refuses counts as unreadable instead of raising out of ingest."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-170-p4-collection-retry"
+  at: "2026-12-03T18:25:23.283505Z"
+  kind: reread
+  status: pass
+  method: "Read the STA-170 P4 import-status sentence against cli_run_import._status and cli_run_artifacts._completed_grade_attempt_failure; both still take evidence.collection_lost from results._read_trial_results, whose new cancellation and malformed-manifest rules the sentence inherits through its reference to run-outcome-classification.md. No edit needed. The rest of the note was not re-read."
+  details: "STA-170 P4 review round 5 (2026-12-03): reread; the import sentence defers to live ingest's rule and stays accurate."

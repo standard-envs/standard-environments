@@ -67,6 +67,8 @@ TASK_IMAGE_BUILD_SETUP_FAILED = "task_image_build_setup_failed"
 SOURCE_EVIDENCE_INVALID = "source_evidence_invalid"
 #: A grader-stage Harbor exception no row above names; its own text says what broke.
 GRADER_EXCEPTION = "grader_exception"
+#: An agent phase whose trial records a failed artifact copy no grader can replay.
+ARTIFACT_COLLECTION_FAILED = "artifact_collection_failed"
 #: A verifier image build names its context: `tests:`, or `steps/<step>/tests:`.
 _TESTS_IMAGE = re.compile(r"(?:steps/[^/]+/)?tests:")
 #: The verifier's own verdict line when RewardKit could not grade.
@@ -675,6 +677,22 @@ def classify_grader_attestation(
         return _not_scored_failure(verifier_stdout)
     return AttemptFailure(
         "verifier", VERIFIER_NOT_SCORED, "batch grader did not score", True
+    )
+
+
+def classify_collection_lost(lost: bool) -> AttemptFailure | None:
+    """A lost copy with nothing scored and no earlier cause (*lost*) failed the agent
+    phase. Harbor's regrade refuses the trial, so only an operator's Retry reruns it."""
+    # Review finding shown invalid: it takes a bool because `regrade_policy` imports
+    # this module, so the manifest check cannot run here without an import cycle.
+    if not lost:
+        return None
+    return AttemptFailure(
+        "agent",
+        ARTIFACT_COLLECTION_FAILED,
+        "artifact collection failed in the agent phase (for example a full disk; "
+        "see the trial's artifacts manifest)",
+        False,
     )
 
 

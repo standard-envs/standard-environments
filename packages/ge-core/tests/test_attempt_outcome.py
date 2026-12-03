@@ -19,6 +19,7 @@ from ge_core.harbor.attempt_outcome import (
     TASK_IMAGE_BUILD_SETUP_FAILED,
     VERIFIER_NOT_SCORED,
     classify_agent_phase,
+    classify_collection_lost,
     classify_step_failures,
     collect_agent_final_message,
     collect_agent_model_calls,
@@ -2048,3 +2049,19 @@ def test_a_step_whose_agent_was_skipped_does_not_hide_a_no_call_failure() -> Non
     skipped = {"step_name": "report", "agent_result": None, "agent_skipped": True}
     failure = classify_agent_phase({"step_results": [ran, skipped]}, graded_error=True)
     assert failure is not None and failure.code == AGENT_NO_MODEL_CALLS
+
+
+def test_a_lost_artifact_copy_fails_the_agent_phase_for_an_operator_retry() -> None:
+    """A trial whose copy failed with nothing scored fails at the agent phase as
+    `artifact_collection_failed`, not retried automatically (STA-170 P4)."""
+    failure = classify_collection_lost(True)
+
+    assert failure is not None
+    assert (failure.phase, failure.code, failure.retryable) == (
+        "agent",
+        "artifact_collection_failed",
+        False,
+    )
+    # Every lane gets this message, so it names the manifest, not a Batch boot disk.
+    assert "manifest" in failure.message and "boot disk" not in failure.message
+    assert classify_collection_lost(False) is None

@@ -5,9 +5,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from ge_core.harbor.regrade_policy import (
     agent_outputs_recorded,
     collection_failed,
+    collection_lost,
     harbor_regrade_refusal,
     recorded_trial_complete,
 )
@@ -45,6 +48,23 @@ def test_a_missing_or_unreadable_manifest_is_a_lost_collection(tmp_path) -> None
     assert collection_failed(missing)
     assert collection_failed(truncated)
     assert collection_failed(tmp_path / "multi")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        json.dumps([{**_copy_row("ok"), "destination": []}]),
+        json.dumps([{**_copy_row("ok"), "service": {"name": "main"}}]),
+        "[" * 100_000 + "]" * 100_000,
+    ],
+    ids=["list-destination", "mapping-service", "nested-past-recursion"],
+)
+def test_a_malformed_manifest_is_a_lost_collection_not_a_crash(
+    tmp_path, text: str
+) -> None:
+    """Harbor's `ArtifactManifestEntry` refuses these rows as unreadable, so they
+    count as lost instead of raising out of ingest (review on #3359)."""
+    assert collection_failed(_manifest(tmp_path / "trial", text))
 
 
 def test_a_failed_copy_counts_by_service_as_harbor_judges_it(tmp_path) -> None:
@@ -783,4 +803,26 @@ def test_a_malformed_step_exception_type_is_refused_not_raised() -> None:
     )
     assert (
         source_agent_refusal(payload) == "retained source agent outcome is unavailable"
+    )
+
+
+def test_a_lost_collection_needs_recorded_agent_output_and_no_exception(
+    tmp_path,
+) -> None:
+    """`collection_lost` counts a failed or missing manifest only for a trial whose
+    agent recorded output and where no unit, top or step, recorded an exception."""
+    ran = {"agent_result": {"n_input_tokens": 10}, "exception_info": None}
+    raised = {"exception_type": "VerifierTimeoutError"}
+    failed = _manifest(tmp_path / "failed", json.dumps([_copy_row("failed")]))
+    ok = _manifest(tmp_path / "ok", json.dumps([_copy_row("ok")]))
+    missing = tmp_path / "missing"
+    missing.mkdir()
+
+    assert collection_lost(failed, ran)
+    assert collection_lost(missing, ran)
+    assert not collection_lost(ok, ran)
+    assert not collection_lost(failed, {**ran, "agent_result": None})
+    assert not collection_lost(failed, {**ran, "exception_info": raised})
+    assert not collection_lost(
+        failed, {**ran, "step_results": [{**ran, "exception_info": raised}]}
     )

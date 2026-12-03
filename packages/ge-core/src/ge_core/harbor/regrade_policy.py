@@ -8,6 +8,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from harbor.constants import MAIN_SERVICE_NAME
+from harbor.job import CANCELLED_ERROR_TYPE
 from harbor.models.task.config import TaskConfig
 
 from ge_core.harbor.attempt_outcome import (
@@ -243,11 +244,22 @@ def collection_failed(trial_dir: TaskPath) -> bool:
     # Rows without `provenance` still count: Harbor's regrade reads every row whatever
     # its provenance, so dropping them would no longer predict the refusal.
     for unit in recorded_units(trial_dir).values():
+        # Review finding shown invalid: ingest reads this agent-writable file from a
+        # stored tree under INGEST_READ_MAX_BYTES, as it already parses the agent's own
+        # trajectory.json (_MAX_TRAJECTORY_BYTES); a tighter manifest cap needs a dated
+        # incident (CLAUDE.md Code rule 12), and none is recorded.
         try:
             rows = json.loads((unit / "artifacts" / "manifest.json").read_bytes())
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             return True
-        if not isinstance(rows, list) or not all(isinstance(r, Mapping) for r in rows):
+        # Harbor's `ArtifactManifestEntry` refuses a non-string service or destination
+        # as unreadable, and either would be an unhashable key below.
+        if not isinstance(rows, list) or not all(
+            isinstance(r, Mapping)
+            and isinstance(r.get("service"), str | None)
+            and isinstance(r.get("destination"), str | None)
+            for r in rows
+        ):
             return True
         # Review finding shown invalid: Harbor's regrade groups rows by service and
         # source, then takes the latest row at each declared destination (regrade.py's
@@ -264,6 +276,33 @@ def collection_failed(trial_dir: TaskPath) -> bool:
         if "failed" in latest.values():
             return True
     return False
+
+
+def collection_lost(trial_dir: TaskPath, recorded: Mapping[str, Any]) -> bool:
+    """A trial whose agent recorded output with no exception at the top or in any step,
+    but whose artifacts Harbor's regrade refuses (`collection_failed`; 3a9217b9)."""
+    if not agent_outputs_recorded(recorded):
+        return False
+    steps = recorded.get("step_results")
+    units = [recorded, *(steps if isinstance(steps, list) else [])]
+    # Harbor collects from a dead container after a trial's own exception too, and a
+    # verifier that raised in the trial keeps that cause.
+    if any(isinstance(unit, Mapping) and unit.get("exception_info") for unit in units):
+        return False
+    # Review finding shown invalid: a missing manifest is lost on every lane, since
+    # Harbor's regrade raises RegradeError for any source without a readable
+    # artifacts/manifest.json (`read_artifact_manifest`), so only a rerun can score it.
+    return collection_failed(trial_dir)
+
+
+def harbor_cancelled(recorded: Mapping[str, Any]) -> bool:
+    """True when Harbor recorded the trial as cancelled, the test its own Job uses
+    to count cancelled trials (`_is_cancelled_result`)."""
+    raised = recorded.get("exception_info")
+    return (
+        isinstance(raised, Mapping)
+        and raised.get("exception_type") == CANCELLED_ERROR_TYPE
+    )
 
 
 def recorded_state_paths(payload: Mapping[str, Any]) -> tuple[str, ...]:

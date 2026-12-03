@@ -1042,7 +1042,11 @@ out of memory, timed out, or could not be watched: its grade is dropped and the 
 output regrades at the declaration (`two-vm-gcp-batch.md`).
 `artifact_collection_failed` (agent stage, `PLATFORM_FAILURE`, operator retry only, since
 2026-12-02, STA-170) is a GCP Batch agent phase whose artifact copy failed, such as on a full
-boot disk; the user still pays for it (`metering/payer.py` `USER_PAID_REASONS`).
+boot disk; the user still pays for it (`metering/payer.py` `USER_PAID_REASONS`). Ingest
+also stores it as a trial's attempt failure, on every lane, when the trial's copy
+failed, it has no reward, and no earlier check recorded a cause (`run-outcome-classification.md`).
+Such a trial is not `regradable_trial`, so the group's Retry failed reruns it and Regrade
+skips it.
 `provider_unavailable` (agent stage, `TRANSIENT_PROVIDER_5XX`, automatic, since 2026-11-10)
 is a model provider's 5xx, overload or dropped stream that ended the agent's run, named from
 Harbor's transient API error types (`run-outcome-classification.md`). Rate limits stay out,

@@ -67,6 +67,7 @@ from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import task_reference_digest
 from ge_core.harbor.attempt_outcome import (
     classify_agent_phase,
+    classify_collection_lost,
     classify_grader_attestation,
     classify_grader_refusal,
     classify_step_failures,
@@ -390,6 +391,7 @@ def _status(payload: dict, *, evidence: _TrialEvidence | None = None) -> RunStat
                 failure
                 or classify_verifier_phase(payload, evidence.verifier_stdout)
                 or classify_grader_refusal(evidence.reward_details)
+                or classify_collection_lost(evidence.collection_lost)
                 or classify_grader_attestation(evidence.reason)
             )
         return (
@@ -403,9 +405,13 @@ def _status(payload: dict, *, evidence: _TrialEvidence | None = None) -> RunStat
         # fails the run, as trial ingestion reads it (`classify_agent_record`).
         exception = agent_record.get("exception_info")
     if not isinstance(exception, dict) or not exception:
-        # A grader's refusal fails a run with no agent error too, as live ingest does.
-        refused = evidence and classify_grader_refusal(evidence.reward_details)
-        return RunStatus.FAILED if refused else RunStatus.SUCCEEDED
+        # A grader's refusal or a lost artifact copy fails a run with no agent error
+        # too, as live ingest does.
+        attempt_failure = evidence and (
+            classify_grader_refusal(evidence.reward_details)
+            or classify_collection_lost(evidence.collection_lost)
+        )
+        return RunStatus.FAILED if attempt_failure else RunStatus.SUCCEEDED
     exception_type = str(exception.get("exception_type") or "")
     if "cancel" in exception_type.lower():
         return RunStatus.CANCELLED
