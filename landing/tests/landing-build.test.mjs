@@ -929,7 +929,21 @@ function inSomeState(selector) {
 
 /** Splits a rule body into `[property, value]` pairs, lowercased, with comments dropped and `!important` cut. */
 function declarations(body) {
-  return body.replace(/\/\*[\s\S]*?\*\//g, "").split(";").flatMap(/** Cuts one declaration at its first colon. */ (text) => {
+  // A `;` ends a declaration only outside quotes and parentheses, so `content: "a;b"` and a `url(data:...;base64,...)` stay whole.
+  const texts = [""];
+  let depth = 0;
+  let quote = "";
+  let escaped = false;
+  for (const char of body.replace(/\/\*[\s\S]*?\*\//g, "")) {
+    if (char === ";" && !depth && !quote) texts.push("");
+    else texts[texts.length - 1] += char;
+    if (escaped) escaped = false;
+    else if (char === "\\") escaped = true;
+    else if (quote) quote = char === quote ? "" : quote;
+    else if (char === '"' || char === "'") quote = char;
+    else depth += char === "(" ? 1 : char === ")" ? -1 : 0;
+  }
+  return texts.flatMap(/** Cuts one declaration at its first colon. */ (text) => {
     const colon = text.indexOf(":");
     return colon < 0 ? [] : [[text.slice(0, colon).trim().toLowerCase(), text.slice(colon + 1).replace(/!important\s*$/i, "").trim().toLowerCase()]];
   });
@@ -938,6 +952,9 @@ function declarations(body) {
 /** Builds a check for a value that meets `seed` or reads, through `var()` at any depth, a custom property the rules set to such a value. */
 function reaching(rules, seed) {
   const assigned = rules.flatMap(/** Lists one rule's declarations. */ ({ body }) => declarations(body)).filter(/** Keeps custom property assignments. */ ([property]) => property.startsWith("--"));
+  // Review finding answered: a name counts wherever it is set, so `.button { --bg: var(--button) }` flags a footer `var(--bg)`
+  // even where the footer's own scope sets `--bg` plainly. Following the cascade per element would cost far more, and this
+  // over-match fails the test, where a miss would let a button style pass.
   const names = new Set();
   const meets = /** Tells whether a value meets `seed` or reads a property found so far. */ (value) => seed(value) || [...value.matchAll(/var\(\s*(--[\w-]+)/g)].some(/** Tells whether one `var()` reads a found property. */ ([, name]) => names.has(name));
   // Each pass adds the properties that read one found before it, until a pass adds none.
@@ -951,6 +968,16 @@ function reaching(rules, seed) {
 /** Builds a check for a value that reads a `--button` variable, directly or through custom properties the rules set from one. */
 function buttonValue(rules) {
   return reaching(rules, /** Finds a `--button` variable. */ (value) => /var\(\s*--button/.test(value));
+}
+
+/** Reads a value as the text it shows: adjacent strings joined, as `"Har" "bor"` shows one word, and CSS escapes such as `\48` decoded. */
+function shownText(value) {
+  return value.replace(/["']\s*["']/g, "").replace(/\\([\da-f]{1,6})\s?|\\(.)/gi, /** Decodes one escape. */ (_, hex, char) => (hex ? String.fromCodePoint(parseInt(hex, 16)) : char));
+}
+
+/** Builds a check for a value that shows Harbor, directly or through custom properties the rules set to one that does. */
+function harborValue(rules) {
+  return reaching(rules, /** Finds the name in the text a value shows. */ (value) => /harbor/i.test(shownText(value)));
 }
 
 /** A zero length, percentage or number, such as `0`, `.0px` or `0%`. */
@@ -973,8 +1000,8 @@ function drawsBox([property, value], button) {
   while (/[\w-]*\([^()]*\)/.test(flat)) flat = flat.replace(/[\w-]*\([^()]*\)/g, /** Reads one call as clear or as drawn. */ (call) => (clearColor(call) ? "transparent" : "fn"));
   const parts = flat.split(/[\s,]+/);
   const shorthand = /^border(-(top|right|bottom|left|block|inline)(-(start|end))?)?$/.test(property);
-  // A shorthand draws no line without a line style, which only a `var()` in it could still supply.
-  const line = value.includes("var(") || parts.some(/** Finds a style that draws a line. */ (part) => /^(solid|dashed|dotted|double|groove|ridge|inset|outset)$/.test(part));
+  // A shorthand draws no line without a line style, which only a `var()` or an inherited or reverted value could still supply.
+  const line = /var\(|^(inherit|revert|revert-layer)$/.test(value) || parts.some(/** Finds a style that draws a line. */ (part) => /^(solid|dashed|dotted|double|groove|ridge|inset|outset)$/.test(part));
   if (shorthand && (!line || parts.some(/** Finds a zero width or a none or hidden style. */ (part) => ZERO.test(part) || /^(none|hidden)$/.test(part)))) return false;
   if (button(value)) return true;
   // A border's width or color, or a background's position or size, paints nothing by itself, so only these properties count.
@@ -998,6 +1025,8 @@ test("a footer-link declaration counts as a button's box only when it draws one"
     ["border: 1px solid black", true],
     ["border: 1px solid rgb(0, 0, 0)", true],
     ["border-top: 2px solid hsl(0 0% 0%)", true],
+    ["border: inherit", true],
+    ["border: initial", false],
     ["--footer-accent: var(--button-text)", false],
     ["color: var(--plain)", false],
     ["border-color: red", false],
@@ -1018,6 +1047,33 @@ test("a footer-link declaration counts as a button's box only when it draws one"
     ["text-decoration: underline", false],
   ];
   for (const [text, box] of cases) assert.equal(drawsBox(declarations(text)[0], button), box, text);
+});
+
+/** Checks a rule body splits only at a `;` outside quotes and calls, so no declaration loses the text after one. */
+test("a rule body splits into declarations at semicolons outside strings and calls", () => {
+  assert.deepEqual(declarations('content: "x;Harbor"; background: url(data:image/png;base64,AA) !important; content: "a\\";b"'), [
+    ["content", '"x;harbor"'],
+    ["background", "url(data:image/png;base64,aa)"],
+    ["content", '"a\\";b"'],
+  ]);
+});
+
+/** Checks harborValue on values the built styles may not contain: each way a value can show Harbor and each it does not. */
+test("a style value names Harbor only when the text it shows does", () => {
+  // `--label` reaches `--brand` through a `var()`; `--plain` shows other text.
+  const harbor = harborValue(styleRules('.x { --label: var(--brand) } :root { --brand: "Harbor" } .y { --plain: "Built on" }'));
+  const cases = [
+    ['"Harbor"', true],
+    ['"Har" "bor"', true],
+    ["'Har' 'bor'", true],
+    ['"\\48 arbor"', true],
+    ['"\\000048arbor"', true],
+    ["var(--label)", true],
+    ['"Built on" var(--plain)', false],
+    ['"Har" counter(n) "bor"', false],
+    ["none", false],
+  ];
+  for (const [value, named] of cases) assert.equal(harbor(value), named, value);
 });
 
 /** Lists `page: selector` for each built rule that reaches, in some state and theme, a footer element it is aimed at, failing on a selector linkedom cannot match.
@@ -1083,7 +1139,7 @@ test("no built style gives a footer link the button styling", () => {
 /** Checks no built style shows Harbor in the footer as generated content, such as `footer::after { content: "Harbor" }`, which the footer's HTML and text checks cannot see. */
 test("no built style names Harbor in the footer", () => {
   const found = footerReach(/** Follows the page's custom properties that name Harbor. */ (rules) => {
-    const harbor = reaching(rules, /** Finds the name. */ (value) => /harbor/i.test(value));
+    const harbor = harborValue(rules);
     return /** Aims a rule that renders a value naming Harbor at the footer and everything in it. */ (declared, footer) =>
       declared.some(/** Finds a rendered value naming Harbor. */ ([property, value]) => !property.startsWith("--") && harbor(value)) ? footer.parts : [];
   });

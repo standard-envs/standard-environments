@@ -5,3 +5,10 @@
   status: pass
   method: "Read the public-site footer passage of main-vm.md against drawsBox, reaching, clearColor, footerReach and the four footer tests in landing/tests/landing-build.test.mjs on this branch. With .footer nav a{color:var(--footer-link-color)} aliasing a --button color, .footer:after{content:\"Harbor\"} and a .footer a:hover{border-color:red} planted, the old guard missed the alias and Harbor and flagged the hover rule; the new guard flagged the alias and Harbor on 24 pages and passed the hover rule; all 51 tests in the file passed with the plants removed. The rest of the runbook was not reread."
   details: "The footer passage now names the test that fails on Harbor shown as generated content, says only background, background-color, background-image, padding, border and border-style draw a box, that a zero-alpha color of any form and a border shorthand with no line style pass, and that both style checks follow custom properties to a --button variable or Harbor."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-347-footer-guard-followup-2"
+  at: "2026-12-03T21:02:16.306925Z"
+  kind: reread
+  status: pass
+  method: "Reread the public-site footer passage of main-vm.md against declarations, reaching, shownText, harborValue and drawsBox in landing/tests/landing-build.test.mjs after the pre-push review fixes. Six mutations (split at every semicolon, ignore escapes in quotes, no string join, no escape decoding, Harbor matched on the raw value, inherit drawing no line) each failed a test; all 53 tests in the file passed unmutated. The rest of the runbook was not reread."
+  details: "The footer passage now says the Harbor check counts split strings like \"Har\" \"bor\" and CSS escapes like \\48arbor, that a border shorthand with no line style passes unless a var(), inherit or revert could still supply one, and that a custom property counts wherever the styles set it."
