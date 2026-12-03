@@ -1068,6 +1068,9 @@ _TOO_DEEP = (
 
 def _writes(**reads: Any) -> Any:
     """A session of mocks for the write path; *reads* replace a mock's answer."""
+    # Statements run on these mocks but their targets (where, order_by, with_for_update)
+    # are not asserted, because SQL text is never asserted here: a swapped clause is
+    # a review catch, not a test one.
     session = SimpleNamespace(
         scalar=AsyncMock(return_value=uuid4()),
         execute=AsyncMock(),
@@ -1106,7 +1109,8 @@ def _rows_of(monkeypatch, path: str, kind: str, text: str) -> list[_Row]:
 
 
 def _mask(text: str) -> str:
-    """A run's scrubber, which these tests tell apart from the shape-only default."""
+    """An identity stand-in for a run's scrubber; tests tell it from the shape-only
+    default by `is`."""
     return text
 
 
@@ -1299,7 +1303,8 @@ async def test_a_dropped_copy_is_deleted_and_the_deletion_committed():
 async def test_a_copy_whose_run_went_or_moved_is_dropped_not_sealed(
     monkeypatch, purged
 ):
-    """A purged run ends the copy; one regraded mid-copy leaves it for the next try."""
+    """A purged run ends the copy; one whose finish time moved mid-copy keeps it
+    for the next try."""
     trial, job = _trial_and_job()
     revision = source_revision(trial, job)
     trial.finished_at = FINISHED + timedelta(days=1)
@@ -1366,6 +1371,7 @@ async def test_a_trial_that_is_gone_saves_nothing(monkeypatch):
 async def test_a_trial_current_on_this_version_is_left_alone(monkeypatch):
     """A complete copy for this revision, extractor and scrub version needs no work."""
     session = _saves(current=uuid4())
+    # Spare answers: a regression that rebuilds the copy fails the assert, not a mock.
     _finished(monkeypatch, *[_trial_and_job()] * 2)
     _located(monkeypatch, scrubber=None, resolved=None)
 
@@ -1514,7 +1520,7 @@ async def test_a_trajectory_no_copy_can_read_leaves_its_cli_log_the_transcript(
     assert len(locked) == 3 and len(finished.await_args_list) == 5
 
 
-async def test_a_log_no_copy_can_read_sends_the_folder_for_no_second_walk(monkeypatch):
+async def test_a_binary_log_is_skipped_and_no_second_walk_follows(monkeypatch):
     """Only a trajectory sends the copy back for a CLI log; a binary log is skipped."""
     trial, _ = pair = _trial_and_job()
     log = f"{TRIAL}/trial.log"
@@ -1548,6 +1554,7 @@ async def test_a_copy_lost_after_an_unreadable_trajectory_is_dropped_unwalked_ag
     }
     contents = {atif: ['{"steps": [{"step_id": 1'], ctrf: ['{"ok": 1}']}
     asked, opened = _files(monkeypatch, tree, contents)
+    # The last None answers a read only a regression that walks on would make.
     _finished(monkeypatch, pair, pair, None, None)
     _located(monkeypatch, scrubber=_mask, resolved=_resolved())
     session = _saves()
