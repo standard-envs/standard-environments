@@ -1,0 +1,689 @@
+"""Unit tests for a private benchmark's rounds: the live page, the store build and the
+stored page with its updating flags, on a fake session with no database."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from decimal import Decimal
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+from custom_benchmarks_unit_support import OWNER, Result, Session, benchmark
+
+import ge_api.services.custom_benchmark_run_scores as rs
+from ge_api.db.tables import CustomBenchmark, StoredBenchmarkRounds
+from ge_api.leaderboard_serialization import public_configuration
+from ge_api.schemas import CustomBenchmarkRoundRead, LeaderboardComparisonGroup
+from ge_api.services.evaluation_config import round_identity_digest
+from ge_api.services.retained_metrics import RETAINED_METRIC_FIELDS
+
+AT = datetime(2026, 11, 2, 9, tzinfo=UTC)
+JUDGE = {
+    "backend": "task_default",
+    "model": "task_default",
+    "effort": "provider_default",
+}
+
+
+class RoundSession(Session):
+    """The queued fake session, checking that each queued row carries the columns its
+    statement selects, so a fixture cannot drift from the query it answers."""
+
+    # Review finding shown invalid: the round reads' filters, order and page bounds are
+    # SQL that only a database could run (Tests 5) and a text assert would pin
+    # (STA-264); the PR body lists them as executed, not pinned.
+    async def execute(self, statement: Any, *args: object) -> Result:
+        """The next queued answer, once each row matches the statement's columns."""
+        answer = await super().execute(statement, *args)
+        columns = list(statement.selected_columns.keys())
+        for row in answer.rows:
+            if isinstance(row, tuple):
+                assert len(row) == len(columns)
+            else:
+                names = row if isinstance(row, dict) else vars(row)
+                assert sorted(names) == sorted(columns)
+        return answer
+
+
+@pytest.fixture
+def seams(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """The reads the module imports by name, answered from what a test sets: task state
+    by task id, marks by board, logged efforts by digest, saved comparisons."""
+    state = SimpleNamespace(
+        queued=set(), failed=set(), marked=set(), efforts={}, definitions=[]
+    )
+
+    async def scores_state(_session: object, task_ids: Iterable[UUID]) -> Any:
+        """Updating while a task's score is queued, stale while one failed."""
+        ids = set(task_ids)
+        return bool(ids & state.queued), bool(ids & state.failed)
+
+    async def marks_of(_session: object, board_ids: Iterable[UUID]) -> Any:
+        """Each marked board's mark as (digest, why)."""
+        return {
+            board: ("sha256:mark", "rebuild")
+            for board in board_ids
+            if board in state.marked
+        }
+
+    async def observed_efforts(_session: object, digests: Iterable[str]) -> Any:
+        """The effort levels logged for the digests asked about."""
+        return {
+            digest: state.efforts[digest]
+            for digest in digests
+            if digest in state.efforts
+        }
+
+    async def definitions(_session: object) -> Any:
+        """The comparisons the owner saved."""
+        return state.definitions
+
+    monkeypatch.setattr(rs, "scores_state", scores_state)
+    monkeypatch.setattr(rs, "marks_of", marks_of)
+    monkeypatch.setattr(rs, "observed_efforts", observed_efforts)
+    monkeypatch.setattr(
+        rs, "benchmark_owner", lambda _b: SimpleNamespace(definitions=definitions)
+    )
+    return state
+
+
+def config(model: str = "gpt-5", effort: str = "high") -> dict[str, Any]:
+    """A round's configuration document as its trials record it."""
+    return {
+        "model_provider": "openai",
+        "model_name": model,
+        "harness": "codex",
+        "harness_version": "1.0.0",
+        "reasoning_effort": effort,
+        "agent_options": {},
+        "credential_source": "platform",
+        "environment": {"type": "docker", "source_build": False},
+        "judge": {**JUDGE, "credential_source": "platform"},
+    }
+
+
+def round_row(
+    group: UUID, document: dict[str, Any], *, number: int = 1, **figures: Any
+) -> dict[str, Any]:
+    """A ranked-rounds row as its statement returns it: four of eight tasks graded 1, 1,
+    0 and 0, every figure reported, with *figures* replacing any of them."""
+    row: dict[str, Any] = {
+        "config_digest": round_identity_digest(document),
+        "config": document,
+        "round_pool": str(group),
+        "round_number": number,
+        "score": 0.5,
+        "completed_at": AT,
+        "covered_tasks": 4,
+        **{f"retained_{field}": None for field in RETAINED_METRIC_FIELDS},
+        "retained_pricing_basis": None,
+        "retained_recorded_cost_scope": None,
+        "retained_missing_trajectory_inventory": False,
+        "cost_usd": 4.0,
+        "cost_covered_tasks": 4,
+        "runtime_seconds": 120.0,
+        "runtime_covered_tasks": 4,
+        "attempt_count": 5,
+        "best_grade": 1.0,
+        "full_marks": 2,
+        "reward_with_cost": 2.0,
+        "input_tokens": Decimal(1000),
+        "cache_tokens": Decimal(240),
+        "output_tokens": Decimal(200),
+        "token_covered_tasks": 4,
+        "ratio_cache": Decimal(240),
+        "ratio_input": Decimal(800),
+        "timeout_trials": 2,
+        "group_id": group,
+        "group_submitted_at": AT,
+        "selected_task_count": 8,
+        "complete": False,
+    }
+    return row | figures
+
+
+def stored(row: dict[str, Any]) -> dict[str, Any]:
+    """*row* as a store build reads it, with the graded trials it aggregated."""
+    return row | {"trial_ids": [uuid4() for _ in range(int(row["covered_tasks"]))]}
+
+
+def round_read(group: UUID) -> CustomBenchmarkRoundRead:
+    """A round as a rebuild stores it on the page."""
+    return CustomBenchmarkRoundRead(
+        group_id=group,
+        group_submitted_at=AT,
+        configuration=public_configuration(config(), [], levels=()),
+        round_number=1,
+        score=0.5,
+        best_grade=1.0,
+        task_count=8,
+        covered_tasks=4,
+        complete=False,
+        completed_at=AT,
+        full_marks_tasks=2,
+        cost_covered_tasks=0,
+        token_covered_tasks=0,
+        runtime_covered_tasks=0,
+        attempt_count=4,
+        retry_rate=0.0,
+        timeout_trials=0,
+        timeout_rate=0.0,
+        error_trials=0,
+        error_rate=0.0,
+    )
+
+
+def header(held: CustomBenchmark, **columns: Any) -> StoredBenchmarkRounds:
+    """The stored page's header row for *held*, covering no task or trial by default."""
+    values: dict[str, Any] = {
+        "benchmark_id": held.benchmark_id,
+        "computed_at": AT,
+        "unattributed_failures": [],
+        "trial_ids": [],
+        "run_group_ids": [],
+        "named_run_group_ids": [],
+        "task_ids": [],
+        "page_trial_ids": [],
+    }
+    return StoredBenchmarkRounds(**(values | columns))
+
+
+async def test_a_round_reports_its_rates_and_leaves_unreported_figures_empty(
+    seams: SimpleNamespace,
+) -> None:
+    """A round's rates come from its trials and its target's errors; figures no trial
+    reported show empty, never 0, as does reward per dollar on a round that cost $0."""
+    held, run = benchmark(), uuid4()
+    retained: dict[str, Any] = {
+        "retained_total_trajectories": Decimal(4),
+        "retained_observed_trajectories": Decimal(4),
+        "retained_known_cost_usd": 1.25,
+        "retained_cost_usd_covered_trajectories": Decimal(4),
+    }
+    covered = round_row(run, config("gpt-5"), **retained)
+    bare = round_row(
+        run,
+        config("gpt-4.1"),
+        cost_usd=None,
+        cost_covered_tasks=0,
+        reward_with_cost=None,
+        runtime_seconds=None,
+        runtime_covered_tasks=0,
+        input_tokens=None,
+        cache_tokens=None,
+        output_tokens=None,
+        token_covered_tasks=0,
+        ratio_cache=None,
+        ratio_input=None,
+    )
+    free = round_row(run, config("o3"), cost_usd=0.0)
+    pool = str(run)
+    digests = [row["config_digest"] for row in (covered, bare, free)]
+    session = RoundSession(
+        scalars=[[], [run]],
+        scalar=[3],
+        executes=[
+            [covered, bare, free],
+            [(pool, digest, 4) for digest in digests],
+            [(pool, digests[0], 1)],
+            [],
+        ],
+    )
+
+    page = await rs.custom_benchmark_rounds(session, held, OWNER, limit=10, offset=0)
+
+    first, second, third = page.rows
+    assert page.total == 3
+    assert (first.cost_usd, first.cost_per_full_marks_task) == (4.0, 2.0)
+    assert (first.reward_per_dollar, first.cache_ratio) == (0.5, 0.3)
+    assert (first.input_tokens, first.runtime_seconds) == (1000, 120.0)
+    assert (first.retry_rate, first.timeout_rate, first.error_rate) == (0.25, 0.5, 0.2)
+    assert first.retained_metrics is not None
+    assert (
+        first.retained_metrics.total_trajectories,
+        first.retained_metrics.known_cost_usd,
+    ) == (4, 1.25)
+    assert (second.cost_usd, second.cost_per_full_marks_task) == (None, None)
+    assert (second.reward_per_dollar, second.cache_ratio) == (None, None)
+    assert (second.input_tokens, second.runtime_seconds) == (None, None)
+    assert (second.error_rate, second.retained_metrics) == (0.0, None)
+    assert (third.cost_usd, third.reward_per_dollar) == (0.0, None)
+
+
+async def test_a_round_lists_its_own_judges_and_the_effort_its_trials_logged(
+    seams: SimpleNamespace,
+) -> None:
+    """Each round lists only its own judges, summing the shares of one public judge, and
+    a provider-default request shows the effort level its trials logged."""
+    held, run = benchmark(), uuid4()
+    document = config(effort="provider_default")
+    first, second = round_row(run, document), round_row(run, document, number=2)
+    pool, digest = str(run), first["config_digest"]
+    seams.efforts[digest] = ("high",)
+    grader = {"backend": "openai", "model": "gpt-5-mini", "effort": "low"}
+    session = RoundSession(
+        scalars=[[], [run]],
+        scalar=[2],
+        executes=[
+            [first, second],
+            [(pool, digest, 8)],
+            [],
+            [
+                (pool, digest, 1, JUDGE | {"credential_source": "platform"}, 3),
+                (pool, digest, 1, JUDGE | {"credential_source": "byo_api_key"}, 1),
+                (pool, digest, 2, grader | {"credential_source": "platform"}, 4),
+            ],
+        ],
+    )
+
+    page = await rs.custom_benchmark_rounds(session, held, OWNER, limit=10, offset=0)
+
+    one, two = (row.configuration for row in page.rows)
+    shown = [
+        [judge.model_dump() for judge in configuration.judges]
+        for configuration in (one, two)
+    ]
+    assert shown == [
+        [JUDGE | {"model_quantization": None, "trial_count": 4}],
+        [grader | {"model_quantization": None, "trial_count": 4}],
+    ]
+    assert (one.effective_reasoning_effort, two.effective_reasoning_effort) == (
+        "high",
+        "high",
+    )
+
+
+@pytest.mark.parametrize(
+    ("offset", "listed"), [(0, ("shown", "idle")), (5, ("shown",))]
+)
+async def test_unowned_failures_show_beside_their_run_or_on_the_first_page(
+    seams: SimpleNamespace, offset: int, listed: tuple[str, ...]
+) -> None:
+    """Failures that never resolved a configuration show beside their run's rounds; a
+    run with no round at all is listed on the first page only."""
+    held = benchmark()
+    runs = {"shown": uuid4(), "elsewhere": uuid4(), "idle": uuid4()}
+    row = round_row(runs["shown"], config())
+    failed = {"shown": 2, "elsewhere": 3, "idle": 1}
+    session = RoundSession(
+        scalars=[[], [runs["shown"], runs["elsewhere"]]],
+        scalar=[9],
+        executes=[
+            [row],
+            [(str(runs["shown"]), row["config_digest"], 4)],
+            [(str(runs[name]), None, count) for name, count in failed.items()],
+            [],
+        ],
+    )
+
+    page = await rs.custom_benchmark_rounds(
+        session, held, OWNER, limit=1, offset=offset
+    )
+
+    assert [
+        (item.group_id, item.failed_trials) for item in page.unattributed
+    ] == sorted(
+        ((runs[name], failed[name]) for name in listed), key=lambda item: str(item[0])
+    )
+
+
+async def test_a_run_with_no_round_lists_only_its_own_unowned_failures(
+    seams: SimpleNamespace,
+) -> None:
+    """Filtered to a run that has no round, the page is empty and lists that run's
+    unresolved failures, never another run's."""
+    held, run, other = benchmark(), uuid4(), uuid4()
+    session = RoundSession(
+        scalars=[[], []],
+        scalar=[0],
+        executes=[[], [], [(str(run), None, 2), (str(other), None, 1)]],
+    )
+
+    page = await rs.custom_benchmark_rounds(
+        session, held, OWNER, limit=10, offset=0, group_id=run
+    )
+
+    assert (page.rows, page.total) == ([], 0)
+    assert [(item.group_id, item.failed_trials) for item in page.unattributed] == [
+        (run, 2)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("state", "flags"),
+    [
+        ("queued", (True, False)),
+        ("failed", (False, True)),
+        ("elsewhere", (False, False)),
+    ],
+)
+async def test_a_live_page_is_updating_or_stale_by_its_runs_task_scores(
+    seams: SimpleNamespace, state: str, flags: tuple[bool, bool]
+) -> None:
+    """A live page is updating while a task its runs hold has a queued score, and
+    stale while one failed to project; another task's state does not count."""
+    held, task_id = benchmark(), uuid4()
+    getattr(seams, "queued" if state == "elsewhere" else state).add(
+        uuid4() if state == "elsewhere" else task_id
+    )
+    session = RoundSession(scalars=[[task_id], []], scalar=[0], executes=[[], [], []])
+
+    page = await rs.custom_benchmark_rounds(session, held, OWNER, limit=10, offset=0)
+
+    assert (page.updating, page.stale) == flags
+
+
+async def test_a_store_build_keeps_each_round_its_trials_and_what_it_covered(
+    seams: SimpleNamespace,
+) -> None:
+    """A rebuild stores every round with the graded trials it aggregated, the failures
+    no configuration owns, and the runs, tasks and trials it covered."""
+    held, run, failing = benchmark(), uuid4(), uuid4()
+    first = stored(round_row(run, config("gpt-5")))
+    second = stored(round_row(run, config("gpt-4.1"), number=2))
+    ungraded, slot_task, trial_task = uuid4(), uuid4(), uuid4()
+    pool = str(run)
+    session = RoundSession(
+        scalar=[2],
+        executes=[
+            [first, second],
+            [(pool, first["config_digest"], 4), (pool, second["config_digest"], 4)],
+            [(str(failing), None, 1)],
+            [],
+        ],
+        scalars=[[run], [ungraded], [failing, run], [slot_task], [trial_task]],
+    )
+
+    written = await rs.rounds_for_store(session, held, OWNER)
+
+    graded = [*first["trial_ids"], *second["trial_ids"]]
+    assert [
+        (source.config_digest, source.round_pool, source.read.round_number)
+        for source in written.sources
+    ] == [(first["config_digest"], pool, 1), (second["config_digest"], pool, 2)]
+    assert [list(source.trial_ids) for source in written.sources] == [
+        first["trial_ids"],
+        second["trial_ids"],
+    ]
+    assert written.unattributed == [{"group_id": str(failing), "failed_trials": 1}]
+    assert written.trial_ids == sorted(graded, key=str)
+    assert written.page_trial_ids == sorted([*graded, ungraded], key=str)
+    assert written.run_group_ids == sorted([run, failing], key=str)
+    assert written.named_run_group_ids == [run]
+    assert written.task_ids == sorted([slot_task, trial_task], key=str)
+
+
+@pytest.mark.parametrize(
+    ("group", "offset", "ranked", "score", "listed"),
+    [
+        (None, 0, ("shown", "elsewhere"), "queued", ("shown", "idle")),
+        (None, 1, ("shown", "elsewhere"), "queued", ("shown",)),
+        ("shown", 0, ("shown",), "queued", ("shown",)),
+        ("idle", 0, (), "failed", ("idle",)),
+    ],
+)
+async def test_a_stored_page_reads_its_rounds_failures_and_flags(
+    seams: SimpleNamespace,
+    group: str | None,
+    offset: int,
+    ranked: tuple[str, ...],
+    score: str,
+    listed: tuple[str, ...],
+) -> None:
+    """A stored page lists its rounds, total and the live page's unowned failures, even
+    for a run with no rows; a queued score makes it updating, a failed one stale."""
+    held, task_id = benchmark(), uuid4()
+    runs = {"shown": uuid4(), "elsewhere": uuid4(), "idle": uuid4()}
+    rows = [round_read(runs["shown"])] if ranked else []
+    failed = {"shown": 2, "elsewhere": 3, "idle": 1}
+    # With no rows, Postgres returns NULL for the ranked-id and payload aggregates.
+    page_row = SimpleNamespace(
+        unattributed_failures=[
+            {"group_id": str(runs[name]), "failed_trials": count}
+            for name, count in failed.items()
+        ],
+        total=3 if group is None else len(rows),
+        ranked_ids=[runs[name] for name in ranked] or None,
+        payloads=[row.model_dump(mode="json") for row in rows] or None,
+    )
+    getattr(seams, score).add(task_id)
+    if group is None:
+        flag_reads: dict[str, Any] = {"scalars": [[]], "scalar": [None, None, None]}
+    else:
+        flag_reads = {"scalars": [[task_id], []], "scalar": [runs[group], None, None]}
+    session = RoundSession(
+        executes=[[page_row]],
+        gets={(CustomBenchmark, held.benchmark_id): held},
+        **flag_reads,
+    )
+
+    page = await rs.stored_rounds_page(
+        session,
+        header(held, task_ids=[task_id]),
+        principal=OWNER,
+        limit=1,
+        offset=offset,
+        authorized_at=AT,
+        group_id=None if group is None else runs[group],
+    )
+
+    assert page is not None
+    assert (page.rows, page.total) == (rows, page_row.total)
+    assert (page.updating, page.stale) == (score == "queued", score == "failed")
+    assert [(item.group_id, item.failed_trials) for item in page.unattributed] == [
+        (runs[name], failed[name]) for name in listed
+    ]
+
+
+@pytest.mark.parametrize("gone", ["generation", "payload", "failures"])
+async def test_a_stored_page_is_none_once_its_generation_or_shape_is_gone(
+    seams: SimpleNamespace, gone: str
+) -> None:
+    """A stored page is None when its generation was replaced, or when a stored round
+    or failure count no longer validates, so the reader falls back to a live read."""
+    held, run = benchmark(), uuid4()
+    page_row = SimpleNamespace(
+        unattributed_failures=[
+            {"group_id": str(run), "failed_trials": 0 if gone == "failures" else 1}
+        ],
+        total=1,
+        ranked_ids=[run],
+        payloads=[
+            {"group_id": str(run)}
+            if gone == "payload"
+            else round_read(run).model_dump(mode="json")
+        ],
+    )
+    session = RoundSession(executes=[[] if gone == "generation" else [page_row]])
+
+    page = await rs.stored_rounds_page(
+        session, header(held), principal=OWNER, limit=10, offset=0, authorized_at=AT
+    )
+
+    assert page is None
+
+
+RUN = uuid4()
+
+
+# Review finding shown invalid: a save refuses a comparison with an empty run list
+# ("select visible contributing run groups", `leaderboard_groups.py`), and the legacy
+# group skips that check, so no stored non-legacy comparison has one (Tests 3).
+@pytest.mark.parametrize(
+    ("columns", "run_tasks", "covers"),
+    [
+        ({"legacy": True, "run_group_ids": []}, [], True),
+        ({"run_group_ids": [RUN]}, [], True),
+        ({"run_group_ids": [uuid4()], "task_ids": [RUN]}, [RUN], False),
+        ({"task_ids": [RUN]}, [RUN, uuid4()], True),
+        ({"task_ids": [uuid4()]}, [RUN], False),
+        ({}, [], True),
+    ],
+)
+def test_a_saved_comparison_covers_its_listed_runs_or_runs_sharing_its_tasks(
+    columns: dict[str, Any], run_tasks: list[UUID], covers: bool
+) -> None:
+    """The legacy comparison and an unfiltered one cover every run; a run list covers
+    only its runs even when tasks overlap; a task filter covers runs sharing a task."""
+    group = LeaderboardComparisonGroup(group_id=uuid4(), name="Group", **columns)
+
+    assert rs._comparison_covers(group, RUN, run_tasks) is covers
+
+
+@pytest.mark.parametrize(
+    ("marked", "updating"), [("group", True), ("judge", True), (None, False)]
+)
+async def test_a_benchmark_page_is_updating_while_a_group_or_judge_board_is_marked(
+    seams: SimpleNamespace, marked: str | None, updating: bool
+) -> None:
+    """Unfiltered, the page passes every group board and the judge board, and is
+    updating while any of them carries a mark."""
+    held = benchmark()
+    boards = {"group": uuid4(), "judge": uuid4()}
+    if marked is not None:
+        seams.marked.add(boards[marked])
+    session = RoundSession(
+        scalars=[[boards["group"]]],
+        scalar=[boards["judge"], None, None],
+        gets={(CustomBenchmark, held.benchmark_id): held},
+    )
+
+    flags = await rs._stored_rounds_flags(session, header(held), OWNER, None)
+
+    assert flags == (updating, False)
+
+
+@pytest.mark.parametrize(
+    ("graded", "ungraded", "failed", "flags"),
+    [
+        (True, None, False, (True, False)),
+        (None, True, False, (True, False)),
+        (None, None, True, (False, True)),
+    ],
+)
+async def test_a_page_is_updating_once_a_finished_trial_is_missing_from_the_store(
+    seams: SimpleNamespace,
+    graded: bool | None,
+    ungraded: bool | None,
+    failed: bool,
+    flags: tuple[bool, bool],
+) -> None:
+    """A finished graded or errored trial the stored page lacks makes it updating; a
+    failed projection of a covered task makes it stale."""
+    held, task_id = benchmark(), uuid4()
+    if failed:
+        seams.failed.add(task_id)
+    session = RoundSession(
+        scalars=[[]],
+        scalar=[None, graded, ungraded],
+        gets={(CustomBenchmark, held.benchmark_id): held},
+    )
+
+    result = await rs._stored_rounds_flags(
+        session, header(held, task_ids=[task_id]), OWNER, None
+    )
+
+    assert result == flags
+
+
+# Review finding shown invalid: the read picks the covering groups' boards in SQL,
+# which only a database could run (Tests 5, STA-264). Which groups cover the run is
+# the code's choice, pinned here: the uncovered case queues a marked board.
+@pytest.mark.parametrize("covering", [True, False])
+async def test_a_run_page_follows_only_the_comparisons_covering_that_run(
+    seams: SimpleNamespace, covering: bool
+) -> None:
+    """Filtered to a run, the page passes the boards of the saved comparisons whose
+    definition covers that run, and none when no comparison does."""
+    held, run, board = benchmark(), uuid4(), uuid4()
+    listed = run if covering else uuid4()
+    seams.definitions = [
+        LeaderboardComparisonGroup(
+            group_id=uuid4(), name="Group", run_group_ids=[listed]
+        ).model_dump(mode="json")
+    ]
+    seams.marked.add(board)
+    session = RoundSession(
+        scalars=[[uuid4()], [board]],
+        scalar=[run, None, None],
+        gets={(CustomBenchmark, held.benchmark_id): held},
+    )
+
+    flags = await rs._stored_rounds_flags(session, header(held), OWNER, run)
+
+    assert flags == (covering, False)
+
+
+@pytest.mark.parametrize("covered", [True, False])
+async def test_a_run_page_reads_the_runs_own_tasks(
+    seams: SimpleNamespace, covered: bool
+) -> None:
+    """Filtered to a run, only that run's tasks make the page updating, not every task
+    the stored page covers, whether or not a saved comparison covers the run."""
+    held, run, run_task, other_task = benchmark(), uuid4(), uuid4(), uuid4()
+    seams.queued.add(run_task)
+    if not covered:
+        seams.definitions = [
+            LeaderboardComparisonGroup(
+                group_id=uuid4(), name="Group", run_group_ids=[uuid4()]
+            ).model_dump(mode="json")
+        ]
+    session = RoundSession(
+        scalars=[[run_task], []] if covered else [[run_task]],
+        scalar=[run, None, None],
+        gets={(CustomBenchmark, held.benchmark_id): held},
+    )
+
+    flags = await rs._stored_rounds_flags(
+        session, header(held, task_ids=[other_task]), OWNER, run
+    )
+
+    assert flags == (True, False)
+
+
+@pytest.mark.parametrize("missing", ["benchmark", "run"])
+async def test_a_run_page_covers_nothing_for_a_hidden_run_or_a_gone_benchmark(
+    seams: SimpleNamespace, missing: str
+) -> None:
+    """A run the viewer may not see, or a deleted benchmark, covers no task or board,
+    so the stored page's own tasks do not make it updating."""
+    held, run, task_id = benchmark(), uuid4(), uuid4()
+    seams.queued.add(task_id)
+    gets = (
+        {} if missing == "benchmark" else {(CustomBenchmark, held.benchmark_id): held}
+    )
+    session = RoundSession(scalar=[None, None, None], gets=gets)
+
+    flags = await rs._stored_rounds_flags(
+        session, header(held, task_ids=[task_id]), OWNER, run
+    )
+
+    assert flags == (False, False)
+
+
+@pytest.mark.parametrize(
+    ("stored_page", "present", "probes", "behind"),
+    [
+        (False, True, [True], False),
+        (True, False, [True], False),
+        (True, True, [None, True], True),
+        (True, True, [None, None], False),
+    ],
+)
+async def test_a_stored_page_is_behind_only_when_it_lacks_a_finished_trial(
+    stored_page: bool, present: bool, probes: list[bool | None], behind: bool
+) -> None:
+    """A benchmark with no stored page reads live and is never behind; a stored page is
+    behind once a finished trial its owner reads is missing from it."""
+    held = benchmark()
+    gets: dict[tuple[type, Any], Any] = {}
+    if stored_page:
+        gets[(StoredBenchmarkRounds, held.benchmark_id)] = header(held)
+    if present:
+        gets[(CustomBenchmark, held.benchmark_id)] = held
+    session = RoundSession(scalar=probes, gets=gets)
+
+    assert await rs.stored_rounds_behind(session, held.benchmark_id, OWNER) is behind
