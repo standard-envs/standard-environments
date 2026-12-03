@@ -328,9 +328,10 @@ its `expected()`, a Dockerfile on the Python pin and `test.sh`, which grades
 `--artifacts /var/world`. `solution/` holds the oracle: `solve.sh`, which runs `solve.py` as triage with the plugin's
 graph on `PYTHONPATH`, plus `oracle.json` (the case's package, fix paths and patch name) and the case's recorded fix,
 the real pull request's own diff. Harbor sets `[solution.env]` around it, and that table holds only the reviewer's model. `solve.py` uses
-no model. It writes triage's decision and report, makes the fixer's worktree, applies the fix and runs the
-`test_*.py` files the fix adds or changes through the target's `uv`, as the fixer's skill asks. That run also syncs
-the clone's environment, which the hook's polling check reads with `--no-sync`. It then commits, records a clean
+no model. It writes triage's decision and report, makes the fixer's worktree and applies the fix. It then syncs the
+clone's environment with `uv sync`, whatever the fix touches, because the hook's polling check reads it with
+`--no-sync`, and runs the `test_*.py` files the fix adds or changes through the target's `uv`, as the fixer's skill
+asks. It then commits, records a clean
 `agent-review-v1` receipt, publishes through `finish publish` (so the hook and gate run), waits on the Codex watcher
 and ends with `finish report`.
 `tests/test_eval_generate.py` holds a fresh generation to the committed task file for file,
@@ -345,8 +346,6 @@ Open:
 - the images' sizes, the task's cpus, memory and storage, and how long the opening driver takes
   are not measured; `ready_timeout_sec` starts once the job key is published, after the world
   build, and `opened_timeout_sec` is Harbor's, not a measured startup;
-- the world's git fake serves only the target repository, so a `uv run` in the clone cannot fetch `uv.lock`'s git
-  sources (harbor-patches) from it until STA-323 serves each at its pinned rev;
 - no trial has run the oracle yet;
 - the case's commit is copied in only by a local `--source` run (`.gitignore` keeps it out of
   git), so no hosted run builds the sidecar yet;

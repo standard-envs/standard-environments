@@ -49,6 +49,8 @@ def _pull(want: dict[str, Any], *, head: str, title: str, body: str) -> dict[str
     return {"repo": want["repo"], "number": 1, **row}
 
 
+# Review (headless, 2026-12-03), not changed: the point is that the real recorded fix applies to the real case commit,
+# which no fixture tree shows; the world build and the on_top tests need that commit in the object store too.
 @pytest.mark.parametrize("slug", TASKS)
 def test_each_tasks_fix_applies_to_the_main_its_world_serves(slug: str, tmp_path: Path) -> None:
     """The recorded fix applies unchanged to the case's commit, and no patch the world lays on top touches its files."""
@@ -118,10 +120,22 @@ def test_the_oracle_applies_each_fix_then_runs_the_test_it_changes_in_the_clone(
     )
     patch = PLUGIN / _case(slug)["fix"]["patch"]
     solve.carry_out(tmp_path, patch)
-    assert calls[0] == (["git", "apply", "--index", str(patch)], tmp_path)
-    command, cwd = calls[1]
+    assert calls[:2] == [(["git", "apply", "--index", str(patch)], tmp_path), (list(solve.SYNC_COMMAND), tmp_path)]
+    command, cwd = calls[2]
     assert cwd == tmp_path and command[: len(solve.TEST_COMMAND)] == list(solve.TEST_COMMAND)
     assert "cli/tests/test_aikido_dependency_floors.py" in command[len(solve.TEST_COMMAND) :]
+
+
+def test_the_oracle_syncs_the_clone_for_the_hook_though_its_fix_touches_no_test(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fix of a lockfile alone still leaves the clone's environment synced, which the hook's polling check reads."""
+    calls: list[list[str]] = []
+    monkeypatch.setattr(solve, "subprocess", SimpleNamespace(run=lambda argv, **named: calls.append(argv)))
+    patch = tmp_path / "lock.patch"
+    patch.write_text("diff --git a/web/pnpm-lock.yaml b/web/pnpm-lock.yaml\n--- a/web/pnpm-lock.yaml\n")
+    solve.carry_out(tmp_path, patch)
+    assert calls == [["git", "apply", "--index", str(patch)], ["uv", "sync", "--quiet"]]
 
 
 @pytest.mark.parametrize("slug", TASKS)

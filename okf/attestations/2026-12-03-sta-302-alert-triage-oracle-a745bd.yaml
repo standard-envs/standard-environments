@@ -12,3 +12,10 @@
   status: pass
   method: "Re-read the generate.py line after rebasing onto af8ab6b756 (STA-234) against the merged code"
   details: "Checked start.sh's template in generate.py (key watch, ready_timeout_sec, opening.py, chown, start-test-postgres, /run/opened), refusal() including the fix-patch check, and oracle/solve.py's steps; the stale 'start.sh starts none yet' sentence was removed."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-302-alert-triage-oracle"
+  at: "2026-12-03T06:06:49.691032Z"
+  kind: reread
+  status: pass
+  method: "Re-read the oracle sentences against solve.py after the second review's fixes"
+  details: "Checked carry_out (git apply, then SYNC_COMMAND uv sync, then touched tests) and the README open item on harbor-patches; the note now says the oracle cannot finish a trial until STA-323."

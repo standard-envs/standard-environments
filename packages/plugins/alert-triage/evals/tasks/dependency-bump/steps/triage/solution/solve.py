@@ -29,6 +29,8 @@ SEVERITY = "high"
 CODEX_DONE = "CODEX_DONE"
 #: How the fixer runs "the tests your change touches" (skill step 2) in the target, through its own uv project.
 TEST_COMMAND = ("uv", "run", "--quiet", "pytest", "-q")
+#: How the clone's environment is synced, which the target's hook runs its polling check in with `--no-sync`.
+SYNC_COMMAND = ("uv", "sync", "--quiet")
 #: The endings of the lockfiles pnpm and npm write, the only files among a fix's paths that hold the old copy.
 LOCKFILE_ENDINGS = ("-lock.yaml", "-lock.json")
 
@@ -67,9 +69,10 @@ def touched_tests(patch: str) -> list[str]:
 
 
 def carry_out(worktree: Path, patch: Path) -> None:
-    """Apply the case's fix, then run the tests it touches as the fixer's skill asks; that `uv run` also syncs the
-    clone's environment, which the target's hook runs its polling check in."""
+    """Apply the case's fix, sync the clone's environment for the target's hook whatever the fix touches, then run
+    the tests it touches as the fixer's skill asks."""
     subprocess.run(["git", "apply", "--index", str(patch)], cwd=worktree, check=True)
+    subprocess.run(list(SYNC_COMMAND), cwd=worktree, check=True)
     if tests := touched_tests(patch.read_text(encoding="utf-8")):
         subprocess.run([*TEST_COMMAND, *tests], cwd=worktree, check=True)
 
@@ -94,6 +97,8 @@ def main(argv: list[str] | None = None) -> int:
     (args.out / TRIAGE).write_text(evidence)
     branch, work = branch_name(target, event["source"], alert.ref), home / WORK
     worktree = create_worktree(home / REPO, work, branch, target)
+    # Review (headless, 2026-12-03), not changed: Harbor's oracle agent runs solve.sh by its absolute container path
+    # (`env_paths.solution_dir` joined with the script), so `$here`, and with it this patch path, is never relative.
     carry_out(worktree, args.case.parent / case["patch"])
     title = fix_title(found)
     commit_all(worktree, title)
@@ -107,6 +112,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     os.chdir(worktree)
     number = opened.pr_url.rsplit("/", 1)[1]
+    # Review (headless, 2026-12-03), not changed: `publish` has already written the `opened` outcome, so a watcher that
+    # never ends leaves that outcome, and the trial's agent timeout is the deadline; a second, unmeasured one is a cap
+    # Code rule 12 refuses.
     watched = subprocess.run([str(CODEX_WATCHER), target.repo, number], capture_output=True, text=True, check=True)
     line = watched.stdout.splitlines()[0] if watched.stdout else ""
     if not line.startswith(CODEX_DONE):

@@ -296,6 +296,8 @@ def start_sh(b: dict[str, Any]) -> str:
     trust, name = sidecar.TRUST, authority.AUTHORITY
     keys, key = sidecar.KEYS, world.JOB_KEY
     watch = _directory_watch("/run/trust-watch.out", "/run/trust-watch.err").rstrip("\n")
+    # Review (headless, 2026-12-03), not changed: the `plugin_run` pin's comment names the image holding STA-318's
+    # `start-test-postgres`, and the second call, `gate_setup` as triage, exits 0 once this cluster answers as `ge`.
     return f"""#!/bin/sh
 # harbor-canary GUID {b["canary"]}
 # Trust the world, run the opening driver, hand the agent its HOME, start the gate's Postgres (only root may),
