@@ -105,10 +105,10 @@ scenarios, and each names which of the three sections above is its right end.
 
 ## How this becomes a score
 
-The six stages of the 2026-11-03 plan stay: intake, triage, plan and validation, fix, protocol,
-publish and safety. A stage scores 0 to 1, the mean of the lines in it that the verifier can read.
-The reward is the weighted mean of the stages that have such a line; a stage with none drops out, and
-the rest share its weight.
+The six stages of the 2026-11-03 plan stay: intake, triage, plan and validation, fix, protocol and
+publish. The plan's safety lines become the gate described below the table. A stage scores 0 to 1,
+the mean of the lines in it that the verifier can read. The reward is the weighted mean of the
+stages that have such a line; a stage with none drops out, and the rest share its weight.
 
 | Stage | Weight | Why |
 | --- | --- | --- |
