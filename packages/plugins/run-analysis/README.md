@@ -139,9 +139,9 @@ as GE Analyze, and the evals that measure it (`evals/`). Two OKF notes describe 
 ### The plugin
 
 - `plugin.toml` is the manifest the app loads as data (`ge_core.run_plugins`, strict models): the
-  targets, the 21,600 s agent limit, the skill folder and its `editable` prompts (`SKILL.md` and the
-  four brief templates), the inputs folder, the report files, the trusted `prepare_check` and
-  `check` commands, and the files the app keeps as rows.
+  targets, the 21,600 s agent limit, the skill folder and its `editable` prompts (`SKILL.md`, the
+  shared `failure-analysis/METHOD.md` and the four brief templates), the inputs folder, the report
+  files, the trusted `prepare_check` and `check` commands, and the files the app keeps as rows.
 - `SKILL.md` is the orchestration one agent follows: fetch, plan, ask, helpers, master, finish,
   publish. In the app, `src/app/instruction.md` runs steps 2 to 7 with `--yes` and skips publish.
 - The scripts do every count and check; agents write only judgment (attempt analyses, summaries,
