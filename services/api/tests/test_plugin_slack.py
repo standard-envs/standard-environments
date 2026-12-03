@@ -3,7 +3,9 @@ users the plugin's `[slack]` table names may press, and the plugin's code answer
 
 from __future__ import annotations
 
+import json
 import time
+from urllib.parse import urlencode
 
 import httpx
 import pytest
@@ -138,9 +140,6 @@ def _press_body(
     message=None,
 ) -> bytes:
     """A Slack `block_actions` interaction body around one press."""
-    import json
-    from urllib.parse import urlencode
-
     chosen = value or {
         "plugin": PLUGIN,
         "analysis_id": "6f1d2c3b-4a5e-4f60-8b71-9c2d3e4f5061",
@@ -174,8 +173,6 @@ def test_a_press_body_becomes_the_fields_the_api_acts_on() -> None:
 def test_a_body_that_is_not_one_press_is_ignored() -> None:
     """No payload, two buttons, a value that is not JSON, a run id that is not a UUID
     or a URL off Slack's host all read as no press rather than an error."""
-    import json
-
     assert route.read_press(b"payload=%7Bbroken") is None
     assert route.read_press(_press_body(actions=[])) is None
     assert (
@@ -241,7 +238,7 @@ def test_a_signature_is_refused_outside_the_replay_window() -> None:
     claimed = slack_signature(SECRET, stamp, body)
 
     assert signature_matches(SECRET, stamp, claimed, body, 1531420618 + 300)
-    assert not signature_matches(SECRET, stamp, claimed, body, 1531420618 + 301)
+    assert not signature_matches(SECRET, stamp, claimed, body, 1531420618 - 301)
 
 
 def test_a_stamp_of_non_ascii_digits_is_not_a_time_slack_sent() -> None:

@@ -4,8 +4,10 @@ refusal says, with the registry seams faked."""
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
+from sqlalchemy.dialects import postgresql
 
 from ge_api.analysis_targets import AnalysisTarget, PluginLaunch
 from ge_api.services import plugin_runs
@@ -223,6 +225,11 @@ def test_a_sign_in_must_be_its_own_providers_and_an_api_key_routes(
         check_pick_credential(
             "claude", credential(CredentialKind.OAUTH_SUBSCRIPTION, "openai")
         )
+    monkeypatch.setattr(plugin_runs, "provider_for_harness", lambda agent: None)
+    with pytest.raises(PluginRunRefused, match="own provider's sign-in"):
+        check_pick_credential(
+            "claude", credential(CredentialKind.OAUTH_SUBSCRIPTION, "anthropic")
+        )
     with pytest.raises(PluginRunRefused, match="own provider's sign-in"):
         check_pick_credential(
             "claude", credential(CredentialKind.ADMIN_KEY, "anthropic")
@@ -313,8 +320,12 @@ def test_an_own_key_pick_uses_the_catalogs_name_and_keeps_another(monkeypatch) -
     assert picked_model("model", "picked", sign_in) == plugin_runs.PickedModel(
         "model", "picked", "picked"
     )
+    monkeypatch.setattr(plugin_runs, "litellm_byok_provider", lambda name: None)
     assert picked_model("model", None, api_key) == plugin_runs.PickedModel(
         "model", "model", None
+    )
+    assert picked_model("model", "picked", api_key) == plugin_runs.PickedModel(
+        "model", "picked", "picked"
     )
 
     own_key = SimpleNamespace(harbor_model_prefix="bridge")
@@ -421,8 +432,6 @@ async def test_parties_are_active_only_when_every_account_resolves(monkeypatch) 
 async def test_an_override_must_belong_to_the_credentials_owner() -> None:
     """No overlay keeps the run; an overlay and credential with different owners are
     refused in one sentence a caller can act on."""
-    from unittest.mock import AsyncMock
-
     session = AsyncMock()
     owner = SimpleNamespace(owner_id="owner")
 
@@ -430,7 +439,10 @@ async def test_an_override_must_belong_to_the_credentials_owner() -> None:
     assert await plugin_runs._override_credential_refusal(session, None, "c") is None
     session.get.side_effect = [owner, SimpleNamespace(user_id="owner")]
     assert await plugin_runs._override_credential_refusal(session, "o", "c") is None
-    session.get.side_effect = [Owner("other"), SimpleNamespace(user_id="owner")]
+    session.get.side_effect = [
+        SimpleNamespace(owner_id="other"),
+        SimpleNamespace(user_id="owner"),
+    ]
     assert await plugin_runs._override_credential_refusal(session, "o", "c") == (
         "private plugin overrides must belong to the credential owner"
     )
@@ -440,17 +452,11 @@ async def test_an_override_must_belong_to_the_credentials_owner() -> None:
     )
 
 
-def Owner(owner_id: str):
-    """An overlay row whose owner is *owner_id*."""
-    return SimpleNamespace(owner_id=owner_id)
-
-
 async def test_launch_options_carry_the_plugins_targets_and_its_refusal(
     monkeypatch,
 ) -> None:
     """A launch form lists the plugin's name, version and targets, and says why it
     refuses with the switch or the caller's own pick."""
-    from unittest.mock import AsyncMock
 
     async def picks(*_args, **_kwargs):
         """A complete pick the caller has saved."""
@@ -497,8 +503,6 @@ def test_a_settings_row_becomes_a_pick_and_a_missing_row_an_empty_one() -> None:
 async def test_saved_picks_read_each_role_in_manifest_order() -> None:
     """A plugin with roles answers one pick per role in manifest order, an unsaved role
     empty; a plugin without roles reads its one settings row."""
-    from unittest.mock import AsyncMock
-
     found = _plugin(
         roles=(
             SimpleNamespace(name="lead", harnesses=("claude",)),
@@ -536,8 +540,6 @@ async def test_saved_picks_read_each_role_in_manifest_order() -> None:
 
 async def test_own_picks_group_by_plugin_and_role() -> None:
     """A caller's saved own picks are keyed by plugin and then role."""
-    from unittest.mock import AsyncMock
-
     session = AsyncMock()
     session.scalars.return_value = [
         SimpleNamespace(plugin="a", role="lead"),
@@ -559,7 +561,6 @@ async def test_launch_picks_are_the_callers_own_only_under_everyone(
 ) -> None:
     """A card open to everyone runs the caller's own picks; another switch runs the
     card's saved picks."""
-    from unittest.mock import AsyncMock
 
     async def saved(*_args, **_kwargs):
         """The card's saved picks."""
@@ -601,8 +602,6 @@ def _own_row(role: str):
 async def test_analysis_picks_take_the_first_role_from_the_analysis_row() -> None:
     """The first role's frozen pick is the analysis row's own columns; every later
     role's is its role-pick row."""
-    from unittest.mock import AsyncMock
-
     found = _plugin(
         roles=(
             SimpleNamespace(name="lead", harnesses=("claude",)),
@@ -652,8 +651,6 @@ async def test_each_role_pick_is_checked_against_its_role_and_credential(
 ) -> None:
     """An unknown role and a role-by-role plugin's one pick are refused; every known
     role's pick is checked for its credential and harness and returned."""
-    from unittest.mock import AsyncMock
-
     found = _plugin(roles=(SimpleNamespace(name="lead", harnesses=("claude",)),))
     checked = []
 
@@ -693,21 +690,28 @@ async def test_each_role_pick_is_checked_against_its_role_and_credential(
 
 
 def test_a_pick_is_written_onto_its_settings_row() -> None:
-    """A pick's CLI and model are the row's; the credential and options are left to
-    the caller's own pick writer."""
+    """All five fields a pick carries land on the row: CLI, model, credential, options
+    and the picker's own model name."""
     from ge_api.db.tables import PluginSettings
 
     row = PluginSettings(plugin="review")
-    plugin_runs._write_pick(row, _pick(agent="codex", model="m2"))
-    assert (row.agent, row.model) == ("codex", "m2")
+    plugin_runs._write_pick(
+        row,
+        PluginPick("codex", "m2", "credential", {"reasoning_effort": "high"}, "m2-v2"),
+    )
+    assert (row.agent, row.model, row.credential_id) == (
+        "codex",
+        "m2",
+        "credential",
+    )
+    assert (row.agent_options, row.picked_model) == (
+        {"reasoning_effort": "high"},
+        "m2-v2",
+    )
 
 
 async def test_every_role_gets_an_own_pick_row_even_when_unset() -> None:
     """A save writes one own-pick row per role of the plugin, an unset role empty."""
-    from unittest.mock import AsyncMock
-
-    from sqlalchemy.dialects import postgresql
-
     found = _plugin(
         roles=(
             SimpleNamespace(name="lead", harnesses=("claude",)),
