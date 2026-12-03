@@ -19,6 +19,7 @@ from custom_benchmarks_unit_support import (
     task,
 )
 from custom_benchmarks_unit_support import notices as notices
+from sqlalchemy.dialects import postgresql
 
 import ge_api.services.custom_benchmarks as cb
 from ge_api.custom_benchmark_limits import CUSTOM_BENCHMARK_MEMBER_LIMIT
@@ -64,6 +65,25 @@ def placed(session: Session) -> list[tuple[int, UUID, str]]:
         for row in session.added
         if isinstance(row, CustomBenchmarkTask)
     ]
+
+
+def kept_orders(
+    monkeypatch: pytest.MonkeyPatch, session: Session
+) -> set[tuple[UUID, ...]]:
+    """Record the `ids` each statement binds: the members a rewrite keeps, in order."""
+    kept: set[tuple[UUID, ...]] = set()
+    for name in ("scalars", "execute"):
+        read = getattr(session, name)
+
+        async def recorded(statement: Any, *args: Any, read: Any = read) -> Any:
+            """Keep the statement's `ids`, then answer as the session would."""
+            ids = statement.compile(dialect=postgresql.dialect()).params.get("ids")
+            if ids is not None:
+                kept.add(tuple(ids))
+            return await read(statement, *args)
+
+        monkeypatch.setattr(session, name, recorded)
+    return kept
 
 
 @pytest.fixture
@@ -171,11 +191,11 @@ async def test_a_member_write_is_refused_unless_the_members_are_the_set_read(
             await cb.require_members(session, held.benchmark_id, expected)
 
 
-# Review finding shown invalid: _rewrite_members deletes and renumbers members in raw
-# SQL, and a test may use no database (Tests 5), so the new ordinals run here unpinned.
-# This pins what Python does with the members dropped: the marks and the follow-up.
+# Review finding in part shown invalid: a database read of the new ordinals is barred
+# (Tests 5), so the renumbering UPDATE's SQL runs unpinned. The ids each rewrite binds,
+# which members stay and in what order, are the code's choice and pinned here.
 async def test_a_new_order_drops_the_members_left_out_and_follows_their_families(
-    follows: SimpleNamespace, notices: AsyncMock
+    monkeypatch: pytest.MonkeyPatch, follows: SimpleNamespace, notices: AsyncMock
 ) -> None:
     """Reordering drops the members left out and marks boards with their families; the
     follow withdraws them with the queued ones, and no live campaign gains members."""
@@ -191,6 +211,7 @@ async def test_a_new_order_drops_the_members_left_out_and_follows_their_families
         executes=[Result(rowcount=2), [family(second)]],
         gets={(CustomBenchmark, held.benchmark_id): held},
     )
+    orders = kept_orders(monkeypatch, session)
 
     ordered = await cb.set_member_order(
         session,
@@ -201,6 +222,7 @@ async def test_a_new_order_drops_the_members_left_out_and_follows_their_families
     )
 
     assert ordered.updated_at > EARLIER
+    assert orders == {(third.task_id, first.task_id)}
     assert follows.asked == [{second.task_id}]
     assert follows.marked == [(held, {second.task_id: ("acme", "second")})]
     (followed,) = follows.follow_queued_jobs.await_args_list
@@ -520,10 +542,10 @@ async def test_an_append_checks_the_benchmark_before_and_again_under_its_lock(
 
 
 async def test_a_replace_appends_the_new_versions_drops_the_rest_and_marks_both(
-    follows: SimpleNamespace, notices: AsyncMock
+    monkeypatch: pytest.MonkeyPatch, follows: SimpleNamespace, notices: AsyncMock
 ) -> None:
-    """Replacing appends the versions not yet members and drops the members not named,
-    then marks boards with the families of both the added and the dropped ones."""
+    """Replacing appends the versions not yet members and keeps only the named ones in
+    order, then marks boards with the families of both those added and those dropped."""
     held = benchmark()
     old, kept, new = task("old"), task("kept"), task("new")
     session = Session(
@@ -537,6 +559,7 @@ async def test_a_replace_appends_the_new_versions_drops_the_rest_and_marks_both(
         executes=[[(6, 2)], Result(rowcount=1), [family(new), family(old)]],
         gets={(CustomBenchmark, held.benchmark_id): held},
     )
+    orders = kept_orders(monkeypatch, session)
 
     await cb.replace_owned_tasks(
         session,
@@ -546,6 +569,7 @@ async def test_a_replace_appends_the_new_versions_drops_the_rest_and_marks_both(
     )
 
     assert placed(session) == [(6, new.task_id, new.digest)]
+    assert orders == {(kept.task_id, new.task_id)}
     assert follows.asked == [{new.task_id, old.task_id}]
     assert follows.marked == [
         (held, {new.task_id: ("acme", "new"), old.task_id: ("acme", "old")})
