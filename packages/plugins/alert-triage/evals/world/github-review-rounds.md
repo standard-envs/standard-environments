@@ -84,8 +84,8 @@ Checks a real `bot/` pull request carries in this repository: `Code review / rev
 - **`state` and `isDraft`:** the pull request's own.
 - **`mergeStateStatus`:** git's merge test of the head into its base's tip (`git merge-tree --write-tree`, the test behind the verifier's `merges_cleanly`). A clean merge is `CLEAN` and a conflict is `DIRTY`. It is `UNKNOWN` when git cannot tell (before 2.38), when the base or head branch is gone, and for a merged pull request. GitHub answered this way on 2026-12-03: merged pull request 3286 read `UNKNOWN`, and closed 2791 still read `CLEAN`. The fake never gives `BEHIND`, `BLOCKED`, `UNSTABLE`, `HAS_HOOKS` or `DRAFT`.
 - **`reviewThreads`:** the threads above, in one page with its `pageInfo`.
-- **`statusCheckRollup`:** null on every commit. The world holds no checks; that is the fake's own choice. GitHub's schema makes the field nullable (introspected on 2026-12-03), which is how a commit with no checks reads. So no check blocks `ready` in the eval.
-- **`commits(last:1)`:** answered with every commit, oldest first, since no argument is applied (`github-git-and-cli.md`). The gate reads the commit's oid only to see that the head did not move between pages, and every rollup is null, so it reaches the same result.
+- **`statusCheckRollup`:** null on every commit. The world holds no checks; that is the fake's own choice. GitHub's schema makes the field nullable (introspected on 2026-12-03); no commit without checks was recorded. So no check blocks `ready` in the eval.
+- **`commits(last:1)`:** answered with every commit, oldest first, since no argument is applied (`github-git-and-cli.md`). The gate reads the commit's oid only to see that the head did not move between pages, and every rollup is null, so its verdict is the one it would give with only the head commit.
 - **Shape:** held to GitHub's answer for pull request 3290 (`tests/data/gh/gate.json`, below), with the rollup set to null. `tests/test_eval_fake_github_gate.py` sends the query through the world's router to the plugin's own `finish._review_state` and `_ready_blockers`. An open, clean pull request with no open thread has no blocker. A conflict reads `DIRTY`, a merge test git cannot run reads `UNKNOWN`, and one open thread is a blocker until it is resolved.
 
 ## Codex's summary card (STA-301)
@@ -109,7 +109,7 @@ Checks a real `bot/` pull request carries in this repository: `Code review / rev
 ## Recorded bodies we hold
 - `tests/data/gh/review-*.json` and `rest-review*.json`, recorded 2026-11-14 from pull request 1864 with the kit's `get-pr-comments` and `resolve-pr-thread` and two `gh api` reads: the three GraphQL reads, a resolve of a thread that was already resolved, the reviews list and one reply. Lists are cut to two items and every `body` and `diff_hunk` is replaced.
 - `tests/data/gh/gate.json`, recorded 2026-12-03 with `gh api graphql` and `finish.py`'s `GATE_QUERY` against pull request 3290 (open, `CLEAN`): its threads and check contexts cut to two.
-- Not recorded: the reply `POST`'s own answer, a `PATCH`, any refusal, and a check run as the world would serve one.
+- Not recorded: the reply `POST`'s own answer, a `PATCH`, any refusal, and a check run apart from the two in `gate.json`'s rollup.
 - `tests/test_codex_watch.py:15-19,83-107` holds hand-written summary bodies with the row layout `| **Code Review** | Done | \`abcdef1\` |`. They are not recordings.
 - `tests/data/gh/codex-summary.json`, recorded 2026-12-02 with `gh api graphql` from pull request 3210's Codex summary comment: four of its 36 edits, each body whole. The shell watcher ends a round only on the finished one (`test_codex_watch.py`), and the verifier's `babysat_reviews_on_head` is met only on it.
 - Two real pull requests show what reviewers post on a `bot/` branch: #1822 (no thread, one remark as a top-level comment) and #1826 (two threads, one declined with evidence and one fixed). Their text is on GitHub, not in this repository.

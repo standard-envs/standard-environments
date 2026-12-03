@@ -302,7 +302,7 @@ class Gh:
                         "oid": commit["oid"],
                         "committedDate": commit["committed"],
                         "authoredDate": commit["authored"],
-                        # The world holds no checks, and GitHub gives a commit with none a null rollup.
+                        # The world holds no checks; GitHub's schema lets a commit's rollup be null.
                         "statusCheckRollup": None,
                     }
                 }
@@ -398,8 +398,8 @@ class Gh:
         return {"repository": {**self._repository(repo), "pullRequests": {"nodes": nodes}}}, {"repo": repo}
 
     def _by_number(self, viewer: Mapping[str, Any], asked: Mapping[str, Any]) -> tuple[Any, dict[str, Any]]:
-        """One pull request by its number, which `gh` sends as `pr_number`, the kit's round as `pr` and `finish
-        report`'s gate as `number`, on the repository each names as `repo` and the gate as `name`."""
+        """One pull request by number: `pr_number` from `gh`, `pr` from the kit's round, `number` from `finish
+        report`'s gate. The gate names the repository `name`, where the others send `repo`."""
         repo = self._repo(viewer, asked.get("owner"), asked.get("repo", asked.get("name")), {"repository": None})
         number = asked.get("pr_number", asked.get("pr", asked.get("number")))
         if type(number) is not int:
