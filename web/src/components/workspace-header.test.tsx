@@ -67,6 +67,12 @@ describe("WorkspaceHeader slim line (STA-291)", () => {
     expect(row).not.toHaveClass("gap-y-3");
   });
 
+  it("lets a long unbroken title shrink to its column so it wraps instead of being clipped", () => {
+    render(<WorkspaceHeader title={"very-long-benchmark-name".repeat(6)} />);
+
+    expect(screen.getByRole("heading")).toHaveClass("min-w-0", "break-words");
+  });
+
   it("gives the description as the title's tooltip and renders no paragraph", () => {
     render(<WorkspaceHeader title="Harnesses" description="Explore the code. Make it your own." />);
 

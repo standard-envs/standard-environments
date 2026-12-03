@@ -44,7 +44,7 @@ export function WorkspaceHeader({
           {/* Review finding (tooltip-only blurb) shown invalid: STA-291's ruling made a page's fixed blurb
               its title tooltip; text read from page data stays visible under the header. */}
           {title ? (
-            <h1 title={description} className="break-words text-base font-semibold tracking-[-0.025em] text-text">
+            <h1 title={description} className="min-w-0 break-words text-base font-semibold tracking-[-0.025em] text-text">
               {title}
             </h1>
           ) : null}
