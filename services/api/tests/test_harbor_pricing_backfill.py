@@ -5,10 +5,15 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from unittest.mock import AsyncMock, Mock
 from uuid import UUID
+
+import httpx
+import pytest
 
 from ge_api.cli import build_parser
 from ge_api.db.tables import Trial
+from ge_api.services import harbor_pricing_backfill as backfill
 from ge_core.harbor.trajectory_metrics import (
     RETAINED_METRICS_KEY,
     summarize_trajectories,
@@ -18,6 +23,16 @@ from ge_core.models.market import CredentialSource
 from ge_core.models.trial import CostMeasurementSource
 
 COSTED_ID = UUID("0c0c0c0c-1111-4222-8333-444444444444")
+JOB_ID = UUID("0b0b0b0b-1111-4222-8333-444444444444")
+USER_ID = "00000000-0000-4000-8000-000000000001"
+MODEL = "fixture-model"
+PUBLISHED_RATES = {
+    MODEL: {
+        "input_cost_per_token": 0.000001,
+        "output_cost_per_token": 0.000002,
+        "cache_read_input_token_cost": 0.0000002,
+    }
+}
 
 # Trial 046fe6f2 (gemini-4-argon, agy 1.4.0, 2026-10-17) as ingestion stored it.
 ARGON_TOKENS = (18_376_771, 17_218_461, 44_016)
@@ -70,6 +85,7 @@ def _trial(
     return Trial(
         trial_id=trial_id,
         trial_name=f"trial-{trial_id.hex[:6]}",
+        job_id=JOB_ID,
         task_name="acme/widget",
         agent_name="antigravity-cli",
         model_name=model,
@@ -81,8 +97,24 @@ def _trial(
             CostMeasurementSource.HARBOR_CONTEXT if cost is not None else None
         ),
         credential_source=CredentialSource.UNKNOWN,
+        submitted_by=USER_ID,
         harbor_payload={RETAINED_METRICS_KEY: _ingested_summary(cost)},
     )
+
+
+def _session(trials: list[Trial], stale: list[Trial] | None = None) -> AsyncMock:
+    """Return query results for the trial scan and stale-summary repair."""
+    session = AsyncMock()
+    session.scalars = AsyncMock(side_effect=[trials, stale or []])
+    session.get = AsyncMock(return_value=None)
+    session.add = Mock()
+    return session
+
+
+async def _persist_payload(_session: object, trial: Trial, values: dict) -> bool:
+    """Apply the key patch in memory as the persistence boundary would."""
+    trial.harbor_payload.update(values)
+    return True
 
 
 def test_operator_names_the_agent_and_can_preview() -> None:
@@ -112,3 +144,154 @@ def test_import_applies_litellm_policy_before_litellm_loads() -> None:
         check=True,
     )
     assert out.stdout.split() == ["PRODUCTION", "true"]
+
+
+def test_runner_price_map_rejects_http_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A valid JSON body does not make an HTTP error response a price map."""
+    url = "https://pricing.example.test/map.json"
+    response = httpx.Response(
+        503,
+        json={MODEL: {"input_cost_per_token": 0.000001}},
+        request=httpx.Request("GET", url),
+    )
+    monkeypatch.setattr(backfill.litellm, "model_cost_map_url", url)
+    monkeypatch.setattr(backfill.httpx, "get", lambda *args, **kwargs: response)
+
+    with pytest.raises(httpx.HTTPStatusError):
+        backfill.fetch_runner_price_map()
+
+
+async def test_zero_rate_is_unpriced_for_positive_token_counts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A resolved zero-rate entry must not create a measured zero cost."""
+    monkeypatch.setattr(backfill.litellm, "model_cost", {})
+    trial = _trial(COSTED_ID, MODEL)
+    session = _session([trial])
+    monkeypatch.setattr(backfill, "patch_payload", _persist_payload)
+
+    report = await backfill.backfill_harbor_pricing(
+        session,
+        agent_name="antigravity-cli",
+        price_map={MODEL: {"input_cost_per_token": 0.0, "output_cost_per_token": 0.0}},
+    )
+
+    assert report.scanned == report.skipped_unpriced == 1
+    assert report.updated == report.would_update == 0
+    assert trial.cost_usd is None
+    assert trial.cost_measurement_source is None
+
+
+async def test_dry_run_reports_pricing_without_writing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A preview counts a priced trial without changing its stored values."""
+    monkeypatch.setattr(backfill.litellm, "model_cost", {})
+    trial = _trial(COSTED_ID, MODEL)
+    before = dict(trial.harbor_payload[RETAINED_METRICS_KEY])
+    session = _session([trial])
+    monkeypatch.setattr(backfill, "patch_payload", _persist_payload)
+
+    report = await backfill.backfill_harbor_pricing(
+        session,
+        agent_name="antigravity-cli",
+        price_map=PUBLISHED_RATES,
+        dry_run=True,
+    )
+
+    assert report.scanned == report.would_update == 1
+    assert report.updated == 0
+    assert trial.cost_usd is None
+    assert trial.cost_measurement_source is None
+    assert trial.harbor_payload[RETAINED_METRICS_KEY] == before
+    session.add.assert_not_called()
+
+
+async def test_summary_repairs_spend_the_limit_before_pricing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A repaired retained summary uses one unit of the shared change limit."""
+    monkeypatch.setattr(backfill.litellm, "model_cost", {})
+    uncosted = _trial(COSTED_ID, MODEL)
+    stale = _trial(UUID("1c0c0c0c-1111-4222-8333-444444444444"), MODEL, cost=1.25)
+    stale.harbor_payload[RETAINED_METRICS_KEY]["known_cost_usd"] = None
+    stale.harbor_payload[RETAINED_METRICS_KEY]["cost_usd_covered_trajectories"] = 0
+    session = _session([uncosted], [stale])
+    monkeypatch.setattr(backfill, "patch_payload", _persist_payload)
+
+    report = await backfill.backfill_harbor_pricing(
+        session,
+        agent_name="antigravity-cli",
+        price_map=PUBLISHED_RATES,
+        limit=1,
+    )
+
+    assert report.summaries_repaired == 1
+    assert report.scanned == report.would_update == report.updated == 0
+    assert stale.harbor_payload[RETAINED_METRICS_KEY]["known_cost_usd"] == 1.25
+    assert uncosted.cost_usd is None
+
+
+async def test_published_rates_stamp_trial_summary_and_attribution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Published rates override the bundle and reach each stored cost record."""
+    bundled = {
+        MODEL: {
+            "input_cost_per_token": 0.00001,
+            "output_cost_per_token": 0.00002,
+            "cache_read_input_token_cost": 0.000005,
+        }
+    }
+    monkeypatch.setattr(backfill.litellm, "model_cost", bundled)
+    trial = _trial(COSTED_ID, MODEL)
+    session = _session([trial])
+    monkeypatch.setattr(backfill, "patch_payload", _persist_payload)
+
+    report = await backfill.backfill_harbor_pricing(
+        session,
+        agent_name="antigravity-cli",
+        price_map=PUBLISHED_RATES,
+    )
+    assert backfill.litellm.model_cost is bundled
+    # Published rates yield $1.158310 uncached, $3.4436922 cached, and $0.088032 output.
+    expected_cost = 4.6900342
+    summary = trial.harbor_payload[RETAINED_METRICS_KEY]
+    assert report.updated == 1
+    assert trial.cost_usd == pytest.approx(expected_cost)
+    assert trial.cost_measurement_source is CostMeasurementSource.HARBOR_CONTEXT
+    assert summary["known_cost_usd"] == pytest.approx(expected_cost)
+    assert summary["cost_usd_covered_trajectories"] == summary["total_trajectories"]
+    assert session.add.call_count == 1
+    attribution = session.add.call_args.args[0]
+    assert attribution.job_id == JOB_ID
+    assert attribution.user_id == USER_ID
+    assert attribution.model_name == MODEL
+    assert attribution.cost_usd == pytest.approx(expected_cost)
+    assert attribution.n_input_tokens == ARGON_TOKENS[0]
+    assert attribution.n_cache_tokens == ARGON_TOKENS[1]
+    assert attribution.n_output_tokens == ARGON_TOKENS[2]
+    assert attribution.cost_measurement_source is CostMeasurementSource.HARBOR_CONTEXT
+
+
+async def test_pricing_failure_restores_the_original_map(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The price map is restored by identity even when token pricing raises."""
+    bundled = {}
+    monkeypatch.setattr(backfill.litellm, "model_cost", bundled)
+    monkeypatch.setattr(
+        backfill,
+        "aggregate_cost_usd",
+        Mock(side_effect=ValueError("invalid token rate")),
+    )
+    session = _session([_trial(COSTED_ID, MODEL)])
+
+    with pytest.raises(ValueError, match="invalid token rate"):
+        await backfill.backfill_harbor_pricing(
+            session,
+            agent_name="antigravity-cli",
+            price_map=PUBLISHED_RATES,
+        )
+
+    assert backfill.litellm.model_cost is bundled
