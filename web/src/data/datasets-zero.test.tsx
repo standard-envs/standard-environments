@@ -3,6 +3,7 @@ import { renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { createQueryClient } from "@/lib/query-client";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import type { ZeroDatasetPublication } from "@/lib/zero-reads";
 import * as datasetApi from "./dataset-client";
@@ -115,13 +116,6 @@ describe("useDatasets over Zero", /** Cover Library card reads over Zero and RES
         datasetId: APEX_ID,
         name: "mercor/apex-agents",
         signedInScoredRunCount: 12,
-      }),
-      zeroPublication({
-        datasetId: OLD_APEX_ID,
-        name: "mercor/apex-agents",
-        version: "0.9.0",
-        signedInScoredRunCount: 99,
-        isCurrent: false,
       }),
     ];
     const fetch = vi.spyOn(datasetApi, "fetchDatasets");
@@ -272,6 +266,59 @@ describe("useDatasets over Zero", /** Cover Library card reads over Zero and RES
     expect(replica.listEnabled.every(/** Every render disables Zero for a signed-out visitor. */ (enabled) => !enabled)).toBe(true);
     expect(hook.result.current.fromZero).toBe(false);
   });
+
+  it("refreshes cached REST Library cards after live Zero disconnects without adding GETs when Zero is off", /** Losing live Zero must invalidate the pre-Zero 30 s cache, while Zero-off stays cached. */ async () => {
+    const staleCollection: datasetApi.DatasetCollection = {
+      items: [{
+        id: APEX_ID,
+        org: "mercor",
+        name: "mercor/apex-agents",
+        version: "1.0.0",
+        taskCount: 48,
+        scoredRunCount: 1,
+        matchingTaskCount: null,
+        licenseExpression: "Apache-2.0",
+        sourceRevision: "v1.0.0",
+        description: "Financial analysis tasks.",
+        sourcePublishedAt: "2026-06-18T00:00:00.000Z",
+        derived: false,
+      }],
+      total: 1,
+    };
+    const freshCollection: datasetApi.DatasetCollection = {
+      items: [{ ...staleCollection.items[0]!, scoredRunCount: 9 }],
+      total: 1,
+    };
+    const fetch = vi.spyOn(datasetApi, "fetchDatasets")
+      .mockResolvedValueOnce(staleCollection)
+      .mockResolvedValue(freshCollection);
+    const client = createQueryClient();
+    /** Provide production 30 s staleTime defaults. */
+    function ProdWrapper({ children }: { children: ReactNode }) {
+      return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    }
+
+    // Zero off: first REST load is cached across remount with no extra GET.
+    replica.list = undefined;
+    const first = renderHook(/** Read REST when Zero is off. */ () => useDatasets("dev-contributor"), { wrapper: ProdWrapper });
+    await waitFor(/** Wait for initial REST answer. */ () => expect(first.result.current.data?.items[0]?.scoredRunCount).toBe(1));
+    first.unmount();
+    const second = renderHook(/** Remount while Zero stays off. */ () => useDatasets("dev-contributor"), { wrapper: ProdWrapper });
+    expect(second.result.current.data?.items[0]?.scoredRunCount).toBe(1);
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    // Zero takes over with newer live data, then disconnects -> must refetch REST immediately.
+    replica.list = [zeroPublication({ signedInScoredRunCount: 9 })];
+    second.rerender();
+    expect(second.result.current.fromZero).toBe(true);
+    expect(second.result.current.data?.items[0]?.scoredRunCount).toBe(9);
+
+    replica.list = undefined;
+    second.rerender();
+    await waitFor(/** Losing Zero refetches REST instead of serving the pre-Zero cache. */ () => expect(fetch).toHaveBeenCalledTimes(2));
+    await waitFor(/** Fresh REST response replaces the stale pre-Zero count. */ () => expect(second.result.current.data?.items[0]?.scoredRunCount).toBe(9));
+    client.clear();
+  });
 });
 
 describe("useDataset over Zero", /** Cover canonical benchmark detail header reads over Zero and REST fallback. */ () => {
@@ -362,5 +409,62 @@ describe("useDataset over Zero", /** Cover canonical benchmark detail header rea
     await waitFor(/** Visitor receives REST public count. */ () => expect(visitor.result.current.data?.scoredRunCount).toBe(2));
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(replica.detailCalls.at(-1)).toEqual({ datasetId: APEX_ID, enabled: false });
+  });
+
+  it("refreshes a cached REST detail header after live Zero disconnects without adding GETs when Zero is off", /** Losing live Zero must invalidate the pre-Zero 30 s detail cache, while Zero-off stays cached. */ async () => {
+    const staleDetail: datasetApi.DatasetDetail = {
+      id: APEX_ID,
+      org: "mercor",
+      name: "mercor/apex-agents",
+      version: "1.0.0",
+      taskCount: 48,
+      scoredRunCount: 1,
+      matchingTaskCount: null,
+      licenseExpression: "Apache-2.0",
+      sourceRevision: "v1.0.0",
+      description: "Financial analysis tasks.",
+      sourcePublishedAt: "2026-06-18T00:00:00.000Z",
+      derived: false,
+      provenance: {
+        sourceUpstream: "https://example.com/apex-agents",
+        sourceRevisionKind: "release",
+        sourceRevisionValue: "v1.0.0",
+        sourceDigest: null,
+        converterName: "harbor-convert",
+        converterVersion: "0.4.0",
+        harborVersion: "0.2.1",
+        licenseExpression: "Apache-2.0",
+        licenseSource: null,
+        notices: [],
+        createdAt: "2026-07-01T12:00:00.000Z",
+      },
+    };
+    const freshDetail: datasetApi.DatasetDetail = { ...staleDetail, scoredRunCount: 9 };
+    const fetch = vi.spyOn(datasetApi, "fetchDataset")
+      .mockResolvedValueOnce(staleDetail)
+      .mockResolvedValue(freshDetail);
+    const client = createQueryClient();
+    /** Provide production 30 s staleTime defaults. */
+    function ProdWrapper({ children }: { children: ReactNode }) {
+      return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    }
+
+    replica.detail = undefined;
+    const first = renderHook(/** Read REST detail when Zero is off. */ () => useDataset(APEX_ID, "dev-contributor"), { wrapper: ProdWrapper });
+    await waitFor(/** Wait for initial REST detail. */ () => expect(first.result.current.data?.scoredRunCount).toBe(1));
+    first.unmount();
+    const second = renderHook(/** Remount while Zero stays off. */ () => useDataset(APEX_ID, "dev-contributor"), { wrapper: ProdWrapper });
+    expect(second.result.current.data?.scoredRunCount).toBe(1);
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    replica.detail = zeroPublication({ signedInScoredRunCount: 9 });
+    second.rerender();
+    expect(second.result.current.data?.scoredRunCount).toBe(9);
+
+    replica.detail = undefined;
+    second.rerender();
+    await waitFor(/** Losing Zero refetches REST instead of serving the stale cached detail. */ () => expect(fetch).toHaveBeenCalledTimes(2));
+    await waitFor(/** Fresh REST detail replaces the stale pre-Zero count. */ () => expect(second.result.current.data?.scoredRunCount).toBe(9));
+    client.clear();
   });
 });

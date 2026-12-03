@@ -64,8 +64,7 @@ function datasetSummaryFromZero(row: ZeroDatasetPublication): DatasetSummary | u
 export function datasetCollectionFromZero(
   rows: readonly ZeroDatasetPublication[],
 ): DatasetCollection | undefined {
-  const current = rows.filter(/** Exclude historical rows present in the client table from `datasets.get`. */ (row) => row.isCurrent);
-  const ordered = [...current].sort(comparePublications);
+  const ordered = [...rows].sort(comparePublications);
   const items: DatasetSummary[] = [];
   for (const row of ordered) {
     const summary = datasetSummaryFromZero(row);

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 from uuid import UUID
 
@@ -217,16 +217,48 @@ async def returned_fork_families(
     return {(org, name) for org, name in rows.all()}
 
 
+async def _run_startup_reconcile_pass[T](
+    sessions: async_sessionmaker[AsyncSession],
+    *,
+    caller: str,
+    lock_name: str,
+    drift_stmt: sa.Select[tuple[T]],
+    repair: Callable[[AsyncSession, T], Awaitable[int]],
+) -> int:
+    """Run one advisory-locked startup drift scan and per-item repair pass."""
+    bind = sessions.kw.get("bind")
+    if bind is None:
+        raise RuntimeError(f"{caller} requires a bound sessionmaker")
+    lock_key = sa.func.hashtext(lock_name)
+    # Pin one connection through lock, scan, repairs, and unlock.
+    async with bind.connect() as conn:
+        acquired = bool(
+            await conn.scalar(sa.select(sa.func.pg_try_advisory_lock(lock_key)))
+        )
+        if not acquired:
+            await conn.rollback()
+            return 0
+        try:
+            drifted = list((await conn.scalars(drift_stmt)).all())
+            # End the read tx while keeping `conn` checked out for the unlock.
+            await conn.rollback()
+            updated = 0
+            for item in drifted:
+                async with sessions(bind=conn) as session:
+                    updated += await repair(session, item)
+                    await session.commit()
+            return updated
+        finally:
+            # Clear any aborted transaction state before releasing the session lock.
+            await conn.rollback()
+            await conn.execute(sa.select(sa.func.pg_advisory_unlock(lock_key)))
+            await conn.commit()
+
+
 async def refresh_all_publication_run_counts(
     sessions: async_sessionmaker[AsyncSession],
 ) -> int:
     """Reconcile drifted publication counts once at startup, one publication per tx."""
-    bind = sessions.kw.get("bind")
-    if bind is None:
-        raise RuntimeError(
-            "refresh_all_publication_run_counts requires a bound sessionmaker"
-        )
-    lock_key = sa.func.hashtext("ge.publication_ranking.startup")
     counts = publication_shared_counts_select().subquery("recounted_publications")
     pub = CanonicalDatasetPublication
     drift_stmt = (
@@ -244,31 +276,18 @@ async def refresh_all_publication_run_counts(
         )
         .order_by(pub.dataset_id.asc())
     )
-    # Pin one connection through lock, scan, repairs, and unlock.
-    async with bind.connect() as conn:
-        acquired = bool(
-            await conn.scalar(sa.select(sa.func.pg_try_advisory_lock(lock_key)))
-        )
-        if not acquired:
-            await conn.rollback()
-            return 0
-        try:
-            drifted = list((await conn.scalars(drift_stmt)).all())
-            # End the read tx while keeping `conn` checked out for the unlock.
-            await conn.rollback()
-            updated = 0
-            for dataset_id in drifted:
-                async with sessions(bind=conn) as session:
-                    updated += await refresh_publication_run_counts(
-                        session, dataset_ids=[dataset_id]
-                    )
-                    await session.commit()
-            return updated
-        finally:
-            # Clear any aborted transaction state before releasing the session lock.
-            await conn.rollback()
-            await conn.execute(sa.select(sa.func.pg_advisory_unlock(lock_key)))
-            await conn.commit()
+
+    async def _repair_count(session: AsyncSession, dataset_id: UUID) -> int:
+        """Recompute counts for one drifted publication."""
+        return await refresh_publication_run_counts(session, dataset_ids=[dataset_id])
+
+    return await _run_startup_reconcile_pass(
+        sessions,
+        caller="refresh_all_publication_run_counts",
+        lock_name="ge.publication_ranking.startup",
+        drift_stmt=drift_stmt,
+        repair=_repair_count,
+    )
 
 
 async def publication_families_for_name(
@@ -337,12 +356,6 @@ async def reconcile_publication_current_flags(
     """Reconcile drifted `is_current` markers once at startup, one suite per tx."""
     from ge_api.services.lock_order import lock_families
 
-    bind = sessions.kw.get("bind")
-    if bind is None:
-        raise RuntimeError(
-            "reconcile_publication_current_flags requires a bound sessionmaker"
-        )
-    lock_key = sa.func.hashtext("ge.publication_current.startup")
     pub = CanonicalDatasetPublication
     winners = (
         sa.select(pub.name, pub.dataset_id)
@@ -366,38 +379,25 @@ async def reconcile_publication_current_flags(
         .distinct()
         .order_by(pub.name.asc())
     )
-    async with bind.connect() as conn:
-        acquired = bool(
-            await conn.scalar(sa.select(sa.func.pg_try_advisory_lock(lock_key)))
+
+    async def _repair_name(session: AsyncSession, name: str) -> int:
+        """Lock one drifted suite in canonical order and align its `is_current` row."""
+        await session.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:identity, 0))"),
+            {"identity": f"ge:dataset-name:{name}"},
         )
-        if not acquired:
-            await conn.rollback()
-            return 0
-        try:
-            drifted = list((await conn.scalars(drift_stmt)).all())
-            await conn.rollback()
-            updated = 0
-            for name in drifted:
-                async with sessions(bind=conn) as session:
-                    await session.execute(
-                        sa.text(
-                            "SELECT pg_advisory_xact_lock("
-                            "hashtextextended(:identity, 0))"
-                        ),
-                        {"identity": f"ge:dataset-name:{name}"},
-                    )
-                    families = await publication_families_for_name(
-                        session, name, current_only=False
-                    )
-                    if families:
-                        fork_families = await returned_fork_families(session, families)
-                        await lock_families(session, families | fork_families)
-                    updated += await reconcile_publication_current_for_name(
-                        session, name
-                    )
-                    await session.commit()
-            return updated
-        finally:
-            await conn.rollback()
-            await conn.execute(sa.select(sa.func.pg_advisory_unlock(lock_key)))
-            await conn.commit()
+        families = await publication_families_for_name(
+            session, name, current_only=False
+        )
+        if families:
+            fork_families = await returned_fork_families(session, families)
+            await lock_families(session, families | fork_families)
+        return await reconcile_publication_current_for_name(session, name)
+
+    return await _run_startup_reconcile_pass(
+        sessions,
+        caller="reconcile_publication_current_flags",
+        lock_name="ge.publication_current.startup",
+        drift_stmt=drift_stmt,
+        repair=_repair_name,
+    )

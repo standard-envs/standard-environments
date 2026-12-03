@@ -21,6 +21,7 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
  */
 
 import {
+  hashKey,
   type QueryClient,
   type UseQueryResult,
   useInfiniteQuery,
@@ -586,6 +587,30 @@ export function useDatasetFacets(devUserId: string, filters: datasetApi.DatasetF
   });
 }
 
+/** Invalidate a cached REST key once live Zero answers so a later disconnect refetches instead of serving stale 30 s cache. */
+function useInvalidateRestAfterZero(
+  queryKey: readonly unknown[],
+  zeroLive: boolean,
+  restEnabled: boolean,
+): void {
+  const queryClient = useQueryClient();
+  const wasZeroKeyRef = useRef<string | null>(null);
+  const keyHash = hashKey(queryKey);
+  useEffect(() => {
+    if (zeroLive) {
+      wasZeroKeyRef.current = keyHash;
+      void queryClient.invalidateQueries({ queryKey, exact: true, refetchType: "none" });
+      return;
+    }
+    if (wasZeroKeyRef.current === keyHash && restEnabled) {
+      wasZeroKeyRef.current = null;
+      void queryClient.invalidateQueries({ queryKey, exact: true });
+    }
+    // `keyHash` tracks value equality of `queryKey` without re-running on fresh array references.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queryClient, keyHash, zeroLive, restEnabled]);
+}
+
 /** Read Library cards from Zero when unfiltered and signed in, falling back to REST otherwise. */
 export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilters = {}) {
   const isFiltered = datasetApi.datasetFilterParams(filters).size > 0;
@@ -601,8 +626,10 @@ export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilter
   // `DERIVED_CORPUS_ID` only synthesizes when `/datasets` returns 404/405/501 on a
   // pre-datasets server, where `datasets.list` is also absent and Zero falls back.
   const restEnabled = !zeroWaiting && zeroData === undefined;
+  const queryKey = [...queryKeys.datasets(devUserId), filters] as const;
+  useInvalidateRestAfterZero(queryKey, zeroData !== undefined, restEnabled);
   const query = useBenchmarkQuery({
-    queryKey: [...queryKeys.datasets(devUserId), filters],
+    queryKey,
     queryFn: ({ signal }) => datasetApi.fetchDatasets(signal, filters),
     enabled: restEnabled,
   });
@@ -648,8 +675,10 @@ export function useDataset(datasetId: string, devUserId: string) {
   );
   const zeroWaiting = zeroEnabled && zero === ZERO_PENDING;
   const restEnabled = !zeroWaiting && zeroData === undefined;
+  const queryKey = queryKeys.dataset(datasetId, devUserId);
+  useInvalidateRestAfterZero(queryKey, zeroData !== undefined, restEnabled);
   const query = useBenchmarkQuery({
-    queryKey: queryKeys.dataset(datasetId, devUserId),
+    queryKey,
     // `null` rather than `undefined`: TanStack Query treats an `undefined`
     // resolution as a bug and throws, and "the route is not deployed" is a
     // legitimate answer this surface has to render.

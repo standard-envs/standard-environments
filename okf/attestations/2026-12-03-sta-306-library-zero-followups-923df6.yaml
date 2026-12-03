@@ -1,0 +1,30 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent9/sta-306-library-zero-followups"
+  at: "2026-12-03T01:29:25.133400Z"
+  kind: reread
+  status: pass
+  method: "Updated the Benchmark Library paragraph to match useInvalidateRestAfterZero in web/src/data/hooks.ts (live-Zero invalidation for disconnect refetch without extra GETs when Zero is off); rest of note not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-306-library-zero-followups"
+  at: "2026-12-03T01:29:27.925730Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-306 follow-ups touch only publication_ranking startup helper extraction, datasets-zero cleanup, and useDatasets/useDataset disconnect invalidation in hooks.ts; checked these dependent notes are unaffected by useInvalidateRestAfterZero and _run_startup_reconcile_pass. Bodies not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9/sta-306-library-zero-followups"
+  at: "2026-12-03T01:29:27.925730Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-306 follow-ups touch only publication_ranking startup helper extraction, datasets-zero cleanup, and useDatasets/useDataset disconnect invalidation in hooks.ts; checked these dependent notes are unaffected by useInvalidateRestAfterZero and _run_startup_reconcile_pass. Bodies not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent9/sta-306-library-zero-followups"
+  at: "2026-12-03T01:29:27.925730Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-306 follow-ups touch only publication_ranking startup helper extraction, datasets-zero cleanup, and useDatasets/useDataset disconnect invalidation in hooks.ts; checked these dependent notes are unaffected by useInvalidateRestAfterZero and _run_startup_reconcile_pass. Bodies not re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent9/sta-306-library-zero-followups"
+  at: "2026-12-03T01:29:27.925730Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-306 follow-ups touch only publication_ranking startup helper extraction, datasets-zero cleanup, and useDatasets/useDataset disconnect invalidation in hooks.ts; checked these dependent notes are unaffected by useInvalidateRestAfterZero and _run_startup_reconcile_pass. Bodies not re-read."

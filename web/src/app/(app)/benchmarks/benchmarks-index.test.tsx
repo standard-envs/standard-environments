@@ -10,12 +10,23 @@ import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-su
 import * as datasetApi from "@/data/dataset-client";
 import * as modelGroupsApi from "@/data/leaderboard-model-groups";
 import * as identityStore from "@/lib/identity-store";
+import type { ZeroDatasetPublication } from "@/lib/zero-reads";
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
 import { openWithRetainedFailure } from "@/test/retained-failure";
 
 import { publishedLine } from "./benchmarks-index";
 import BenchmarksPage from "./page";
+
+const zeroReplica = vi.hoisted(/** Control Zero Library rows without altering REST tests. */ () => ({
+  list: undefined as ZeroDatasetPublication[] | undefined,
+}));
+
+vi.mock("@/lib/zero-reads", /** Stub only `useZeroDatasets` so existing REST tests stay unchanged. */ async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
+  useZeroDatasets: /** Return controlled replica rows when enabled. */ (enabled: boolean) =>
+    enabled ? zeroReplica.list : undefined,
+}));
 
 /** Render the benchmark index with an inspectable query client. */
 function renderPage() {
@@ -75,6 +86,7 @@ function collection(...items: DatasetSummary[]) {
 }
 
 beforeEach(() => {
+  zeroReplica.list = undefined;
   window.history.replaceState(null, "", "/benchmarks");
   vi.spyOn(datasetApi, "fetchDatasetFacets").mockResolvedValue({ domains: [], capabilities: [], categories: [] });
   vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([]);
@@ -411,6 +423,48 @@ describe("BenchmarksPage", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByText("2 benchmarks")).toBeInTheDocument();
     expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it("omits REST freshness controls for Zero-backed cards and keeps them on REST", /** Guard `fromZero` suppression of `<BenchmarkFreshness>` at the index level. */ async () => {
+    const fetch = vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+    zeroReplica.list = [{
+      datasetId: APEX_AGENTS.id,
+      name: "mercor/apex-agents",
+      version: "1.0.0",
+      sourceRevisionKind: "release",
+      sourceRevisionValue: "abc1234",
+      converterName: "harbor-convert",
+      converterVersion: "0.4.0",
+      harborVersion: "0.2.1",
+      sourceUpstream: "https://example.com/apex-agents",
+      sourceDigest: null,
+      sourcePublishedAt: Date.parse("2026-06-18T21:09:53Z"),
+      licenseExpression: "CC-BY-4.0",
+      licenseSource: null,
+      notices: [],
+      createdAt: Date.parse("2026-07-01T12:00:00Z"),
+      signedInScoredRunCount: 3,
+      isCurrent: true,
+      dataset: {
+        datasetId: APEX_AGENTS.id,
+        name: "mercor/apex-agents",
+        org: "mercor",
+        taskCount: 480,
+        description: APEX_AGENTS.description,
+      },
+    }];
+
+    const zeroView = renderPage();
+    expect(await screen.findByRole("heading", { level: 2, name: "Apex Agents" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Refresh now" })).not.toBeInTheDocument();
+    expect(fetch).not.toHaveBeenCalled();
+    zeroView.unmount();
+
+    zeroReplica.list = undefined;
+    renderPage();
+    expect(await screen.findByRole("heading", { level: 2, name: "Apex Agents" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Refresh now" })).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it("reports a failure as an alert rather than an empty index", async () => {
