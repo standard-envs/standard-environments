@@ -1068,9 +1068,8 @@ _TOO_DEEP = (
 
 def _writes(**reads: Any) -> Any:
     """A session of mocks for the write path; *reads* replace a mock's answer."""
-    # Statements run on these mocks but their targets (where, order_by, with_for_update)
-    # are not asserted, because SQL text is never asserted here: a swapped clause is
-    # a review catch, not a test one.
+    # SQL text is never asserted here, so a swapped where, order_by or with_for_update
+    # on these mocks is a review catch, not a test one.
     session = SimpleNamespace(
         scalar=AsyncMock(return_value=uuid4()),
         execute=AsyncMock(),
@@ -1227,19 +1226,31 @@ async def test_a_file_is_copied_a_batch_at_a_time_and_counts_once_its_row_lands(
 
 
 @pytest.mark.parametrize(
-    ("kind", "chunks", "written", "reason"),
+    ("kind", "path", "chunks", "written", "reason"),
     [
-        ("log", ["abcd", "efgh", b"\x89PNG"], 2, "not a text file"),
-        ("trajectory", _pieces(_TOO_DEEP, 4_000), 0, "recursion depth"),
+        (
+            "log",
+            f"{TRIAL}/trial.log",
+            ["abcd", "efgh", b"\x89PNG"],
+            2,
+            "not a text file",
+        ),
+        (
+            "trajectory",
+            f"{TRIAL}/agent/trajectory.json",
+            _pieces(_TOO_DEEP, 4_000),
+            0,
+            "recursion depth",
+        ),
     ],
 )
 async def test_a_file_that_will_not_parse_keeps_no_rows_and_is_logged(
-    monkeypatch, caplog, kind, chunks, written, reason
+    monkeypatch, caplog, kind, path, chunks, written, reason
 ):
     """Rows written so far go, the copy goes on without the file, a warning names it."""
     monkeypatch.setattr(trial_records, "TEXT_CHUNK_CHARS", 4)
     monkeypatch.setattr(trial_records, "BATCH_CHARS", 4)
-    row, trial_id = _file(f"{TRIAL}/agent/trajectory.json"), uuid4()
+    row, trial_id = _file(path), uuid4()
     resolved = _serve(monkeypatch, row, chunks)
     session = _writes()
     _finished(monkeypatch, *[_trial_and_job()] * written)
