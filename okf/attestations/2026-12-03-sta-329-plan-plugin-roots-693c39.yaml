@@ -1,0 +1,6 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-329-plan-plugin-roots"
+  at: "2026-12-03T09:37:13.018353Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because cli/tests/test_ci_gate.py changed. Searched the runbook for ci_test_plan, partition, plugin, dispatch, test_ci_gate, FULL_MATRIX and unmapped: its plugin and shard passages describe the local pre-push selection, which this PR does not change; the note was not otherwise re-read."

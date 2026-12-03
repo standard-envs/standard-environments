@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts import run_touched_tests
+from scripts import run_touched_tests, surface_map
 from scripts.ci_test_paths import collected_weights, shard_paths
 from scripts.ci_test_plan import plan
 
@@ -31,12 +31,23 @@ def test_python_shards_cover_every_configured_suite_exactly_once():
         step["run"] for step in job["steps"] if step.get("name") == "Python tests"
     )
     assert "pytest -c pyproject.toml " in command
-    expected = {
-        str(path)
-        for root in roots
-        for pattern in ("test_*.py", "*_test.py")
-        for path in Path(root).rglob(pattern)
-    }
+
+    def runnable(roots: list[str]) -> set[str]:
+        """Every runnable test file under *roots*."""
+        return {
+            str(path)
+            for root in roots
+            for pattern in ("test_*.py", "*_test.py")
+            for path in Path(root).rglob(pattern)
+        }
+
+    gate_roots = [str(root.relative_to(ROOT)) for root in surface_map.test_roots(ROOT)]
+    expected = runnable(gate_roots)
+    assert runnable(roots) <= expected
+    plugins = [
+        str(path.relative_to(ROOT)) for path in ROOT.glob("packages/plugins/*/tests")
+    ]
+    assert runnable(plugins) <= expected
     selected = []
     for shard in matrix:
         selected.extend(
@@ -387,6 +398,18 @@ def test_shared_python_configuration_selects_its_readers_but_not_web():
     assert selected["matrix"] == plan(readers)["matrix"]
     assert selected["mode"] == "touched PR surfaces"
     assert not selected["web"]
+
+
+def test_a_plugin_test_selects_its_own_plugin_suite_without_going_full():
+    """A plugin's tests are a planned surface, so changing one runs that plugin's
+    suite alone instead of failing over to every suite."""
+    selected = plan(["packages/plugins/alert-triage/tests/test_eval_world_sources.py"])
+    assert selected["mode"] == "touched PR surfaces"
+    assert selected["unmapped"] == []
+    assert selected["python"] is True
+    assert selected["matrix"]["include"] == [
+        {"surface": "plugins", "paths": "packages/plugins/alert-triage/tests"}
+    ]
 
 
 def test_unknown_source_fails_over_to_full_coverage():
