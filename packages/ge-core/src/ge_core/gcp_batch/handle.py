@@ -138,8 +138,7 @@ class GcpBatchHandle(BaseModel):
     #: Per-job boot disk (GB); None reads the settings default (pre-415 handles).
     boot_disk_gb: int | None = None
     #: The grader's disk when the agent tree it stores needs more than `boot_disk_gb`.
-    # No schema bump, as for `grader_machine_type`: a rolled-back worker ignores it and
-    # grades on `boot_disk_gb`, as every job did before.
+    # No schema bump: a rolled-back worker ignores it and grades on `boot_disk_gb`.
     grader_boot_disk_gb: int | None = None
     provisioning_model: str | None = None
     #: Phase -> `maxRunDuration` from the task's declared clocks; absent: the default.

@@ -124,7 +124,7 @@ async def test_trees_in_the_cas_with_no_cas_client_are_refused_not_misread(
     clients = replace(await h._clients(), tree_cas=None)  # noqa: SLF001
 
     with pytest.raises(RuntimeError, match="shared CAS"):
-        h.runner._tree_store(clients, typed)  # noqa: SLF001
+        h.runner._tree_store(clients, typed.trees, typed.job_id)  # noqa: SLF001
 
 
 @pytest.mark.parametrize("version", [2, 3, 4, 5, 6, 7, 8])
@@ -303,7 +303,11 @@ async def test_a_handle_naming_another_cas_is_refused_not_read_from_this_one(
     )
 
     with pytest.raises(RuntimeError, match="old-cas"):
-        h.runner._tree_store(await h._clients(), typed)  # noqa: SLF001
+        h.runner._tree_store(  # noqa: SLF001
+            await h._clients(),  # noqa: SLF001
+            typed.trees,
+            typed.job_id,
+        )
 
 
 async def test_a_legacy_handle_reads_its_trees_only_from_the_cas(
@@ -315,7 +319,7 @@ async def test_a_legacy_handle_reads_its_trees_only_from_the_cas(
     typed = _typed(await _as_legacy(h, await h.launch(h.spec())))
     clients = await h._clients()  # noqa: SLF001
 
-    store = h.runner._tree_store(clients, typed)  # noqa: SLF001
+    store = h.runner._tree_store(clients, typed.trees, typed.job_id)  # noqa: SLF001
 
     assert store is clients.tree_cas
 

@@ -1025,20 +1025,20 @@ class GcpBatchRunner:
         )
 
     def _tree_store(
-        self, clients: GcpBatchClients, typed: GcpBatchHandle
+        self, clients: GcpBatchClients, trees: CasLocation | None, job_id: UUID
     ) -> ObjectStorage:
-        """The shared CAS holding the handle's trees; a pre-U9 job's trees were copied
+        """The shared CAS holding a handle's *trees*; a pre-U9 job's trees were copied
         into it, so no job reads trees from the batch bucket."""
-        location = tree_location(typed.trees, cas=self._task_cas)
+        location = tree_location(trees, cas=self._task_cas)
         if clients.tree_cas is None:
             raise RuntimeError(
-                f"job {typed.job_id} keeps its trees in the shared CAS "
+                f"job {job_id} keeps its trees in the shared CAS "
                 f"({location.bucket}) and this worker has no client for it"
             )
         if location != self._task_cas:
             # The handle's record wins; this worker's CAS client reads only its bucket.
             raise RuntimeError(
-                f"job {typed.job_id} keeps its trees in {location.bucket}, not this "
+                f"job {job_id} keeps its trees in {location.bucket}, not this "
                 f"worker's CAS ({self._task_cas.bucket if self._task_cas else None})"
             )
         return clients.tree_cas
@@ -3077,25 +3077,42 @@ class GcpBatchRunner:
         """The VM need and disk `submit` gives *spec*, for a group's quota check; None
         when its shape is refused or a read fell back to a default, so none is kept."""
         kwargs = dict(spec.environment_kwargs)
-        regrade = _foreign_regrade_reference(spec.harbor_job_config) is not None
+        regrade = _foreign_regrade_reference(spec.harbor_job_config)
         try:
             shape = await self._submit_shape(
                 spec,
                 self._task_digests(spec.harbor_job_config),
                 await self._launch_images(kwargs),
                 kwargs,
-                agent_runs=not regrade,
+                agent_runs=regrade is None,
             )
         except GcpBatchRefused:
             return None
         # An unread need is not kept, so its sibling counts at the group's disk as on
         # main; a partial lower bound would persist under ON CONFLICT DO NOTHING.
-        return shape.need if shape.need_read else None
+        if not shape.need_read:
+            return None
+        if regrade is None:
+            return shape.need
+        # A regrade's only VM is its grader, which stores the source tree it regrades.
+        tree = await self._tree_bytes(
+            self._task_cas, spec.job_id, regrade.source_output_digest
+        )
+        if tree is None:
+            return None
+        disk = grader_boot_disk_gb(
+            shape.boot_disk_gb, tree, cap=self._settings.boot_disk_gb_max
+        )
+        return shape.need if disk is None else replace(shape.need, boot_disk_gb=disk)
 
     async def handle_boot_disk(self, job_id: UUID) -> int | None:
-        """The boot disk *job_id*'s handle launches with; None before it has one."""
+        """The boot disk *job_id*'s handle launches with, a regrade-only job's being its
+        grader's as it runs no agent; None before it has a handle."""
         typed = await self.read_typed_handle(job_id)
-        return None if typed is None else self._boot_disk_of(typed, BatchPhase.AGENT)
+        if typed is None:
+            return None
+        phase = BatchPhase.GRADER if typed.regrade_source_job_id else BatchPhase.AGENT
+        return self._boot_disk_of(typed, phase)
 
     async def handle_launch_type(self, job_id: UUID) -> tuple[str, bool] | None:
         """The type *job_id*'s handle launches its agent on, and whether its task sized
@@ -3431,24 +3448,40 @@ class GcpBatchRunner:
 
     async def _grader_disk(self, typed: GcpBatchHandle) -> int | None:
         """The grader's disk from the size of the agent tree it stores; None keeps the
-        job's disk, as does a tree whose manifest cannot be read."""
+        job's disk, as do no tree and a missing or corrupt manifest."""
         digest = typed.agent.output_digest
         if digest is None:
             return None
-        try:
-            store = self._tree_store(await self._c(), typed)
-            raw = await read_layer_manifest(store, digest)
-            tree_bytes = tree_resources(decode_layer_manifest(raw))["logical_bytes"]
-        except Exception:  # noqa: BLE001 -- the grader's own read reports a bad tree
-            logger.warning(
-                "agent tree of %s unreadable; grader keeps the job's disk", typed.job_id
-            )
+        tree = await self._tree_bytes(typed.trees, typed.job_id, digest)
+        if tree is None:
             return None
         return grader_boot_disk_gb(
             self._boot_disk_of(typed, BatchPhase.AGENT),
-            tree_bytes,
+            tree,
             cap=self._settings.boot_disk_gb_max,
         )
+
+    async def _tree_bytes(
+        self, trees: CasLocation | None, job_id: UUID, digest: str
+    ) -> int | None:
+        """The logical bytes of the tree at *digest*; None when its manifest is missing
+        or corrupt, while any other fault raises as every other read here does."""
+        try:
+            raw = await self._provider_read(
+                "cas.read",
+                lambda clients: read_layer_manifest(
+                    self._tree_store(clients, trees, job_id), digest
+                ),
+            )
+            return tree_resources(decode_layer_manifest(raw))["logical_bytes"]
+        except (FileNotFoundError, ValueError) as exc:
+            logger.warning(
+                "tree %s of %s unreadable, so its grader keeps the job's disk: %r",
+                digest,
+                job_id,
+                exc,
+            )
+            return None
 
     def _provisioning_of(self, typed: GcpBatchHandle) -> str:
         return typed.provisioning_model or self._settings.provisioning_model
@@ -4367,7 +4400,7 @@ class GcpBatchRunner:
             phases = [
                 (
                     phase,
-                    self._tree_store(clients, typed),
+                    self._tree_store(clients, typed.trees, typed.job_id),
                     record.output_digest,
                 )
                 for phase, record in records

@@ -419,10 +419,11 @@ def boot_disk_gb(
 
 
 def grader_boot_disk_gb(agent_disk: int, tree_bytes: int, *, cap: int) -> int | None:
-    """The agent's disk plus twice its tree, at most *cap*; None when the tree adds no
-    whole GB, so the grader keeps the agent's disk."""
+    """The agent's disk plus twice its tree, at most *cap*; None when that is no larger
+    than the agent's disk, which the grader then keeps."""
     extra = BOOT_DISK_GRADER_TREE_FACTOR * tree_bytes // GIB
-    return min(agent_disk + extra, cap) if extra else None
+    wanted = min(agent_disk + extra, cap)
+    return wanted if wanted > agent_disk else None
 
 
 def legacy_mb(env: Mapping[str, Any], key: str) -> int:
