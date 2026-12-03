@@ -915,7 +915,14 @@ def test_studio_launch_guide_explains_endpoint_verification_recovery():
     )
 
     assert "reads the owned endpoint again before continuing" in text
-    assert "refuses to continue if the read fails or the endpoint was revoked" in text
+    assert (
+        "refuses to continue if the selected server's read fails "
+        "or the endpoint was revoked"
+    ) in text
+    assert (
+        "shares the alias prefix does not refuse the launch "
+        "when one of those servers confirms the model"
+    ) in text
     assert "Retry launch after a failed read" in text
     assert "select a model from another active endpoint" in text
     assert "no longer available on that endpoint" in text

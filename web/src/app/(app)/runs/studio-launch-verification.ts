@@ -104,6 +104,24 @@ function hasVerifiedAliasForPrefix(
   return false;
 }
 
+const UNRESOLVED_ALIAS_MODEL = "unresolved-alias";
+
+/** Keep a prefix whose renamed alias is still missing so the next launch reads it again. */
+function rememberUnresolvedPrefix(
+  target: Map<string, SupersededStudioRefresh>,
+  prefix: string,
+  lists: readonly (readonly ModelEndpoint[] | undefined)[],
+) {
+  for (const list of lists) {
+    for (const endpoint of list ?? []) {
+      if (endpointPrefix(endpoint.id) !== prefix) continue;
+      const key = `${endpoint.id}:${UNRESOLVED_ALIAS_MODEL}`;
+      if (target.has(key)) continue;
+      target.set(key, { endpointId: endpoint.id, modelId: UNRESOLVED_ALIAS_MODEL, previousAliases: new Set() });
+    }
+  }
+}
+
 /** Build direct model and unresolved-alias matchers for the captured launch targets and judge. */
 function buildLaunchStudioMatcher(
   launchAliases: ReadonlySet<string>,
@@ -118,7 +136,7 @@ function buildLaunchStudioMatcher(
         const model = endpoint.models.find(/** Match any self-hosted alias already present in the snapshot. */ (candidate) => candidate.gatewayAlias === alias);
         if (!model) continue;
         matched = true;
-        if (model.loadOptions) launchModelKeys.add(`${endpoint.id}:${model.modelId}`);
+        launchModelKeys.add(`${endpoint.id}:${model.modelId}`);
       }
     }
     // A roster or judge catalog can expose a renamed Studio alias before the endpoint feed catches up.
@@ -156,7 +174,7 @@ export async function verifyLaunchStudioRefreshes(options: {
   readonly freshRestEndpoints: () => readonly ModelEndpoint[] | undefined;
   readonly saveModelSettings: (aliasGroups: readonly (readonly string[])[]) => Promise<void>;
   readonly pendingStudioRefreshes: ReadonlySet<PendingStudioRefresh>;
-  readonly unverifiedStudioModels: ReadonlyMap<string, SupersededStudioRefresh>;
+  readonly unverifiedStudioModels: Map<string, SupersededStudioRefresh>;
   readonly save: StudioSave;
   readonly stale: () => boolean;
   readonly fetchEndpoint: (endpointId: string) => Promise<ModelEndpoint>;
@@ -190,6 +208,10 @@ export async function verifyLaunchStudioRefreshes(options: {
     launchAliases,
     currentRestEndpoints ? [endpoints, currentRestEndpoints] : [endpoints],
   );
+  for (const [key, entry] of unverifiedStudioModels) {
+    if (entry.modelId !== UNRESOLVED_ALIAS_MODEL) continue;
+    if (!unresolvedAliasesByPrefix.has(endpointPrefix(entry.endpointId))) unverifiedStudioModels.delete(key);
+  }
   await saveModelSettings(launchAliasGroups);
   const unresolvedEndpointsToVerify = new Set<string>();
   for (;;) {
@@ -254,7 +276,8 @@ export async function verifyLaunchStudioRefreshes(options: {
     unresolvedPrefixesToVerify.add(prefix);
     if (!pendingByEndpoint.has(endpointId)) pendingByEndpoint.set(endpointId, []);
     // Prefix collisions can span multiple endpoints; inspect every candidate sharing this prefix.
-    for (const candidate of endpoints) {
+    const candidateEndpoints = currentRestEndpoints ? [...endpoints, ...currentRestEndpoints] : endpoints;
+    for (const candidate of candidateEndpoints) {
       if (endpointPrefix(candidate.id) !== prefix) continue;
       if (!pendingByEndpoint.has(candidate.id) && !save.endpoints.has(candidate.id)) {
         pendingByEndpoint.set(candidate.id, []);
@@ -262,19 +285,37 @@ export async function verifyLaunchStudioRefreshes(options: {
     }
   }
   const revokedUnresolvedPrefixes = new Set<string>();
+  const prefixOnlyReadErrors = new Map<string, unknown>();
   if (pendingByEndpoint.size > 0) {
-    const fetchedEndpoints = await Promise.all(
+    const outcomes = await Promise.all(
       [...pendingByEndpoint.entries()].map(
-        /** Fetch fresh owner detail for each unverified endpoint concurrently. */
-        async ([endpointId, entries]) => ({
-          endpointId,
-          entries,
-          current: await fetchEndpoint(endpointId),
-        }),
+        /** Read each endpoint, and keep a prefix-only failure apart from a selected model's failure. */
+        async ([endpointId, entries]) => {
+          try {
+            return { endpointId, entries, current: await fetchEndpoint(endpointId), error: null as unknown };
+          } catch (error) {
+            return { endpointId, entries, current: null, error };
+          }
+        },
       ),
     );
+    const fetchedEndpoints = [];
+    for (const outcome of outcomes) {
+      const current = outcome.current;
+      if (!current) {
+        if (outcome.entries.length > 0) throw outcome.error;
+        prefixOnlyReadErrors.set(endpointPrefix(outcome.endpointId), outcome.error);
+        continue;
+      }
+      fetchedEndpoints.push({ endpointId: outcome.endpointId, entries: outcome.entries, current });
+    }
     if (stale()) return false;
     for (const { endpointId, entries, current } of fetchedEndpoints) {
+      // A sibling fetched only for the prefix must not abort a launch another server confirms.
+      if (entries.length === 0 && current.revokedAt) {
+        revokedUnresolvedPrefixes.add(endpointPrefix(endpointId));
+        continue;
+      }
       const liveEndpoint = endpoints.find(/** Match this endpoint in the current render snapshot. */ (endpoint) => endpoint.id === endpointId);
       const unresolvedAliases = unresolvedAliasesForEndpoint(endpointId);
       const reconcileSpecs: ReconcileModelSpec[] = entries.map(/** Pair each directly matched unverified model with its live snapshot if present. */ (entry) => ({
@@ -307,9 +348,15 @@ export async function verifyLaunchStudioRefreshes(options: {
     if (!unresolvedAliases) continue;
     for (const alias of unresolvedAliases) {
       if (!hasVerifiedAliasForPrefix(save.endpoints.values(), prefix, alias)) {
+        rememberUnresolvedPrefix(unverifiedStudioModels, prefix, [endpoints, currentRestEndpoints]);
         if (revokedUnresolvedPrefixes.has(prefix)) {
           throw new Error("The Studio endpoint was revoked.");
         }
+        const readError = prefixOnlyReadErrors.get(prefix);
+        // Review finding shown invalid: no successful read contained the alias, so the stored
+        // prefix-only failure is the refusal. A sibling that answered without the alias is not
+        // a confirmation, and a later prefix-only failure is the error kept for that prefix.
+        if (readError) throw readError;
         throw new Error("The Studio model is no longer available on this endpoint. Review the selection and retry launch.");
       }
     }

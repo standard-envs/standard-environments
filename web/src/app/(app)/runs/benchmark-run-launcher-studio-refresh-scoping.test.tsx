@@ -10,6 +10,11 @@ import * as skillOverlaysApi from "@/data/skill-overlays-client";
 import { readLaunchDraft, writeLaunchDraft } from "@/lib/launch-draft";
 
 import { BenchmarkRunLauncher } from "./benchmark-run-launcher";
+import {
+  createStudioSave,
+  recordUnverifiedStudioModel,
+  verifyLaunchStudioRefreshes,
+} from "./studio-launch-verification";
 import { judgeCredential } from "./benchmark-run-launcher.test-support";
 import {
   CREATED_AT,
@@ -571,5 +576,254 @@ describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /*
     } finally {
       h.cleanup();
     }
+  });
+
+  it("launches when a prefix-only sibling read fails and another server confirms the alias", /** A 503 from a server fetched only for the shared prefix must not block a launch another server confirms. */ async () => {
+    const collidingEndpointId = "1a2b3c4d-0000-4000-8000-000000000002";
+    const nemotronA = "sh-1a2b3c4d-nemotron";
+    const nemotronB = "sh-1a2b3c4d-nemotron-q8";
+    const h = setupStudioHarness({
+      detailMode: "held",
+      pick: "judge",
+      initialJudgeAliases: [PREVIOUS_ALIAS, nemotronA, nemotronB],
+      taskCount: 1,
+    });
+    const nemotronOld = {
+      ...h.oldModel, model_id: "nemotron", display_name: "Nemotron",
+      gateway_alias: nemotronA, harbor_model_name: `openai/${nemotronA}`, judge_certified: true,
+    };
+    const nemotronRenamed = {
+      ...nemotronOld, gateway_alias: nemotronB, harbor_model_name: `openai/${nemotronB}`,
+      judge_certified: true, load_options: { ...nemotronOld.load_options, gguf_variant: "Q8_0" },
+    };
+    const ep2Old = { ...h.oldDisplay, label: "Studio Colliding", models: [nemotronOld] };
+    const ep2Renamed = { ...ep2Old, models: [nemotronRenamed] };
+    h.zero.mockReturnValue([
+      {
+        endpointId: ENDPOINT_ID, userId: "dev-contributor", createdAt: Date.parse(CREATED_AT), revokedAt: null,
+        status: "connected", lastSeenAt: null, label: null, display: h.oldDisplay,
+      },
+      {
+        endpointId: collidingEndpointId, userId: "dev-contributor", createdAt: Date.parse(CREATED_AT), revokedAt: null,
+        status: "connected", lastSeenAt: null, label: null, display: ep2Old,
+      },
+    ]);
+    const previousFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", /** Fail every read of the selected server, and confirm the alias from the sibling. */ (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith(`/settings/endpoints/${ENDPOINT_ID}`) && init?.method === "GET") {
+        return Promise.resolve(Response.json({ detail: "Could not read the Studio endpoint." }, { status: 503 }));
+      }
+      if (url.endsWith(`/settings/endpoints/${collidingEndpointId}`) && init?.method === "GET") {
+        return Promise.resolve(Response.json({
+          ...ep2Renamed, endpoint_id: collidingEndpointId, created_at: CREATED_AT,
+          last_seen_at: null, revoked_at: null, status: "connected",
+        }));
+      }
+      return previousFetch(input, init);
+    });
+    try {
+      await h.renderLauncher();
+      await h.editStudioSettings();
+      await act(/** Fail the standalone save so the selected server stays unverified. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+      });
+      await act(/** Pick the alias the sibling owns before Zero shows it there. */ async () => {
+        fireEvent.change(screen.getByRole("combobox", { name: /^judge model/i }), { target: { value: nemotronB } });
+      });
+      await act(/** Launch must submit once the sibling confirms the alias. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Launch run group" }));
+      });
+      expect(h.submit).toHaveBeenCalledOnce();
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it("reads an unresolved alias again on Retry and still refuses while the feed lacks it", /** A finished read that still lacks the renamed alias must stay unverified for the next launch. */ async () => {
+    const h = setupStudioHarness({
+      detailMode: "held",
+      pick: "judge",
+      initialJudgeAliases: [PREVIOUS_ALIAS, CURRENT_ALIAS],
+      taskCount: 1,
+    });
+    let detailCalls = 0;
+    const held = Promise.withResolvers<Response>();
+    const previousFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", /** Hold the save, then keep answering with the old alias. */ (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith(`/settings/endpoints/${ENDPOINT_ID}`) && init?.method === "GET") {
+        detailCalls += 1;
+        if (detailCalls === 1) return held.promise;
+        return Promise.resolve(Response.json({
+          ...h.oldDisplay, endpoint_id: ENDPOINT_ID, created_at: CREATED_AT,
+          last_seen_at: null, revoked_at: null, status: "connected",
+        }));
+      }
+      return previousFetch(input, init);
+    });
+    try {
+      await h.renderLauncher();
+      await h.editStudioSettings();
+      await act(/** Start the save whose detail read the launch will join. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+      });
+      await act(/** Select the renamed alias before the feed has it. */ async () => {
+        fireEvent.change(screen.getByRole("combobox", { name: /^judge model/i }), { target: { value: CURRENT_ALIAS } });
+      });
+      await act(/** Launch waits on the held read. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Launch run group" }));
+      });
+      await act(/** The read finishes on the old alias, so the launch refuses. */ async () => {
+        held.resolve(Response.json({
+          ...h.oldDisplay, endpoint_id: ENDPOINT_ID, created_at: CREATED_AT,
+          last_seen_at: null, revoked_at: null, status: "connected",
+        }));
+      });
+      expect(h.submit).not.toHaveBeenCalled();
+      const callsAfterRefusal = detailCalls;
+      await act(/** Retry while the feed still lacks the alias. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Retry launch" }));
+      });
+      expect(detailCalls).toBeGreaterThan(callsAfterRefusal);
+      expect(h.submit).not.toHaveBeenCalled();
+    } finally {
+      held.resolve(Response.json({ detail: "cleanup" }, { status: 503 }));
+      h.cleanup();
+    }
+  });
+
+  it("waits for a pending refresh of a Studio model that has no load options", /** A model present without load options still has to match a refresh recorded under its previous alias. */ async () => {
+    const h = setupStudioHarness({
+      detailMode: "held",
+      pick: "judge",
+      initialJudgeAliases: [PREVIOUS_ALIAS, CURRENT_ALIAS],
+      taskCount: 1,
+    });
+    const renamedWithoutOptions = { ...h.oldModel, gateway_alias: CURRENT_ALIAS, load_options: null };
+    h.zero.mockReturnValue([{
+      endpointId: ENDPOINT_ID, userId: "dev-contributor", createdAt: Date.parse(CREATED_AT), revokedAt: null,
+      status: "connected", lastSeenAt: null, label: null,
+      display: { ...h.oldDisplay, models: [h.oldModel, renamedWithoutOptions] },
+    }]);
+    const held = Promise.withResolvers<Response>();
+    const previousFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", /** Hold the refresh started under the previous alias. */ (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith(`/settings/endpoints/${ENDPOINT_ID}`) && init?.method === "GET") return held.promise;
+      return previousFetch(input, init);
+    });
+    try {
+      await h.renderLauncher();
+      await h.editStudioSettings();
+      await act(/** Save the previous alias so its refresh stays pending. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+      });
+      await act(/** Select the alias the feed already shows, with no load options. */ async () => {
+        fireEvent.change(screen.getByRole("combobox", { name: /^judge model/i }), { target: { value: CURRENT_ALIAS } });
+      });
+      await act(/** Launch must not submit while that refresh is unsettled. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Launch run group" }));
+      });
+      expect(h.submit).not.toHaveBeenCalled();
+    } finally {
+      held.resolve(Response.json({ detail: "cleanup" }, { status: 503 }));
+      h.cleanup();
+    }
+  });
+
+  it("fetches a prefix collision that is only in the REST snapshot", /** An owner missing from the page list but present in the active REST cache is still read. */ async () => {
+    const collidingEndpointId = "1a2b3c4d-0000-4000-8000-000000000002";
+    const nemotronB = "sh-1a2b3c4d-nemotron-q8";
+    const h = setupStudioHarness({ detailMode: "immediate", pick: "judge", taskCount: 1 });
+    const confirmed = api.endpointFromWire(api.endpointWireSchema.parse({
+      ...h.oldDisplay, label: "Studio Colliding", models: [{
+        ...h.oldModel, model_id: "nemotron", display_name: "Nemotron",
+        gateway_alias: nemotronB, harbor_model_name: `openai/${nemotronB}`, judge_certified: true,
+      }],
+      endpoint_id: collidingEndpointId, created_at: CREATED_AT, last_seen_at: null,
+      revoked_at: null, status: "connected",
+    }));
+    const cached = api.endpointFromWire(api.endpointWireSchema.parse({
+      ...h.oldDisplay, label: "Studio Colliding", endpoint_id: collidingEndpointId,
+      created_at: CREATED_AT, last_seen_at: null, revoked_at: null, status: "connected",
+    }));
+    const page = api.endpointFromWire(api.endpointWireSchema.parse({
+      ...h.oldDisplay, endpoint_id: ENDPOINT_ID, created_at: CREATED_AT,
+      last_seen_at: null, revoked_at: null, status: "connected",
+    }));
+    const unverified = new Map<string, { endpointId: string; modelId: string; previousAliases: Set<string> }>();
+    recordUnverifiedStudioModel(unverified, ENDPOINT_ID, page.models[0]!);
+    const fetchEndpoint = vi.fn(/** Return the renamed alias from the REST-only server and the stale page server otherwise. */ async (endpointId: string) =>
+      endpointId === collidingEndpointId ? confirmed : page);
+    const save = createStudioSave();
+    const verified = await verifyLaunchStudioRefreshes({
+      groups: [[{ harness: "grok-build" }]],
+      judgeBackend: "self-hosted",
+      judgeModel: nemotronB,
+      endpoints: [page],
+      freshRestEndpoints: /** The active REST snapshot holds the colliding server the page list lacks. */ () => [cached],
+      saveModelSettings: async () => undefined,
+      pendingStudioRefreshes: new Set(),
+      unverifiedStudioModels: unverified,
+      save,
+      stale: () => false,
+      fetchEndpoint,
+      applyEndpointDetail: /** Keep the fetched server so the alias check can see it. */ (current, launchSave) => {
+        launchSave?.endpoints.set(current.id, current);
+      },
+    });
+    expect(fetchEndpoint).toHaveBeenCalledWith(collidingEndpointId);
+    expect(verified).toBe(true);
+    h.cleanup();
+  });
+
+  it("launches when a prefix-only sibling is revoked and another server confirms the alias", /** A revoked server fetched only for the shared prefix must not block a launch another server confirms. */ async () => {
+    const revokedEndpointId = "1a2b3c4d-0000-4000-8000-000000000002";
+    const confirmingEndpointId = "1a2b3c4d-0000-4000-8000-000000000003";
+    const nemotronB = "sh-1a2b3c4d-nemotron-q8";
+    const h = setupStudioHarness({ detailMode: "immediate", pick: "judge", taskCount: 1 });
+    const renamed = {
+      ...h.oldModel, model_id: "nemotron", display_name: "Nemotron",
+      gateway_alias: nemotronB, harbor_model_name: `openai/${nemotronB}`, judge_certified: true,
+    };
+    const wire = (endpointId: string, revoked: boolean, withAlias: boolean) => api.endpointFromWire(api.endpointWireSchema.parse({
+      ...h.oldDisplay, label: "Studio Colliding", models: withAlias ? [renamed] : h.oldDisplay.models,
+      endpoint_id: endpointId, created_at: CREATED_AT, last_seen_at: null,
+      status: revoked ? "revoked" : "connected",
+      revoked_at: revoked ? "2026-09-02T11:00:00Z" : null,
+    }));
+    const page = api.endpointFromWire(api.endpointWireSchema.parse({
+      ...h.oldDisplay, endpoint_id: ENDPOINT_ID, created_at: CREATED_AT,
+      last_seen_at: null, revoked_at: null, status: "connected",
+    }));
+    const unverified = new Map<string, { endpointId: string; modelId: string; previousAliases: Set<string> }>();
+    recordUnverifiedStudioModel(unverified, ENDPOINT_ID, page.models[0]!);
+    const fetchEndpoint = vi.fn(/** Serve the revoked sibling and the server that still has the alias. */ async (endpointId: string) => {
+      if (endpointId === revokedEndpointId) return wire(revokedEndpointId, true, true);
+      if (endpointId === confirmingEndpointId) return wire(confirmingEndpointId, false, true);
+      return page;
+    });
+    const save = createStudioSave();
+    const verified = await verifyLaunchStudioRefreshes({
+      groups: [[{ harness: "grok-build" }]],
+      judgeBackend: "self-hosted",
+      judgeModel: nemotronB,
+      endpoints: [page],
+      freshRestEndpoints: /** Both colliding servers are in the active REST snapshot, not the page list. */ () => [
+        wire(revokedEndpointId, false, false),
+        wire(confirmingEndpointId, false, false),
+      ],
+      saveModelSettings: async () => undefined,
+      pendingStudioRefreshes: new Set(),
+      unverifiedStudioModels: unverified,
+      save,
+      stale: () => false,
+      fetchEndpoint,
+      applyEndpointDetail: /** Refuse a revoked server the way the launcher does, and keep the others. */ (current, launchSave) => {
+        if (current.revokedAt) throw new Error("The Studio endpoint was revoked.");
+        launchSave?.endpoints.set(current.id, current);
+      },
+    });
+    expect(verified).toBe(true);
+    h.cleanup();
   });
 });
