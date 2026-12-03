@@ -45,8 +45,9 @@ export function splitSearchWords(q: string): string[] {
   const words: string[] = [];
   for (const rawWord of q.toLowerCase().split(/\s+/)) {
     if (!rawWord) continue;
-    for (let start = 0; start < rawWord.length; start += CHUNK_CHARACTERS) {
-      const piece = rawWord.slice(start, start + CHUNK_CHARACTERS);
+    const characters = Array.from(rawWord);
+    for (let start = 0; start < characters.length; start += CHUNK_CHARACTERS) {
+      const piece = characters.slice(start, start + CHUNK_CHARACTERS).join("");
       if (!seen.has(piece)) {
         seen.add(piece);
         words.push(piece);

@@ -7,6 +7,7 @@ import { createQueryClient } from "@/lib/query-client";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import type { ZeroDatasetFacetsSnapshot, ZeroDatasetPublication } from "@/lib/zero-reads";
 import * as datasetApi from "./dataset-client";
+import { splitSearchWords } from "./dataset-facets-zero";
 import { queryKeys, useDataset, useDatasetFacets, useDatasets } from "./hooks";
 import { BUNDLED_TAXONOMY_REGISTRY } from "./taxonomy-registry";
 
@@ -789,6 +790,9 @@ describe("useDatasetFacets over Zero", /** Cover stored-pair Library facets, cro
     expect(cross.result.current.data?.capabilities).toEqual([
       { key: "tool_api_use", label: "Tool & API Use", value: "Tool & API Use", benchmark_count: 0 },
     ]);
+    // 99 ASCII chars + 1 supplementary emoji = 100 code points (101 UTF-16 code units): must stay one chunk without splitting surrogates.
+    const hundredCodePoints = "a".repeat(99) + "😀";
+    expect(splitSearchWords(hundredCodePoints)).toEqual([hundredCodePoints]);
     expect(fetch).not.toHaveBeenCalled();
   });
 
