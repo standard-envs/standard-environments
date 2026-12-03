@@ -967,7 +967,10 @@ the fold's SQL.
 Since STA-155 (2026-12-03) the builds read the table. `leaderboard_totals.folded_evidence`
 gives an owner's stored rows as `group_evidence` would: a creator's row for a family where
 one exists, else the community's (anti-joined on `task_key`). It returns None while the
-owner's own scope has no rows, and that build reads live. The benchmark group build
+owner's own scope has no rows, and that build reads live. For a creator it also returns None
+while their rows are not their private families (`_private_gaps`): a first save landing after
+a pass's totals step, or a failed step, leaves private families rowless with no mark to come,
+and a fold would store community numbers for them. The benchmark group build
 (`analyze_stats._refresh_group`, legacy and comparison groups), the dataset group build
 (`_refresh_dataset_group`, a custom group as its creator) and the setup build
 (`leaderboard_model_groups.build_model_group_settings`, a dataset's custom setup as its
@@ -988,9 +991,10 @@ scores none, since it changed no evidence and the drain locked none of its holde
 `analyze_stats.returned_parents` once over all of them, so an owner's filled families are its
 own plus the parent of each returned fork of them. Since STA-155 every holder of a scored
 family whose owner lock the drain holds (`lock_order.held_owners` over each board kind's
-`holdings`) gets that family rewritten too, even when the score marks none of its boards,
-such as a benchmark holding it only through its member list; one that began holding it after
-those locks were taken holds no attempt of it yet. Each custom group or setup creator on a
+`holdings`) and that already has rows gets that family rewritten too, even when the score
+marks none of its boards, such as a benchmark holding it only through its member list. One
+that began holding it after those locks were taken holds no attempt of it yet, and a rowless
+one reads live until it is stored whole, so neither is stored here. Each custom group or setup creator on a
 dataset among the owners or holding one of those families (`with_creators`) is rewritten over
 only the families their dataset asks (`leaderboard_totals._store_creators`): a creator's own
 run marks no board where no group of theirs compares the family, yet their pool counts it.
@@ -1046,6 +1050,14 @@ still on the older code between the migration and the deploy may store a creator
 the next start pass or dataset rebuild drops those rows. The lists these reads and deletes
 take (creators, families, owners, (dataset, family) pairs) each bind one array per column
 (`db.base.in_arrays`), so a pass over many stays under asyncpg's 32767-parameter limit.
+STA-155's migration (`20261203_refill_benchmark_totals`) deletes every benchmark row, so the
+next start pass stores every benchmark that holds a board whole again. Rows stored before it
+could be stale: a score left an unmarked holder's rows alone, and before STA-316 an
+unpublish, archive, share revoke, member drop or admin-role change queued no family. The
+builds are the first reader, so the delete runs as they start folding (it moved here from
+STA-316's migration so it runs once). Dataset rows are left alone: every holding dataset is
+marked, and a dataset's scope reads no benchmark access. Its downgrade restores nothing,
+since the older code folds no totals and its start pass stores the rows again too.
 
 Since STA-255 (2026-12-02) a creator is stored when they become one, and since STA-254 only
 their private families. A custom group
@@ -1067,8 +1079,8 @@ commit, the owner lock, the gap re-read under it), so a family a drain stored fi
 stored again, a creator with no private trial stores nothing, and the dataset's community
 pool is left to the drain. With no change, the step is those two reads. A failed creator fails the pass after the rest, logged as
 step `totals`, and the workflow reruns it; a crash is recovered by the next start pass.
-Between the save and that step a new creator's private families have no rows, so a reader
-shows them the community numbers there until the step commits. A creator whose last group or setup goes
+Between the save and that step a new creator's private families have no rows, so since
+STA-155 a build reads that creator live until the step commits (`folded_evidence`). A creator whose last group or setup goes
 keeps their rows: every reader names owners through `with_creators`, which no longer lists
 them, and their return replaces the rows. A benchmark is not stored when created, since it
 gains attempts only through its own run groups, whose scoring drains it and stores it whole;

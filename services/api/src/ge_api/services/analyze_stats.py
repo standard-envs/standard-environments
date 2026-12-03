@@ -1235,6 +1235,10 @@ async def _refresh_group(
     pages: list[BenchmarkLeaderboardPage] = []
     if saved is not None:
         group = saved
+        # Review finding (STA-155 pre-push, a purge whose projection failed folds its
+        # trials again) shows nothing new: that savepoint dropped its marks too, so the
+        # stored pages serve those trials, flagged stale, until the kept row drains,
+        # which rewrites the totals and marks the boards in one commit.
         folded = await folded_evidence(
             session, ("benchmark", benchmark.benchmark_id, "")
         )
