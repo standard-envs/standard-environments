@@ -105,6 +105,12 @@ def test_long_digit_runs_compare_by_length_without_int() -> None:
     assert _names(sort_rows(rows, [("model", False)])) == [shorter, longer]
 
 
+def test_zero_padded_digit_runs_compare_by_their_number() -> None:
+    """Leading zeros do not count, so run 007 sorts before run 10."""
+    rows = _rows(**{"run 10": {}, "run 007": {}})
+    assert _names(sort_rows(rows, [("model", False)])) == ["run 007", "run 10"]
+
+
 def test_parse_sort_keeps_priority_and_direction() -> None:
     """Items keep their order, and desc maps to True while asc maps to False."""
     assert parse_sort(["mean_score:desc", "rounds:asc", "pass@3:desc"]) == [
@@ -121,6 +127,7 @@ def test_parse_sort_keeps_priority_and_direction() -> None:
         (["rank:up"], "leaderboard sort direction must be asc or desc: rank:up"),
         (["rank:asc", "rank:desc"], "leaderboard sort repeats column: rank"),
         (["pass@0:asc"], "unknown leaderboard sort column: pass@0"),
+        (["rank"], "leaderboard sort direction must be asc or desc: rank"),
     ],
 )
 def test_parse_sort_refuses_each_malformed_item(items, message) -> None:
@@ -129,6 +136,10 @@ def test_parse_sort_refuses_each_malformed_item(items, message) -> None:
         parse_sort(items)
 
 
+# Removing sort_rows' skip for a k no row estimates changes no output: every row
+# stays absent either way. No test enters that skip, so removing it is an
+# equivalent mutant, one that no test can kill. A raise on a missing k fails
+# the test below, which has a row without it.
 def test_pass_at_k_missing_estimate_sorts_last_ascending() -> None:
     """A row with no pass@3 estimate goes last, not in as a zero."""
     rows = _rows(
@@ -166,6 +177,21 @@ def test_unsummed_usage_row_sorts_last_under_each_usage_column(column, field) ->
     assert _names(sort_rows(rows, [(column, False)])) == ["low", "high", "unsummed"]
 
 
+@pytest.mark.parametrize(
+    ("column", "field"),
+    [
+        ("tokens", "total_tokens"),
+        ("completion", "completion_seconds"),
+        ("cost", "cost_usd"),
+    ],
+)
+def test_usage_values_order_rows_by_value_both_ways(column, field) -> None:
+    """Usage values order rows by their number, up or down, not by rank order."""
+    rows = _rows(high={field: 9}, low={field: 1}, mid={field: 5})
+    assert _names(sort_rows(rows, [(column, False)])) == ["low", "mid", "high"]
+    assert _names(sort_rows(rows, [(column, True)])) == ["high", "mid", "low"]
+
+
 def test_model_label_formats_parameters() -> None:
     """Whole floats print as ints, lists join with spaces, and empty parts drop out."""
     row = _rows(m={})[0]
@@ -179,11 +205,12 @@ def test_model_label_formats_parameters() -> None:
     assert model_label(row) == "m · temperature 1 · top_p 0.5 · stop a b"
 
 
+@pytest.mark.parametrize("include_usage", [True, False])
 @pytest.mark.parametrize("column", ["tokens", "completion", "cost"])
 async def test_usage_sort_sums_the_whole_board_before_paging(
-    monkeypatch, column
+    monkeypatch, column, include_usage
 ) -> None:
-    """A usage key anywhere in the sort sums every ranked and incomplete row first."""
+    """A usage key sums every ranked and incomplete row first, even with usage off."""
     calls = _record_usage(monkeypatch)
     ranked = _rows(
         a={"mean_score": 0.9},
@@ -199,7 +226,7 @@ async def test_usage_sort_sums_the_whole_board_before_paging(
         [("mean_score", True), (column, False)],
         offset=1,
         limit=2,
-        include_usage=True,
+        include_usage=include_usage,
         incomplete=incomplete,
     )
     assert len(calls) == 1

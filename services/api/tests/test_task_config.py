@@ -31,6 +31,10 @@ def test_toml_harbor_refuses_keeps_config_and_drops_modes() -> None:
     config, modes = parsed_task_toml(REFUSED)
     assert config == tomllib.loads(REFUSED)
     assert modes is None
+    # The match pins that the refusal is Harbor's own. parsed_task_toml turns any
+    # ValueError into modes None, so `modes is None` alone cannot tell a Harbor
+    # refusal from any other ValueError. A Harbor rewording is a pin bump to review,
+    # so this test failing on one is intended.
     with pytest.raises(ValueError, match="is incompatible with"):
         effective_verifier_modes(tomllib.loads(REFUSED))
 
