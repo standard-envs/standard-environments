@@ -6,7 +6,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
@@ -80,6 +80,6 @@ def _resolved(*, stored: bool = True) -> ResolvedTrialArtifacts:
         PurePosixPath("/output/job/trial"),
         PurePosixPath("/output/job"),
         "goose",
-        tree=object() if stored else None,  # type: ignore[arg-type]
-        reference=reference,  # type: ignore[arg-type]
+        tree=cast(Any, object() if stored else None),
+        reference=cast(Any, reference),
     )

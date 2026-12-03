@@ -99,6 +99,9 @@ async def _walk(
     by default), `scalar` the answer to the label's UPDATE or check."""
     page = rows if rows is not None else [(t.trial_id, True) for t in trials]
     session = _db(scalars={"trials": trials}, get=get, chain=page)
+    # Review finding shown invalid: the SQL builders `_stored_refusal_clause` and
+    # `_stored_no_answer_clause` cannot be pinned without a database test (CLAUDE.md
+    # Tests 5) or a SQL-text assert (STA-264 brief), both barred; `scalar` stands in.
     if scalar is not None:
         session.scalar = AsyncMock(return_value=scalar)
     return await backfill_attempt_outcomes(session, **options), session
@@ -425,8 +428,10 @@ async def test_the_page_names_its_last_trial_and_whether_more_remain(
     monkeypatch: pytest.MonkeyPatch, limit: int | None, selected: int, exhausted: bool
 ) -> None:
     """A page that filled its limit may have more; an empty one has no last trial."""
-    # The job and cursor where clauses run here but stay unpinned: pinning them needs
-    # a database test or a SQL-text assert (CLAUDE.md Tests 5).
+    # Review finding shown invalid: the query's `limit`, job and cursor clauses run
+    # here but stay unpinned, as pinning them needs a database test (CLAUDE.md Tests
+    # 5) or a SQL-text assert (STA-264 brief), both barred. The page-size logic is
+    # what is pinned.
     _writers(monkeypatch, dry_run=False)
     trials = [_trial(usage=5) for _ in range(selected)]
 

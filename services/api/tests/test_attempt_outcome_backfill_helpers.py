@@ -79,12 +79,24 @@ def _inspectors(monkeypatch: pytest.MonkeyPatch, *, allowed: bool = True) -> Non
         ("absent", False, False),
         (None, False, False),
         ("absent", True, True),
+        ("legacy_unverified", True, True),
+        (None, True, True),
     ],
 )
 def test_a_stored_tree_attests_by_its_ingest_authority_or_a_scored_regrade(
-    authority: str | None, regrade: bool, attests: bool
+    monkeypatch: pytest.MonkeyPatch,
+    authority: str | None,
+    regrade: bool,
+    attests: bool,
 ) -> None:
     """A stored tree rests on the digest ingest recorded, so no inspector is asked."""
+
+    def barred(*_args: Any, **_kwargs: Any) -> Any:
+        """Raises: a stored tree is never re-inspected."""
+        raise AssertionError("a stored tree must not be re-inspected")
+
+    monkeypatch.setattr(attempt_outcome_backfill, "inspect_batch_runs", barred)
+    monkeypatch.setattr(attempt_outcome_backfill, "inspect_completed_runs", barred)
     trial = _trial(extra={AUTHORITY: authority} if authority else {})
 
     validate = retained_evidence_validator(
