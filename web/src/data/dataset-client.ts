@@ -1721,6 +1721,7 @@ interface TaskRunReadPage<Item> {
 
 /** The API's overlapping page boundary moved while reading the history. */
 export class TaskRunBoundaryError extends Error {
+  /** Give the Runs error view consistent copy when the reader can try again. */
   constructor() {
     super("Task run history changed while loading");
   }
@@ -1810,30 +1811,57 @@ function taskRunFromTrial(trial: z.infer<typeof trialWireSchema>): TaskRun {
   };
 }
 
-/** Joins bundled runs to readable family versions and forks returned by the trial read. */
-function taskCorpusRuns(
+/** Joins bundled runs only to versions the task API confirmed this viewer may read. */
+async function taskCorpusRuns(
   versions: readonly z.infer<typeof taskReadWireSchema>[],
   trials: readonly z.infer<typeof trialWireSchema>[],
-): TaskRun[] {
-  const labels = new Map<string, number | null>();
-  for (const version of versions) {
-    labels.set(version.task_id, version.version);
-    labels.set(version.digest, version.version);
-  }
-  for (const trial of trials) {
-    for (const key of [trial.task_id, trial.task_digest]) {
-      if (key !== null && !labels.has(key)) labels.set(key, trial.task_version);
+  signal?: AbortSignal,
+): Promise<TaskRun[]> {
+  const entries = listCorpusTrials();
+  const bundledIds = new Set(entries.map((entry) => entry.taskId));
+  const bundledDigests = new Set(entries.map((entry) => entry.taskDigest));
+  const readable = new Map<string, Pick<CorpusTask, "digest" | "version">>(
+    versions.map((version) => [version.task_id, version]),
+  );
+  const projected = new Map<string, number>();
+  const unconfirmed = new Set<string>();
+  // The trial list projects returned forks onto their parent family's version.
+  for (const { task_id: id, task_digest: digest, task_version: version } of trials) {
+    if (id === null) continue;
+    if (version !== null && !projected.has(id)) projected.set(id, version);
+    if (!readable.has(id) && (bundledIds.has(id) || (digest !== null && bundledDigests.has(digest)))) {
+      unconfirmed.add(id);
     }
   }
-  return listCorpusTrials().flatMap((entry): TaskRun[] => {
-    const byId = labels.get(entry.taskId ?? "");
-    const byDigest = labels.get(entry.taskDigest ?? "");
-    if (byId === undefined && byDigest === undefined) return [];
+  // A viewer can own a trial for an unreadable task version.
+  // Imported aliases can share a digest while requiring separate ID checks.
+  const attempt = new AbortController();
+  const readSignal = signal ? AbortSignal.any([signal, attempt.signal]) : attempt.signal;
+  // Review finding declined (PR #3283): candidate IDs come from visible trials.
+  // Each ID gets one confirmation, and a rejection cancels pending sibling reads.
+  // Code rule 12 requires a dated incident before adding a cap.
+  const confirmed = await Promise.all([...unconfirmed].map((id) => readCorpusRunVersion(id, readSignal)))
+    .catch((error: unknown) => {
+      attempt.abort();
+      throw error;
+    });
+  for (const version of confirmed) {
+    if (version) readable.set(version.id, version);
+  }
+  const labels = new Map<string, number>();
+  for (const [id, version] of readable) {
+    const label = projected.get(id) ?? version.version;
+    labels.set(id, label);
+    labels.set(version.digest, label);
+  }
+  return entries.flatMap((entry): TaskRun[] => {
+    const taskVersion = labels.get(entry.taskId ?? entry.taskDigest ?? "");
+    if (taskVersion === undefined) return [];
     return [{
       trialId: entry.id,
       agent: entry.agent,
       model: entry.model,
-      taskVersion: byId ?? byDigest ?? null,
+      taskVersion,
       reward: entry.reward,
       stepCount: entry.stepCount,
       toolCallCount: entry.toolCallCount,
@@ -1849,6 +1877,18 @@ function taskCorpusRuns(
       href: `/bench/${entry.id}`,
     }];
   });
+}
+
+/** Confirm an out-of-list task version before using it to select bundled runs. */
+async function readCorpusRunVersion(taskId: string, signal?: AbortSignal): Promise<CorpusTask | null> {
+  try {
+    const version = await fetchCorpusTask(taskId, signal);
+    if (version.id !== taskId) throw new Error("Invalid task version read");
+    return version;
+  } catch (error) {
+    if (error instanceof DatasetRequestError && (error.status === 403 || error.status === 404)) return null;
+    throw error;
+  }
 }
 
 type TaskRunFamily = Pick<Task, "id" | "org" | "name">;
@@ -1884,7 +1924,7 @@ export async function fetchTaskRuns(
     if (!(error instanceof TaskRunBoundaryError)) throw error;
     return readTaskRunFamilyPages(task, signal);
   });
-  const corpus = taskCorpusRuns(versions, trials);
+  const corpus = await taskCorpusRuns(versions, trials, signal);
   const corpusIds = new Set(corpus.map((run) => run.trialId));
   const api = trials.filter((trial) => !corpusIds.has(trial.trial_id)).map(taskRunFromTrial);
   return { items: [...corpus, ...api].sort(newestFirst) };

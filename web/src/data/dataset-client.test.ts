@@ -24,6 +24,7 @@ import {
   fetchTaskFile,
   fetchTaskRuns,
 } from "./dataset-client";
+import * as corpus from "./real";
 import { apiUrl } from "./test-support";
 
 const CORPUS_TRIAL_ID = "5c0e2a91-7b3d-4d1e-9f2a-3c4b5d6e7f80";
@@ -1529,6 +1530,28 @@ describe("fetchTaxonomyFacets", () => {
 describe("fetchTaskRuns", () => {
   const TASK_RUN_FAMILY = { id: TASK_ID, org: "mercor", name: "apex-0001" };
   const UNCOVERED_FAMILY = { ...TASK_RUN_FAMILY, id: UNCOVERED_TASK_ID, name: "uncovered" };
+  const FORK_FAMILY = { id: "4e94a292-581a-4e20-bfda-cbbaeac7a54d", org: "contributor", name: "apex-fork" };
+  const returnedForkTrial = {
+    trial_id: "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+    task_id: FORK_FAMILY.id,
+    task_name: `${FORK_FAMILY.org}/${FORK_FAMILY.name}`,
+    task_digest: `sha256:${"c".repeat(64)}`,
+    task_version: 7,
+    agent_name: "codex",
+    model_name: null,
+    exception_type: null,
+    started_at: "2026-10-01T12:00:00Z",
+    finished_at: "2026-10-01T12:01:00Z",
+    cost_usd: 0.2,
+  };
+  const returnedForkTask = taskWire({
+    task_id: FORK_FAMILY.id,
+    org: FORK_FAMILY.org,
+    name: FORK_FAMILY.name,
+    version: 1,
+    digest: returnedForkTrial.task_digest,
+    forked_from_digest: DIGEST,
+  });
 
   function trialsPage(items: unknown[]) {
     return json({ items, total: items.length, limit: 50, offset: 0 });
@@ -1735,19 +1758,12 @@ describe("fetchTaskRuns", () => {
   });
 
   it("joins corpus runs by a returned fork's ID or digest even when the versions read omits it", async () => {
-    stubTrialRead(vi.fn().mockResolvedValue(trialsPage([{
-      trial_id: "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
-      task_id: "4e94a292-581a-4e20-bfda-cbbaeac7a54d",
-      task_name: "contributor/apex-fork",
-      task_digest: `sha256:${"c".repeat(64)}`,
-      task_version: 7,
-      agent_name: "codex",
-      model_name: null,
-      exception_type: null,
-      started_at: "2026-10-01T12:00:00Z",
-      finished_at: "2026-10-01T12:01:00Z",
-      cost_usd: 0.2,
-    }])), [taskWire({ version: 2 })]);
+    const read = vi.fn<typeof globalThis.fetch>((input) => Promise.resolve(
+      String(input) === apiUrl(`/tasks/${FORK_FAMILY.id}`)
+        ? json(returnedForkTask)
+        : trialsPage([returnedForkTrial]),
+    ));
+    stubTrialRead(read, [taskWire({ version: 2 })]);
 
     const runs = await fetchTaskRuns(TASK_RUN_FAMILY);
 
@@ -1755,6 +1771,169 @@ describe("fetchTaskRuns", () => {
       [CORPUS_TRIAL_ID, 2],
       ["stub-fork-run", 7],
       ["8e2a4cb3-9d5f-4f30-9b4c-5e6d7f8091a2", 7],
+    ]);
+    expect(read.mock.calls.filter(([input]) => String(input) === apiUrl(`/tasks/${FORK_FAMILY.id}`))).toHaveLength(1);
+  });
+
+  it("rejects a successful task detail response for a different task ID", async () => {
+    const wrongVersion = { ...returnedForkTask, task_id: EARLIER_VERSION_TASK_ID };
+    const read = vi.fn<typeof globalThis.fetch>((input) => Promise.resolve(
+      String(input) === apiUrl(`/tasks/${FORK_FAMILY.id}`)
+        ? json(wrongVersion)
+        : trialsPage([returnedForkTrial]),
+    ));
+    stubTrialRead(read);
+
+    await expect(fetchTaskRuns(TASK_RUN_FAMILY)).rejects.toThrow("Invalid task version read");
+  });
+
+  it("confirms each distinct task ID once when imported trials share a bundled digest", async () => {
+    const alias = {
+      ...returnedForkTrial,
+      task_id: UNCOVERED_TASK_ID,
+      trial_id: "7875f342-8b96-4d95-9e99-d9273939aa23",
+    };
+    const trials = [
+      returnedForkTrial,
+      { ...returnedForkTrial, trial_id: "2c1d7e0a-4b6f-4a3d-8e5c-1f9a0b7d6c42" },
+      alias,
+      { ...alias, trial_id: "bd6763a1-3ee2-44da-9a01-ced3ca3e5ff3" },
+    ];
+    const forkPath = apiUrl(`/tasks/${FORK_FAMILY.id}`);
+    const aliasPath = apiUrl(`/tasks/${UNCOVERED_TASK_ID}`);
+    const read = vi.fn<typeof globalThis.fetch>((input) => {
+      if (String(input) === forkPath) return Promise.resolve(json(returnedForkTask));
+      if (String(input) === aliasPath) return Promise.resolve(json({ detail: "Task not found" }, 404));
+      return Promise.resolve(trialsPage(trials));
+    });
+    stubTrialRead(read);
+
+    const runs = await fetchTaskRuns(TASK_RUN_FAMILY);
+
+    const detailReads = read.mock.calls.map(([input]) => String(input))
+      .filter((url) => url === forkPath || url === aliasPath);
+    expect(detailReads).toEqual([forkPath, aliasPath]);
+    expect(runs.items.filter((run) => run.source === "api")).toHaveLength(trials.length);
+    expect(runs.items.find((run) => run.trialId === "stub-fork-run")?.taskVersion).toBe(7);
+  });
+
+  it.each([403, 404])("keeps a caller-owned API trial when its task detail returns %i", async (status) => {
+    const ownedTrial = { ...returnedForkTrial, task_name: "mercor/apex-0001", submitted_by: "caller" };
+    const read = vi.fn<typeof globalThis.fetch>((input) => Promise.resolve(
+      String(input) === apiUrl(`/tasks/${FORK_FAMILY.id}`)
+        ? json({ detail: "Task unavailable to this viewer" }, status)
+        : trialsPage([ownedTrial]),
+    ));
+    stubTrialRead(read, [taskWire({ version: 2 })]);
+
+    const runs = await fetchTaskRuns(TASK_RUN_FAMILY);
+
+    expect(runs.items.map((run) => run.trialId)).toEqual([ownedTrial.trial_id, CORPUS_TRIAL_ID]);
+    expect(read.mock.calls.filter(([input]) => String(input) === apiUrl(`/tasks/${FORK_FAMILY.id}`))).toHaveLength(1);
+  });
+
+  it.each([403, 404])("excludes a bundled row with a task ID refused by %i even when its digest matches", async (status) => {
+    vi.spyOn(corpus, "listTrials").mockReturnValue(corpus.listTrials().map((entry) =>
+      entry.taskId === FORK_FAMILY.id ? { ...entry, taskDigest: returnedForkTrial.task_digest } : entry,
+    ));
+    const read = vi.fn<typeof globalThis.fetch>((input) => Promise.resolve(
+      String(input) === apiUrl(`/tasks/${FORK_FAMILY.id}`)
+        ? json({ detail: "Task unavailable to this viewer" }, status)
+        : trialsPage([returnedForkTrial]),
+    ));
+    stubTrialRead(read, [taskWire({ version: 2, digest: returnedForkTrial.task_digest })]);
+
+    const runs = await fetchTaskRuns(TASK_RUN_FAMILY);
+
+    expect(runs.items.map((run) => run.trialId)).toEqual([
+      returnedForkTrial.trial_id,
+      CORPUS_TRIAL_ID,
+      "8e2a4cb3-9d5f-4f30-9b4c-5e6d7f8091a2",
+    ]);
+  });
+
+  it.each([
+    {
+      failure: "503",
+      lookup: () => Promise.resolve(json({ detail: "Task read unavailable" }, 503)),
+      expected: { status: 503, message: "Task read unavailable" },
+    },
+    {
+      failure: "network error",
+      lookup: () => Promise.reject(new TypeError("Failed to fetch")),
+      expected: { name: "TypeError", message: "Failed to fetch" },
+    },
+  ])("rejects a partial history after a task detail $failure", async ({ lookup, expected }) => {
+    const read = vi.fn<typeof globalThis.fetch>((input) =>
+      String(input) === apiUrl(`/tasks/${FORK_FAMILY.id}`)
+        ? lookup()
+        : Promise.resolve(trialsPage([returnedForkTrial])),
+    );
+    stubTrialRead(read, [taskWire({ version: 2 })]);
+
+    await expect(fetchTaskRuns(TASK_RUN_FAMILY)).rejects.toMatchObject(expected);
+    expect(read.mock.calls.filter(([input]) => String(input) === apiUrl(`/tasks/${FORK_FAMILY.id}`))).toHaveLength(1);
+  });
+
+  it.each([
+    { reason: "another detail read fails", cancelQuery: false },
+    { reason: "the query is cancelled", cancelQuery: true },
+  ])("aborts in-flight task detail reads when $reason", async ({ cancelQuery }) => {
+    const alias = {
+      ...returnedForkTrial,
+      task_id: UNCOVERED_TASK_ID,
+      trial_id: "7875f342-8b96-4d95-9e99-d9273939aa23",
+    };
+    const forkPath = apiUrl(`/tasks/${FORK_FAMILY.id}`);
+    const aliasPath = apiUrl(`/tasks/${UNCOVERED_TASK_ID}`);
+    const first = Promise.withResolvers<Response>();
+    const bothStarted = Promise.withResolvers<void>();
+    const detailSignals: AbortSignal[] = [];
+    const read = vi.fn<typeof globalThis.fetch>((input, init) => {
+      const url = String(input);
+      if (url !== forkPath && url !== aliasPath) return Promise.resolve(trialsPage([returnedForkTrial, alias]));
+      const signal = init?.signal;
+      if (!signal) throw new Error("Expected a task detail request signal");
+      detailSignals.push(signal);
+      if (detailSignals.length === 2) bothStarted.resolve();
+      return new Promise((resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        if (url === forkPath) void first.promise.then(resolve);
+      });
+    });
+    stubTrialRead(read);
+
+    const controller = new AbortController();
+    const history = fetchTaskRuns(TASK_RUN_FAMILY, controller.signal);
+
+    try {
+      await bothStarted.promise;
+      if (cancelQuery) controller.abort();
+      else first.resolve(json({ detail: "Task read unavailable" }, 503));
+      await expect(history).rejects.toMatchObject(cancelQuery ? { name: "AbortError" } : { status: 503 });
+      expect(detailSignals.every((signal) => signal.aborted)).toBe(true);
+    } finally {
+      controller.abort();
+    }
+  });
+
+  it.each([
+    { projected: 7, label: 7 },
+    { projected: null, label: 1 },
+  ])("uses the returned fork's projected version $projected with its own version as fallback", async ({ projected, label }) => {
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === apiUrl(`/tasks/${FORK_FAMILY.org}/${FORK_FAMILY.name}/versions?limit=50&offset=0`)) {
+        return Promise.resolve(json(taskPageWire(1, [returnedForkTask])));
+      }
+      return Promise.resolve(trialsPage([{ ...returnedForkTrial, task_version: projected }]));
+    }));
+
+    const runs = await fetchTaskRuns(FORK_FAMILY);
+
+    expect(runs.items.map((run) => [run.trialId, run.taskVersion])).toEqual([
+      [returnedForkTrial.trial_id, projected],
+      ["stub-fork-run", label],
+      ["8e2a4cb3-9d5f-4f30-9b4c-5e6d7f8091a2", label],
     ]);
   });
 
