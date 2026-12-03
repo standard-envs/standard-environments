@@ -71,6 +71,8 @@ dev = [
     "pytest-timeout==2.4.0",
     # Parallel test execution.
     "pytest-xdist==3.8.0",
+    # The clone drill check needs nacl to decrypt gateway keys (scripts/cloud_sql_clone_drill_check.py).
+    "pynacl==1.6.2",
     "ruff==0.16.3",
 ]
 
