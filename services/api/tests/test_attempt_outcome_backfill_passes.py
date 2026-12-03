@@ -539,7 +539,7 @@ async def test_a_dry_run_rolls_the_rescore_back_and_an_apply_keeps_it(
     )
 
     assert rescored == [trial.trial_id]
-    assert session.begin_nested.return_value.rollback.await_count == int(dry_run)
+    assert [s.rollback.await_count for s in session.savepoints] == [int(dry_run)]
 
 
 def _graded_timeout(
@@ -854,7 +854,7 @@ async def test_a_dry_run_rolls_the_repair_back_and_an_apply_keeps_it(
     )
 
     assert repaired == [trial.trial_id]
-    assert session.begin_nested.return_value.rollback.await_count == int(dry_run)
+    assert [s.rollback.await_count for s in session.savepoints] == [int(dry_run)]
 
 
 @pytest.mark.parametrize("dry_run", [False, True])
@@ -899,4 +899,4 @@ async def test_the_walk_reports_both_passes_and_spares_a_rescored_trials_retries
     assert report.repaired_job_ids == [repair_job.job_id, rescore_job.job_id]
     assert report.replacement_trial_ids == []
     # Each pass rolls its own savepoint back on a dry run.
-    assert session.begin_nested.return_value.rollback.await_count == 2 * int(dry_run)
+    assert [s.rollback.await_count for s in session.savepoints] == [int(dry_run)] * 2

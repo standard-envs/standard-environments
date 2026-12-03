@@ -17,7 +17,7 @@ class Rows(list):
 
 
 class Savepoint:
-    """What `begin_nested` returns: an async context that keeps its `rollback` mock."""
+    """One `begin_nested` call's async context, keeping its own `rollback` mock."""
 
     def __init__(self) -> None:
         """Start with a rollback no one has awaited."""
@@ -76,12 +76,20 @@ def _db(
             return Rows(chain or [])
         return Rows(executes[_column(statement)])
 
+    savepoints: list[Savepoint] = []
+
+    def begin() -> Savepoint:
+        """A new savepoint, kept in `savepoints` in the order the code opened them."""
+        savepoints.append(Savepoint())
+        return savepoints[-1]
+
     return SimpleNamespace(
         scalar=AsyncMock(side_effect=one),
         scalars=AsyncMock(side_effect=rows),
         get=AsyncMock(side_effect=load),
         execute=AsyncMock(side_effect=run),
-        begin_nested=Mock(return_value=Savepoint()),
+        begin_nested=Mock(side_effect=begin),
+        savepoints=savepoints,
         add=Mock(),
         close=AsyncMock(),
         commit=AsyncMock(),
