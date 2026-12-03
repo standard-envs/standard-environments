@@ -6,9 +6,8 @@ schema_version = "1.4"
 canary = "1484b241-3b69-437c-870b-b684e3d46336"
 # The cases generate.py writes: a case joins when one harness can finish it.
 tasks = ["dependency-bump", "aikido-cross-spawn"]
-# start.sh's one-shot deadline for the authority.pem rename, started once the job key is published (STA-234).
-# That publish is after build(), shallow_copy included, and after both listeners bind. The cold build is
-# outside this deadline. Code rule 11 allows the one-shot bound.
+# start.sh's one-shot deadline for the authority.pem rename, once the job key is published after build() and both listeners (STA-234).
+# The cold build, shallow_copy included, is outside this deadline. Code rule 11 allows the one-shot bound.
 ready_timeout_sec = 60
 # Harbor's one-shot bound for the job key, the removed sidecar HEALTHCHECK --interval=2s --retries=60 (2026-12-02).
 # The opened deadline starts after this watch, so a build inside it does not spend opened_timeout_sec.
