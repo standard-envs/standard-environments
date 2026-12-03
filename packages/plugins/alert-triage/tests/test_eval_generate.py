@@ -357,6 +357,111 @@ def test_a_gcp_template_mail_writes_case_ref_policy_and_logger() -> None:
     assert generate.mail_refusal(generate.found(), case) is None
 
 
+def test_main_waits_on_the_trust_directory_and_the_sidecar_has_no_health_check() -> None:
+    """start.sh watches for the job key, then the trust directory under the bundle's deadline, then copies
+    the certificate; the sidecar image has no HEALTHCHECK and compose does not wait on service_healthy."""
+    # Review (STA-234), not changed: this fails if the health check, the file watch, or the borrowed deadline
+    # returns. It does not execute the shell. A stub inotifywait would re-test the shell, which this test does
+    # not own, and a new test has to finish in under a second.
+    bundle = tomllib.loads(generate.BUNDLE.read_text(encoding="utf-8"))
+    trust = generate.sidecar.TRUST
+    script = generate.start_sh(bundle)
+    wait, _copied = script.split("cp ", 1)
+    watched = [line for line in wait.splitlines() if "inotifywait" in line]
+    assert len(watched) == 2 and watched[0] == watched[1]
+    watched = watched[0]
+    apt = "apt-get update && apt-get install -y --no-install-recommends {package} && rm -rf /var/lib/apt/lists/*"
+    world = generate.world_dockerfile(bundle, SLUG, ["packages"])
+    assert "HEALTHCHECK" not in world and "service_healthy" not in generate.compose(bundle)
+    assert "depends_on" not in generate.compose(bundle)
+    assert wait.index(f"timeout {bundle['ready_timeout_sec']} ") < wait.index('sh "$trust" "$name"')
+    assert f"trust={trust}\n" in wait
+    assert f"name={generate.authority.AUTHORITY}\n" in wait
+    assert 'inotifywait -m -e create -e moved_to --format %f "$1"' in watched
+    assert "authority.pem" not in watched
+    assert apt.format(package="git") in world
+    assert apt.format(package="inotify-tools") in generate.main_dockerfile(bundle)
+
+
+def test_harbor_waits_once_for_the_opened_file() -> None:
+    """Harbor waits out the sidecar probe for the job key, then blocks on one directory watch for the file
+    start.sh writes, and a failed try does not sleep."""
+    bundle = tomllib.loads(generate.BUNDLE.read_text(encoding="utf-8"))
+    block = generate.healthcheck_block(bundle)
+    opened = bundle["replay"]["opened"]
+    directory, name = opened.rsplit("/", 1)
+    watched = [line for line in block.splitlines() if "inotifywait" in line]
+    assert len(watched) == 2 and watched[0] == watched[1]
+    assert 'inotifywait -m -e create -e moved_to --format %f "$1"' in watched[0]
+    assert name not in watched[0]
+    assert f"sh {directory} {name}\n" in block
+    script = generate.start_sh(bundle)
+
+    def _watch_body(text: str) -> str:
+        """The watch text with the fifo name taken out, so the two call sites can be compared."""
+        start = text.index("inotifywait ")
+        end = text.index('test -f "$1/$2"', start)
+        return (
+            text[start:end]
+            .replace("trust-watch", "watch")
+            .replace("opened-watch", "watch")
+            .replace("key-watch", "watch")
+        )
+
+    body = _watch_body(script)
+    assert body == _watch_body(block)
+    assert body.index('*"Watches established."*') < body.index('if [ ! -f "$1/$2" ]')
+    ready, opened_timeout = bundle["sidecar_ready_sec"], bundle["opened_timeout_sec"]
+    assert f"timeout {ready} " in block and f"timeout {opened_timeout} " in block
+    assert f"timeout_sec = {float(ready) + float(opened_timeout)}" in block
+    assert f"retries = {bundle['healthcheck']['retries']}" in block
+    assert bundle["healthcheck"]["retries"] == 1
+    assert "interval_sec" not in block
+    assert f"test -f {opened}" not in block
+
+
+def test_the_certificate_deadline_starts_after_the_job_key_is_published() -> None:
+    """The ready deadline begins once the job key is in its volume, after `build()` and the listeners."""
+    bundle = tomllib.loads(generate.BUNDLE.read_text(encoding="utf-8"))
+    script = generate.start_sh(bundle)
+    before, _deadline = script.split(f"timeout {bundle['ready_timeout_sec']} ", 1)
+    assert "inotifywait" in before
+    assert f"key={generate.world.JOB_KEY}\n" in before
+    assert 'sh "$keys" "$key"' in before
+    assert "timeout " not in before
+
+
+def test_the_opened_deadline_starts_after_the_sidecar_publishes_the_job_key() -> None:
+    """Harbor spends the old sidecar probe on the job key, then starts the opened deadline, so a
+    build inside that probe does not use it up."""
+    bundle = tomllib.loads(generate.BUNDLE.read_text(encoding="utf-8"))
+    bundle["sidecar_ready_sec"] = 119
+    bundle["opened_timeout_sec"] = 123
+    block = generate.healthcheck_block(bundle)
+    keys, key = generate.sidecar.KEYS, generate.world.JOB_KEY
+    directory, name = bundle["replay"]["opened"].rsplit("/", 1)
+    key_call = f"sh {keys} {key}"
+    opened_call = f"sh {directory} {name}"
+    assert key_call in block and opened_call in block
+    assert block.index("timeout 119 ") < block.index(key_call) < block.index("timeout 123 ") < block.index(opened_call)
+    assert "timeout_sec = 242.0" in block
+    assert "timeout_sec = 240.0" not in block
+
+
+def test_the_deadlines_are_the_bundle_values_not_the_checked_in_numbers() -> None:
+    """A copied bundle's deadlines are what gets written, so a hard-coded 60, 120 or their sum fails."""
+    bundle = tomllib.loads(generate.BUNDLE.read_text(encoding="utf-8"))
+    bundle["ready_timeout_sec"] = 61
+    bundle["sidecar_ready_sec"] = 119
+    bundle["opened_timeout_sec"] = 123
+    script = generate.start_sh(bundle)
+    block = generate.healthcheck_block(bundle)
+    assert "timeout 61 " in script and "timeout 60 " not in script
+    assert "timeout 119 " in block and "timeout 123 " in block
+    assert "timeout_sec = 242.0" in block
+    assert "timeout_sec = 240.0" not in block and "timeout_sec = 120.0" not in block
+
+
 @pytest.mark.parametrize("slug", TASKS)
 def test_the_task_passes_the_platforms_compose_check(fresh_tasks: dict[str, Path], slug: str) -> None:
     """Bundle admission's own call, which reads each Compose file's role and network from the task itself."""

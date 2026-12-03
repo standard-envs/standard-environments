@@ -1,0 +1,56 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "lane8/sta-234-sidecar-ready"
+  at: "2026-12-02T06:05:47.391880Z"
+  kind: reread
+  status: unknown
+  method: "Read the generator bullet's start.sh sentence and its Compose sentence against generate.py start_sh() and compose(), bundle.toml ready_timeout_sec, and the regenerated start.sh and docker-compose.yaml. The rest of the note was not re-read."
+  details: "start.sh waits on the trust directory for the sidecar's rename of authority.pem, under ready_timeout_sec. Compose no longer waits on the sidecar's health (STA-234).\nRetraction: Retracted: that pass said only two sentences were checked."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane8/sta-234-sidecar-ready"
+  at: "2026-12-02T06:41:02.151149Z"
+  kind: reread
+  status: pass
+  method: "Read the note from its front matter through Known gaps. Compared the generator bullet with generate.py start_sh and compose, bundle.toml ready_timeout_sec, sidecar.py publishing the key then authority.pem, and the empty-folder rmdir. The sections before The eval were read; this change does not edit the code they describe."
+  details: "start.sh waits on the trust directory under ready_timeout_sec; compose does not wait on the sidecar."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane8/sta-234-sidecar-ready"
+  at: "2026-12-02T06:52:34.377877Z"
+  kind: reread
+  status: pass
+  method: "Compared the generator bullet's Harbor sentence with generate.py healthcheck_block and bundle.toml opened_timeout_sec. The rest of the note was read at 2026-12-02T06:41:02Z and this edit does not change it."
+  details: "Harbor waits once for /run/opened under opened_timeout_sec (STA-234)."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane8/sta-234-sidecar-ready"
+  at: "2026-12-02T10:22:57.086882Z"
+  kind: reread
+  status: pass
+  method: "Compared the world bullet's gh-fake sentence with graphql_cut.py setting the operation type to multiple for a second operation or a shorthand selection, and fake_github_gh.py graphql() refusing that type as NOT_FOUND before a handler runs, and returning undefinedField for a field on the other root. Compared the generator bullet's start.sh, Harbor, and Compose sentences with generate.py start_sh, healthcheck_block, and compose, and with bundle.toml ready_timeout_sec and opened_timeout_sec. The rest of the note was read at 2026-12-02T06:41:02Z and this rebase does not change it."
+  details: "Kept #3224's gh-fake refusal line and this PR's start.sh and Harbor sentences in the same note."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane8/sta-234-sidecar-ready"
+  at: "2026-12-02T21:43:47.741929Z"
+  kind: reread
+  status: pass
+  method: "Compared the generator bullet's new start.sh sentence with sidecar.start (build, then both listeners, then the job key, then authority.pem) and with generate.start_sh, which watches the keys volume before timeout ready_timeout_sec. world.build calls shallow_copy before it returns. The rest of the note was read at 2026-12-02T06:41:02Z and this edit does not change it."
+  details: "The certificate deadline now starts when the job key is published, after the world build."
+- note: "okf/architectures/alert-triage.md"
+  by: "agent8/sta-234-sidecar-ready"
+  at: "2026-12-03T02:00:56.571874Z"
+  kind: reread
+  status: pass
+  method: "Compared the generator bullet's Harbor sentence with generate.healthcheck_block and bundle.toml sidecar_ready_sec and opened_timeout_sec, and its start.sh sentence with generate.start_sh. The world bullet was kept from main during the rebase and was not re-read against world.py. The rest of the note was not re-read."
+  details: "Harbor waits for the job key under sidecar_ready_sec, then for /run/opened under opened_timeout_sec, and timeout_sec is their sum."
+- note: "okf/architectures/alert-triage.md"
+  by: "agent8/sta-234-sidecar-ready"
+  at: "2026-12-03T04:03:07.448733Z"
+  kind: reread
+  status: pass
+  method: "Compared the generator bullet's start.sh sentence with generate.start_sh and its Harbor sentence with generate.healthcheck_block and bundle.toml sidecar_ready_sec and opened_timeout_sec. The STA-318 start-test-postgres clauses in that bullet and in the plugin-run image paragraph were kept from main and were not re-read against start-test-postgres.sh or the Dockerfile. The rest of the note was not re-read."
+  details: "Rebase onto main kept Harbor's two deadlines and took main's STA-318 wording for the eval's triage user."
+- note: "okf/architectures/alert-triage.md"
+  by: "agent8/sta-234-sidecar-ready"
+  at: "2026-12-03T05:28:56.005467Z"
+  kind: reread
+  status: pass
+  method: "Compared the generator bullet's start.sh sentence with generate.start_sh and its Harbor sentence with generate.healthcheck_block and bundle.toml sidecar_ready_sec and opened_timeout_sec. The STA-317 sentence in the world bullet was kept from main and was not re-read against fake_github_gh.py. The rest of the note was not re-read."
+  details: "Rebase onto STA-317 kept Harbor's two deadlines and main's sentence that the gh fake answers finish report's gate read."

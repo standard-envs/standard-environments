@@ -42,11 +42,63 @@ cpus = 4
 memory_mb = 8192
 storage_mb = 20480
 
-# start.sh writes this once the opening driver has returned and the agent owns its HOME.
+# Harbor runs this once before agent setup. The opened deadline starts after the job key.
 [environment.healthcheck]
-command = "test -f /run/opened"
-interval_sec = 2.0
-retries = 60
+command = '''
+set -eu
+timeout 120 sh -c '
+set -eu
+out=/run/key-watch.out
+err=/run/key-watch.err
+rm -f "$out" "$err"
+mkfifo "$out" "$err"
+inotifywait -m -e create -e moved_to --format %f "$1" >"$out" 2>"$err" &
+pid=$!
+exec 4<"$out" 3<"$err"
+while IFS= read -r line <&3; do
+  case $line in
+    *"Watches established."*) break ;;
+  esac
+done
+if [ ! -f "$1/$2" ]; then
+  while IFS= read -r line <&4; do
+    [ "$line" = "$2" ] && break
+  done
+fi
+kill "$pid" 2>/dev/null || true
+wait "$pid" 2>/dev/null || true
+rm -f "$out" "$err"
+test -f "$1/$2"
+' sh /var/world-keys job-key.json
+timeout 120 sh -c '
+set -eu
+out=/run/opened-watch.out
+err=/run/opened-watch.err
+rm -f "$out" "$err"
+mkfifo "$out" "$err"
+inotifywait -m -e create -e moved_to --format %f "$1" >"$out" 2>"$err" &
+pid=$!
+exec 4<"$out" 3<"$err"
+while IFS= read -r line <&3; do
+  case $line in
+    *"Watches established."*) break ;;
+  esac
+done
+if [ ! -f "$1/$2" ]; then
+  while IFS= read -r line <&4; do
+    [ "$line" = "$2" ] && break
+  done
+fi
+kill "$pid" 2>/dev/null || true
+wait "$pid" 2>/dev/null || true
+rm -f "$out" "$err"
+test -f "$1/$2"
+' sh /run opened
+'''
+# Review (open-code-review, 2026-12-03), not changed: this is the sum of the two nested deadlines.
+# A pad would be an unmeasured cap. The nested timeouts are the deadlines; Harbor's kill is their worst case.
+timeout_sec = 240.0
+retries = 1
 
 [[steps]]
 name = "triage"

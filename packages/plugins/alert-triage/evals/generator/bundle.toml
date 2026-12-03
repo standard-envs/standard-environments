@@ -6,6 +6,15 @@ schema_version = "1.4"
 canary = "1484b241-3b69-437c-870b-b684e3d46336"
 # The cases generate.py writes: a case joins when one harness can finish it.
 tasks = ["dependency-bump", "aikido-cross-spawn"]
+# start.sh's deadline for the authority.pem rename, once the job key is published, after build() and both listeners (STA-234).
+# The cold build is outside this deadline. Code rule 11 allows the one-shot bound.
+ready_timeout_sec = 60
+# Harbor's one-shot bound for the job key, the removed sidecar HEALTHCHECK --interval=2s --retries=60 (2026-12-02).
+# The opened deadline starts after this watch, so a build inside it does not spend opened_timeout_sec.
+sidecar_ready_sec = 120
+# Harbor's one-shot bound if start.sh never writes /run/opened (STA-234). The opening driver's
+# duration is not measured; 120 is the old 2×60 probe, now this deadline.
+opened_timeout_sec = 120
 
 [images]
 # The other evals' Python pin, for the sidecar and the verifier.
@@ -42,11 +51,6 @@ start = "/opt/replay/start.sh"
 # Written by start.sh once the opening driver has returned and HOME is the agent's.
 opened = "/run/opened"
 
-# Both containers' health checks: the interval and retries the benchmark-builder sidecar waits with.
+# Harbor runs this command once. A non-zero exit fails without sleeping (STA-234).
 [healthcheck]
-# Harbor's check on `main` stops at its first success; the sidecar's Docker HEALTHCHECK keeps probing every interval for
-# the container's life (`--retries` counts only failures), which STA-234 replaces with a wait on an event.
-interval_sec = 2
-# Review (STA-191), not changed: how long `main`'s opening driver takes is not measured, so whether 120 s fits it is
-# open, as the README's open items say.
-retries = 60
+retries = 1

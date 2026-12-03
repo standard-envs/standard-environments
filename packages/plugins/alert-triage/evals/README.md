@@ -290,9 +290,12 @@ the pin's, and evaluating a change to them means moving the pin to an image buil
 agent's graph does not come from `main`. `main` also has a user `triage` (uid 1000, home
 `/home/triage`), the settings at `/opt/replay/settings.json` (root, `0600`) and the CA
 variables pointing at the system bundle and the world's authority. Its
-entrypoint, `start.sh`, runs as root before any agent exists: it trusts the world's authority,
-runs `opening.py` with `GOOGLE_APPLICATION_CREDENTIALS` on that one command line, gives triage
-its HOME, touches `/run/opened` (the task's health check) and execs the command. A failed driver
+entrypoint, `start.sh`, runs as root before any agent exists: it watches the keys volume
+until the sidecar renames the job key into it, after `build()` and both listeners, and only then
+starts one-shot `ready_timeout_sec` for the rename of `authority.pem`, trusts that
+certificate, runs `opening.py` with `GOOGLE_APPLICATION_CREDENTIALS` on that one command line,
+gives triage its HOME, touches `/run/opened` (Harbor's one directory watch under `opened_timeout_sec`) and execs the
+command. A failed driver
 ends the container. Nothing in the image or the compose file names the job's key, so the agent's
 processes inherit no pointer to it, and the key's folder is `0700` root.
 `environment/world/` is the sidecar's build context, laid by `world_layout` at `/opt/world`: the
@@ -300,9 +303,10 @@ world folder and the files `inputs` lists, at their repo paths, the Python pin w
 the world's packages at `uv.lock`'s versions, and a `COPY` of `case-commit.git` by name, so a
 build without the copy fails naming it. A run without `--source` keeps an earlier copy only when
 its `main` is the case's commit; a copy of any other commit goes with the old task, so the build
-fails naming it rather than serving another commit. Compose starts `main` once the sidecar is healthy,
-mounts both volumes read-only in `main` (declared without options, as the platform's Compose check
-requires; each trial is its own Compose project, so no run sees another's), and gives the sidecar
+fails naming it rather than serving another commit. Compose starts `main` and the sidecar together.
+`start.sh` waits for the sidecar's rename. Compose mounts both volumes read-only in `main` (declared
+without options, as the platform's Compose check requires; each trial is its own Compose project, so
+no run sees another's), and gives the sidecar
 one network alias per host its fakes answer for (`world.hosts`, read from their classes).
 The step's verifier runs apart and offline. Two collect hooks feed it: `closing.py` on `main` as
 root, with the key on its command line, then `sidecar.py state` on the sidecar.
@@ -312,15 +316,16 @@ its `expected()`, a Dockerfile on the Python pin and `test.sh`, which grades
 `--artifacts /var/world`. `solution/solve.sh` exits 1: the oracle is not built yet.
 `tests/test_eval_generate.py` holds a fresh generation to the committed task file for file,
 `main`'s file set and driver bytes, the settings, the aliases against a built world's hosts, the
-`--source` copy's head and each refusal.
+`--source` copy's head, the trust-directory wait, Harbor's one watch for `/run/opened`, and each refusal.
 
 Open:
 
 - the task runs on the public network until a dry trial shows how an allowlist meets the
   sidecar's aliases;
 - OSV and the npm registry are reached for real;
-- the images' sizes, the task's cpus, memory and storage, and the two health checks' waits (2 s,
-  60 tries each) are not measured;
+- the images' sizes, the task's cpus, memory and storage, and how long the opening driver takes
+  are not measured; `ready_timeout_sec` starts once the job key is published, after the world
+  build, and `opened_timeout_sec` is Harbor's, not a measured startup;
 - the oracle is a stub;
 - the case's commit is copied in only by a local `--source` run (`.gitignore` keeps it out of
   git), so no hosted run builds the sidecar yet;

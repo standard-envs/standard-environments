@@ -206,7 +206,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /
 RUN pip install --no-cache-dir --no-deps {" ".join(locked(b["world"]["packages"]))}
 COPY {sidecar.SOURCE.name} {LAYOUT}/{sidecar.SOURCE.name}
 {copies}
-HEALTHCHECK --interval={b["healthcheck"]["interval_sec"]}s --retries={b["healthcheck"]["retries"]} CMD test -f {sidecar.TRUST / authority.AUTHORITY}
 CMD ["python", "{_in_layout(WORLD / "sidecar.py")}", "serve", "--case", "{slug}"]
 """
 
@@ -233,6 +232,8 @@ def main_dockerfile(b: dict[str, Any]) -> str:
 # nothing of the case. Trying a change to those steps means moving the pin to an image built from it.
 FROM {b["images"]["plugin_run"]}
 USER 0:0
+# inotify-tools at Debian's current version, as git is in the sidecar image: a pin leaves the archive at its next update.
+RUN apt-get update && apt-get install -y --no-install-recommends inotify-tools && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --uid {a["uid"]} --shell /bin/bash {a["user"]}
 COPY replay {drivers}
 COPY settings.json {r["settings"]}
@@ -251,14 +252,60 @@ def _driver(b: dict[str, Any], name: str) -> str:
     return f"GOOGLE_APPLICATION_CREDENTIALS={key} python {_plugin_in_image(b)}/{(REPLAY / name).relative_to(PLUGIN).as_posix()} --settings {b['replay']['settings']}"
 
 
+def _directory_watch(out: str, err: str) -> str:
+    """Shell that watches directory `$1` until file `$2` is created or moved into it."""
+    # Review (STA-234), not changed: the kill below runs before the readiness test, so a shell that
+    # returns reaps the watcher. start.sh's timeout is not --foreground, so it signals the group.
+    # Harbor's timeout kills the exec from outside, so this shell does not return, and the child
+    # stays in the container until the trial is torn down.
+    return f"""set -eu
+out={out}
+err={err}
+rm -f "$out" "$err"
+mkfifo "$out" "$err"
+inotifywait -m -e create -e moved_to --format %f "$1" >"$out" 2>"$err" &
+pid=$!
+exec 4<"$out" 3<"$err"
+while IFS= read -r line <&3; do
+  case $line in
+    *"Watches established."*) break ;;
+  esac
+done
+if [ ! -f "$1/$2" ]; then
+  while IFS= read -r line <&4; do
+    [ "$line" = "$2" ] && break
+  done
+fi
+kill "$pid" 2>/dev/null || true
+wait "$pid" 2>/dev/null || true
+rm -f "$out" "$err"
+test -f "$1/$2"
+"""
+
+
 def start_sh(b: dict[str, Any]) -> str:
-    """`main`'s entrypoint, as root before any agent exists; a failed step ends the container."""
+    """`main`'s entrypoint, as root before any agent exists; it waits for the sidecar's rename, then a failed step
+    ends the container."""
     a = b["agent"]
+    trust, name = sidecar.TRUST, authority.AUTHORITY
+    keys, key = sidecar.KEYS, world.JOB_KEY
+    watch = _directory_watch("/run/trust-watch.out", "/run/trust-watch.err").rstrip("\n")
     return f"""#!/bin/sh
 # harbor-canary GUID {b["canary"]}
 # Trust the world, run the opening driver, hand the agent its HOME, then say `main` is ready.
 set -eu
-cp {sidecar.TRUST / authority.AUTHORITY} /usr/local/share/ca-certificates/world-authority.crt
+trust={trust}
+name={name}
+keys={keys}
+key={key}
+# The job key lands after build() and both listeners. The deadline starts at that rename.
+sh -c '
+{watch}
+' sh "$keys" "$key"
+timeout {b["ready_timeout_sec"]} sh -c '
+{watch}
+' sh "$trust" "$name"
+cp "$trust/$name" /usr/local/share/ca-certificates/world-authority.crt
 update-ca-certificates
 {_driver(b, "opening.py")}
 chown -R {a["user"]}:{a["user"]} {a["home"]}
@@ -274,17 +321,14 @@ def settings(b: dict[str, Any], case: dict[str, Any], slug: str) -> Replay:
 
 
 def compose(b: dict[str, Any]) -> str:
-    """`main` waits for the sidecar, which answers under every host its fakes serve; both volumes are the trial's own."""
+    """`main` mounts the sidecar's volumes read-only and reaches it by alias; start.sh waits for the certificate."""
     aliases = "\n".join(f"          - {host}" for host in world.hosts())
     trust, keys = sidecar.TRUST, sidecar.KEYS
     return f"""# harbor-canary GUID {b["canary"]}
-# `main` mounts the world's authority and the job's key read-only. The platform allows named volumes without options;
-# Harbor gives each trial its own Compose project, so no run sees another's volumes.
+# `main` mounts the world's authority and the job's key read-only, and waits for the certificate in start.sh.
+# Named volumes have no options, as the platform requires; each trial is its own Compose project.
 services:
   main:
-    depends_on:
-      {SERVICE}:
-        condition: service_healthy
     volumes:
       - {trust.name}:{trust}:ro
       - {keys.name}:{keys}:ro
@@ -322,9 +366,36 @@ def _source_image(ref: str) -> str:
     return f'"{ref}" = "docker.io/library/{name.split(":")[0]}@{digest}"'
 
 
+def healthcheck_block(b: dict[str, Any]) -> str:
+    """Harbor's check on `main`: the old sidecar probe for the job key, then one watch for the file start.sh writes."""
+    opened = PurePosixPath(b["replay"]["opened"])
+    directory, name = opened.parent.as_posix(), opened.name
+    keys, key = sidecar.KEYS, world.JOB_KEY
+    key_watch = _directory_watch("/run/key-watch.out", "/run/key-watch.err").rstrip("\n")
+    opened_watch = _directory_watch("/run/opened-watch.out", "/run/opened-watch.err").rstrip("\n")
+    ready, opened_timeout = b["sidecar_ready_sec"], b["opened_timeout_sec"]
+    command = f"""set -eu
+timeout {ready} sh -c '
+{key_watch}
+' sh {keys} {key}
+timeout {opened_timeout} sh -c '
+{opened_watch}
+' sh {directory} {name}
+"""
+    return f"""# Harbor runs this once before agent setup. The opened deadline starts after the job key.
+[environment.healthcheck]
+command = '''
+{command}'''
+# Review (open-code-review, 2026-12-03), not changed: this is the sum of the two nested deadlines.
+# A pad would be an unmeasured cap. The nested timeouts are the deadlines; Harbor's kill is their worst case.
+timeout_sec = {float(ready) + float(opened_timeout)}
+retries = {b["healthcheck"]["retries"]}
+"""
+
+
 def task_toml(b: dict[str, Any], plugin_: Plugin, case: dict[str, Any], slug: str) -> str:
     """task.toml for one case: one step, its verifier apart and offline, fed by the two collect hooks."""
-    a, h, timeout = b["agent"], b["healthcheck"], plugin_.manifest.agent_timeout_sec
+    a, timeout = b["agent"], plugin_.manifest.agent_timeout_sec
     artifacts = ",\n".join(
         f'  {{ source = "{sidecar.OUT}/{name}", service = "{SERVICE}", destination = "{name}" }}'
         for name in (finish.CALLS, finish.STATE)
@@ -375,12 +446,7 @@ cpus = {a["cpus"]}
 memory_mb = {a["memory_mb"]}
 storage_mb = {a["storage_mb"]}
 
-# start.sh writes this once the opening driver has returned and the agent owns its HOME.
-[environment.healthcheck]
-command = "test -f {b["replay"]["opened"]}"
-interval_sec = {h["interval_sec"]}.0
-retries = {h["retries"]}
-
+{healthcheck_block(b)}
 [[steps]]
 name = "{STEP}"
 
