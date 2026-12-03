@@ -1,0 +1,677 @@
+"""Verify retained CLI run replay behavior against transient ORM rows."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import NamedTuple, cast
+from uuid import UUID
+
+import pytest
+from cli_run_import_planner_support import (
+    _analysis_import_record,
+    _PlannerSession,
+    _with_completed_grades,
+)
+from cli_run_import_test_support import (
+    ADMIN,
+    _candidate,
+    _canonical_artifact,
+    _canonical_attribution_rows,
+    _cli_run_import_record,
+    _digest,
+)
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import CliJobImport, Job, JobSubmission, Trial, TrialAnalysis
+from ge_api.services import cli_run_import, results, score_projection
+from ge_api.services.cli_run_artifacts import CliTrialArtifact, DatasetRunInventory
+from ge_api.services.cli_run_import import CliRunImportConflict, apply_cli_run_import
+from ge_api.services.results import _TrialCandidate
+from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.models.market import CredentialSource
+from ge_core.ports.runner import RunStatus
+
+
+class _ReplaySession(_PlannerSession):
+    """Extend planner reads with indexed rows and apply-time fake transactions."""
+
+    def __init__(
+        self,
+        publication,
+        memberships,
+        tasks,
+        *,
+        analyses: dict[UUID, TrialAnalysis] | None = None,
+        result_jobs: dict[UUID, Job] | None = None,
+        **kwargs,
+    ) -> None:
+        """Keep replay-only result rows outside the shared planner fake."""
+        super().__init__(publication, memberships, tasks, **kwargs)
+        self.analyses = analyses or {}
+        self.result_jobs = result_jobs or {}
+
+    def add(self, row: object) -> None:
+        """Index rows created by result ingestion or CLI import application."""
+        if isinstance(row, JobSubmission):
+            self.jobs[row.job_id] = row
+        elif isinstance(row, Job):
+            self.result_jobs[row.job_id] = row
+        elif isinstance(row, Trial):
+            self.trials[row.trial_id] = row
+        elif isinstance(row, TrialAnalysis):
+            self.analyses[row.job_id] = row
+        elif isinstance(row, CliJobImport):
+            previous = self.imports.get(row.source_trial_id)
+            self.imports[row.source_trial_id] = row
+            if previous is None and row.projection_kind == cli_run_import.CLI_TASK_RUN:
+                self.observed_task_run_count += 1
+        else:
+            raise AssertionError(f"unexpected transient row: {type(row).__name__}")
+
+    async def flush(self) -> None:
+        """Accept transient row changes without database I/O."""
+
+    def begin_nested(self) -> _ReplaySession:
+        """Provide apply's in-process savepoint boundary."""
+        return self
+
+    async def __aenter__(self) -> _ReplaySession:
+        """Enter the fake nested transaction without opening a database one."""
+        return self
+
+    async def __aexit__(self, exc_type, exc_value, traceback) -> bool:
+        """Leave the fake nested transaction and propagate any outcome."""
+        del exc_type, exc_value, traceback
+        return False
+
+    async def get(self, model, identity):
+        """Return replay-owned rows before delegating planner row reads."""
+        if model is Job:
+            return self.result_jobs.get(identity)
+        if model is TrialAnalysis:
+            return self.analyses.get(identity)
+        return await super().get(model, identity)
+
+
+class _ReplayFixture(NamedTuple):
+    """Rows and import inventory shared by CLI replay behavior cases."""
+
+    inventory: DatasetRunInventory
+    session: _ReplaySession
+    artifact: CliTrialArtifact
+    item: cli_run_import._PlannedTrial
+
+
+def _transient_job(job_id: UUID) -> Job:
+    """Build a complete one-job projection row for mocked result ingestion."""
+    return Job(
+        job_id=job_id,
+        n_total_trials=0,
+        n_completed_trials=0,
+        n_errored_trials=0,
+        n_running_trials=0,
+        n_pending_trials=0,
+        n_cancelled_trials=0,
+        n_retries=0,
+        harbor_payload={},
+    )
+
+
+def _transient_trial(job_id: UUID, candidate: _TrialCandidate) -> Trial:
+    """Build an indexed trial row from one retained candidate's typed payload."""
+    payload = cast(dict[str, object], candidate.result)
+    agent_info = payload.get("agent_info")
+    agent_info = agent_info if isinstance(agent_info, dict) else {}
+    model_info = agent_info.get("model_info")
+    model_info = model_info if isinstance(model_info, dict) else {}
+    agent_result = payload.get("agent_result")
+    agent_result = agent_result if isinstance(agent_result, dict) else {}
+    return Trial(
+        trial_id=UUID(str(payload["id"])),
+        job_id=job_id,
+        trial_name=str(payload.get("trial_name") or "retained-trial"),
+        task_name=str(payload.get("task_name") or "retained-task"),
+        task_digest=payload.get("_lock_task_digest"),
+        agent_name=str(agent_info.get("name") or "codex"),
+        agent_version=agent_info.get("version"),
+        model_name=model_info.get("name"),
+        model_provider=model_info.get("provider"),
+        credential_source=CredentialSource.UNKNOWN,
+        started_at=cli_run_import._timestamp(payload.get("started_at")),
+        finished_at=cli_run_import._timestamp(payload.get("finished_at")),
+        n_input_tokens=agent_result.get("n_input_tokens"),
+        n_cache_tokens=agent_result.get("n_cache_tokens"),
+        n_output_tokens=agent_result.get("n_output_tokens"),
+        cost_usd=agent_result.get("cost_usd"),
+        harbor_payload={},
+    )
+
+
+def _replay_fixture(
+    *,
+    existing: bool,
+    report: dict | None = None,
+    stored_report: dict | None = None,
+    run_status: RunStatus = RunStatus.SUCCEEDED,
+    analysis_status: RunStatus = RunStatus.SUCCEEDED,
+) -> _ReplayFixture:
+    """Build keyed run and analysis rows for replay or apply creation cases."""
+    publication, membership, task, _, _ = _canonical_attribution_rows()
+    artifact = _with_completed_grades(_canonical_artifact(task.digest))
+    if report is not None:
+        artifact = replace(artifact, analysis=replace(artifact.analysis, report=report))
+    run_job_id = cli_run_import.projected_job_id(
+        cli_run_import.CLI_TASK_RUN,
+        artifact.source_harbor_job_id,
+        artifact.source_trial_id,
+    )
+    analysis_job_id = cli_run_import.projected_job_id(
+        cli_run_import.CLI_TRIAL_ANALYSIS,
+        artifact.analysis.source_harbor_job_id,
+        artifact.analysis.source_analysis_trial_id,
+    )
+    run_submission = JobSubmission(
+        job_id=run_job_id,
+        kind=cli_run_import.HARBOR_RUN_KIND,
+        submitted_by=ADMIN.user_id,
+        task_id=task.task_id,
+        status=run_status,
+        terminal_status=run_status,
+        environment="docker",
+        harbor_job_config={},
+        attempts=0,
+        max_attempts=3,
+        orchestration="external",
+        deployment="local",
+        last_error="retained failure"
+        if run_status is not RunStatus.SUCCEEDED
+        else None,
+        failure_stage="agent" if run_status is not RunStatus.SUCCEEDED else None,
+        failure_reason="AgentTimeoutError"
+        if run_status is not RunStatus.SUCCEEDED
+        else None,
+        failure_retryable=True if run_status is not RunStatus.SUCCEEDED else None,
+    )
+    analysis_submission = JobSubmission(
+        job_id=analysis_job_id,
+        kind=cli_run_import.TRIAL_ANALYZE_KIND,
+        submitted_by=ADMIN.user_id,
+        task_id=task.task_id,
+        status=analysis_status,
+        terminal_status=analysis_status,
+        environment="docker",
+        harbor_job_config={},
+        attempts=0,
+        max_attempts=3,
+        orchestration="external",
+        deployment="local",
+        last_error="retained failure"
+        if analysis_status is not RunStatus.SUCCEEDED
+        else None,
+        failure_stage="agent" if analysis_status is not RunStatus.SUCCEEDED else None,
+        failure_reason="AgentTimeoutError"
+        if analysis_status is not RunStatus.SUCCEEDED
+        else None,
+        failure_retryable=True if analysis_status is not RunStatus.SUCCEEDED else None,
+    )
+    report_timestamp = datetime(2026, 8, 25, 22, 0, tzinfo=UTC)
+    run_trial = _transient_trial(run_job_id, artifact.trial_candidate)
+    analysis_trial = _transient_trial(
+        analysis_job_id, artifact.analysis.trial_candidate
+    )
+    analysis_row = TrialAnalysis(
+        job_id=analysis_job_id,
+        source_trial_id=artifact.source_trial_id,
+        analysis_trial_id=artifact.analysis.source_analysis_trial_id,
+        agent=artifact.analysis.agent,
+        model=artifact.analysis.model,
+        report=(
+            stored_report
+            if stored_report is not None
+            else {"summary": "previous retained analysis"}
+        ),
+        report_digest=_digest("previous-analysis-report"),
+        result_recorded_at=report_timestamp,
+    )
+    imports: dict[UUID, CliJobImport] = {}
+    jobs: dict[UUID, JobSubmission] = {}
+    trials: dict[UUID, Trial] = {}
+    analyses: dict[UUID, TrialAnalysis] = {}
+    result_jobs: dict[UUID, Job] = {}
+    if existing:
+        run_import = _cli_run_import_record(artifact, task, publication.dataset_id)
+        run_import.job_id = run_job_id
+        analysis_import = _analysis_import_record(
+            artifact, task, publication.dataset_id, analysis_job_id
+        )
+        imports = {
+            artifact.source_trial_id: run_import,
+            artifact.analysis.source_analysis_trial_id: analysis_import,
+        }
+        jobs = {run_job_id: run_submission, analysis_job_id: analysis_submission}
+        trials = {
+            run_trial.trial_id: run_trial,
+            analysis_trial.trial_id: analysis_trial,
+        }
+        analyses = {analysis_job_id: analysis_row}
+        result_jobs = {
+            run_job_id: _transient_job(run_job_id),
+            analysis_job_id: _transient_job(analysis_job_id),
+        }
+    session = _ReplaySession(
+        publication,
+        [membership],
+        [task],
+        imports=imports,
+        jobs=jobs,
+        trials=trials,
+        analyses=analyses,
+        result_jobs=result_jobs,
+        observed_task_run_count=int(existing),
+    )
+    item = cli_run_import._PlannedTrial(
+        artifact=artifact,
+        target=cli_run_import.CanonicalTarget(publication, membership, task),
+        run_job_id=run_job_id,
+        analysis_job_id=analysis_job_id,
+        run_exists=existing,
+        analysis_exists=existing,
+    )
+    inventory = DatasetRunInventory("example/benchmark", "accepted-run", (artifact,))
+    return _ReplayFixture(inventory, session, artifact, item)
+
+
+def _stub_ingest(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Return realistic result summaries while retaining rows in the fake session."""
+
+    async def ingest_result(
+        session: object,
+        job_id: UUID,
+        _job_payload: dict,
+        **kwargs: object,
+    ) -> results.IngestSummary:
+        """Emulate the persisted rows and summary returned by result ingestion."""
+        projected_session = cast(_ReplaySession, session)
+        candidates = cast(list[_TrialCandidate], kwargs["_trial_candidates"])
+        candidate = candidates[0]
+        candidate_payload = cast(dict[str, object], candidate.result)
+        trial_id = UUID(str(candidate_payload["id"]))
+        if await projected_session.get(Job, job_id) is None:
+            projected_session.add(_transient_job(job_id))
+        if await projected_session.get(Trial, trial_id) is None:
+            projected_session.add(_transient_trial(job_id, candidate))
+        return results.IngestSummary(
+            job_id=job_id, n_trials=1, n_rewards=1, n_cost_records=0
+        )
+
+    monkeypatch.setattr(cli_run_import, "ingest_job_result", ingest_result)
+
+
+def _stub_apply_io(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep apply tests on the in-memory session and outside artifact storage."""
+
+    async def preserve_artifacts(*_args: object, **_kwargs: object) -> bool:
+        """Report that the external artifact store attached no new snapshot."""
+        return False
+
+    async def prelock_identities(*_args: object, **_kwargs: object) -> None:
+        """Leave PostgreSQL identity-lock behavior outside this unit test."""
+
+    async def project_then_mark(_session: object, _refresh) -> None:
+        """Skip downstream score projection, which is outside import replay."""
+
+    _stub_ingest(monkeypatch)
+    monkeypatch.setattr(cli_run_import, "_preserve_artifacts", preserve_artifacts)
+    monkeypatch.setattr(cli_run_import, "prelock_trial_identities", prelock_identities)
+    monkeypatch.setattr(score_projection, "project_then_mark", project_then_mark)
+
+
+async def _apply(session, inventory: DatasetRunInventory, root: Path):
+    """Apply *inventory* from *root* as the importer."""
+    return await apply_cli_run_import(
+        session,
+        inventory,
+        ADMIN,
+        storage=LocalFileStorage(root / "objects"),
+        snapshot_root=root / "artifact-cache",
+    )
+
+
+async def test_analysis_replay_clears_digest_when_report_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Changed replayed analysis reports no longer claim the previous digest."""
+    report = {
+        "summary": "Updated retained analysis",
+        "checks": {
+            "reward_hacking": {"outcome": "pass", "explanation": "clear"},
+            "task_specification": {"outcome": "pass", "explanation": "clear"},
+        },
+    }
+    fixture = _replay_fixture(existing=True, report=report)
+    analysis = fixture.session.analyses[fixture.item.analysis_job_id]
+    recorded_at = analysis.result_recorded_at
+    _stub_ingest(monkeypatch)
+
+    await cli_run_import._ingest_analysis(
+        cast(AsyncSession, fixture.session), fixture.item
+    )
+
+    assert analysis.report == report
+    assert analysis.report_digest is None
+    assert analysis.result_recorded_at == recorded_at
+
+
+async def test_analysis_replay_stores_only_outcomes_for_numeric_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Store the protected report derivative with supported check outcomes."""
+    report = {
+        "summary": "Private analyzer summary",
+        "reference_diagnostics": {"reason": "Private reference reasoning"},
+        "checks": {
+            "reward_hacking": {
+                "outcome": "fail",
+                "explanation": "Private judge reasoning",
+            },
+            "task_specification": {
+                "outcome": "pass",
+                "evidence": ["Private source citation"],
+            },
+        },
+    }
+    fixture = _replay_fixture(existing=True, report=report)
+    item = replace(fixture.item, evidence_policy="numeric-grading-v1")
+    _stub_ingest(monkeypatch)
+
+    await cli_run_import._ingest_analysis(cast(AsyncSession, fixture.session), item)
+
+    assert fixture.session.analyses[item.analysis_job_id].report == {
+        "schema_version": "ge.numeric-analysis/v1",
+        "reference_diagnostics": "withheld",
+        "checks": {
+            "reward_hacking": {"outcome": "fail"},
+            "task_specification": {"outcome": "pass"},
+        },
+    }
+
+
+async def test_apply_creates_run_and_analysis_from_ingested_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Apply creates both projections after successful retained-result ingestion."""
+    fixture = _replay_fixture(existing=False)
+    _stub_apply_io(monkeypatch)
+
+    report = await _apply(
+        cast(AsyncSession, fixture.session), fixture.inventory, tmp_path
+    )
+
+    run_job_id = fixture.item.run_job_id
+    analysis_job_id = fixture.item.analysis_job_id
+    assert (report.created_runs, report.created_analyses) == (1, 1)
+    assert report.already_present == 0
+    assert report.observed_task_run_count == 1
+    assert len(fixture.session.imports) == 2
+    assert fixture.session.result_jobs[run_job_id].n_completed_trials == 1
+    assert fixture.session.result_jobs[analysis_job_id].n_completed_trials == 1
+    assert (
+        fixture.session.analyses[analysis_job_id].report
+        == fixture.artifact.analysis.report
+    )
+
+
+async def test_apply_replays_existing_rows_and_keeps_matching_report_digest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Apply re-ingests matching projections without creating duplicate imports."""
+    fixture = _replay_fixture(existing=True)
+    analysis = fixture.session.analyses[fixture.item.analysis_job_id]
+    analysis.report = fixture.artifact.analysis.report
+    analysis.report_digest = _digest("unchanged-retained-report")
+    report_digest = analysis.report_digest
+    recorded_at = analysis.result_recorded_at
+    _stub_apply_io(monkeypatch)
+
+    report = await _apply(
+        cast(AsyncSession, fixture.session), fixture.inventory, tmp_path
+    )
+
+    assert (report.created_runs, report.created_analyses) == (0, 0)
+    assert report.already_present == 2
+    assert report.observed_task_run_count == 1
+    assert len(fixture.session.imports) == 2
+    assert analysis.report == fixture.artifact.analysis.report
+    assert analysis.report_digest == report_digest
+    assert analysis.result_recorded_at == recorded_at
+    assert fixture.session.result_jobs[fixture.item.run_job_id].n_completed_trials == 1
+    assert (
+        fixture.session.result_jobs[fixture.item.analysis_job_id].n_completed_trials
+        == 1
+    )
+
+
+@pytest.mark.parametrize("role", ["run", "analysis"])
+async def test_replay_repairs_failed_submission_from_graded_timeout(
+    role: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Successful retained timeout grades repair run and analyzer failures."""
+    fixture = _replay_fixture(
+        existing=True,
+        run_status=RunStatus.FAILED if role == "run" else RunStatus.SUCCEEDED,
+        analysis_status=RunStatus.FAILED if role == "analysis" else RunStatus.SUCCEEDED,
+    )
+    payload = cast(
+        dict[str, object],
+        fixture.artifact.trial_candidate.result
+        if role == "run"
+        else fixture.artifact.analysis.trial_candidate.result,
+    )
+    timeout = _candidate(
+        {**payload, "exception_info": {"exception_type": "AgentTimeoutError"}}
+    )
+    artifact = (
+        replace(fixture.artifact, trial_candidate=timeout)
+        if role == "run"
+        else replace(
+            fixture.artifact,
+            analysis=replace(fixture.artifact.analysis, trial_candidate=timeout),
+        )
+    )
+    item = replace(fixture.item, artifact=artifact)
+    _stub_ingest(monkeypatch)
+
+    job_id = item.run_job_id if role == "run" else item.analysis_job_id
+    if role == "run":
+        await cli_run_import._ingest_run(cast(AsyncSession, fixture.session), item)
+    else:
+        await cli_run_import._ingest_analysis(cast(AsyncSession, fixture.session), item)
+
+    submission = fixture.session.jobs[job_id]
+    assert submission.status is RunStatus.SUCCEEDED
+    assert submission.terminal_status is RunStatus.SUCCEEDED
+    assert submission.last_error is None
+    assert submission.failure_stage is None
+    assert submission.failure_reason is None
+    assert submission.failure_retryable is None
+    assert fixture.session.result_jobs[job_id].n_completed_trials == 1
+
+
+async def test_cancelled_replays_keep_submission_fields_and_trial_counts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cancelled run and analysis replays retain their status and failure fields."""
+    fixture = _replay_fixture(
+        existing=True,
+        run_status=RunStatus.CANCELLED,
+        analysis_status=RunStatus.CANCELLED,
+        stored_report={
+            "checks": {
+                "reward_hacking": {"outcome": "pass", "explanation": "clear"},
+                "task_specification": {
+                    "outcome": "pass",
+                    "explanation": "clear",
+                },
+            }
+        },
+    )
+    run_submission = fixture.session.jobs[fixture.item.run_job_id]
+    analysis_submission = fixture.session.jobs[fixture.item.analysis_job_id]
+    for submission in (run_submission, analysis_submission):
+        submission.last_error = "CancelledError"
+        submission.failure_reason = "CancelledError"
+    run_payload = cast(dict[str, object], fixture.artifact.trial_candidate.result)
+    analysis_payload = cast(
+        dict[str, object], fixture.artifact.analysis.trial_candidate.result
+    )
+    artifact = replace(
+        fixture.artifact,
+        trial_candidate=_candidate(
+            {
+                **run_payload,
+                "exception_info": {"exception_type": "AgentTimeoutError"},
+            }
+        ),
+        analysis=replace(
+            fixture.artifact.analysis,
+            trial_candidate=_candidate(
+                {
+                    **analysis_payload,
+                    "exception_info": {"exception_type": "AgentTimeoutError"},
+                }
+            ),
+        ),
+    )
+    item = replace(fixture.item, artifact=artifact)
+    _stub_ingest(monkeypatch)
+
+    await cli_run_import._ingest_run(cast(AsyncSession, fixture.session), item)
+    await cli_run_import._ingest_analysis(cast(AsyncSession, fixture.session), item)
+
+    assert run_submission.status is RunStatus.CANCELLED
+    assert run_submission.terminal_status is RunStatus.CANCELLED
+    assert run_submission.last_error == "CancelledError"
+    assert run_submission.failure_stage == "agent"
+    assert run_submission.failure_reason == "CancelledError"
+    assert run_submission.failure_retryable is True
+    assert analysis_submission.status is RunStatus.CANCELLED
+    assert analysis_submission.terminal_status is RunStatus.CANCELLED
+    assert analysis_submission.last_error == "CancelledError"
+    assert analysis_submission.failure_stage == "agent"
+    assert analysis_submission.failure_reason == "CancelledError"
+    assert analysis_submission.failure_retryable is True
+    assert fixture.session.result_jobs[fixture.item.run_job_id].n_total_trials == 1
+    assert fixture.session.result_jobs[fixture.item.run_job_id].n_completed_trials == 0
+    assert fixture.session.result_jobs[fixture.item.run_job_id].n_cancelled_trials == 1
+    assert fixture.session.result_jobs[fixture.item.analysis_job_id].n_total_trials == 1
+    assert (
+        fixture.session.result_jobs[fixture.item.analysis_job_id].n_cancelled_trials
+        == 1
+    )
+
+
+@pytest.mark.parametrize("role", ["run", "analysis"])
+async def test_incomplete_ingest_leaves_replay_state_unchanged(
+    role: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Incomplete run or analyzer ingestion leaves durable projection state intact."""
+    fixture = _replay_fixture(
+        existing=True,
+        run_status=RunStatus.FAILED,
+        analysis_status=RunStatus.FAILED,
+    )
+    analysis = fixture.session.analyses[fixture.item.analysis_job_id]
+    previous_report = analysis.report
+    previous_digest = analysis.report_digest
+    recorded_at = analysis.result_recorded_at
+    job_id = fixture.item.run_job_id if role == "run" else fixture.item.analysis_job_id
+    trial_id = (
+        fixture.artifact.source_trial_id
+        if role == "run"
+        else fixture.artifact.analysis.source_analysis_trial_id
+    )
+    submission = fixture.session.jobs[job_id]
+    result_job = fixture.session.result_jobs[job_id]
+    trial = fixture.session.trials[trial_id]
+    result_job.n_total_trials = 1
+    result_job.n_errored_trials = 1
+    result_job.n_retries = 2
+    trial.finished_at = datetime(2026, 8, 24, 10, 0, tzinfo=UTC)
+    trial.n_input_tokens = 999
+    trial.n_cache_tokens = 888
+    trial.n_output_tokens = 777
+    trial.cost_usd = 6.5
+    submission_state = (
+        submission.status,
+        submission.terminal_status,
+        submission.last_error,
+        submission.failure_stage,
+        submission.failure_reason,
+        submission.failure_retryable,
+    )
+    job_state = (
+        result_job.n_total_trials,
+        result_job.n_completed_trials,
+        result_job.n_errored_trials,
+        result_job.n_running_trials,
+        result_job.n_pending_trials,
+        result_job.n_cancelled_trials,
+        result_job.n_retries,
+    )
+    trial_state = (
+        trial.finished_at,
+        trial.n_input_tokens,
+        trial.n_cache_tokens,
+        trial.n_output_tokens,
+        trial.cost_usd,
+    )
+
+    async def incomplete_ingest(
+        _session: object, job_id: UUID, *_args: object, **_kwargs: object
+    ) -> results.IngestSummary:
+        """Return a summary with no projected trials."""
+        return results.IngestSummary(
+            job_id=job_id, n_trials=0, n_rewards=0, n_cost_records=0
+        )
+
+    monkeypatch.setattr(cli_run_import, "ingest_job_result", incomplete_ingest)
+
+    with pytest.raises(CliRunImportConflict, match="trial could not be projected"):
+        if role == "run":
+            await cli_run_import._ingest_run(
+                cast(AsyncSession, fixture.session), fixture.item
+            )
+        else:
+            await cli_run_import._ingest_analysis(
+                cast(AsyncSession, fixture.session), fixture.item
+            )
+
+    assert (
+        submission.status,
+        submission.terminal_status,
+        submission.last_error,
+        submission.failure_stage,
+        submission.failure_reason,
+        submission.failure_retryable,
+    ) == submission_state
+    assert (
+        result_job.n_total_trials,
+        result_job.n_completed_trials,
+        result_job.n_errored_trials,
+        result_job.n_running_trials,
+        result_job.n_pending_trials,
+        result_job.n_cancelled_trials,
+        result_job.n_retries,
+    ) == job_state
+    assert (
+        trial.finished_at,
+        trial.n_input_tokens,
+        trial.n_cache_tokens,
+        trial.n_output_tokens,
+        trial.cost_usd,
+    ) == trial_state
+    assert analysis.report == previous_report
+    assert analysis.report_digest == previous_digest
+    assert analysis.result_recorded_at == recorded_at
