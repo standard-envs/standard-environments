@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
@@ -168,27 +167,50 @@ def _credential(provider: CredentialProvider) -> UserCredential:
     )
 
 
+_PICK_KEYS = {
+    PluginSettings: {"plugin": "code-review"},
+    PluginRoleSettings: {"plugin": "code-review", "role": "reviewer"},
+    UserPluginPick: {"user_id": "viewer", "plugin": "task-qa", "role": "default"},
+}
+
+
 @pytest.mark.anyio
-@pytest.mark.parametrize("table", [PluginSettings, PluginRoleSettings, UserPluginPick])
-async def test_start_restates_the_route_of_a_pick_the_registry_moved(
-    table: type,
+@pytest.mark.parametrize("table", _PICK_KEYS)
+async def test_start_restates_only_moved_routes_without_holding_rows(
+    table: Any,
 ) -> None:
-    """A stored flag that today's harness registry answers differently is rewritten."""
-    gatewayed = SimpleNamespace(agent="claude-code", via_gateway=False)
-    native = SimpleNamespace(agent="claude-code", via_gateway=True)
-    sessions, _ = _sessions(
-        picks={
-            table: [
-                (gatewayed, _credential(CredentialProvider.OPENROUTER)),
-                (native, _credential(CredentialProvider.ANTHROPIC)),
-            ]
-        }
-    )
+    """One transaction per moved pick, applied only while it is as read: a save in
+    flight can neither deadlock with the start nor have its flag overwritten."""
+    other = _credential(CredentialProvider.OPENROUTER)
+    native = _credential(CredentialProvider.ANTHROPIC)
+    picks = [
+        (
+            table(
+                **_PICK_KEYS[table],
+                agent="claude-code",
+                credential_id=key.credential_id,
+                via_gateway=False,
+            ),
+            key,
+        )
+        for key in (other, other, native)
+    ]
+    sessions, session = _sessions(picks={table: picks})
 
     await plugin_cards.publish_plugin_cards(sessions)
 
-    assert gatewayed.via_gateway is True
-    assert native.via_gateway is False
+    statements = [call.args[0] for call in session.execute.await_args_list]
+    compiled = [item.compile(dialect=postgresql.dialect()) for item in statements]
+    assert not any("FOR UPDATE" in str(item) for item in compiled)
+    updates = [
+        item
+        for item, statement in zip(compiled, statements, strict=True)
+        if getattr(statement, "is_update", False)
+    ]
+    assert [item.params["via_gateway"] for item in updates] == [True, True]
+    assert session.begin.call_count == 1 + len(updates)
+    for column in (*_PICK_KEYS[table], "agent", "credential_id"):
+        assert f"{table.__tablename__}.{column} " in str(updates[0])
 
 
 def _saving(credentials: dict[Any, UserCredential]) -> MagicMock:

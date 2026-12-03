@@ -78,6 +78,9 @@ def card_facts(found: Plugin) -> dict[str, Any]:
     }
 
 
+# Review finding (a rolled-back or reverted release keeps the newer card), kept: the
+# version guard stops a late older pod, the approval's rule. A rollback that must show
+# the older card deletes its row in a migration (the run-analysis plugin OKF note).
 def version_order(version: str) -> list[int]:
     """A manifest version's numbers, so releases compare by number and not by text."""
     return [int(part) for part in re.findall(r"\d+", version)]
@@ -108,15 +111,36 @@ def _card_upsert(
     )
 
 
-async def _restate_routes(session: AsyncSession) -> None:
-    """Rewrite each saved pick's route flag where today's harness registry differs."""
+async def _restate_routes(sessions: async_sessionmaker[AsyncSession]) -> None:
+    """Rewrite each route flag today's harness registry answers differently, one row a
+    transaction and only while the pick is as read, so no save can deadlock with it."""
     for table in (PluginSettings, PluginRoleSettings, UserPluginPick):
-        for row, credential in await session.execute(
-            sa.select(table, UserCredential)
-            .join(UserCredential, UserCredential.credential_id == table.credential_id)
-            .with_for_update(of=table)
-        ):
-            row.via_gateway = picks_through_gateway(row.agent, credential)
+        async with sessions() as session:
+            saved = list(
+                await session.execute(
+                    sa.select(table, UserCredential).join(
+                        UserCredential,
+                        UserCredential.credential_id == table.credential_id,
+                    )
+                )
+            )
+        for row, credential in saved:
+            flag = picks_through_gateway(row.agent, credential)
+            if flag == row.via_gateway:
+                continue
+            async with sessions() as session, session.begin():
+                await session.execute(
+                    sa.update(table)
+                    .where(
+                        *(
+                            column == getattr(row, column.key)
+                            for column in table.__table__.primary_key
+                        ),
+                        table.agent.is_not_distinct_from(row.agent),
+                        table.credential_id == row.credential_id,
+                    )
+                    .values(via_gateway=flag)
+                )
 
 
 async def publish_plugin_cards(sessions: async_sessionmaker[AsyncSession]) -> None:
@@ -146,5 +170,4 @@ async def publish_plugin_cards(sessions: async_sessionmaker[AsyncSession]) -> No
         # One order for every pod, so two starting together cannot deadlock.
         for card in sorted(cards, key=itemgetter(0)):
             await session.execute(_card_upsert(*card))
-    async with sessions() as session, session.begin():
-        await _restate_routes(session)
+    await _restate_routes(sessions)
