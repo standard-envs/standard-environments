@@ -1013,6 +1013,44 @@ def _show(tree: Path, revision: str, path: str) -> str | None:
     return shown.stdout if shown.returncode == 0 else None
 
 
+def _source_root(path: str) -> str | None:
+    """The package source root containing *path*, or a scripts root."""
+    parts = Path(path).parts
+    if len(parts) >= 3 and parts[:2] == ("packages", "plugins"):
+        return "/".join(parts[:3])
+    if "src" in parts:
+        return "/".join(parts[: parts.index("src") + 1])
+    if parts[0] == "scripts":
+        return "scripts"
+    if parts[:2] == ("cli", "scripts"):
+        return "cli/scripts"
+    return None
+
+
+def _unknown_importers(current: SurfaceMap, path: str) -> dict[str, str]:
+    """Tests with unresolved imports in the source roots that contain *path*."""
+    if path not in current.sources or (root := _source_root(path)) is None:
+        return {}
+    found: dict[str, str] = {}
+    for test in current.tests:
+        if UNRESOLVED_DYNAMIC_IMPORT not in current.imports[test]:
+            continue
+        owner = Path(test_root(test)).parent
+        roots = {str(owner / "src")}
+        if owner.parts[:2] == ("packages", "plugins"):
+            roots.add(owner.as_posix())
+        if owner.name == "cli":
+            roots.add(str(owner / "scripts"))
+        roots.update(
+            linked_root
+            for linked, kind in current.links[test].items()
+            if kind == "import" and (linked_root := _source_root(linked))
+        )
+        if root in roots:
+            found[test] = "unknown-import"
+    return found
+
+
 def select(current: SurfaceMap, changes: Iterable[Change]) -> dict[str, dict[str, str]]:
     """For each changed source, the tests aimed at it and how each one links."""
     uses = current.uses()
@@ -1032,14 +1070,7 @@ def select(current: SurfaceMap, changes: Iterable[Change]) -> dict[str, dict[str
                 or linked(current, change.path)
                 or _nearest(current, aimed, change.path)
             )
-            found = {
-                **{
-                    test: "unknown-import"
-                    for test in current.tests
-                    if UNRESOLVED_DYNAMIC_IMPORT in current.imports[test]
-                },
-                **found,
-            }
+            found = {**_unknown_importers(current, change.path), **found}
             # Importers add to the tests the rules above chose, dropping none.
             found = {
                 **_importers(current, change.path, change.names, uses, change.whole),

@@ -149,6 +149,26 @@ def test_unresolved_dynamic_import_widens_source_selection(
     assert _chosen(current, _names("count")) == {test}
 
 
+def test_unresolved_dynamic_import_stays_in_its_source_roots() -> None:
+    """Unknown loaders widen within their package, not across unrelated suites."""
+    plugin_source = "packages/plugins/alert-triage/src/alert_triage/runner.py"
+    plugin_test = "packages/plugins/alert-triage/tests/test_dynamic_loader.py"
+    current = _map(
+        {SOURCE: "def count(): ...\n", plugin_source: "def run(): ...\n"},
+        {
+            plugin_test: (
+                "import importlib\nimportlib.import_module(resolve_target())\n"
+            )
+        },
+    )
+    api_change = _names("count")
+    plugin_change = sm.Change(
+        plugin_source, frozenset({"run"}), behaves_differently=True
+    )
+    assert _chosen(current, api_change) == set()
+    assert _chosen(current, plugin_change) == {plugin_test}
+
+
 @pytest.mark.parametrize("text", ["def broken(:\n", None])
 def test_a_file_that_cannot_be_compared_counts_as_changed(text: str | None) -> None:
     """A syntax error or a deletion selects tests instead of hiding the change."""
