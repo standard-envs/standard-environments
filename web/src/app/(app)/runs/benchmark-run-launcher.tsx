@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { useStudioAliasHandoff } from "@/lib/use-studio-alias-handoff";
 import { useStudioModelBindings } from "@/lib/use-studio-model-bindings";
 import { useModelSettings } from "@/lib/use-model-settings";
 import { ModelSettingsForm } from "@/components/model-settings-form";
@@ -275,7 +276,6 @@ function BenchmarkRunLauncherIntent({
   // Shares the query cache with `useJudgeSetup`'s own vault call; this one
   // reads the endpoint list the studio load form and launch gate both need.
   const vault = useVault(devUserId);
-  const endpoints = vault.resources.endpoints ?? [];
 
   const [selectionMode, setSelectionMode] =
     useState<TaskSelectionMode>("all");
@@ -393,6 +393,12 @@ function BenchmarkRunLauncherIntent({
   // A response lands only while mounted and on the selection it was launched for.
   const mounted = useRef(true);
   const currentSelectionKey = useRef(controlledSelectionKey);
+  const studioAliasHandoff = useStudioAliasHandoff(
+    vault.resources.endpoints ?? [],
+    [...targets.map((target) => target.providerModelId), judge.judgeModel],
+    `${devUserId}:${controlledSelectionKey}`,
+  );
+  const endpoints = studioAliasHandoff.endpoints;
   const studioJudgeModels = useStudioModelBindings(endpoints, [judge.judgeModel], `${devUserId}:${controlledSelectionKey}`);
   const currentStudioPicks = useRef({ targets, judgeModel: judge.judgeModel });
   const page = tasks.data;
@@ -459,7 +465,7 @@ function BenchmarkRunLauncherIntent({
     // Raw (possibly-undefined) resource, not the `[]` fallback below: the
     // gate must distinguish "still loading" from "resolved, none registered".
     credentialListingRefusal(roster, targets, credentialListings) ??
-    studioLoadRefusal(roster, targets, vault.resources.endpoints, activeStudioLoads) ??
+    studioLoadRefusal(roster, targets, vault.resources.endpoints ? endpoints : undefined, activeStudioLoads) ??
     samplingPendingRefusal(targets, pendingSampling) ??
     judge.judgeCatalogRefusal ??
     // Review findings shown invalid: a loaded catalog is never empty (see the seeding effect below), so that
@@ -483,8 +489,8 @@ function BenchmarkRunLauncherIntent({
   // 423: the worker loads an unloaded Studio target; say what loads and what it evicts.
   const loadNotices = useMemo(
     () =>
-      studioLoadNotices(roster, targets, vault.resources.endpoints, judge.judgeModel),
-    [roster, targets, vault.resources.endpoints, judge.judgeModel],
+      studioLoadNotices(roster, targets, vault.resources.endpoints ? endpoints : undefined, judge.judgeModel),
+    [roster, targets, vault.resources.endpoints, endpoints, judge.judgeModel],
   );
   const loadNoticeText =
     loadNotices.length > 0 ? loadNotices.map(studioLoadNoticeText).join(" ") : null;
@@ -645,12 +651,13 @@ function BenchmarkRunLauncherIntent({
       && query.state.status === "success"
       && query.state.fetchStatus === "idle"
       && !query.state.isInvalidated
-      ? query.state.data
+      && query.state.data
+      ? studioAliasHandoff.reconcile(query.state.data)
       : undefined;
   }
 
   /** Reconcile the model's new alias before a settings save can release a launch. */
-  async function refreshStudioSettings(endpointId: string, selectedModel?: EndpointModel) {
+  async function refreshStudioSettings(endpointId: string, selectedModel: EndpointModel) {
     const previous = endpoints.find((endpoint) => endpoint.id === endpointId);
     if (!previous) return;
     // Zero can still have the old display when the load finishes.
@@ -661,9 +668,8 @@ function BenchmarkRunLauncherIntent({
     // Run can join a manual settings save while the detail request is in flight.
     const save = studioSave.current;
     if (save) save.endpoints.set(endpointId, current);
-    const previousModels = selectedModel
-      ? [...previous.models.filter((model) => model.modelId !== selectedModel.modelId), selectedModel]
-      : previous.models;
+    studioAliasHandoff.remember(current, selectedModel);
+    const previousModels = [...previous.models.filter((model) => model.modelId !== selectedModel.modelId), selectedModel];
     const aliases = new Map(previousModels.flatMap((model) => {
       const next = current.models.find((candidate) => candidate.modelId === model.modelId);
       return next && next.gatewayAlias !== model.gatewayAlias ? [[model.gatewayAlias, next.gatewayAlias]] : [];

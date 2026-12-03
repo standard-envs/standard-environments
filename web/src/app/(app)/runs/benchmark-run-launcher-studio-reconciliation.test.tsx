@@ -127,10 +127,14 @@ describe("BenchmarkRunLauncher Studio reconciliation", () => {
   it.each([
     "renamed", "uncertified", "roster updates first", "run joins save", "target only", "detail rejected", "REST refetch pending", "Zero alias before detail", "REST alias before terminal",
     "Zero judge alias before detail", "REST judge alias before terminal",
+    "detail before Zero target retry", "detail before Zero judge retry",
+    "detail before REST target retry", "detail before REST judge retry",
   ] as const)("checks the Studio target and judge after Studio settings settle (%s)", async (scenario) => {
+    const restHandoff = scenario === "detail before REST target retry" || scenario === "detail before REST judge retry";
+    const detailHandoff = scenario === "detail before Zero target retry" || scenario === "detail before Zero judge retry" || restHandoff;
     const renamed = scenario !== "uncertified";
     const rosterFirst = scenario === "roster updates first";
-    const judgeOnly = scenario === "Zero judge alias before detail" || scenario === "REST judge alias before terminal";
+    const judgeOnly = scenario === "Zero judge alias before detail" || scenario === "REST judge alias before terminal" || scenario === "detail before Zero judge retry" || scenario === "detail before REST judge retry";
     const zeroPublication = scenario === "Zero alias before detail" || scenario === "Zero judge alias before detail";
     const restPublication = scenario === "REST alias before terminal" || scenario === "REST judge alias before terminal";
     let progressChanged: (() => void) | undefined;
@@ -144,7 +148,7 @@ describe("BenchmarkRunLauncher Studio reconciliation", () => {
     const joinsSave = scenario === "run joins save" || zeroPublication;
     const targetOnly = scenario === "target only";
     const detailRejected = scenario === "detail rejected";
-    const restRefetchPending = scenario === "REST refetch pending";
+    const restRefetchPending = scenario === "REST refetch pending" || restHandoff;
     const endpointId = "1a2b3c4d-0000-4000-8000-000000000001";
     const previousAlias = "sh-1a2b3c4d-muse";
     const currentAlias = renamed ? "sh-1a2b3c4d-muse-q8" : previousAlias;
@@ -180,6 +184,11 @@ describe("BenchmarkRunLauncher Studio reconciliation", () => {
         supportedParameters: [], price: null, efforts: [], isFree: true, available: true,
       }],
     }} satisfies AgentRosterEntry;
+    if (detailHandoff) agent.selfHostedModels = {
+      ...agent.selfHostedModels, choices: [previousAlias, currentAlias],
+      models: [previousAlias, currentAlias].map((alias) => ({...agent.selfHostedModels.models[0],
+        providerModelId: alias, harborModelName: `openai/${alias}`})),
+    };
     const roster = stubAgentRoster({ items: [agent] });
     const judgeRefresh = Promise.withResolvers<void>();
     const detailRead = Promise.withResolvers<void>();
@@ -307,8 +316,21 @@ describe("BenchmarkRunLauncher Studio reconciliation", () => {
       } else {
         expect(screen.getByText(renamed ? /Model variant updated/ : /Servers.*Certify judge/)).toBeVisible();
       }
-      expect(detail).toHaveBeenCalledTimes(restPublication ? 0 : 1);
-      expect(api.fetchEndpoints).toHaveBeenCalledTimes(restRefetchPending || restPublication ? 4 : 0);
+      if (detailHandoff) {
+        if (restHandoff) {
+          await act(async () => { restRefresh.resolve(); });
+          await waitFor(() => expect(client.getQueryState(queryKeys.endpoints("dev-contributor")))
+            .toMatchObject({status: "success", fetchStatus: "idle", isInvalidated: false}));
+        }
+        expect(screen.getByLabelText("Context length")).toHaveValue(128000);
+        const retry = screen.getByRole("button", {name: "Retry launch"});
+        expect(retry).toBeEnabled();
+        await act(async () => { fireEvent.click(retry); });
+        expect(screen.getByText(/Servers.*Certify judge/)).toBeVisible();
+        expect(submit).not.toHaveBeenCalled();
+      }
+      expect(detail).toHaveBeenCalledTimes(restPublication ? 0 : detailHandoff && !restHandoff ? 2 : 1);
+      expect(api.fetchEndpoints).toHaveBeenCalledTimes(restHandoff ? 6 : restRefetchPending || restPublication ? 4 : 0);
     } finally {
       judgeRefresh.resolve();
       detailRead.resolve();

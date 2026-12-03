@@ -1,6 +1,7 @@
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { endpointFromWire, endpointWireSchema } from "@/data/client";
+import { useStudioAliasHandoff } from "./use-studio-alias-handoff";
 import { useStudioModelBindings } from "./use-studio-model-bindings";
 
 /** One owned Studio model with the facts returned by the endpoint API. */
@@ -47,4 +48,42 @@ describe("useStudioModelBindings", () => {
     rerender({rows: [endpoint("new")], aliases: ["old"], owner: "first"});
     expect(result.current.has("old")).toBe(false);
   });
+});
+
+
+describe("useStudioAliasHandoff", () => {
+  it("keeps authorized model facts across the old-to-new selection handoff", () => {
+    const old = endpoint("old");
+    const fresh = endpoint("new");
+    const {result, rerender} = renderHook(({aliases}) => useStudioAliasHandoff([old], aliases, "owner"), {
+      initialProps: {aliases: ["old"]},
+    });
+    act(() => { result.current.remember(fresh, old.models[0]); });
+    rerender({aliases: ["new"]});
+    expect(result.current.endpoints[0].models[0]).toEqual(fresh.models[0]);
+    expect(result.current.endpoints[0].models[0].judgeCertified).toBe(false);
+  });
+
+  it.each(["caught up", "advanced", "model removed", "endpoint removed", "revoked", "owner changed", "selection changed"])(
+    "retires detail facts when the feed or selection is %s", (change) => {
+      const old = endpoint("old");
+      const fresh = endpoint("new");
+      const {result, rerender} = renderHook(({rows, aliases, scope}) => useStudioAliasHandoff(rows, aliases, scope), {
+        initialProps: {rows: [old], aliases: ["old"], scope: "first"},
+      });
+      act(() => { result.current.remember(fresh, old.models[0]); });
+      rerender({rows: [old], aliases: ["new"], scope: "first"});
+      expect(result.current.endpoints[0].models[0].gatewayAlias).toBe("new");
+      const row = change === "revoked" ? endpoint("old", "2026-09-02T11:00:00Z")
+        : change === "caught up" ? endpoint("new") : change === "advanced" ? endpoint("third") : old;
+      const rows = change === "endpoint removed" ? [] : change === "model removed" ? [{...row, models: []}] : [row];
+      if (change !== "selection changed" && change !== "owner changed") {
+        expect(result.current.reconcile(rows)).toEqual(rows);
+      }
+      rerender({rows, aliases: change === "selection changed" ? [] : ["new"], scope: change === "owner changed" ? "second" : "first"});
+      expect(result.current.endpoints).toEqual(rows);
+      rerender({rows: [old], aliases: ["new"], scope: "first"});
+      expect(result.current.endpoints[0].models[0].gatewayAlias).toBe("old");
+    },
+  );
 });

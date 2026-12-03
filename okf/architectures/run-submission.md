@@ -422,6 +422,7 @@ covers:
   - "web/src/components/target-refusal.ts"
   - "web/src/app/(app)/runs/benchmark-run-launcher.tsx"
   - "web/src/lib/use-studio-model-bindings.ts"
+  - "web/src/lib/use-studio-alias-handoff.ts"
   - "web/src/lib/harness-versions.ts"
   - "web/src/app/(app)/runs/benchmark-runs.tsx"
   - "web/src/app/(app)/runs/run-groups-table.tsx"
@@ -2898,7 +2899,11 @@ the Studio action, using the same answer to rekey selections and check judge
 certification before submission. The settings editor stays attached to the same
 active endpoint and model when the roster or endpoint feed publishes a replacement
 alias. Run can join the pending save until reconciliation updates the selection.
-Revoking the endpoint or removing the model clears the editor. Ordinary page entry
+When owner detail returns the replacement first, the editor and certification check
+use its model facts while the current list still shows the previous alias for that
+active model. The launcher drops those facts once the list advances, the model
+leaves it, or the owner or selection changes. Revoking the endpoint or removing the
+model clears the editor. Ordinary page entry
 reads endpoints from Zero. Failed verification preserves the saved requested
 settings in the rebound editor. Applying or following a standalone load also
 reconciles failures.
