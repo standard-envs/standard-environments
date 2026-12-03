@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from hashlib import sha256
 from typing import Any
 from uuid import uuid4
 
@@ -117,7 +118,7 @@ def task(name: str, *, org: str = "acme", **columns: Any) -> Task:
         "org": org,
         "name": name,
         "version": 1,
-        "digest": f"sha256:{uuid4().hex}",
+        "digest": f"sha256:{sha256(uuid4().bytes).hexdigest()}",
         "contributor_id": OWNER.user_id,
         "forked_from_digest": None,
         "title": name.title(),

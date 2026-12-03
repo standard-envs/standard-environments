@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -41,6 +42,7 @@ from ge_api.services.custom_benchmarks import (
     CustomBenchmarkNotFound,
     OwnedBenchmark,
 )
+from ge_core.models.common import DIGEST_PATTERN
 from ge_core.ports.identity import Principal
 from ge_core.task_taxonomy import BENCHMARK_TAXONOMY_REGISTRY
 
@@ -64,18 +66,29 @@ FIELDS = BenchmarkFields(
 def test_the_row_builders_fill_every_column_the_table_requires(
     row: Task | CustomBenchmark,
 ) -> None:
-    """Each built row sets every NOT NULL column that has no default, and a benchmark is
-    public exactly when it has a publication time, as its table's check requires."""
+    """Each built row sets every required column and passes its table's checks: stored
+    digest format, task version from 1, a benchmark public only once published."""
+    columns = type(row).__table__.columns
     unset = [
         column.name
-        for column in type(row).__table__.columns
+        for column in columns
         if not column.nullable
         and column.default is None
         and column.server_default is None
         and getattr(row, column.name) is None
     ]
+    malformed = [
+        column.name
+        for column in columns
+        if column.name.endswith("digest")
+        and getattr(row, column.name) is not None
+        and not re.fullmatch(DIGEST_PATTERN, getattr(row, column.name))
+    ]
 
     assert unset == []
+    assert malformed == []
+    if isinstance(row, Task):
+        assert row.version >= 1
     if isinstance(row, CustomBenchmark):
         assert (row.visibility == "public") == (row.published_at is not None)
 
@@ -427,7 +440,9 @@ async def test_a_selected_version_whose_digest_moved_is_refused_before_readiness
     session = Session(scalars=[[ledger]])
 
     with pytest.raises(CustomBenchmarkInvalid, match="no longer there"):
-        await cb.require_runnable(session, OWNER, [(ledger.task_id, "sha256:older")])
+        await cb.require_runnable(
+            session, OWNER, [(ledger.task_id, task("ledger", version=2).digest)]
+        )
 
     readiness.assert_not_awaited()
 
@@ -438,13 +453,13 @@ async def test_a_selected_version_whose_digest_moved_is_refused_before_readiness
         (0, None),
         (
             3,
-            "cannot run now, so untick: acme/t0 v0: image missing; "
-            "acme/t1 v1: needs_review; acme/t2 v2: needs_review",
+            "cannot run now, so untick: acme/t0 v1: image missing; "
+            "acme/t1 v2: needs_review; acme/t2 v3: needs_review",
         ),
         (
             4,
-            "cannot run now, so untick: acme/t0 v0: image missing; "
-            "acme/t1 v1: needs_review; acme/t2 v2: needs_review; and 1 more",
+            "cannot run now, so untick: acme/t0 v1: image missing; "
+            "acme/t1 v2: needs_review; acme/t2 v3: needs_review; and 1 more",
         ),
     ],
 )
@@ -453,7 +468,7 @@ async def test_unrunnable_versions_are_named_three_at_most_with_the_rest_counted
 ) -> None:
     """Each version that cannot run is named with its reason, or its admission when it
     has none; past three the rest are counted, and a runnable one is never named."""
-    tasks = [task(f"t{i}", version=i) for i in range(5)]
+    tasks = [task(f"t{i}", version=i + 1) for i in range(5)]
     readiness = {
         ready.task_id: RunReadinessRead(runnable=True, admission=RunAdmission.ACCEPTED)
         for ready in tasks
