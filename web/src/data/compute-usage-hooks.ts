@@ -1,17 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { keepPreviousData, type QueryKey, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryKey, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { usageMonthArgs } from "../../../services/zero/src/queries";
+import { usageAttemptsArgs, usageMonthArgs } from "../../../services/zero/src/queries";
 import { MAX_TIMEOUT_MS } from "@/lib/timers";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { zeroQueryStatus } from "@/lib/zero-query";
 import {
   isZeroRevoked,
+  useZeroComputeUsageAttempts,
   useZeroComputeUsageIndex,
   useZeroComputeUsageMarkups,
   useZeroComputeUsageMonth,
   useZeroComputeUsagePendingMonths,
   useZeroComputeUsagePendingViews,
+  type ZeroComputeUsageAttemptsArgs,
   type ZeroComputeUsageMarkup,
   type ZeroComputeUsageState,
 } from "@/lib/zero-reads";
@@ -27,17 +29,24 @@ import {
   fetchUsageMonth,
   fetchUsageMonths,
   fetchUsageUsers,
+  USAGE_ATTEMPTS_PAGE_SIZE,
+  type UsageAttempts,
   usageAccuracy,
+  usageAttempts,
+  usageFeature,
   usageMonth,
   usageMonths,
   usageUser,
 } from "./compute-usage-client";
 import {
+  attemptsTotal,
   currentMarkup,
   emptyUsageMonth,
   nextUsageBoundary,
   type StoredMarkup,
   type StoredUsageMonth,
+  storedAttemptsWire,
+  storedFeaturesWire,
   storedMonthsWire,
   storedMonthWire,
   storedUsersWire,
@@ -113,15 +122,29 @@ function useUsageClock(markups: readonly StoredMarkup[] | undefined): number {
 
 /** One page read: the stored books once Zero answers (none while its view is not ready), REST
  *  only when it cannot, and neither once refused; REST's copy is dropped then, so a later fallback reads again. */
-function useBooksQuery<T>(queryKey: QueryKey, fetch: (signal: AbortSignal) => Promise<T>, enabled: boolean, source: Source, stored: T | undefined) {
+function useBooksQuery<T>(
+  queryKey: QueryKey,
+  fetch: (signal: AbortSignal) => Promise<T>,
+  enabled: boolean,
+  source: Source,
+  stored: T | undefined,
+  resetPrefix?: QueryKey,
+  refetchOnMount?: "always" | boolean,
+) {
   const answered = source === "zero";
   const fromZero = answered && stored !== undefined;
-  const rest = useQuery({ queryKey, queryFn: ({ signal }) => fetch(signal), enabled: enabled && source === "rest" });
+  const rest = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => fetch(signal),
+    enabled: enabled && source === "rest",
+    ...(refetchOnMount !== undefined ? { refetchOnMount } : {}),
+  });
   const client = useQueryClient();
-  const key = JSON.stringify(queryKey);
+  const reset = JSON.stringify(resetPrefix ?? queryKey);
+  const exact = resetPrefix === undefined;
   useEffect(() => {
-    if (answered) void client.resetQueries({ queryKey: JSON.parse(key) as QueryKey, exact: true });
-  }, [client, key, answered]);
+    if (answered) void client.resetQueries({ queryKey: JSON.parse(reset) as QueryKey, exact });
+  }, [client, reset, exact, answered]);
   const refused = source === "refused";
   const waiting = enabled && (source === "pending" || (answered && stored === undefined));
   let data = rest.data;
@@ -178,47 +201,63 @@ export function useCloudRunDays(month: string | null) {
   return useBooksQuery([...computeUsageKeys.month(month ?? ""), "cloud-run-days"], (signal) => fetchCloudRunDays(month!, signal), month !== null, books.source, stored);
 }
 
-/** Hold a drill-down read until the month's stored document arrives (and always once refused), then
- *  read it again when a document arrives or the markup in effect changes, so it agrees with People. */
-function useFollowsStoredMonth(month: string, queryKey: QueryKey): { ready: boolean; hidden: boolean } {
-  const client = useQueryClient();
-  const drills = useMemo(() => [...computeUsageKeys.month(month), "user"], [month]);
-  const books = useStoredBooks(month);
-  const now = useUsageClock(books.source === "zero" ? books.markups : undefined);
-  const markupId = currentMarkup(books.markups, now)?.markupId ?? null;
-  const { document } = books;
-  const seen = useRef({ document, markupId });
-  useEffect(() => {
-    const before = seen.current;
-    const moved = document !== before.document || markupId !== before.markupId;
-    if (document !== undefined && moved) {
-      // Every person's cached drill-down of the month goes stale; each hook reads its own shown one again,
-      // after a read under way, which may predate the view, as live events do (a disabled read waits for its enable).
-      void client.invalidateQueries({ queryKey: drills, refetchType: "none" });
-      const again = () => client.refetchQueries({ queryKey, exact: true });
-      const under = client.getQueryCache().find({ queryKey, exact: true });
-      void (under?.state.fetchStatus === "fetching" && under.promise ? under.promise.then(again, again) : again());
-    }
-    seen.current = { document, markupId };
-  }, [client, document, markupId, drills, queryKey]);
-  // Hidden whenever the books are: once refused, or while Zero has answered with no stored view yet.
-  const hidden = books.source === "refused" || (books.source === "zero" && document === undefined);
-  return { ready: !hidden && books.source !== "pending", hidden };
+/** Resolve the combined source for a person's attempts read across month books and attempt rows. */
+function attemptsSource(booksSource: Source, validArgs: boolean, needAttempts: boolean, attemptRows: unknown): Source {
+  if (booksSource === "refused") return "refused";
+  if (!validArgs) return "rest";
+  if (booksSource !== "zero") return booksSource;
+  if (!needAttempts) return "zero";
+  return sourceOf([attemptRows]);
 }
 
 /** One person's features for a month. */
 export function useUsageFeatures(month: string, userId: string) {
-  const queryKey = useMemo(() => [...computeUsageKeys.month(month), "user", userId, "features"], [month, userId]);
-  const { ready, hidden } = useFollowsStoredMonth(month, queryKey);
-  const read = useQuery({
-    queryKey,
-    queryFn: ({ signal }) => fetchUsageFeatures(month, userId, signal),
-    enabled: ready,
-    // `seen` starts at the stored month a mount finds, so a cached read from an earlier one refetches.
-    refetchOnMount: "always",
-  });
-  // What was read before hides whenever the month's books do (`hidden`).
-  return { ...read, data: hidden ? undefined : read.data };
+  const books = useStoredBooks(month);
+  let source: Source = books.source;
+  if (source !== "refused" && userId.length === 0) source = "rest";
+  const now = useUsageClock(source === "zero" ? books.markups : undefined);
+  const markup = currentMarkup(books.markups, now);
+  const { document } = books;
+  const stored = useMemo(
+    () => (document?.user_features !== undefined ? storedFeaturesWire(document, userId, markup).map(usageFeature) : undefined),
+    [document, userId, markup],
+  );
+  return useBooksQuery(
+    [...computeUsageKeys.month(month), "user", userId, "features"],
+    (signal) => fetchUsageFeatures(month, userId, signal),
+    true,
+    source,
+    stored,
+  );
+}
+
+/** Refresh an out-of-step REST attempts fallback whenever the live month view or active markup moves. */
+function useRefreshAttemptsOnLiveBooks(
+  active: boolean,
+  document: StoredUsageMonth | undefined,
+  markupId: string | null,
+  resetPrefix: QueryKey,
+  queryKey: QueryKey,
+) {
+  const client = useQueryClient();
+  const seen = useRef({ active, document, markupId });
+  useEffect(() => {
+    const before = seen.current;
+    if (!active) {
+      if (before.active) seen.current = { active: false, document: before.document, markupId: before.markupId };
+      return;
+    }
+    const moved = document !== before.document || markupId !== before.markupId;
+    const activatedWithCache = !before.active && client.getQueryData(queryKey) !== undefined;
+    if (document !== undefined && (moved || activatedWithCache)) {
+      void client.invalidateQueries({ queryKey: resetPrefix, refetchType: "none" });
+      /** Refetch the active attempts page after any in-flight read settles. */
+      const again = () => client.refetchQueries({ queryKey, exact: true });
+      const under = client.getQueryCache().find({ queryKey, exact: true });
+      void (under?.state.fetchStatus === "fetching" && under.promise ? under.promise.then(again, again) : again());
+    }
+    seen.current = { active: true, document, markupId };
+  }, [active, client, document, markupId, resetPrefix, queryKey]);
 }
 
 /** One page of a person's attempts. */
@@ -230,19 +269,65 @@ export function useUsageAttempts(query: {
   page: number;
 }) {
   const { month, userId, feature, sort, page } = query;
+  const books = useStoredBooks(month);
+  const validPage = Number.isInteger(page) && page >= 1;
+  const probe = feature !== null ? { month, userId, feature, sort, limit: 1 } : { month, userId, sort, limit: 1 };
+  const validArgs = validPage && usageAttemptsArgs.safeParse(probe).success;
+  const v2Document = books.source === "zero" && books.document?.user_features !== undefined ? books.document : undefined;
+  const total = v2Document ? attemptsTotal(v2Document, userId, feature) : undefined;
+  const first = (page - 1) * USAGE_ATTEMPTS_PAGE_SIZE;
+  const needAttempts = validArgs && total !== undefined && first < total;
+  // Review finding (#3389, bound page range / offset window) does not hold: Zero ZQL has no OFFSET
+  // for numeric `?page=N` links, `first >= total` skips out-of-range pages, and Code rule 12 forbids
+  // caps without a measured incident.
+  const limit = needAttempts ? Math.min(page * USAGE_ATTEMPTS_PAGE_SIZE, total) : 1;
+  const attemptArgs = useMemo<ZeroComputeUsageAttemptsArgs | undefined>(
+    () => {
+      if (!needAttempts) return undefined;
+      return feature !== null ? { month, userId, feature, sort, limit } : { month, userId, sort, limit };
+    },
+    [needAttempts, month, userId, feature, sort, limit],
+  );
+  const attemptRows = useZeroComputeUsageAttempts(attemptArgs, needAttempts);
+  const source = attemptsSource(books.source, validArgs, needAttempts, attemptRows);
+  const now = useUsageClock(books.source === "zero" ? books.markups : undefined);
+  const markup = currentMarkup(books.markups, now);
+  const stored = useMemo(() => {
+    if (source !== "zero" || total === undefined) return undefined;
+    if (!needAttempts) {
+      return usageAttempts(storedAttemptsWire([], { page, pageSize: USAGE_ATTEMPTS_PAGE_SIZE, total, sort }, markup));
+    }
+    if (!Array.isArray(attemptRows)) return undefined;
+    const slice = attemptRows.slice(first, first + USAGE_ATTEMPTS_PAGE_SIZE);
+    return usageAttempts(storedAttemptsWire(slice, { page, pageSize: USAGE_ATTEMPTS_PAGE_SIZE, total, sort }, markup));
+  }, [source, total, needAttempts, attemptRows, first, page, sort, markup]);
   const queryKey = useMemo(
     () => [...computeUsageKeys.month(month), "user", userId, "attempts", { month, userId, feature, sort, page }],
     [month, userId, feature, sort, page],
   );
-  const { ready, hidden } = useFollowsStoredMonth(month, queryKey);
-  const read = useQuery({
+  const resetPrefix = useMemo(() => [...computeUsageKeys.month(month), "user", userId, "attempts"], [month, userId]);
+  useRefreshAttemptsOnLiveBooks(
+    source === "rest" && books.source === "zero",
+    books.document,
+    markup?.markupId ?? null,
+    resetPrefix,
     queryKey,
-    queryFn: ({ signal }) => fetchUsageAttempts(query, signal),
-    enabled: ready,
-    refetchOnMount: "always",
-    placeholderData: keepPreviousData,
-  });
-  return { ...read, data: hidden ? undefined : read.data };
+  );
+  const read = useBooksQuery(queryKey, (signal) => fetchUsageAttempts(query, signal), true, source, stored, resetPrefix, "always");
+  const scope = JSON.stringify([month, userId, feature]);
+  // Primitive stamp avoids re-render loops when a caller/mock returns a fresh array reference.
+  const stamp = read.data === undefined
+    ? undefined
+    : JSON.stringify([scope, source, page, sort, read.data.total, read.dataUpdatedAt, read.data.attempts]);
+  const [held, setHeld] = useState<{ stamp: string; scope: string; source: "zero" | "rest"; data: UsageAttempts }>();
+  if (source === "refused" && held !== undefined) setHeld(undefined);
+  else if ((source === "zero" || source === "rest") && read.data !== undefined && stamp !== undefined && held?.stamp !== stamp) {
+    setHeld({ stamp, scope, source, data: read.data });
+  }
+  const keepHeld = read.data === undefined
+    && held?.scope === scope
+    && ((source === "pending" && held.source === "zero") || (source === "rest" && held.source === "rest" && read.isFetching));
+  return keepHeld ? { ...read, data: held.data, isLoading: false, isPending: false } : read;
 }
 
 /** The mutation key every month's close shares, so its state outlives the page's parts. */

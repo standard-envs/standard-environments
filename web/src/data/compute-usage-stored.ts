@@ -1,16 +1,34 @@
 import type {
   AccuracyWire,
+  AttemptsWire,
+  AttemptSort,
+  AttemptWire,
   CloudRunDayWire,
+  FeatureWire,
   MarkupWire,
   MonthCloseWire,
   MonthsWire,
   MonthWire,
+  NumberWire,
   TotalsWire,
   UserWire,
 } from "./compute-usage-client";
 
 /** A group's sums before markup, as `month_document` stores `Totals`. */
 export type StoredTotals = Omit<TotalsWire, "estimate_at_markup_cents" | "billed_at_markup_cents" | "allocated_at_markup_cents">;
+
+/** One feature's sums before markup for a user-month, ranked by estimate as REST ranks it. */
+export type StoredFeatureTotals = StoredTotals & { readonly feature: string };
+
+/** One attempt number before markup, as `attempt_document` stores it. */
+export type StoredAttemptNumber = Omit<NumberWire, "at_markup_cents">;
+
+/** One attempt's stored drill-down document before markup (`attempt_document`). */
+export type StoredAttemptDocument = Omit<AttemptWire, "estimate" | "billed" | "allocated"> & {
+  readonly estimate: StoredAttemptNumber;
+  readonly billed: StoredAttemptNumber;
+  readonly allocated: StoredAttemptNumber;
+};
 
 /** One month's books before markup, as the worker's view pass stores them (`month_document`). */
 export interface StoredUsageMonth {
@@ -22,6 +40,8 @@ export interface StoredUsageMonth {
   /** What users pay, the margin's basis. */
   readonly user_paid: StoredTotals;
   readonly users: readonly (StoredTotals & { readonly user_id: string })[];
+  /** Per-user ranked features (v2+); absent on a v1 row awaiting backfill. */
+  readonly user_features?: Readonly<Record<string, readonly StoredFeatureTotals[]>>;
   readonly accuracy: readonly AccuracyWire[];
   readonly days: readonly CloudRunDayWire[];
   readonly close: MonthCloseWire | null;
@@ -57,7 +77,7 @@ export function emptyUsageMonth(month: string): StoredUsageMonth {
       carried_in_micros: 0, carried_in_months: [], rounding_residual_micros: 0, latest_usage_date: null,
       always_on_by_service: [],
     },
-    totals: NO_TOTALS, user_paid: NO_TOTALS, users: [], accuracy: [], days: [], close: null,
+    totals: NO_TOTALS, user_paid: NO_TOTALS, users: [], user_features: {}, accuracy: [], days: [], close: null,
   };
 }
 
@@ -170,4 +190,47 @@ export function storedMonthWire(document: StoredUsageMonth, markup: StoredMarkup
 /** The `GET /months/{month}/users` body, already ranked by estimate as REST ranks it. */
 export function storedUsersWire(document: StoredUsageMonth, markup: StoredMarkup | null): UserWire[] {
   return document.users.map((row) => ({ ...pricedTotals(row, markup), user_id: row.user_id }));
+}
+
+/** One stored attempt number with its price at *markup*, matching `_number` in the router. */
+function pricedNumber(number: StoredAttemptNumber, markup: StoredMarkup | null): NumberWire {
+  const atMarkup = number.cents !== null && markup !== null ? priceAtMarkup(number.cents, markup.multiplier) : null;
+  return { cents: number.cents, at_markup_cents: atMarkup, state: number.state };
+}
+
+/** Stored feature rows for *userId*, ignoring inherited `Object.prototype` keys. */
+function featuresFor(document: StoredUsageMonth, userId: string): readonly StoredFeatureTotals[] {
+  const map = document.user_features;
+  return map !== undefined && Object.hasOwn(map, userId) ? map[userId] : [];
+}
+
+/** The `GET /months/{month}/users/{userId}/features` body from the stored month, priced at *markup*. */
+export function storedFeaturesWire(document: StoredUsageMonth, userId: string, markup: StoredMarkup | null): FeatureWire[] {
+  return featuresFor(document, userId).map((row) => ({ ...pricedTotals(row, markup), feature: row.feature }));
+}
+
+/** Total attempt count for *userId* (and optional *feature*) from the stored month document. */
+export function attemptsTotal(document: StoredUsageMonth, userId: string, feature: string | null): number {
+  if (feature === null) return document.users.find((row) => row.user_id === userId)?.attempts ?? 0;
+  return featuresFor(document, userId).find((row) => row.feature === feature)?.attempts ?? 0;
+}
+
+/** The `GET /months/{month}/users/{userId}/attempts` body for one already-sliced page, priced at *markup*. */
+export function storedAttemptsWire(
+  rows: readonly { readonly document: StoredAttemptDocument }[],
+  meta: { readonly page: number; readonly pageSize: number; readonly total: number; readonly sort: AttemptSort },
+  markup: StoredMarkup | null,
+): AttemptsWire {
+  return {
+    page: meta.page,
+    page_size: meta.pageSize,
+    total: meta.total,
+    sort: meta.sort,
+    attempts: rows.map(({ document }) => ({
+      ...document,
+      estimate: pricedNumber(document.estimate, markup),
+      billed: pricedNumber(document.billed, markup),
+      allocated: pricedNumber(document.allocated, markup),
+    })),
+  };
 }

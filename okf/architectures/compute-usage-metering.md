@@ -36,6 +36,7 @@ covers:
   - "services/api/migrations/versions/20261201_compute_usage_launch_rates.py"
   - "services/api/migrations/versions/20261201_compute_prices_source.py"
   - "services/api/migrations/versions/20261202_compute_usage_month_views.py"
+  - "services/api/migrations/versions/20261203_compute_usage_attempt_views.py"
   - "services/api/src/ge_api/db/tables/compute_usage.py"
   - "services/api/src/ge_api/routers/compute_usage.py"
   - "services/api/src/ge_api/services/compute_usage.py"
@@ -44,6 +45,7 @@ covers:
   - "services/api/tests/test_compute_usage_api.py"
   - "services/api/tests/test_compute_usage_projection.py"
   - "services/api/tests/test_compute_usage_stored.py"
+  - "services/api/tests/test_compute_usage_view_rebuild.py"
   - "services/worker/src/ge_worker/billing_job.py"
   - "services/worker/src/ge_worker/billing_sync.py"
   - "services/worker/src/ge_worker/metering.py"
@@ -297,9 +299,8 @@ figures: months, lines with always-on by service, per-user totals at the markup
 gap (margin at the markup on user-paid compute, less always-on, per cost basis), accuracy by lane
 (a lane whose attempts are billed per run reads pending until its bill matches), Cloud
 Run by day (`/months/{month}/cloud-run-days`), and a paged attempt drill-down where
-a missing number names its state instead of $0.00. The first five come from the stored month
-views below over Zero, and from these routes only when Zero is disabled or unavailable; a
-person's features and attempts always read their routes. A person reads as their saved name and role
+a missing number names its state instead of $0.00. The month list, month books, and each person's features and attempts come from the stored
+views below over Zero, and from these routes only when Zero is disabled or unavailable. A person reads as their saved name and role
 (`PersonName`), "Unnamed" if they saved none, and a dash while the names load or after the lookup fails. An empty `?month=`, `?user=` or `?feature=` query parameter in the URL reads as absent (`useDrill`), so `?month=` selects the first listed month's books (or the empty month list) and marks its `page_load`.
 
 The read routes take their numbers from two stored tables (migration `c7d2e5a19f43`,
@@ -352,8 +353,16 @@ books into a later month, the earlier month's lines do not change, and its booke
 only month the run asks for. The month close still reads the books live under the import lock.
 
 The same consumer also prepares `compute_usage_month_views`, one owner-keyed document per
-month with its lines, raw totals, user-paid totals, users, accuracy, days and close. Its
-always-on services are stored as an ordered list of pairs, since JSONB reorders object keys.
+month with its lines, raw totals, user-paid totals, users, per-user ranked `user_features`
+(`VIEWS_VERSION = 2`), accuracy, days and close, plus `compute_usage_attempt_views`
+(migration `e8c4b1f92a61`, 2026-12-03, STA-225), one owner-keyed row per attempt (`attempt_id`
+PK) carrying its REST sort columns (`month`, `user_id`, `feature`, `started_at_key`,
+`attempt_key`, `has_estimate`, `estimate_cents`, `has_billed`, `billed_cents`, `outcome`) and
+raw JSON `document` before markup. In the same transaction as `compute_usage_month_views`,
+`_sync_attempt_views` compares each attempt's mutable fingerprint (`attempt_fingerprint`)
+against stored rows, fetches and upserts only changed or new attempts in wire-limit batches
+(`32,767 // 14` rows) with `ON CONFLICT (attempt_id) DO UPDATE ... WHERE ... IS DISTINCT FROM ...` so unchanged
+attempts emit no WAL, then removes any deleted attempts for that month. Its always-on services are stored as an ordered list of pairs, since JSONB reorders object keys.
 A separate
 owner-keyed row holds each markup and its effective date. Numbers are stored before markup is
 applied, so a read can use the markup in effect on that day. The Settings page reads them over

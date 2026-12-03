@@ -3,6 +3,7 @@
 from datetime import UTC, date, datetime
 from uuid import UUID
 
+from ge_api.db.tables import ComputeUsageAttempt, ComputeUsageClose
 from ge_api.services.compute_usage import (
     AttemptFacts,
     AttemptNumbers,
@@ -11,8 +12,13 @@ from ge_api.services.compute_usage import (
     PartCents,
     _view,
 )
-from ge_api.services.compute_usage_projection import month_document, month_index
+from ge_api.services.compute_usage_projection import (
+    attempt_view_rows,
+    month_document,
+    month_index,
+)
 from ge_core.metering.payer import AttemptOutcome, Payer
+from ge_core.metering.usage import UsageSource
 
 
 def test_month_document_sums_users_lanes_and_cloud_run_days() -> None:
@@ -119,3 +125,287 @@ def test_month_index_keeps_rest_order_and_dates() -> None:
         {"month": "2026-11", "closed": False, "latest_usage_date": "2026-11-16"},
         {"month": "2026-10", "closed": True, "latest_usage_date": None},
     ]
+
+
+def test_month_document_groups_per_user_features_in_rest_order() -> None:
+    """Per-user features rank by estimate desc then name and sum to user totals."""
+    at = datetime(2026, 11, 10, 17, tzinfo=UTC)
+    a1 = AttemptFacts(UUID(int=10), "k1", "alice", "zeta", "gcpbatch", at)
+    a2 = AttemptFacts(UUID(int=11), "k2", "alice", "alpha", "gcpbatch", at)
+    a3 = AttemptFacts(UUID(int=12), "k3", None, "ingest", "cloudrun", at)
+    close = CloseFacts(at, Payer.USER, AttemptOutcome.COMPLETED)
+    views = [
+        _view(a1, close, AttemptNumbers(estimate=20, billed=15), at.date()),
+        _view(a2, close, AttemptNumbers(estimate=20, billed=10), at.date()),
+        _view(a3, None, AttemptNumbers(estimate=5), at.date()),
+    ]
+    document = month_document(MonthLines("2026-11"), {}, views, None)
+    assert [
+        (r["feature"], r["estimate_cents"]) for r in document["user_features"]["alice"]
+    ] == [
+        ("alpha", 20),
+        ("zeta", 20),
+    ]
+    assert sum(r["estimate_cents"] for r in document["user_features"]["alice"]) == 40
+    assert [
+        (r["feature"], r["attempts"]) for r in document["user_features"]["platform"]
+    ] == [("ingest", 1)]
+
+
+def test_attempt_view_rows_preserves_snapshot_guard_and_sort_keys() -> None:
+    """A late close stays omitted; sort keys separate zero from missing cents."""
+    at_early = datetime(2026, 11, 10, 17, 0, 0, 1, tzinfo=UTC)
+    at_late = datetime(2026, 11, 10, 17, 0, 0, 2, tzinfo=UTC)
+    id_open, id_closed = UUID(int=21), UUID(int=22)
+    open_view = _view(
+        AttemptFacts(id_open, "k-open", None, "ingest", "cloudrun", at_early),
+        None,
+        AttemptNumbers(estimate=0, billed=None, allocated=None),
+        at_early.date(),
+    )
+    closed_view = _view(
+        AttemptFacts(id_closed, "k-closed", "alice", "runs", "gcpbatch", at_late),
+        CloseFacts(at_late, Payer.USER, AttemptOutcome.COMPLETED),
+        AttemptNumbers(
+            estimate=None, billed=-4, allocated=3, parts={"gpu:L4": PartCents(-4, 3)}
+        ),
+        at_late.date(),
+    )
+    attempt_open = ComputeUsageAttempt(
+        attempt_id=id_open,
+        attempt_key="k-open",
+        user_id=None,
+        feature="ingest",
+        lane="cloudrun",
+        phase="run",
+        machine_type="n2-standard-4",
+        source=UsageSource.LIVE,
+        started_at=at_early,
+        approximations=["boot"],
+    )
+    late_close = ComputeUsageClose(
+        attempt_id=id_open,
+        running_at=at_early,
+        ended_at=at_late,
+        outcome=AttemptOutcome.COMPLETED,
+        reason="late",
+        payer=Payer.USER,
+        payer_rule_version="v1",
+        machine_type="override",
+        approximations=["close_flag"],
+    )
+    attempt_closed = ComputeUsageAttempt(
+        attempt_id=id_closed,
+        attempt_key="k-closed",
+        user_id="alice",
+        feature="runs",
+        lane="gcpbatch",
+        phase="run",
+        machine_type="a2-highgpu-1g",
+        source=UsageSource.LIVE,
+        started_at=at_late,
+        approximations=["b"],
+    )
+    close_closed = ComputeUsageClose(
+        attempt_id=id_closed,
+        running_at=at_early,
+        ended_at=at_late,
+        outcome=AttemptOutcome.COMPLETED,
+        reason=None,
+        payer=Payer.USER,
+        payer_rule_version="v1",
+        machine_type=None,
+        approximations=["a"],
+    )
+    projected = attempt_view_rows(
+        "2026-11",
+        [closed_view, open_view],
+        {
+            id_open: (attempt_open, late_close),
+            id_closed: (attempt_closed, close_closed),
+        },
+        version=2,
+        owner_key="audience:owner",
+    )
+    assert [row["user_id"] for row in projected] == ["alice", "platform"]
+    # Microsecond keys sort strictly in UTC microsecond order.
+    assert projected[0]["started_at_key"] > projected[1]["started_at_key"]
+    # Zero estimate sets has_estimate=True; missing estimate sets has_estimate=False.
+    assert (projected[0]["has_estimate"], projected[0]["estimate_cents"]) == (False, 0)
+    assert (projected[1]["has_estimate"], projected[1]["estimate_cents"]) == (True, 0)
+    assert (projected[0]["has_billed"], projected[0]["billed_cents"]) == (True, -4)
+    assert (projected[1]["has_billed"], projected[1]["billed_cents"]) == (False, 0)
+    # Late close on an open view is omitted from the document.
+    open_doc = projected[1]["document"]
+    assert open_doc["ended_at"] is None
+    assert open_doc["reason"] is None
+    assert open_doc["machine_type"] == "n2-standard-4"
+    assert open_doc["approximations"] == ["boot"]
+    # Closed view merges approximations sorted and formats UTC with trailing Z.
+    closed_doc = projected[0]["document"]
+    assert closed_doc["approximations"] == ["a", "b"]
+    assert closed_doc["started_at"].endswith("Z")
+    assert closed_doc["parts"] == [
+        {"part": "gpu:L4", "billed_cents": -4, "allocated_cents": 3}
+    ]
+
+
+def test_attempt_document_matches_rest_attempt_serializer_for_closed_attempt() -> None:
+    """Stored attempt projection and REST `_attempt` both match hand-built literals."""
+    from decimal import Decimal
+
+    from ge_api.routers.compute_usage import _attempt
+    from ge_api.services.compute_usage import Markup
+    from ge_api.services.compute_usage_projection import attempt_document
+
+    started = datetime(2026, 11, 10, 10, 0, 1, 125000, tzinfo=UTC)
+    running = datetime(2026, 11, 10, 10, 0, 5, tzinfo=UTC)
+    ended = datetime(2026, 11, 10, 10, 5, 0, tzinfo=UTC)
+    aid = UUID("00000000-0000-4000-8000-000000000099")
+    view = _view(
+        AttemptFacts(aid, "k-closed", "alice", "runs", "gcpbatch", started),
+        CloseFacts(ended_at=ended, payer=Payer.USER, outcome=AttemptOutcome.FAILED),
+        AttemptNumbers(
+            estimate=15,
+            billed=-15,
+            allocated=0,
+            parts={"gpu:L4": PartCents(billed=-15, allocated=0)},
+        ),
+        date(2026, 11, 15),
+    )
+    attempt = ComputeUsageAttempt(
+        attempt_id=aid,
+        attempt_key="k-closed",
+        user_id="alice",
+        feature="runs",
+        lane="gcpbatch",
+        phase="agent",
+        machine_type="n2-standard-4",
+        source=UsageSource.LIVE,
+        started_at=started,
+        approximations=["fallback_shape"],
+    )
+    close = ComputeUsageClose(
+        attempt_id=aid,
+        running_at=running,
+        ended_at=ended,
+        outcome=AttemptOutcome.FAILED,
+        reason="agent_failed",
+        payer=Payer.USER,
+        payer_rule_version="2026-12-02.1",
+        machine_type="g2-standard-4",
+        approximations=["launch_to_terminal"],
+    )
+    markup = Markup(
+        markup_id=UUID("00000000-0000-4000-8000-000000000001"),
+        multiplier=Decimal("1.5"),
+        effective_from=date(2026, 8, 1),
+    )
+    expected_base = {
+        "attempt_id": "00000000-0000-4000-8000-000000000099",
+        "attempt_key": "k-closed",
+        "feature": "runs",
+        "lane": "gcpbatch",
+        "phase": "agent",
+        "machine_type": "g2-standard-4",
+        "source": "live",
+        "started_at": "2026-11-10T10:00:01.125000Z",
+        "running_at": "2026-11-10T10:00:05Z",
+        "ended_at": "2026-11-10T10:05:00Z",
+        "outcome": "failed",
+        "reason": "agent_failed",
+        "payer": "user",
+        "payer_rule_version": "2026-12-02.1",
+        "approximations": ["fallback_shape", "launch_to_terminal"],
+        "parts": [{"part": "gpu:L4", "billed_cents": -15, "allocated_cents": 0}],
+    }
+    assert attempt_document(view, attempt, close) == {
+        **expected_base,
+        "estimate": {"cents": 15, "state": "value"},
+        "billed": {"cents": -15, "state": "value"},
+        "allocated": {"cents": 0, "state": "value"},
+    }
+    assert _attempt(view, attempt, close, markup).model_dump(mode="json") == {
+        **expected_base,
+        "estimate": {"cents": 15, "at_markup_cents": 23, "state": "value"},
+        "billed": {"cents": -15, "at_markup_cents": -23, "state": "value"},
+        "allocated": {"cents": 0, "at_markup_cents": 0, "state": "value"},
+    }
+
+
+def test_attempt_document_ignores_close_row_when_view_snapshot_is_open() -> None:
+    """When `view.close` is None, neither stored nor REST leaks close-row fields."""
+    from decimal import Decimal
+
+    from ge_api.routers.compute_usage import _attempt
+    from ge_api.services.compute_usage import Markup
+    from ge_api.services.compute_usage_projection import attempt_document
+
+    started = datetime(2026, 11, 10, 10, 0, 1, tzinfo=UTC)
+    running = datetime(2026, 11, 10, 10, 0, 5, tzinfo=UTC)
+    ended = datetime(2026, 11, 10, 10, 5, 0, tzinfo=UTC)
+    aid = UUID("00000000-0000-4000-8000-000000000098")
+    open_view = _view(
+        AttemptFacts(aid, "k-open", "alice", "runs", "gcpbatch", started),
+        None,
+        AttemptNumbers(estimate=10, billed=None, allocated=None, parts={}),
+        date(2026, 11, 9),
+    )
+    attempt = ComputeUsageAttempt(
+        attempt_id=aid,
+        attempt_key="k-open",
+        user_id="alice",
+        feature="runs",
+        lane="gcpbatch",
+        phase="agent",
+        machine_type="n2-standard-4",
+        source=UsageSource.LIVE,
+        started_at=started,
+        approximations=["fallback_shape"],
+    )
+    late_close = ComputeUsageClose(
+        attempt_id=aid,
+        running_at=running,
+        ended_at=ended,
+        outcome=AttemptOutcome.FAILED,
+        reason="agent_failed",
+        payer=Payer.USER,
+        payer_rule_version="2026-12-02.1",
+        machine_type="g2-standard-4",
+        approximations=["launch_to_terminal"],
+    )
+    markup = Markup(
+        markup_id=UUID("00000000-0000-4000-8000-000000000001"),
+        multiplier=Decimal("1.5"),
+        effective_from=date(2026, 8, 1),
+    )
+    expected_base = {
+        "attempt_id": "00000000-0000-4000-8000-000000000098",
+        "attempt_key": "k-open",
+        "feature": "runs",
+        "lane": "gcpbatch",
+        "phase": "agent",
+        "machine_type": "n2-standard-4",
+        "source": "live",
+        "started_at": "2026-11-10T10:00:01Z",
+        "running_at": None,
+        "ended_at": None,
+        "outcome": "running",
+        "reason": None,
+        "payer": None,
+        "payer_rule_version": None,
+        "approximations": ["fallback_shape"],
+        "parts": [],
+    }
+    assert attempt_document(open_view, attempt, late_close) == {
+        **expected_base,
+        "estimate": {"cents": 10, "state": "value"},
+        "billed": {"cents": None, "state": "running"},
+        "allocated": {"cents": None, "state": "running"},
+    }
+    assert _attempt(open_view, attempt, late_close, markup).model_dump(mode="json") == {
+        **expected_base,
+        "estimate": {"cents": 10, "at_markup_cents": 15, "state": "value"},
+        "billed": {"cents": None, "at_markup_cents": None, "state": "running"},
+        "allocated": {"cents": None, "at_markup_cents": None, "state": "running"},
+    }

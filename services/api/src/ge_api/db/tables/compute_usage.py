@@ -494,3 +494,42 @@ class ComputeUsageMarkupView(Base):
     multiplier: Mapped[str] = mapped_column(sa.Text, nullable=False)
     effective_from: Mapped[str] = mapped_column(sa.Text, nullable=False)
     owner_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
+
+
+class ComputeUsageAttemptView(Base):
+    """One owner-visible attempt row for drill-down reads before markup."""
+
+    __tablename__ = "compute_usage_attempt_views"
+    __table_args__ = (
+        sa.Index(
+            "ix_compute_usage_attempt_views_month_user",
+            "month",
+            "user_id",
+            "started_at_key",
+            "attempt_key",
+        ),
+        sa.Index(
+            "ix_compute_usage_attempt_views_month_user_feature",
+            "month",
+            "user_id",
+            "feature",
+            "started_at_key",
+            "attempt_key",
+        ),
+    )
+
+    attempt_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    month: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    user_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    feature: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    started_at_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    attempt_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    has_estimate: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
+    estimate_cents: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    has_billed: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
+    billed_cents: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    outcome: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    document: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    version: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    owner_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    computed_at: Mapped[datetime] = created_at()

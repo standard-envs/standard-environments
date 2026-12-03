@@ -120,6 +120,16 @@ function withOrgMembers(rows: Query<'orgs', Schema>) {
 const personNamesArgs = z.strictObject({userIds: z.array(z.string().min(1)).min(1)});
 /** One compute usage month, in the `YYYY-MM` form the REST month routes accept. */
 export const usageMonthArgs = z.strictObject({month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/)});
+/** One user-month's attempts query, optionally narrowed to a feature, in REST's sort order. */
+export const usageAttemptsArgs = z.strictObject({
+  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
+  userId: z.string().min(1),
+  feature: z.string().min(1).optional(),
+  sort: z.enum(['started', 'estimate', 'billed', 'outcome']),
+  limit: z.int().positive(),
+});
+/** Inferred argument type for `computeUsage.attempts`. */
+export type UsageAttemptsArgs = z.input<typeof usageAttemptsArgs>;
 // Review (REST's page-size cap): a client can request more windows even with a cap, and no measured incident calls for one here (Code rule 12).
 /** A bounded definitions window, starting after the previous window's last row. */
 export const pipelineDefinitionsArgs = z.strictObject({limit: z.int().positive(), start: z.strictObject({
@@ -174,6 +184,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'activity.inFlight': viewerArgs, 'activity.inFlightDeltas': viewerArgs, 'activity.launches': viewerArgs,
   'computeUsage.index': viewerArgs, 'computeUsage.month': usageMonthArgs, 'computeUsage.markups': viewerArgs,
   'computeUsage.pendingMonths': usageMonthArgs, 'computeUsage.pendingViews': usageMonthArgs,
+  'computeUsage.attempts': usageAttemptsArgs,
   'customBenchmarks.get': benchmarkArgs, 'customBenchmarks.community': viewerArgs,
   'datasets.list': viewerArgs, 'datasets.get': datasetArgs,
   'datasets.facets': viewerArgs, 'datasets.facetState': viewerArgs,
@@ -642,6 +653,16 @@ export const queries = defineQueries({
       const keys = ctx.keys;
       const rows = zql.computeUsageViewAsks
         .where(({cmp, or}) => or(cmp('month', args.month), cmp('month', 'IS', null))).limit(1);
+      return keys ? rows.where('ownerKey', 'IN', keys) : rows;
+    }),
+    attempts: defineQuery(usageAttemptsArgs, /** One user-month's attempts in REST's sort order, bounded to the requested page window. */ ({args, ctx}) => {
+      const keys = ctx.keys;
+      let rows = zql.computeUsageAttemptViews.where('month', args.month).where('userId', args.userId);
+      if (args.feature !== undefined) rows = rows.where('feature', args.feature);
+      if (args.sort === 'estimate') rows = rows.orderBy('hasEstimate', 'desc').orderBy('estimateCents', 'desc');
+      else if (args.sort === 'billed') rows = rows.orderBy('hasBilled', 'desc').orderBy('billedCents', 'desc');
+      else if (args.sort === 'outcome') rows = rows.orderBy('outcome', 'desc');
+      rows = rows.orderBy('startedAtKey', 'desc').orderBy('attemptKey', 'asc').orderBy('attemptId', 'asc').limit(args.limit);
       return keys ? rows.where('ownerKey', 'IN', keys) : rows;
     }),
   },

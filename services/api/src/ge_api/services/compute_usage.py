@@ -651,13 +651,19 @@ async def attempt_rows(
     session: AsyncSession, attempt_ids: Sequence[UUID]
 ) -> dict[UUID, tuple[ComputeUsageAttempt, ComputeUsageClose | None]]:
     """The full attempt and close rows of the attempts one drill-down page shows."""
+    if not attempt_ids:
+        return {}
+    # One array parameter: asyncpg binds at most 32,767 parameters per query.
     rows = await session.execute(
         sa.select(ComputeUsageAttempt, ComputeUsageClose)
         .outerjoin(
             ComputeUsageClose,
             ComputeUsageClose.attempt_id == ComputeUsageAttempt.attempt_id,
         )
-        .where(ComputeUsageAttempt.attempt_id.in_(attempt_ids))
+        .where(
+            ComputeUsageAttempt.attempt_id
+            == sa.any_(sa.literal(list(attempt_ids), sa.ARRAY(sa.Uuid)))
+        )
     )
     return {attempt.attempt_id: (attempt, close) for attempt, close in rows.tuples()}
 

@@ -1,8 +1,9 @@
-"""The browser ends stored compute usage months on the bill day's calendar."""
+"""The browser mirrors compute usage constants from the API and bill day calendar."""
 
 import re
 from pathlib import Path
 
+from ge_api.routers.compute_usage import PAGE_SIZE
 from ge_core.metering.usage import BILL_DAY
 
 
@@ -17,3 +18,15 @@ def test_the_browser_ends_stored_months_in_the_bill_days_zone():
     )
     assert zone
     assert zone[1] == BILL_DAY.key
+
+
+def test_the_browser_uses_the_api_attempts_page_size():
+    """Zero drill-down slicing must use the same page size as REST `PAGE_SIZE`."""
+    client = (
+        Path(__file__).resolve().parents[3] / "web/src/data/compute-usage-client.ts"
+    )
+    size = re.search(
+        r"^export const USAGE_ATTEMPTS_PAGE_SIZE = (\d+);$", client.read_text(), re.M
+    )
+    assert size
+    assert int(size[1]) == PAGE_SIZE

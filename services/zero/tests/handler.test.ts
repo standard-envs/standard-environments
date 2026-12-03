@@ -493,9 +493,10 @@ test('every compute usage projection opens only through the owner key', async ()
     {name: 'computeUsage.markups', args: {}},
     {name: 'computeUsage.pendingMonths', args: {month: '2026-11'}},
     {name: 'computeUsage.pendingViews', args: {month: '2026-11'}},
+    {name: 'computeUsage.attempts', args: {month: '2026-11', userId: 'alice', feature: 'runs', sort: 'estimate', limit: 50}},
   ];
   const tables = ['compute_usage_view_state', 'compute_usage_month_views', 'compute_usage_markup_views',
-    'compute_usage_month_asks', 'compute_usage_view_asks'];
+    'compute_usage_month_asks', 'compute_usage_view_asks', 'compute_usage_attempt_views'];
   for (const keys of [owner, dev]) {
     const {asts} = await runsAsts(asked, keys);
     assert.deepEqual(asts.map(ast => ast.table), tables);
@@ -509,7 +510,11 @@ test('every compute usage projection opens only through the owner key', async ()
       {type: 'simple', op: 'IS', left: {type: 'column', name: 'month'}, right: {type: 'literal', value: null}},
     ]);
     // The probes ask whether a rebuild waits, so one row answers and no queue is copied whole.
-    for (const ast of asts.slice(3)) assert.equal(ast.limit, 1);
+    for (const ast of asts.slice(3, 5)) assert.equal(ast.limit, 1);
+    requireScalar(asts[5], 'month', '=', '2026-11');
+    requireScalar(asts[5], 'user_id', '=', 'alice');
+    requireScalar(asts[5], 'feature', '=', 'runs');
+    assert.equal(asts[5].limit, 50);
   }
 });
 
@@ -518,6 +523,9 @@ test('a compute usage month read refuses a malformed month', async () => {
   const response = await handleRequest(new Request('http://localhost/query', {method: 'POST', headers: {Authorization: `Bearer ${TOKEN}`},
     body: JSON.stringify(['transform', [{id: 'q0', name: 'computeUsage.month', args: [{month: '2026-13'}]}]])}), access(KEYS));
   assert.equal(response.status, 400);
+  const badAttempts = await handleRequest(new Request('http://localhost/query', {method: 'POST', headers: {Authorization: `Bearer ${TOKEN}`},
+    body: JSON.stringify(['transform', [{id: 'q1', name: 'computeUsage.attempts', args: [{month: '2026-11', userId: '', sort: 'started', limit: 0}]}]])}), access(KEYS));
+  assert.equal(badAttempts.status, 400);
 });
 
 /** The stored list is the whole grant: no runs query opens a row by anything else. */
@@ -548,6 +556,7 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'activity.inFlight', args: {}}, {name: 'activity.inFlightDeltas', args: {}}, {name: 'activity.launches', args: {}},
     {name: 'computeUsage.index', args: {}}, {name: 'computeUsage.month', args: {month: '2026-11'}}, {name: 'computeUsage.markups', args: {}},
     {name: 'computeUsage.pendingMonths', args: {month: '2026-11'}}, {name: 'computeUsage.pendingViews', args: {month: '2026-11'}},
+    {name: 'computeUsage.attempts', args: {month: '2026-11', userId: 'alice', sort: 'started', limit: 50}},
     {name: 'datasetPipelines.definitions', args: {limit: 50}}, {name: 'datasetPipelines.definitionCount', args: {}},
     {name: 'datasetPipelines.runs', args: {limit: 25}}, {name: 'datasetPipelines.runCount', args: {}},
     {name: 'customBenchmarks.get', args: {benchmarkId}}, {name: 'customBenchmarks.community', args: {}},
@@ -564,7 +573,7 @@ test('a key taken from the stored list between two transforms is gone from the s
     'organizations.named', 'organizations.github', 'githubOrganizations.own',
     'people.accounts', 'people.invitations', 'people.state',
     'activity.inFlight', 'activity.inFlightDeltas', 'activity.launches',
-    'computeUsage.index', 'computeUsage.month', 'computeUsage.markups', 'computeUsage.pendingMonths', 'computeUsage.pendingViews',
+    'computeUsage.index', 'computeUsage.month', 'computeUsage.markups', 'computeUsage.pendingMonths', 'computeUsage.pendingViews', 'computeUsage.attempts',
     'datasetPipelines.definitions', 'datasetPipelines.definitionCount', 'datasetPipelines.runs', 'datasetPipelines.runCount'];
   const expected = /** The keys each query opens to while the stored list is *held*. */ (held: string[]) =>
     asked.map(query => noKeys.includes(query.name) ? [] : [query.name === 'runGroups.ownForSource' ? [`user:${ACCOUNT}`] : held]);
