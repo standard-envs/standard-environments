@@ -3000,9 +3000,17 @@ class GcpBatchRunner:
         """What the phase used, when its VM wrote usage.json; never fails the phase."""
         try:
             raw = await self._read_named(usage_object(typed.job_id, phase))
-            return PhaseUsage.model_validate_json(raw)
+            usage = PhaseUsage.model_validate_json(raw)
         except Exception:  # noqa: BLE001 -- a measurement, missing or unreadable
             return None
+        # usage.json is in shared jobs/ scratch, so its peak is held to the phase disk:
+        # a physical bound, as no disk reports more than its size, not a rule 12 cap.
+        if usage.disk_peak_gib is None:
+            return usage
+        disk = self._boot_disk_of(typed, phase)
+        return usage.model_copy(
+            update={"disk_peak_gib": min(usage.disk_peak_gib, disk)}
+        )
 
     async def _error_detail(self, typed: GcpBatchHandle) -> str | None:
         """The runner's own last words, when it managed to write them."""

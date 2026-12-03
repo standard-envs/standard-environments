@@ -110,3 +110,9 @@
   status: pass
   method: "code-read"
   details: "Re-read the disk_peak_gib sentence against UsageSampler._read_disk after PR 3291 round 1: highest use in GiB rounded up, read at each sample and at stop."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T04:02:35.151408Z"
+  kind: reread
+  status: pass
+  method: "Re-read the usage.json passage and item 5 (shared jobs/ scratch) against GcpBatchRunner._usage and _boot_disk_of at this head; the added sentence states the clamp to the phase's launch disk from the handle. Other sections were not re-read this round."

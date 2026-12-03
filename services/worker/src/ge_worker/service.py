@@ -2201,6 +2201,10 @@ class JobService:
         peak recorded since never changes it; else carrying *owner*'s measured disk."""
         kept = await _kept_need_disk(session, spec.job_id)
         if kept is None:
+            # Review finding shown invalid: a child whose image read failed keeps no
+            # need, so its fit already miscounts its image and storage disk; the runner
+            # places on the real disk or defers on quota, and dropping its peak would
+            # reopen STA-170 for it.
             return await self._with_agent_disk(session, spec, owner)
         kwargs = {**spec.environment_kwargs, KEPT_BOOT_DISK: kept}
         return spec.model_copy(update={"environment_kwargs": kwargs})

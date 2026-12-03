@@ -286,6 +286,10 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    `jobs/<id>/<phase>/usage.json` before `done.json`. The adapter reads it with
    `done.json` onto `PhaseRecord.usage`, and the usage books keep it
    (`compute-usage-metering.md`); a missing file records nothing and fails nothing.
+   `usage.json` sits in the shared `jobs/` scratch (item 5 below), so the adapter holds its
+   `disk_peak_gib` to the disk the phase launched on, read from the worker's own handle. No disk
+   reports more than its size, so a real reading never changes, and a forged peak raises the
+   account's next agent disk by at most the 20 GB headroom per run instead of to the estate cap.
 2. **Container Launch**: The runner container initializes the agent container (`<dataset>-env:<ver>`).
 3. **Credential Scoping**: Only agent-scoped credentials (e.g., OpenRouter API key, model gateway token, or subscription OAuth session) are injected into the agent environment. The agent container never holds judge credentials or rubrics, except for a task graded in place (below), whose verifier runs on this VM, or a task whose own Compose file writes a judge name into `main`, which nothing refuses. A task's Compose services are the other holder: the runner offers them the judge's names through `service-channel.json`, and Compose substitutes a name wherever the task's file writes `${NAME}`, so a simulator runs on this VM beside the agent.
 4. **Execution & Streaming**: The agent harness interacts with the environment tools and shell. The runner monitors execution and streams trajectory chunks back to the central platform.
