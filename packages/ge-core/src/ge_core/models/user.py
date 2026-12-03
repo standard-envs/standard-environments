@@ -21,13 +21,20 @@ from enum import StrEnum
 
 from pydantic import BaseModel, Field
 
-from ge_core.ports.identity import Capability, Role
+from ge_core.ports.identity import (
+    Capability,
+    OrganizationKind,
+    OrganizationRole,
+    Role,
+)
 
 __all__ = [
     "Capability",
     "Contributor",
     "ContributorStatus",
     "Identity",
+    "OrganizationKind",
+    "OrganizationRole",
     "Role",
     "User",
 ]

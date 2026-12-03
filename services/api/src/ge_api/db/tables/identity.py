@@ -25,13 +25,20 @@ for most rows and would tempt reputation logic into the identity path.
 from __future__ import annotations
 
 from datetime import datetime
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, created_at, pg_enum
-from ge_core.models.user import Capability, ContributorStatus, Role
+from ge_core.models.user import (
+    Capability,
+    ContributorStatus,
+    OrganizationKind,
+    OrganizationRole,
+    Role,
+)
 
 
 class User(Base):
@@ -384,3 +391,68 @@ class ApiKeyEvent(Base):
     action: Mapped[str] = mapped_column(sa.Text, nullable=False)
     actor: Mapped[str] = mapped_column(sa.Text, nullable=False)
     at: Mapped[datetime] = created_at()
+
+
+class Organization(Base):
+    """Billing unit (`personal`, `shared`, or `internal`); separate from task `orgs`."""
+
+    __tablename__ = "organizations"
+    __table_args__ = (
+        sa.CheckConstraint("char_length(btrim(name)) > 0", name="name_present"),
+        sa.CheckConstraint(
+            "kind <> 'personal' OR created_by IS NOT NULL",
+            name="personal_has_creator",
+        ),
+        sa.Index(
+            "uq_organizations_personal_owner",
+            "created_by",
+            unique=True,
+            postgresql_where=sa.text("kind = 'personal'"),
+        ),
+        sa.Index(
+            "uq_organizations_internal_singleton",
+            "kind",
+            unique=True,
+            postgresql_where=sa.text("kind = 'internal'"),
+        ),
+    )
+
+    organization_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        primary_key=True,
+        default=uuid4,
+        server_default=sa.text("gen_random_uuid()"),
+    )
+    name: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    kind: Mapped[OrganizationKind] = mapped_column(
+        pg_enum(OrganizationKind, "organization_kind"), nullable=False
+    )
+    #: Creator of a personal/shared org; NULL for the seeded singleton internal org.
+    created_by: Mapped[str | None] = mapped_column(
+        sa.Text, sa.ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=True
+    )
+    created_at: Mapped[datetime] = created_at()
+
+
+class OrganizationMember(Base):
+    """One user's membership and flat role (`owner` or `member`) in an organization."""
+
+    __tablename__ = "organization_members"
+    __table_args__ = (sa.Index("ix_organization_members_user", "user_id"),)
+
+    organization_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("organizations.organization_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    user_id: Mapped[str] = mapped_column(
+        sa.Text,
+        sa.ForeignKey("users.user_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    role: Mapped[OrganizationRole] = mapped_column(
+        pg_enum(OrganizationRole, "organization_role"),
+        nullable=False,
+        server_default=OrganizationRole.MEMBER.value,
+    )
+    created_at: Mapped[datetime] = created_at()

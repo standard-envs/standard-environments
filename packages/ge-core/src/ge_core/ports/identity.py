@@ -56,6 +56,27 @@ class Capability(StrEnum):
     CAN_CURATE_BENCHMARK = "can_curate_benchmark"  # suite composer, SPEC 8.3
 
 
+class OrganizationKind(StrEnum):
+    """Billing unit kind; distinct from task-publishing `orgs` (`task-orgs.md`)."""
+
+    PERSONAL = "personal"
+    SHARED = "shared"
+    INTERNAL = "internal"
+
+
+class OrganizationRole(StrEnum):
+    """Membership role inside a billing organization; flat `owner`/`member` only."""
+
+    OWNER = "owner"
+    MEMBER = "member"
+
+
+#: Default display name for a user's auto-created single-user billing organization.
+PERSONAL_ORGANIZATION_NAME = "Personal"
+#: Display name for the singleton platform internal billing organization.
+INTERNAL_ORGANIZATION_NAME = "Standard Environments"
+
+
 #: The operator roles: the owner, or a dev the owner granted it to.
 ADMIN_ROLES = (Role.ADMIN, Role.DEV)
 

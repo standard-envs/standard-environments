@@ -15,6 +15,8 @@ from ge_api.db.tables.identity import (
     Contributor,
     Identity,
     IdentityDeletion,
+    Organization,
+    OrganizationMember,
     SessionRevocation,
     User,
     UserCapability,
@@ -27,7 +29,14 @@ from ge_api.services.account_profile import (
 from ge_api.services.identity_lifecycle import identity_lock, lock_user_identities
 from ge_api.services.workos_users import WorkOSUser, WorkOSUsers
 from ge_core.models.user import ContributorStatus
-from ge_core.ports.identity import Capability, Principal, Role
+from ge_core.ports.identity import (
+    PERSONAL_ORGANIZATION_NAME,
+    Capability,
+    OrganizationKind,
+    OrganizationRole,
+    Principal,
+    Role,
+)
 
 
 def tombstoned(user_id: sa.ColumnExpressionArgument[str]) -> sa.Exists:
@@ -96,6 +105,7 @@ async def _create_identity(
     ).scalar_one_or_none()
     if user is None:
         return None
+    organization_id = uuid4()
     session.add_all(
         [
             Identity(provider=provider, subject=subject, user_id=user.user_id),
@@ -103,6 +113,17 @@ async def _create_identity(
                 user_id=user.user_id,
                 handle=user.user_id,
                 status=ContributorStatus.QUALIFYING,
+            ),
+            Organization(
+                organization_id=organization_id,
+                name=PERSONAL_ORGANIZATION_NAME,
+                kind=OrganizationKind.PERSONAL,
+                created_by=user.user_id,
+            ),
+            OrganizationMember(
+                organization_id=organization_id,
+                user_id=user.user_id,
+                role=OrganizationRole.OWNER,
             ),
         ]
     )

@@ -1,0 +1,30 @@
+- note: "okf/architectures/organizations.md"
+  by: "agent9/sta-65-organizations-tables"
+  at: "2026-12-03T21:06:51.856840Z"
+  kind: reread
+  status: pass
+  method: "Read organizations.md and task-orgs.md against ports/identity.py, db/tables/identity.py, services/identity.py, 20261203_organizations.py, and test_organizations_identity.py."
+- note: "okf/architectures/task-orgs.md"
+  by: "agent9/sta-65-organizations-tables"
+  at: "2026-12-03T21:06:51.856840Z"
+  kind: reread
+  status: pass
+  method: "Read organizations.md and task-orgs.md against ports/identity.py, db/tables/identity.py, services/identity.py, 20261203_organizations.py, and test_organizations_identity.py."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent9/sta-65-organizations-tables"
+  at: "2026-12-03T21:06:53.626049Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: db/tables/__init__.py only exports Organization and OrganizationMember; none of in-app-docs, run-submission, or task-qa behavior changed."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/sta-65-organizations-tables"
+  at: "2026-12-03T21:06:53.626049Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: db/tables/__init__.py only exports Organization and OrganizationMember; none of in-app-docs, run-submission, or task-qa behavior changed."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9/sta-65-organizations-tables"
+  at: "2026-12-03T21:06:53.626049Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: db/tables/__init__.py only exports Organization and OrganizationMember; none of in-app-docs, run-submission, or task-qa behavior changed."
