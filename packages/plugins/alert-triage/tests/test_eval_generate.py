@@ -435,30 +435,30 @@ def test_the_opened_deadline_starts_after_the_sidecar_publishes_the_job_key() ->
     build inside that probe does not use it up."""
     bundle = tomllib.loads(generate.BUNDLE.read_text(encoding="utf-8"))
     bundle["sidecar_ready_sec"] = 119
-    bundle["opened_timeout_sec"] = 121
+    bundle["opened_timeout_sec"] = 123
     block = generate.healthcheck_block(bundle)
     keys, key = generate.sidecar.KEYS, generate.world.JOB_KEY
     directory, name = bundle["replay"]["opened"].rsplit("/", 1)
     key_call = f"sh {keys} {key}"
     opened_call = f"sh {directory} {name}"
     assert key_call in block and opened_call in block
-    assert block.index("timeout 119 ") < block.index(key_call) < block.index("timeout 121 ") < block.index(opened_call)
-    assert "timeout_sec = 240.0" in block
-    assert "timeout_sec = 121.0" not in block
+    assert block.index("timeout 119 ") < block.index(key_call) < block.index("timeout 123 ") < block.index(opened_call)
+    assert "timeout_sec = 242.0" in block
+    assert "timeout_sec = 240.0" not in block
 
 
 def test_the_deadlines_are_the_bundle_values_not_the_checked_in_numbers() -> None:
-    """A copied bundle's deadlines are what gets written, so a hard-coded 60 or 120 fails."""
+    """A copied bundle's deadlines are what gets written, so a hard-coded 60, 120 or their sum fails."""
     bundle = tomllib.loads(generate.BUNDLE.read_text(encoding="utf-8"))
     bundle["ready_timeout_sec"] = 61
     bundle["sidecar_ready_sec"] = 119
-    bundle["opened_timeout_sec"] = 121
+    bundle["opened_timeout_sec"] = 123
     script = generate.start_sh(bundle)
     block = generate.healthcheck_block(bundle)
     assert "timeout 61 " in script and "timeout 60 " not in script
-    assert "timeout 119 " in block and "timeout 121 " in block
-    assert "timeout_sec = 240.0" in block
-    assert "timeout_sec = 121.0" not in block and "timeout_sec = 120.0" not in block
+    assert "timeout 119 " in block and "timeout 123 " in block
+    assert "timeout_sec = 242.0" in block
+    assert "timeout_sec = 240.0" not in block and "timeout_sec = 120.0" not in block
 
 
 @pytest.mark.parametrize("slug", TASKS)
