@@ -45,7 +45,7 @@ def _decision(revision=1, outcome="favorite"):
         presentation_id=PRESENTATION_ID,
         revision=revision,
         outcome=outcome,
-        selected_candidate_ids=[],
+        selected_candidate_ids=[uuid4()] if outcome == "favorite" else [],
         notes="",
         shown_task_ids=[VERSION_ONE],
         idempotency_key="key-1",
