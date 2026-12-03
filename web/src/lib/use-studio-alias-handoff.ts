@@ -33,18 +33,23 @@ export function useStudioAliasHandoff(
     })) : rows;
   }
 
-  /** Keep only a renamed Studio model from the completed owner-checked read. */
+  /** Update an alias replacement's facts while retaining its original feed alias. */
   function remember(endpoint: ModelEndpoint, previous: EndpointModel) {
     const model = endpoint.models.find((candidate) => candidate.modelId === previous.modelId);
-    if (endpoint.revokedAt || !model?.loadOptions || model.gatewayAlias === previous.gatewayAlias) return;
-    setSaved((current) => ({
-      scope,
-      models: [
-        ...(current.scope === scope ? current.models : []).filter((handoff) =>
-          handoff.endpointId !== endpoint.id || handoff.model.modelId !== model.modelId),
-        { endpointId: endpoint.id, previousAlias: previous.gatewayAlias, model },
-      ],
-    }));
+    if (endpoint.revokedAt || !model?.loadOptions) return;
+    setSaved((current) => {
+      const models = current.scope === scope ? current.models : [];
+      const pending = models.find((handoff) => handoff.endpointId === endpoint.id
+        && handoff.model.modelId === model.modelId && handoff.model.gatewayAlias === previous.gatewayAlias);
+      if (model.gatewayAlias === previous.gatewayAlias && !pending) return current;
+      return {
+        scope,
+        models: [
+          ...models.filter((handoff) => handoff.endpointId !== endpoint.id || handoff.model.modelId !== model.modelId),
+          { endpointId: endpoint.id, previousAlias: pending?.previousAlias ?? previous.gatewayAlias, model },
+        ],
+      };
+    });
   }
   return { endpoints: reconcile(liveEndpoints), remember, reconcile };
 }

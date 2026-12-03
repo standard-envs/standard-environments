@@ -2901,7 +2901,9 @@ active endpoint and model when the roster or endpoint feed publishes a replaceme
 alias. Run can join the pending save until reconciliation updates the selection.
 When owner detail returns the replacement first, the editor and certification check
 use its model facts while the current list still shows the previous alias for that
-active model. The launcher drops those facts once the list advances, the model
+active model. Further saves refresh those facts while the same feed alias is still
+current, including saves that keep the replacement alias. The launcher drops the
+handoff once the list advances, the model
 leaves it, or the owner or selection changes. Revoking the endpoint or removing the
 model clears the editor. Ordinary page entry
 reads endpoints from Zero. Failed verification preserves the saved requested

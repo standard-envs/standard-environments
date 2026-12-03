@@ -64,6 +64,49 @@ describe("useStudioAliasHandoff", () => {
     expect(result.current.endpoints[0].models[0].judgeCertified).toBe(false);
   });
 
+  it("keeps the original feed alias across two replacement saves", () => {
+    const old = endpoint("old");
+    const replacement = endpoint("new");
+    const latest = endpoint("third");
+    const {result, rerender} = renderHook(({aliases}) => useStudioAliasHandoff([old], aliases, "owner"), {
+      initialProps: {aliases: ["old"]},
+    });
+    act(() => { result.current.remember(replacement, old.models[0]); });
+    rerender({aliases: ["new"]});
+    act(() => {
+      result.current.remember(latest, replacement.models[0]);
+      rerender({aliases: ["third"]});
+    });
+    expect(result.current.endpoints[0].models[0]).toEqual(latest.models[0]);
+    expect(result.current.reconcile([old])[0].models[0]).toEqual(latest.models[0]);
+  });
+
+  it("updates pending replacement facts after a same-alias save", () => {
+    const old = endpoint("old");
+    const replacementRow = endpoint("new");
+    const replacement = {...replacementRow, models: [{...replacementRow.models[0], judgeCertified: true}]};
+    const refreshedRow = endpoint("new");
+    const refreshed = {...refreshedRow, models: [{...refreshedRow.models[0], contextLength: 128000,
+      loadOptions: {...refreshedRow.models[0].loadOptions!, contextLength: 128000}}]};
+    const {result, rerender} = renderHook(({aliases}) => useStudioAliasHandoff([old], aliases, "owner"), {
+      initialProps: {aliases: ["old"]},
+    });
+    act(() => { result.current.remember(replacement, old.models[0]); });
+    rerender({aliases: ["new"]});
+    act(() => { result.current.remember(refreshed, replacement.models[0]); });
+    expect(result.current.endpoints[0].models[0]).toEqual(refreshed.models[0]);
+    expect(result.current.endpoints[0].models[0].judgeCertified).toBe(false);
+  });
+
+  it("does not retain same-alias facts without an alias handoff", () => {
+    const live = endpoint("new");
+    const refreshed = {...live, models: [{...live.models[0], contextLength: 128000,
+      loadOptions: {...live.models[0].loadOptions!, contextLength: 128000}}]};
+    const {result} = renderHook(() => useStudioAliasHandoff([live], ["new"], "owner"));
+    act(() => { result.current.remember(refreshed, live.models[0]); });
+    expect(result.current.endpoints[0].models[0]).toEqual(live.models[0]);
+  });
+
   it.each(["caught up", "advanced", "model removed", "endpoint removed", "revoked", "owner changed", "selection changed"])(
     "retires detail facts when the feed or selection is %s", (change) => {
       const old = endpoint("old");
