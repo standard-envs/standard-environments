@@ -62,3 +62,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because docs_seed/retry-and-rerun.json changed (one paragraph's text). Searched the body for artifact_collection_failed and retry-and-rerun; the one hit is the USER_PAID_REASONS payer row, unchanged by P4. Not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-170-p4-collection-retry"
+  at: "2026-12-03T16:35:27.030920Z"
+  kind: reread
+  status: pass
+  method: "Read that clause against results._read_trial_results (grader_tree from batch_job_dir's <job_dir>/<phase>/jobs/<job_id> layout, copy_source) and batch_evidence.agent_phase_trial_dir; test_only_an_agent_tree_judges_a_batch_trial_by_its_own_folder fails its grader case before and passes after. The rest of the note was not re-read."
+  details: "STA-170 P4 local review (2026-12-03): a grader trial whose agent phase cannot be found is not judged for a lost copy, since its own folder holds no copy of the agent's."

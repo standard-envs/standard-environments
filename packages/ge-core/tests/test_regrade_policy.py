@@ -8,6 +8,7 @@ from pathlib import Path
 from ge_core.harbor.regrade_policy import (
     agent_outputs_recorded,
     collection_failed,
+    collection_lost,
     harbor_regrade_refusal,
     recorded_trial_complete,
 )
@@ -783,4 +784,26 @@ def test_a_malformed_step_exception_type_is_refused_not_raised() -> None:
     )
     assert (
         source_agent_refusal(payload) == "retained source agent outcome is unavailable"
+    )
+
+
+def test_a_lost_collection_needs_recorded_agent_output_and_no_exception(
+    tmp_path,
+) -> None:
+    """`collection_lost` counts a failed or missing manifest only for a trial whose
+    agent recorded output and where no unit, top or step, recorded an exception."""
+    ran = {"agent_result": {"n_input_tokens": 10}, "exception_info": None}
+    raised = {"exception_type": "VerifierTimeoutError"}
+    failed = _manifest(tmp_path / "failed", json.dumps([_copy_row("failed")]))
+    ok = _manifest(tmp_path / "ok", json.dumps([_copy_row("ok")]))
+    missing = tmp_path / "missing"
+    missing.mkdir()
+
+    assert collection_lost(failed, ran)
+    assert collection_lost(missing, ran)
+    assert not collection_lost(ok, ran)
+    assert not collection_lost(failed, {**ran, "agent_result": None})
+    assert not collection_lost(failed, {**ran, "exception_info": raised})
+    assert not collection_lost(
+        failed, {**ran, "step_results": [{**ran, "exception_info": raised}]}
     )

@@ -277,6 +277,9 @@ def collection_lost(trial_dir: TaskPath, recorded: Mapping[str, Any]) -> bool:
     # verifier that raised in the trial keeps that cause.
     if any(isinstance(unit, Mapping) and unit.get("exception_info") for unit in units):
         return False
+    # Review finding shown invalid: a missing manifest is lost on every lane, since
+    # Harbor's regrade raises RegradeError for any source without a readable
+    # artifacts/manifest.json (`read_artifact_manifest`), so only a rerun can score it.
     return collection_failed(trial_dir)
 
 

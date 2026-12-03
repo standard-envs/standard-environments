@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, Mock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -16,14 +16,14 @@ from sqlalchemy.dialects import postgresql
 from ge_api.services import cli_run_import, results
 from ge_api.services.cli_run_artifacts import _completed_grade_attempt_failure
 from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
-from ge_core.harbor.evidence import EvidenceReason
+from ge_core.harbor.evidence import EvidenceReason, FilesystemEvidence
 from ge_core.ports.runner import RunStatus
 
 _FAILED_APP = {"source": "/app", "destination": "artifacts/app", "status": "failed"}
 
 
 def _graded_in_place_trial(root: Path, payload: dict[str, Any]) -> None:
-    """One docker/gke trial dir: *payload* as result.json and a failed `/app` row."""
+    """One trial dir: *payload* as result.json and a failed `/app` copy row."""
     trial = root / "widget__lost"
     (trial / "artifacts").mkdir(parents=True)
     (trial / "result.json").write_text(json.dumps(payload))
@@ -188,3 +188,24 @@ def test_grade_admission_names_a_lost_copy_as_the_failed_attempt() -> None:
     failure = _completed_grade_attempt_failure(candidate, graded_error=False)
 
     assert failure is not None and failure.code == "artifact_collection_failed"
+
+
+@pytest.mark.parametrize(("phase", "lost"), [("agent", True), ("grader", False)])
+def test_only_an_agent_tree_judges_a_batch_trial_by_its_own_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str, lost: bool
+) -> None:
+    """A settled agent tree holds its own copy; a grader whose agent phase is
+    unresolved holds none, so its folder names no lost copy (local review)."""
+    job = tmp_path / "job"
+    root = job / phase / "jobs" / "j1"
+    payload = _payload()
+    _graded_in_place_trial(root, payload)
+    monkeypatch.setattr(results, "batch_job_dir", lambda _: job)
+    for name in ("agent_phase_window", "agent_phase_result", "agent_phase_trial_dir"):
+        monkeypatch.setattr(results, name, lambda _: None)
+    reason = FilesystemEvidence("invalid", "batch_source_trial_mismatch", False)
+    monkeypatch.setattr(
+        results, "inspect_batch_runs", lambda *a, **k: {UUID(payload["id"]): reason}
+    )
+
+    assert _lost(root) is lost

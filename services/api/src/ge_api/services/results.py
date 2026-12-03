@@ -213,6 +213,7 @@ from ge_api.services.retained_metrics import (
 from ge_api.services.trial_policy import agent_step_count, timeout_grade_evidence
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import DIGEST_FILES, open_bundle, task_reference_digest
+from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
@@ -613,6 +614,8 @@ def _read_trial_results(
     grader_windows: dict[TaskPath, dict[str, Any]] = {}
     batch_root = batch_job_dir(root)
     batch_tree = batch_root is not None
+    # `batch_job_dir` found `<job_dir>/<phase>/jobs/<job_id>`, so this names the phase.
+    grader_tree = batch_tree and root.parent.parent.name == BatchPhase.GRADER.value
     batch_handle = read_batch_handle(batch_root) if batch_root is not None else None
     batch_phase_digests = (
         (batch_handle.agent.output_digest, batch_handle.grader.output_digest)
@@ -724,11 +727,22 @@ def _read_trial_results(
             resolved_model_name = _resolved_model_name(trajectory_agent)
             # A batch grader trial's trajectory is not the agent CLI's own.
             reported_agent = _reported_agent(trajectory_agent)
-        # A Batch regrade's agent phase made the copy, so read its record and folder.
-        lost = not has_any_rewards(payload) and (
-            collection_lost(agent_trial, agent_record)
+        # A Batch regrade's agent phase made the copy, so read its record and folder;
+        # a grader whose agent phase is unresolved holds no copy of its own to judge.
+        copy_source = (
+            (agent_trial, agent_record)
             if agent_trial is not None and agent_record is not None
-            else collection_lost(result_path.parent, payload)
+            else None
+            if grader_tree
+            else (result_path.parent, payload)
+        )
+        # Review finding shown invalid: a lost copy outranks `batch_grader_incomplete`,
+        # since Harbor's regrade refuses a record whose copy failed, so no grader can
+        # score it from partial output (STA-170 P4 ruling).
+        lost = (
+            copy_source is not None
+            and not has_any_rewards(payload)
+            and collection_lost(*copy_source)
         )
         candidates.append(
             _TrialCandidate(

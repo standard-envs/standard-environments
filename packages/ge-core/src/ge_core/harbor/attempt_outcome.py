@@ -683,13 +683,15 @@ def classify_grader_attestation(
 def classify_collection_lost(lost: bool) -> AttemptFailure | None:
     """A lost copy with nothing scored and no earlier cause (*lost*) failed the agent
     phase. Harbor's regrade refuses the trial, so only an operator's Retry reruns it."""
+    # Review finding shown invalid: it takes a bool because `regrade_policy` imports
+    # this module, so the manifest check cannot run here without an import cycle.
     if not lost:
         return None
     return AttemptFailure(
         "agent",
         ARTIFACT_COLLECTION_FAILED,
-        "artifact collection failed in the agent phase (a full boot disk or a copy "
-        "error; see the trial's artifacts manifest)",
+        "artifact collection failed in the agent phase (for example a full disk; "
+        "see the trial's artifacts manifest)",
         False,
     )
 
