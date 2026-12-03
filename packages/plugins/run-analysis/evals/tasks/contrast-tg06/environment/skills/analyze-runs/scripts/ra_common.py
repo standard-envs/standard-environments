@@ -105,9 +105,9 @@ METHOD_LINES = {
         re.compile(r"^- `(\w+)` \(([^,)]+), a (point|flaw) the task should (?:meet|not show)\): ", re.M),
     ),
 }
-#: A line shaped like a tier, rating or keyed bullet, indented or with an empty key; one no pattern
+#: A line shaped like a tier of any label, rating or keyed bullet, indented or with an empty key; one no pattern
 #: above reads is refused, never dropped.
-KEY_LINE_SHAPE = re.compile(r"^ {0,3}(?:- \*\*Tier \d|\| [^|]*\(`[^`]*`\) \||- `[^`]*`)", re.M)
+KEY_LINE_SHAPE = re.compile(r"^ {0,3}(?:- \*\*Tier\b|\| [^|]*\(`[^`]*`\) \||- `[^`]*`)", re.M)
 #: A Markdown code fence: up to three spaces in, then three or more backticks or tildes.
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 
