@@ -323,8 +323,8 @@ the commit (see "Marks and the rebuild"). The writers:
   still names it, while one saved in between stored what its editor showed and no longer does.
   Only a group left with no task keeps no board, and its row stays, blank (`_blank_board`).
   An add, drop or repoint on a benchmark that is published or has a share also queues the
-  member's family as a drain-only row, so the boards of every account whose reads the
-  member opens or closes are marked by the drain; a private benchmark with no share queues
+  member's family as a drain-only row, so the drain marks the boards of every account
+  whose access to that member changes; a private benchmark with no share queues
   none. Since STA-316 a trigger does this for every writer ("A member of a published or
   shared benchmark is added, dropped or repointed" below).
 - **A trace is read; a case key is filled.** Both fire the same queue trigger, so they mark
@@ -360,7 +360,10 @@ the commit (see "Marks and the rebuild"). The writers:
   (`shared_task` reads ignore them), so only the hard delete closes it.
 
   Every row these access triggers queue, the grant's included since STA-316, is flagged as
-  added (`queued_by_insert`, so it counts as no removal) and as `drain_only`.
+  added (`queued_by_insert`, so it counts as no removal) and as `drain_only`. Since revokes,
+  unpublishes, member drops and role changes before STA-316 queued nothing, its migration
+  queues each distinct member family across all custom benchmarks once, flagged the same
+  way, a one-time pass the worker's drain rebuilds in its normal batches.
   `project_pending` sends a batch whose own rows are all drain-only to the background drain
   even for one family, whatever older rows of that family still wait, an older removal
   included, so no request that changes access projects in its own commit, where a revoke

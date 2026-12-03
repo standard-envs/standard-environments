@@ -71,7 +71,7 @@ MEMBERS = (
 MEMBER_COLUMNS = "benchmark_id, task_id"
 #: The roles `Principal.is_admin` names (`ADMIN_ROLES`), as this revision ran.
 ADMIN_ROLES = ("admin", "dev")
-ADMIN = "({0}.role::text IN ('admin', 'dev'))"
+ADMIN = "({0}.role::text IN (" + ", ".join(f"'{role}'" for role in ADMIN_ROLES) + "))"
 #: Every slot family of the owner's benchmarks when they enter or leave the admin
 #: roles, which read every task version and every non-owner-only group.
 ROLE_FLIPS = (
@@ -114,6 +114,13 @@ DELETE_TRIGGER = (
     "CREATE TRIGGER score_refresh_delete BEFORE DELETE ON custom_benchmarks"
     " FOR EACH ROW EXECUTE FUNCTION queue_deleted_benchmark()"
 )
+#: Every custom-benchmark member family once, as the triggers queue them: access changes
+#: before this revision queued nothing, so the drain rebuilds what they left stale.
+QUEUE_MEMBERS = (
+    "INSERT INTO score_refresh_queue(task_org, task_name, queued_by_insert, drain_only)"
+    " SELECT DISTINCT t.org, t.name, true, true FROM custom_benchmark_tasks m"
+    " JOIN tasks t ON t.task_id = m.task_id"
+)
 
 
 def _create(
@@ -136,7 +143,8 @@ def _create(
 
 
 def upgrade() -> None:
-    """Queue the families each access change opens or closes as drain-only rows."""
+    """Queue the families each access change opens or closes as drain-only rows, and
+    every member family once for the worker's drain."""
     op.add_column(
         "score_refresh_queue",
         sa.Column(
@@ -150,6 +158,7 @@ def upgrade() -> None:
         op.execute(_create(*trigger))
     op.execute(DELETED)
     op.execute(DELETE_TRIGGER)
+    op.execute(QUEUE_MEMBERS)
 
 
 def downgrade() -> None:

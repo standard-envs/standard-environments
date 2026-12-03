@@ -120,9 +120,30 @@ def test_the_role_flip_names_every_admin_role() -> None:
 
     assert set(module.ADMIN_ROLES) == {role.value for role in ADMIN_ROLES}
     assert watched == {"role"}
-    for role in module.ADMIN_ROLES:
-        assert f"'{role}'" in sql
+    roles = ", ".join(f"'{role}'" for role in module.ADMIN_ROLES)
+    # A demotion must queue too: the old row's admin status against the new row's.
+    assert (
+        f"(n.role::text IN ({roles})) IS DISTINCT FROM (o.role::text IN ({roles}))"
+        in sql
+    )
     assert "JOIN run_group_tasks m ON m.group_id = g.group_id" in sql
+
+
+def test_the_upgrade_queues_every_member_family_once_for_the_drain() -> None:
+    """Access changes before this revision queued nothing, so the upgrade queues each
+    custom-benchmark member family once, drain-only, and does no rebuild inline."""
+    queued = [
+        statement
+        for statement in _executed("upgrade")
+        if statement.startswith("INSERT INTO score_refresh_queue")
+    ]
+
+    assert queued == [
+        "INSERT INTO score_refresh_queue(task_org, task_name, queued_by_insert,"
+        " drain_only) SELECT DISTINCT t.org, t.name, true, true"
+        " FROM custom_benchmark_tasks m"
+        " JOIN tasks t ON t.task_id = m.task_id"
+    ]
 
 
 async def test_a_repoint_moves_members_before_queued_scores_project() -> None:
@@ -202,11 +223,15 @@ def test_downgrade_restores_the_20261126_triggers_and_function() -> None:
         for statement in executed
         if (match := re.fullmatch(r"DROP TRIGGER IF EXISTS (\w+) ON (\w+)", statement))
     }
-    assert {table for table, _ in dropped} == {
-        "custom_benchmarks",
-        "custom_benchmark_tasks",
-        "custom_benchmark_shares",
-        "users",
+    assert dropped == {
+        ("custom_benchmarks", "score_refresh_update"),
+        ("custom_benchmarks", "score_refresh_delete"),
+        ("custom_benchmark_tasks", "score_refresh_insert"),
+        ("custom_benchmark_tasks", "score_refresh_update"),
+        ("custom_benchmark_tasks", "score_refresh_delete"),
+        ("custom_benchmark_shares", "score_refresh_insert"),
+        ("custom_benchmark_shares", "score_refresh_delete"),
+        ("users", "score_refresh_update"),
     }
     restored = _parsed(executed)
     assert set(restored) == {
