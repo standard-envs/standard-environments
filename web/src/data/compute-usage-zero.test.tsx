@@ -377,6 +377,21 @@ it("does not flash the previous person's rows while a newly selected person's at
   for (const read of reads) expect(read).not.toHaveBeenCalled();
 });
 
+it("keeps the previous page visible while sorting or paging the same user-month scope over Zero", () => {
+  const reads = billingReads();
+  const hook = renderHook(
+    ({ sort }: { sort: api.AttemptSort }) => useUsageAttempts({ month: "2026-11", userId: "alice", feature: null, sort, page: 1 }),
+    { wrapper: wrapper(), initialProps: { sort: "started" as api.AttemptSort } },
+  );
+  expect(hook.result.current.data?.attempts[0]?.attemptKey).toBe("run-1");
+
+  replica.attempts = ZERO_PENDING;
+  hook.rerender({ sort: "estimate" });
+  expect(hook.result.current.data?.attempts[0]?.attemptKey).toBe("run-1");
+  expect(hook.result.current.isLoading).toBe(false);
+  for (const read of reads) expect(read).not.toHaveBeenCalled();
+});
+
 it("keeps a person's REST-read features and attempts while Zero connects, and hides them once it answers before the month's first stored view", async () => {
   replica.state = undefined as never;
   vi.spyOn(api, "fetchUsageFeatures").mockResolvedValue([{ feature: "harbor_run" }] as never);

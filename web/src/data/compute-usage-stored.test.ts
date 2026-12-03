@@ -60,6 +60,11 @@ it("maps stored user features and total counts with half-up markup or null marku
     estimate_at_markup_cents: null, billed_at_markup_cents: null, allocated_at_markup_cents: null,
   });
   expect(storedFeaturesWire(doc, "bob", markup)).toEqual([]);
+  // Inherited Object.prototype keys must not match or throw on deep links.
+  for (const key of ["constructor", "toString", "__proto__"]) {
+    expect(storedFeaturesWire(doc, key, markup)).toEqual([]);
+    expect(attemptsTotal(doc, key, "harbor_run")).toBe(0);
+  }
   expect([
     attemptsTotal(doc, "alice", null),
     attemptsTotal(doc, "alice", "harbor_run"),

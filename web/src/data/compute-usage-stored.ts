@@ -198,16 +198,21 @@ function pricedNumber(number: StoredAttemptNumber, markup: StoredMarkup | null):
   return { cents: number.cents, at_markup_cents: atMarkup, state: number.state };
 }
 
+/** Stored feature rows for *userId*, ignoring inherited `Object.prototype` keys. */
+function featuresFor(document: StoredUsageMonth, userId: string): readonly StoredFeatureTotals[] {
+  const map = document.user_features;
+  return map !== undefined && Object.hasOwn(map, userId) ? map[userId] : [];
+}
+
 /** The `GET /months/{month}/users/{userId}/features` body from the stored month, priced at *markup*. */
 export function storedFeaturesWire(document: StoredUsageMonth, userId: string, markup: StoredMarkup | null): FeatureWire[] {
-  const rows = document.user_features?.[userId] ?? [];
-  return rows.map((row) => ({ ...pricedTotals(row, markup), feature: row.feature }));
+  return featuresFor(document, userId).map((row) => ({ ...pricedTotals(row, markup), feature: row.feature }));
 }
 
 /** Total attempt count for *userId* (and optional *feature*) from the stored month document. */
 export function attemptsTotal(document: StoredUsageMonth, userId: string, feature: string | null): number {
   if (feature === null) return document.users.find((row) => row.user_id === userId)?.attempts ?? 0;
-  return (document.user_features?.[userId] ?? []).find((row) => row.feature === feature)?.attempts ?? 0;
+  return featuresFor(document, userId).find((row) => row.feature === feature)?.attempts ?? 0;
 }
 
 /** The `GET /months/{month}/users/{userId}/attempts` body for one already-sliced page, priced at *markup*. */

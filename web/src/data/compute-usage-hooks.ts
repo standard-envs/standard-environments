@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { type QueryKey, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { usageAttemptsArgs, usageMonthArgs } from "../../../services/zero/src/queries";
@@ -30,6 +30,7 @@ import {
   fetchUsageMonths,
   fetchUsageUsers,
   USAGE_ATTEMPTS_PAGE_SIZE,
+  type UsageAttempts,
   usageAccuracy,
   usageAttempts,
   usageFeature,
@@ -224,6 +225,30 @@ export function useUsageFeatures(month: string, userId: string) {
   );
 }
 
+/** Refresh an out-of-step REST attempts fallback whenever the live month view or active markup moves. */
+function useRefreshAttemptsOnLiveBooks(
+  active: boolean,
+  document: StoredUsageMonth | undefined,
+  markupId: string | null,
+  resetPrefix: QueryKey,
+  queryKey: QueryKey,
+) {
+  const client = useQueryClient();
+  const seen = useRef({ document, markupId });
+  useEffect(() => {
+    const before = seen.current;
+    const moved = document !== before.document || markupId !== before.markupId;
+    if (active && document !== undefined && moved) {
+      void client.invalidateQueries({ queryKey: resetPrefix, refetchType: "none" });
+      /** Refetch the active attempts page after any in-flight read settles. */
+      const again = () => client.refetchQueries({ queryKey, exact: true });
+      const under = client.getQueryCache().find({ queryKey, exact: true });
+      void (under?.state.fetchStatus === "fetching" && under.promise ? under.promise.then(again, again) : again());
+    }
+    seen.current = { document, markupId };
+  }, [active, client, document, markupId, resetPrefix, queryKey]);
+}
+
 /** One page of a person's attempts. */
 export function useUsageAttempts(query: {
   month: string;
@@ -251,7 +276,7 @@ export function useUsageAttempts(query: {
   );
   const attemptRows = useZeroComputeUsageAttempts(attemptArgs, needAttempts);
   const source = attemptsSource(books.source, validArgs, needAttempts, attemptRows);
-  const now = useUsageClock(source === "zero" ? books.markups : undefined);
+  const now = useUsageClock(books.source === "zero" ? books.markups : undefined);
   const markup = currentMarkup(books.markups, now);
   const stored = useMemo(() => {
     if (source !== "zero" || total === undefined) return undefined;
@@ -267,7 +292,28 @@ export function useUsageAttempts(query: {
     [month, userId, feature, sort, page],
   );
   const resetPrefix = useMemo(() => [...computeUsageKeys.month(month), "user", userId, "attempts"], [month, userId]);
-  return useBooksQuery(queryKey, (signal) => fetchUsageAttempts(query, signal), true, source, stored, resetPrefix);
+  useRefreshAttemptsOnLiveBooks(
+    source === "rest" && books.source === "zero",
+    books.document,
+    markup?.markupId ?? null,
+    resetPrefix,
+    queryKey,
+  );
+  const read = useBooksQuery(queryKey, (signal) => fetchUsageAttempts(query, signal), true, source, stored, resetPrefix);
+  const scope = JSON.stringify([month, userId, feature]);
+  // Primitive stamp avoids re-render loops when a caller/mock returns a fresh array reference.
+  const stamp = read.data === undefined
+    ? undefined
+    : JSON.stringify([scope, source, page, sort, read.data.total, read.dataUpdatedAt, read.data.attempts.map((a) => [a.attemptId, a.outcome, a.estimate.atMarkupCents, a.billed.atMarkupCents, a.allocated.atMarkupCents])]);
+  const [held, setHeld] = useState<{ stamp: string; scope: string; source: "zero" | "rest"; data: UsageAttempts }>();
+  if (source === "refused" && held !== undefined) setHeld(undefined);
+  else if ((source === "zero" || source === "rest") && read.data !== undefined && stamp !== undefined && held?.stamp !== stamp) {
+    setHeld({ stamp, scope, source, data: read.data });
+  }
+  const keepHeld = read.data === undefined
+    && held?.scope === scope
+    && ((source === "pending" && held.source === "zero") || (source === "rest" && held.source === "rest" && read.isFetching));
+  return keepHeld ? { ...read, data: held.data, isLoading: false, isPending: false } : read;
 }
 
 /** The mutation key every month's close shares, so its state outlives the page's parts. */

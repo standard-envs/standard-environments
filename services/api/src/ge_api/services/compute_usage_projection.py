@@ -19,15 +19,9 @@ from ge_api.services.compute_usage import (
     accuracy,
     cloud_run_days,
     totals_by,
+    user_of,
+    user_paid,
 )
-from ge_core.metering.payer import Payer
-
-_PLATFORM_USER = "platform"
-
-
-def _user_of(view: AttemptView) -> str:
-    """The owner-visible user id for *view*, or `platform` when no user submitted it."""
-    return view.attempt.user_id or _PLATFORM_USER
 
 
 def _iso_utc(value: datetime) -> str:
@@ -68,12 +62,10 @@ def month_document(
     by_user: dict[str, list[AttemptView]] = defaultdict(list)
     for view in views:
         totals.add(view)
-        if view.attempt.user_id and (
-            view.close is None or view.close.payer is Payer.USER
-        ):
+        if user_paid(view):
             paid.add(view)
-        by_user[_user_of(view)].append(view)
-    grouped = totals_by(views, _user_of)
+        by_user[user_of(view)].append(view)
+    grouped = totals_by(views, user_of)
     users = [
         {"user_id": user_id, **asdict(total)} for user_id, total in grouped.items()
     ]
@@ -156,7 +148,7 @@ def attempt_fingerprint(
 ) -> tuple[Any, ...]:
     """Mutable fields of one attempt view (attempts and closes are append-only)."""
     return (
-        _user_of(view),
+        user_of(view),
         view.attempt.feature,
         _started_at_key(view.attempt.started_at),
         view.outcome,
@@ -198,7 +190,7 @@ def attempt_view_rows(
             {
                 "attempt_id": attempt.attempt_id,
                 "month": month,
-                "user_id": _user_of(view),
+                "user_id": user_of(view),
                 "feature": attempt.feature,
                 "started_at_key": _started_at_key(attempt.started_at),
                 "attempt_key": attempt.attempt_key,
