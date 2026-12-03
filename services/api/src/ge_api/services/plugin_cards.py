@@ -78,15 +78,16 @@ def card_facts(found: Plugin) -> dict[str, Any]:
     }
 
 
-# Review findings kept: a rolled-back release keeps the newer card until a migration
-# deletes its row (run-analysis plugin OKF note), and `rc` and `beta` of one number
-# tie, so the last start wins. No plugin has shipped a pre-release; the guard is for a
-# late older pod, and a tie costs one stale card until the next start.
+# Review finding (a rolled-back release keeps the newer card), kept: a migration
+# deletes its row when the older card must show (run-analysis plugin OKF note).
 def version_order(version: str) -> list[int]:
-    """A version's numbers, compared by number, a pre-release below its release."""
+    """A version's semver precedence as integers: release, then pre-release labels."""
     release, dash, early = version.partition("+")[0].partition("-")
-    numbers = re.compile(r"\d+").findall
-    return [*map(int, numbers(release)), int(not dash), *map(int, numbers(early))]
+    order = [*map(int, re.findall(r"\d+", release)), int(not dash)]
+    for label in early.split(".") if dash else ():
+        # A number sorts below a word, and the closing 0 keeps "a" below "ab".
+        order += [0, int(label)] if label.isdigit() else [1, *map(ord, label), 0]
+    return order
 
 
 def _card_upsert(
@@ -118,6 +119,9 @@ async def _restate_routes(sessions: async_sessionmaker[AsyncSession]) -> None:
     """Rewrite each route flag today's harness registry answers differently, one row a
     transaction and only while the pick is as read, so no save can deadlock with it."""
     for table in (PluginSettings, PluginRoleSettings, UserPluginPick):
+        # Review finding (page this read), shown invalid: at most one row per person,
+        # plugin and role, read once a start. No incident calls for a size limit
+        # (CLAUDE.md, Code rule 12).
         async with sessions() as session:
             saved = list(
                 await session.execute(

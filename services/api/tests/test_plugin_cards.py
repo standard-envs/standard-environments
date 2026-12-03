@@ -171,6 +171,15 @@ def test_a_stable_release_outranks_its_pre_releases() -> None:
     assert order("0.22.0+build.7") == order("0.22.0")
 
 
+def test_pre_releases_order_as_semver_orders_them() -> None:
+    """semver.org's own precedence example, so a late alpha cannot outrank a beta."""
+    labels = ["alpha", "alpha.1", "alpha.beta", "beta", "beta.2", "beta.11", "rc.1"]
+    releases = [*(f"1.0.0-{label}" for label in labels), "1.0.0"]
+    assert sorted(reversed(releases), key=plugin_cards.version_order) == releases
+    order = plugin_cards.version_order
+    assert order("0.22.0-alpha.10") < order("0.22.0-beta.1")
+
+
 def test_card_facts_carry_what_each_manifest_declares() -> None:
     """Literal values: REST shares the helper, so parity cannot catch a wrong one."""
     triage = plugin_cards.card_facts(_SHIPPED["alert-triage"])
