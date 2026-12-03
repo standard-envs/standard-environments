@@ -380,6 +380,9 @@ class Gh:
         # Review (headless, 2026-12-03), not changed: a draft gets its merge test too, not DRAFT. Of eight public open
         # drafts read on 2026-12-03 none read DRAFT and NimbleBrainInc/nimblebrain#2373 read CLEAN, and
         # `_ready_blockers` gives a draft the same blockers under CLEAN or DRAFT.
+        # Review (bot, 2026-12-03), not changed: a head behind its base reads CLEAN, not BEHIND. GitHub gives BEHIND
+        # only when the base's protection requires up-to-date branches; this repo's `main` requires none, and #3295,
+        # one commit behind `main`, read CLEAN on 2026-12-03.
         # The head comes from the live branch, not the copied `tip`, which outlives a deleted branch.
         refs = self._git.refs(repo)
         base, tip = refs.get(f"refs/heads/{row['base']}"), refs.get(f"refs/heads/{row['head']}")

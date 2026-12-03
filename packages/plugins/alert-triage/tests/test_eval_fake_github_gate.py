@@ -142,6 +142,18 @@ def test_an_open_review_thread_blocks_and_a_resolved_one_does_not(tmp_path, monk
     assert _gate(router, monkeypatch) == []
 
 
+def test_the_gate_reads_every_thread_so_an_open_one_after_a_resolved_one_still_blocks(tmp_path, monkeypatch):
+    """The gate answer carries every thread: two open threads read as two, and once the first is resolved the second
+    still blocks."""
+    fake, router = _world(tmp_path)
+    first = fake.add_thread(REPO, 1, author="gitar-bot", body="This misses a case.", path="README.md", line=3)
+    fake.add_thread(REPO, 1, author="gitar-bot", body="So does this one.", path="README.md", line=5)
+    assert _gate(router, monkeypatch) == ["2 review threads are still open"]
+    resolve = json.loads((DATA / "gh" / "review-resolve.json").read_text())
+    assert "errors" not in _ask(router, resolve["query"], resolve["variables"] | {"threadId": first})
+    assert _gate(router, monkeypatch) == ["1 review thread is still open"]
+
+
 def test_the_gate_answer_has_the_fields_and_types_github_gave(tmp_path):
     """Held to the answer GitHub gave on 2026-12-03 for pull request 3290, except the head commit's check rollup,
     which is null because the world holds no checks, as GitHub's schema allows for a commit with none."""
