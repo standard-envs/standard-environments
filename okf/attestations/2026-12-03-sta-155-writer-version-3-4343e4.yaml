@@ -1,0 +1,13 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave/sta-155-writer-version-3"
+  at: "2026-12-03T14:38:40.108565Z"
+  kind: reread
+  status: pass
+  method: "Reread the writer_version paragraph against WRITER_VERSION and stored_owners in leaderboard_totals.py, and the release order (infra/main-vm/ge-release.sh swaps api before the rest) and project_on_commit in score_projection.py; the rest of the note was not reread."
+  details: "WRITER_VERSION is 3; rows at 2, written while STA-155's release overlapped an older worker, read as unstored so the start pass stores every owner once more."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/dave/sta-155-writer-version-3"
+  at: "2026-12-03T14:38:41.452173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed. Searched the note for totals and writer_version: no match, so the version bump touches nothing it states. The rest was not reread."

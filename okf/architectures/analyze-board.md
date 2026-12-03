@@ -1052,12 +1052,15 @@ the next start pass or dataset rebuild drops those rows. The lists these reads a
 take (creators, families, owners, (dataset, family) pairs) each bind one array per column
 (`db.base.in_arrays`), so a pass over many stays under asyncpg's 32767-parameter limit.
 Since STA-155 each row carries `writer_version`. This code writes
-`leaderboard_totals.WRITER_VERSION` (2), and `stored_owners` takes an owner as stored only
+`leaderboard_totals.WRITER_VERSION` (3), and `stored_owners` takes an owner as stored only
 when none of its rows is below it, so an owner holding a row an older writer left reads live
 until the start pass or a drain stores it whole. Pods on older code leave the column default,
 1: their drain skips a score's unmarked holders, so rows they write between the migration and
 the deploy (a gap `DEPLOY_PAUSED` leaves open) can be stale, and a build folding them would
-show a wrong number. STA-155's migration (`20261203_leaderboard_totals_writer_version`) adds
+show a wrong number. Rows at 2 read as unstored too. STA-155's release swapped the API before the worker, and
+the API projects a single family inline, so for a few minutes that code stored owners whole
+at 2 while the older worker still skipped them as unmarked holders. The start pass after the
+bump to 3 stores every owner once more, with no older worker alive. STA-155's migration (`20261203_leaderboard_totals_writer_version`) adds
 the column at 1 for every existing row, so the first start pass on this code stores every
 owner whole again, datasets included. Rows stored before it could be stale too: a score left
 an unmarked holder's rows alone, and before STA-316 an unpublish, archive, share revoke,

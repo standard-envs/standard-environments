@@ -96,9 +96,9 @@ TOTALS_COLUMNS = (
     "writer_version",
 )
 
-#: The `writer_version` this code writes; older pods' drains skip unmarked holders, so
-#: their rows (the column default, 1) are unstored until rewritten whole (STA-155).
-WRITER_VERSION = 2
+#: The `writer_version` this code writes; a row below it is unstored until stored whole:
+#: 1 from pods skipping unmarked holders, 2 from STA-155's overlap with them (12-03).
+WRITER_VERSION = 3
 
 
 def family_key(org: str, name: str) -> str:
