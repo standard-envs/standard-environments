@@ -50,13 +50,14 @@ test('activity count queries answer for audience:owner within 30 days and return
   const {db, delegate} = replica();
   const now = Date.now();
   const recent = now - 5 * 24 * 60 * 60 * 1000;
+  const midWindow = now - 20 * 24 * 60 * 60 * 1000;
   const expired = now - 31 * 24 * 60 * 60 * 1000;
   db.exec('CREATE TABLE "activityInFlightCounts" ("sourceTable" TEXT, "source" TEXT, "name" TEXT, "status" TEXT, "count" INTEGER, "ownerKey" TEXT, PRIMARY KEY ("sourceTable", "source", "name", "status"))');
   db.exec('CREATE TABLE "activityInFlightDeltas" ("deltaId" REAL PRIMARY KEY, "sourceTable" TEXT, "source" TEXT, "name" TEXT, "status" TEXT, "delta" INTEGER, "ownerKey" TEXT)');
   db.exec('CREATE TABLE "activityLaunchBuckets" ("sourceTable" TEXT, "plugin" TEXT, "userKey" TEXT, "bucketAt" REAL, "userId" TEXT, "launches" INTEGER, "ownerKey" TEXT, PRIMARY KEY ("sourceTable", "plugin", "userKey", "bucketAt"))');
   db.exec(`INSERT INTO "activityInFlightCounts" VALUES ('job_submissions', 'jobs', 'harbor_run', 'running', 3, 'audience:owner')`);
   db.exec(`INSERT INTO "activityInFlightDeltas" VALUES (1, 'job_submissions', 'jobs', 'harbor_run', 'running', -1, 'audience:owner')`);
-  db.exec(`INSERT INTO "activityLaunchBuckets" VALUES ('analyses', 'run-analysis', 'u1', ${recent}, 'u1', 2, 'audience:owner'), ('analyses', 'run-analysis', 'u2', ${expired}, 'u2', 9, 'audience:owner')`);
+  db.exec(`INSERT INTO "activityLaunchBuckets" VALUES ('analyses', 'run-analysis', 'u1', ${recent}, 'u1', 2, 'audience:owner'), ('analyses', 'run-analysis', 'u3', ${midWindow}, 'u3', 4, 'audience:owner'), ('analyses', 'run-analysis', 'u2', ${expired}, 'u2', 9, 'audience:owner')`);
 
   /** Run a keyed Zero query for the given permission keys. */
   const runFor = (name: string, keys: string[]): Promise<any[]> =>
@@ -64,7 +65,7 @@ test('activity count queries answer for audience:owner within 30 days and return
 
   assert.equal((await runFor('activity.inFlight', ['audience:owner'])).length, 1);
   assert.equal((await runFor('activity.inFlightDeltas', ['audience:owner'])).length, 1);
-  assert.deepEqual((await runFor('activity.launches', ['audience:owner'])).map(/** The bucket's user key. */ (row: any) => row.userKey), ['u1']);
+  assert.deepEqual((await runFor('activity.launches', ['audience:owner'])).map(/** The bucket's user key. */ (row: any) => row.userKey).sort(), ['u1', 'u3']);
 
   for (const name of ['activity.inFlight', 'activity.inFlightDeltas', 'activity.launches']) {
     assert.deepEqual(await runFor(name, ['audience:evidence', 'user:dev']), []);
