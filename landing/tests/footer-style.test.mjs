@@ -7,8 +7,9 @@ import { buttonAim, buttonValue, declarations, drawsBox, footerReach, harborAim,
 
 /** Checks drawsBox on declarations the built styles may not contain: each box it must flag and each reset it must pass. */
 test("a footer-link declaration counts as a button's box only when it draws one", () => {
-  // `--footer-hover` reaches `--button-fg` through `--footer-link`, set after it, so finding it takes a second pass; `--plain` reaches nothing.
-  const button = buttonValue(styleRules(".x { --footer-hover: var(--footer-link) } :root { --footer-link: var(--button-fg) } .y { --plain: red }"));
+  // `--footer-hover` reaches `--button-fg` through `--footer-link`, set after it, so finding it takes a second pass; `--plain` and
+  // `--quoted`, whose `var(` is text inside a string, reach nothing.
+  const button = buttonValue(styleRules('.x { --footer-hover: var(--footer-link) } :root { --footer-link: var(--button-fg) } .y { --plain: red; --quoted: "var(--button)" }'));
   const cases = [
     ["background: var(--button)", true],
     ["color: var(--button-text)", true],
@@ -26,6 +27,11 @@ test("a footer-link declaration counts as a button's box only when it draws one"
     ["border: initial", false],
     ["--footer-accent: var(--button-text)", false],
     ["color: var(--plain)", false],
+    ["color: var(--quoted)", false],
+    ['font-family: "var(--button)"', false],
+    ['content: "var(--button)"', false],
+    ["content: var(--button-label)", false],
+    ["quotes: var(--button-quotes)", false],
     ["border-color: red", false],
     ["border-width: 2px", false],
     ["border: 1px black", false],
@@ -75,10 +81,10 @@ test("a brace inside a string or comment leaves its rule whole", () => {
   assert.deepEqual(footerReach(harborAim, css, [page]), ["x.html: footer::after"]);
 });
 
-/** Checks a nested rule keeps its declarations out of its parent's and reads its selector inside the parent's, as an at-rule nested
- * in a rule does with the parent's selector, and a statement at-rule such as `@charset` ends at its `;`. */
+/** Checks a nested rule keeps its declarations out of its parent's and reads its selector inside the parent's, an at-rule nested in a
+ * rule takes the parent's selector, a statement at-rule such as `@charset` ends at its `;`, and a stray `}` closes nothing. */
 test("a nested rule and a statement at-rule leave each rule's selector and declarations whole", () => {
-  const css = '@charset "utf-8"; @import url(x.css); footer a { padding: 4px; &:hover { color: red } .x { margin: 0 } } @media (width > 1px) { nav a { @media (width > 2px) { padding: 1px } } }';
+  const css = '} @charset "utf-8"; @import url(x.css); footer a { padding: 4px; &:hover { color: red } .x { margin: 0 } } @media (width > 1px) { nav a { @media (width > 2px) { padding: 1px } } }';
   assert.deepEqual(styleRules(css).map(/** Reads one rule's selectors and declarations. */ ({ selectors, body }) => [selectors, declarations(body)]), [
     [["footer a"], [["padding", "4px"]]],
     [[":is(footer a):hover"], [["color", "red"]]],
@@ -86,9 +92,9 @@ test("a nested rule and a statement at-rule leave each rule's selector and decla
     [["nav a"], []],
     [["nav a"], [["padding", "1px"]]],
   ]);
-  const page = ["x.html", '<html><body><footer><nav><a href="/x">x</a></nav></footer></body></html>'];
-  const nested = "footer a { padding: 4px; &:hover { color: red } } footer nav { color: red; a:hover { background: var(--button) } }";
-  assert.deepEqual(footerReach(buttonAim, nested, [page]), ["x.html: footer a", "x.html: :is(footer nav) a:hover"]);
+  const page = ["x.html", '<html><body><footer><nav><a href="/x" title="&amp;">x</a></nav></footer></body></html>'];
+  const nested = 'footer a { padding: 4px; &:hover { color: red } } footer nav { color: red; a:hover { background: var(--button) } a[title="&"] { padding: 2px } }';
+  assert.deepEqual(footerReach(buttonAim, nested, [page]), ["x.html: footer a", "x.html: :is(footer nav) a:hover", 'x.html: :is(footer nav) a[title="&"]']);
 });
 
 /** Checks harborValue on values the built styles may not contain: each way a value can show Harbor and each it does not. */
@@ -165,13 +171,31 @@ test("a footer button rule limited to resting links or to one theme is reported"
   assert.deepEqual(footerReach(buttonAim, css, [page]), ["x.html: footer a:not(:hover)", 'x.html: :root[data-theme="dark"] footer nav a']);
 });
 
-/** Checks footerReach reads a link state, `:not(` or pseudo-element written in any case, and leaves a `::` or state name inside
- * a selector's string, or an escaped `:` in a class name, as written. */
+/** Checks footerReach reads a link state, `:not(`, pseudo-element or skipped `:first-line` written in any case, and leaves a `::` or
+ * state name inside a selector's string, or an escaped `:` in a class name, as written. */
 test("a footer rule's state names are read in any case, and its strings and escapes as written", () => {
-  const css = 'footer a:HOVER { padding: 4px } footer a:NOT(:Hover) { padding: 4px } footer a[title*="::"] { padding: 4px } footer a[title^=":hover"] { padding: 4px } .x\\:hover { padding: 4px }';
+  const css = 'footer a:HOVER { padding: 4px } footer a:NOT(:Hover) { padding: 4px } footer a[title*="::"] { padding: 4px } footer a[title^=":hover"] { padding: 4px } .x\\:hover { padding: 4px } footer a:FIRST-LINE { padding: 4px }';
   const page = ["x.html", '<html><body><footer><a href="/x" title=":hover::b" class="x:hover">x</a></footer></body></html>'];
   assert.deepEqual(footerReach(buttonAim, css, [page]), ["x.html: footer a:HOVER", "x.html: footer a:NOT(:Hover)", 'x.html: footer a[title*="::"]', 'x.html: footer a[title^=":hover"]', "x.html: .x\\:hover"]);
   assert.deepEqual(footerReach(harborAim, 'footer a::BEFORE { content: "Harbor" }', [page]), ["x.html: footer a::BEFORE"]);
+});
+
+/** Checks a list marker or `counter()` that uses a `@counter-style` whose symbols or suffix show Harbor is reported, including one reached
+ * through `extends` or defined inside `@media`, while a style whose symbols show other text passes. */
+test("a footer list marker or counter() that uses a counter style showing Harbor is reported", () => {
+  const page = ["x.html", '<html><body><footer><ul><li><a href="/x">x</a></li></ul><nav><a href="/y">y</a></nav></footer></body></html>'];
+  const css =
+    '@counter-style mark { system: cyclic; symbols: "Harbor"; } @media (width > 1px) { @counter-style lead { system: extends mark; suffix: " " } } ' +
+    '@counter-style tail { system: cyclic; symbols: "*"; suffix: Harbor } @counter-style plain { system: cyclic; symbols: "*" } ' +
+    "footer li { list-style-type: mark } footer ul { list-style: lead inside } footer ul a::before { content: counter(item, tail) } footer nav { list-style: plain }";
+  assert.deepEqual(footerReach(harborAim, css, [page]), ["x.html: footer li", "x.html: footer ul", "x.html: footer ul a::before"]);
+});
+
+/** Checks harborValue reads each counter-style descriptor that draws text, follows `extends` and `fallback`, and ends a style that extends itself. */
+test("a counter style shows Harbor through each descriptor that draws text", () => {
+  const styles = Object.entries({ symbols: 'symbols: "Harbor"', additive: 'additive-symbols: 1 "Harbor"', prefix: 'prefix: "Harbor"', suffix: 'suffix: "Harbor"', negative: 'negative: "Harbor"', pad: 'pad: 2 "Harbor"', base: "system: extends symbols", backup: "fallback: symbols", loop: "system: extends loop; fallback: loop", plain: 'symbols: "*"; prefix: "Port"' });
+  const harbor = harborValue(styleRules(styles.map(/** Writes one counter style. */ ([name, body]) => `@counter-style ${name} { ${body} }`).join(" ")));
+  for (const [name] of styles) assert.equal(harbor(`counter(n, ${name})`), !["loop", "plain"].includes(name), name);
 });
 
 /** Checks footerReach reads each `attr()` from the footer element a rule reaches, or its fallback where that element has no such

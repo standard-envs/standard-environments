@@ -2,12 +2,12 @@
 import assert from "node:assert/strict";
 import { parseHTML } from "linkedom";
 
-/** Splits a stylesheet into rules, each with its selector list and only its own declarations, a nested rule's selector read inside
+/** Splits a stylesheet into rules, each with its selector list and only its own declarations, and reads a nested rule's selector inside
  * its parent's. A brace or `;` counts only outside strings, comments and escapes, so `content: "Harbor {}"` stays one rule. */
 export function styleRules(css) {
   const rules = [];
-  // Each open block keeps where its head starts and its `{` is, the nested blocks cut from its body, the rule it fills, if any,
-  // and the rule its children nest in.
+  // Each open block keeps `from` (where its head starts), `at` (its `{`), `cuts` (the nested blocks to drop from its body),
+  // `rule` (the rule it fills, if any) and `scope` (the rule its children nest in).
   const open = [];
   let list = "";
   let from = 0;
@@ -22,9 +22,11 @@ export function styleRules(css) {
     } else if (css[i] === "{") {
       const head = list.trim();
       const scope = open.at(-1)?.scope;
+      // A `@counter-style` keeps its name and reaches no element; a value that names the style shows its symbols.
+      const counter = /^@counter-style\s+(\S+)$/i.exec(head)?.[1].toLowerCase();
       // An at-rule such as `@media` inside a rule applies its declarations to that rule's selectors; one outside any rule has none.
-      const selectors = head.startsWith("@") ? scope?.selectors : head && selectorList(head).map(/** Reads one selector inside its parent's. */ (selector) => (scope ? nestedIn(selector, scope.selectors) : selector));
-      const rule = selectors ? { selectors, body: "" } : null;
+      const selectors = counter ? [] : head.startsWith("@") ? scope?.selectors : head && selectorList(head).map(/** Reads one selector inside its parent's. */ (selector) => (scope ? nestedIn(selector, scope.selectors) : selector));
+      const rule = selectors ? { selectors, body: "", ...(counter && { counter }) } : null;
       if (rule) rules.push(rule);
       open.push({ from, at: i, cuts: [], rule, scope: head.startsWith("@") ? scope : (rule ?? scope) });
       [list, from] = ["", i + 1];
@@ -147,14 +149,18 @@ export function declarations(body) {
   });
 }
 
-/** Builds a check for a value that meets `seed` or reads, through `var()` at any depth, a custom property the rules set to such a value. */
+/** Builds a check for a value that meets `seed` or reads, through `var()` at any depth, a custom property the rules set to such a value.
+ * A value's strings are text, so `"var(--button)"` meets nothing. */
 function reaching(rules, seed) {
   const assigned = rules.flatMap(/** Lists one rule's declarations. */ ({ body }) => declarations(body)).filter(/** Keeps custom property assignments. */ ([property]) => property.startsWith("--"));
   // Review finding shown invalid: a name counts wherever it is set, so `.button { --bg: var(--button) }` flags a footer `var(--bg)`
   // even where the footer's own scope sets `--bg` plainly. Following the cascade per element would cost far more, and this
   // over-match fails the test, where a miss would let a button style pass.
   const names = new Set();
-  const meets = /** Tells whether a value meets `seed` or reads a property found so far. */ (value) => seed(value) || [...value.matchAll(new RegExp(String.raw`var\(\s*(${NAME})`, "g"))].some(/** Tells whether one `var()` reads a found property. */ ([, name]) => names.has(name));
+  const meets = /** Tells whether a value meets `seed` or reads a property found so far. */ (value) => {
+    const bare = unquoted(value);
+    return seed(bare) || [...bare.matchAll(new RegExp(String.raw`var\(\s*(${NAME})`, "g"))].some(/** Tells whether one `var()` reads a found property. */ ([, name]) => names.has(name));
+  };
   // Each pass adds the properties that read one found before it, until a pass adds none.
   for (let size = -1; size !== names.size; ) {
     size = names.size;
@@ -241,11 +247,18 @@ function withAttributes(value, element) {
   return `${value.slice(0, at)}${shown}${withAttributes(value.slice(end), element)}`;
 }
 
-/** Builds a check for a value that shows Harbor once each `var()` outside its strings is replaced by a value the rules set for that
- * property or by its fallback, so `var(--front) "bor"` with `--front: "Har"` shows Harbor, as does `"Har" var(--none,) "bor"`. */
+/** Builds a check for a value that names a counter style showing Harbor, or shows Harbor once each `var()` outside its strings is replaced
+ * by a value the rules set for that property or by its fallback, so `var(--front) "bor"` with `--front: "Har"` shows Harbor. */
 export function harborValue(rules) {
   const set = new Map();
+  const counters = new Map();
   for (const { body } of rules) for (const [property, value] of declarations(body)) if (property.startsWith("--")) set.set(property, [...(set.get(property) ?? []), value]);
+  for (const { counter, body } of rules) if (counter) counters.set(counter, [...(counters.get(counter) ?? []), ...declarations(body)]);
+  // A counter style shows its symbols and affixes, and those of each style its `system: extends` or `fallback` names.
+  const counterShows = /** Tells whether the counter style `name` can show Harbor, `seen` naming the styles already followed. */ (name, seen) =>
+    !seen.has(name) &&
+    (counters.get(name) ?? []).some(/** Tells whether one descriptor shows Harbor or leads to a style that does. */ ([descriptor, value]) =>
+      /^(symbols|additive-symbols|prefix|suffix|negative|pad)$/.test(descriptor) ? /harbor/i.test(shownText(value)) : /^(system|fallback)$/.test(descriptor) && value.split(/\s+/).some(/** Follows one named style. */ (next) => counterShows(next, new Set([...seen, name]))));
   // A property read again while its own value is replaced is a cycle; CSS then uses only its fallback.
   const texts = /** Lists each text a value can show, every `var()` replaced in turn, with `open` naming properties being replaced. */ (value, open) => {
     const at = callAt(value, "var");
@@ -257,8 +270,12 @@ export function harborValue(rules) {
     return [...new Set(texts(value.slice(end), open).flatMap(/** Joins the text before the `var()`, each of its texts, and one text of the rest. */ (rest) => [...parts].map(/** Joins one part. */ (part) => `${value.slice(0, at)}${part}${rest}`)))];
   };
   return /** Tells whether some text the value can show names Harbor, each `attr()` read from `element` when one is given. */ (value, element) =>
-    texts(value, new Set()).some(/** Searches one text. */ (text) => /harbor/i.test(shownText(element ? withAttributes(text, element) : text)));
+    texts(value, new Set()).some(/** Searches one text and each counter style it names. */ (text) =>
+      /harbor/i.test(shownText(element ? withAttributes(text, element) : text)) || unquoted(text).split(/[\s,()]+/).some(/** Reads one word as a counter style's name. */ (name) => counterShows(name, new Set())));
 }
+
+/** A property that renders its value as text: `content`, `quotes` or a list marker. */
+const TEXT = /^(content|quotes|list-style(-type)?)$/;
 
 /** A zero length, percentage or number, such as `0`, `.0px` or `0%`. */
 const ZERO = /^[+-]?(0+\.?0*|\.0+)([a-z]+|%)?$/;
@@ -270,11 +287,11 @@ function clearColor(call) {
   return alpha !== undefined && ZERO.test(alpha.trim());
 }
 
-/** Tells whether a declaration draws a button's box: a custom property's assignment or a border shorthand that draws no line never does.
+/** Tells whether a declaration draws a button's box: a custom property assignment, a property that renders text or a border shorthand drawing no line never does.
  * Otherwise a value `button` accepts does, as does a background, padding, border or border-style value unless each part is a zero length, none or clear. */
 export function drawsBox([property, value], button) {
-  // An assignment renders nothing; `button` follows it to each property that reads it through `var()`.
-  if (property.startsWith("--")) return false;
+  // An assignment renders nothing and a text property draws no box; `button` follows an assignment to each property that reads it.
+  if (property.startsWith("--") || TEXT.test(property)) return false;
   // A border's width or color, or a background's position or size, paints nothing by itself, even when it reads a `--button` variable.
   if (/^(border(-(top|right|bottom|left|block|inline)(-(start|end))?)?-(width|color)|background-(position(-[xy])?|size))$/.test(property)) return false;
   // Each call, innermost first, becomes one part: `transparent` for a zero-alpha color, else `fn`, so no zero inside it reads as a width.
@@ -352,7 +369,7 @@ export function buttonAim(rules) {
 /** Tells whether a declaration shows Harbor, on `element` when one is given: a property that renders its value as text (`content`,
  * `quotes` or a list marker), read through `harbor`; a font family or other name in a value is never shown. */
 export function namesHarbor([property, value], harbor, element) {
-  return /^(content|quotes|list-style(-type)?)$/.test(property) && harbor(value, element);
+  return TEXT.test(property) && harbor(value, element);
 }
 
 /** Aims a page's rules that show Harbor at each footer element they show it on, reading any `attr()` from that element. */
