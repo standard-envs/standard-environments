@@ -20,6 +20,7 @@ from ge_api.services.task_tree import (
 from ge_api.workspace_errors import workspace_error
 
 SOURCE = Path(ge_api.__file__).parent
+UNKNOWN_ROUTER_IMPORT = "<unresolved ge_api router import>"
 
 
 def _module_source(module: str) -> Path | None:
@@ -69,11 +70,16 @@ def _api_imports(module: str) -> set[str]:
                 or getattr(node.func, "id", None) in {"import_module", "__import__"}
             )
             and node.args
-            and isinstance(node.args[0], ast.Constant)
-            and isinstance(node.args[0].value, str)
-            and node.args[0].value.startswith("ge_api.")
         ):
-            imports.add(node.args[0].value)
+            target = node.args[0]
+            if (
+                isinstance(target, ast.Constant)
+                and isinstance(target.value, str)
+                and target.value.startswith("ge_api.")
+            ):
+                imports.add(target.value)
+            elif module == "ge_api.routers" or module.startswith("ge_api.routers."):
+                imports.add(UNKNOWN_ROUTER_IMPORT)
     return imports
 
 
@@ -83,7 +89,7 @@ def _imports_module(start: str, target: str) -> bool:
     visited = set()
     while pending:
         module = pending.pop()
-        if module == target:
+        if module in (target, UNKNOWN_ROUTER_IMPORT):
             return True
         if module in visited:
             continue

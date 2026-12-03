@@ -1054,7 +1054,7 @@ def test_a_wide_object_of_plain_keys_is_streamed_without_holding_its_keys(monkey
         return frame
 
     monkeypatch.setattr(trial_artifacts, "_ScrubFrame", capture_frame)
-    document = {f"key{index}": index for index in range(100)}
+    document = {f"key{index}": index for index in range(10_000)}
     streamed = "".join(
         trial_artifacts._scrubbed_json_tokens(
             trial_artifacts._JsonTokens([json.dumps(document)]), scrub
@@ -1063,6 +1063,51 @@ def test_a_wide_object_of_plain_keys_is_streamed_without_holding_its_keys(monkey
 
     assert frames[0].safe_keys == set()
     assert json.loads(streamed) == document
+
+
+def test_a_streamed_scrub_consumes_a_large_trajectory_in_bounded_memory():
+    """A full multi-megabyte pass stays below the scrubber's held-memory bound."""
+    import tracemalloc
+
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    run, _ = scrubber_for_materials([json.dumps(SAVED_LOGIN, indent=2)])
+    steps = 5_000
+    message = "ordinary agent text " * 32
+    read_steps = 0
+    input_characters = 0
+
+    def chunks():
+        """Yield a large trajectory one small step at a time."""
+        nonlocal input_characters, read_steps
+        yield '{"steps": ['
+        for index in range(steps):
+            step = {"step_id": index, "message": message}
+            encoded = ("," if index else "") + json.dumps(step)
+            read_steps += 1
+            input_characters += len(encoded)
+            yield encoded
+        yield "]}"
+
+    tokens = trial_artifacts._JsonTokens(chunks())
+    tracemalloc.start()
+    try:
+        first_piece = None
+        last_piece = None
+        for piece in trial_artifacts._scrubbed_json_tokens(tokens, run):
+            if first_piece is None:
+                first_piece = piece
+            last_piece = piece
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert read_steps == steps
+    assert input_characters > 3 * 1024 * 1024
+    assert first_piece == "{"
+    assert last_piece == "}"
+    assert peak < 3 * 1024 * 1024
 
 
 #: The session file a trial gets from `grok login` (grok 1.0.62), no refresh token.
@@ -1842,7 +1887,9 @@ def test_a_streamed_scrub_fails_closed_before_consuming_later_steps():
     first_chunk = next(streamed)
     assert read_steps < 100
     assert json.loads(first_chunk) == "[redacted:credential]"
-    streamed.close()
+    close_stream = getattr(streamed, "close", None)
+    assert callable(close_stream)
+    close_stream()
 
 
 def test_streamed_collision_names_are_found_in_linear_work(monkeypatch):
