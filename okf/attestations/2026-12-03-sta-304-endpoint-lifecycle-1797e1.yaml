@@ -1,0 +1,42 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-12-03T00:58:43.350305Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for useVault, endpoint reads, history, pending state, and references to the changed notes and modules. Campaign and trial classification, dataset taxonomy, QA, and the historical Zero comparison describe other reads. The relay note uses the same live-only list and history contract. The remaining text was not re-read."
+  details: "The Vault keeps authorized endpoint rows through pending reconnects and transient errors. The endpoint client change documents its existing list behavior."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/agent4"
+  at: "2026-12-03T00:58:43.350305Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for useVault, endpoint reads, history, pending state, and references to the changed notes and modules. Campaign and trial classification, dataset taxonomy, QA, and the historical Zero comparison describe other reads. The relay note uses the same live-only list and history contract. The remaining text was not re-read."
+  details: "The Vault keeps authorized endpoint rows through pending reconnects and transient errors. The endpoint client change documents its existing list behavior."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/agent4"
+  at: "2026-12-03T00:58:43.350305Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for useVault, endpoint reads, history, pending state, and references to the changed notes and modules. Campaign and trial classification, dataset taxonomy, QA, and the historical Zero comparison describe other reads. The relay note uses the same live-only list and history contract. The remaining text was not re-read."
+  details: "The Vault keeps authorized endpoint rows through pending reconnects and transient errors. The endpoint client change documents its existing list behavior."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/agent4"
+  at: "2026-12-03T00:58:43.350305Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for useVault, endpoint reads, history, pending state, and references to the changed notes and modules. Campaign and trial classification, dataset taxonomy, QA, and the historical Zero comparison describe other reads. The relay note uses the same live-only list and history contract. The remaining text was not re-read."
+  details: "The Vault keeps authorized endpoint rows through pending reconnects and transient errors. The endpoint client change documents its existing list behavior."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/agent4"
+  at: "2026-12-03T00:58:43.350305Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for useVault, endpoint reads, history, pending state, and references to the changed notes and modules. Campaign and trial classification, dataset taxonomy, QA, and the historical Zero comparison describe other reads. The relay note uses the same live-only list and history contract. The remaining text was not re-read."
+  details: "The Vault keeps authorized endpoint rows through pending reconnects and transient errors. The endpoint client change documents its existing list behavior."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/agent4"
+  at: "2026-12-03T00:58:43.350305Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for useVault, endpoint reads, history, pending state, and references to the changed notes and modules. Campaign and trial classification, dataset taxonomy, QA, and the historical Zero comparison describe other reads. The relay note uses the same live-only list and history contract. The remaining text was not re-read."
+  details: "The Vault keeps authorized endpoint rows through pending reconnects and transient errors. The endpoint client change documents its existing list behavior."
