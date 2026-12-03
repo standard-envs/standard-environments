@@ -146,8 +146,6 @@ REPROBE_BACKOFF = timedelta(minutes=2)
 GATEWAY_UNCONFIRMED_REASON = "the gateway did not confirm its models; refresh models"
 #: Left on an endpoint whose re-probe ended in an unexpected error, for the same reason.
 REPROBE_FAILED_REASON = "the background re-check failed; refresh models"
-#: Live (unrevoked) endpoints one user may hold; the list route is unpaged.
-MAX_LIVE_ENDPOINTS = 16
 
 
 def effective_status(endpoint: ModelEndpoint, now: datetime) -> EndpointStatus:
@@ -307,23 +305,11 @@ async def _insert_endpoint(
     local_port: int | None,
     public_url: str | None,
 ) -> tuple[ModelEndpoint, ConnectorBundle | None]:
+    # Review (PR 3354), shown invalid: a per-owner relay quota, lease or reserved
+    # capacity is a cap with no recorded incident (Code rule 12). An incident of one
+    # owner filling relay.port_range would date one; until then the runbook's remedy is
+    # a wider GE_RELAY__PORT_RANGE.
     bundle: ConnectorBundle | None = None
-    await session.execute(
-        sa.text("SELECT pg_advisory_xact_lock(hashtext(:owner))"),
-        {"owner": f"endpoints:{endpoint.user_id}"},
-    )
-    live = await session.scalar(
-        sa.select(sa.func.count())
-        .select_from(ModelEndpoint)
-        .where(
-            ModelEndpoint.user_id == endpoint.user_id,
-            ModelEndpoint.revoked_at.is_(None),
-        )
-    )
-    if (live or 0) >= MAX_LIVE_ENDPOINTS:
-        raise EndpointRefused(
-            f"at most {MAX_LIVE_ENDPOINTS} live endpoints per user; revoke one first"
-        )
     if access is EndpointAccess.PUBLIC_URL:
         if not public_url:
             raise EndpointRefused("a public endpoint needs its HTTPS URL")
@@ -914,10 +900,10 @@ async def reprobe_stale_endpoints(
             transport=transport,
             resolver=resolver,
         )
-        # Review (PR 1906, 2354), shown invalid: the row's claim gives each endpoint one
-        # probe per REPROBE_BACKOFF across processes. A task that loses the claim opens
-        # one short session for a try-lock and an UPDATE that matches nothing, and calls
-        # no provider. Another bound is a cap with no recorded incident (Code rule 12).
+        # Review (PR 1906, 2354, 3354), shown invalid: the row's claim allows one probe
+        # per endpoint per REPROBE_BACKOFF across processes; a task that loses it calls
+        # no provider. Another bound, with or without the removed 16-endpoint cap, is a
+        # cap with no recorded incident (Code rule 12).
         defer(start_beside, start, f"re-probe of {endpoint_id}")
         started += 1
     return started

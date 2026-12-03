@@ -1,0 +1,13 @@
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude-sonnet-5-5/sta-336-remove-live-endpoint-cap"
+  at: "2026-12-03T16:14:47.449200Z"
+  kind: reread
+  status: pass
+  method: "Read the Endpoint service row's create and list text against endpoints.py (_insert_endpoint, list_endpoints) and relay_slots.allocate_slot (with_for_update skip_locked). Searched the whole note for per user, per owner, how many, 16, sixteen, advisory and unpaged: it never stated the cap or the lock; the advisory-lock mentions at the endpoint lock (_lock) and _hold_sampling are other locks and unchanged. The rest of the body was not re-read."
+  details: "STA-336: removed the 16-live-endpoint cap and the per-owner advisory lock in _insert_endpoint; the Endpoint service row now says create has no per-user count or per-owner lock and list returns every live endpoint."
+- note: "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md"
+  by: "claude-sonnet-5-5/sta-336-remove-live-endpoint-cap"
+  at: "2026-12-03T16:14:49.140404Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because endpoints.py changed. Searched for per user, limit, cap, count, how many, 16, sixteen, advisory, create and register: the hits are attestation frontmatter and one unrelated model-id sentence; no passage states a count limit or an owner lock. The body was not re-read."
