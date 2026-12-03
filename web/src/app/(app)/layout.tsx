@@ -1,7 +1,5 @@
 import { ReadIntentPrefetch } from "@/components/read-intent-prefetch";
 
-import { BenchmarkCacheProvider } from "@/lib/benchmark-cache/provider";
-
 import type { ReactNode } from "react";
 
 import { AccountScopedShell } from "@/components/account-scoped-shell";
@@ -16,24 +14,20 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   if (!workosEnabled()) {
     return (
       <ViewerQueryClient>
-        <BenchmarkCacheProvider shell>
-          <AccountScopedShell>
-            <ReadIntentPrefetch />
-            {children}
-          </AccountScopedShell>
-        </BenchmarkCacheProvider>
+        <AccountScopedShell>
+          <ReadIntentPrefetch />
+          {children}
+        </AccountScopedShell>
       </ViewerQueryClient>
     );
   }
   return (
     <IdentityProvider initialIdentity={await authenticatedIdentity()}>
       <ViewerQueryClient>
-        <BenchmarkCacheProvider shell>
-          <AccountScopedShell profileGate>
-            <ReadIntentPrefetch />
-            {children}
-          </AccountScopedShell>
-        </BenchmarkCacheProvider>
+        <AccountScopedShell profileGate>
+          <ReadIntentPrefetch />
+          {children}
+        </AccountScopedShell>
       </ViewerQueryClient>
     </IdentityProvider>
   );

@@ -4,21 +4,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AccountScopedShell } from "@/components/account-scoped-shell";
 import { IdentityProvider } from "@/lib/identity";
-import { BenchmarkCacheProvider } from "@/lib/benchmark-cache/provider";
 
-const fake = vi.hoisted(/** Hold the cache-open promise for the layout test. */ () => ({ open: vi.fn(), zeroMount: vi.fn(), zeroClose: vi.fn(), liveMount: vi.fn(), liveClose: vi.fn() }));
-vi.mock("@/lib/benchmark-cache/client", /** Provide a cache that opens only when released. */ () => ({
-  setBenchmarkCache: vi.fn(), clearBenchmarkCache: vi.fn(),
-  BenchmarkCache: /** Open only when the test releases initialization. */ class {
-    epoch = 1;
-    /** Keep the requested cache identity for queries. */
-    constructor(readonly scope: string) {}
-    /** Wait for the test to release cache setup. */
-    async open() { await fake.open(); return false; }
-    /** Close the fake cache. */
-    close() {}
-  },
-}));
+const fake = vi.hoisted(/** Hold the cache-open promise for the layout test. */ () => ({ zeroMount: vi.fn(), zeroClose: vi.fn(), liveMount: vi.fn(), liveClose: vi.fn() }));
 vi.mock("@/lib/zero-reads", /** Observe the actual composition's Zero lifecycle. */ () => ({
   ZeroReadProvider: /** Track Zero provider mount and cleanup. */ ({ children }: { children: ReactNode }) => {
     useEffect(/** Connect until the account-scoped provider unmounts. */ () => { fake.zeroMount(); return /** Disconnect Zero. */ () => fake.zeroClose(); }, []);
@@ -49,29 +36,22 @@ class TestChannel {
 }
 
 beforeEach(/** Prepare delayed cache and cross-tab fixtures. */ () => {
-  localStorage.clear(); fake.open.mockReset(); fake.zeroMount.mockReset(); fake.zeroClose.mockReset(); fake.liveMount.mockReset(); fake.liveClose.mockReset(); TestChannel.current = undefined;
+  localStorage.clear(); fake.zeroMount.mockReset(); fake.zeroClose.mockReset(); fake.liveMount.mockReset(); fake.liveClose.mockReset(); TestChannel.current = undefined;
   vi.stubGlobal("Worker", /** Enable the persistent cache path. */ class {}); vi.stubGlobal("BroadcastChannel", TestChannel);
   Object.defineProperty(navigator, "locks", { configurable: true, value: {} });
 });
 afterEach(/** Restore globals used by the layout test. */ () => { cleanup(); vi.unstubAllGlobals(); Object.defineProperty(navigator, "locks", { configurable: true, value: undefined }); });
 
-it("keeps navigation and docs during cache setup, then hides private content on account change", /** Verify shell availability and cross-tab privacy together. */ async () => {
-  let finish!: () => void;
-  fake.open.mockImplementation(/** Pause cache initialization. */ () => new Promise<void>(/** Retain the release callback. */ (resolve) => { finish = resolve; }));
+it("shows navigation and private content immediately, then hides it on account change", async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><IdentityProvider initialIdentity={{ userId: "admin-a", role: "admin", displayName: "Admin", canReview: true }}><BenchmarkCacheProvider shell><AccountScopedShell><p>Private route content</p></AccountScopedShell></BenchmarkCacheProvider></IdentityProvider></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><IdentityProvider initialIdentity={{ userId: "admin-a", role: "admin", displayName: "Admin", canReview: true }}><AccountScopedShell><p>Private route content</p></AccountScopedShell></IdentityProvider></QueryClientProvider>);
   expect(fake.zeroMount).toHaveBeenCalledTimes(1); expect(fake.liveMount).toHaveBeenCalledTimes(1);
   expect(screen.getByRole("link", { name: "Evaluations" })).toBeVisible();
-  expect(screen.getByText("Loading benchmarks…")).toBeVisible();
-  expect(screen.queryByText("Private route content")).not.toBeInTheDocument();
+  expect(screen.getByText("Private route content")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Open documentation" }));
   expect(await screen.findByText("Private Drafts and Feedback")).toBeVisible();
-  await act(/** Complete cache initialization. */ async () => finish());
-  expect(await screen.findByText("Private route content")).toBeVisible();
-  expect(fake.zeroMount).toHaveBeenCalledTimes(1); expect(fake.liveMount).toHaveBeenCalledTimes(1);
-  expect(fake.zeroClose).not.toHaveBeenCalled(); expect(fake.liveClose).not.toHaveBeenCalled();
-  await waitFor(/** Wait for the account-change listener. */ () => expect(TestChannel.current?.onmessage).toBeDefined());
-  act(/** Simulate a different account in another tab. */ () => TestChannel.current?.onmessage?.({ data: { identity: true, scope: "other-account" } }));
+  await waitFor(() => expect(TestChannel.current?.onmessage).toBeDefined());
+  act(() => TestChannel.current?.onmessage?.({ data: { identity: true, scope: "other-account" } }));
   expect(screen.getByText("Your account changed in another tab.")).toBeVisible();
   expect(fake.zeroClose).toHaveBeenCalledTimes(1); expect(fake.liveClose).toHaveBeenCalledTimes(1);
   expect(screen.getByRole("link", { name: "Evaluations" })).toBeVisible();
@@ -80,23 +60,4 @@ it("keeps navigation and docs during cache setup, then hides private content on 
   expect(screen.queryByRole("button", { name: /documentation/i })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Open command palette" })).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Review" })).not.toBeInTheDocument();
-});
-
-it("blocks private documentation if the account changes while cache setup is pending", /** Keep late cache setup from reviving a stale account. */ async () => {
-  let finish!: () => void;
-  fake.open.mockImplementation(/** Pause cache initialization. */ () => new Promise<void>(/** Retain the release callback. */ (resolve) => { finish = resolve; }));
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><IdentityProvider initialIdentity={{ userId: "admin-a", role: "admin", displayName: "Admin", canReview: true }}><BenchmarkCacheProvider shell><AccountScopedShell><p>Private route content</p></AccountScopedShell></BenchmarkCacheProvider></IdentityProvider></QueryClientProvider>);
-  fireEvent.click(screen.getByRole("button", { name: "Open documentation" }));
-  expect(await screen.findByText("Private Drafts and Feedback")).toBeVisible();
-  expect(TestChannel.current?.onmessage).toBeDefined();
-  expect(fake.zeroMount).toHaveBeenCalledTimes(1); expect(fake.liveMount).toHaveBeenCalledTimes(1);
-  act(/** Deliver an account change before cache opening finishes. */ () => TestChannel.current?.onmessage?.({ data: { identity: true, scope: "other-account" } }));
-  expect(screen.getByText("Your account changed in another tab.")).toBeVisible();
-  expect(screen.queryByText("Private Drafts and Feedback")).not.toBeInTheDocument();
-  expect(fake.zeroClose).toHaveBeenCalledTimes(1); expect(fake.liveClose).toHaveBeenCalledTimes(1);
-  await act(/** Resolve the old account's delayed cache open. */ async () => finish());
-  expect(screen.getByText("Your account changed in another tab.")).toBeVisible();
-  expect(screen.queryByText("Private route content")).not.toBeInTheDocument();
-  expect(fake.zeroMount).toHaveBeenCalledTimes(1); expect(fake.liveMount).toHaveBeenCalledTimes(1);
 });

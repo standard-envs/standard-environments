@@ -2,23 +2,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AccountScopedShell } from "@/components/account-scoped-shell";
-import { BenchmarkCacheProvider } from "@/lib/benchmark-cache/provider";
 import { IdentityProvider } from "@/lib/identity";
 import { useLiveSubjects } from "@/lib/live-events";
 
-const fake = vi.hoisted(/** Hold real provider transport fixtures. */ () => ({ open: vi.fn(), zeroOpen: vi.fn(), zeroClose: vi.fn() }));
-vi.mock("@/lib/benchmark-cache/client", /** Keep cache initialization under test control. */ () => ({
-  setBenchmarkCache: vi.fn(), clearBenchmarkCache: vi.fn(),
-  BenchmarkCache: /** Provide the minimal cache used by the provider. */ class {
-    epoch = 1;
-    /** Keep the verified cache scope. */
-    constructor(readonly scope: string) {}
-    /** Wait for the test to release cache initialization. */
-    async open() { await fake.open(); return false; }
-    /** Close the fake cache. */
-    close() {}
-  },
-}));
+const fake = vi.hoisted(/** Hold real provider transport fixtures. */ () => ({ zeroOpen: vi.fn(), zeroClose: vi.fn() }));
 vi.mock("@rocicorp/zero", /** Preserve schema helpers and replace only the network replica. */ async (original) => ({
   ...await original<typeof import("@rocicorp/zero")>(),
   Zero: /** Record the real provider's connection and disposal. */ class {
@@ -59,7 +46,7 @@ class TestEventSource {
 }
 
 beforeEach(/** Install controlled transport and cache fixtures. */ () => {
-  localStorage.clear(); fake.open.mockReset(); fake.zeroOpen.mockReset(); fake.zeroClose.mockReset();
+  localStorage.clear(); fake.zeroOpen.mockReset(); fake.zeroClose.mockReset();
   TestChannel.current = undefined; TestEventSource.instances = [];
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   vi.stubGlobal("Worker", /** Enable cache initialization. */ class {});
@@ -70,23 +57,15 @@ beforeEach(/** Install controlled transport and cache fixtures. */ () => {
 });
 afterEach(/** Restore globals and unmount active providers. */ () => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); Object.defineProperty(navigator, "locks", { configurable: true, value: undefined }); });
 
-it.each(["ready", "pending"])("closes real Zero and live transports on account change while cache is %s", /** Verify provider teardown in either cache state. */ async (phase) => {
-  let finish!: () => void;
-  fake.open.mockImplementation(/** Pause cache setup until explicitly released. */ () => new Promise<void>(/** Retain the release callback. */ (resolve) => { finish = resolve; }));
+it("closes real Zero and live transports on account change", async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><IdentityProvider initialIdentity={{ userId: "admin-a", role: "admin", displayName: "Admin", canReview: true }}><BenchmarkCacheProvider shell><AccountScopedShell><p>Private route content</p></AccountScopedShell></BenchmarkCacheProvider></IdentityProvider></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><IdentityProvider initialIdentity={{ userId: "admin-a", role: "admin", displayName: "Admin", canReview: true }}><AccountScopedShell><p>Private route content</p></AccountScopedShell></IdentityProvider></QueryClientProvider>);
   fireEvent.click(screen.getByRole("button", { name: "Open documentation" }));
   await screen.findByText("Private Drafts and Feedback");
-  await waitFor(/** Wait for the actual providers to open both transports. */ () => { expect(fake.zeroOpen).toHaveBeenCalledTimes(1); expect(TestEventSource.instances).toHaveLength(1); });
-  if (phase === "ready") {
-    await act(/** Complete cache initialization before changing account. */ async () => finish());
-    expect(fake.zeroOpen).toHaveBeenCalledTimes(1); expect(TestEventSource.instances).toHaveLength(1);
-  }
-  act(/** Report a different account in another tab. */ () => TestChannel.current?.onmessage?.({ data: { identity: true, scope: "other-account" } }));
+  await waitFor(() => { expect(fake.zeroOpen).toHaveBeenCalledTimes(1); expect(TestEventSource.instances).toHaveLength(1); });
+  act(() => TestChannel.current?.onmessage?.({ data: { identity: true, scope: "other-account" } }));
   expect(screen.getByText("Your account changed in another tab.")).toBeVisible();
   expect(fake.zeroClose).toHaveBeenCalledTimes(1);
   expect(TestEventSource.instances[0]?.close).toHaveBeenCalledTimes(1);
-  if (phase === "pending") await act(/** Resolve the abandoned old-account cache setup. */ async () => finish());
-  expect(fake.zeroOpen).toHaveBeenCalledTimes(1); expect(TestEventSource.instances).toHaveLength(1);
   expect(screen.queryByText("Private Drafts and Feedback")).not.toBeInTheDocument();
 });

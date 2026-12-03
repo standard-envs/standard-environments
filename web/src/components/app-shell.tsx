@@ -13,8 +13,8 @@ import { DEFAULT_APP_PATH } from "@/lib/app-path";
 import { useIdentity } from "@/lib/identity";
 import { visibleNav } from "@/lib/nav";
 import { cn } from "@/lib/utils";
-import { clearBenchmarkCache } from "@/lib/benchmark-cache/client";
-import { useBenchmarkCacheStatus } from "@/lib/benchmark-cache/provider";
+import { clearBenchmarkSession, useBenchmarkSessionStatus } from "@/lib/benchmark-session";
+import { useQueryClient } from "@tanstack/react-query";
 import { signOutAccount } from "@/app/auth/actions";
 import { DocsProvider, useDocs } from "@/lib/docs-context";
 import { DocsDock, isDocsEditorRoute, useDocsNarrow } from "@/components/docs/docs-dock";
@@ -25,9 +25,9 @@ import { SITE_NAME } from "@/lib/site";
 
 /** Share documentation state across the header, reader and app routes. */
 export function AppShell({ children }: { children: ReactNode }) {
-  const cacheStatus = useBenchmarkCacheStatus();
+  const cacheStatus = useBenchmarkSessionStatus();
   if (cacheStatus === "identity-changed") return <AccountChangedShell />;
-  return <DocsProvider><ShellContent>{cacheStatus === "loading" ? <p className="p-4 text-muted">Loading benchmarks…</p> : children}</ShellContent></DocsProvider>;
+  return <DocsProvider><ShellContent>{children}</ShellContent></DocsProvider>;
 }
 
 /** Keep role-neutral navigation available until the account is reverified. */
@@ -37,6 +37,7 @@ function AccountChangedShell() {
 
 /** Render the persistent app navigation and its documentation dock. */
 function ShellContent({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
   const docs = useDocs();
   const pathname = usePathname();
   const narrow = useDocsNarrow();
@@ -121,7 +122,7 @@ function ShellContent({ children }: { children: ReactNode }) {
         </Button>}
 
         {/* No name here: a person's name shows on the runs and tasks they own. */}
-        {isDevelopment === false && <form action={/** Clear private caches and sign out the current account. */ async () => { clearDocsRecovery(); await clearBenchmarkCache().catch(() => { console.warn("Benchmark cache cleanup failed during sign out."); }); await signOutAccount(); }} className="shrink-0 text-sm"><button type="submit" className="text-muted">Sign out</button></form>}
+        {isDevelopment === false && <form action={/** Clear private caches and sign out the current account. */ async () => { clearDocsRecovery(); clearBenchmarkSession(queryClient); await signOutAccount(); }} className="shrink-0 text-sm"><button type="submit" className="text-muted">Sign out</button></form>}
 
         <Button type="button" variant="ghost" size="icon" data-docs-trigger aria-label={docs.open ? "Close documentation" : "Open documentation"} aria-expanded={docs.open} onClick={/** Toggle documentation visibility. */ () => docs.setOpen(!docs.open)} className="shrink-0"><BookOpen size={15} /></Button>
         <Button
