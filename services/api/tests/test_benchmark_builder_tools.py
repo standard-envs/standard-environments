@@ -19,9 +19,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import ge_api.services.benchmark_builder_tools as builder
 from ge_api.db.tables import (
+    CanonicalDatasetPublication,
     CanonicalDatasetTask,
     CustomBenchmark,
     CustomBenchmarkTask,
+    Dataset,
     Task,
     TaskMetadataDocument,
 )
@@ -44,13 +46,14 @@ from ge_api.services.custom_benchmarks import (
     MembersChanged,
     update_custom_benchmark,
 )
-from ge_api.services.dataset_reads import PublicationListing
+from ge_api.services.dataset_reads import PublicationListing, PublicationRow
 from ge_api.services.forks import ForkBatch, ForkRefused
 from ge_api.services.lock_order import forget_for_harness
 from ge_api.services.task_catalog_search import (
     CatalogFilters,
     CatalogPage,
     CatalogRow,
+    GrepHit,
     GrepPage,
     GrepTooSlow,
 )
@@ -573,6 +576,7 @@ class _Store:
         self.unedited = set(unedited)
         self.benchmark = benchmark
         self.forks: dict[UUID, Task] = {}
+        self.fork_options: list[dict[str, object]] = []
         self.refuse: set[UUID] = set()
         self.errors: dict[str, Exception] = {}
         self.created: list[tuple[BenchmarkFields, bool]] = []
@@ -629,9 +633,10 @@ class _Store:
         _storage: object,
         _principal: object,
         task_ids: list[UUID],
-        **_options: object,
+        **options: object,
     ) -> ForkBatch:
         """Fork *task_ids*, refusing the first one the test marked refused."""
+        self.fork_options.append(options)
         self._raise("fork_for_user")
         for task_id in task_ids:
             if task_id in self.refuse:
@@ -920,12 +925,13 @@ def _readiness() -> RunReadinessRead:
     return RunReadinessRead(runnable=True, admission=RunAdmission.IMAGE)
 
 
-@pytest.mark.parametrize("total, next_offset", [(200, None), (201, 200)])
+@pytest.mark.parametrize("total, next_offset", [(4, None), (5, 4)])
 async def test_a_search_page_carries_its_filters_seed_and_next_offset(
     monkeypatch: pytest.MonkeyPatch, total: int, next_offset: int | None
 ) -> None:
-    """Only the limit filters the catalog knows reach the search, the chat's id seeds
-    the order, and a page that ends the matches has no next offset."""
+    """The catalog's limit filters reach the search, the chat's id seeds its order, the
+    asked page comes back, and the last page has no next offset."""
+    monkeypatch.setattr(builder, "PAGE_SIZE", 2)
     documented, bare = _task("documented"), _task("bare")
     document = {
         "judgment": {"deliverable": "report", "software": ["git"], "skills": ["sql"]},
@@ -936,18 +942,24 @@ async def test_a_search_page_carries_its_filters_seed_and_next_offset(
     }
     searched: list[CatalogFilters] = []
     seeds: list[str] = []
+    rows = [
+        CatalogRow(_task(f"other-{n}"), "Ledgers", {}, 0, _readiness())
+        for n in range(total)
+    ]
+    rows[2:4] = [
+        CatalogRow(documented, "Ledgers", {}, 3, _readiness(), document),
+        CatalogRow(bare, "Ledgers", {}, 0, _readiness()),
+    ]
 
     async def search(
         _db: object, filters: CatalogFilters, *, seed: str, limit: int, offset: int
     ) -> CatalogPage:
-        """One page of two rows, one with a generated document."""
+        """The asked page of the matches, the third holding a generated document."""
         searched.append(filters)
         seeds.append(seed)
-        rows = (
-            CatalogRow(documented, "Ledgers", {}, 3, _readiness(), document),
-            CatalogRow(bare, "Ledgers", {}, 0, _readiness()),
+        return CatalogPage(
+            tuple(rows[offset : offset + limit]), total, {"Ledgers": total}
         )
-        return CatalogPage(rows, total, {"Ledgers": total})
 
     monkeypatch.setattr(builder, "search_catalog", search)
     chat = _conversation()
@@ -955,7 +967,7 @@ async def test_a_search_page_carries_its_filters_seed_and_next_offset(
         "q": "ledger",
         "domains": ["finance_accounting"],
         "max_cpus": 4,
-        "offset": 100,
+        "offset": 2,
     }
 
     answer = await _builder(_Session(), chat).search_tasks(args)
@@ -967,6 +979,10 @@ async def test_a_search_page_carries_its_filters_seed_and_next_offset(
     ]
     assert seeds == [str(chat.session_id)]
     assert answer["next_offset"] == next_offset
+    assert [item["task_id"] for item in answer["items"]] == [
+        documented.task_id,
+        bare.task_id,
+    ]
     assert answer["items"][0]["metadata"]["mcp_servers"] == ["slack", "github"]
     assert answer["items"][1]["metadata"] is None
 
@@ -1001,9 +1017,14 @@ async def test_a_grep_the_catalog_cannot_run_answers_422(
 async def test_a_grep_pages_its_patterns_under_the_shared_filters(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Every pattern reaches the grep beside the search filters, ordered by the chat's
-    seed when the agent names none."""
+    """Every pattern reaches the grep beside the search filters, the chat's seed orders
+    it when the agent names none, and the asked page comes back."""
+    monkeypatch.setattr(builder, "PAGE_SIZE", 2)
     grepped: list[tuple[CatalogFilters, str]] = []
+    hits = [
+        GrepHit(_task(f"hit-{n}"), "Ledgers", ("mcp_servers: slack",), None)
+        for n in range(5)
+    ]
 
     async def problem(_db: object, _patterns: object) -> None:
         """Every pattern compiles."""
@@ -1011,13 +1032,17 @@ async def test_a_grep_pages_its_patterns_under_the_shared_filters(
     async def grep(
         _db: object, filters: CatalogFilters, *, seed: str, limit: int, offset: int
     ) -> GrepPage:
-        """No hits."""
+        """The asked page of five hits."""
         grepped.append((filters, seed))
-        return GrepPage((), 0, {})
+        return GrepPage(tuple(hits[offset : offset + limit]), len(hits), {})
 
     monkeypatch.setattr(builder, "pattern_problem", problem)
     monkeypatch.setattr(builder, "grep_catalog", grep)
-    args = {"patterns": ["^mcp_servers:.*slack"], "environments": ["web_browser"]}
+    args = {
+        "patterns": ["^mcp_servers:.*slack"],
+        "environments": ["web_browser"],
+        "offset": 2,
+    }
     chat = _conversation()
 
     answer = await _builder(_Session(), chat).grep_tasks(args)
@@ -1030,27 +1055,42 @@ async def test_a_grep_pages_its_patterns_under_the_shared_filters(
             str(chat.session_id),
         )
     ]
-    assert answer["next_offset"] is None
+    assert [item["task_id"] for item in answer["items"]] == [
+        hits[2].task.task_id,
+        hits[3].task.task_id,
+    ]
+    assert answer["next_offset"] == 4
 
 
 async def test_a_later_benchmark_page_lists_no_community_labels(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Community labels come on the first page only, so a later page reads none."""
+    """A later page answers the asked benchmarks and no Community labels, which come on
+    the first page only."""
+    monkeypatch.setattr(builder, "PAGE_SIZE", 2)
+    rows = [
+        PublicationRow(
+            CanonicalDatasetPublication(name=f"bench-{n}", version="1"),
+            Dataset(description=None, task_count=3),
+            scored_run_count=0,
+        )
+        for n in range(5)
+    ]
 
     async def publications(
-        _db: object, _principal: object, **_page: object
+        _db: object, _principal: object, *, limit: int, offset: int, **_search: object
     ) -> PublicationListing:
-        """No publication on this page."""
-        return PublicationListing((), 150, "order")
+        """The asked page of five publications."""
+        return PublicationListing(tuple(rows[offset : offset + limit]), 5, "order")
 
     monkeypatch.setattr(builder, "list_publications", publications)
     _label_search(monkeypatch, {})
     session = _Session(executes=[[("Ledgers", "Books")]])
 
-    answer = await _builder(session).search_benchmarks({"offset": 100})
+    answer = await _builder(session).search_benchmarks({"offset": 2})
 
-    assert (answer["community"], answer["next_offset"]) == ([], None)
+    assert [item["name"] for item in answer["items"]] == ["bench-2", "bench-3"]
+    assert (answer["community"], answer["next_offset"]) == ([], 4)
 
 
 def _label_search(monkeypatch: pytest.MonkeyPatch, matching: dict[str, int]) -> None:
@@ -1642,6 +1682,32 @@ async def test_a_new_benchmarks_board_is_marked_when_its_first_chunk_forks_nothi
 
     assert (answer["status"], answer["added"]) == ("building", {})
     assert store.marked == [benchmark]
+
+
+async def test_a_build_forks_into_its_benchmark_against_the_members_it_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Forks go into the chat's benchmark, and the fork is told the members the build
+    read, so a member change made meanwhile refuses it."""
+    benchmark = _benchmark()
+    held = _member(_fork(_task("held")))
+    pick = _task("ledger")
+    store = _Store(monkeypatch, catalog=[pick], members=[held], benchmark=benchmark)
+    store.forks = {pick.task_id: _fork(pick)}
+    chat = _conversation(benchmark.benchmark_id)
+    earlier = _written(chat, benchmark, [held.task_id])
+    listing = _stored_list(chat, [pick])
+
+    answer, _ = await _build(store, chat, [earlier, listing], listing)
+
+    assert answer["status"] == "built"
+    assert store.fork_options == [
+        {
+            "benchmark_id": benchmark.benchmark_id,
+            "expected_task_ids": [held.task_id],
+            "within": None,
+        }
+    ]
 
 
 async def test_a_refused_parent_is_dropped_and_the_rest_are_forked(

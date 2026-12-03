@@ -100,7 +100,9 @@ survives. Each statement of a grep runs under `GREP_TIME_LIMIT_MS` (30 s), set i
 back after it, so the rest of the turn keeps its own setting; one past the limit answers 422 naming the
 patterns. Postgres only backtracks on a back-reference, so that is what reaches the limit: three took
 9.5 s over all 152,842 real records and four passed 30 s, while an ordinary pattern took 0.71 s at most
-with no index. The page is `PAGE_SIZE` rows, the same as a search's. A grep uses the trigram index on
+with no index. The page is `PAGE_SIZE` rows from `offset`, the same as a search's and a benchmark search's
+(`test_a_grep_pages_its_patterns_under_the_shared_filters`, `test_a_search_page_carries_its_filters_seed_and_next_offset`,
+`test_a_later_benchmark_page_lists_no_community_labels`). A grep uses the trigram index on
 `search_text`, because `regexp_match(..., flags="i")` renders as `~*`, the operator `gin_trgm_ops` serves.
 
 A tool call the API takes too long to answer is reported to the agent once and never sent again, and
@@ -191,7 +193,8 @@ the card names them, so what a list needs does not rest on the agent's reason.
 
 A `conflict` returns what was added and removed since this chat last wrote, and the live set's
 `member_digest`. The same stale-save refusal guards `PUT /custom-benchmarks/{id}/tasks`, and
-`fork_for_user` applies it under the benchmark lock through `expected_task_ids`. The agent answers with
+`fork_for_user` applies it under the benchmark lock through `expected_task_ids`, which a build sets to the
+members it read (`test_a_build_forks_into_its_benchmark_against_the_members_it_read`). The agent answers with
 a new list that keeps or drops those members and passes the digest as `settles`. The list stores each
 kept member's name and the card shows it, so the user confirms everything the build leaves in; a further page edit
 is refused again.
