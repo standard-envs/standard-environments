@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from email.utils import parseaddr
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -49,6 +50,8 @@ KINDS = ("slack_bot_token", "github_app", "gmail_client", "gmail_refresh_token",
 JOB_KEY = "job-key.json"
 #: Who makes the commit the world serves on top of a case's commit (`put_on_top`).
 WORLD_GIT = {"NAME": "Alert triage eval world", "EMAIL": "world@alert-triage.invalid"}
+#: Where a copied git source keeps each pinned commit, so the git fake lists it as a ref and as no branch.
+PINS = "refs/pins"
 # Review (STA-191), not changed: `build` joins every fake whatever the case, so the generator's alias test fails
 # for any case when this list lacks one (it caught Error Reporting); `hosts` reads classes so no world is built.
 #: Every fake `build` joins; the trial's compose file names each one's hosts as the sidecar's aliases.
@@ -290,18 +293,75 @@ def hosts() -> list[str]:
     return [host for fake in FAKES for host in fake.HOSTS]
 
 
-def shallow_copy(bare: Path, branch: str, source: Path, commit: str) -> None:
-    """A new bare repository at `bare` whose `branch` is `commit`, fetched from `source` with no history behind it;
-    the commit keeps its sha."""
-    env = {"PATH": os.environ.get("PATH", ""), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
-    subprocess.run(["git", "init", "-q", "--bare", "-b", branch, str(bare)], env=env, check=True, capture_output=True)
+def _git_env() -> dict[str, str]:
+    """The environment of every git command here: this machine's git config and none of a calling hook's variables."""
+    return {"PATH": os.environ.get("PATH", ""), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
+
+
+def _fetch(bare: Path, source: Path, commit: str, ref: str, name: str) -> None:
+    """Fetch `commit` of `source` into the bare repository at `ref` with no history behind it, keeping its sha; a
+    commit `source` lacks is refused as `name`."""
     # Review finding shown invalid (#1996): the depth is the design, not a cap. The world serves one commit
     # because history is this repository's 427 MiB pack per world built (2026-11-19); a push through the
     # depth-1 world works (test_the_executors_github_sign_in_is_the_targets_owner_and_pushes_a_bot_branch).
     fetch = ["git", "-C", str(bare), "fetch", "-q", "--depth=1", "--no-tags", source.resolve().as_uri()]
-    done = subprocess.run([*fetch, f"{commit}:refs/heads/{branch}"], env=env, capture_output=True, text=True)
+    done = subprocess.run([*fetch, f"{commit}:{ref}"], env=_git_env(), capture_output=True, text=True)
     if done.returncode:
-        raise ValueError(f"{commit} cannot be fetched from {source}: {done.stderr.strip()}")
+        raise ValueError(f"{name} cannot be fetched from {source}: {done.stderr.strip()}")
+
+
+def shallow_copy(bare: Path, branch: str, source: Path, commit: str) -> None:
+    """A new bare repository at `bare` whose `branch` is `commit`, fetched from `source` with no history behind it;
+    the commit keeps its sha."""
+    subprocess.run(
+        ["git", "init", "-q", "--bare", "-b", branch, str(bare)], env=_git_env(), check=True, capture_output=True
+    )
+    _fetch(bare, source, commit, f"refs/heads/{branch}", commit)
+
+
+def git_sources(lock: str) -> dict[str, list[str]]:
+    """Each GitHub repository a package of the uv.lock text is pinned to, with the sorted commits pinned there; a
+    git source elsewhere, or with no locked commit, is refused by its package's name."""
+    pinned: dict[str, set[str]] = {}
+    for package in tomllib.loads(lock).get("package", []):
+        if (url := package.get("source", {}).get("git")) is None:
+            continue
+        found = urlsplit(url)
+        if found.hostname != "github.com":
+            raise ValueError(f"{package['name']}: the git source {url} is not on github.com, the one host served")
+        if not found.fragment:
+            raise ValueError(f"{package['name']}: the git source {url} pins no commit")
+        pinned.setdefault(found.path.strip("/").removesuffix(".git"), set()).add(found.fragment)
+    return {repo: sorted(commits) for repo, commits in pinned.items()}
+
+
+def pinned(bare: Path, branch: str) -> dict[str, list[str]]:
+    """The git sources the `uv.lock` on `branch` of the bare repository pins; a branch with no lock is refused."""
+    argv = ["git", "--git-dir", str(bare), "show", f"{branch}:uv.lock"]
+    if (done := subprocess.run(argv, env=_git_env(), capture_output=True, text=True)).returncode:
+        raise ValueError(f"{bare} has no uv.lock on {branch}: {done.stderr.strip()}")
+    return git_sources(done.stdout)
+
+
+def copy_pins(bare: Path, source: Path, repo: str, commits: list[str]) -> None:
+    """Fetch each of `commits` of `repo` from `source` into the bare repository at `refs/pins/<commit>`; a commit
+    `source` lacks is refused with the command that fetches it there."""
+    for commit in commits:
+        try:
+            _fetch(bare, source, commit, f"{PINS}/{commit}", f"{repo} {commit}")
+        except ValueError as refused:
+            once = f"git -C {source.resolve()} fetch https://github.com/{repo} {commit}"
+            raise ValueError(f"{refused}; fetch it into the source once with: {once}") from None
+
+
+def serve_pins(root: Path, source: Path, pins: Mapping[str, list[str]]) -> None:
+    """Copy each pinned commit of `pins` from `source` into its own bare repository `root/<repo>.git`, as
+    `shallow_copy` copies the target."""
+    for repo, commits in pins.items():
+        bare = root / f"{repo}.git"
+        bare.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "init", "-q", "--bare", str(bare)], env=_git_env(), check=True, capture_output=True)
+        copy_pins(bare, source, repo, commits)
 
 
 def put_on_top(bare: Path, branch: str, patches: list[Path], scratch: Path, name: str) -> None:
@@ -437,6 +497,9 @@ def build(case: Path, folder: Path, source: Path) -> World:
     shallow_copy(root / f"{repo}.git", branch, source, raw["repository"]["commit"])
     if on_top := raw["repository"].get("on_top"):
         put_on_top(root / f"{repo}.git", branch, [PLUGIN / path for path in on_top], folder, case.name)
+    # The commit's lock decides what else is served, so no case names its dependencies; each is read-only below.
+    pins = pinned(root / f"{repo}.git", branch)
+    serve_pins(root, source, pins)
     git = GithubGit(
         log,
         root=root,
@@ -453,6 +516,7 @@ def build(case: Path, folder: Path, source: Path) -> World:
         users=users,
         git=git,
         reviews=reviews,
+        read_only=list(pins),
     )
     slack = Slack(log, token=bot, channels=[settings["slack"]["channel"]])
 

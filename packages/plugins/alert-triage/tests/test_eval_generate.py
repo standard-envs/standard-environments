@@ -23,6 +23,7 @@ from ge_core.harbor.task_compose import validate_task_compose
 
 generate = generator()
 world_builder = world_module("world")
+pytestmark = pytest.mark.usefixtures("no_pin_copy")
 Replay = generate.Replay
 
 SLUG = "dependency-bump"

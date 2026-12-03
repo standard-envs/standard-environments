@@ -12,6 +12,15 @@ if str(GRAPH) not in sys.path:
 
 
 @pytest.fixture
+def no_pin_copy(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The world reads no git source from a case's uv.lock, whose pinned commits this repository does not hold;
+    `test_eval_world_sources.py` copies them for real."""
+    from at_support import world_module
+
+    monkeypatch.setattr(world_module("world"), "pinned", lambda *_: {})
+
+
+@pytest.fixture
 def run_dir(tmp_path: Path) -> Path:
     """A folder for one run's files."""
     path = tmp_path / "run"

@@ -134,7 +134,12 @@ holds when the run is over.
   `inputs(case)` lists every file `build` reads besides the world's modules (the case, the
   recorded files and patches it names, the plugin's settings, target row and senders, and the
   grant), and `build` refuses, naming them, when any is missing. `shallow_copy` makes the bare
-  repository that holds one commit with no history and keeps its sha. `put_on_top` moves its branch
+  repository that holds one commit with no history and keeps its sha. `build` then reads the
+  `uv.lock` on that branch and copies each commit a `git` source of it pins (the gate's `uv run`
+  fetches `harbor-patches`) from the build source into its own repository, read-only: a sign-in
+  reads it and a push gets GitHub's 403. A pin the source lacks is refused by repository and commit,
+  with the command that fetches it there once (`git -C <source> fetch https://github.com/<repo>
+  <sha>`). `put_on_top` moves its branch
   to one commit holding the case's `on_top` patches, made by a fixed identity at the case commit's
   date so each build serves the same id, and a patch that does not apply fails the build naming the
   case and the patch. `dependency-bump` uses it to serve the gate's receipt checker as PR 1773 left
@@ -273,7 +278,9 @@ it only while it is empty, never a task another run swapped in. A refusal prints
   that end yet, so the goal written into `task.toml` is always one the verifier knows;
 - a world package, or one it depends on, that `uv.lock` holds no row of or more than one,
   naming the package and the count;
-- with `--source`, a repository `shallow_copy` cannot fetch the case's commit from;
+- with `--source`, a repository `shallow_copy` cannot fetch the case's commit from, or that lacks a
+  commit the case's `uv.lock` pins in a git source: the refusal names it and prints the one-time
+  `git -C <source> fetch https://github.com/<repo> <sha>` that fixes it;
 - a run while another is writing the same `--out`, by name: each task's stage beside its folder
   has one name, so two runs at once would delete each other's work;
 - a file the sidecar's layout copies that is reached through a link or whose path leaves the
@@ -301,12 +308,13 @@ processes inherit no pointer to it, and the key's folder is `0700` root.
 `environment/world/` is the sidecar's build context, laid by `world_layout` at `/opt/world`: the
 world folder and the files `inputs` lists, at their repo paths, the Python pin with `git` and
 the world's packages at `uv.lock`'s versions, and a `COPY` of `case-commit.git` by name, so a
-build without the copy fails naming it. A run without `--source` keeps an earlier copy only when
-its `main` is the case's commit; a copy of any other commit goes with the old task, so the build
-fails naming it rather than serving another commit. Compose starts `main` and the sidecar together.
-`start.sh` waits for the sidecar's rename. Compose mounts both volumes read-only in `main` (declared
-without options, as the platform's Compose check requires; each trial is its own Compose project, so
-no run sees another's), and gives the sidecar
+build without the copy fails naming it. The copy also holds each commit the case's `uv.lock` pins
+in a git source, at `refs/pins/<sha>`, which the sidecar serves read-only. A run without `--source`
+keeps an earlier copy only when its `main` is the case's commit and it holds every pin; a copy of
+any other commit goes with the old task, so the build fails naming it rather than serving another
+commit. Compose starts `main` and the sidecar together. `start.sh` waits for the sidecar's rename.
+Compose mounts both volumes read-only in `main` (declared without options, as the platform's Compose
+check requires; each trial is its own Compose project, so no run sees another's), and gives the sidecar
 one network alias per host its fakes answer for (`world.hosts`, read from their classes).
 The step's verifier runs apart and offline. Two collect hooks feed it: `closing.py` on `main` as
 root, with the key on its command line, then `sidecar.py state` on the sidecar.
