@@ -8,6 +8,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+import sqlalchemy as sa
 from repo_import_pointer_support import (
     OWNER,
     STRANGER,
@@ -23,11 +24,14 @@ from repo_import_pointer_support import (
     tree_entry,
 )
 
+from ge_api.db.base import text_array
+from ge_api.db.tables import Task
 from ge_api.services import repo_import_pointers, repo_imports
 from ge_api.services.repo_imports import TaskImportRefused, _scan_pointed, read_folder
+from ge_api.services.visibility import visible_to
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
-from ge_core.ports.identity import Role
+from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import StoredObject
 
 
@@ -78,11 +82,22 @@ async def test_prefetch_scan_pointed_skips_unowned_manifest_without_reading_stor
 
 def test_allowed_pointer_manifests_sql_covers_visible_drafts_and_fork_parents() -> None:
     """The ownership SQL unites visible tasks, benchmark grants, drafts, and forks."""
+    digest = "sha256:" + "a" * 64
     stmt = repo_import_pointers.allowed_pointer_manifests_query(
-        OWNER, Role.CONTRIBUTOR, {"sha256:" + "a" * 64}
+        OWNER, Role.CONTRIBUTOR, {digest}
     )
+    assert len(stmt.selects) == 4
+    expected_visible = sa.select(Task.archive_digest).where(
+        Task.archive_digest == sa.any_(text_array([digest])),
+        visible_to(Principal(user_id=OWNER, role=Role.CONTRIBUTOR)),
+    )
+    actual_visible_sql, actual_visible_params = compile_pg(stmt.selects[0])
+    expected_visible_sql, expected_visible_params = compile_pg(expected_visible)
+    assert actual_visible_sql == expected_visible_sql
+    assert actual_visible_params == expected_visible_params
     sql, params = compile_pg(stmt)
     lowered = sql.lower()
+    assert " or true" not in lowered
     assert "= any (" in lowered
     assert "from task_shares" in lowered
     assert "from custom_benchmark_tasks join custom_benchmarks" in lowered
@@ -122,6 +137,7 @@ async def test_oversized_streamed_pointer_uses_max_manifest_bytes_before_copy(
     copy_called = False
 
     async def spy_copy(*args: Any, **kwargs: Any) -> dict[str, StoredObject]:
+        """Record any `_copy_blobs` call before refusal."""
         nonlocal copy_called
         copy_called = True
         return {}

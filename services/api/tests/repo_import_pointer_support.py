@@ -257,7 +257,10 @@ def _eval_union_branch(
         allows_bench_share = (
             "from custom_benchmark_shares" in sql and bench_share_user is not None
         )
-        has_access_filter = bool(
+        has_fail_open = bool(
+            re.search(r"\b(?:or\s+true|true\s+or|where\s+true)\b", sql)
+        )
+        has_access_filter = not has_fail_open and bool(
             owner is not None
             or allows_benchmark
             or allows_listed_accepted

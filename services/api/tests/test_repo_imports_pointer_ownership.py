@@ -60,6 +60,7 @@ async def test_stranger_private_manifest_is_refused_before_copy_blobs(
     original_copy = repo_imports._copy_blobs
 
     async def spy_copy(*args: Any, **kwargs: Any) -> dict[str, StoredObject]:
+        """Record any `_copy_blobs` call and forward to the real helper."""
         nonlocal copy_called
         copy_called = True
         return await original_copy(*args, **kwargs)
@@ -110,6 +111,7 @@ async def test_self_staged_manifest_is_refused_before_copy_blobs(
     original_copy = repo_imports._copy_blobs
 
     async def spy_copy(*args: Any, **kwargs: Any) -> dict[str, StoredObject]:
+        """Record any `_copy_blobs` call and forward to the real helper."""
         nonlocal copy_called
         copy_called = True
         return await original_copy(*args, **kwargs)
@@ -172,6 +174,7 @@ async def test_existence_oracle_matches_missing_manifest_refusal(
     ]
 
     async def run_for(digest: str) -> str:
+        """Run `read_folder` for a pointer naming *digest* and return the refusal."""
         session = FakeSession(import_id=uuid4(), source_id=uuid4(), tasks=tasks)
         github = FakeGithub(
             task_files(tmp_path, {"inputs.cas.toml": pointer_toml(digest)})
