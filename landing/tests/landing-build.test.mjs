@@ -904,10 +904,13 @@ function styleRules(css) {
   });
 }
 
-/** Checks no built style reaches a footer link, in any state, with a button's box or colors, by matching each selector on every page. */
+/** Checks no built style reaches a footer link, in any state or theme, with a button's box or colors, by matching each selector on every page. */
 test("no built style gives a footer link the button styling", () => {
-  const sheets = styleRules(readAssets(site.out, ".css"));
+  const css = readAssets(site.out, ".css");
+  const sheets = styleRules(css);
   assert.ok(sheets.some(/** Finds the site's button rule. */ ({ selectors }) => selectors.includes(".button")), "the built styles have no button rule");
+  // A theme is a root `data-theme` value the built styles name, which the theme script sets after load.
+  const themes = [null, ...new Set([...css.matchAll(/\[data-theme="?([\w-]+)"?\]/g)].map(/** Reads one theme's name. */ ([, theme]) => theme))];
   const buttonBox = /var\(--button|\b(background(-color)?|padding|border-radius)\s*:/;
   // A link's states and its ::before and ::after boxes count as the link, so each becomes `:is(*)` before matching;
   // keyframe stops and other pseudo-elements (::selection, ::backdrop) draw no link box and are skipped.
@@ -922,14 +925,18 @@ test("no built style gives a footer link the button styling", () => {
     const inline = styleRules([...document.querySelectorAll("style")].map(/** Reads one inline style block. */ (style) => style.textContent).join("\n"));
     const anchors = [...document.querySelectorAll("footer a")];
     checked += anchors.length;
-    for (const { selectors } of [...sheets, ...inline].filter(/** Keeps rules that draw a button's box or colors. */ ({ body }) => buttonBox.test(body))) {
-      for (const selector of selectors) {
-        const rest = selector.replace(atRest, ":is(*)");
-        if (noBox.test(rest)) continue;
-        try {
-          if (anchors.some(/** Tells whether the selector reaches this footer link. */ (anchor) => anchor.matches(rest))) found.add(`${file}: ${selector}`);
-        } catch {
-          unread.add(selector);
+    for (const theme of themes) {
+      if (theme) document.documentElement.setAttribute("data-theme", theme);
+      else document.documentElement.removeAttribute("data-theme");
+      for (const { selectors } of [...sheets, ...inline].filter(/** Keeps rules that draw a button's box or colors. */ ({ body }) => buttonBox.test(body))) {
+        for (const selector of selectors) {
+          const rest = selector.replace(atRest, ":is(*)");
+          if (noBox.test(rest)) continue;
+          try {
+            if (anchors.some(/** Tells whether the selector reaches this footer link. */ (anchor) => anchor.matches(rest))) found.add(`${file}: ${selector}`);
+          } catch {
+            unread.add(selector);
+          }
         }
       }
     }
