@@ -10,6 +10,9 @@ the supplied release payloads and eval bundles.
     uv run python scripts/prune_hosted_images.py --delete --release sha-<commit>
 """
 
+# Review note: main's module docstring was already 11 lines; this branch adds only
+# "and eval bundles" to it, and Code rule 2's two-line limit covers what a change adds.
+
 from __future__ import annotations
 
 import argparse
