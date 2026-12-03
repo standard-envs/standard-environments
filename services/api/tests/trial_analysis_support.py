@@ -57,6 +57,8 @@ def _credential(**fields: Any) -> UserCredential:
             "kind": CredentialKind.API_KEY,
             "label": "key",
             "secret_ref": f"ref-{uuid4()}",
+            "fingerprint": uuid4().hex,
+            "hint": "sk-ant-…4f2a",
             **fields,
         }
     )

@@ -11,6 +11,7 @@ from unittest.mock import ANY, AsyncMock, call
 from uuid import uuid4
 
 import pytest
+import sqlalchemy as sa
 from attempt_outcome_backfill_support import _resolved, _trial
 from session_reads_support import _db
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -743,3 +744,21 @@ async def test_a_remote_analysis_needs_artifact_storage(monkeypatch, lane) -> No
 
     assert asked == ["agent/trajectory.json", "verifier/reward-details.json"]
     cast(Any, resolved.reference).close.assert_awaited_once()
+
+
+@pytest.mark.parametrize("build", [_job, _analysis, _credential, _route])
+def test_each_fixture_sets_every_column_production_requires(build) -> None:
+    """A fixture row carries a value for each non-null column that has no default."""
+    row = build()
+
+    unset = [
+        column.key
+        for column in sa.inspect(type(row)).columns
+        if not column.nullable
+        and column.default is None
+        and column.server_default is None
+        and not column.primary_key
+        and getattr(row, column.key) is None
+    ]
+
+    assert unset == []
