@@ -639,8 +639,8 @@ def _step_failure(
     grading_only: bool,
     reward_errors: Mapping[str, Any] | None,
 ) -> AttemptFailure | None:
-    """One step's failure: a verifier exception, an unbuilt grader image or the agent
-    mapping; None when clean or Harbor counts it beside a *graded* trial's reward."""
+    """Classify a step error. A counted agent error can keep an earned grade,
+    including a legacy step timeout's grade, or qualify for a rewardless budget zero."""
     info = step.get("exception_info")
     kind = info.get("exception_type") if isinstance(info, Mapping) else None
     counted = isinstance(kind, str) and reward_counts(kind)
