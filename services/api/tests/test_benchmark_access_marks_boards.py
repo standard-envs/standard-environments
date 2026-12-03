@@ -122,16 +122,6 @@ def test_the_role_flip_names_every_admin_role() -> None:
     assert "JOIN run_group_tasks m ON m.group_id = g.group_id" in sql
 
 
-def test_the_repair_drops_only_benchmark_totals() -> None:
-    """Rows a past event left stale go, so the start pass stores each benchmark whole;
-    dataset owners read no benchmark access and keep theirs."""
-    [repair] = [s for s in _executed("upgrade") if "leaderboard_task_totals" in s]
-
-    assert repair == (
-        "DELETE FROM leaderboard_task_totals WHERE owner_kind = 'benchmark'"
-    )
-
-
 async def test_a_repoint_moves_members_before_queued_scores_project() -> None:
     """The member trigger's row must be projected with the rest before the repoint's
     marks and campaigns locks, or its commit asks for families after them."""

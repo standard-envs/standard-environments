@@ -1021,10 +1021,6 @@ still on the older code between the migration and the deploy may store a creator
 the next start pass or dataset rebuild drops those rows. The lists these reads and deletes
 take (creators, families, owners, (dataset, family) pairs) each bind one array per column
 (`db.base.in_arrays`), so a pass over many stays under asyncpg's 32767-parameter limit.
-STA-316's migration (`20261202_benchmark_access_marks_boards`) deletes every benchmark row.
-Before it, an unpublish, archive, share revoke, member drop or admin-role change could leave
-a benchmark's rows stale, because it queued no family. So the next start pass stores every
-benchmark that holds a board whole again, and dataset rows are left alone.
 
 Since STA-255 (2026-12-02) a creator is stored when they become one, and since STA-254 only
 their private families. A custom group

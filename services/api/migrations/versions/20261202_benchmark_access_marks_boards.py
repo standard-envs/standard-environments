@@ -8,7 +8,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "b459c0cfaf31"
-down_revision = "d9a4c2e8b1f0"
+down_revision = "5d7c1f8a40e2"
 branch_labels = None
 depends_on = None
 
@@ -114,11 +114,6 @@ DELETE_TRIGGER = (
     "CREATE TRIGGER score_refresh_delete BEFORE DELETE ON custom_benchmarks"
     " FOR EACH ROW EXECUTE FUNCTION queue_deleted_benchmark()"
 )
-#: Benchmark totals a past unpublish, revoke, member drop or role change left stale;
-#: the start pass's `backfill_task_totals` stores each rowless benchmark whole again.
-DROP_BENCHMARK_TOTALS = (
-    "DELETE FROM leaderboard_task_totals WHERE owner_kind = 'benchmark'"
-)
 
 
 def _create(
@@ -141,8 +136,7 @@ def _create(
 
 
 def upgrade() -> None:
-    """Queue the families each access change opens or closes as drain-only rows, and
-    drop the benchmark totals stored before, which the start pass stores again."""
+    """Queue the families each access change opens or closes as drain-only rows."""
     op.add_column(
         "score_refresh_queue",
         sa.Column(
@@ -156,12 +150,10 @@ def upgrade() -> None:
         op.execute(_create(*trigger))
     op.execute(DELETED)
     op.execute(DELETE_TRIGGER)
-    op.execute(DROP_BENCHMARK_TOTALS)
 
 
 def downgrade() -> None:
-    """Restore the 20261126 publish and grant triggers and queue function; the start
-    pass stores the dropped totals again under either revision."""
+    """Restore the 20261126 publish and grant triggers and queue function."""
     op.execute("DROP TRIGGER IF EXISTS score_refresh_delete ON custom_benchmarks")
     op.execute("DROP FUNCTION IF EXISTS queue_deleted_benchmark()")
     for table, event, *_ in TRIGGERS:
