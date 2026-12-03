@@ -415,8 +415,10 @@ async def measured_grader_peak(
     session: AsyncSession,
     config: Mapping[str, Any] | None,
     source_agent_job_id: UUID | None = None,
+    *,
+    owner: str | None,
 ) -> dict[str, float | int] | None:
-    """The largest cores and memory graders of this job's task, agent and model used
+    """The largest cores and memory *owner*'s graders of this task, agent and model used
     at declared limits; None unmeasured, or after a kill, timeout or unwatched run."""
     task, agent, model = await graded_identity(session, config, source_agent_job_id)
     # Without one known agent the key would match every agent-less row of the task.
@@ -452,6 +454,7 @@ async def measured_grader_peak(
                 m.agent.is_not_distinct_from(agent),
                 m.model.is_not_distinct_from(model),
                 a.phase == "grader",
+                a.user_id.is_not_distinct_from(owner),
             )
         )
     ).one()
@@ -461,19 +464,24 @@ async def measured_grader_peak(
 
 
 async def measured_agent_disk(
-    session: AsyncSession, config: Mapping[str, Any] | None
+    session: AsyncSession, config: Mapping[str, Any] | None, *, owner: str | None
 ) -> int | None:
-    """The most boot disk, in GiB, any agent phase of this job's one task used, over
+    """The most boot disk, in GiB, *owner*'s agent phases of this one task used over
     every agent and model; None for a job of several tasks or one never measured."""
     task, _, _ = job_task_and_agent(config)
     if task is None:
         return None
     m, a = ComputeUsageMeasurement, ComputeUsageAttempt
-    # Any run counts, failed or censored: a peak only ever raises the next disk.
+    # Any run counts, failed or censored: a peak only ever raises the next disk. Only
+    # the paying account's runs count, so another account's never raise what it pays.
     return await session.scalar(
         sa.select(sa.func.max(m.disk_peak_gib))
         .join(a, a.attempt_id == m.attempt_id)
-        .where(m.task_digest == task, a.phase == "agent")
+        .where(
+            m.task_digest == task,
+            a.phase == "agent",
+            a.user_id.is_not_distinct_from(owner),
+        )
     )
 
 

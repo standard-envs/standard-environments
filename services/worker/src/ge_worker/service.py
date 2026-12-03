@@ -2162,22 +2162,28 @@ class JobService:
         return spec.model_copy(update={"environment_kwargs": kwargs})
 
     async def _with_grader_peak(
-        self, session: AsyncSession, spec: JobSpec, source_agent_job_id: UUID | None
+        self,
+        session: AsyncSession,
+        spec: JobSpec,
+        source_agent_job_id: UUID | None,
+        owner: str | None,
     ) -> JobSpec:
-        """*spec* carrying its grader's measured peak, for the lane to size it from;
-        a regrade's is its source agent job's."""
+        """*spec* carrying its grader's peak in *owner*'s account, the one it is metered
+        to, for the lane to size it from; a regrade's is its source agent job's."""
         peak = await measured_grader_peak(
-            session, spec.harbor_job_config, source_agent_job_id
+            session, spec.harbor_job_config, source_agent_job_id, owner=owner
         )
         if peak is None:
             return spec
         kwargs = {**spec.environment_kwargs, GRADER_PEAK: peak}
         return spec.model_copy(update={"environment_kwargs": kwargs})
 
-    async def _with_agent_disk(self, session: AsyncSession, spec: JobSpec) -> JobSpec:
-        """*spec* carrying the most disk its task's agent phases used, for the lane to
-        size the agent's boot disk from; its launch and its kept need both read it."""
-        peak = await measured_agent_disk(session, spec.harbor_job_config)
+    async def _with_agent_disk(
+        self, session: AsyncSession, spec: JobSpec, owner: str | None
+    ) -> JobSpec:
+        """*spec* carrying the most disk *owner*'s agent phases of its task used, so the
+        lane sizes the agent disk from it; its launch and its kept need both read it."""
+        peak = await measured_agent_disk(session, spec.harbor_job_config, owner=owner)
         if peak is None:
             return spec
         kwargs = {**spec.environment_kwargs, AGENT_DISK_PEAK: peak}
@@ -2939,9 +2945,9 @@ class JobService:
             if self._placement_observer(job, runner) is not None:
                 spec = await self._with_placement_candidate(session, job, runner, spec)
                 spec = await self._with_grader_peak(
-                    session, spec, job.source_agent_job_id
+                    session, spec, job.source_agent_job_id, job.submitted_by
                 )
-                spec = await self._with_agent_disk(session, spec)
+                spec = await self._with_agent_disk(session, spec, job.submitted_by)
             # Materialisation, credentials and placement take long enough for a
             # suspension to land; recheck right before the side effect (CodeRabbit).
             if await self._owner_suspended(session, job):
@@ -7063,8 +7069,8 @@ class JobService:
                     environment_kwargs=row.environment_kwargs,
                 )
             )
-            if spec is not None:
-                spec = await self._with_agent_disk(session, spec)
+            if row is not None and spec is not None:
+                spec = await self._with_agent_disk(session, spec, row.submitted_by)
             await session.commit()
         if spec is None or derive is None:
             return

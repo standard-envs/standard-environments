@@ -47,3 +47,24 @@
   status: pass
   method: "Re-read the run-group placement passage on grader_peak stamping and _keep_launch_need against JobService._with_agent_disk, _keep_launch_need and the launch call site; other sections not re-read."
   details: "The worker stamps agent_disk_peak_gib at launch and on each child's kept launch need."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T01:06:13.356494Z"
+  kind: reread
+  status: pass
+  method: "Re-read the measured_grader_peak and disk_peak_gib paragraph against metering.measured_grader_peak and measured_agent_disk after both gained the owner filter (compute_usage_attempts.user_id IS NOT DISTINCT FROM the job's submitted_by); other sections not re-read."
+  details: "Both lookups now read only the launching job's own account's attempts; NULL (platform-paid) matches only NULL."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T01:06:14.934234Z"
+  kind: reread
+  status: pass
+  method: "Re-read the boot-disk floor paragraph and the grader_peak paragraph against JobService._with_agent_disk, _with_grader_peak and their launch call site passing job.submitted_by; other sections not re-read."
+  details: "The agent disk floor and grader peak come from the account the launch is metered to only."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T01:06:16.499229Z"
+  kind: reread
+  status: pass
+  method: "Re-read the grader_peak/agent_disk_peak_gib stamping sentence against the launch call site and _keep_launch_need, which now pass the job's submitted_by; other sections not re-read."
+  details: "Both stamps read only the job's own account's runs."

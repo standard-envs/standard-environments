@@ -142,12 +142,14 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    2026-11-14; before, a task with no readable image bytes kept the default). Since 2026-12-03
    (STA-170) declared storage counts twice, for the sandbox's layer and Harbor's host copy of a
    collected folder, which together filled trial 3a9217b9's 50 GB disk on 2026-12-01; before, it
-   counted once. The agent of a task that has run before also gets at least the largest measured
-   agent-phase peak + 20 GB, at most the estate cap. The worker stamps the launch's
+   counted once. The agent of a task its account has run before also gets at least the largest
+   measured agent-phase peak + 20 GB, at most the estate cap. The worker stamps the launch's
    `agent_disk_peak_gib` with the largest `disk_peak_gib` any agent phase of the same task
-   recorded, over every agent and model, whether or not the job succeeded
-   (`ge_worker.metering.measured_agent_disk`). `shape.measured_boot_disk_gb` then raises the disk
-   to that peak + 20 GB. A regrade's grader-only launch runs no agent and keeps its own disk.
+   recorded in the account the launch is metered to (the job's `submitted_by`), over every
+   agent and model, whether or not the job succeeded (`ge_worker.metering.measured_agent_disk`).
+   Another account's runs never count, since they would raise what this account pays.
+   `shape.measured_boot_disk_gb` then raises the disk to that peak + 20 GB. A regrade's
+   grader-only launch runs no agent and keeps its own disk.
    Every phase ships a
    `disk.json` in its job dir with the disk's used GiB after staging, before the image-build cleanup
    and at the end, and its size, kept out of `done.json` because a worker's `PhaseDone` refuses
@@ -235,7 +237,8 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    on the agent's type), and placement reads the requested and derived flags per live phase.
    For the grader only, the worker stamps the launch's `grader_peak` with the largest peak cores
    and memory the same task, agent and model's graders reached at their declared limits in jobs
-   that succeeded (`ge_worker.metering.measured_grader_peak`; none after any out-of-memory kill),
+   that succeeded, in the account the launch is metered to since 2026-12-03 (STA-170)
+   (`ge_worker.metering.measured_grader_peak`; none after any out-of-memory kill),
    and `shape.sized_from_peak` sizes the grader to it in whole cores and GiB, never above the
    declaration, summed over the trials at once. The runner takes that type only when it holds less
    than the unmeasured one (`_holds_less`) and lowers a CPU or memory limit with it; a sum that
