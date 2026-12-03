@@ -84,6 +84,7 @@ interface SupersededStudioRefresh {
 
 interface StudioSave {
   rekeyed: boolean;
+  readonly verifiedModels: Set<string>;
   readonly superseded: Map<string, SupersededStudioRefresh>;
   readonly endpoints: Map<string, ModelEndpoint>;
 }
@@ -682,6 +683,7 @@ function BenchmarkRunLauncherIntent({
     endpointId: string,
     selectedModel: EndpointModel,
     extraPreviousAliases: readonly string[] = [],
+    prefetchedCurrent?: ModelEndpoint,
   ) {
     const previous = endpoints.find((endpoint) => endpoint.id === endpointId);
     if (!previous) return;
@@ -690,7 +692,8 @@ function BenchmarkRunLauncherIntent({
     // Zero can still have the old display when the load finishes.
     let current: ModelEndpoint;
     try {
-      current = freshRestEndpoints()?.find((endpoint) => endpoint.id === endpointId)
+      current = prefetchedCurrent
+        ?? freshRestEndpoints()?.find((endpoint) => endpoint.id === endpointId)
         ?? await fetchEndpoint(endpointId);
     } catch (detailError) {
       if (staleForSelection()) {
@@ -706,7 +709,10 @@ function BenchmarkRunLauncherIntent({
     if (current.revokedAt) throw new Error("The Studio endpoint was revoked.");
     // Run can join a manual settings save while the detail request is in flight.
     const save = studioSave.current;
-    if (save) save.endpoints.set(endpointId, current);
+    if (save) {
+      save.endpoints.set(endpointId, current);
+      save.verifiedModels.add(`${endpointId}:${selectedModel.modelId}`);
+    }
     studioAliasHandoff.remember(current, selectedModel);
     const previousModels = [...previous.models.filter((model) => model.modelId !== selectedModel.modelId), selectedModel];
     const aliases = new Map(previousModels.flatMap((model) => {
@@ -848,7 +854,7 @@ function BenchmarkRunLauncherIntent({
     setIsSubmitting(true);
     setError(null);
     let created: readonly RunGroup[] = [];
-    const save: StudioSave = { rekeyed: false, superseded: new Map(), endpoints: new Map() };
+    const save: StudioSave = { rekeyed: false, verifiedModels: new Set(), superseded: new Map(), endpoints: new Map() };
     studioSave.current = save;
     try {
       await modelSettings.save(groups.map((group) => [
@@ -857,11 +863,13 @@ function BenchmarkRunLauncherIntent({
       ]));
       if (stale()) return;
       for (const { endpointId, modelId, previousAliases } of save.superseded.values()) {
-        if (save.endpoints.has(endpointId)) continue;
+        if (save.verifiedModels.has(`${endpointId}:${modelId}`)) continue;
         const currentModel = endpoints
           .find(/** Match the superseded endpoint in this launch's current snapshot. */ (endpoint) => endpoint.id === endpointId)
           ?.models.find(/** Match the superseded model in this launch's current snapshot. */ (model) => model.modelId === modelId);
-        if (currentModel) await refreshStudioSettings(endpointId, currentModel, [...previousAliases]);
+        if (currentModel) {
+          await refreshStudioSettings(endpointId, currentModel, [...previousAliases], save.endpoints.get(endpointId));
+        }
       }
       if (stale()) return;
       if (save.rekeyed) throw new Error("Model variant updated. Review the refreshed selection and retry launch.");
