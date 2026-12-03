@@ -2891,7 +2891,11 @@ separate from observed facts. The route freezes entry and judge context independ
 after apply; retries preserve both windows and admission rejects known-window drift.
 A variant rename updates the selection after successful or failed load verification
 and requires launch retry so a request prepared with the old alias cannot be
-submitted. Failed verification preserves the saved requested settings in the
+submitted. The launcher's Studio reconciliation uses the fresh active REST list
+when available. With a ready Zero list it reads that owned endpoint once after
+the Studio action, using the same answer to rekey selections and check judge
+certification before submission. Ordinary page entry still reads endpoints from
+Zero. Failed verification preserves the saved requested settings in the
 rebound editor; applying or following a standalone load also reconciles failures.
 
 ## Studio lane admission (ticket 415, layer 3 of 3, 2026-09-16)

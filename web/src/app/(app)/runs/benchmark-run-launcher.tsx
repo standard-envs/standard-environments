@@ -27,7 +27,7 @@ import {
   siblingDuplicateRefusal,
   siblingRunGroups,
 } from "@/lib/harness-versions";
-import { ApiRequestError, HarnessVersionRequestError, type CredentialModelListing } from "@/data/client";
+import { ApiRequestError, fetchEndpoint, HarnessVersionRequestError, type CredentialModelListing } from "@/data/client";
 import { useAgentCatalog } from "@/data/agent-catalog-hooks";
 import { queryKeys, useCorpusTasks, usePickerRoster, useVault, useVersionFallbackRows } from "@/data/hooks";
 import {
@@ -73,6 +73,11 @@ export const MAX_SUBSET_TASKS = 500;
 type TaskSelectionMode = "all" | "subset";
 /** A lane provider from the server registry; the radios render whatever it lists. */
 type RunLane = string;
+
+interface StudioSave {
+  rekeyed: boolean;
+  readonly endpoints: Map<string, ModelEndpoint>;
+}
 
 interface PendingLaunch {
   readonly key: string;
@@ -624,32 +629,46 @@ function BenchmarkRunLauncherIntent({
     });
   }
 
-  const settingsRekeyed = useRef(false);
+  const studioSave = useRef<StudioSave | null>(null);
 
-  /** Keep selections attached to the same model when a variant changes its alias. */
-  function refreshStudioSettings(endpointId: string) {
-    // Load and terminal progress actions already await the endpoint query refresh.
+  /** Reuse the awaited endpoint list for the REST fallback when its query is active. */
+  function freshRestEndpoints() {
+    const query = queryClient.getQueryCache().find<readonly ModelEndpoint[]>({
+      queryKey: queryKeys.endpoints(devUserId),
+      exact: true,
+    });
+    return query?.isActive() && query.state.status === "success" && !query.state.isInvalidated
+      ? query.state.data
+      : undefined;
+  }
+
+  /** Reconcile the model's new alias before a settings save can release a launch. */
+  async function refreshStudioSettings(endpointId: string) {
     const previous = endpoints.find((endpoint) => endpoint.id === endpointId);
-    const current = queryClient.getQueryData<readonly ModelEndpoint[]>(queryKeys.endpoints(devUserId))
-      ?.find((endpoint) => endpoint.id === endpointId);
-    const aliases = new Map(previous?.models.flatMap((model) => {
-      const next = current?.models.find((candidate) => candidate.modelId === model.modelId);
+    if (!previous) return;
+    const save = studioSave.current;
+    // Zero can still have the old display when the load finishes.
+    const current = freshRestEndpoints()?.find((endpoint) => endpoint.id === endpointId)
+      ?? await fetchEndpoint(endpointId);
+    if (!mounted.current || currentSelectionKey.current !== controlledSelectionKey) return;
+    if (current.revokedAt) throw new Error("The Studio endpoint was revoked.");
+    if (save && studioSave.current === save) save.endpoints.set(endpointId, current);
+    const aliases = new Map(previous.models.flatMap((model) => {
+      const next = current.models.find((candidate) => candidate.modelId === model.modelId);
       return next && next.gatewayAlias !== model.gatewayAlias ? [[model.gatewayAlias, next.gatewayAlias]] : [];
     }));
     if (!aliases.size) return;
-    if (targets.some((target) => target.providerModelId && aliases.has(target.providerModelId))) {
-      settingsRekeyed.current = true;
+    const judgeAlias = aliases.get(judge.judgeModel);
+    if (save && studioSave.current === save && (judgeAlias
+      || targets.some((target) => target.providerModelId && aliases.has(target.providerModelId)))) {
+      save.rekeyed = true;
     }
     setTargets((previousTargets) => previousTargets.map((target) => {
       const alias = target.providerModelId && aliases.get(target.providerModelId);
       if (!alias) return target;
       return {...target, providerModelId: alias};
     }));
-    const judgeAlias = aliases.get(judge.judgeModel);
-    if (judgeAlias) {
-      settingsRekeyed.current = true;
-      judge.pickJudgeModel(judgeAlias);
-    }
+    if (judgeAlias) judge.pickJudgeModel(judgeAlias);
   }
 
   /** Apply settings and submit each compatible sibling group under one launch key. */
@@ -764,15 +783,16 @@ function BenchmarkRunLauncherIntent({
     setIsSubmitting(true);
     setError(null);
     let created: readonly RunGroup[] = [];
+    const save: StudioSave = { rekeyed: false, endpoints: new Map() };
+    studioSave.current = save;
     try {
-      settingsRekeyed.current = false;
       await modelSettings.save(groups.map((group) => [
         ...group.flatMap((target) => target.providerModelId ? [target.providerModelId] : []),
         ...(judge.judgeBackend && judge.judgeModel ? [judge.judgeModel] : []),
       ]));
-      if (settingsRekeyed.current) throw new Error("Model variant updated. Review the refreshed selection and retry launch.");
+      if (save.rekeyed) throw new Error("Model variant updated. Review the refreshed selection and retry launch.");
       const studioJudge = judge.judgeBackend && findStudioLoadModel(
-        queryClient.getQueryData<readonly ModelEndpoint[]>(queryKeys.endpoints(devUserId)) ?? [],
+        (freshRestEndpoints() ?? endpoints).map((endpoint) => save.endpoints.get(endpoint.id) ?? endpoint),
         judge.judgeModel,
       );
       if (studioJudge && !studioJudge.model.judgeCertified) {
@@ -833,6 +853,7 @@ function BenchmarkRunLauncherIntent({
       if (stale()) return;
       setError(cause instanceof Error ? cause : new Error("Run group launch failed"));
     } finally {
+      if (studioSave.current === save) studioSave.current = null;
       if (created.length > 0) {
         void Promise.all([
           queryClient.invalidateQueries({

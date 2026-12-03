@@ -20,6 +20,7 @@ import * as runGroupsApi from "@/data/run-groups-client";
 import * as personNamesApi from "@/data/person-names-client";
 import * as skillOverlaysApi from "@/data/skill-overlays-client";
 import { launchDraftSlot, readLaunchDraft, writeLaunchDraft } from "@/lib/launch-draft";
+import * as zeroReads from "@/lib/zero-reads";
 
 import { BenchmarkRunLauncher, MAX_SUBSET_TASKS, asPickedCards } from "./benchmark-run-launcher";
 
@@ -3008,6 +3009,91 @@ describe("BenchmarkRunLauncher", () => {
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());
     expect(submit.mock.calls[0]?.[0].run.env?.REWARDKIT_JUDGE).toBe(`openai/${updatedAlias}`);
     expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("checks the Studio target and judge from fresh endpoint detail with ready Zero (alias changed: %s)", async (renamed) => {
+    const endpointId = "1a2b3c4d-0000-4000-8000-000000000001";
+    const previousAlias = "sh-1a2b3c4d-muse";
+    const currentAlias = renamed ? "sh-1a2b3c4d-muse-q8" : previousAlias;
+    const createdAt = "2026-09-02T10:00:00Z";
+    const oldModel = {
+      model_id: "muse", display_name: "MUSE", gateway_alias: previousAlias,
+      harbor_model_name: `openai/${previousAlias}`, supports_tools: true, supports_vision: false,
+      supports_reasoning: null, context_length: 4096, loaded: true, quantization: "Q4_K_M",
+      judge_certified: true, judge_certified_at: null, judge_certification_reason: null,
+      seen_at: createdAt, disappeared_at: null, parallel_slots: 1,
+      load_options: {native_context_length: 128000, context_length: 4096, parallel_slots: 1,
+        gguf_variant: "Q4_K_M", speculative_decoding: null, server_build: null},
+    };
+    const display = {
+      label: "Studio", access: "relay", server_kind: "unsloth_studio", public_url: null,
+      relay_port: null, has_upstream_key: false, anthropic_dialect: true, last_probe_at: null,
+      models: [oldModel],
+    };
+    vi.spyOn(zeroReads, "useZeroVaultEndpoints").mockReturnValue([{
+      endpointId, userId: "dev-contributor", createdAt: Date.parse(createdAt), revokedAt: null,
+      status: "connected", lastSeenAt: null, display,
+    }]);
+    const judgeCatalog = {
+      id: "self-hosted", state: "live" as const, label: "Self-hosted", credentialProvider: "openai",
+      credentialKinds: [], credentialRequired: false, judgeRoutePrefix: "openai",
+    };
+    vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([{...judgeCatalog, models: [{slug: previousAlias, efforts: []}]}]);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({items: [task(1)], total: 1, limit: 500, offset: 0});
+    stubAgentRoster({items: [{...gatewayOnlyEntry(), selfHostedModels: {
+      state: "gateway_proven", freshness: "fresh", choices: [previousAlias], models: [{
+        providerModelId: previousAlias, harborModelName: `openai/${previousAlias}`, displayName: "MUSE",
+        contextLength: 4096, inputModalities: ["text"], outputModalities: ["text"],
+        supportedParameters: [], price: null, efforts: [], isFree: true, available: true,
+      }],
+    }}], total: 1, limit: 100, offset: 0});
+    const detail = vi.fn(/** Only the owner detail has the new alias while Zero still reports the old one. */ async () => Response.json({
+      ...display, endpoint_id: endpointId, created_at: createdAt, last_seen_at: null, revoked_at: null,
+      status: "connected", models: [{...oldModel, gateway_alias: currentAlias, harbor_model_name: `openai/${currentAlias}`,
+        context_length: 128000, judge_certified: false,
+        load_options: {...oldModel.load_options, context_length: 128000, gguf_variant: renamed ? "Q8_0" : "Q4_K_M"}}],
+    }));
+    const previousFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith(`/settings/endpoints/${endpointId}`) && init?.method === "GET"
+        ? detail()
+        : previousFetch(input, init));
+    const status = {state: "loaded" as const, phase: null, fraction: null, bytesLoaded: null,
+      bytesTotal: null, startedAt: null, error: null};
+    const load = vi.spyOn(api, "loadStudioModel").mockImplementation(/** The post-load catalog updates before the endpoint replica. */ async () => {
+      vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([{...judgeCatalog, models: [{slug: currentAlias, efforts: []}]}]);
+      return status;
+    });
+    vi.spyOn(api, "studioLoadProgress").mockResolvedValue(status);
+    vi.spyOn(api, "setEndpointModelSampling").mockResolvedValue(undefined);
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue(runGroup());
+    const slot = launchDraftSlot("dev-contributor", sourceKey(datasetSource(DATASET_ID)), "tasks");
+    writeLaunchDraft(slot, {
+      targets: [{harness: "grok-build", providerModelId: previousAlias}],
+      rounds: 1, maxConcurrency: null, useActiveSkill: false,
+      skillOverlay: {overlayId: "", compare: false}, automaticRetries: 1, runLane: "docker",
+      judge: {backend: "self-hosted", model: previousAlias, effort: "", credentialId: ""},
+    });
+    try {
+      await renderLauncher();
+      const context = await screen.findByLabelText("Context length");
+      expect(screen.getByRole("combobox", {name: /^judge model/})).toHaveValue(previousAlias);
+      expect(detail).not.toHaveBeenCalled();
+      expect(api.fetchEndpoints).not.toHaveBeenCalled();
+      fireEvent.change(context, {target: {value: "128000"}});
+      if (renamed) fireEvent.change(screen.getByLabelText("GGUF variant"), {target: {value: "Q8_0"}});
+      await act(async () => { fireEvent.click(screen.getByRole("button", {name: "Launch run group"})); });
+      expect(load).toHaveBeenCalledOnce();
+      expect(submit).not.toHaveBeenCalled();
+      expect(readLaunchDraft(slot)?.targets[0]?.providerModelId).toBe(currentAlias);
+      expect(screen.getByRole("combobox", {name: /^judge model/})).toHaveValue(currentAlias);
+      expect(screen.getByText(renamed ? /Model variant updated/ : /Servers.*Certify judge/)).toBeVisible();
+      expect(detail).toHaveBeenCalledOnce();
+      expect(api.fetchEndpoints).not.toHaveBeenCalled();
+    } finally {
+      window.sessionStorage.clear();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("offers no spend limit on a gateway launch and sends none", async () => {

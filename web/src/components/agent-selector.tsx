@@ -2150,7 +2150,7 @@ export function AgentSelector({
                           onLoad={onLoadStudioModel}
                           onUnload={onUnloadStudioModel}
                           onLoadProgress={onLoadStudioProgress}
-                          onLoaded={() => void onStudioLoadSettled(found.endpointId)}
+                          onLoaded={() => onStudioLoadSettled(found.endpointId)}
                           onActiveChange={(active) =>
                             onStudioLoadActive?.(found.model.gatewayAlias, active)
                           }

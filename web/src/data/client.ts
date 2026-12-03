@@ -2321,6 +2321,15 @@ export async function fetchEndpoints(
     .map(endpointFromWire);
 }
 
+/** Read one owned endpoint after a Studio action has finished. */
+export async function fetchEndpoint(endpointId: string): Promise<ModelEndpoint> {
+  const response = await fetch(
+    `${API_BASE_URL}/settings/endpoints/${encodeURIComponent(endpointId)}`,
+    { method: "GET" },
+  );
+  return endpointFromWire(endpointWireSchema.parse(await endpointResponse(response)));
+}
+
 export async function createEndpoint(
   draft: EndpointDraft,
 ): Promise<EndpointCreated> {
