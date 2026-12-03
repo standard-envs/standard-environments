@@ -6,25 +6,29 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as api from "@/data/client";
 import * as pluginsApi from "@/data/plugin-settings-client";
 import * as identityStore from "@/lib/identity-store";
-import { clearPendingWrites } from "@/lib/pending-writes";
+import { clearPendingWrites, PENDING_WRITE_MS } from "@/lib/pending-writes";
+import { ZERO_PENDING } from "@/lib/zero-connection";
 
 /** The page's URL as Next's router would hold it: push changes it and re-renders readers. */
 const nav = vi.hoisted(() => {
   let search = new URLSearchParams();
   const listeners = new Set<() => void>();
   return {
+    /** The current query string. */
     search: () => search,
+    /** Move to *href* and re-render its readers. */
     go(href: string) {
       search = new URLSearchParams(href.split("?")[1] ?? "");
       listeners.forEach((listener) => listener());
     },
+    /** Listen for navigation until unsubscribed. */
     subscribe(listener: () => void) {
       listeners.add(listener);
-      return () => listeners.delete(listener);
+      return /** Stop listening. */ () => listeners.delete(listener);
     },
   };
 });
-vi.mock("next/navigation", async () => {
+vi.mock("next/navigation", /** The router over `nav`. */ async () => {
   const { useSyncExternalStore } = await import("react");
   return {
     useSearchParams: () => useSyncExternalStore(nav.subscribe, nav.search),
@@ -38,18 +42,21 @@ const replica = vi.hoisted(() => {
   let rows: Record<string, unknown[]> = { cards: [], picks: [], settings: [], roles: [] };
   const listeners = new Set<() => void>();
   return {
+    /** Every table's rows as last committed. */
     rows: () => rows,
+    /** Show what one transaction replicated. */
     commit(next: Partial<Record<string, unknown[]>>) {
       rows = { ...rows, ...next } as Record<string, unknown[]>;
       listeners.forEach((listener) => listener());
     },
+    /** Listen for commits until unsubscribed. */
     subscribe(listener: () => void) {
       listeners.add(listener);
-      return () => listeners.delete(listener);
+      return /** Stop listening. */ () => listeners.delete(listener);
     },
   };
 });
-vi.mock("@/lib/zero-reads", async (importOriginal) => {
+vi.mock("@/lib/zero-reads", /** The plugin row hooks over `replica`. */ async (importOriginal) => {
   const { useSyncExternalStore } = await import("react");
   /** A hook answering one table's rows, re-rendering on each commit. */
   const table = (name: string) => () => useSyncExternalStore(replica.subscribe, () => replica.rows()[name]);
@@ -78,10 +85,10 @@ const analysis = (launch: string) => ({
 const harbor = (launch: string) => ({ plugin: "harbor-checks", launch, card: { plugin: "harbor-checks", clis: ["antigravity-cli"] } });
 const NOTHING = { agent: null, model: null, credentialId: null, agentOptions: {}, pickedModel: null };
 
-/** The page over a fresh query cache. */
-function show() {
+/** The page over a fresh query cache, which a test may fill first. */
+function show(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={client}>
       <Plugins />
     </QueryClientProvider>,
   );
@@ -102,6 +109,7 @@ afterEach(() => {
   clearPendingWrites();
   vi.restoreAllMocks();
   identityStore.setIdentity(identityStore.PRESETS.contributor);
+  vi.useRealTimers();
 });
 
 it("lists the plugins and Harbor checks from the replica, asking REST for neither", async () => {
@@ -158,4 +166,50 @@ it("keeps a saved Harbor checks switch on the reopened form and tile until the r
   act(() => replica.commit({ cards: [analysis("everyone"), harbor("admins")] }));
   act(() => replica.commit({ cards: [analysis("everyone"), harbor("off")] }));
   expect(screen.getByLabelText("Who can press Harbor checks")).toHaveValue("off");
+});
+
+it("moves an open card's switch with another admin's, as its pickers move", async () => {
+  nav.go("/settings?section=plugins&plugin=run-analysis");
+  show();
+  expect(await screen.findByLabelText("Who can launch it")).toHaveValue("everyone");
+
+  act(() => replica.commit({ cards: [analysis("admins"), harbor("everyone")] }));
+
+  expect(screen.getByLabelText("Who can launch it")).toHaveValue("admins");
+});
+
+it("mounts no form from a cached REST answer while the replica has not answered", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(["settings", "harbor-checks", identityStore.PRESETS.admin.userId], {
+    ...NOTHING, clis: ["antigravity-cli"], gateway: null, launch: "everyone",
+  });
+  const rows = replica.rows();
+  replica.commit({ cards: ZERO_PENDING as never });
+  nav.go("/settings?section=plugins&plugin=harbor-checks");
+  show(client);
+  expect(screen.queryByLabelText("Who can press Harbor checks")).not.toBeInTheDocument();
+
+  act(() => replica.commit({ cards: rows.cards }));
+
+  expect(await screen.findByLabelText("Who can press Harbor checks")).toHaveValue("everyone");
+});
+
+it("keeps a saved card shown when its hold ends before the replica commits or REST answers", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  vi.spyOn(pluginsApi, "savePluginSettings").mockResolvedValue({
+    ...NOTHING, plugin: "run-analysis", title: "Run analysis", version: "0.3.0", description: "Explain results.",
+    launch: "off", clis: ["codex"], updatedAt: "2026-12-03T12:00:00Z", roles: [],
+  });
+  nav.go("/settings?section=plugins&plugin=run-analysis");
+  show();
+  await user.selectOptions(await screen.findByLabelText("Who can launch it"), "off");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByText("Saved.");
+  await user.click(screen.getByRole("button", { name: "← All plugins" }));
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(PENDING_WRITE_MS); });
+
+  expect(pluginsApi.fetchPluginSettings).toHaveBeenCalled();
+  expect(within(screen.getByRole("button", { name: /Run analysis/ })).getByText("Off")).toBeInTheDocument();
 });

@@ -18,7 +18,7 @@ import { launchOptionsKey } from "@/data/analyses-client";
 import type { CredentialModelListing } from "@/data/client";
 import { useAgentRoster, useVault } from "@/data/hooks";
 import { usePersonNames } from "@/data/person-names-hooks";
-import { harborChecksPickKey, holdHarborSave, holdPluginSave, PLUGINS_KEY, useHarborChecksPick, usePluginCards } from "@/data/plugin-cards-hooks";
+import { harborChecksPickKey, holdHarborSave, holdPluginSave, pluginCardsKey, PLUGINS_KEY, useHarborChecksPick, usePluginCards, withSavedCard } from "@/data/plugin-cards-hooks";
 import {
   fetchPluginRunArchive,
   fetchPluginRunFile,
@@ -144,7 +144,7 @@ export function Plugins() {
             <p className="max-w-3xl text-[12.5px] text-muted">{opened.description}</p>
           </div>
         </header>
-        <PluginForm key={opened.plugin} plugin={opened} admin={capabilities.isAdmin} />
+        <PluginForm key={opened.plugin} plugin={opened} cards={plugins.data} admin={capabilities.isAdmin} />
       </div>
     );
   }
@@ -255,7 +255,7 @@ function HarborChecksSettingsForm({ saved, admin }: { saved: HarborChecksPick; a
       const pick = report?.pick ?? UNSET;
       return admin ? saveHarborChecksSettings(launch, pick) : saveHarborChecksPick(pick);
     },
-    onMutate: () => ({ sequence: nextWriteSequence() }),
+    onMutate: /** The request's start order, so a late answer cannot win. */ () => ({ sequence: nextWriteSequence() }),
     // The answer stays shown until the replica shows it; the cached copy is REST's.
     onSuccess: (next, _write, context) => {
       if (holdHarborSave(identity.userId, next, context?.sequence)) queryClient.setQueryData(harborChecksPickKey(identity.userId), next);
@@ -470,10 +470,17 @@ function pickLegend(launch: PluginLaunch, role: string | null): string {
 
 /** One plugin's settings form: the run form's own picker for how its runs are made, one
  *  for each role a plugin declares. An admin also sets who may launch it and sees its runs. */
-function PluginForm({ plugin, admin }: { plugin: PluginSettings; admin: boolean }) {
+function PluginForm({ plugin, cards, admin }: { plugin: PluginSettings; cards: readonly PluginSettings[] | undefined; admin: boolean }) {
   const { identity } = useIdentity();
   const queryClient = useQueryClient();
   const [launch, setLaunch] = useState<PluginLaunch>(plugin.launch);
+  // A changed saved switch remounts the pickers below, so the select follows it: another admin's arrives live.
+  // Review finding (a pick-only save elsewhere leaves an open picker as it was), kept: saves stay last-write-wins.
+  const [savedLaunch, setSavedLaunch] = useState(plugin.launch);
+  if (savedLaunch !== plugin.launch) {
+    setSavedLaunch(plugin.launch);
+    setLaunch(plugin.launch);
+  }
   const roles: readonly PluginRole[] = plugin.roles ?? [];
   const [reports, setReports] = useState<Readonly<Record<string, RoleReport>>>({});
   const report = useCallback(
@@ -493,9 +500,11 @@ function PluginForm({ plugin, admin }: { plugin: PluginSettings; admin: boolean 
           : (reports[SINGLE]?.pick ?? UNSET);
       return admin ? savePluginSettings(plugin.plugin, { launch, ...picks }) : saveOwnPluginPick(plugin.plugin, picks);
     },
-    onMutate: () => ({ sequence: nextWriteSequence() }),
-    onSuccess: (saved, _write, context) => {
-      holdPluginSave(identity.userId, saved, context?.sequence);
+    onMutate: /** The request's start order, so a late answer cannot win. */ () => ({ sequence: nextWriteSequence() }),
+    onSuccess: /** Keep the answer shown, and cached for a hold that ends before the replica shows it. */ (saved, _write, context) => {
+      if (holdPluginSave(identity.userId, saved, context?.sequence)) {
+        queryClient.setQueryData(pluginCardsKey(identity.userId, admin), withSavedCard(cards, saved));
+      }
       void queryClient.invalidateQueries({ queryKey: PLUGINS_KEY });
       void queryClient.invalidateQueries({ queryKey: launchOptionsKey(identity.userId, identity.role) });
     },

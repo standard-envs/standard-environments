@@ -616,27 +616,27 @@ const openPluginPicks = (zero: Zero<Schema>) => zero.materialize(queries.plugins
 const openPluginSettings = (zero: Zero<Schema>) => zero.materialize(queries.plugins.settings({}), { ttl: 60 }) as FileView;
 /** The shared role picks an admin reads, live. */
 const openPluginRoleSettings = (zero: Zero<Schema>) => zero.materialize(queries.plugins.roleSettings({}), { ttl: 60 }) as FileView;
-/** A plugin row unchanged; `plugin-cards-zero` joins them. */
+/** A plugin row unchanged; `plugin-cards-zero` joins them. Shown rows stay through a disconnect, which would else drop an open form. */
 const pickPluginRow = <Stored,>(row: Stored): Stored => row;
 
 /** The stored cards; none means the API has not written them, so REST answers. */
 export function useZeroPluginCards(enabled: boolean) {
-  return useZeroRows<ZeroPluginCard>("plugin-cards", openPluginCards, pickPluginRow, enabled, { fallbackOnDisconnect: true, read: "plugins.cards" });
+  return useZeroRows<ZeroPluginCard>("plugin-cards", openPluginCards, pickPluginRow, enabled, { read: "plugins.cards" });
 }
 
 /** The viewer's own picks; an empty list is an answer. */
 export function useZeroPluginPicks(enabled: boolean) {
-  return useZeroRows<ZeroOwnPick>("plugin-picks", openPluginPicks, pickPluginRow, enabled, { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "plugins.picks" });
+  return useZeroRows<ZeroOwnPick>("plugin-picks", openPluginPicks, pickPluginRow, enabled, { emptyIsAnswer: true, read: "plugins.picks" });
 }
 
 /** The shared picks; an empty list is an answer. */
 export function useZeroPluginSettings(enabled: boolean) {
-  return useZeroRows<ZeroSharedPick>("plugin-settings", openPluginSettings, pickPluginRow, enabled, { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "plugins.settings" });
+  return useZeroRows<ZeroSharedPick>("plugin-settings", openPluginSettings, pickPluginRow, enabled, { emptyIsAnswer: true, read: "plugins.settings" });
 }
 
 /** The shared role picks; an empty list is an answer. */
 export function useZeroPluginRoleSettings(enabled: boolean) {
-  return useZeroRows<ZeroRolePick>("plugin-role-settings", openPluginRoleSettings, pickPluginRow, enabled, { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "plugins.roleSettings" });
+  return useZeroRows<ZeroRolePick>("plugin-role-settings", openPluginRoleSettings, pickPluginRow, enabled, { emptyIsAnswer: true, read: "plugins.roleSettings" });
 }
 
 /** Whether the shared replica is connected now; a list read while it is not answers from REST. */

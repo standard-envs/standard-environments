@@ -22,6 +22,11 @@ import {
 
 export const PLUGINS_KEY = ["settings", "plugins"] as const;
 
+/** The plugin list REST answered one viewer, in React Query's cache. */
+export function pluginCardsKey(userId: string, admin: boolean) {
+  return [...PLUGINS_KEY, userId, admin] as const;
+}
+
 /** The viewer's Harbor checks settings, kept per person like the plugin picks. */
 export function harborChecksPickKey(userId: string) {
   return ["settings", "harbor-checks", userId] as const;
@@ -29,26 +34,39 @@ export function harborChecksPickKey(userId: string) {
 
 const NONE: readonly never[] = [];
 
-/** The pending-write keys for one viewer's saves. */
+// Review finding (a spent card hold takes the whole list from REST), kept: `lib/pending-writes`' expiry reads
+// REST until the replica shows the commit, as for every list that holds a write.
+/** The pending-write key for one viewer's card saves. */
 const cardsWriteKey = (userId: string) => `plugin-cards:${userId}`;
+/** The pending-write key for one viewer's Harbor checks saves. */
 const harborWriteKey = (userId: string) => `harbor-checks-pick:${userId}`;
 
+// Review finding (saving A, B, A inside the replica's lag can show B between the commits), kept: B was saved,
+// and every `lib/pending-writes` consumer matches a replica value this way.
 /** What a save writes, the switch and each pick, to tell its commit from the rows before it. */
 function savedFields(card: PluginPick & Pick<PluginSettings, "launch" | "roles">): string {
+  /** One pick's saved columns, in a fixed order. */
   const fields = (pick: PluginPick) => [pick.agent, pick.model, pick.credentialId, pick.pickedModel, Object.entries(pick.agentOptions).toSorted()];
   return JSON.stringify([card.launch, fields(card), (card.roles ?? []).map(/** One role's pick. */ (role) => [role.role, fields(role)])]);
 }
 
+/** *cards* with the saved card in place of its earlier self. */
+export function withSavedCard(cards: readonly PluginSettings[] | undefined, saved: PluginSettings): readonly PluginSettings[] | undefined {
+  return cards?.map(/** The saved card, or another as it is. */ (card) => (card.plugin === saved.plugin ? saved : card));
+}
+
 /** Keep a card's save answer shown until the replica shows its switch and picks. */
 export function holdPluginSave(userId: string, saved: PluginSettings, sequence: number | undefined): boolean {
-  const find = (cards: unknown) => (cards as readonly PluginSettings[] | undefined)?.find((card) => card.plugin === saved.plugin);
+  /** The saved plugin's card among *cards*. */
+  const find = (cards: unknown) => (cards as readonly PluginSettings[] | undefined)?.find(/** Its card. */ (card) => card.plugin === saved.plugin);
   return addPendingWrite<readonly PluginSettings[] | undefined>(cardsWriteKey(userId), {
     subject: saved.plugin,
     sequence,
-    apply: /** The saved card in place of the shown one. */ (cards) => cards?.map((card) => (card.plugin === saved.plugin ? saved : card)),
-    matches: /** Whether the replica shows this save. */ (replica) => {
+    apply: /** The saved card in place of the shown one. */ (cards) => withSavedCard(cards, saved),
+    matches: /** Whether the replica shows this save, or no longer lists the card at all. */ (replica) => {
+      if (replica === undefined) return false;
       const card = find(replica);
-      return !!card && savedFields(card) === savedFields(saved);
+      return !card || savedFields(card) === savedFields(saved);
     },
     supersedes: /** A later change to the same card. */ (previous, replica) => {
       const [before, now] = [find(previous), find(replica)];
@@ -82,11 +100,13 @@ function useReplicaOrRest<Data>(
   const rest = useQuery({ ...query, enabled: enabled && (replica === undefined || expired) && !waiting });
   const { refetch } = rest;
   useEffect(/** Ask REST once when a save outlives its one shot, even over a cached answer. */ () => {
-    if (expired) void refetch();
-  }, [expired, refetch]);
+    if (expired && enabled) void refetch();
+  }, [expired, enabled, refetch]);
   // A save's answer stays shown until its commit reaches the replica or its one shot ends.
   const writes = usePendingWrites<Data | undefined>(writeKey, replica);
-  const shown = expired ? (rest.data ?? replica) : (replica ?? rest.data);
+  // An unanswered replica read shows no cached REST answer: a form copies what it is first given.
+  const answered = expired ? (rest.data ?? replica) : (replica ?? rest.data);
+  const shown = waiting ? undefined : answered;
   return { ...zeroQueryStatus(replica !== undefined && !expired, rest, waiting), data: applyPending<Data | undefined>(shown, writes) };
 }
 
@@ -114,7 +134,7 @@ export function usePluginCards(enabled = true) {
   const replica = useMemo(/** The cards as REST would answer them. */ () => rows && rows !== ZERO_PENDING
     ? pluginCardsFromRows(rows, { userId: identity.userId, admin }) : undefined, [rows, identity.userId, admin]);
   return useReplicaOrRest<readonly PluginSettings[]>(cardsWriteKey(identity.userId), replica, rows === ZERO_PENDING, enabled, {
-    queryKey: [...PLUGINS_KEY, identity.userId, admin],
+    queryKey: pluginCardsKey(identity.userId, admin),
     queryFn: /** REST's list for this viewer. */ ({ signal }) => (admin ? fetchPluginSettings(signal) : fetchOwnPluginPicks(signal)),
   });
 }

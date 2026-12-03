@@ -183,9 +183,14 @@ Settings > Plugins, the Harbor checks tile and form, and the refinement panel
 picks, a closed card the shared ones, and the Harbor pick is the shared one only
 for an admin while its switch is not Everyone. REST answers while the replica
 gives no answer: no card rows yet, a row the join cannot parse, a failed or
-withdrawn read, or Zero off. A save stays REST, and its answer is held over the
-replica (`lib/pending-writes`, matched on the switch and picks) until the replica
-shows them, a later change supersedes them, or the one-shot deadline asks REST.
+withdrawn read, or Zero off. Rows already shown stay through a disconnect (Q1),
+since no live event keeps these REST reads current, and until the replica's first
+answer no cached REST answer is shown, which a form would copy. An open form's
+Access select follows a changed saved switch, as its pickers do; a pick-only save
+elsewhere leaves them as they were. A save stays REST, and its answer is held over
+the replica (`lib/pending-writes`, matched on the switch and picks) until the
+replica shows them or no longer lists the card, a later change supersedes them, or
+the one-shot deadline asks REST, with the saved answer cached meanwhile.
 Settings > Plugins starts the vault and agent verdict reads with the list; both
 stay REST.
 
