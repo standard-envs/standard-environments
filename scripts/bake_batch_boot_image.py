@@ -29,8 +29,8 @@ RECIPE_SCHEMA = 1
 MAX_DESCRIPTION_CHARS = 2048
 _HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]+)?$")
 _REF_RE = re.compile(
-    r"^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]+)?"
-    r"(?:/[A-Za-z0-9._-]+)+@sha256:[0-9a-f]{64}$"
+    r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?::[0-9]+)?"
+    r"(?:/[A-Za-z0-9._-]+)*(?::[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$"
 )
 SYSBOX_VERSION = "0.7.1"
 FUSE3_VERSION = "3.14.0-4"  # Debian 12 ships FUSE 2; sysbox-fs needs fusermount3
@@ -217,7 +217,10 @@ def _describe_family(project: str, family: str) -> dict[str, Any]:
     except subprocess.CalledProcessError as exc:
         detail = (exc.stderr or str(exc)).strip()
         sys.exit(f"failed to inspect image family {project}/{family}: {detail}")
-    data = json.loads(out)
+    try:
+        data = json.loads(out)
+    except json.JSONDecodeError as exc:
+        sys.exit(f"failed to parse image family {project}/{family} JSON: {exc}")
     return data if isinstance(data, dict) else {}
 
 

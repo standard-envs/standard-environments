@@ -659,6 +659,10 @@ def test_bake_rejects_shell_metacharacters_in_cli_refs_and_host(monkeypatch):
         with pytest.raises(SystemExit) as exc:
             module.main()
         assert exc.value.code != 0
+    # Valid tagged digest refs and single-segment digest refs remain accepted.
+    tagged = "us-east1-docker.pkg.dev/p/r/env:v1@sha256:" + "b" * 64
+    bare = "ubuntu@sha256:" + "c" * 64
+    assert module._validate_refs([tagged, bare], kernel_6_12=False) == [tagged, bare]
 
 
 def test_bake_warns_and_omits_description_when_recipe_exceeds_gce_cap(
