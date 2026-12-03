@@ -13,6 +13,8 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from ge_api.db.tables import BenchmarkFacetCount as Count
+from ge_api.db.tables import BenchmarkFacetCountStale as CountStale
 from ge_api.db.tables import BenchmarkFacetPair as Pair
 from ge_api.db.tables import BenchmarkFacetStale as Stale
 from ge_api.db.tables import CanonicalDatasetPublication as Publication
@@ -53,20 +55,25 @@ STAMPED = "stamped"
 
 
 def _members(*conditions: sa.ColumnElement[bool]) -> sa.Subquery:
-    """Member tasks with their legacy labels, one row per membership."""
+    """Member tasks with their ordinals and legacy labels, one row per membership."""
     return (
-        sa.select(Membership.dataset_id, Task.task_id, Task.domain, Task.category)
+        sa.select(
+            Membership.dataset_id,
+            Membership.ordinal,
+            Task.task_id,
+            Task.domain,
+            Task.category,
+        )
         .join(Task, member_task_join())
         .where(*conditions)
         .subquery("members")
     )
 
 
-def facet_pairs(
+def _resolved_member_facets(
     members: sa.Subquery,
-) -> sa.Select[tuple[UUID, str | None, str | None, str | None, str | None]]:
-    """Each member's distinct (domain, capability) pairs: an axis's assignments win;
-    a task with none falls back to its non-blank legacy label, or the term it names."""
+) -> tuple[sa.FromClause, list[sa.ColumnElement[str | None]]]:
+    """Join *members* to current taxonomy assignments and legacy fallback labels."""
     joined: sa.FromClause = members
     columns: list[sa.ColumnElement[str | None]] = []
     for axis in AXES:
@@ -107,7 +114,77 @@ def facet_pairs(
                 f"{axis.value}_label"
             ),
         ]
+    return joined, columns
+
+
+def facet_pairs(
+    members: sa.Subquery,
+) -> sa.Select[tuple[UUID, str | None, str | None, str | None, str | None]]:
+    """Each member's distinct (domain, capability) pairs: an axis's assignments win;
+    a task with none falls back to its non-blank legacy label, or the term it names."""
+    joined, columns = _resolved_member_facets(members)
     return sa.select(members.c.dataset_id, *columns).select_from(joined).distinct()
+
+
+def facet_counts(
+    members: sa.Subquery,
+) -> sa.CompoundSelect[tuple[UUID, str | None, str | None, int]]:
+    """Distinct member counts per publication for single domain, single capability,
+    and (domain, capability) pairs; multi-label tasks count once per matched filter."""
+    joined, columns = _resolved_member_facets(members)
+    domain_key, _domain_label, capability_key, _capability_label = columns
+    resolved = (
+        sa.select(
+            members.c.dataset_id,
+            members.c.ordinal,
+            domain_key,
+            capability_key,
+        )
+        .select_from(joined)
+        .cte("member_facet_keys")
+    )
+    distinct_members = sa.func.count(sa.distinct(resolved.c.ordinal)).label(
+        "task_count"
+    )
+    null_text = sa.cast(sa.null(), sa.Text)
+    by_domain = (
+        sa.select(
+            resolved.c.dataset_id,
+            resolved.c.domain_key,
+            null_text.label("capability_key"),
+            distinct_members,
+        )
+        .where(resolved.c.domain_key.is_not(None))
+        .group_by(resolved.c.dataset_id, resolved.c.domain_key)
+    )
+    by_capability = (
+        sa.select(
+            resolved.c.dataset_id,
+            null_text.label("domain_key"),
+            resolved.c.capability_key,
+            distinct_members,
+        )
+        .where(resolved.c.capability_key.is_not(None))
+        .group_by(resolved.c.dataset_id, resolved.c.capability_key)
+    )
+    by_both = (
+        sa.select(
+            resolved.c.dataset_id,
+            resolved.c.domain_key,
+            resolved.c.capability_key,
+            distinct_members,
+        )
+        .where(
+            resolved.c.domain_key.is_not(None),
+            resolved.c.capability_key.is_not(None),
+        )
+        .group_by(
+            resolved.c.dataset_id,
+            resolved.c.domain_key,
+            resolved.c.capability_key,
+        )
+    )
+    return sa.union_all(by_domain, by_capability, by_both)
 
 
 _STORED = (
@@ -116,6 +193,12 @@ _STORED = (
     Pair.domain_label,
     Pair.capability_key,
     Pair.capability_label,
+)
+_STORED_COUNTS = (
+    Count.dataset_id,
+    Count.domain_key,
+    Count.capability_key,
+    Count.task_count,
 )
 
 
@@ -129,25 +212,43 @@ def _registered(version: str) -> sa.ScalarSelect[datetime]:
     )
 
 
+async def _has_newer_stamp(
+    session: AsyncSession, *stamps: str | None
+) -> bool:
+    """True when any stored stamp names a taxonomy version newer than this process."""
+    for version in dict.fromkeys(stamps):
+        if version is None or version == TAXONOMY_REGISTRY.version:
+            continue
+        if await session.scalar(
+            sa.select(_registered(version) > _registered(TAXONOMY_REGISTRY.version))
+        ):
+            return True
+    return False
+
+
 async def rebuild_benchmark_facets(session: AsyncSession) -> None:
-    """Rebuild the marked publications' pairs, or all of them when none are built for
-    this taxonomy version; the caller commits, so marks and pairs move together."""
+    """Rebuild marked publications' facet pairs and counts, or all when either stamp
+    lags this taxonomy version; the caller commits marks and tables together."""
     await session.execute(
         sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtext(REBUILD_LOCK)))
     )
-    built = await session.scalar(sa.select(SiteCounts.facets_taxonomy_version))
-    if (
-        built is not None
-        and built != TAXONOMY_REGISTRY.version
-        and await session.scalar(
-            sa.select(_registered(built) > _registered(TAXONOMY_REGISTRY.version))
+    stamp_row = (
+        await session.execute(
+            sa.select(
+                SiteCounts.facets_taxonomy_version,
+                SiteCounts.facet_counts_taxonomy_version,
+            )
         )
-    ):
+    ).first()
+    built, counts_built = (
+        (stamp_row[0], stamp_row[1]) if stamp_row is not None else (None, None)
+    )
+    if await _has_newer_stamp(session, built, counts_built):
         # A release overlap: the newer release's process rebuilds these pairs and marks.
         return
     # Committed marks no open writer holds: a holder needs its mark until it commits.
     unheld = sa.select(Stale.mark_id).with_for_update(skip_locked=True)
-    marked = set(
+    marked_pairs = set(
         (
             await session.scalars(
                 sa.delete(Stale)
@@ -156,23 +257,68 @@ async def rebuild_benchmark_facets(session: AsyncSession) -> None:
             )
         ).all()
     )
+    unheld_counts = sa.select(CountStale.mark_id).with_for_update(skip_locked=True)
+    marked_counts = set(
+        (
+            await session.scalars(
+                sa.delete(CountStale)
+                .where(CountStale.mark_id.in_(unheld_counts))
+                .returning(CountStale.dataset_id)
+            )
+        ).all()
+    )
     benchmark = Task.visibility == TaskVisibility.BENCHMARK
-    if built == TAXONOMY_REGISTRY.version:
-        if not marked:
+    if (
+        built == TAXONOMY_REGISTRY.version
+        and counts_built == TAXONOMY_REGISTRY.version
+    ):
+        if not marked_pairs and not marked_counts:
             return
-        ids = sa.bindparam("marked", list(marked), type_=ARRAY(sa.Uuid))
-        await session.execute(sa.delete(Pair).where(Pair.dataset_id == sa.any_(ids)))
-        members = _members(benchmark, Membership.dataset_id == sa.any_(ids))
-        await session.execute(
-            sa.insert(Pair).from_select(_STORED, facet_pairs(members))
-        )
+        if marked_pairs:
+            pair_ids = sa.bindparam(
+                "marked_pairs", list(marked_pairs), type_=ARRAY(sa.Uuid)
+            )
+            await session.execute(
+                sa.delete(Pair).where(Pair.dataset_id == sa.any_(pair_ids))
+            )
+            pair_members = _members(
+                benchmark, Membership.dataset_id == sa.any_(pair_ids)
+            )
+            await session.execute(
+                sa.insert(Pair).from_select(_STORED, facet_pairs(pair_members))
+            )
+        # Rebuild counts for pair-only marks too, bridging writers across cutover.
+        counts_to_rebuild = marked_pairs | marked_counts
+        if counts_to_rebuild:
+            count_ids = sa.bindparam(
+                "marked_counts", list(counts_to_rebuild), type_=ARRAY(sa.Uuid)
+            )
+            await session.execute(
+                sa.delete(Count).where(Count.dataset_id == sa.any_(count_ids))
+            )
+            count_members = _members(
+                benchmark, Membership.dataset_id == sa.any_(count_ids)
+            )
+            await session.execute(
+                sa.insert(Count).from_select(
+                    _STORED_COUNTS, facet_counts(count_members)
+                )
+            )
         return
     await session.execute(sa.delete(Pair))
+    await session.execute(sa.delete(Count))
+    all_members = _members(benchmark)
     await session.execute(
-        sa.insert(Pair).from_select(_STORED, facet_pairs(_members(benchmark)))
+        sa.insert(Pair).from_select(_STORED, facet_pairs(all_members))
     )
     await session.execute(
-        sa.update(SiteCounts).values(facets_taxonomy_version=TAXONOMY_REGISTRY.version)
+        sa.insert(Count).from_select(_STORED_COUNTS, facet_counts(all_members))
+    )
+    await session.execute(
+        sa.update(SiteCounts).values(
+            facets_taxonomy_version=TAXONOMY_REGISTRY.version,
+            facet_counts_taxonomy_version=TAXONOMY_REGISTRY.version,
+        )
     )
 
 

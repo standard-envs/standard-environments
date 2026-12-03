@@ -39,6 +39,41 @@ function normalizeFilterValues(value: string | readonly string[] | undefined): s
   return result;
 }
 
+/** Classified Zero-eligibility mode for one Library `DatasetFilters` selection. */
+export type DatasetFilterMode =
+  | { readonly kind: "unfiltered" }
+  | { readonly kind: "metadata"; readonly words: readonly string[] }
+  | {
+    readonly kind: "single_taxonomy";
+    readonly words: readonly string[];
+    readonly domainKey: string | null;
+    readonly capabilityKey: string | null;
+  }
+  | { readonly kind: "rest_only" };
+
+/** Classify Library filters into unfiltered, metadata-only, single-select taxonomy, or REST-only (`searchTasks` or multi-select). */
+export function classifyDatasetFilters(filters: DatasetFilters = {}): DatasetFilterMode {
+  const q = filters.q?.trim() ?? "";
+  if (q && filters.searchTasks) return { kind: "rest_only" };
+  const domains = controlledFilterKeys("domain", normalizeFilterValues(filters.domain));
+  const capabilities = controlledFilterKeys("capability", [
+    ...normalizeFilterValues(filters.capability),
+    ...normalizeFilterValues(filters.category),
+  ]);
+  if (domains.length > 1 || capabilities.length > 1) return { kind: "rest_only" };
+  const words = splitSearchWords(q);
+  if (domains.length === 1 || capabilities.length === 1) {
+    return {
+      kind: "single_taxonomy",
+      words,
+      domainKey: domains[0] ?? null,
+      capabilityKey: capabilities[0] ?? null,
+    };
+  }
+  if (words.length > 0) return { kind: "metadata", words };
+  return { kind: "unfiltered" };
+}
+
 /** Split *q* into deduplicated lowercase chunks matching `catalog_search.split_words`. */
 export function splitSearchWords(q: string): string[] {
   const seen = new Set<string>();

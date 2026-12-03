@@ -42,11 +42,57 @@ class BenchmarkFacetPair(Base):
     capability_label: Mapped[str | None] = mapped_column(sa.Text)
 
 
+class BenchmarkFacetCount(Base):
+    """Distinct benchmark-visible member count per publication for one domain, one
+    capability, or one pair (migration `20261203_benchmark_facet_counts`)."""
+
+    __tablename__ = "benchmark_facet_counts"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "domain_key IS NOT NULL OR capability_key IS NOT NULL",
+            name="axis_present",
+        ),
+        sa.CheckConstraint("task_count > 0", name="task_count_positive"),
+        sa.Index(
+            "uq_benchmark_facet_counts",
+            "dataset_id",
+            "domain_key",
+            "capability_key",
+            unique=True,
+            postgresql_nulls_not_distinct=True,
+        ),
+    )
+
+    count_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.Identity(always=True), primary_key=True
+    )
+    dataset_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("canonical_dataset_publications.dataset_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    domain_key: Mapped[str | None] = mapped_column(sa.Text)
+    capability_key: Mapped[str | None] = mapped_column(sa.Text)
+    task_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+
+
 class BenchmarkFacetStale(Base):
     """A publication a catalog write changed, written by the write's own trigger; the
     next rebuild deletes the marks it read and rebuilds those publications."""
 
     __tablename__ = "benchmark_facet_stale"
+
+    mark_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.Identity(always=True), primary_key=True
+    )
+    dataset_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)
+
+
+class BenchmarkFacetCountStale(Base):
+    """Counts-only stale mark written beside `benchmark_facet_stale` so an older
+    release draining pair marks cannot hide stale `benchmark_facet_counts` rows."""
+
+    __tablename__ = "benchmark_facet_count_stale"
 
     mark_id: Mapped[int] = mapped_column(
         sa.BigInteger, sa.Identity(always=True), primary_key=True

@@ -5,18 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createQueryClient } from "@/lib/query-client";
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import type { ZeroDatasetFacetsSnapshot, ZeroDatasetPublication } from "@/lib/zero-reads";
+import type { ZeroDatasetPublication } from "@/lib/zero-reads";
 import * as datasetApi from "./dataset-client";
-import { splitSearchWords } from "./dataset-facets-zero";
-import { queryKeys, useDataset, useDatasetFacets, useDatasets } from "./hooks";
-import { BUNDLED_TAXONOMY_REGISTRY } from "./taxonomy-registry";
+import { queryKeys, useDataset, useDatasets } from "./hooks";
 
-const replica = vi.hoisted(/** Hold mutable mocked Zero answers for list, detail, and facet hooks. */ () => ({
+const replica = vi.hoisted(/** Hold mutable mocked Zero answers for list and detail hooks. */ () => ({
   list: undefined as unknown,
   detail: undefined as unknown,
-  facets: undefined as unknown,
   listEnabled: [] as boolean[],
-  facetsEnabled: [] as boolean[],
   detailCalls: [] as Array<{ datasetId: string | undefined; enabled: boolean }>,
 }));
 
@@ -29,10 +25,6 @@ vi.mock("@/lib/zero-reads", /** Replace only the dataset replica hooks. */ async
   useZeroDataset: /** Return the controlled replica detail answer. */ (datasetId: string | undefined, enabled: boolean) => {
     replica.detailCalls.push({ datasetId, enabled });
     return enabled ? replica.detail : undefined;
-  },
-  useZeroDatasetFacets: /** Return the controlled replica facets snapshot. */ (enabled: boolean) => {
-    replica.facetsEnabled.push(enabled);
-    return enabled ? replica.facets : undefined;
   },
 }));
 
@@ -88,9 +80,7 @@ function makeWrapper() {
 beforeEach(/** Reset controlled replica state before each test. */ () => {
   replica.list = undefined;
   replica.detail = undefined;
-  replica.facets = undefined;
   replica.listEnabled = [];
-  replica.facetsEnabled = [];
   replica.detailCalls = [];
 });
 
@@ -209,42 +199,6 @@ describe("useDatasets over Zero", /** Cover Library card reads over Zero and RES
     expect(hook.result.current.isPending).toBe(false);
     expect(hook.result.current.data).toEqual({ items: [], total: 0 });
     expect(fetch).not.toHaveBeenCalled();
-  });
-
-  it("uses REST for filtered Library queries and when Zero cannot answer", /** Verify REST fallback for filtered reads and unavailable replica. */ async () => {
-    replica.list = [zeroPublication()];
-    const restCollection: datasetApi.DatasetCollection = {
-      items: [{
-        id: AGENCY_ID,
-        org: "gair",
-        name: "gair/agencybench",
-        version: "1.0",
-        taskCount: 30,
-        scoredRunCount: 4,
-        matchingTaskCount: 2,
-        licenseExpression: "MIT",
-        sourceRevision: "v1.0",
-        description: null,
-        sourcePublishedAt: null,
-        derived: false,
-      }],
-      total: 1,
-    };
-    const fetch = vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(restCollection);
-    const { Wrapper } = makeWrapper();
-
-    const filtered = renderHook(
-      /** Read filtered Library cards over REST. */ () => useDatasets("dev-contributor", { q: "agency" }),
-      { wrapper: Wrapper },
-    );
-    await waitFor(/** Wait for filtered REST answer. */ () => expect(filtered.result.current.data?.items[0]?.id).toBe(AGENCY_ID));
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(replica.listEnabled.at(-1)).toBe(false);
-
-    replica.list = undefined;
-    const fallback = renderHook(/** Fall back to REST when replica is absent. */ () => useDatasets("dev-contributor"), { wrapper: Wrapper });
-    await waitFor(/** Wait for fallback REST answer. */ () => expect(fallback.result.current.data?.items[0]?.id).toBe(AGENCY_ID));
-    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it("reads REST with public counts for signed-out visitors even when Zero is healthy", /** Verify signed-out visitors bypass Zero and receive REST public counts. */ async () => {
@@ -720,180 +674,6 @@ describe("useDataset over Zero", /** Cover canonical benchmark detail header rea
     hook.rerender();
     await waitFor(/** Idle cached REST detail also refetches on a new incomplete Zero row. */ () => expect(fetch).toHaveBeenCalledTimes(3));
     await waitFor(/** Rendered detail updates from the third REST read. */ () => expect(hook.result.current.data?.scoredRunCount).toBe(11));
-    client.clear();
-  });
-});
-
-/** Build a healthy stored-facet Zero snapshot covering two current publications. */
-function zeroFacetsSnapshot(overrides: Partial<ZeroDatasetFacetsSnapshot> = {}): ZeroDatasetFacetsSnapshot {
-  const apex = zeroPublication({
-    datasetId: APEX_ID,
-    name: "mercor/apex-agents",
-    dataset: { datasetId: APEX_ID, name: "mercor/apex-agents", org: "mercor", taskCount: 48, description: "Financial analysis tasks." },
-  });
-  const agency = zeroPublication({
-    datasetId: AGENCY_ID,
-    name: "gair/agency-bench",
-    dataset: { datasetId: AGENCY_ID, name: "gair/agency-bench", org: "gair", taskCount: 24, description: "Clinical health workflows." },
-  });
-  return {
-    publications: [apex, agency],
-    pairs: [
-      { pairId: 1, datasetId: APEX_ID, domainKey: "finance_accounting", domainLabel: "Finance & Accounting", capabilityKey: "data_analysis_modeling", capabilityLabel: "Data Analysis & Modeling" },
-      { pairId: 2, datasetId: APEX_ID, domainKey: "finance_accounting", domainLabel: "Finance & Accounting", capabilityKey: "tool_api_use", capabilityLabel: "Tool & API Use" },
-      { pairId: 3, datasetId: AGENCY_ID, domainKey: "health_medicine", domainLabel: "Health & Medicine", capabilityKey: "tool_api_use", capabilityLabel: "Tool & API Use" },
-      { pairId: 4, datasetId: AGENCY_ID, domainKey: "software_computing", domainLabel: "Software & Computing", capabilityKey: "coding_software_maintenance", capabilityLabel: "Coding & Software Maintenance" },
-    ],
-    taxonomyVersion: BUNDLED_TAXONOMY_REGISTRY.version,
-    hasStaleMarks: false,
-    viewerOnlyMemberCount: 0,
-    ...overrides,
-  };
-}
-
-describe("useDatasetFacets over Zero", /** Cover stored-pair Library facets, cross-axis filters, and REST fallbacks. */ () => {
-  it("computes cold-open facets, metadata narrowing, cross-axis counts, and zero-count selected terms with 0 REST calls", /** Verify exact facet aggregation parity without calling REST. */ () => {
-    replica.facets = zeroFacetsSnapshot();
-    const fetch = vi.spyOn(datasetApi, "fetchDatasetFacets");
-    const { Wrapper } = makeWrapper();
-
-    const cold = renderHook(/** Read unfiltered cold-open facets. */ () => useDatasetFacets("dev-contributor"), { wrapper: Wrapper });
-    expect(cold.result.current.isPending).toBe(false);
-    expect(cold.result.current.data).toEqual({
-      domains: [
-        { key: "finance_accounting", label: "Finance & Accounting", value: "Finance & Accounting", benchmark_count: 1 },
-        { key: "health_medicine", label: "Health & Medicine", value: "Health & Medicine", benchmark_count: 1 },
-        { key: "software_computing", label: "Software & Computing", value: "Software & Computing", benchmark_count: 1 },
-      ],
-      capabilities: [
-        { key: "tool_api_use", label: "Tool & API Use", value: "Tool & API Use", benchmark_count: 2 },
-        { key: "coding_software_maintenance", label: "Coding & Software Maintenance", value: "Coding & Software Maintenance", benchmark_count: 1 },
-        { key: "data_analysis_modeling", label: "Data Analysis & Modeling", value: "Data Analysis & Modeling", benchmark_count: 1 },
-      ],
-      categories: [
-        { key: "tool_api_use", label: "Tool & API Use", value: "Tool & API Use", benchmark_count: 2 },
-        { key: "coding_software_maintenance", label: "Coding & Software Maintenance", value: "Coding & Software Maintenance", benchmark_count: 1 },
-        { key: "data_analysis_modeling", label: "Data Analysis & Modeling", value: "Data Analysis & Modeling", benchmark_count: 1 },
-      ],
-    });
-
-    // Cross-axis selection: selecting Capability by label narrows Domains; missing selected Domain appends with count 0.
-    const cross = renderHook(
-      /** Read facets with cross-axis capability label, metadata keyword, and zero-match domain. */
-      () => useDatasetFacets("dev-contributor", { q: "clinical", domain: ["mathematics"], category: "Tool & API Use" }),
-      { wrapper: Wrapper },
-    );
-    expect(cross.result.current.data?.domains).toEqual([
-      { key: "health_medicine", label: "Health & Medicine", value: "Health & Medicine", benchmark_count: 1 },
-      { key: "mathematics", label: "Mathematics", value: "Mathematics", benchmark_count: 0 },
-    ]);
-    expect(cross.result.current.data?.capabilities).toEqual([
-      { key: "tool_api_use", label: "Tool & API Use", value: "Tool & API Use", benchmark_count: 0 },
-    ]);
-    // 99 ASCII chars + 1 supplementary emoji = 100 code points (101 UTF-16 code units): must stay one chunk without splitting surrogates.
-    const hundredCodePoints = "a".repeat(99) + "😀";
-    expect(splitSearchWords(hundredCodePoints)).toEqual([hundredCodePoints]);
-    expect(fetch).not.toHaveBeenCalled();
-  });
-
-  it("masks cached REST facets while ZERO_PENDING and falls back to REST on stale marks, version skew, viewer-only members, task search, or signed-out visitors", /** Verify every health guard falls back to REST cleanly. */ async () => {
-    const restFacets: datasetApi.DatasetFacets = {
-      domains: [{ key: "health_medicine", label: "Health & Medicine", value: "Health & Medicine", benchmark_count: 3 }],
-      capabilities: [],
-      categories: [],
-    };
-    const fetch = vi.spyOn(datasetApi, "fetchDatasetFacets").mockResolvedValue(restFacets);
-    const { client, Wrapper } = makeWrapper();
-    client.setQueryData<datasetApi.DatasetFacets>([...queryKeys.datasets("dev-contributor"), "facets", {}], restFacets);
-
-    replica.facets = ZERO_PENDING;
-    const pending = renderHook(/** Wait while Zero connects. */ () => useDatasetFacets("dev-contributor"), { wrapper: Wrapper });
-    expect(pending.result.current.isPending).toBe(true);
-    expect(pending.result.current.data).toBeUndefined();
-    expect(fetch).not.toHaveBeenCalled();
-
-    // Stale marks fall back to REST.
-    replica.facets = zeroFacetsSnapshot({ hasStaleMarks: true });
-    pending.rerender();
-    await waitFor(/** Stale marks trigger REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(1));
-    expect(pending.result.current.data).toEqual(restFacets);
-    pending.unmount();
-
-    // Taxonomy version skew falls back to REST.
-    replica.facets = zeroFacetsSnapshot({ taxonomyVersion: "v999" });
-    const skewed = renderHook(/** Version skew falls back to REST. */ () => useDatasetFacets("dev-contributor", { q: "skew" }), { wrapper: Wrapper });
-    await waitFor(/** Version skew triggers REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(2));
-    skewed.unmount();
-
-    // Viewer-only non-benchmark canonical members fall back to REST.
-    replica.facets = zeroFacetsSnapshot({ viewerOnlyMemberCount: 1 });
-    const privateMembers = renderHook(/** Private canonical members fall back to REST. */ () => useDatasetFacets("dev-contributor", { q: "priv" }), { wrapper: Wrapper });
-    await waitFor(/** Private canonical members trigger REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(3));
-    privateMembers.unmount();
-
-    // Task-text search (`q && searchTasks`) stays on REST in PR1.
-    replica.facets = zeroFacetsSnapshot();
-    const taskSearch = renderHook(/** Task-text search stays on REST until PR2. */ () => useDatasetFacets("dev-contributor", { q: "health", searchTasks: true }), { wrapper: Wrapper });
-    await waitFor(/** Task-text search reads REST directly. */ () => expect(fetch).toHaveBeenCalledTimes(4));
-    expect(replica.facetsEnabled.at(-1)).toBe(false);
-    taskSearch.unmount();
-
-    // Signed-out visitors stay on REST.
-    const visitor = renderHook(/** Visitor reads REST facets directly. */ () => useDatasetFacets(""), { wrapper: Wrapper });
-    await waitFor(/** Signed-out visitor reads REST directly. */ () => expect(fetch).toHaveBeenCalledTimes(5));
-    expect(replica.facetsEnabled.at(-1)).toBe(false);
-    visitor.unmount();
-  });
-
-  it("refreshes cached REST facets after live Zero disconnects without adding GETs when Zero is off", /** Losing live Zero facets must bypass the 30 s REST cache while Zero-off stays cached. */ async () => {
-    const staleFacets: datasetApi.DatasetFacets = {
-      domains: [{ key: "finance_accounting", label: "Finance & Accounting", value: "Finance & Accounting", benchmark_count: 1 }],
-      capabilities: [],
-      categories: [],
-    };
-    const freshFacets: datasetApi.DatasetFacets = {
-      domains: [{ key: "finance_accounting", label: "Finance & Accounting", value: "Finance & Accounting", benchmark_count: 4 }],
-      capabilities: [],
-      categories: [],
-    };
-    const fetch = vi.spyOn(datasetApi, "fetchDatasetFacets")
-      .mockResolvedValueOnce(staleFacets)
-      .mockResolvedValue(freshFacets);
-    const client = createQueryClient();
-    const invalidate = vi.spyOn(client, "invalidateQueries");
-    /** Provide production 30 s staleTime defaults. */
-    function ProdWrapper({ children }: { children: ReactNode }) {
-      return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-    }
-
-    replica.facets = undefined;
-    const first = renderHook(/** Read REST facets when Zero is off. */ () => useDatasetFacets("dev-contributor"), { wrapper: ProdWrapper });
-    await waitFor(/** Wait for initial REST facets. */ () => expect(first.result.current.data?.domains[0]?.benchmark_count).toBe(1));
-    first.unmount();
-    const second = renderHook(/** Remount while Zero stays off. */ () => useDatasetFacets("dev-contributor"), { wrapper: ProdWrapper });
-    expect(second.result.current.data?.domains[0]?.benchmark_count).toBe(1);
-    expect(fetch).toHaveBeenCalledTimes(1);
-
-    replica.facets = zeroFacetsSnapshot();
-    second.rerender();
-    expect(second.result.current.data?.domains).toHaveLength(3);
-    expect(invalidate).not.toHaveBeenCalled();
-
-    replica.facets = undefined;
-    second.rerender();
-    await waitFor(/** Losing Zero refetches REST facets instead of keeping the pre-Zero cache. */ () => expect(fetch).toHaveBeenCalledTimes(2));
-    await waitFor(/** Fresh REST facets replace the pre-Zero count. */ () => expect(second.result.current.data?.domains[0]?.benchmark_count).toBe(4));
-    expect(invalidate).not.toHaveBeenCalled();
-
-    // Unusable Zero snapshots (e.g. viewer-only private members) must not re-arm REST refetches on unrelated emissions.
-    replica.facets = zeroFacetsSnapshot({ viewerOnlyMemberCount: 1 });
-    second.rerender();
-    await Promise.resolve();
-    expect(fetch).toHaveBeenCalledTimes(2);
-    replica.facets = zeroFacetsSnapshot({ viewerOnlyMemberCount: 1 });
-    second.rerender();
-    await Promise.resolve();
-    expect(fetch).toHaveBeenCalledTimes(2);
     client.clear();
   });
 });

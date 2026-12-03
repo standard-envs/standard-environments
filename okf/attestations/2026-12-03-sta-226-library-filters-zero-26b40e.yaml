@@ -1,0 +1,35 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-226-library-filters-zero"
+  at: "2026-12-03T07:27:59.781910Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 5 notes with grep -n -E for benchmark_facet, BenchmarkFacet, facet_counts, useDatasets, datasets.facets, datasets.list, site_counts, and classifyDatasetFilters: 0 hits in each note. The rest of each note was not read."
+  details: "STA-226 PR2 (Option A1): added benchmark_facet_counts, site_counts.facet_counts_taxonomy_version, and Zero metadata/single-select taxonomy Library card reads."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9/sta-226-library-filters-zero"
+  at: "2026-12-03T07:27:59.781910Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 5 notes with grep -n -E for benchmark_facet, BenchmarkFacet, facet_counts, useDatasets, datasets.facets, datasets.list, site_counts, and classifyDatasetFilters: 0 hits in each note. The rest of each note was not read."
+  details: "STA-226 PR2 (Option A1): added benchmark_facet_counts, site_counts.facet_counts_taxonomy_version, and Zero metadata/single-select taxonomy Library card reads."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent9/sta-226-library-filters-zero"
+  at: "2026-12-03T07:27:59.781910Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 5 notes with grep -n -E for benchmark_facet, BenchmarkFacet, facet_counts, useDatasets, datasets.facets, datasets.list, site_counts, and classifyDatasetFilters: 0 hits in each note. The rest of each note was not read."
+  details: "STA-226 PR2 (Option A1): added benchmark_facet_counts, site_counts.facet_counts_taxonomy_version, and Zero metadata/single-select taxonomy Library card reads."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/sta-226-library-filters-zero"
+  at: "2026-12-03T07:27:59.781910Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 5 notes with grep -n -E for benchmark_facet, BenchmarkFacet, facet_counts, useDatasets, datasets.facets, datasets.list, site_counts, and classifyDatasetFilters: 0 hits in each note. The rest of each note was not read."
+  details: "STA-226 PR2 (Option A1): added benchmark_facet_counts, site_counts.facet_counts_taxonomy_version, and Zero metadata/single-select taxonomy Library card reads."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9/sta-226-library-filters-zero"
+  at: "2026-12-03T07:27:59.781910Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 5 notes with grep -n -E for benchmark_facet, BenchmarkFacet, facet_counts, useDatasets, datasets.facets, datasets.list, site_counts, and classifyDatasetFilters: 0 hits in each note. The rest of each note was not read."
+  details: "STA-226 PR2 (Option A1): added benchmark_facet_counts, site_counts.facet_counts_taxonomy_version, and Zero metadata/single-select taxonomy Library card reads."

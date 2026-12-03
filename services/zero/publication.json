@@ -155,6 +155,23 @@
       ]
     },
     {
+      "table": "benchmark_facet_count_stale",
+      "columns": [
+        "dataset_id",
+        "mark_id"
+      ]
+    },
+    {
+      "table": "benchmark_facet_counts",
+      "columns": [
+        "capability_key",
+        "count_id",
+        "dataset_id",
+        "domain_key",
+        "task_count"
+      ]
+    },
+    {
       "table": "benchmark_facet_pairs",
       "columns": [
         "capability_key",
@@ -603,6 +620,7 @@
     {
       "table": "site_counts",
       "columns": [
+        "facet_counts_taxonomy_version",
         "facets_taxonomy_version",
         "id"
       ]

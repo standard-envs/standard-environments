@@ -485,12 +485,19 @@ shows, stored at each API start by `harness_library_count`: the roster and the m
 catalog only change with a deploy, so no notification feeds it, and the same test checks
 it against that route.
 
-The same pass rebuilds the stored facet pairs (2026-11-14). `benchmark_facet_pairs` holds,
-for every publication with members, each distinct domain and capability pair its
-`benchmark`-visible member tasks carry (`services/dataset_facets.py`). Statement triggers
+The same pass rebuilds the stored facet pairs (2026-11-14) and single-select task
+counts (2026-12-03, STA-226). `benchmark_facet_pairs` holds, for every publication with
+members, each distinct domain and capability pair its `benchmark`-visible member tasks
+carry (`services/dataset_facets.py`), and `benchmark_facet_counts` (migration
+`20261203_benchmark_facet_counts`, stamped by `site_counts.facet_counts_taxonomy_version`)
+holds distinct member ordinal counts per publication for each single domain, single
+capability, and `(domain, capability)` pair, rebuilt in the same transaction under
+`REBUILD_LOCK` whenever stale marks appear or either taxonomy stamp lags. Statement triggers
 on `canonical_dataset_tasks` and `task_taxonomy_assignments`, and a row trigger when a
 task's `domain` or `category` changes or its `visibility` moves into or out of
-`benchmark`, add the affected publication ids to `benchmark_facet_stale` in the writer's
+`benchmark`, add the affected publication ids to `benchmark_facet_stale` and
+`benchmark_facet_count_stale` (so an older API process draining `benchmark_facet_stale`
+during a rolling deploy never clears count staleness) in the writer's
 transaction and send `site_counts` when they name one. A task in no publication marks
 nothing; a TRUNCATE of either table marks every publication with stored pairs. Since
 2026-11-15 until STA-107 deleted them, `tests/test_benchmark_facets.py` held one post-build
@@ -1040,15 +1047,19 @@ partial unique index `uq_canonical_dataset_publications_current_name` on `name` 
 `is_current` is true, maintained in `harbor_dataset_publish` under the
 `ge:dataset-name:<name>` advisory lock and unified member/prior-current family locks
 using the `created_at DESC, dataset_id DESC` rule, and reconciled once at process
-startup by `reconcile_publication_current_flags`). Signed-in
-unfiltered Benchmark Library cards (`useDatasets`), non-task-search Library facets
+startup by `reconcile_publication_current_flags`). Signed-in unfiltered and metadata-search (`q` with `search_tasks=false`) Benchmark Library
+cards (`useDatasets`), single-select taxonomy Library cards (at most one domain and/or one
+capability, with optional metadata `q`, backed by `benchmark_facet_counts`,
+`benchmark_facet_count_stale`, and `site_counts.facet_counts_taxonomy_version`), non-task-search Library facets
 (`useDatasetFacets`, reusing stored `benchmark_facet_pairs`, `benchmark_facet_stale`,
 and `site_counts.facets_taxonomy_version` alongside a `viewerOnlyFacetMemberCount`
 guard), and canonical detail headers (`useDataset`) read `datasets.list`
 (`is_current = true`), `datasets.facets`/`facetState`/`viewerOnlyFacetMemberCount`,
-and `datasets.get` over Zero with REST fallback, while filtered Library card queries,
-task-text facet searches (`q` with `search_tasks=true`), stale/version-skewed facet
-snapshots, and signed-out visitors read REST directly.
+and `datasets.get` over Zero with REST fallback. Multi-select taxonomy card filters
+(`domains.length > 1 || capabilities.length > 1`), non-benchmark viewer-visible canonical
+members (`viewerOnlyMemberCount > 0`), task-text searches (`q` with `search_tasks=true`,
+served by Tantivy REST), stale/unbuilt/version-skewed facet snapshots, and signed-out
+visitors read REST directly.
 
 The browser reads completed rounds from `GET /datasets/{id}/leaderboard/snapshot`,
 which returns at most 1,000 rows and a generation timestamp. Progress is a separate

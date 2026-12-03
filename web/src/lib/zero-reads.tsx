@@ -15,6 +15,22 @@ import type { Role } from "@/contracts";
 import { API_BASE_URL } from "@/lib/api-base";
 import { useIdentity } from "@/lib/identity";
 import { MAX_TIMEOUT_MS } from "@/lib/timers";
+import {
+  openDatasetFacetsSnapshot,
+  pickDatasetFacetsSnapshot,
+  pickDatasetPublication,
+  type ZeroBenchmarkFacetCount,
+  type ZeroBenchmarkFacetPair,
+  type ZeroDatasetFacetsSnapshot,
+  type ZeroDatasetPublication,
+} from "./zero-dataset-facets";
+
+export type {
+  ZeroBenchmarkFacetCount,
+  ZeroBenchmarkFacetPair,
+  ZeroDatasetFacetsSnapshot,
+  ZeroDatasetPublication,
+};
 
 /** A hidden tab keeps its replica, so showing it costs nothing: as long as Zero's timer can wait. */
 export const HIDDEN_TAB_DISCONNECT_MS = MAX_TIMEOUT_MS;
@@ -305,43 +321,9 @@ export function isZeroRevoked(value: unknown): value is { zeroReadRevokedAt: num
   return typeof value === "object" && value !== null && "zeroReadRevokedAt" in value;
 }
 
-/** One replicated canonical publication row with its legacy dataset summary. */
-export type ZeroDatasetPublication = {
-  readonly datasetId: string;
-  readonly name: string;
-  readonly version: string;
-  readonly sourceRevisionKind: string;
-  readonly sourceRevisionValue: string;
-  readonly converterName: string;
-  readonly converterVersion: string;
-  readonly harborVersion: string;
-  readonly sourceUpstream: string;
-  readonly sourceDigest: string | null | undefined;
-  readonly sourcePublishedAt: number | null | undefined;
-  readonly licenseExpression: string;
-  readonly licenseSource: string | null | undefined;
-  readonly notices: readonly string[];
-  readonly createdAt: number;
-  readonly signedInScoredRunCount: number;
-  readonly isCurrent: boolean;
-  readonly dataset?: {
-    readonly datasetId: string;
-    readonly name: string;
-    readonly org: string;
-    readonly taskCount: number;
-    readonly description?: string | null;
-  } | null;
-};
-
 /** Open the live current canonical publication list in the replica. */
 const openDatasetPublications = (zero: Zero<Schema>) =>
   zero.materialize(queries.datasets.list({}), { ttl: 60 }) as FileView;
-/** Copy a publication row and its legacy dataset link while the replica view is live. */
-const pickDatasetPublication = (row: ZeroDatasetPublication): ZeroDatasetPublication => ({
-  ...row,
-  notices: Array.isArray(row.notices) ? [...row.notices] : [],
-  dataset: row.dataset ? { ...row.dataset } : row.dataset,
-});
 /** Read current Library publications from Zero; an empty list is a completed answer. */
 export function useZeroDatasets(
   enabled: boolean,
@@ -350,137 +332,6 @@ export function useZeroDatasets(
     { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "datasets.list" });
 }
 
-/** One stored Library `(domain, capability)` facet pair replicated from `benchmark_facet_pairs`. */
-export type ZeroBenchmarkFacetPair = {
-  readonly pairId: number;
-  readonly datasetId: string;
-  readonly domainKey: string | null | undefined;
-  readonly domainLabel: string | null | undefined;
-  readonly capabilityKey: string | null | undefined;
-  readonly capabilityLabel: string | null | undefined;
-};
-
-/** Atomic Zero snapshot needed to compute Library facets locally with REST-parity health guards. */
-export type ZeroDatasetFacetsSnapshot = {
-  readonly publications: readonly ZeroDatasetPublication[];
-  readonly pairs: readonly ZeroBenchmarkFacetPair[];
-  readonly taxonomyVersion: string | null;
-  readonly hasStaleMarks: boolean;
-  readonly viewerOnlyMemberCount: number;
-};
-
-/** One publication row from `datasets.facets` carrying its dataset, stored facet pairs, and stale marks atomically. */
-type ZeroDatasetFacetPublication = ZeroDatasetPublication & {
-  readonly facetPairs?: Iterable<ZeroBenchmarkFacetPair>;
-  readonly staleMarks?: Iterable<{ readonly markId: number; readonly datasetId: string }>;
-};
-
-/** Open current publications with their facet pairs and stale marks atomically alongside taxonomy stamp and non-benchmark count. */
-function openDatasetFacetsSnapshot(zero: Zero<Schema>): FileView {
-  const facetsView = zero.materialize(queries.datasets.facets({}), { ttl: 60 }) as FileView;
-  const stateView = zero.materialize(queries.datasets.facetState({}), { ttl: 60 }) as FileView;
-  const viewerOnlyView = zero.materialize(queries.datasets.viewerOnlyFacetMemberCount({}), { ttl: 60 }) as FileView;
-  let publications: ZeroDatasetPublication[] | undefined;
-  let pairs: ZeroBenchmarkFacetPair[] | undefined;
-  let hasStaleMarks: boolean | undefined;
-  let stateReady = false;
-  let taxonomyVersion: string | null = null;
-  let viewerOnlyMemberCount: number | undefined;
-  let destroyed = false;
-  let scheduled = false;
-  const stops: Array<() => void> = [];
-  /** Unsubscribe every registered child listener once. */
-  const stopAll = () => {
-    while (stops.length > 0) stops.pop()?.();
-  };
-  return {
-    /** Publish the composed snapshot only once every backing query is complete, coalescing same-poke updates. */
-    addListener(listener) {
-      /** Coalesce synchronous sibling notifications from one Zero poke into one emission. */
-      const emit = () => {
-        if (scheduled || destroyed) return;
-        scheduled = true;
-        queueMicrotask(/** Deliver the latest composed snapshot once the current poke turn finishes. */ () => {
-          scheduled = false;
-          if (destroyed) return;
-          if (
-            publications === undefined ||
-            pairs === undefined ||
-            hasStaleMarks === undefined ||
-            !stateReady ||
-            viewerOnlyMemberCount === undefined
-          ) {
-            listener([], "unknown");
-            return;
-          }
-          listener([{ publications, pairs, taxonomyVersion, hasStaleMarks, viewerOnlyMemberCount }], "complete");
-        });
-      };
-      stops.push(
-        facetsView.addListener(/** Copy publications, stored facet pairs, and stale marks from one atomic query. */ (value, resultType) => {
-          if (resultType !== "complete" || !Array.isArray(value)) {
-            publications = undefined;
-            pairs = undefined;
-            hasStaleMarks = undefined;
-          } else {
-            const rows = value as ZeroDatasetFacetPublication[];
-            const nextPubs: ZeroDatasetPublication[] = [];
-            const nextPairs: ZeroBenchmarkFacetPair[] = [];
-            let stale = false;
-            for (const row of rows) {
-              nextPubs.push(pickDatasetPublication(row));
-              for (const pair of row.facetPairs ?? []) {
-                nextPairs.push({
-                  pairId: pair.pairId,
-                  datasetId: pair.datasetId,
-                  domainKey: pair.domainKey,
-                  domainLabel: pair.domainLabel,
-                  capabilityKey: pair.capabilityKey,
-                  capabilityLabel: pair.capabilityLabel,
-                });
-              }
-              if (!stale && row.staleMarks && !row.staleMarks[Symbol.iterator]().next().done) {
-                stale = true;
-              }
-            }
-            publications = nextPubs;
-            pairs = nextPairs;
-            hasStaleMarks = stale;
-          }
-          emit();
-        }),
-        stateView.addListener(/** Read the stored facet taxonomy version stamp. */ (value, resultType) => {
-          if (resultType !== "complete") {
-            stateReady = false;
-            taxonomyVersion = null;
-          } else {
-            stateReady = true;
-            taxonomyVersion =
-              value && typeof value === "object" && "facetsTaxonomyVersion" in value && typeof value.facetsTaxonomyVersion === "string"
-                ? value.facetsTaxonomyVersion
-                : null;
-          }
-          emit();
-        }),
-        viewerOnlyView.addListener(/** Track viewer-readable non-benchmark canonical members. */ (value, resultType) => {
-          viewerOnlyMemberCount = resultType === "complete" && typeof value === "number" ? value : undefined;
-          emit();
-        }),
-      );
-      return stopAll;
-    },
-    /** Unsubscribe and release all three facet views. */
-    destroy() {
-      destroyed = true;
-      stopAll();
-      facetsView.destroy();
-      stateView.destroy();
-      viewerOnlyView.destroy();
-    },
-  };
-}
-/** Keep the composed facet snapshot unchanged across events. */
-const pickDatasetFacetsSnapshot = (snapshot: ZeroDatasetFacetsSnapshot): ZeroDatasetFacetsSnapshot => snapshot;
 /** Read stored Library facet inputs from Zero; returns `ZERO_PENDING`, snapshot, revocation, or `undefined` for REST. */
 export function useZeroDatasetFacets(
   enabled: boolean,
