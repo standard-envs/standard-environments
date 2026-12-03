@@ -4,16 +4,30 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from runpy import run_path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, call
 from uuid import uuid4
 
+import httpx
 import pytest
 from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import StoredCredentialUsage, UserCredential
 from ge_api.services import credential_usage as usage
-from ge_core.credentials.usage import UsageRead, UsageStatus
+from ge_api.services.credentials import CredentialUnusable
+from ge_core.credentials.oauth_refresh import (
+    OAuthRefreshRefused,
+    OAuthRefreshUnavailable,
+)
+from ge_core.credentials.usage import (
+    KeySpend,
+    UsageBalance,
+    UsageRead,
+    UsageStatus,
+    UsageWindow,
+)
 from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.ports.secrets import SecretNotFound
 
 
 @pytest.mark.anyio
@@ -408,3 +422,405 @@ def test_usage_downgrade_restores_original_lock_and_guard(
     original_body = migration_sql.split(start, 1)[1].split("$$;", 1)[0]
     restored_body = restored.split(start, 1)[1].split("$$;", 1)[0]
     assert restored_body == original_body
+
+
+def _make_usage_credential(
+    provider: CredentialProvider,
+    kind: CredentialKind,
+    *,
+    label: str,
+    secret_ref: str,
+    hint: str = "tail",
+    admin_credential_id=None,
+    revoked_at: datetime | None = None,
+) -> UserCredential:
+    """Construct a synthetic UserCredential row for usage-check unit tests."""
+    credential = UserCredential(
+        credential_id=uuid4(),
+        user_id="owner",
+        provider=provider,
+        kind=kind,
+        label=label,
+        fingerprint=f"fp-{label}",
+        secret_ref=secret_ref,
+        hint=hint,
+        admin_credential_id=admin_credential_id,
+        revoked_at=revoked_at,
+    )
+    credential.usage_version = uuid4()
+    return credential
+
+
+@pytest.mark.anyio
+async def test_usage_http_client_returns_async_client() -> None:
+    """usage_http_client constructs an httpx.AsyncClient instance."""
+    client = usage.usage_http_client()
+    try:
+        assert isinstance(client, httpx.AsyncClient)
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("error", "expected_detail"),
+    [
+        (OAuthRefreshRefused("revoked"), "The sign-in needs to be connected again."),
+        (OAuthRefreshUnavailable("timeout"), "The sign-in could not be refreshed."),
+        (CredentialUnusable("expired"), "The sign-in could not be refreshed."),
+        (RuntimeError("vault timeout"), "The sign-in could not be refreshed."),
+    ],
+)
+async def test_secret_for_read_rolls_back_on_refresh_failures(
+    monkeypatch: pytest.MonkeyPatch, error: Exception, expected_detail: str
+) -> None:
+    """Refresh failures roll back the transaction and yield fixed messages."""
+    monkeypatch.setattr(
+        usage,
+        "refresh_subscription_credential_if_due",
+        AsyncMock(side_effect=error),
+    )
+    session = AsyncMock()
+    store = AsyncMock()
+
+    result = await usage._secret_for_read(
+        session,
+        store,
+        credential_id=uuid4(),
+        user_id="owner",
+        secret_ref="vault://initial",
+        http=AsyncMock(),
+    )
+
+    assert result == UsageRead(UsageStatus.UNAVAILABLE, expected_detail)
+    session.rollback.assert_awaited_once()
+    session.commit.assert_not_awaited()
+    store.get.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_secret_for_read_uses_refreshed_or_rotated_ref_and_handles_store_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Secret loading uses refreshed or rotated ref and maps SecretStore failures."""
+    credential_id = uuid4()
+    session = AsyncMock()
+    store = AsyncMock()
+    store.get.return_value = "synth-refreshed-secret"
+    read_stub = AsyncMock()
+    monkeypatch.setattr(usage, "read_credential", read_stub)
+    monkeypatch.setattr(
+        usage,
+        "refresh_subscription_credential_if_due",
+        AsyncMock(return_value=SimpleNamespace(secret_ref="vault://refreshed")),
+    )
+
+    loaded = await usage._secret_for_read(
+        session,
+        store,
+        credential_id=credential_id,
+        user_id="owner",
+        secret_ref="vault://old",
+        http=AsyncMock(),
+    )
+    assert loaded == "synth-refreshed-secret"
+    store.get.assert_awaited_once_with("vault://refreshed")
+    session.commit.assert_awaited_once()
+    read_stub.assert_not_awaited()
+
+    session_rotated = AsyncMock()
+    store_rotated = AsyncMock()
+    store_rotated.get.return_value = "synth-rotated-secret"
+    monkeypatch.setattr(
+        usage, "refresh_subscription_credential_if_due", AsyncMock(return_value=None)
+    )
+    monkeypatch.setattr(
+        usage,
+        "read_credential",
+        AsyncMock(return_value=SimpleNamespace(secret_ref="vault://rotated")),
+    )
+    loaded_rotated = await usage._secret_for_read(
+        session_rotated,
+        store_rotated,
+        credential_id=credential_id,
+        user_id="owner",
+        secret_ref="vault://old",
+        http=AsyncMock(),
+    )
+    assert loaded_rotated == "synth-rotated-secret"
+    store_rotated.get.assert_awaited_once_with("vault://rotated")
+    session_rotated.commit.assert_awaited_once()
+
+    for store_error in (SecretNotFound("missing"), RuntimeError("kms down")):
+        err_session = AsyncMock()
+        err_store = AsyncMock()
+        err_store.get.side_effect = store_error
+        err_result = await usage._secret_for_read(
+            err_session,
+            err_store,
+            credential_id=credential_id,
+            user_id="owner",
+            secret_ref="vault://old",
+            http=AsyncMock(),
+        )
+        assert err_result == UsageRead(
+            UsageStatus.UNAVAILABLE, "The stored credential could not be read."
+        )
+
+
+@pytest.mark.anyio
+async def test_check_usage_covers_refreshable_unsupported_errors_and_admin_links(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """check_credential_usage isolates per-row failures and links admin spend."""
+    live_admin = _make_usage_credential(
+        CredentialProvider.OPENAI,
+        CredentialKind.ADMIN_KEY,
+        label="live-admin",
+        secret_ref="vault://live-admin",
+        hint="...adm1",
+    )
+    revoked_admin = _make_usage_credential(
+        CredentialProvider.OPENAI,
+        CredentialKind.ADMIN_KEY,
+        label="dead-admin",
+        secret_ref="vault://dead-admin",
+        hint="...adm2",
+        revoked_at=datetime(2026, 12, 1, tzinfo=UTC),
+    )
+    key_with_live_admin = _make_usage_credential(
+        CredentialProvider.OPENAI,
+        CredentialKind.API_KEY,
+        label="child-live",
+        secret_ref="vault://child-live",
+        hint="key\u20261111",
+        admin_credential_id=live_admin.credential_id,
+    )
+    key_with_dead_admin = _make_usage_credential(
+        CredentialProvider.OPENAI,
+        CredentialKind.API_KEY,
+        label="child-dead",
+        secret_ref="vault://child-dead",
+        hint="...2222",
+        admin_credential_id=revoked_admin.credential_id,
+    )
+    key_with_missing_admin = _make_usage_credential(
+        CredentialProvider.OPENAI,
+        CredentialKind.API_KEY,
+        label="child-orphan",
+        secret_ref="vault://child-orphan",
+        hint="...3333",
+        admin_credential_id=uuid4(),
+    )
+    refresh_ok = _make_usage_credential(
+        CredentialProvider.OPENAI,
+        CredentialKind.OAUTH_SUBSCRIPTION,
+        label="codex-ok",
+        secret_ref="vault://codex-ok",
+    )
+    refresh_fail = _make_usage_credential(
+        CredentialProvider.OPENAI,
+        CredentialKind.OAUTH_SUBSCRIPTION,
+        label="codex-fail",
+        secret_ref="vault://codex-fail",
+    )
+    missing_secret = _make_usage_credential(
+        CredentialProvider.DEEPSEEK,
+        CredentialKind.API_KEY,
+        label="deepseek-missing",
+        secret_ref="vault://missing",
+    )
+    kms_error = _make_usage_credential(
+        CredentialProvider.OPENROUTER,
+        CredentialKind.API_KEY,
+        label="openrouter-kms",
+        secret_ref="vault://kms-error",
+    )
+    provider_error = _make_usage_credential(
+        CredentialProvider.ANTHROPIC,
+        CredentialKind.OAUTH_SUBSCRIPTION,
+        label="claude-error",
+        secret_ref="vault://claude-error",
+    )
+    every = [
+        live_admin,
+        revoked_admin,
+        key_with_live_admin,
+        key_with_dead_admin,
+        key_with_missing_admin,
+        refresh_ok,
+        refresh_fail,
+        missing_secret,
+        kms_error,
+        provider_error,
+    ]
+    monkeypatch.setattr(usage, "list_credentials", AsyncMock(return_value=every))
+
+    async def fake_secret_get(ref: str) -> str:
+        """Return synthetic secrets or simulate missing/broken vault entries."""
+        if ref == "vault://missing":
+            raise SecretNotFound(ref)
+        if ref == "vault://kms-error":
+            raise RuntimeError("kms unreachable")
+        return f"secret:{ref}"
+
+    store = AsyncMock()
+    store.get.side_effect = fake_secret_get
+
+    async def fake_refresh(
+        _session: object,
+        _store: object,
+        *,
+        credential_id: object,
+        **_kwargs: object,
+    ) -> SimpleNamespace:
+        """Succeed for codex-ok and refuse codex-fail."""
+        if credential_id == refresh_fail.credential_id:
+            raise OAuthRefreshRefused("revoked grant")
+        return SimpleNamespace(secret_ref="vault://codex-refreshed")
+
+    monkeypatch.setattr(usage, "refresh_subscription_credential_if_due", fake_refresh)
+
+    async def fake_read_usage(
+        provider: CredentialProvider,
+        kind: CredentialKind,
+        secret: str,
+        **_kwargs: object,
+    ) -> UsageRead:
+        """Return spend for admin/codex or raise on Anthropic error row."""
+        if provider is CredentialProvider.ANTHROPIC:
+            raise RuntimeError("network reset")
+        if provider is CredentialProvider.OPENAI and kind is CredentialKind.ADMIN_KEY:
+            return UsageRead(
+                UsageStatus.OK,
+                "admin spend",
+                spent=UsageBalance("3.50", "USD", "Used"),
+                key_spend=(KeySpend("1111", UsageBalance("0.42", "USD", "Used")),),
+            )
+        return UsageRead(UsageStatus.OK, f"ok:{secret}")
+
+    monkeypatch.setattr(usage, "read_usage", fake_read_usage)
+
+    session = AsyncMock()
+    reports = await usage.check_credential_usage(
+        session, store, user_id="owner", http=AsyncMock()
+    )
+    by_id = {report.credential_id: report for report in reports}
+
+    assert revoked_admin.credential_id not in by_id
+    assert by_id[live_admin.credential_id].read.status is UsageStatus.OK
+    assert by_id[key_with_live_admin.credential_id].read.status is UsageStatus.OK
+    assert by_id[key_with_live_admin.credential_id].read.spent == UsageBalance(
+        "0.42", "USD", "Used"
+    )
+    assert "live-admin" in by_id[key_with_live_admin.credential_id].read.detail
+    assert (
+        by_id[key_with_dead_admin.credential_id].read.detail
+        == "Its admin key dead-admin was revoked."
+    )
+    assert (
+        by_id[key_with_missing_admin.credential_id].read.status
+        is UsageStatus.UNSUPPORTED
+    )
+    assert (
+        by_id[refresh_ok.credential_id].read.detail
+        == "ok:secret:vault://codex-refreshed"
+    )
+    assert by_id[refresh_fail.credential_id].read == UsageRead(
+        UsageStatus.UNAVAILABLE, "The sign-in needs to be connected again."
+    )
+    assert by_id[missing_secret.credential_id].read == UsageRead(
+        UsageStatus.UNAVAILABLE, "The stored credential could not be read."
+    )
+    assert by_id[kms_error.credential_id].read == UsageRead(
+        UsageStatus.UNAVAILABLE, "The stored credential could not be read."
+    )
+    assert by_id[provider_error.credential_id].read == UsageRead(
+        UsageStatus.UNAVAILABLE, "The provider did not answer."
+    )
+
+    links = usage._admin_links([revoked_admin, key_with_dead_admin])
+    assert links[key_with_dead_admin.credential_id].admin_live is False
+    suppressed = usage._with_assigned_spend(
+        [
+            by_id[key_with_dead_admin.credential_id],
+            usage.CredentialUsageReport(
+                revoked_admin.credential_id,
+                UsageRead(UsageStatus.OK, "stale admin report"),
+                datetime.now(UTC),
+                "fp-dead",
+            ),
+        ],
+        links,
+    )
+    assert suppressed[0].read.detail == "Its admin key dead-admin was revoked."
+
+
+@pytest.mark.anyio
+async def test_store_and_read_usage_round_trips_windows_and_money_chips() -> None:
+    """Windows and money balances survive JSON storage and ORM hydration."""
+    reset_at = datetime(2026, 12, 3, 18, 0, tzinfo=UTC)
+    checked_at = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
+    credential_id = uuid4()
+    version = uuid4()
+    report = usage.CredentialUsageReport(
+        credential_id=credential_id,
+        read=UsageRead(
+            UsageStatus.OK,
+            "within quota",
+            windows=(
+                UsageWindow("5h", 25.0, 75.0, reset_at),
+                UsageWindow("weekly", 10.0, 90.0, None),
+            ),
+            balance=UsageBalance("18.25", "USD", "Remaining"),
+            spent=UsageBalance("1.75", "USD", "Used"),
+        ),
+        checked_at=checked_at,
+        fingerprint="fp-chips",
+        usage_version=version,
+    )
+    session = AsyncMock()
+    await usage.store_usage_reports(session, [report], user_id="owner")
+
+    upsert = session.execute.await_args_list[1].args[0]
+    params = upsert.compile(dialect=postgresql.dialect()).params
+    assert params["balance_m0"] == {
+        "amount": "18.25",
+        "currency": "USD",
+        "label": "Remaining",
+    }
+    assert params["spent_m0"] == {"amount": "1.75", "currency": "USD", "label": "Used"}
+    assert params["windows_m0"] == [
+        {
+            "label": "5h",
+            "used_percent": 25.0,
+            "remaining_percent": 75.0,
+            "resets_at": reset_at.isoformat(),
+        },
+        {
+            "label": "weekly",
+            "used_percent": 10.0,
+            "remaining_percent": 90.0,
+            "resets_at": None,
+        },
+    ]
+
+    stored_row = StoredCredentialUsage(
+        credential_id=credential_id,
+        fingerprint="fp-chips",
+        usage_version=version,
+        status="ok",
+        detail="within quota",
+        windows=params["windows_m0"],
+        balance=params["balance_m0"],
+        spent=params["spent_m0"],
+        checked_at=checked_at,
+        stated_balance=None,
+        stated_balance_on=None,
+    )
+    read_session = AsyncMock()
+    read_session.scalars.return_value = [stored_row]
+    hydrated = await usage.stored_usage_reports(read_session, user_id="owner")
+
+    assert len(hydrated) == 1
+    assert hydrated[0].read == report.read
