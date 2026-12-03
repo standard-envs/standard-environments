@@ -617,6 +617,14 @@ def picks_through_gateway(agent: str | None, credential: UserCredential | None) 
     return provider is None or credential.provider != provider.credential_provider
 
 
+async def _route_flag(session: AsyncSession, pick: PluginPick) -> bool:
+    """`picks_through_gateway` for *pick*'s key, stored beside it for Zero readers."""
+    if pick.credential_id is None:
+        return False
+    credential = await session.get(UserCredential, pick.credential_id)
+    return picks_through_gateway(pick.agent, credential)
+
+
 @dataclass(frozen=True)
 class PickedModel:
     """A saved pick as a run freezes it: the name the catalog check reads, the CLI's
@@ -694,6 +702,7 @@ async def _write_own_picks(
             "credential_id": pick.credential_id,
             "agent_options": dict(pick.agent_options),
             "picked_model": pick.picked_model,
+            "via_gateway": await _route_flag(session, pick),
             "updated_at": moment,
         }
         await session.execute(
@@ -766,7 +775,7 @@ async def save_settings(
         await _write_own_picks(session, principal.user_id, found, given)
         return row
     if not found.manifest.roles:
-        _write_pick(row, pick)
+        await _write_pick(session, row, pick)
     await session.flush()
     for spec in found.manifest.roles:
         saved_role = await session.get(
@@ -775,7 +784,9 @@ async def save_settings(
         if saved_role is None:
             saved_role = PluginRoleSettings(plugin=name, role=spec.name)
             session.add(saved_role)
-        _write_pick(saved_role, given.get(spec.name, PluginPick(None, None, None)))
+        await _write_pick(
+            session, saved_role, given.get(spec.name, PluginPick(None, None, None))
+        )
         saved_role.updated_at = row.updated_at
     await session.flush()
     return row
@@ -893,13 +904,18 @@ async def external_order(
     )
 
 
-def _write_pick(row: PluginSettings | PluginRoleSettings, pick: PluginPick) -> None:
+async def _write_pick(
+    session: AsyncSession,
+    row: PluginSettings | PluginRoleSettings,
+    pick: PluginPick,
+) -> None:
     """Save *pick* on a settings row."""
     row.agent = pick.agent
     row.model = pick.model
     row.credential_id = pick.credential_id
     row.agent_options = dict(pick.agent_options)
     row.picked_model = pick.picked_model
+    row.via_gateway = await _route_flag(session, pick)
 
 
 async def _validate_comparison(

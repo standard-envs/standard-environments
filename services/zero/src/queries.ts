@@ -99,6 +99,11 @@ function mayReadOrganizations(ctx?: SyncContext): boolean | undefined {
   return ctx.role === 'contributor' || isAdminRole(ctx.role);
 }
 
+/** Whether the viewer reads the admin plugin rows, as the REST routes require; a browser's context carries no role, so the server decides. */
+function mayReadAdminRows(ctx?: SyncContext): boolean | undefined {
+  return ctx?.role === undefined ? undefined : isAdminRole(ctx.role);
+}
+
 /** One org as Settings lists it: named members and the fresh Organization grants on its installation. */
 function withOrgMembers(rows: Query<'orgs', Schema>) {
   return rows
@@ -159,6 +164,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'runGroups.ownForSource': groupListArgs, 'tasks.display': taskId, 'trials.display': trialDisplayArgs, 'viewer.generation': viewerArgs,
   'viewer.profile': viewerArgs, 'apiKeys.own': viewerArgs, 'repoSources.own': viewerArgs, 'campaigns.list': viewerArgs, 'organizations.named': viewerArgs, 'organizations.github': viewerArgs, 'githubOrganizations.own': viewerArgs,
   'vault.credentials': viewerArgs, 'vault.options': viewerArgs, 'vault.endpoints': viewerArgs,
+  'plugins.cards': viewerArgs, 'plugins.picks': viewerArgs, 'plugins.settings': viewerArgs, 'plugins.roleSettings': viewerArgs,
   'analyzeBoards.parts': boardArgs, 'leaderboards.page': leaderboardPageArgs, 'leaderboards.datasetPage': datasetPageArgs,
   'leaderboards.modelPage': modelPageArgs, 'leaderboards.datasetModelPage': modelPageArgs, 'leaderboards.evidence': evidenceArgs,
   'campaigns.get': campaignArgs, 'campaigns.viewport': campaignViewportArgs, 'campaigns.tasks': campaignArgs, 'campaigns.comparison': campaignArgs, 'people.names': personNamesArgs,
@@ -513,6 +519,17 @@ export const queries = defineQueries({
     credentials: defineQuery(viewerArgs, /** Read the token owner's live credentials and saved usage. */ ({ctx}) => zql.userCredentials.where('userId', ctx.userId).where('revokedAt', 'IS', null)
       .orderBy('createdAt', 'desc').orderBy('credentialId', 'asc')),
     options: defineQuery(viewerArgs, /** Read deployment options after the handler authenticates the viewer. */ () => zql.credentialVaultOptions.where('id', 'deployment').one()),
+  },
+  plugins: {
+    // `harbor-checks` is `PICK_PLUGIN` in `services/api/src/ge_api/services/harbor_checks.py`: its card shows at any switch.
+    cards: defineQuery(viewerArgs, /** Every card for an admin; else those open to everyone and Harbor checks'. */ ({ctx}) => mayReadAdminRows(ctx) === false
+      ? zql.pluginCards.where(({or, cmp}) => or(cmp('launch', 'everyone'), cmp('plugin', 'harbor-checks')))
+      : zql.pluginCards),
+    picks: defineQuery(viewerArgs, /** The viewer's own picks. */ ({ctx}) => zql.userPluginPicks.where('userId', ctx.userId)),
+    settings: defineQuery(viewerArgs, /** The shared picks, for admins alone. */ ({ctx}) => mayReadAdminRows(ctx) === false
+      ? zql.pluginSettings.where('plugin', '') : zql.pluginSettings),
+    roleSettings: defineQuery(viewerArgs, /** The shared role picks, for admins alone. */ ({ctx}) => mayReadAdminRows(ctx) === false
+      ? zql.pluginRoleSettings.where('plugin', '') : zql.pluginRoleSettings),
   },
   repoSources: {
     // The viewer's connected repositories, newest first, each with its eval-set links; no limit, since the

@@ -1,0 +1,150 @@
+"""Each shipped plugin's card: the manifest facts REST answers and Zero stores."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from operator import itemgetter
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import Insert
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from ge_api.analysis_targets import PluginLaunch
+from ge_api.db.tables import (
+    PluginCard,
+    PluginRoleSettings,
+    PluginSettings,
+    UserCredential,
+    UserPluginPick,
+)
+from ge_api.schemas import PluginSourcesRead
+from ge_api.services.harbor_checks import PICK_PLUGIN, checker_clis, checks_launch
+from ge_api.services.plugin_runs import (
+    launch_levels,
+    picks_through_gateway,
+    plugin_clis,
+    plugin_launch,
+    plugin_settings,
+)
+from ge_core.pinned_clis import pinned_cli
+from ge_core.run_plugins import Plugin, published_skill_files
+
+
+def role_clis(found: Plugin, harnesses: Sequence[str]) -> list[str]:
+    """What a role may pick: its own harnesses the plugin can run, or all it can."""
+    runnable = plugin_clis(
+        conversational=False, skill_files=published_skill_files(found)
+    )
+    names = {row.name for name in runnable if (row := pinned_cli(name)) is not None}
+    if not harnesses:
+        return list(runnable)
+    return [
+        harness
+        for harness in harnesses
+        if (row := pinned_cli(harness)) is not None and row.name in names
+    ]
+
+
+def card_facts(found: Plugin) -> dict[str, Any]:
+    """What a card shows from the shipped manifest alone, roles apart, as JSON."""
+    manifest = found.manifest
+    sources = manifest.sources
+    return {
+        "plugin": found.name,
+        "title": manifest.title,
+        "version": found.version,
+        "description": manifest.description,
+        "targets": list(found.targets),
+        "conversational": manifest.conversational,
+        "external": manifest.external,
+        "launch_levels": [level.value for level in launch_levels(found)],
+        "clis": list(
+            plugin_clis(
+                conversational=manifest.conversational,
+                skill_files=published_skill_files(found),
+            )
+        ),
+        "sources": PluginSourcesRead.model_validate(
+            sources.model_dump(include={"title", "key", "fields"})
+        ).model_dump(mode="json")
+        if sources is not None
+        else None,
+        "sign_ins": [
+            {"name": row.name, "title": row.title} for row in manifest.sign_ins
+        ],
+    }
+
+
+def version_order(version: str) -> list[int]:
+    """A manifest version's numbers, so releases compare by number and not by text."""
+    return [int(part) for part in re.findall(r"\d+", version)]
+
+
+def _card_upsert(
+    plugin: str, launch: PluginLaunch, card: dict[str, Any], order: list[int]
+) -> Insert:
+    """Insert or restate one card, unless a newer release already stored it."""
+    statement = pg_insert(PluginCard).values(
+        plugin=plugin, launch=launch, card=card, version_order=order
+    )
+    columns = ("launch", "card", "version_order")
+    return statement.on_conflict_do_update(
+        index_elements=[PluginCard.plugin],
+        set_={name: statement.excluded[name] for name in columns},
+        where=sa.and_(
+            statement.excluded.version_order >= PluginCard.version_order,
+            sa.or_(
+                *(
+                    PluginCard.__table__.c[name].is_distinct_from(
+                        statement.excluded[name]
+                    )
+                    for name in columns
+                )
+            ),
+        ),
+    )
+
+
+async def _restate_routes(session: AsyncSession) -> None:
+    """Rewrite each saved pick's route flag where today's harness registry differs."""
+    for table in (PluginSettings, PluginRoleSettings, UserPluginPick):
+        for row, credential in await session.execute(
+            sa.select(table, UserCredential)
+            .join(UserCredential, UserCredential.credential_id == table.credential_id)
+            .with_for_update(of=table)
+        ):
+            row.via_gateway = picks_through_gateway(row.agent, credential)
+
+
+async def publish_plugin_cards(sessions: async_sessionmaker[AsyncSession]) -> None:
+    """At start, store every card for Zero and restate which picks are gateway routes.
+    No card is deleted here: a late older pod must not remove a newer release's."""
+    async with sessions() as session, session.begin():
+        # A switch save waits, so none falls between its read here and the card write.
+        await session.execute(sa.text("LOCK TABLE plugin_settings IN EXCLUSIVE MODE"))
+        cards = [
+            (
+                found.name,
+                plugin_launch(found, row),
+                {
+                    **card_facts(found),
+                    "roles": [
+                        {"role": spec.name, "clis": role_clis(found, spec.harnesses)}
+                        for spec in found.manifest.roles
+                    ],
+                },
+                version_order(found.version),
+            )
+            for found, row in await plugin_settings(session)
+        ]
+        harbor_launch, _ = await checks_launch(session)
+        harbor = {"plugin": PICK_PLUGIN, "clis": list(checker_clis())}
+        cards.append((PICK_PLUGIN, harbor_launch, harbor, []))
+        # One order for every pod, so two starting together cannot deadlock.
+        for card in sorted(cards, key=itemgetter(0)):
+            await session.execute(_card_upsert(*card))
+    async with sessions() as session, session.begin():
+        await _restate_routes(session)

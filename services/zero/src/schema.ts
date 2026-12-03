@@ -74,6 +74,21 @@ const vaultEndpoints = table('vaultEndpoints').from('vault_endpoint_rows').colum
   revokedAt: number().from('revoked_at').optional(), status: string(), lastSeenAt: number().from('last_seen_at').optional(),
   label: string().optional(), display: json().optional(),
 }).primaryKey('endpointId');
+// Plugin cards the API writes at start, and the saved picks beside them; no row says who saved a switch.
+const pluginCards = table('pluginCards').from('plugin_cards').columns({
+  plugin: string(), launch: string(), card: json(),
+}).primaryKey('plugin');
+/** The columns one saved plugin pick keeps, the same in each of its three tables. */
+const pickColumns = {
+  agent: string().optional(), model: string().optional(), pickedModel: string().from('picked_model').optional(),
+  agentOptions: json().from('agent_options'), credentialId: string().from('credential_id').optional(),
+  viaGateway: boolean().from('via_gateway'), updatedAt: number().from('updated_at'),
+};
+const pluginSettings = table('pluginSettings').from('plugin_settings').columns({plugin: string(), ...pickColumns}).primaryKey('plugin');
+const pluginRoleSettings = table('pluginRoleSettings').from('plugin_role_settings')
+  .columns({plugin: string(), role: string(), ...pickColumns}).primaryKey('plugin', 'role');
+const userPluginPicks = table('userPluginPicks').from('user_plugin_picks')
+  .columns({userId: string().from('user_id'), plugin: string(), role: string(), ...pickColumns}).primaryKey('userId', 'plugin', 'role');
 // One repository its owner connected through the GitHub App; its eval-set links follow it.
 const repoSources = table('repoSources').from('repo_sources').columns({
   sourceId: string().from('source_id'), ownerId: string().from('owner_id'),
@@ -423,7 +438,7 @@ const customBenchmarkRelations = relationships(customBenchmarks, /** A custom be
   behindForks: one({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarkBehindForks}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [datasetPipelineDefinitions, datasetPipelineRuns, scrubOwners, accountProfile, peopleDirectory, peopleInvitations, peopleDirectoryState, activityInFlightCounts, activityInFlightDeltas, activityLaunchBuckets, apiKeys, userCredentials, credentialVaultOptions, vaultEndpoints, repoSources, orgs, orgMembers, githubInstallationGrants, datasets, canonicalDatasetPublications, benchmarkFacetPairs, benchmarkFacetCounts, benchmarkFacetStale, benchmarkFacetCountStale, siteCounts, repoBenchmarks, customBenchmarks, campaignViewers, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, taskDisplay, canonicalDatasetTaskMembers, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [datasetPipelineDefinitions, datasetPipelineRuns, scrubOwners, accountProfile, peopleDirectory, peopleInvitations, peopleDirectoryState, activityInFlightCounts, activityInFlightDeltas, activityLaunchBuckets, apiKeys, userCredentials, credentialVaultOptions, vaultEndpoints, pluginCards, pluginSettings, pluginRoleSettings, userPluginPicks, repoSources, orgs, orgMembers, githubInstallationGrants, datasets, canonicalDatasetPublications, benchmarkFacetPairs, benchmarkFacetCounts, benchmarkFacetStale, benchmarkFacetCountStale, siteCounts, repoBenchmarks, customBenchmarks, campaignViewers, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, taskDisplay, canonicalDatasetTaskMembers, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
   relationships: [taskDisplayRelations, canonicalDatasetTaskMemberRelations, trialDisplayRelations, analyzeBoardPartRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, repoSourcesRelations, orgRelations, orgMemberRelations, githubInstallationGrantRelations, repoBenchmarkRelations, canonicalDatasetPublicationRelations, customBenchmarkRelations]});
 export type Schema = typeof schema;
 /** `keys` is the viewer's stored permission list (`users.permissions`); a client evaluating a query has none. */

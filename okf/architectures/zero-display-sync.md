@@ -166,6 +166,15 @@ successful owner REST read authorizes the new answer, which can stay visible
 through subsequent failures. A stored Studio
 request that no longer matches the schema is omitted from the display's prefill.
 
+Since 2026-12-03 (STA-229) plugin cards and saved picks are published, ahead of
+the web read. `plugins.cards` gives an admin (stored role `admin` or `dev`) every
+card, and anyone else the cards open to everyone plus Harbor checks'.
+`plugins.picks` reads the token owner's `user_plugin_picks`. `plugins.settings`
+and `plugins.roleSettings` give an admin the shared picks and anyone else no
+rows. `updated_by` is not published, and no key's row is published beside another
+account's pick: `via_gateway` says whether the pick runs through the gateway
+([the run-analysis plugin](run-analysis-plugin.md), "Cards stored for Zero").
+
 Since 2026-12-02 (STA-219), Dataset imports reads its existing pipeline definitions
 and runs through Zero, publishing only the display fields from their existing
 tables. The ordered definition and run windows keep their REST page sizes (50 and

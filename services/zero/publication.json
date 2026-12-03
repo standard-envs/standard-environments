@@ -508,6 +508,41 @@
       ]
     },
     {
+      "table": "plugin_cards",
+      "columns": [
+        "card",
+        "launch",
+        "plugin"
+      ]
+    },
+    {
+      "table": "plugin_role_settings",
+      "columns": [
+        "agent",
+        "agent_options",
+        "credential_id",
+        "model",
+        "picked_model",
+        "plugin",
+        "role",
+        "updated_at",
+        "via_gateway"
+      ]
+    },
+    {
+      "table": "plugin_settings",
+      "columns": [
+        "agent",
+        "agent_options",
+        "credential_id",
+        "model",
+        "picked_model",
+        "plugin",
+        "updated_at",
+        "via_gateway"
+      ]
+    },
+    {
       "table": "public_benchmark_parts",
       "columns": [
         "digest",
@@ -692,6 +727,21 @@
         "user_id",
         "vault_stated_balance",
         "vault_usage"
+      ]
+    },
+    {
+      "table": "user_plugin_picks",
+      "columns": [
+        "agent",
+        "agent_options",
+        "credential_id",
+        "model",
+        "picked_model",
+        "plugin",
+        "role",
+        "updated_at",
+        "user_id",
+        "via_gateway"
       ]
     },
     {

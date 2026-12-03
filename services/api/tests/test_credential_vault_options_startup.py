@@ -1,4 +1,4 @@
-"""Credential option persistence is wired into Zero-enabled startup only."""
+"""Zero snapshots (credential options, plugin cards) are written at start only."""
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -20,10 +20,10 @@ def _isolate_startup_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize("zero_enabled", [False, True])
-async def test_startup_stores_deployment_options_only_when_zero_is_enabled(
+async def test_startup_stores_zero_snapshots_only_when_zero_is_enabled(
     zero_enabled: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The API lifespan writes the Zero options row with its configured ports."""
+    """The API lifespan writes the Zero options row and the plugin cards."""
 
     class StopAfterSnapshot(Exception):
         """Stop startup immediately after the options persistence branch."""
@@ -38,6 +38,7 @@ async def test_startup_stores_deployment_options_only_when_zero_is_enabled(
         identity=SimpleNamespace(backend="dev_header", api_key_prefix="test")
     )
     persist_options = AsyncMock()
+    publish_cards = AsyncMock()
 
     def stop_after_snapshot(_settings):
         """Skip the rest of API initialization after checking startup wiring."""
@@ -54,6 +55,7 @@ async def test_startup_stores_deployment_options_only_when_zero_is_enabled(
     monkeypatch.setattr(
         main_module, "persist_deployment_credential_options", persist_options
     )
+    monkeypatch.setattr(main_module, "publish_plugin_cards", publish_cards)
     monkeypatch.setattr(main_module, "build_object_storage", stop_after_snapshot)
     monkeypatch.setattr(main_module, "start_cpu_line", Mock())
     monkeypatch.setattr(main_module.studio_control_router, "stop_loads", AsyncMock())
@@ -77,7 +79,9 @@ async def test_startup_stores_deployment_options_only_when_zero_is_enabled(
 
     if zero_enabled:
         persist_options.assert_awaited_once_with(sessionmaker, services)
+        publish_cards.assert_awaited_once_with(sessionmaker)
     else:
         persist_options.assert_not_awaited()
+        publish_cards.assert_not_awaited()
     assert app.state.sessionmaker is sessionmaker
     assert app.state.services is services

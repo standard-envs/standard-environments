@@ -65,6 +65,7 @@ from ge_api.services.model_catalogs import user_listed_catalog
 from ge_api.services.plugin_runs import (
     PluginPick,
     _effort,
+    _route_flag,
     _write_pick,
     check_pick_credential,
     launch_refusal,
@@ -240,7 +241,7 @@ async def save_checker_settings(
     if own:
         await _write_own_pick(session, principal.user_id, pick)
     else:
-        _write_pick(row, pick)
+        await _write_pick(session, row, pick)
     await session.flush()
 
 
@@ -333,6 +334,7 @@ async def _write_own_pick(
         "picked_model": pick.picked_model,
         "credential_id": pick.credential_id,
         "agent_options": dict(pick.agent_options),
+        "via_gateway": await _route_flag(session, pick),
         "updated_at": datetime.now(UTC),
     }
     await session.execute(

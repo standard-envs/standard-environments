@@ -1,0 +1,248 @@
+"""Plugin cards are stored for Zero at start, and saved picks keep their route."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
+from uuid import uuid4
+
+import pytest
+from sqlalchemy.dialects import postgresql
+
+from ge_api.analysis_targets import PluginLaunch
+from ge_api.db.tables import (
+    PluginRoleSettings,
+    PluginSettings,
+    UserCredential,
+    UserPluginPick,
+)
+from ge_api.routers import settings as settings_router
+from ge_api.schemas import PluginPickWrite
+from ge_api.services import harbor_checks, plugin_cards, plugin_runs
+from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.run_plugins import DEFAULT_ROLE, load_plugins, plugins_root
+
+_SHIPPED = {found.name: found for found in load_plugins(plugins_root())}
+
+
+def _sessions(
+    settings: list[Any] | None = None,
+    picks: dict[type, list[tuple[Any, Any]]] | None = None,
+) -> tuple[MagicMock, MagicMock]:
+    """A sessionmaker whose one session answers the publish's reads and keeps writes."""
+    session = MagicMock()
+    session.__aenter__ = AsyncMock(return_value=session)
+    session.__aexit__ = AsyncMock(return_value=False)
+    session.execute = AsyncMock(
+        side_effect=lambda statement: _rows(statement, picks or {})
+    )
+    session.scalars = AsyncMock(return_value=list(settings or []))
+    session.get = AsyncMock(return_value=None)
+    transaction = MagicMock()
+    transaction.__aenter__ = AsyncMock(return_value=transaction)
+    transaction.__aexit__ = AsyncMock(return_value=False)
+    session.begin.return_value = transaction
+    return MagicMock(return_value=session), session
+
+
+def _rows(statement: Any, picks: dict[type, list[tuple[Any, Any]]]) -> list[Any]:
+    """The pick-and-credential pairs a select of one pick table reads."""
+    described = getattr(statement, "column_descriptions", None)
+    return list(picks.get(described[0]["entity"], [])) if described else []
+
+
+def _written(session: MagicMock) -> dict[str, dict[str, Any]]:
+    """The card rows the publish inserted, by plugin name."""
+    rows: dict[str, dict[str, Any]] = {}
+    for call in session.execute.await_args_list:
+        statement = call.args[0]
+        if getattr(getattr(statement, "table", None), "name", "") != "plugin_cards":
+            continue
+        params = statement.compile(dialect=postgresql.dialect()).params
+        rows[params["plugin"]] = params
+    return rows
+
+
+@pytest.mark.anyio
+async def test_start_writes_a_card_for_a_shipped_plugin_nobody_saved() -> None:
+    """Manifest facts are published before a plugin has any settings row."""
+    sessions, session = _sessions()
+
+    await plugin_cards.publish_plugin_cards(sessions)
+
+    written = _written(session)
+    assert set(written) == set(_SHIPPED) | {"harbor-checks"}
+    found = _SHIPPED["task-qa"]
+    row = written["task-qa"]
+    assert row["card"]["title"] == found.manifest.title
+    assert row["card"]["version"] == found.version
+    assert row["card"]["description"] == found.manifest.description
+    assert row["card"]["targets"] == list(found.targets)
+    assert row["card"]["clis"]
+    assert "agent" not in row["card"] and "credential_id" not in row["card"]
+    assert row["launch"] == (
+        PluginLaunch.ADMINS
+        if found.manifest.conversational or found.manifest.external
+        else PluginLaunch.EVERYONE
+    )
+    harbor = written["harbor-checks"]
+    assert harbor["launch"] == PluginLaunch.EVERYONE
+    assert "claude-code" in harbor["card"]["clis"]
+
+
+@pytest.mark.anyio
+async def test_the_stored_card_names_every_manifest_fact_rest_answers() -> None:
+    """The row holds the REST card's fields, the switch and the pick apart."""
+    sessions, session = _sessions()
+    found = _SHIPPED["code-review"]
+
+    await plugin_cards.publish_plugin_cards(sessions)
+
+    stored = dict(_written(session)[found.name]["card"])
+    rest = settings_router._plugin_read(
+        found, None, None, roles=settings_router._role_reads(found, {}, {})
+    ).model_dump(mode="json")
+    pick = set(PluginPickWrite.model_fields) | {"gateway", "updated_at", "launch"}
+    assert set(stored) == set(rest) - pick
+    assert stored.pop("roles") == [
+        {"role": role["role"], "clis": role["clis"]} for role in rest["roles"]
+    ]
+    assert stored == {name: rest[name] for name in stored}
+
+
+@pytest.mark.anyio
+async def test_start_publishes_the_saved_switch_over_the_default() -> None:
+    """A saved switch stays on the card through a restart."""
+    sessions, session = _sessions(
+        settings=[PluginSettings(plugin="code-review", launch=PluginLaunch.OFF)]
+    )
+
+    await plugin_cards.publish_plugin_cards(sessions)
+
+    assert _written(session)["code-review"]["launch"] == PluginLaunch.OFF
+
+
+@pytest.mark.anyio
+async def test_start_holds_switch_saves_out_while_it_copies_them() -> None:
+    """The switch table is locked before it is read, so no save falls in between."""
+    sessions, session = _sessions()
+    order: list[str] = []
+    session.execute.side_effect = lambda statement: order.append(str(statement)) or []
+    session.scalars.side_effect = lambda statement: order.append(str(statement)) or []
+
+    await plugin_cards.publish_plugin_cards(sessions)
+
+    assert order[0] == "LOCK TABLE plugin_settings IN EXCLUSIVE MODE"
+
+
+@pytest.mark.anyio
+async def test_an_older_release_does_not_overwrite_a_newer_card() -> None:
+    """The card upsert applies only to a stored version at or below its own."""
+    sessions, session = _sessions()
+
+    await plugin_cards.publish_plugin_cards(sessions)
+
+    written = _written(session)
+    assert written["run-analysis"]["version_order"] == [
+        int(part) for part in _SHIPPED["run-analysis"].version.split(".")
+    ]
+    statement = next(
+        call.args[0]
+        for call in session.execute.await_args_list
+        if getattr(getattr(call.args[0], "table", None), "name", "") == "plugin_cards"
+    )
+    sql = str(statement.compile(dialect=postgresql.dialect()))
+    assert "excluded.version_order >= plugin_cards.version_order" in sql
+
+
+def test_version_order_compares_releases_by_number() -> None:
+    """0.21.0 is newer than 0.6.0, which a text comparison would get wrong."""
+    assert plugin_cards.version_order("0.21.0") > plugin_cards.version_order("0.6.0")
+
+
+def _credential(provider: CredentialProvider) -> UserCredential:
+    """One stored API key of *provider*."""
+    return UserCredential(
+        credential_id=uuid4(), provider=provider, kind=CredentialKind.API_KEY
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("table", [PluginSettings, PluginRoleSettings, UserPluginPick])
+async def test_start_restates_the_route_of_a_pick_the_registry_moved(
+    table: type,
+) -> None:
+    """A stored flag that today's harness registry answers differently is rewritten."""
+    gatewayed = SimpleNamespace(agent="claude-code", via_gateway=False)
+    native = SimpleNamespace(agent="claude-code", via_gateway=True)
+    sessions, _ = _sessions(
+        picks={
+            table: [
+                (gatewayed, _credential(CredentialProvider.OPENROUTER)),
+                (native, _credential(CredentialProvider.ANTHROPIC)),
+            ]
+        }
+    )
+
+    await plugin_cards.publish_plugin_cards(sessions)
+
+    assert gatewayed.via_gateway is True
+    assert native.via_gateway is False
+
+
+def _saving(credentials: dict[Any, UserCredential]) -> MagicMock:
+    """A session holding *credentials*, which records the statements a save runs."""
+    session = MagicMock()
+    session.execute = AsyncMock()
+    session.get = AsyncMock(side_effect=lambda _table, key: credentials.get(key))
+    return session
+
+
+def _flags(session: MagicMock) -> list[bool]:
+    """The route flag of each pick upsert, in order."""
+    return [
+        call.args[0].compile(dialect=postgresql.dialect()).params["via_gateway"]
+        for call in session.execute.await_args_list
+    ]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "write",
+    [
+        lambda session, pick: plugin_runs._write_own_picks(
+            session, "viewer", _SHIPPED["task-qa"], {DEFAULT_ROLE: pick}
+        ),
+        lambda session, pick: harbor_checks._write_own_pick(session, "viewer", pick),
+    ],
+    ids=["plugin", "harbor-checks"],
+)
+async def test_an_own_pick_moved_to_another_key_restates_its_route(write: Any) -> None:
+    """Another provider's key is a gateway route; the CLI's own provider's is not."""
+    other = _credential(CredentialProvider.OPENROUTER)
+    native = _credential(CredentialProvider.ANTHROPIC)
+    session = _saving({row.credential_id: row for row in (other, native)})
+
+    for credential_id in (other.credential_id, native.credential_id, None):
+        await write(
+            session, plugin_runs.PluginPick("claude-code", "model", credential_id)
+        )
+
+    assert _flags(session) == [True, False, False]
+
+
+@pytest.mark.anyio
+async def test_a_shared_pick_stores_its_route() -> None:
+    """The row an admin saves carries the flag no other admin can derive."""
+    other = _credential(CredentialProvider.OPENROUTER)
+    session = _saving({other.credential_id: other})
+    row = PluginSettings(plugin="code-review")
+
+    await plugin_runs._write_pick(
+        session,
+        row,
+        plugin_runs.PluginPick("claude-code", "model", other.credential_id),
+    )
+
+    assert row.via_gateway is True and row.credential_id == other.credential_id

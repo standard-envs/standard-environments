@@ -210,6 +210,25 @@ class AnalysisFile(Base):
     narrative: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
 
 
+class PluginCard(Base):
+    """One shipped plugin's card as Zero reads it, written at API start; a trigger
+    keeps `launch` on the switch `plugin_settings` saves."""
+
+    __tablename__ = "plugin_cards"
+    __table_args__ = (
+        sa.CheckConstraint(f"launch IN ({_LAUNCHES})", name="launch_known"),
+    )
+
+    plugin: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    launch: Mapped[PluginLaunch] = mapped_column(sa.Text, nullable=False)
+    #: The manifest's facts as the REST card names them; no pick.
+    card: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    #: The manifest version's numbers, so an older release's start keeps a newer card.
+    version_order: Mapped[list[int]] = mapped_column(
+        sa.ARRAY(sa.Integer), nullable=False
+    )
+
+
 class PluginSettings(Base):
     """An admin's settings for one in-app plugin, keyed by its manifest name: who may
     launch it, and the run form's one-target pick its Admins-only runs use."""
@@ -236,6 +255,10 @@ class PluginSettings(Base):
     #: An admin's own saved sign-in or API key, the credential Admins-only runs use.
     credential_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid, sa.ForeignKey("user_credentials.credential_id", ondelete="SET NULL")
+    )
+    #: Whether the pick is a gateway route (`picks_through_gateway`), kept for Zero.
+    via_gateway: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
     )
     updated_by: Mapped[str | None] = mapped_column(
         sa.Text, sa.ForeignKey("users.user_id", ondelete="SET NULL")
@@ -264,6 +287,10 @@ class PluginRoleSettings(Base):
     credential_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid, sa.ForeignKey("user_credentials.credential_id", ondelete="SET NULL")
     )
+    #: Whether the pick is a gateway route (`picks_through_gateway`), kept for Zero.
+    via_gateway: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
+    )
     updated_at: Mapped[datetime] = created_at()
 
 
@@ -286,6 +313,10 @@ class UserPluginPick(Base):
     )
     credential_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid, sa.ForeignKey("user_credentials.credential_id", ondelete="SET NULL")
+    )
+    #: Whether the pick is a gateway route (`picks_through_gateway`), kept for Zero.
+    via_gateway: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
     )
     updated_at: Mapped[datetime] = created_at()
 
