@@ -250,7 +250,14 @@ def collection_failed(trial_dir: TaskPath) -> bool:
         # trajectory.json (_MAX_TRAJECTORY_BYTES); a tighter manifest cap needs a dated
         # incident (CLAUDE.md Code rule 12), and none is recorded.
         try:
-            rows = json.loads((unit / "artifacts" / "manifest.json").read_bytes())
+            # Decoded to text first, as Harbor's `read_text` reads it, so a byte-order
+            # mark is unreadable here too (a UnicodeDecodeError is a ValueError).
+            text = (unit / "artifacts" / "manifest.json").read_bytes().decode()
+            rows = json.loads(text)
+            # Review finding shown invalid: Harbor reads `{}` or `""` as no rows, but
+            # its coverage check then refuses the trial, since every task declares the
+            # implicit convention artifacts dir (`with_convention_entry`) and no row
+            # covers it.
             if not isinstance(rows, list):
                 return True
             # Harbor's regrade reads each row through this model and refuses the whole

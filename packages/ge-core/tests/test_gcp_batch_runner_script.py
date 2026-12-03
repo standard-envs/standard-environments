@@ -12,6 +12,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from manifest_rows import copy_row
 
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import bundle_path, skill_reference
@@ -539,19 +540,6 @@ async def test_usage_counts_the_trials_that_recorded_no_agent_output(
     assert (usage.trials, usage.trials_without_agent_output) == (1, without)
 
 
-def _manifest_row(status: str) -> dict[str, object]:
-    """One `/app` row as Harbor's `ArtifactManifest.to_json_data` writes it."""
-    return {
-        "source": "/app",
-        "destination": "artifacts/app",
-        "type": "directory",
-        "status": status,
-        "service": None,
-        "exclude": ["node_modules", "__pycache__"],
-        "provenance": 1,
-    }
-
-
 @pytest.mark.parametrize(
     ("statuses", "failed"),
     [(["ok"], 0), (["failed"], 1), (["failed", "ok"], 0), (["ok", "failed"], 1)],
@@ -562,7 +550,7 @@ async def test_usage_counts_the_trials_whose_artifact_collection_failed(
     """A failed collection (a full boot disk, trial 3a9217b9) leaves Harbor's phase
     succeeded; usage.json counts the trial by each destination's latest row."""
     harbor = _fake_harbor(
-        tmp_path, manifest_rows=[_manifest_row(status) for status in statuses]
+        tmp_path, manifest_rows=[copy_row(status) for status in statuses]
     )
     named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
     done = await run_phase(
@@ -587,7 +575,7 @@ async def test_usage_counts_the_trials_whose_artifact_collection_failed(
 async def test_a_grader_phase_does_not_count_failed_collections(tmp_path: Path) -> None:
     """Only the agent phase's transition reads the count, so a grader phase never walks
     its trials' manifests for it, even when one records a failed copy."""
-    harbor = _fake_harbor(tmp_path, manifest_rows=[_manifest_row("failed")])
+    harbor = _fake_harbor(tmp_path, manifest_rows=[copy_row("failed")])
     named, trees, task_cas, agent = await _stage(tmp_path, phase=BatchPhase.AGENT)
     agent_done = await run_phase(
         job_id=agent.job_id,
