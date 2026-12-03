@@ -6,13 +6,14 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from ge_api.db.tables import ModelEndpoint, RelaySlot
+from ge_api.db.tables import EndpointModel, ModelEndpoint, RelaySlot
 from ge_api.services import endpoints, relay_lapses, relay_plugin
 from ge_api.services.ask_consumer import FIRST_BACKOFF_SECONDS, LAST_BACKOFF_SECONDS
 from ge_api.services.endpoints import RELAY_LIVE
@@ -683,3 +684,401 @@ def test_relay_ca_pem_returns_a_pem(tmp_path: Path) -> None:
     path = tmp_path / "ca.pem"
     path.write_text(_MADE_UP_PEM, encoding="utf-8")
     assert endpoints._relay_ca_pem(_ca_settings(str(path))) == _MADE_UP_PEM
+
+
+# Review note: these decisions stay in this file. The STA-272C ruling adds them
+# where endpoints are already covered, not in a new test module. Each case is a
+# separate decision, so they are not one parameterized table. The file crosses
+# 1,000 lines because that ruling put them here.
+_MOMENT = datetime(2026, 12, 3, 13, tzinfo=UTC)
+_FRESH = timedelta(minutes=30)
+_PROTOCOL = "openai_compatible"
+
+
+def _facts(**overrides: Any) -> endpoints.SelfHostedAliasFacts:
+    """A certified self-hosted alias with the fields admission reads."""
+    values: dict[str, Any] = {
+        "alias": "sh-made-up",
+        "model_id": "made-up",
+        "endpoint_id": uuid4(),
+        "endpoint_label": "bench",
+        "judge_certified": True,
+        "quantization": "Q4_K_M",
+        "requires_quantization": False,
+        "parallel_slots": 1,
+        "loaded": True,
+        "lane_bearing": False,
+    }
+    values.update(overrides)
+    return endpoints.SelfHostedAliasFacts(**values)
+
+
+def _model(**overrides: object) -> EndpointModel:
+    """An unsaved model row with the columns the refusal and rename read."""
+    row = EndpointModel(
+        endpoint_id=uuid4(),
+        model_id="made-up-model",
+        display_name="Made up",
+        gateway_alias="sh-made-up",
+        quantization_unrecognized=False,
+    )
+    for key, value in overrides.items():
+        setattr(row, key, value)
+    return row
+
+
+def _host_settings() -> Any:
+    """Settings whose relay host is the only field a base URL reads."""
+    return SimpleNamespace(relay=SimpleNamespace(internal_host="relay.internal"))
+
+
+def _freeze(monkeypatch: pytest.MonkeyPatch, moment: datetime) -> None:
+    """Make the endpoint module's clock return one aware moment."""
+    monkeypatch.setattr(
+        endpoints, "datetime", SimpleNamespace(now=lambda _tz=None: moment)
+    )
+
+
+def test_unknown_quantization_is_refused_before_certification() -> None:
+    """An unknown GGUF build is refused even when the model is also uncertified."""
+    facts = _facts(requires_quantization=True, judge_certified=False)
+    assert endpoints.judge_admission_refusal(facts) == (
+        "self-hosted GGUF judge quantization is unknown; "
+        "refresh the endpoint or declare it"
+    )
+
+
+def test_an_uncertified_judge_is_refused() -> None:
+    """A known build still needs a passed certify-judge probe."""
+    facts = _facts(judge_certified=False)
+    assert endpoints.judge_admission_refusal(facts) == (
+        "self-hosted judge model is not certified; run certify-judge first"
+    )
+
+
+def test_a_model_over_the_copied_budget_is_refused() -> None:
+    """A certified model whose copied settings exceed the budget is refused."""
+    facts = _facts(copied_over_budget=True)
+    assert (
+        endpoints.judge_admission_refusal(facts) == endpoints.OVER_COPIED_BUDGET_REFUSAL
+    )
+
+
+def test_a_certified_judge_with_a_known_build_is_admitted() -> None:
+    """A certified model inside the copied budget is admitted."""
+    assert endpoints.judge_admission_refusal(_facts()) is None
+
+
+def test_a_known_build_needs_no_reproducibility_refusal() -> None:
+    """A stored build stands in for the format hint."""
+    row = _model(quantization="Q4_K_M", model_format="gguf")
+    assert endpoints.model_reproducibility_refusal(row) is None
+
+
+def test_a_rejected_build_is_refused() -> None:
+    """A build the vocabulary rejected is refused until the owner declares one."""
+    row = _model(quantization_unrecognized=True, model_format="gguf")
+    refusal = endpoints.model_reproducibility_refusal(row)
+    assert refusal is not None
+    assert "does not recognize" in refusal
+
+
+def test_an_unknown_gguf_build_is_refused() -> None:
+    """A GGUF model with no build is refused."""
+    refusal = endpoints.model_reproducibility_refusal(_model(model_format="gguf"))
+    assert refusal is not None
+    assert "quantization is unknown" in refusal
+
+
+def test_a_non_gguf_model_needs_no_quantization() -> None:
+    """A known other format is not asked for a GGUF build."""
+    row = _model(model_format="safetensors")
+    assert endpoints.model_reproducibility_refusal(row) is None
+
+
+def test_frozen_quantization_is_reported_when_it_differs() -> None:
+    """A frozen build that is not the model's now is one difference."""
+    facts = _facts(quantization="Q4_K_M", context_length=None, sampling=None)
+    found = endpoints.frozen_differences(
+        facts,
+        quantization="Q8_0",
+        context_length=None,
+        sampling=None,
+        load_settings=None,
+        parallel_slots=1,
+        protocol=_PROTOCOL,
+    )
+    assert [
+        (item.field, item.frozen, item.current, item.defines_round) for item in found
+    ] == [("quantization", "Q8_0", "Q4_K_M", True)]
+
+
+def test_frozen_context_length_is_reported_when_it_differs() -> None:
+    """A frozen context window that is not the model's now is one difference."""
+    facts = _facts(quantization="Q4_K_M", context_length=4096, sampling=None)
+    found = endpoints.frozen_differences(
+        facts,
+        quantization="Q4_K_M",
+        context_length=8192,
+        sampling=None,
+        load_settings=None,
+        parallel_slots=1,
+        protocol=_PROTOCOL,
+    )
+    windows = [item for item in found if item.field == "context_length"]
+    assert [(item.frozen, item.current, item.defines_round) for item in windows] == [
+        (8192, 4096, True)
+    ]
+
+
+def test_matching_frozen_facts_have_no_differences() -> None:
+    """Equal build, sampling, settings and lanes report nothing."""
+    facts = _facts(quantization="Q4_K_M", context_length=4096, sampling=None)
+    found = endpoints.frozen_differences(
+        facts,
+        quantization="Q4_K_M",
+        context_length=4096,
+        sampling=None,
+        load_settings=None,
+        parallel_slots=1,
+        protocol=_PROTOCOL,
+    )
+    assert found == []
+
+
+def test_a_lane_change_does_not_define_a_round() -> None:
+    """Parallel slots are reported and do not split a round."""
+    facts = _facts(quantization="Q4_K_M", parallel_slots=1)
+    found = endpoints.frozen_differences(
+        facts,
+        quantization="Q4_K_M",
+        context_length=None,
+        sampling=None,
+        load_settings=None,
+        parallel_slots=2,
+        protocol=_PROTOCOL,
+    )
+    lanes = [item for item in found if item.field == "parallel_slots"]
+    assert [(item.frozen, item.current, item.defines_round) for item in lanes] == [
+        (2, 1, False)
+    ]
+
+
+def test_a_load_setting_keeps_its_round_flag() -> None:
+    """A copied load setting reports whether it defines a round."""
+    facts = _facts(quantization="Q4_K_M", load_settings={"speculative_type": "draft"})
+    found = endpoints.frozen_differences(
+        facts,
+        quantization="Q4_K_M",
+        context_length=None,
+        sampling=None,
+        load_settings={"speculative_type": "eagle"},
+        parallel_slots=1,
+        protocol=_PROTOCOL,
+    )
+    settings = [item for item in found if item.field == "speculative_type"]
+    assert [(item.frozen, item.current, item.defines_round) for item in settings] == [
+        ("eagle", "draft", False)
+    ]
+
+
+def test_frozen_sampling_is_compared_to_what_the_protocol_carries() -> None:
+    """A frozen temperature the model no longer uses is reported."""
+    facts = _facts(quantization="Q4_K_M", sampling={"temperature": 0.2})
+    found = endpoints.frozen_differences(
+        facts,
+        quantization="Q4_K_M",
+        context_length=None,
+        sampling=None,
+        load_settings=None,
+        parallel_slots=1,
+        protocol=_PROTOCOL,
+    )
+    temperatures = [item for item in found if item.field == "temperature"]
+    assert [
+        (item.frozen, item.current, item.defines_round) for item in temperatures
+    ] == [(None, 0.2, True)]
+
+
+def test_judge_sampling_carries_the_named_model() -> None:
+    """The named self-hosted judge keeps the values its protocol sends."""
+    facts = {"judge": _facts(sampling={"temperature": 0.2, "top_k": 40})}
+    assert endpoints.judge_sampling(facts, "judge") == {"temperature": 0.2, "top_k": 40}
+
+
+def test_judge_sampling_is_absent_when_the_model_is_not_self_hosted() -> None:
+    """A missing judge, or one the catalog does not name, carries nothing."""
+    facts = {"judge": _facts()}
+    assert endpoints.judge_sampling(facts, None) is None
+    assert endpoints.judge_sampling(facts, "other") is None
+
+
+def test_a_public_endpoint_uses_its_url() -> None:
+    """A public endpoint's base URL is the URL it registered."""
+    endpoint = _relay_endpoint(access=EndpointAccess.PUBLIC_URL)
+    endpoint.public_url = "https://made-up.example/v1"
+    endpoint.slot = None
+    assert endpoints.base_url_for(endpoint, _host_settings()) == (
+        "https://made-up.example/v1"
+    )
+
+
+def test_a_relay_without_a_slot_has_no_base_url() -> None:
+    """A relay that has not been given a port has no base URL."""
+    endpoint = _relay_endpoint()
+    endpoint.slot = None
+    assert endpoints.base_url_for(endpoint, _host_settings()) is None
+
+
+def test_a_relay_slot_builds_an_internal_url() -> None:
+    """A relay slot's base URL is the platform host and the assigned port."""
+    endpoint = _relay_endpoint()
+    assert endpoints.base_url_for(endpoint, _host_settings()) == (
+        "http://relay.internal:40001"
+    )
+
+
+def test_deployment_names_are_the_alias_alone() -> None:
+    """A row with no legacy name deploys under its alias only."""
+    row = _model(gateway_alias="sh-current")
+    assert endpoints._deployment_names(row) == ("sh-current",)
+
+
+def test_deployment_names_keep_a_legacy_alias() -> None:
+    """A legacy name stays deployed beside the current alias."""
+    row = _model(gateway_alias="sh-current", legacy_gateway_alias="sh-old")
+    assert endpoints._deployment_names(row) == ("sh-current", "sh-old")
+
+
+def test_a_fitting_alias_is_kept() -> None:
+    """A name that already fits the build is left in place."""
+    row = _model(quantization="Q4_K_M")
+    fitting = endpoints.gateway_alias(row.endpoint_id, row.model_id, "Q4_K_M")
+    row.gateway_alias = fitting
+    assert endpoints._realias(row, set(), set(), build_changed=False) is None
+    assert row.gateway_alias == fitting
+
+
+def test_a_held_alias_waits() -> None:
+    """A name a running job holds is not renamed."""
+    row = _model(quantization="Q4_K_M", gateway_alias="sh-held-name")
+    assert endpoints._realias(row, set(), {"sh-held-name"}, build_changed=True) is None
+    assert row.gateway_alias == "sh-held-name"
+
+
+def test_a_held_alias_still_retires_a_legacy_name() -> None:
+    """A held name stays, and a legacy name the build left behind is retired."""
+    row = _model(
+        quantization="Q4_K_M",
+        gateway_alias="sh-held-name",
+        legacy_gateway_alias="sh-old-name",
+    )
+    rename = endpoints._realias(row, set(), {"sh-held-name"}, build_changed=True)
+    assert rename is not None
+    assert rename.retire == ["sh-old-name"]
+    assert row.gateway_alias == "sh-held-name"
+    assert row.legacy_gateway_alias is None
+
+
+def test_a_legacy_name_is_retired_when_the_build_changes() -> None:
+    """A build change drops a legacy name no running job holds."""
+    row = _model(quantization="Q4_K_M", legacy_gateway_alias="sh-old-name")
+    row.gateway_alias = endpoints.gateway_alias(row.endpoint_id, row.model_id, "Q4_K_M")
+    rename = endpoints._realias(row, set(), set(), build_changed=True)
+    assert rename is not None
+    assert rename.retire == ["sh-old-name"]
+    assert row.legacy_gateway_alias is None
+
+
+def test_the_pre_quant_name_is_kept_when_the_build_is_unchanged() -> None:
+    """The old derivation becomes the legacy name when the build did not change."""
+    row = _model(quantization="Q4_K_M")
+    previous = endpoints.legacy_gateway_alias(row.endpoint_id, row.model_id)
+    row.gateway_alias = previous
+    rename = endpoints._realias(row, set(), set(), build_changed=False)
+    expected = endpoints.gateway_alias(row.endpoint_id, row.model_id, "Q4_K_M")
+    assert rename is not None
+    assert rename.retire == []
+    assert row.gateway_alias == expected
+    assert row.legacy_gateway_alias == previous
+
+
+def test_a_changed_build_replaces_an_unfitting_alias() -> None:
+    """A build change replaces an alias that no longer fits and retires it."""
+    row = _model(quantization="Q4_K_M", gateway_alias="sh-previous-build")
+    rename = endpoints._realias(row, set(), set(), build_changed=True)
+    expected = endpoints.gateway_alias(row.endpoint_id, row.model_id, "Q4_K_M")
+    assert rename is not None
+    assert row.gateway_alias == expected
+    assert rename.retire == ["sh-previous-build"]
+
+
+def test_claim_left_is_half_the_reprobe_backoff(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A claim dated now has half the reprobe backoff left."""
+    _freeze(monkeypatch, _MOMENT)
+    left = endpoints._claim_left(_MOMENT)
+    assert left == endpoints.REPROBE_BACKOFF.total_seconds() / 2
+
+
+def test_claim_left_is_zero_once_half_the_backoff_has_passed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A claim older than half the backoff has no time left."""
+    _freeze(monkeypatch, _MOMENT)
+    claimed = _MOMENT - endpoints.REPROBE_BACKOFF / 2 - timedelta(seconds=1)
+    assert endpoints._claim_left(claimed) == 0.0
+
+
+def _due(monkeypatch: pytest.MonkeyPatch, **overrides: object) -> ModelEndpoint:
+    """A connected relay whose last probe is older than the fresh window."""
+    _freeze(monkeypatch, _MOMENT)
+    endpoint = _relay_endpoint(status=EndpointStatus.CONNECTED)
+    endpoint.revoked_at = None
+    endpoint.probe_reason = None
+    endpoint.last_probe_at = _MOMENT - _FRESH - timedelta(seconds=1)
+    for key, value in overrides.items():
+        setattr(endpoint, key, value)
+    return endpoint
+
+
+def test_a_stale_connected_relay_is_reprobed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A connected relay with no stored reason is due once its probe is stale."""
+    assert endpoints._reprobe_candidate(_due(monkeypatch), _FRESH) is True
+
+
+def test_a_probe_exactly_one_window_old_is_not_due(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A probe as old as the window, and no older, waits."""
+    endpoint = _due(monkeypatch, last_probe_at=_MOMENT - _FRESH)
+    assert endpoints._reprobe_candidate(endpoint, _FRESH) is False
+
+
+def test_a_revoked_relay_is_not_reprobed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A revoked relay is not a re-probe candidate."""
+    endpoint = _due(monkeypatch, revoked_at=_MOMENT)
+    assert endpoints._reprobe_candidate(endpoint, _FRESH) is False
+
+
+def test_a_disconnected_relay_is_not_reprobed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A relay that is not connected is not a re-probe candidate."""
+    endpoint = _due(monkeypatch, status=EndpointStatus.PENDING)
+    assert endpoints._reprobe_candidate(endpoint, _FRESH) is False
+
+
+def test_a_relay_with_a_stored_probe_reason_is_not_reprobed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stored probe reason keeps the relay off the re-probe list."""
+    endpoint = _due(monkeypatch, probe_reason="catalog drift")
+    assert endpoints._reprobe_candidate(endpoint, _FRESH) is False
+
+
+def test_a_relay_that_has_never_been_probed_is_not_reprobed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A relay with no probe time is not treated as stale."""
+    endpoint = _due(monkeypatch, last_probe_at=None)
+    assert endpoints._reprobe_candidate(endpoint, _FRESH) is False
