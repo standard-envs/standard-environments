@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -316,8 +317,28 @@ def diagnosis_slots(registry: dict[str, Any]) -> dict[str, str]:
         "false_pass_rule": f", and {' or '.join(refused)} is refused when the reward is above"
         f" {registry['pass_line']:.2f} and your `own_score` is not",
         "rating_keys": ", ".join(keys[:-1]) + f" or {keys[-1]}",
-        "method": "\n".join("#" + line if line.startswith("#") else line for line in method),
+        "method": "\n".join(demoted(method)),
     }
+
+
+#: A Markdown code fence: up to three spaces, then three or more backticks or tildes.
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+def demoted(lines: list[str]) -> list[str]:
+    """*lines* with each Markdown heading one level deeper; a `#` line inside a fenced block is code and kept,
+    and a block closes only on a fence of its own character at least as long as the one that opened it."""
+    fence, out = "", []
+    for line in lines:
+        mark = FENCE.match(line)
+        if fence and mark and mark.group(1).startswith(fence) and not line.strip().strip(fence[0]):
+            fence = ""
+        elif not fence and mark:
+            fence = mark.group(1)
+        elif not fence and line.startswith("#"):
+            line = "#" + line
+        out.append(line)
+    return out
 
 
 @cli
