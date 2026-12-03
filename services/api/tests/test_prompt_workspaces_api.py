@@ -268,15 +268,21 @@ def test_a_bulk_edit_takes_every_task_a_select_all_ticks() -> None:
     assert len(replace.task_ids) == len(append.task_ids) == 1001
 
 
-def test_a_bulk_edit_sets_no_member_count_cap() -> None:
-    """The bulk-edit task list declares no MaxLen. It does not send 100,001 ids."""
-    from annotated_types import MaxLen
+def test_a_bulk_edit_accepts_a_list_past_the_old_member_bound() -> None:
+    """Append and replace both accept 100,001 task ids, past the removed bound."""
+    from uuid import UUID
 
-    from ge_api.prompt_workspace_schemas import AppendInstructions, ReplaceInstructions
+    from pydantic import TypeAdapter
 
-    for model in (AppendInstructions, ReplaceInstructions):
-        metadata = model.model_fields["task_ids"].metadata
-        assert not any(isinstance(item, MaxLen) for item in metadata)
+    from ge_api.prompt_workspace_schemas import InstructionsEdit
+
+    ids = [UUID(int=number) for number in range(100_001)]
+    adapter = TypeAdapter(InstructionsEdit)
+    replace = adapter.validate_python(
+        {"op": "replace", "task_ids": ids, "old": "a", "new": "b"}
+    )
+    append = adapter.validate_python({"op": "append", "task_ids": ids, "text": "a"})
+    assert [len(replace.task_ids), len(append.task_ids)] == [100_001, 100_001]
 
 
 def _base(can_edit: bool = True):

@@ -335,14 +335,30 @@ async def test_forks_go_after_the_last_member_and_only_a_real_append_marks(
     assert notices.await_count == (1 if count else 0)
 
 
+class _MemberCensus(Session):
+    """The next ordinal, and the member count when the statement selects both."""
+
+    def __init__(self, start: int, members: int) -> None:
+        """Hold *start* and *members*; the queue stays empty."""
+        super().__init__()
+        self.start = start
+        self.members = members
+
+    async def execute(self, statement: object, *_args: object) -> Result:
+        """One row. A second column is the live member count the old guard read."""
+        columns = getattr(statement, "selected_columns", ())
+        row = (self.start, self.members) if len(columns) > 1 else (self.start,)
+        return Result([row])
+
+
 async def test_an_append_past_the_old_member_bound_is_placed(
     notices: AsyncMock,
 ) -> None:
-    """A count past the removed 100,000 bound still appends, after the last ordinal
-    however far gaps put it."""
+    """A benchmark already past the removed 100,000 members still appends, after
+    the last ordinal rather than after that count."""
     versions = [task("t0"), task("t1")]
-    start = 100_009
-    session = Session(executes=[[(start,)]])
+    start = 7
+    session = _MemberCensus(start, 100_001)
 
     await cb._append_members(session, benchmark(), versions)
 
