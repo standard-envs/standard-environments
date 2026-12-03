@@ -34,9 +34,8 @@ class Transaction:
         self.parent = parent
 
 
-# Review finding shown invalid: SQLAlchemy's `SessionTransaction.commit` dispatches
-# after_commit before it closes a savepoint, so a released savepoint is still the
-# nested transaction when `commit_drain_timings` runs, as this fake keeps it.
+# SQLAlchemy fires after_commit before it closes a savepoint, so a released one is still
+# nested when `commit_drain_timings` runs; this fake keeps it so until a test clears it.
 class SyncSession:
     """The sync session a drain's timing frames read: its info and open transactions."""
 
