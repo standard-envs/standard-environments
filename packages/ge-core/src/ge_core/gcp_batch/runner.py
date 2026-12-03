@@ -806,7 +806,7 @@ def main(argv: list[str] | None = None) -> int:
             runner_image=args.runner_image,
             source_build_gcp_registry_host=args.registry_host,
             stage=stage,
-            usage=UsageSampler(),
+            usage=UsageSampler(disk=args.work),
             limits=container_limits(os.environ),
         )
 

@@ -182,6 +182,8 @@ class ComputeUsageMeasurement(Base):
     )
     disk_used_gib: Mapped[int | None] = mapped_column(sa.Integer)
     disk_total_gib: Mapped[int | None] = mapped_column(sa.Integer)
+    #: The boot disk in use at its highest sample; NULL from a VM that predates it.
+    disk_peak_gib: Mapped[int | None] = mapped_column(sa.Integer)
     #: The container limits trials ran under; NULL is the task's declaration.
     limit_cpus: Mapped[int | None] = mapped_column(sa.Integer)
     limit_memory_mib: Mapped[int | None] = mapped_column(sa.Integer)

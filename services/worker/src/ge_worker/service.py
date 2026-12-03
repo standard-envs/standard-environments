@@ -275,7 +275,7 @@ from ge_core.bundle import (
 )
 from ge_core.config import GcpBatchSettings, RunnerEnvironment
 from ge_core.gcp_batch.handle import GcpBatchHandle
-from ge_core.gcp_batch.manifest import GRADER_PEAK, BatchPhase
+from ge_core.gcp_batch.manifest import AGENT_DISK_PEAK, GRADER_PEAK, BatchPhase
 from ge_core.gcp_batch.placement import (
     EligibleCandidate,
     PlacementConfigError,
@@ -414,6 +414,7 @@ from ge_worker.metering import (
     JobUsageMeter,
     close_job_attempts,
     close_terminal_attempts,
+    measured_agent_disk,
     measured_grader_peak,
 )
 from ge_worker.phases import (
@@ -2173,6 +2174,15 @@ class JobService:
         kwargs = {**spec.environment_kwargs, GRADER_PEAK: peak}
         return spec.model_copy(update={"environment_kwargs": kwargs})
 
+    async def _with_agent_disk(self, session: AsyncSession, spec: JobSpec) -> JobSpec:
+        """*spec* carrying the most disk its task's agent phases used, for the lane to
+        size the agent's boot disk from; its launch and its kept need both read it."""
+        peak = await measured_agent_disk(session, spec.harbor_job_config)
+        if peak is None:
+            return spec
+        kwargs = {**spec.environment_kwargs, AGENT_DISK_PEAK: peak}
+        return spec.model_copy(update={"environment_kwargs": kwargs})
+
     async def _resolve_decided_candidate(
         self, session: AsyncSession, group_id: UUID, decision: store.PlacementDecision
     ) -> int:
@@ -2931,6 +2941,7 @@ class JobService:
                 spec = await self._with_grader_peak(
                     session, spec, job.source_agent_job_id
                 )
+                spec = await self._with_agent_disk(session, spec)
             # Materialisation, credentials and placement take long enough for a
             # suspension to land; recheck right before the side effect (CodeRabbit).
             if await self._owner_suspended(session, job):
@@ -7052,6 +7063,8 @@ class JobService:
                     environment_kwargs=row.environment_kwargs,
                 )
             )
+            if spec is not None:
+                spec = await self._with_agent_disk(session, spec)
             await session.commit()
         if spec is None or derive is None:
             return

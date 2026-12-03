@@ -460,6 +460,23 @@ async def measured_grader_peak(
     return {"cores": float(cores), "memory_mib": int(memory)}
 
 
+async def measured_agent_disk(
+    session: AsyncSession, config: Mapping[str, Any] | None
+) -> int | None:
+    """The most boot disk, in GiB, any agent phase of this job's one task used, over
+    every agent and model; None for a job of several tasks or one never measured."""
+    task, _, _ = job_task_and_agent(config)
+    if task is None:
+        return None
+    m, a = ComputeUsageMeasurement, ComputeUsageAttempt
+    # Any run counts, failed or censored: a peak only ever raises the next disk.
+    return await session.scalar(
+        sa.select(sa.func.max(m.disk_peak_gib))
+        .join(a, a.attempt_id == m.attempt_id)
+        .where(m.task_digest == task, a.phase == "agent")
+    )
+
+
 def job_task_and_agent(
     config: Mapping[str, Any] | None,
 ) -> tuple[str | None, str | None, str | None]:

@@ -64,6 +64,7 @@ from ge_core.gcp_batch.handle import (
 )
 from ge_core.gcp_batch.machine_types import fit_to, launch_type
 from ge_core.gcp_batch.manifest import (
+    AGENT_DISK_PEAK,
     BUILT_AT_LABEL,
     GRADED_IN_PLACE,
     GRADER_PEAK,
@@ -119,6 +120,7 @@ from ge_core.gcp_batch.shape import (
     at_once_of,
     declared_task,
     grader_boot_disk_gb,
+    measured_boot_disk_gb,
     parse_host_kernel_min,
     parse_kernel_version,
     run_seconds,
@@ -3164,6 +3166,12 @@ class GcpBatchRunner:
             gpu=frozenset(gpu_shapes),
             boot_disk_gb=int(kwargs.get("disk_gb") or s.boot_disk_gb),
         )
+        # The most disk this task's agent phases used floors this agent's disk.
+        measured = measured_boot_disk_gb(
+            kwargs.get(AGENT_DISK_PEAK), cap=s.boot_disk_gb_max
+        )
+        if agent_runs and measured is not None:
+            boot_disk_gb = max(boot_disk_gb, measured)
         host_kernel_min = _max_kernel_min(
             derived.host_kernel_min, kwargs.get("host_kernel_min")
         )

@@ -8,6 +8,7 @@ import contextlib
 import json
 import logging
 import re
+import shutil
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from pathlib import Path
@@ -52,6 +53,9 @@ class PhaseUsage(BaseModel):
     trials_with_failed_collection: int = 0
     disk_used_gib: int | None = None
     disk_total_gib: int | None = None
+    #: The boot disk's used GiB at its highest sample, which catches a copy that fills
+    #: the disk between the three point reads behind `disk_used_gib` (3a9217b9).
+    disk_peak_gib: int | None = None
     #: The container limits trials ran under; None is the task's declaration.
     limit_cpus: int | None = None
     limit_memory_mib: int | None = None
@@ -181,12 +185,15 @@ class UsageSampler:
         *,
         docker: str = "docker",
         meminfo: Path = Path("/proc/meminfo"),
+        disk: Path = Path("/"),
         interval: float = SAMPLE_SECONDS,
         output: Callable[[list[str]], Awaitable[str]] = _output,
         lines: Callable[[list[str]], AsyncIterator[str]] = _lines,
     ) -> None:
-        """Read through *docker* and *meminfo* every *interval* seconds."""
+        """Read through *docker*, *meminfo* and the disk holding *disk* every *interval*
+        seconds."""
         self._docker, self._meminfo, self._interval = docker, meminfo, interval
+        self._disk = disk
         self._output, self._lines = output, lines
         self._usage = PhaseUsage(interval_seconds=interval)
         self._tasks: list[asyncio.Task[None]] = []
@@ -210,12 +217,15 @@ class UsageSampler:
         return self._usage
 
     async def sample(self) -> None:
-        """One reading: each trial's containers summed, and the VM's memory."""
+        """One reading: each trial's containers summed, the VM's memory and its disk."""
         usage = self._usage
         with contextlib.suppress(OSError, ValueError):
             if found := vm_memory_mib(self._meminfo.read_text()):
                 used, usage.vm_memory_total_mib = found
                 usage.vm_memory_peak_mib = max(usage.vm_memory_peak_mib or 0, used)
+        with contextlib.suppress(OSError):
+            disk_gib = shutil.disk_usage(self._disk).used // 1024**3
+            usage.disk_peak_gib = max(usage.disk_peak_gib or 0, disk_gib)
         try:
             listed = await self._output(
                 [

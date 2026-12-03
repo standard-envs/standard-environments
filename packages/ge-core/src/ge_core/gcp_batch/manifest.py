@@ -26,6 +26,9 @@ GRADED_IN_PLACE = "graded_in_place"
 #: Lane kwarg the worker stamps with a grader's measured `{"cores", "memory_mib"}`: the
 #: largest its task, agent and model reached at their declared limits.
 GRADER_PEAK = "grader_peak"
+#: Lane kwarg the worker stamps with the most boot disk, in GiB, any agent phase of the
+#: job's task used, over every agent and model.
+AGENT_DISK_PEAK = "agent_disk_peak_gib"
 #: Legacy inline payload accepted from older Batch launchers during rollout.
 SECRET_ENV_NAME = "GE_BATCH_SECRET_PAYLOAD"
 SECRET_VERSION_ENV_NAME = "GE_BATCH_SECRET_VERSION"

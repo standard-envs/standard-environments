@@ -134,6 +134,13 @@ def test_fallbacks_are_resized_not_left_too_small():
     ]  # a group's choice keeps its list
 
 
+def test_declared_storage_counts_twice():
+    """3a9217b9: a collected folder sits on the disk in the sandbox's layer and in
+    Harbor's host copy, so 40 GiB of declared storage needs 2 x 40 + 20 GB."""
+    task = declared_task(PAYMENTS.replace(b"storage_mb = 10240", b"storage_mb = 40960"))
+    assert boot_disk_gb(task, 0, default=50, cap=500) == 100
+
+
 def test_boot_disk_follows_the_image_bytes():
     """f7b5d84f's gitlab image is 72.4 GiB compressed against a 50 GB disk."""
     task = declared_task(PAYMENTS)
@@ -568,7 +575,9 @@ async def test_a_named_gpu_shape_still_sizes_the_cpu_grader(tmp_path, monkeypatc
     assert graders == ["e2-standard-8", "e2-standard-8"]
 
 
-async def _derived_disk(tmp_path, monkeypatch, toml: bytes, image_gib: int, **kwargs):
+async def _derived_disk(
+    tmp_path, monkeypatch, toml: bytes, image_gib: int, *, agent_runs=True, **kwargs
+):
     """The boot disk a submit settles for *toml* with one *image_gib* image."""
     from ge_core.gcp_batch.testing import FakeImages, Harness
 
@@ -589,35 +598,76 @@ async def _derived_disk(tmp_path, monkeypatch, toml: bytes, image_gib: int, **kw
     spec = h.spec(**kwargs)
     remote = "us-docker.pkg.dev/proj/ge/env@sha256:" + "a" * 64
     shape = await h.runner._submit_shape(
-        spec, ["sha256:" + "b" * 64], {"env:1": remote}, dict(spec.environment_kwargs)
+        spec,
+        ["sha256:" + "b" * 64],
+        {"env:1": remote},
+        dict(spec.environment_kwargs),
+        agent_runs=agent_runs,
     )
     return shape.boot_disk_gb
+
+
+async def test_a_measured_agent_disk_sizes_the_next_launch(tmp_path, monkeypatch):
+    """3a9217b9: a task whose agent phase used 80 GiB launched again on the 50 GB
+    default; its peak plus the OS reserve, 100 GB, sizes the launch and its need."""
+    from ge_core.gcp_batch.handle import GcpBatchHandle
+    from ge_core.gcp_batch.manifest import AGENT_DISK_PEAK
+    from ge_core.gcp_batch.testing import Harness
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", _reading(PAYMENTS)
+    )
+    h = Harness(tmp_path)
+    spec = h.spec(**{AGENT_DISK_PEAK: 80})
+    need = await h.runner.launch_need(spec)
+    handle = await h.launch(spec)
+    assert need is not None and handle.external_ref is not None
+    typed = GcpBatchHandle.model_validate_json(handle.external_ref)
+    assert need.boot_disk_gb == typed.boot_disk_gb == 100
+
+
+@pytest.mark.parametrize(
+    ("peak", "agent_runs", "disk"),
+    [(495, True, 500), (10, True, 50), (80, False, 50)],
+)
+async def test_a_measured_agent_disk_is_capped_and_never_shrinks(
+    tmp_path, monkeypatch, peak, agent_runs, disk
+):
+    """The floor stops at `boot_disk_gb_max`, never lowers the default, and a
+    regrade's grader-only launch, which runs no agent, keeps its own disk."""
+    from ge_core.gcp_batch.manifest import AGENT_DISK_PEAK
+
+    kwargs = {AGENT_DISK_PEAK: peak}
+    found = await _derived_disk(
+        tmp_path, monkeypatch, PAYMENTS, 0, agent_runs=agent_runs, **kwargs
+    )
+    assert found == disk
 
 
 async def test_a_named_boot_disk_is_never_below_what_the_task_needs(
     tmp_path, monkeypatch
 ):
     """#1785: a launch naming a 30 GB disk replaced the derived one; 30 GiB of images
-    and 10 GiB of storage need 2 x 30 + 10 + 20 = 90 GB."""
+    and 10 GiB of storage need 2 x 30 + 2 x 10 + 20 = 100 GB."""
     disk = await _derived_disk(tmp_path, monkeypatch, PAYMENTS, 30, disk_gb=30)
     assert disk == boot_disk_gb(declared_task(PAYMENTS), 30 * GIB, default=30, cap=500)
-    assert disk == 90
+    assert disk == 100
 
 
 async def test_a_named_boot_disk_above_the_need_is_kept(tmp_path, monkeypatch):
-    """A named 200 GB disk holds the 90 GB the task needs, so it stays."""
+    """A named 200 GB disk holds the 100 GB the task needs, so it stays."""
     assert await _derived_disk(tmp_path, monkeypatch, PAYMENTS, 30, disk_gb=200) == 200
 
 
 async def test_declared_storage_alone_sizes_the_boot_disk(tmp_path, monkeypatch):
     """#1785: with no image bytes the disk stayed at 50 GB, below a task declaring
-    100 GiB of storage; it now gets 100 + 20 GB."""
+    100 GiB of storage; it now gets 2 x 100 + 20 GB."""
     big = PAYMENTS.replace(b"storage_mb = 10240", b"storage_mb = 102400")
-    assert await _derived_disk(tmp_path, monkeypatch, big, 0) == 120
+    assert await _derived_disk(tmp_path, monkeypatch, big, 0) == 220
 
 
 async def test_a_quota_check_reads_the_disk_the_launch_gives(tmp_path, monkeypatch):
-    """A group's quota check reads the disk the launch gives, 120 GB for 100 GiB of
+    """A group's quota check reads the disk the launch gives, 220 GB for 100 GiB of
     declared storage, before submit and from the handle after."""
     from ge_core.gcp_batch.handle import GcpBatchHandle
     from ge_core.gcp_batch.testing import Harness
@@ -633,8 +683,8 @@ async def test_a_quota_check_reads_the_disk_the_launch_gives(tmp_path, monkeypat
     handle = await h.launch(spec)
     assert need is not None and handle.external_ref is not None
     typed = GcpBatchHandle.model_validate_json(handle.external_ref)
-    assert need.boot_disk_gb == typed.boot_disk_gb == 120
-    assert await h.runner.handle_boot_disk(spec.job_id) == 120
+    assert need.boot_disk_gb == typed.boot_disk_gb == 220
+    assert await h.runner.handle_boot_disk(spec.job_id) == 220
 
 
 async def test_a_quota_check_prices_the_type_the_launch_sizes_to(tmp_path, monkeypatch):
@@ -1220,7 +1270,7 @@ def test_a_built_verifier_phase_gets_four_times_its_image_bytes():
     task = declared_task(DIFFUSIONDPO)
     assert task.builds_verifier
     images = int((6.67 + 6.24) * GIB)
-    assert boot_disk_gb(task, images, default=50, cap=500) == 82
+    assert boot_disk_gb(task, images, default=50, cap=500) == 92
 
 
 def test_a_verifier_environment_without_a_mode_is_built_like_harbor_infers():
@@ -1252,7 +1302,7 @@ def test_a_prebuilt_verifier_keeps_twice_its_image_bytes():
         DIFFUSIONDPO.replace(b"network_mode", b'docker_image = "g:1"\nnetwork_mode', 1)
     )
     assert not task.builds_verifier
-    assert boot_disk_gb(task, 13 * GIB, default=50, cap=500) == 56
+    assert boot_disk_gb(task, 13 * GIB, default=50, cap=500) == 66
 
 
 #: A 2-CPU, 4 GiB task: most Batch trials declare 2 CPUs (1,792 of 4,120, 2026-11-01).

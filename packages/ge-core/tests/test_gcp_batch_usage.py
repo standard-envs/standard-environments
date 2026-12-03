@@ -4,8 +4,9 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -85,6 +86,32 @@ async def test_a_trials_containers_are_summed_and_its_peak_kept(tmp_path: Path):
     assert usage.trial_cpu_peak_cores == 2.0
     assert usage.samples == 2
     assert (usage.vm_memory_peak_mib, usage.vm_memory_total_mib) == (21495, 126271)
+
+
+async def test_the_boot_disks_peak_is_kept_between_point_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """3a9217b9: a host copy filled the disk between the phase's point reads, so each
+    sample reads the disk; a failed read skips only that reading."""
+    readings: Iterator[int | OSError] = iter([30, 49, OSError("gone"), 12])
+
+    def disk_usage(path: Path) -> SimpleNamespace:
+        """One reading of the disk holding *path*, in GiB."""
+        assert path == tmp_path
+        found = next(readings)
+        if isinstance(found, OSError):
+            raise found
+        return SimpleNamespace(used=found * 1024**3)
+
+    async def nothing(_args: list[str]) -> str:
+        """No trial is running."""
+        return ""
+
+    monkeypatch.setattr("ge_core.gcp_batch.usage.shutil.disk_usage", disk_usage)
+    sampler = UsageSampler(meminfo=tmp_path / "missing", disk=tmp_path, output=nothing)
+    for _ in range(4):
+        await sampler.sample()
+    assert (await sampler.stop()).disk_peak_gib == 49
 
 
 @pytest.mark.parametrize(

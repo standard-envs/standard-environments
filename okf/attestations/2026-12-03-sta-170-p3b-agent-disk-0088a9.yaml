@@ -1,0 +1,49 @@
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T00:55:49.393392Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because gcp_batch/manifest.py gained the AGENT_DISK_PEAK lane kwarg; searched each note for grader_peak, agent_disk, disk_peak and boot disk with no match, so none describes the lane's sizing kwargs; the notes were not re-read."
+  details: "manifest.py adds AGENT_DISK_PEAK beside GRADER_PEAK; no fact these notes state changed."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T00:55:49.393392Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because gcp_batch/manifest.py gained the AGENT_DISK_PEAK lane kwarg; searched each note for grader_peak, agent_disk, disk_peak and boot disk with no match, so none describes the lane's sizing kwargs; the notes were not re-read."
+  details: "manifest.py adds AGENT_DISK_PEAK beside GRADER_PEAK; no fact these notes state changed."
+- note: "okf/architectures/source-image-approval.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T00:55:49.393392Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because gcp_batch/manifest.py gained the AGENT_DISK_PEAK lane kwarg; searched each note for grader_peak, agent_disk, disk_peak and boot disk with no match, so none describes the lane's sizing kwargs; the notes were not re-read."
+  details: "manifest.py adds AGENT_DISK_PEAK beside GRADER_PEAK; no fact these notes state changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T00:55:51.012476Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because docs_seed/run-setup.json changed; searched the note for run-setup and boot disk: it says the Run setup boot disk row is not part of its slice (line 94); the rest was not re-read."
+  details: "Run setup's boot disk row now names twice storage_mb and the measured floor."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T00:55:52.632264Z"
+  kind: reread
+  status: pass
+  method: "Re-read the VM Provisioning boot-disk paragraphs and the usage.json sampling paragraph against shape.boot_disk_gb, shape.measured_boot_disk_gb, GcpBatchRunner._submit_shape and usage.UsageSampler.sample; other sections not re-read."
+  details: "Declared storage counts twice; a task's largest agent-phase disk peak + 20 GB floors its next agent disk; the sampler records disk_peak_gib."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T00:55:54.236757Z"
+  kind: reread
+  status: pass
+  method: "Re-read the measurement-row and measured_grader_peak paragraph against metering._record_measurement, measured_agent_disk and the ComputeUsageMeasurement table; other sections not re-read."
+  details: "Rows keep disk_peak_gib; measured_agent_disk takes the max agent-phase peak of the task over every agent and model."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-170-p3b-agent-disk"
+  at: "2026-12-03T00:55:55.911805Z"
+  kind: reread
+  status: pass
+  method: "Re-read the run-group placement passage on grader_peak stamping and _keep_launch_need against JobService._with_agent_disk, _keep_launch_need and the launch call site; other sections not re-read."
+  details: "The worker stamps agent_disk_peak_gib at launch and on each child's kept launch need."

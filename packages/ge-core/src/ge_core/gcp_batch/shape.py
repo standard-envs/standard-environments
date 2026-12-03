@@ -28,6 +28,9 @@ BOOT_DISK_IMAGE_FACTOR = 2
 #: A grader that builds its verifier on the VM unpacks and builds on top: six such jobs
 #: filled 50-56 GB at 2x (diffusiondpo, shell_010, mlflow; 2026-10-29/30).
 BOOT_DISK_BUILT_VERIFIER_FACTOR = 4
+#: Declared storage sits on the disk twice at the collection peak: the sandbox's layer
+#: and Harbor's host copy; trial 3a9217b9 filled its 50 GB disk on 2026-12-01.
+BOOT_DISK_STORAGE_FACTOR = 2
 BOOT_DISK_OS_GIB = 20
 #: A grader stores the agent tree, then Harbor's regrade copies its /app again; a full
 #: 50 GB disk lost trial 3a9217b9's /app on 2026-12-01.
@@ -399,7 +402,7 @@ def boot_disk_gb(
     task: DeclaredTask, image_bytes: int, *, default: int, cap: int
 ) -> int:
     """The boot disk: twice the image bytes (four times when the verifier is built on
-    the VM) plus declared storage and the OS reserve.
+    the VM) plus twice the declared storage and the OS reserve.
 
     Never below *default*; above *cap* raises ValueError."""
     factor = (
@@ -408,7 +411,9 @@ def boot_disk_gb(
         else BOOT_DISK_IMAGE_FACTOR
     )
     wanted = math.ceil(
-        factor * image_bytes / GIB + task.storage_mib / 1024 + BOOT_DISK_OS_GIB
+        factor * image_bytes / GIB
+        + BOOT_DISK_STORAGE_FACTOR * task.storage_mib / 1024
+        + BOOT_DISK_OS_GIB
     )
     if wanted > cap:
         raise ValueError(
@@ -428,6 +433,14 @@ def grader_boot_disk_gb(agent_disk: int, tree_bytes: int, *, cap: int) -> int | 
     # can still fit.
     wanted = min(agent_disk + extra, cap)
     return wanted if wanted > agent_disk else None
+
+
+def measured_boot_disk_gb(peak_gib: object, *, cap: int) -> int | None:
+    """The disk an agent phase gets after its task's agent phases used *peak_gib*: that
+    plus the OS reserve, at most *cap*; None without a measured peak."""
+    if not isinstance(peak_gib, int) or isinstance(peak_gib, bool):
+        return None
+    return min(peak_gib + BOOT_DISK_OS_GIB, cap)
 
 
 def legacy_mb(env: Mapping[str, Any], key: str) -> int:
