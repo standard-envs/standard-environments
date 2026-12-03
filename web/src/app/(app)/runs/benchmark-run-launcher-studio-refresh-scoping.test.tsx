@@ -440,4 +440,62 @@ describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /*
       h.cleanup();
     }
   });
+
+  it("does not let a removed sibling model on the same endpoint block launching an unresolved renamed alias", /** Resolving an unresolved renamed alias against fresh detail must ignore a removed sibling model's unverified marker on the same endpoint. */ async () => {
+    const nemotronA = "sh-1a2b3c4d-nemotron";
+    const nemotronB = "sh-1a2b3c4d-nemotron-q8";
+    const h = setupStudioHarness({
+      detailMode: "held",
+      pick: "judge",
+      initialJudgeAliases: [PREVIOUS_ALIAS, nemotronA, nemotronB],
+      taskCount: 1,
+    });
+    const nemotronOld = {
+      ...h.oldModel, model_id: "nemotron", display_name: "Nemotron",
+      gateway_alias: nemotronA, harbor_model_name: `openai/${nemotronA}`, judge_certified: true,
+    };
+    const nemotronRenamed = {
+      ...nemotronOld, gateway_alias: nemotronB, harbor_model_name: `openai/${nemotronB}`,
+      judge_certified: true, load_options: { ...nemotronOld.load_options, gguf_variant: "Q8_0" },
+    };
+    const twoModelDisplay = { ...h.oldDisplay, models: [h.oldModel, nemotronOld] };
+    const renamedWithoutMuse = { ...h.oldDisplay, models: [nemotronRenamed] };
+    h.zero.mockReturnValue([{
+      endpointId: ENDPOINT_ID, userId: "dev-contributor", createdAt: Date.parse(CREATED_AT), revokedAt: null,
+      status: "connected", lastSeenAt: null, label: null, display: twoModelDisplay,
+    }]);
+    let detailCalls = 0;
+    const previousFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", /** Fail muse's standalone detail read, then return fresh detail with only nemotronB present. */ (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith(`/settings/endpoints/${ENDPOINT_ID}`) && init?.method === "GET") {
+        detailCalls += 1;
+        if (detailCalls === 1) {
+          return Promise.resolve(Response.json({ detail: "Could not read the Studio endpoint." }, { status: 503 }));
+        }
+        return Promise.resolve(Response.json({
+          ...renamedWithoutMuse, endpoint_id: ENDPOINT_ID, created_at: CREATED_AT,
+          last_seen_at: null, revoked_at: null, status: "connected",
+        }));
+      }
+      return previousFetch(input, init);
+    });
+    try {
+      await h.renderLauncher();
+      await h.editStudioSettings();
+      await act(/** Run a failing standalone manual save on muse so ep-1:muse stays in unverifiedStudioModels. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+      });
+      expect(detailCalls).toBe(1);
+      await act(/** Pick nemotron's renamed alias before Zero catches up from nemotronA to nemotronB. */ async () => {
+        fireEvent.change(screen.getByRole("combobox", { name: /^judge model/i }), { target: { value: nemotronB } });
+      });
+      await act(/** Launch must verify nemotronB from fresh detail without throwing over removed muse. */ async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Launch run group" }));
+      });
+      expect(detailCalls).toBe(2);
+      expect(h.submit).toHaveBeenCalledOnce();
+    } finally {
+      h.cleanup();
+    }
+  });
 });

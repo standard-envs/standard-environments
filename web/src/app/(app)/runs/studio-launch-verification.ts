@@ -1,5 +1,5 @@
 import type { EndpointModel, ModelEndpoint, RunTargetSelection } from "@/contracts";
-import { findStudioLoadModel, isSelfHostedAlias } from "@/lib/self-hosted";
+import { isSelfHostedAlias } from "@/lib/self-hosted";
 
 export interface SupersededStudioRefresh {
   readonly endpointId: string;
@@ -89,36 +89,61 @@ function endpointPrefix(endpointId: string): string {
   return endpointId.replace(/-/g, "").slice(0, 8).toLowerCase();
 }
 
-/** Build a predicate matching only Studio models used by the captured launch targets and judge. */
+/** Return true when *endpoint* already contains every alias in *aliases*. */
+function endpointHasAllAliases(
+  endpoint: ModelEndpoint | undefined,
+  aliases: ReadonlySet<string>,
+): boolean {
+  if (!endpoint) return false;
+  for (const alias of aliases) {
+    if (!endpoint.models.some(/** Match model alias on verified endpoint detail. */ (model) => model.gatewayAlias === alias)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Build direct model and unresolved-alias matchers for the captured launch targets and judge. */
 function buildLaunchStudioMatcher(
   launchAliases: ReadonlySet<string>,
   endpointSnapshots: readonly (readonly ModelEndpoint[])[],
 ) {
   const launchModelKeys = new Set<string>();
-  const unresolvedEndpointPrefixes = new Set<string>();
+  const unresolvedAliasesByPrefix = new Map<string, Set<string>>();
   for (const alias of launchAliases) {
     let matched = false;
     for (const snapshot of endpointSnapshots) {
-      const match = findStudioLoadModel(snapshot, alias);
-      if (match) {
-        launchModelKeys.add(`${match.endpointId}:${match.model.modelId}`);
+      for (const endpoint of snapshot) {
+        const model = endpoint.models.find(/** Match any self-hosted alias already present in the snapshot. */ (candidate) => candidate.gatewayAlias === alias);
+        if (!model) continue;
         matched = true;
+        if (model.loadOptions) launchModelKeys.add(`${endpoint.id}:${model.modelId}`);
       }
     }
     // A roster or judge catalog can expose a renamed Studio alias before the endpoint feed catches up.
     if (!matched && isSelfHostedAlias(alias)) {
-      unresolvedEndpointPrefixes.add(alias.slice(3, 11));
+      const prefix = alias.slice(3, 11);
+      const set = unresolvedAliasesByPrefix.get(prefix) ?? new Set<string>();
+      set.add(alias);
+      unresolvedAliasesByPrefix.set(prefix, set);
     }
   }
-  /** True when a Studio refresh entry targets a model used by this launch. */
-  return (endpointId: string, modelId: string, aliases: Iterable<string>): boolean => {
+  /** True when a Studio refresh entry directly targets a model used by this launch. */
+  const usesLaunchStudioModel = (
+    endpointId: string,
+    modelId: string,
+    aliases: Iterable<string>,
+  ): boolean => {
     if (launchModelKeys.has(`${endpointId}:${modelId}`)) return true;
-    if (unresolvedEndpointPrefixes.has(endpointPrefix(endpointId))) return true;
     for (const alias of aliases) {
       if (launchAliases.has(alias)) return true;
     }
     return false;
   };
+  /** Return unresolved self-hosted launch aliases whose 8-hex prefix matches *endpointId*. */
+  const unresolvedAliasesForEndpoint = (endpointId: string): ReadonlySet<string> | undefined =>
+    unresolvedAliasesByPrefix.get(endpointPrefix(endpointId));
+  return { usesLaunchStudioModel, unresolvedAliasesForEndpoint };
 }
 
 /** Save mounted Studio forms, await matching refreshes, and concurrently re-verify unverified models. */
@@ -160,18 +185,30 @@ export async function verifyLaunchStudioRefreshes(options: {
   ]);
   const launchAliases = new Set(launchAliasGroups.flat());
   const currentRestEndpoints = freshRestEndpoints();
-  const usesLaunchStudioModel = buildLaunchStudioMatcher(
+  const { usesLaunchStudioModel, unresolvedAliasesForEndpoint } = buildLaunchStudioMatcher(
     launchAliases,
     currentRestEndpoints ? [endpoints, currentRestEndpoints] : [endpoints],
   );
   await saveModelSettings(launchAliasGroups);
+  const unresolvedEndpointsToVerify = new Set<string>();
   for (;;) {
-    const matching = [...pendingStudioRefreshes].filter(
-      /** Keep only pending refreshes for Studio models used by this launch. */
-      (entry) => usesLaunchStudioModel(entry.endpointId, entry.modelId, [entry.gatewayAlias]),
-    );
-    if (matching.length === 0) break;
-    await Promise.all(matching.map(/** Propagate any rejection from a matching pending refresh. */ (entry) => entry.promise));
+    const directPending: PendingStudioRefresh[] = [];
+    const unresolvedPending: PendingStudioRefresh[] = [];
+    for (const entry of pendingStudioRefreshes) {
+      if (usesLaunchStudioModel(entry.endpointId, entry.modelId, [entry.gatewayAlias])) {
+        directPending.push(entry);
+      } else if (unresolvedAliasesForEndpoint(entry.endpointId)) {
+        unresolvedPending.push(entry);
+        unresolvedEndpointsToVerify.add(entry.endpointId);
+      }
+    }
+    if (directPending.length === 0 && unresolvedPending.length === 0) break;
+    await Promise.all([
+      ...directPending.map(/** Propagate any rejection from a directly matched pending refresh. */ (entry) => entry.promise),
+      ...(unresolvedPending.length > 0
+        ? [Promise.allSettled(unresolvedPending.map(/** Wait for endpoint-wide pending refreshes without letting an unrelated sibling reject launch. */ (entry) => entry.promise))]
+        : []),
+    ]);
   }
   if (stale()) return false;
   for (const [key, failure] of save.failedRefreshes) {
@@ -179,16 +216,22 @@ export async function verifyLaunchStudioRefreshes(options: {
     if (usesLaunchStudioModel(failure.endpointId, failure.modelId, failure.previousAliases)) {
       throw failure.error;
     }
+    if (unresolvedAliasesForEndpoint(failure.endpointId)) {
+      unresolvedEndpointsToVerify.add(failure.endpointId);
+    }
   }
   const mergedPending = new Map<string, SupersededStudioRefresh>();
   for (const source of [save.superseded, unverifiedStudioModels]) {
     for (const [key, entry] of source) {
       if (save.verifiedModels.has(key)) continue;
-      if (!usesLaunchStudioModel(entry.endpointId, entry.modelId, entry.previousAliases)) continue;
-      const existing = mergedPending.get(key)
-        ?? { endpointId: entry.endpointId, modelId: entry.modelId, previousAliases: new Set<string>() };
-      for (const alias of entry.previousAliases) existing.previousAliases.add(alias);
-      mergedPending.set(key, existing);
+      if (usesLaunchStudioModel(entry.endpointId, entry.modelId, entry.previousAliases)) {
+        const existing = mergedPending.get(key)
+          ?? { endpointId: entry.endpointId, modelId: entry.modelId, previousAliases: new Set<string>() };
+        for (const alias of entry.previousAliases) existing.previousAliases.add(alias);
+        mergedPending.set(key, existing);
+      } else if (unresolvedAliasesForEndpoint(entry.endpointId)) {
+        unresolvedEndpointsToVerify.add(entry.endpointId);
+      }
     }
   }
   const pendingByEndpoint = new Map<string, SupersededStudioRefresh[]>();
@@ -196,6 +239,11 @@ export async function verifyLaunchStudioRefreshes(options: {
     const list = pendingByEndpoint.get(entry.endpointId) ?? [];
     list.push(entry);
     pendingByEndpoint.set(entry.endpointId, list);
+  }
+  for (const endpointId of unresolvedEndpointsToVerify) {
+    const unresolvedAliases = unresolvedAliasesForEndpoint(endpointId);
+    if (!unresolvedAliases || endpointHasAllAliases(save.endpoints.get(endpointId), unresolvedAliases)) continue;
+    if (!pendingByEndpoint.has(endpointId)) pendingByEndpoint.set(endpointId, []);
   }
   if (pendingByEndpoint.size > 0) {
     const fetchedEndpoints = await Promise.all(
@@ -211,12 +259,29 @@ export async function verifyLaunchStudioRefreshes(options: {
     if (stale()) return false;
     for (const { endpointId, entries, current } of fetchedEndpoints) {
       const liveEndpoint = endpoints.find(/** Match this endpoint in the current render snapshot. */ (endpoint) => endpoint.id === endpointId);
-      applyEndpointDetail(current, save, entries.map(/** Pair each unverified model with its current live snapshot if present. */ (entry) => ({
+      const unresolvedAliases = unresolvedAliasesForEndpoint(endpointId);
+      const reconcileSpecs: ReconcileModelSpec[] = entries.map(/** Pair each directly matched unverified model with its live snapshot if present. */ (entry) => ({
         modelId: entry.modelId,
         liveModel: liveEndpoint?.models.find(/** Match the model in the live snapshot. */ (model) => model.modelId === entry.modelId),
         extraPreviousAliases: [...entry.previousAliases],
         requirePresent: true,
-      })));
+      }));
+      if (unresolvedAliases) {
+        const coveredModelIds = new Set(entries.map(/** Track directly matched model ids already scheduled for reconciliation. */ (entry) => entry.modelId));
+        for (const model of current.models) {
+          if (!unresolvedAliases.has(model.gatewayAlias) || coveredModelIds.has(model.modelId)) continue;
+          reconcileSpecs.push({
+            modelId: model.modelId,
+            liveModel: liveEndpoint?.models.find(/** Match the renamed model in the live snapshot if present. */ (candidate) => candidate.modelId === model.modelId),
+            extraPreviousAliases: [],
+            requirePresent: true,
+          });
+        }
+      }
+      applyEndpointDetail(current, save, reconcileSpecs);
+      if (unresolvedAliases && !endpointHasAllAliases(current, unresolvedAliases)) {
+        throw new Error("The Studio model is no longer available on this endpoint. Review the selection and retry launch.");
+      }
     }
   }
   if (stale()) return false;
