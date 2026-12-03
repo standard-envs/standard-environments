@@ -5,3 +5,17 @@
   status: unknown
   method: "Dependency-only: Searched the note for settings-credentials-self-hosted-servers-studio-launch, 'refuses to continue', and the owned-endpoint launch read. It names other credentials paragraphs and says an interrupted Studio load is shown after its reservation expires. It does not restate that launch read. The rest of the note was not read."
   details: "The Servers guide names the prefix-only sibling exception. This note does not restate that sentence."
+- note: "okf/architectures/run-submission.md"
+  by: "agent8"
+  at: "2026-12-03T19:13:31.629488Z"
+  kind: reread
+  status: pass
+  method: "Read the Studio reconciliation paragraph that names studio-launch-verification.ts (the pending-refresh, Retry, and concurrent refetch sentences, plus the new prefix-only and missing-alias sentences). The rest of the note was not read."
+  details: "A prefix-only sibling read no longer refuses a launch another server confirms, and a still-missing alias is read again on the next launch."
+- note: "okf/architectures/task-qa.md"
+  by: "agent8"
+  at: "2026-12-03T19:13:33.179782Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for benchmark-run-launcher, studio-launch-verification, and Studio reconciliation. The launcher path appears only in the covers list. The note does not restate the launch read. The rest of the note was not read."
+  details: "The launcher change does not alter Task QA conversations."
