@@ -603,7 +603,7 @@ export function useDataset(datasetId: string, devUserId: string) {
   });
 }
 
-/** Apply the retry policy configured for this read. */
+/** Preserve per-query overrides when a feature rules out retrying one of its own errors. */
 function configuredQueryRetry(client: QueryClient, queryKey: readonly unknown[], failures: number, error: Error): boolean {
   const { retry = 3 } = client.defaultQueryOptions({ queryKey });
   return typeof retry === "function" ? retry(failures, error) : retry === true || (retry !== false && failures < retry);
