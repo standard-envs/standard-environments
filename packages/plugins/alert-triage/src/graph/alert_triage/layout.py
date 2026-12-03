@@ -1,7 +1,7 @@
 """Where the trusted step and the sandboxed roles meet: names in a role's HOME and its report folder."""
 
 #: What a child process inherits; a credential reaches one only through its own variable.
-PASSED_TO_CHILD = ("PATH", "HOME", "LANG", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS")
+PASSED_TO_CHILD = ("PATH", "HOME", "LANG", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "COREPACK_HOME")
 
 #: The plugin's roles, in the order its manifest runs them.
 ROLE_TRIAGE = "triage"

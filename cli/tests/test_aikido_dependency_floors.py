@@ -10,6 +10,7 @@ import subprocess
 import tarfile
 import tomllib
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 from packaging.version import Version
@@ -274,16 +275,21 @@ def test_every_node_pin_follows_nvmrc() -> None:
 
 
 def test_plugin_run_build_uses_the_web_pnpm_integrity_pin() -> None:
-    """Require the shared Corepack locator in the plugin image before pnpm runs."""
+    """Require the shared Corepack locator and cache in the plugin image."""
+    from ge_core.plugin_exec import SANDBOX_COREPACK_HOME
+
     manifest = ROOT / "web/package.json"
     locator = json.loads(manifest.read_text())["packageManager"]
     assert re.fullmatch(r"pnpm@\d+\.\d+\.\d+\+sha512\.[0-9a-f]{128}", locator)
     dockerfile = (ROOT / "images/plugin-run/Dockerfile").read_text()
+    env_match = re.search(r"^ENV COREPACK_HOME=(\S+)$", dockerfile, re.M)
+    assert env_match is not None and env_match.group(1) == SANDBOX_COREPACK_HOME
     assert "source=pnpm-package.json,target=/opt/pnpm-package.json" in dockerfile
     assert 'require("/opt/pnpm-package.json").packageManager' in dockerfile
-    assert dockerfile.index(
-        'corepack install --global "$pnpm_release"'
-    ) < dockerfile.index("pnpm --version")
+    install_idx = dockerfile.index('corepack install --global "$pnpm_release"')
+    assert env_match.start() < install_idx
+    chmod_idx = dockerfile.index('chmod -R a+rX "$COREPACK_HOME"')
+    assert install_idx < chmod_idx < dockerfile.index("pnpm --version")
 
 
 @pytest.mark.parametrize(
@@ -311,11 +317,21 @@ def test_plugin_run_validates_pnpm_integrity(locator: str, status: int) -> None:
     assert result.returncode == status, result.stderr
 
 
-@pytest.mark.parametrize("matching", [True, False], ids=["matching", "wrong-hash"])
-def test_plugin_run_corepack_checks_downloaded_pnpm_integrity(
-    tmp_path: Path, matching: bool
-) -> None:
-    """Run the image's install command through bundled Corepack with offline bytes."""
+class _OfflineCorepack(NamedTuple):
+    """Result and paths from running the image's `corepack install` offline."""
+
+    release: str
+    locator: str
+    expected: str
+    digest: str
+    url: str
+    cache: Path
+    env: dict[str, str]
+    result: subprocess.CompletedProcess[str]
+
+
+def _install_offline_corepack(tmp_path: Path, *, matching: bool) -> _OfflineCorepack:
+    """Run the image's `corepack install` against an offline pnpm tarball."""
     release = (ROOT / ".nvmrc").read_text().strip()
     data = Path(
         os.environ.get("MISE_DATA_DIR")
@@ -366,6 +382,8 @@ def test_plugin_run_corepack_checks_downloaded_pnpm_integrity(
         "  fs.appendFileSync(process.env.TEST_REQUESTS, String(input) + '\\n');\n"
         "  if (String(input) !== process.env.TEST_URL)\n"
         "    throw new Error('Unexpected offline Corepack request: ' + input);\n"
+        "  if (process.env.TEST_FAIL_FETCH === '1')\n"
+        "    throw new Error('Network disabled after install: ' + input);\n"
         "  return new Response(fs.readFileSync(process.env.TEST_PACKAGE));\n"
         "};\n"
     )
@@ -377,6 +395,19 @@ def test_plugin_run_corepack_checks_downloaded_pnpm_integrity(
     )
     url = f"https://registry.npmjs.org/pnpm/-/pnpm-{version}.tgz"
     cache = tmp_path / "corepack"
+    env = {
+        "PATH": os.defpath,
+        "COREPACK_HOME": str(cache),
+        "COREPACK_DEFAULT_TO_LATEST": "0",
+        "COREPACK_ENV_FILE": "0",
+        "TEST_NODE": str(node),
+        "TEST_COREPACK": str(corepack.resolve()),
+        "TEST_SHIM": str(shim),
+        "TEST_ARGS": str(tmp_path / "args.json"),
+        "TEST_REQUESTS": str(tmp_path / "requests"),
+        "TEST_PACKAGE": str(package),
+        "TEST_URL": url,
+    }
     result = subprocess.run(
         [
             "/bin/sh",
@@ -389,39 +420,94 @@ def test_plugin_run_corepack_checks_downloaded_pnpm_integrity(
             locator,
         ],
         cwd=tmp_path,
-        env={
-            "PATH": os.defpath,
-            "COREPACK_HOME": str(cache),
-            "COREPACK_DEFAULT_TO_LATEST": "0",
-            "COREPACK_ENV_FILE": "0",
-            "TEST_NODE": str(node),
-            "TEST_COREPACK": str(corepack.resolve()),
-            "TEST_SHIM": str(shim),
-            "TEST_ARGS": str(tmp_path / "args.json"),
-            "TEST_REQUESTS": str(tmp_path / "requests"),
-            "TEST_PACKAGE": str(package),
-            "TEST_URL": url,
-        },
+        env=env,
         capture_output=True,
         text=True,
         check=False,
     )
+    return _OfflineCorepack(
+        release=release,
+        locator=locator,
+        expected=expected,
+        digest=digest,
+        url=url,
+        cache=cache,
+        env=env,
+        result=result,
+    )
+
+
+@pytest.mark.parametrize("matching", [True, False], ids=["matching", "wrong-hash"])
+def test_plugin_run_corepack_checks_downloaded_pnpm_integrity(
+    tmp_path: Path, matching: bool
+) -> None:
+    """Run the image's install command through bundled Corepack with offline bytes."""
+    run = _install_offline_corepack(tmp_path, matching=matching)
+    result, cache = run.result, run.cache
     output = result.stdout + result.stderr
     (tmp_path / "corepack-output.txt").write_text(output)
     assert json.loads((tmp_path / "args.json").read_text()) == {
-        "node": release,
-        "args": ["install", "--global", locator],
+        "node": run.release,
+        "args": ["install", "--global", run.locator],
     }
-    assert (tmp_path / "requests").read_text().splitlines() == [url]
+    assert (tmp_path / "requests").read_text().splitlines() == [run.url]
     if matching:
         assert result.returncode == 0, result.stderr
         assert json.loads((cache / "lastKnownGood.json").read_text()) == {
-            "pnpm": locator.removeprefix("pnpm@")
+            "pnpm": run.locator.removeprefix("pnpm@")
         }
     else:
         assert result.returncode != 0
-        assert f"Mismatch hashes. Expected {expected}, got {digest}" in output
+        assert f"Mismatch hashes. Expected {run.expected}, got {run.digest}" in output
         assert not (cache / "lastKnownGood.json").exists()
+
+
+def test_plugin_run_corepack_cache_runs_read_only_across_homes(tmp_path: Path) -> None:
+    """A read-only `COREPACK_HOME` serves another `HOME` offline; unsetting it fails."""
+    run = _install_offline_corepack(tmp_path, matching=True)
+    assert run.result.returncode == 0, run.result.stderr
+    cache, requests = run.cache, tmp_path / "requests"
+    requests.write_text("")
+    other_home = tmp_path / "triage-home"
+    other_home.mkdir()
+    nodes = [cache, *cache.rglob("*")]
+    for entry in reversed(nodes):
+        entry.chmod(0o555 if entry.is_dir() else 0o444)
+    try:
+        base_env = {**run.env, "HOME": str(other_home), "TEST_FAIL_FETCH": "1"}
+        cmd = [
+            base_env["TEST_NODE"],
+            "--require",
+            base_env["TEST_SHIM"],
+            base_env["TEST_COREPACK"],
+            "pnpm",
+            "--version",
+        ]
+        shared = subprocess.run(
+            cmd,
+            cwd=other_home,
+            env=base_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert shared.returncode == 0, shared.stderr
+        assert shared.stdout.strip() == "fixture pnpm"
+        assert requests.read_text() == ""
+
+        no_shared_env = {k: v for k, v in base_env.items() if k != "COREPACK_HOME"}
+        missing = subprocess.run(
+            cmd,
+            cwd=other_home,
+            env=no_shared_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert missing.returncode != 0
+    finally:
+        for entry in nodes:
+            entry.chmod(0o755 if entry.is_dir() else 0o644)
 
 
 def test_the_zero_client_and_zero_cache_are_one_version() -> None:

@@ -560,6 +560,19 @@ def test_headless_claude_waits_for_its_background_agents(tmp_path: Path) -> None
     assert env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] == "0"
 
 
+def test_child_env_forwards_corepack_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`child_env` preserves `COREPACK_HOME` so sandboxed CLIs keep the shared cache."""
+    claude = pinned_clis.pinned_cli("claude-code")
+    assert claude is not None
+    monkeypatch.setenv("COREPACK_HOME", "/opt/corepack")
+
+    env = child_env(claude, tmp_path)
+
+    assert env["COREPACK_HOME"] == "/opt/corepack"
+
+
 def test_the_sweep_removes_only_stale_cli_homes(tmp_path: Path) -> None:
     """A dead process's home goes; a live call's home and other files stay."""
     root = tmp_path / "cli-homes"

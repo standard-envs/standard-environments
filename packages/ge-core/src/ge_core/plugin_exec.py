@@ -110,8 +110,21 @@ def sandbox_launcher() -> Launcher:
     return DockerSandbox(image) if image else SANDBOX
 
 
-#: The sandbox inherits no environment, so the CLI's PATH is set explicitly.
+#: The sandbox inherits no env; PATH and `/opt/corepack` are explicit (review note:
+#: every sandbox runs in `images/plugin-run`, where `/opt/corepack` is world-readable).
 SANDBOX_PATH = "/usr/local/bin:/usr/bin:/bin"
+SANDBOX_COREPACK_HOME = "/opt/corepack"
+
+
+def sandbox_env(cli: PinnedCli, home: Path) -> dict[str, str]:
+    """Build sandbox env: `child_env` plus explicit PATH and Corepack cache."""
+    return {
+        **child_env(cli, home),
+        "PATH": SANDBOX_PATH,
+        "COREPACK_HOME": SANDBOX_COREPACK_HOME,
+    }
+
+
 #: Where a run's HOME and logs go: the sandbox refuses to bind-mount `/root`, `/home`
 #: and `/var/lib` sources, and takes `/work` (probed 2026-10-12).
 WORK_DIR = Path("/work/plugin-run")
@@ -1774,7 +1787,7 @@ async def _run_role(
             shutil.copytree(staged, inputs, symlinks=True)
     out = home / found.report.folder
     out.mkdir()
-    env = {**child_env(role.row, home), "PATH": SANDBOX_PATH}
+    env = sandbox_env(role.row, home)
     env.update(
         routed_env(
             run,
@@ -1984,7 +1997,7 @@ async def _finish_role(
                 "order": str(order_path),
                 "inputs": str(check_inputs),
             }
-            check_env = {**child_env(role.row, check_home), "PATH": SANDBOX_PATH}
+            check_env = sandbox_env(role.row, check_home)
         if first:
             failed = await final_check(
                 found,

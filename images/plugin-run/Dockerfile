@@ -45,6 +45,7 @@ ARG MISE_SHA256=941d8f0ddb25755b471b8245e847efcaf3d985d78ec24f2858a4316691a0b2bf
 COPY --from=node /opt/node /usr/local
 # The verifier image's uv pin: the gate runs its suites through `uv run`.
 COPY --from=ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff /uv /usr/local/bin/uv
+ENV COREPACK_HOME=/opt/corepack
 RUN --mount=type=bind,source=pnpm-package.json,target=/opt/pnpm-package.json \
     set -eux; \
     mkdir /opt/fetch; \
@@ -68,6 +69,7 @@ RUN --mount=type=bind,source=pnpm-package.json,target=/opt/pnpm-package.json \
     printf '%s\n' "$pnpm_release" | grep -Eq '^pnpm@[0-9]+\.[0-9]+\.[0-9]+\+sha512\.[0-9a-f]{128}$'; \
     corepack enable; \
     corepack install --global "$pnpm_release"; \
+    chmod -R a+rX "$COREPACK_HOME"; \
     node --version; pnpm --version; gh --version; docker --version; uv --version; mise --version; \
     ls /usr/lib/postgresql
 COPY images/plugin-run/start-test-postgres.sh /usr/local/bin/start-test-postgres

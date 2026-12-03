@@ -186,6 +186,34 @@ def test_every_later_push_in_the_rounds_runs_the_same_hook(repo, run_dir, target
     assert git(repo, "config", "core.hooksPath") == str(run_dir / "hooks")
 
 
+def test_publish_forwards_corepack_home_to_the_pre_push_hook(tmp_path, target, gh, monkeypatch):
+    """`finish.publish` forwards `COREPACK_HOME` so the pre-push gate uses the image's shared pnpm cache."""
+    seen_envs: list[dict[str, str]] = []
+    monkeypatch.setenv("COREPACK_HOME", "/opt/corepack")
+    monkeypatch.setenv("GE_UNRELATED_SECRET", "ignore-me")
+    monkeypatch.setattr(finish_module, "git", lambda *args, **kwargs: "1")
+    monkeypatch.setattr(finish_module, "commit_all", lambda *args, **kwargs: None)
+    monkeypatch.setattr(finish_module, "_open_pull_request", lambda *args, **kwargs: URL)
+    monkeypatch.setattr(
+        finish_module,
+        "run_streamed",
+        lambda argv, *, cwd, env, out_log, out: seen_envs.append(dict(env)) or 0,
+    )
+    outcome = publish(
+        tmp_path / "repo",
+        tmp_path / "out",
+        target=target,
+        branch=BRANCH,
+        title="Fix: a",
+        body="## Summary\n\nbody\n",
+        note="",
+        log=tmp_path / "work/push.log",
+    )
+    assert outcome.state == "opened"
+    assert seen_envs and seen_envs[-1]["COREPACK_HOME"] == "/opt/corepack"
+    assert "GE_UNRELATED_SECRET" not in seen_envs[-1]
+
+
 def test_a_failing_gate_pushes_nothing_and_says_what_it_printed(repo, run_dir, target, signed_in, gh):
     """The gate's last lines come back so the actor can fix them and publish again."""
     hook = run_dir / "hooks/pre-push"
