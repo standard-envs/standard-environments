@@ -391,11 +391,14 @@ describe("Activity over Zero", /** UI integration tests for `<Activity />` with 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(within(plugins).getByText("run-analysis")).toBeInTheDocument();
 
-    // 1ms past the boundary fires one refetch and re-arms from the new response's `oldest_launch_at`.
+    // 1ms past the boundary fires one refetch with `since >= oldest_launch_at + 1ms` and re-arms from the new response.
     await act(/** Advance 1ms past boundary expiry. */ async () => {
       await vi.advanceTimersByTimeAsync(1);
     });
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(String(fetchMock.mock.calls[1]?.[0])).toContain(
+      encodeURIComponent(new Date(start - thirtyDaysMs + 501).toISOString()),
+    );
     expect(within(plugins).queryByText("run-analysis")).not.toBeInTheDocument();
     expect(within(plugins).getByText("newer-plugin")).toBeInTheDocument();
 

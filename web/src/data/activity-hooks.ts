@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
@@ -43,9 +43,9 @@ export const activityKeys = {
   window: (days: number) => ["activity", days] as const,
 };
 
-/** The start of a window `days` long that ends now, as the API reads `since`. */
-function sinceDaysAgo(days: number): string {
-  return new Date(Date.now() - days * DAY_MS).toISOString();
+/** The start of a window `days` long that ends at `asOfMs`, as the API reads `since`. */
+function sinceDaysAgo(days: number, asOfMs = Date.now()): string {
+  return new Date(asOfMs - days * DAY_MS).toISOString();
 }
 
 /** Inputs needed to fold Zero Activity projections into the REST `Activity` shape. */
@@ -124,18 +124,20 @@ export function useActivity(days: number) {
   const fallback = !fromZero && !zeroPending;
 
   const [now, setNow] = useState(/** Initialize rolling window clock at mount. */ () => Date.now());
+  const boundaryFloorRef = useRef(0);
 
   useLiveSubjects([fallback && liveSubject.activity], activityKeys.all);
   const rest = useQuery({
     queryKey: activityKeys.window(days),
-    queryFn: /** Fetch REST fallback snapshot for the current window. */ ({ signal }) => fetchActivity(sinceDaysAgo(days), signal),
+    queryFn: /** Fetch REST fallback snapshot from at least the latest crossed boundary. */ ({ signal }) =>
+      fetchActivity(sinceDaysAgo(days, Math.max(Date.now(), boundaryFloorRef.current)), signal),
     enabled: fallback,
     staleTime: 0,
     placeholderData: keepPreviousData,
   });
 
   const windowMs = days * DAY_MS;
-  const restOldestMs = fallback && !rest.isPlaceholderData && rest.data?.oldestLaunchAt
+  const restOldestMs = fallback && !rest.isPlaceholderData && !rest.isFetching && rest.data?.oldestLaunchAt
     ? Date.parse(rest.data.oldestLaunchAt)
     : Number.NaN;
   const nextExpiry = useMemo(/** Earliest future instant when a launch leaves the active Zero or fallback window. */ () => {
@@ -161,10 +163,12 @@ export function useActivity(days: number) {
   useEffect(/** Arm one one-shot boundary timer to advance the clock or refetch idle REST fallback. */ () => {
     if (nextExpiry === undefined) return;
     const delay = Math.max(0, nextExpiry - Date.now());
-    const timer = setTimeout(/** Advance clock to next clamped step or window exit boundary, refetching REST on fallback. */ () => {
+    const timer = setTimeout(/** Advance clock past boundary, refetching REST cleanly from at least `nextExpiry`. */ () => {
       if (delay <= MAX_TIMEOUT_MS) {
-        setNow(Math.max(Date.now(), nextExpiry));
-        if (fallback) void refetchRest();
+        const crossedAt = Math.max(Date.now(), nextExpiry);
+        boundaryFloorRef.current = Math.max(boundaryFloorRef.current, crossedAt);
+        setNow(crossedAt);
+        if (fallback) void refetchRest({ cancelRefetch: false });
       } else {
         setNow(Date.now());
       }
