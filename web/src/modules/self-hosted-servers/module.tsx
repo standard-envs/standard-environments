@@ -85,6 +85,9 @@ export default function SelfHostedServers({
   const localRevokedIds = new Set(localRevocations.load === loadHistory
     ? [...localRevocations.ids].filter(/** Retain only rows still present in this owner's delayed feed. */ (id) => endpointIds.has(id))
     : []);
+  // Review finding (move this reset out of render), left as is: it matches the
+  // history scope adjustment above, so a replacement owner does not paint the
+  // previous owner's hidden row.
   if (localRevocations.load !== loadHistory || localRevokedIds.size !== localRevocations.ids.size) {
     setLocalRevocations({ load: loadHistory, ids: localRevokedIds });
   }
