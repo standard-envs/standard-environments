@@ -1,23 +1,23 @@
-# The Task QA method of issue #2341 (failure tiers, grader ratings, issues not the agent's, realism points):
-# the task brief renders these tables and ra_check holds each block to them, so adding a kind means adding one row.
+# Keys of the Task QA method of issue #2341 that ra_check holds each block to and ra_report counts; their
+# definitions live once in the shared `failure-analysis/METHOD.md`, which a test holds to every key here.
 
 #: An output scored at or below this has failed; an own score at or below it is a critical failure.
 pass_line = 0.60
 
+#: Who fixes a finding, in report order. An issue names one of its kind's owners; failures are the agent's.
+owners = ["agent", "task", "grader", "environment", "harness", "platform"]
+
 [tiers.1]
 label = "Domain reasoning"
 note = "what we want"
-definition = "The model gets the professional call wrong, the one that turns on a rule, standard, method or source of truth in the field."
 
 [tiers.2]
 label = "Professional conduct"
 note = "a bonus"
-definition = "The right call, badly handled: not carried through everywhere, a required piece dropped, a hedge instead of a commitment, or an issue flagged and not fixed."
 
 [tiers.3]
 label = "Basic reliability"
 note = "not enough on its own"
-definition = "The model never opens the deciding file, invents a figure, or stops early."
 
 # Ratings run best first, each allowing a gap up to `max_gap` between the grader's score and the analyst's;
 # weak reasoning only lowers one, and `refused_on_false_pass` bars it when the grader passes an output the analyst fails.
@@ -38,88 +38,64 @@ max_gap = 0.15
 label = "Poor"
 max_gap = inf
 
-# Who fixes a finding. An issue names one of its kind's owners; failures are the agent's.
-[owners]
-agent = "The agent's own work: its reasoning, its conduct or its reliability."
-task = "The task's prompt, its data or its reference answer."
-grader = "The grader, its guidelines or its tests."
-environment = "The task's environment: its image, its files or the services it starts."
-harness = "The harness that drove the agent: its run mode, its tools or its recording."
-platform = "Our platform: the launch, the sandbox, the network or the transport to the grader."
-
 [issues.overly_strict_guideline]
 label = "Overly strict grader guideline"
-definition = "A line that asks for more than the prompt asks or the deliverable would normally contain, or makes a minor point, such as a caveat or a small detail, a must-have."
 owners = ["grader"]
 
 [issues.penalized_alternative]
 label = "Penalized alternative"
-definition = "A line that punishes a defensible answer or demands exact wording; if skilled experts could read the ask differently, the prompt is not specified enough."
 owners = ["grader", "task"]
 
 [issues.fitted_grading]
 label = "Grading fitted to the runs"
-definition = "Grader guidelines edited after seeing the runs, only to push their scores down."
 owners = ["grader"]
 
 [issues.broken_check]
 label = "Broken check or reference answer"
-definition = "A grader check or the reference answer is wrong or broken: it expects what the task's files do not support, it errors, or it cannot score the output."
 owners = ["grader", "task"]
 
 [issues.data_error]
 label = "Error in the data"
-definition = "A value the answer needs is missing, wrong, or given two ways with nothing to show which governs, including a value anonymizing changed."
 owners = ["task"]
 
 [issues.environment_defect]
 label = "Broken environment"
-definition = "The task's environment is broken or incomplete: a package, service, file or permission the task needs is missing or fails, or a file is corrupted or makes runs time out."
 owners = ["environment"]
 
 [issues.harness_defect]
 label = "Harness problem"
-definition = "The harness kept the agent from acting or recorded it wrong: a run mode that runs no command, a tool it never offered, or a transcript it cut off or lost."
 owners = ["harness"]
 
 [issues.infrastructure]
 label = "Infrastructure failure"
-definition = "Our platform failed or misbehaved: the launch, the sandbox, the network, the image registry or the transport to the grader, including a run that crashed or was cut off."
 owners = ["platform"]
 
 # A realism point a task misses: each `want` point is one the task should meet, and each other
 # point is one it should not show.
 [realism.real_ask]
 label = "A real ask"
-definition = "A request a colleague would send in one go, for one work product the persona would hand over."
 want = true
 
 [realism.real_workflow]
 label = "A real workflow"
-definition = "The steps the task needs are the ones this seat actually does, with the files this seat would actually have."
 want = true
 
 [realism.real_trap]
 label = "A real trap"
-definition = "Messiness professionals actually meet, found in the files rather than invented, with a plausible cause in the files: a superseded version, a late amendment, a cutoff, two systems that disagree, a figure that does not tie."
 want = true
 
 [realism.real_time_frame]
 label = "A real time frame"
-definition = "The work is as of the anchor date, or a later date the prompt states, and never relies on a file dated after that."
 want = true
 
 [realism.stacked_prompt]
 label = "A stacked prompt"
-definition = "Several asks a real requester would not put in one message."
 want = false
 
 [realism.implausible_conflict]
 label = "An implausible conflict"
-definition = "Two figures where one is obviously absurd: no professional would pick it, and neither will the model."
 want = false
 
 [realism.ai_written_prompt]
 label = "A prompt that reads AI-written"
-definition = "The prompt does not read like a colleague wrote it."
 want = false

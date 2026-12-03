@@ -1057,6 +1057,24 @@ def test_the_pipeline_digest_ignores_the_local_inputs(tmp_path: Path) -> None:
     assert digest() == before
 
 
+def test_the_pipeline_digest_moves_when_the_shared_method_changes(tmp_path: Path) -> None:
+    """The task brief inlines the shared failure-analysis METHOD.md, so an edit to it changes what
+    the analyst runs and must move the digest like an edit under src/."""
+    command = tomllib.loads((GENERATOR.parents[1] / "se.toml").read_text())["pipeline"]["digest_command"]
+    plugins = tmp_path / "packages" / "plugins"
+    shutil.copytree(GENERATOR.parents[1] / "src", plugins / "run-analysis" / "src")
+    shutil.copytree(GENERATOR.parents[2] / "shared", plugins / "shared")
+
+    def digest() -> str:
+        """The manifest's digest command, run from the copy's root."""
+        return subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=True).stdout.strip()
+
+    before = digest()
+    method = plugins / "shared" / "failure-analysis" / "METHOD.md"
+    method.write_text(method.read_text() + "\nOne more rule.\n")
+    assert digest() != before
+
+
 # --- collect hook ---------------------------------------------------------------------------
 
 

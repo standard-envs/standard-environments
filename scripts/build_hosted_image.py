@@ -45,7 +45,7 @@ from build_batch_runner_image import (
 from zero_runtime_inputs import normalize_zero_input
 
 from ge_core.baked_clis import baked_rows, render_rows
-from ge_core.run_plugins import MANIFEST_NAME
+from ge_core.run_plugins import MANIFEST_NAME, SHARED_FOLDER
 from ge_core.runner_code import build_wheels, workspace_members, write_manifest
 from ge_core.runner_contract import runner_contract_digest
 
@@ -146,8 +146,8 @@ def _is_external(manifest: PurePosixPath) -> bool:
 
 
 def _plugin_paths() -> list[str]:
-    """Each plugin's manifest at HEAD, with `src/` for one the app runs, all the loader
-    reads; its tests and evals, and folders with no manifest, stay out of the image."""
+    """Each plugin's manifest at HEAD, with `src/` for one the app runs, and the
+    shared components skills bake in; tests, evals and other folders stay out."""
     listed = subprocess.run(
         ["git", "-C", str(REPO_ROOT), "ls-tree", "-r", "--name-only", "HEAD"]
         + ["packages/plugins"],
@@ -161,11 +161,14 @@ def _plugin_paths() -> list[str]:
         if PurePosixPath(path).name == MANIFEST_NAME
         and len(PurePosixPath(path).parts) == 4
     ]
+    shared = PurePosixPath("packages/plugins", SHARED_FOLDER)
     return [
         str(path)
         for item in manifests
         for path in ((item,) if _is_external(item) else (item, item.parent / "src"))
-    ]
+    ] + (
+        [str(shared)] if any(shared in PurePosixPath(p).parents for p in listed) else []
+    )
 
 
 def _stage_app(context: Path) -> None:

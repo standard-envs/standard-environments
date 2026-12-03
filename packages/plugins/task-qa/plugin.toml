@@ -1,6 +1,6 @@
 name = "task-qa"
 title = "Task QA"
-version = "0.1.0"
+version = "0.2.0"
 description = "Discuss selected task and run evidence, review prompt improvements, and test approved changes."
 conversational = true
 targets = ["run_group", "jobs"]
@@ -50,6 +50,8 @@ content. No tool approves or launches changes. """
 [skill]
 name = "task-qa"
 entry = "src/plugin/skills/task-qa/SKILL.md"
+# The Task QA method run-analysis also bakes, from packages/plugins/shared/.
+shared = ["failure-analysis"]
 
 [inputs]
 folder = "inputs"

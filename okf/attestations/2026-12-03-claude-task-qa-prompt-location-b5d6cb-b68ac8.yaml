@@ -1,0 +1,131 @@
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/claude/task-qa-prompt-location-b5d6cb"
+  at: "2026-12-03T01:34:26.985778Z"
+  kind: reread
+  status: pass
+  method: "Read each edited passage against run_plugins.SkillSpec.folders, _load, skill_layout, prompt_workspaces._joined, build_hosted_image._plugin_paths, ra_common.shared_file, ra_plan.diagnosis_slots, se.toml and task-qa SKILL.md; test_run_plugins, test_plan, test_eval_generator, test_task_qa_package and test_prompt_plugin_skill_layout pass (469 passed). Only the edited passages were re-read."
+  details: "Shared failure-analysis component (2026-12-02): [skill] shared bakes packages/plugins/shared/failure-analysis into run-analysis and task-qa; diagnosis.toml keeps keys only, METHOD.md holds the definitions; the eval digest and hosted image include the shared folder."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/claude/task-qa-prompt-location-b5d6cb"
+  at: "2026-12-03T01:34:26.985778Z"
+  kind: reread
+  status: pass
+  method: "Read each edited passage against run_plugins.SkillSpec.folders, _load, skill_layout, prompt_workspaces._joined, build_hosted_image._plugin_paths, ra_common.shared_file, ra_plan.diagnosis_slots, se.toml and task-qa SKILL.md; test_run_plugins, test_plan, test_eval_generator, test_task_qa_package and test_prompt_plugin_skill_layout pass (469 passed). Only the edited passages were re-read."
+  details: "Shared failure-analysis component (2026-12-02): [skill] shared bakes packages/plugins/shared/failure-analysis into run-analysis and task-qa; diagnosis.toml keeps keys only, METHOD.md holds the definitions; the eval digest and hosted image include the shared folder."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/claude/task-qa-prompt-location-b5d6cb"
+  at: "2026-12-03T01:34:26.985778Z"
+  kind: reread
+  status: pass
+  method: "Read each edited passage against run_plugins.SkillSpec.folders, _load, skill_layout, prompt_workspaces._joined, build_hosted_image._plugin_paths, ra_common.shared_file, ra_plan.diagnosis_slots, se.toml and task-qa SKILL.md; test_run_plugins, test_plan, test_eval_generator, test_task_qa_package and test_prompt_plugin_skill_layout pass (469 passed). Only the edited passages were re-read."
+  details: "Shared failure-analysis component (2026-12-02): [skill] shared bakes packages/plugins/shared/failure-analysis into run-analysis and task-qa; diagnosis.toml keeps keys only, METHOD.md holds the definitions; the eval digest and hosted image include the shared folder."
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "claude/claude/task-qa-prompt-location-b5d6cb"
+  at: "2026-12-03T01:34:26.985778Z"
+  kind: reread
+  status: pass
+  method: "Read each edited passage against run_plugins.SkillSpec.folders, _load, skill_layout, prompt_workspaces._joined, build_hosted_image._plugin_paths, ra_common.shared_file, ra_plan.diagnosis_slots, se.toml and task-qa SKILL.md; test_run_plugins, test_plan, test_eval_generator, test_task_qa_package and test_prompt_plugin_skill_layout pass (469 passed). Only the edited passages were re-read."
+  details: "Shared failure-analysis component (2026-12-02): [skill] shared bakes packages/plugins/shared/failure-analysis into run-analysis and task-qa; diagnosis.toml keeps keys only, METHOD.md holds the definitions; the eval digest and hosted image include the shared folder."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/claude/task-qa-prompt-location-b5d6cb"
+  at: "2026-12-03T01:34:26.985778Z"
+  kind: reread
+  status: pass
+  method: "Read each edited passage against run_plugins.SkillSpec.folders, _load, skill_layout, prompt_workspaces._joined, build_hosted_image._plugin_paths, ra_common.shared_file, ra_plan.diagnosis_slots, se.toml and task-qa SKILL.md; test_run_plugins, test_plan, test_eval_generator, test_task_qa_package and test_prompt_plugin_skill_layout pass (469 passed). Only the edited passages were re-read."
+  details: "Shared failure-analysis component (2026-12-02): [skill] shared bakes packages/plugins/shared/failure-analysis into run-analysis and task-qa; diagnosis.toml keeps keys only, METHOD.md holds the definitions; the eval digest and hosted image include the shared folder."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/claude/task-qa-prompt-location-b5d6cb"
+  at: "2026-12-03T01:34:28.621357Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for _plugin_paths, packages/plugins and the image's plugin contents; none describes which plugin folders ship, so nothing it states changed. Not re-read otherwise."
+  details: "Attestation only: build_hosted_image._plugin_paths now also ships packages/plugins/shared/."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/claude/task-qa-prompt-location-b5d6cb"
+  at: "2026-12-03T01:34:28.621357Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for _plugin_paths, packages/plugins and the image's plugin contents; none describes which plugin folders ship, so nothing it states changed. Not re-read otherwise."
+  details: "Attestation only: build_hosted_image._plugin_paths now also ships packages/plugins/shared/."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "claude/claude/task-qa-prompt-location-b5d6cb"
+  at: "2026-12-03T01:34:28.621357Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for _plugin_paths, packages/plugins and the image's plugin contents; none describes which plugin folders ship, so nothing it states changed. Not re-read otherwise."
+  details: "Attestation only: build_hosted_image._plugin_paths now also ships packages/plugins/shared/."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/task-qa-prompt-location-b5d6cb"
+  at: "2026-12-03T01:39:14.862236Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze, Benchmarks and Custom benchmarks guide paragraphs against analyze.json and benchmarks.json; did not reread the rest of the note"
+  details: "Names the Benchmarks guide's Task QA method paragraph and the Analyze issues paragraph's Task QA sentence"
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/task-qa-prompt-location-b5d6cb"
+  at: "2026-12-03T01:39:16.533341Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for task-qa skill, SKILL.md, shared, method and failure; neither describes the Task QA skill text or the loader this PR changes; not reread in full"
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/task-qa-prompt-location-b5d6cb"
+  at: "2026-12-03T01:39:16.533341Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for task-qa skill, SKILL.md, shared, method and failure; neither describes the Task QA skill text or the loader this PR changes; not reread in full"
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/task-qa-prompt-location-b5d6cb"
+  at: "2026-12-03T02:23:27.589105Z"
+  kind: reread
+  status: pass
+  method: "Reread the review-round passages: pre-push-reviews.md lines 400-409 against run_touched_tests.plugin_suites and _tree_owners; prompt-workspaces.md lines 496-504 against prompt_workspaces._mirror_targets; run-analysis-plugin.md's Manifest bullet against plugin.toml version 0.22.0 and plugin_exec.ordered_plugin. Did not reread the rest of each note."
+  details: "Review round (2026-12-03): a shared component's file selects every declaring plugin's suite; its prompt edit is mirrored for every skill that bakes it; run-analysis is 0.22.0 so a staged run without the inlined method is refused."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/task-qa-prompt-location-b5d6cb"
+  at: "2026-12-03T02:23:27.589105Z"
+  kind: reread
+  status: pass
+  method: "Reread the review-round passages: pre-push-reviews.md lines 400-409 against run_touched_tests.plugin_suites and _tree_owners; prompt-workspaces.md lines 496-504 against prompt_workspaces._mirror_targets; run-analysis-plugin.md's Manifest bullet against plugin.toml version 0.22.0 and plugin_exec.ordered_plugin. Did not reread the rest of each note."
+  details: "Review round (2026-12-03): a shared component's file selects every declaring plugin's suite; its prompt edit is mirrored for every skill that bakes it; run-analysis is 0.22.0 so a staged run without the inlined method is refused."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/task-qa-prompt-location-b5d6cb"
+  at: "2026-12-03T02:23:27.589105Z"
+  kind: reread
+  status: pass
+  method: "Reread the review-round passages: pre-push-reviews.md lines 400-409 against run_touched_tests.plugin_suites and _tree_owners; prompt-workspaces.md lines 496-504 against prompt_workspaces._mirror_targets; run-analysis-plugin.md's Manifest bullet against plugin.toml version 0.22.0 and plugin_exec.ordered_plugin. Did not reread the rest of each note."
+  details: "Review round (2026-12-03): a shared component's file selects every declaring plugin's suite; its prompt edit is mirrored for every skill that bakes it; run-analysis is 0.22.0 so a staged run without the inlined method is refused."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/task-qa-prompt-location-b5d6cb"
+  at: "2026-12-03T02:51:43.603446Z"
+  kind: reread
+  status: pass
+  method: "Reread lines 306-318 against SkillSpec.inside_the_plugin, parse_skill_manifest and RepoPrompts._plugin_skill/_baked_skill; test_a_repository_manifest_cannot_bake_files_outside_its_plugin fails without the validator and passes with it. Did not reread the rest of the note."
+  details: "Review round 2 (2026-12-03): SkillSpec refuses an entry or include that is not a normalized relative path, so normalized joins cannot list files outside the plugin."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/task-qa-prompt-location-b5d6cb"
+  at: "2026-12-03T03:41:40.920312Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the Prompts plugin-skill paragraph against _joined in prompt_workspaces.py after it began refusing a path that leaves the repository (root plugin.toml with shared)."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/task-qa-prompt-location-b5d6cb"
+  at: "2026-12-03T04:24:43.316211Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the Manifest bullet against _inside/_load in run_plugins.py after _inside began bounding a component by the unresolved shared/ path, refusing a linked shared root."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/task-qa-prompt-location-b5d6cb"
+  at: "2026-12-03T04:24:45.022301Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the shared-component selection paragraph against plugin_suites and _tree_owners; it already covers Python files, now pinned by a test."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/task-qa-prompt-location-b5d6cb"
+  at: "2026-12-03T18:23:23.558382Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Rebase onto main (STA-330): reread the plugin-selection paragraph against plugin_asset_path, plugin_asset_suites, plugin_suites and _touched_surfaces; the shared-component sentence now follows main's text."

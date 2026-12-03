@@ -534,7 +534,9 @@ worker find through `ge_core.run_plugins.plugins_root()`; `GE_PLUGINS_ROOT` in t
 process environment overrides it (Settings and `.env` do not). Each plugin ships only its
 `plugin.toml` and `src/`; without them Analyze reports no plugin. An external plugin
 (2026-11-12, `external = true`) ships its `plugin.toml` alone: the app shows its card and
-reads none of its `src/`, and it may have none. A plugin's skill, scripts
+reads none of its `src/`, and it may have none. `packages/plugins/shared/` (2026-12-02)
+ships whole beside them: the components skills bake through `[skill] shared`, without which
+Task QA and Analyze fail to load. A plugin's skill, scripts, shared component
 or manifest is image content, so changing one releases the image.
 
 `/app` also holds `services/api/migrations` (2026-11-07), whose scripts name the schema
