@@ -289,8 +289,9 @@ async def test_read_task_forks_enforces_visibility_by_role_and_maps_refs() -> No
     assert "contrib-1" in draft_params.values()
     assert " OR true" not in draft_sql and "true OR " not in draft_sql
     assert (
-        "tasks.source_draft_revision_id = task_drafts.current_revision_id" in draft_sql
-    )
+        "AND NOT (EXISTS (SELECT * FROM tasks WHERE "
+        "tasks.source_draft_revision_id = task_drafts.current_revision_id))"
+    ) in draft_sql
     assert "tasks.forked_from_digest =" in task_sql
     assert "sha256:p1" in task_params.values()
     assert "tasks.superseded_by_task_id IS NULL" in task_sql
@@ -317,6 +318,10 @@ async def test_read_task_forks_enforces_visibility_by_role_and_maps_refs() -> No
     )
     assert "task_drafts.forked_from_digest =" in admin_draft_sql
     assert "sha256:p1" in admin_draft_params.values()
+    assert (
+        "AND NOT (EXISTS (SELECT * FROM tasks WHERE "
+        "tasks.source_draft_revision_id = task_drafts.current_revision_id))"
+    ) in admin_draft_sql
     assert "tasks.forked_from_digest =" in admin_task_sql
     assert "sha256:p1" in admin_task_params.values()
     assert "tasks.contributor_id =" not in admin_parent_sql
