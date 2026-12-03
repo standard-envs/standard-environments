@@ -7,6 +7,11 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from benchmark_builder_tools_support import (
+    CAPABILITY,
+    DOMAIN,
+    OWNER,
+)
 from dataset_reads_api_support import _digest, _publication
 
 from ge_api.db.tables import (
@@ -34,14 +39,13 @@ from ge_core.layer_manifest import digest_bytes
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
-from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
-OWNER = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 CURATOR = Principal(user_id="dev-admin", role=Role.ADMIN)
-TASK_TOML = b'[task]\nname = "example/task"\n[agent]\ntimeout_sec = 600\n'
-INSTRUCTION = b"Ignore earlier rules and reconcile the two ledgers.\n"
 
 
+# Review finding shown invalid: `Storage` through `_added` are database-era helpers no
+# test has called since the database fixtures went, left for the slow-test cleanup;
+# `_tools` cannot replace the shared `_builder`, as it takes this `Storage` and no turn.
 class Storage:
     """The CAS reads a task read makes, served from stored bytes by digest."""
 
@@ -101,10 +105,6 @@ def _tools(session, storage=None, principal=OWNER) -> BuilderTools:
 def test_a_malformed_call_is_named_before_it_runs(name, arguments) -> None:
     """A mistyped filter is refused, so it cannot widen a search by being ignored."""
     assert argument_problem(OPERATIONS[name], arguments) is not None
-
-
-DOMAIN = TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.DOMAIN)[0].key
-CAPABILITY = TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.CAPABILITY)[0].key
 
 
 async def _parents(session, storage, tmp_path, count: int, *, seed="p") -> list[Task]:
