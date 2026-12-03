@@ -96,7 +96,7 @@ async def test_open_session_still_enforces_max_bundle_entries() -> None:
     ref = UploadFileRef(path="task.toml", digest=f"sha256:{'a' * 64}", size=1)
     body = UploadSessionCreate(files=[ref] * (MAX_BUNDLE_ENTRIES + 1))
 
-    with pytest.raises(UploadRefused, match=str(MAX_BUNDLE_ENTRIES)):
+    with pytest.raises(UploadRefused, match=rf"more than {MAX_BUNDLE_ENTRIES}"):
         await open_session(
             cast(AsyncSession, session),
             cast(ObjectStorage, storage),

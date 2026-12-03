@@ -61,3 +61,38 @@
   status: unknown
   method: "Dependency-only: named because schemas.py or openapi.json changed. Searched each note for UploadSessionCreate, BenchmarkLeaderboardSettingsWrite, leaderboard/settings, maxItems, max_length, and 100,000; none states a schema item cap on upload files or leaderboard task_ids. Bodies not re-read."
   details: "Dropped undated max_length=100_000 on UploadSessionCreate.files and BenchmarkLeaderboardSettingsWrite.task_ids (schemas.py, openapi.json)."
+- note: "okf/architectures/run-submission.md"
+  by: "agy/sta-349-remove-schema-caps"
+  at: "2026-12-03T19:32:54.852369Z"
+  kind: reread
+  status: pass
+  method: "Updated and re-read run-submission.md (lines 2243-2248) and custom-benchmarks.md (lines 2145-2150) against schemas.UploadSessionCreate, upload_sessions._check_files, and schemas.BenchmarkLeaderboardSettingsWrite. Rest of each note not re-read."
+  details: "Recorded removal of undated 100,000-item schema caps on UploadSessionCreate.files and BenchmarkLeaderboardSettingsWrite.task_ids and preserved MAX_BUNDLE_ENTRIES enforcement."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agy/sta-349-remove-schema-caps"
+  at: "2026-12-03T19:32:54.852369Z"
+  kind: reread
+  status: pass
+  method: "Updated and re-read run-submission.md (lines 2243-2248) and custom-benchmarks.md (lines 2145-2150) against schemas.UploadSessionCreate, upload_sessions._check_files, and schemas.BenchmarkLeaderboardSettingsWrite. Rest of each note not re-read."
+  details: "Recorded removal of undated 100,000-item schema caps on UploadSessionCreate.files and BenchmarkLeaderboardSettingsWrite.task_ids and preserved MAX_BUNDLE_ENTRIES enforcement."
+- note: "okf/architectures/analyze-board.md"
+  by: "agy/sta-349-remove-schema-caps"
+  at: "2026-12-03T19:34:33.820070Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/datasets/custom-benchmarks.md changed. Searched each note with rg for 100000/100,000/100_000, max_length, maxItems, task_ids, BenchmarkLeaderboardSettingsWrite, and leaderboard/settings; none states a schema item cap on BenchmarkLeaderboardSettingsWrite.task_ids. Bodies not re-read."
+  details: "Recorded removal of undated schema item caps on UploadSessionCreate.files and BenchmarkLeaderboardSettingsWrite.task_ids in custom-benchmarks.md."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agy/sta-349-remove-schema-caps"
+  at: "2026-12-03T19:34:33.820070Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/datasets/custom-benchmarks.md changed. Searched each note with rg for 100000/100,000/100_000, max_length, maxItems, task_ids, BenchmarkLeaderboardSettingsWrite, and leaderboard/settings; none states a schema item cap on BenchmarkLeaderboardSettingsWrite.task_ids. Bodies not re-read."
+  details: "Recorded removal of undated schema item caps on UploadSessionCreate.files and BenchmarkLeaderboardSettingsWrite.task_ids in custom-benchmarks.md."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "agy/sta-349-remove-schema-caps"
+  at: "2026-12-03T19:34:33.820070Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/datasets/custom-benchmarks.md changed. Searched each note with rg for 100000/100,000/100_000, max_length, maxItems, task_ids, BenchmarkLeaderboardSettingsWrite, and leaderboard/settings; none states a schema item cap on BenchmarkLeaderboardSettingsWrite.task_ids. Bodies not re-read."
+  details: "Recorded removal of undated schema item caps on UploadSessionCreate.files and BenchmarkLeaderboardSettingsWrite.task_ids in custom-benchmarks.md."

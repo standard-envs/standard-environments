@@ -2242,7 +2242,9 @@ processes; the caller's expired sessions, and those finalized more than ten minu
 with their file lists, are deleted on their next open).
 The bridge holds the list to 1 MiB for every caller, a key or a browser session; the
 request model holds `allow` to 64 globs of 512 characters; and the open takes one of the
-caller's two upload slots (`deps.upload_slot`), as a finalize does.
+caller's two upload slots (`deps.upload_slot`), as a finalize does. The request model leaves
+`files` without an upper item cap, so `open_session` (`_check_files`) enforces
+`MAX_BUNDLE_ENTRIES` (`100_000`) and raises `UploadRefused` (422 string `detail`) instead.
 There is no hourly limit on opens. The 1,000-an-hour cap on opens with a file to send
 (`MAX_OPENS_PER_HOUR`, 429 with the wait) was removed on 2026-11-19 by EQ-40. No incident
 is recorded for it. It came with the feature in #833, and its count lived in each API
