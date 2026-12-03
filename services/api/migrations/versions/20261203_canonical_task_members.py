@@ -98,6 +98,11 @@ BEGIN
             WHERE dataset_id = OLD.dataset_id AND ordinal = OLD.ordinal;
         RETURN NULL;
     END IF;
+    IF TG_OP = 'UPDATE'
+        AND (OLD.dataset_id, OLD.ordinal) IS DISTINCT FROM (NEW.dataset_id, NEW.ordinal) THEN
+        DELETE FROM canonical_dataset_task_members
+            WHERE dataset_id = OLD.dataset_id AND ordinal = OLD.ordinal;
+    END IF;
     PERFORM upsert_canonical_task_members(NEW.task_id);
     RETURN NULL;
 END;

@@ -243,6 +243,23 @@ describe("BenchmarkDetail", () => {
     }
   });
 
+  it("holds selection on a replica page until its readiness arrives", async () => {
+    replicaMembers.page = { items: [zeroMember(1)], total: 1, next: null };
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.mocked(datasetApi.fetchBenchmarkTaskCounts).mockImplementation(
+      /** A counts read that never answers. */ () => new Promise(() => undefined),
+    );
+    try {
+      renderDetail(APEX_AGENTS_ID);
+      // The row is on screen, and nothing on it is selectable until its readiness answers.
+      expect(await screen.findByText(/apex-1/)).toBeInTheDocument();
+      expect(screen.queryByRole("checkbox", { name: "Select Task 1" })).toBeNull();
+      expect(screen.queryByRole("checkbox", { name: "Select all tasks on this page" })).toBeNull();
+    } finally {
+      replicaMembers.page = undefined;
+    }
+  });
+
   it("maps the batched page counts onto their own rows", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({

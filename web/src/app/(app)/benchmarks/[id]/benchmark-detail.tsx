@@ -189,7 +189,8 @@ function BenchmarkDetailForDataset({
   // The route is new: an older API still answers the batched membership walk, kept only as a fallback.
   const legacyCounts = useBenchmarkTaskNames(datasetId, identity.userId,
     scoped && tasksVisible && pageCounts.isError, { live: view === "tasks" });
-  // Its page carries no readiness, so a missing route sends the page read back to REST for the facts below.
+  // Its page carries no readiness, so a missing route sends the page read back to REST for the facts below;
+  // a later success releases it, since a transient failure is not a missing route.
   if (pageCounts.isError && !pageCountsMissing) setPageCountsMissing(true);
   const legacyPageCounts = useMemo(() => legacyCounts.data === undefined ? undefined : new Map(
     (pageData?.items ?? []).flatMap((task) => {
@@ -284,6 +285,8 @@ function BenchmarkDetailForDataset({
   }
 
   const rows = page?.items.map((task) => ({ task })) ?? [];
+  /** A replica page carries no readiness, so nothing on it is selectable until the counts read answers. */
+  const readinessUnknown = tasks.fromReplica && page !== undefined && !pageCounts.isSuccess && legacyCounts.data === undefined;
   // A whole-benchmark launch would include a task known to be blocked, so the control is withheld.
   const pageHasBlockedTask = blockedSeen.size > 0;
   const pageTaskIds = rows.filter(({ task }) => isSelectable(task)).map(({ task }) => task.id);
@@ -630,7 +633,7 @@ function BenchmarkDetailForDataset({
             <TaskSetTable
               rows={rows}
               people={people.data}
-              selection={{
+              selection={readinessUnknown ? undefined : {
                 isSelected: (id) => wholeBenchmarkSelected || selectedTaskIds.has(id),
                 isDisabled: (id) =>
                   wholeBenchmarkSelected ||

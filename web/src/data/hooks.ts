@@ -845,12 +845,13 @@ export function useCanonicalTaskPage(
     ? { items: zero.items.map(canonicalTaskFromZero), total: zero.total, limit, offset }
     : undefined, [zero, limit, offset]);
   if (zero === ZERO_PENDING) {
-    return { data: undefined, error: null, isPending: true, isPlaceholderData: false, next: null };
+    return { data: undefined, error: null, isPending: true, isPlaceholderData: false, next: null, fromReplica: true };
   }
   if (isZeroCanonicalPage(zero) && zeroPage !== undefined) {
-    return { data: zeroPage, error: null, isPending: false, isPlaceholderData: false, next: zero.next };
+    // A replica row carries no readiness; the caller reads that from the counts route.
+    return { data: zeroPage, error: null, isPending: false, isPlaceholderData: false, next: zero.next, fromReplica: true };
   }
-  return { ...rest, next: undefined };
+  return { ...rest, next: undefined, fromReplica: false };
 }
 
 export function useCorpusTasks(
@@ -938,8 +939,6 @@ export function useBenchmarkTaxonomyFacets(
   });
 }
 
-/** One benchmark's membership and grade counts; `live` re-reads them as the viewer's
- *  own runs finish, which is when a grading lands. */
 /** One page's per-task counts by task id; module scope keeps the query's selection unchanged. */
 const countsByTask = (rows: readonly datasetApi.BenchmarkTaskCount[]): Map<string, datasetApi.BenchmarkTaskCount> => new Map(rows.map((row) => [row.taskId, row] as const));
 
@@ -964,6 +963,8 @@ export function useBenchmarkTaskPageCounts(
   });
 }
 
+/** One benchmark's membership and grade counts; `live` re-reads them as the viewer's
+ *  own runs finish, which is when a grading lands. */
 export function useBenchmarkTaskNames(
   datasetId: string,
   devUserId: string,

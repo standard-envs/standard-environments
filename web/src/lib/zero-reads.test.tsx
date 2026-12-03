@@ -38,6 +38,8 @@ it("publishes the canonical member page once its count and rows complete, with t
     // Two rows are the page and the third says a next page exists, at the last shown ordinal.
     expect(screen.getByTestId("page")).toHaveTextContent('"next":1');
     expect(screen.getByTestId("page")).not.toHaveTextContent('"ordinal":2');
+    act(/** A re-sync's partial event keeps the answer already shown. */ () => sync.listeners[1]([], "unknown"));
+    expect(screen.getByTestId("page")).toHaveTextContent('"total":3');
   } finally {
     view.unmount();
   }
