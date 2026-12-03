@@ -461,6 +461,9 @@ async def store_task_totals(
     }
     # An unstored one reads live until stored whole, so storing it each score is waste.
     rowed = await stored_owners(session, [(*owner, "") for owner in unmarked])
+    # Review finding (#3304, rewrite only holders that can count the run) does not hold:
+    # the drain already locks every holder (`mark_family_boards`) and rewrites every
+    # holding dataset, and a rewrite recomputes only the owner's own scope.
     filled.update((o, mine) for o, mine in unmarked.items() if (*o, "") in rowed)
     owners = await with_creators(session, filled, pools)
     creators = [owner for owner in owners if owner[2]]

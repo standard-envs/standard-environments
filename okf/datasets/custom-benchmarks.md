@@ -2219,6 +2219,10 @@ previously loaded legacy settings, which Task QA shares across its inventory req
 Exact task/version and namespace/name matching use separate keyed joins over JSON
 membership parameters, avoiding a task-by-trial Cartesian match or per-task SQL binds.
 Legacy wildcard family resolution also uses one bounded JSON parameter.
+
+<!-- Review finding declined (PR 3304): dated notes are this note's convention on main;
+the "timeless language" line is a plugin checklist, not a repo rule. -->
+
 Since STA-155 (2026-12-03) a board build gives the legacy matcher and the comparison scorer
 the benchmark's stored totals folded back into attempts (`leaderboard_totals.
 folded_evidence`, in `okf/architectures/analyze-board.md`) in place of the live evidence;

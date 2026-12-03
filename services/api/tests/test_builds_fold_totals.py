@@ -339,6 +339,34 @@ async def test_a_legacy_group_reads_live_without_evidence():
     assert "trial_outcomes" in _sql(samples, inline=False)
 
 
+async def test_a_legacy_board_hands_its_evidence_to_the_matcher(monkeypatch):
+    """`benchmark_leaderboard`'s legacy path passes its evidence to `_matching_samples`,
+    else None, so a run-end legacy board scores the fold."""
+    pools, given = MagicMock(name="pools"), MagicMock(name="given")
+    snapshots = ("d", {"d": {str(uuid4()): "v1"}}, pools, [], False)
+    module = custom_benchmark_leaderboard
+    monkeypatch.setattr(
+        module, "leaderboard_snapshots", AsyncMock(return_value=snapshots)
+    )
+    monkeypatch.setattr(module, "fetch_rows", AsyncMock(return_value=[]))
+    monkeypatch.setattr(module, "scores_state", AsyncMock(return_value=(set(), set())))
+    matched = AsyncMock(side_effect=_Stop)
+    monkeypatch.setattr(module, "_matching_samples", matched)
+
+    for evidence in (given, None):
+        with pytest.raises(_Stop):
+            await module.benchmark_leaderboard(
+                SimpleNamespace(),
+                SimpleNamespace(benchmark_id=uuid4()),
+                OWNER,
+                revision=None,
+                limit=10,
+                offset=0,
+                evidence=evidence,
+            )
+        assert matched.await_args.args[4:] == (pools, evidence)
+
+
 async def test_a_comparison_group_scores_the_evidence_it_is_handed(monkeypatch):
     """A saved comparison group scores the handed evidence instead of the live read."""
     live, given = MagicMock(name="live"), MagicMock(name="given")
