@@ -1021,10 +1021,12 @@ test("no built style gives a footer link the button styling", () => {
 });
 
 /** Checks every link in the terms page body is styled as a button. */
-test("every link in the terms page body is a button, as the UI rule asks", () => {
+test("every link in the terms page body is a text link", () => {
   const { document } = parseHTML(readBuilt(site.out, "terms/index.html"));
-  for (const link of document.querySelectorAll("main a")) {
-    assert.ok(link.getAttribute("class")?.split(" ").includes("button"), `${link.textContent} is a text link`);
+  const links = [...document.querySelectorAll("main a")];
+  assert.ok(links.length > 0, "the terms page body has no links");
+  for (const link of links) {
+    assert.equal(link.getAttribute("class")?.split(" ").includes("button"), false, `${link.textContent} is a button`);
   }
 });
 

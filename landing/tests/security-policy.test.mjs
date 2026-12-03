@@ -24,7 +24,7 @@ test("the security policy is built at /security-policy/ with its sections and re
   let hasReportLink = false;
   let hasContactLink = false;
   for (const [anchor] of prose.matchAll(/<a\b[^>]*>/g)) {
-    assert.ok(/class="button"/.test(anchor), "policy body links are not visibly styled as buttons");
+    assert.equal(/class="button"/.test(anchor), false, "a policy paragraph styles a link as a button");
     hasReportLink ||= /href="mailto:info@standardenvs\.com"/.test(anchor);
     hasContactLink ||= /href="\/contact\/"/.test(anchor);
   }

@@ -26,7 +26,9 @@ it("says that signing in agrees to the terms, with the terms linked", async () =
   const agreement = screen.getByText(/By signing in you agree to the/);
   expect(agreement).toHaveTextContent("By signing in you agree to the Terms");
   expect(agreement).toContainElement(screen.getByRole("link", { name: "Terms" }));
-  expect(screen.getByRole("link", { name: "Terms" })).toHaveAttribute("href", "https://standardenvs.com/terms/");
+  const terms = screen.getByRole("link", { name: "Terms" });
+  expect(terms).toHaveAttribute("href", "https://standardenvs.com/terms/");
+  expect(terms).not.toHaveClass("inline-flex", "font-semibold");
 });
 
 it("offers no way in without an account", async () => {

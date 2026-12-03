@@ -40,9 +40,9 @@ it("shows the page to an account with no name, with a banner linking to Profile"
   expect(screen.getByText("Private application page")).toBeInTheDocument();
   const banner = await screen.findByRole("status");
   expect(banner).toHaveTextContent("Add your first and last name");
-  expect(screen.getByRole("link", { name: "Settings → Profile" })).toHaveAttribute(
-    "href", "/settings?section=profile",
-  );
+  const profile = screen.getByRole("link", { name: "Settings → Profile" });
+  expect(profile).toHaveAttribute("href", "/settings?section=profile");
+  expect(profile).not.toHaveClass("inline-flex", "font-semibold");
 });
 
 it("shows no banner once the profile has a name", async () => {
