@@ -127,16 +127,19 @@ async def test_prompt_context_files_and_prepare_prompt_discovery(
             events.append("nested_exit")
 
     async def fake_commit() -> None:
+        """Record a transaction commit."""
         events.append("commit")
 
     async def fake_prepare(
         in_db: AsyncSession, in_principal: Principal, in_row: TaskQaSession
     ) -> object:
+        """Verify prepare arguments and return the prepared source sentinel."""
         assert (in_db, in_principal, in_row) == (tx_db, principal, repo_row)
         events.append("prepare")
         return prepared_source
 
     async def fake_fetch(source: object, in_github: GithubApp | None) -> object:
+        """Verify fetch receives the prepared source and return fetched sources."""
         assert (source, in_github) == (prepared_source, github)
         events.append("fetch")
         return fetched_sources
@@ -151,6 +154,7 @@ async def test_prompt_context_files_and_prepare_prompt_discovery(
         *,
         prepared: object = None,
     ) -> PromptDiscovery:
+        """Verify discovery receives fetched sources and return discovered files."""
         assert (in_db, in_storage, in_principal, in_github, in_row, in_ctx) == (
             tx_db,
             storage,
@@ -348,6 +352,7 @@ async def test_prompt_content_workspace_prompt_and_collection_fallback(
     task_id, draft_id, rev_id = uuid4(), uuid4(), uuid4()
     rev = DraftRevision(revision_id=rev_id, draft_id=draft_id, manifest_digest="d")
     db = cast(AsyncSession, Mock(get_one=AsyncMock(return_value=rev)))
+    storage = cast(ObjectStorage, Mock())
     monkeypatch.setattr(
         task_qa_proposals,
         "create_or_resume_draft",
@@ -355,6 +360,21 @@ async def test_prompt_content_workspace_prompt_and_collection_fallback(
             return_value=SimpleNamespace(draft_id=draft_id, current_revision_id=rev_id)
         ),
     )
+    existing = AuthoringFile(
+        revision_id=rev_id, path="instruction.md", content="real prompt"
+    )
+    read_mock = AsyncMock(return_value=existing)
+    monkeypatch.setattr(task_qa_proposals, "read_draft_revision_file", read_mock)
+    got_id, got_file = await _collection_prompt_file(
+        db,
+        storage,
+        _principal(),
+        {"task_id": str(task_id), "relative_path": "instruction.md"},
+    )
+    assert got_id == draft_id
+    assert got_file == existing
+    read_mock.assert_awaited_once_with(storage, rev, "instruction.md")
+
     monkeypatch.setattr(
         task_qa_proposals,
         "read_draft_revision_file",
@@ -362,7 +382,7 @@ async def test_prompt_content_workspace_prompt_and_collection_fallback(
     )
     got_id, got_file = await _collection_prompt_file(
         db,
-        cast(ObjectStorage, Mock()),
+        storage,
         _principal(),
         {"task_id": str(task_id), "relative_path": "instruction.md"},
     )
