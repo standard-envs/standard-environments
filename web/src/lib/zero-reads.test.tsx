@@ -621,8 +621,8 @@ function RowsProbe({ id = "a", enabled = true }: { id?: string; enabled?: boolea
 /** Render a list read whose replica fails its first attempt and then connects, as one that recovers does. */
 async function renderRecovered(id = "a") {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  // One macrotask late, as a slow token is: the transitions below must not land before the replica exists.
-  vi.stubGlobal("fetch", vi.fn(async () => {
+  // One macrotask late, as a slow token is, so the race is the order every run takes: without the client wait below, these tests fail.
+  vi.stubGlobal("fetch", vi.fn(async (/** The replica token, one macrotask after the mint starts. */) => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     return Response.json({ token: "sync-jwt", expires_at: 9999999999 });
   }));
