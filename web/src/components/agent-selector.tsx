@@ -2113,8 +2113,9 @@ export function AgentSelector({
                     );
                   })()
                 : null}
-              {selfHostedTarget &&
-              endpoints &&
+              {/* Studio settings belong to the owned endpoint model. The roster can
+                  replace its alias before the settings action returns. */}
+              {endpoints &&
               onLoadStudioModel &&
               onUnloadStudioModel &&
               onLoadStudioProgress &&

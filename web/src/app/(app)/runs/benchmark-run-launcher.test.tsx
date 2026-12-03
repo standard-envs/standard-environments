@@ -11,6 +11,7 @@ import type { CorpusTask, CorpusTaskPage } from "@/data/dataset-client";
 import * as datasetApi from "@/data/dataset-client";
 import * as agentCatalogApi from "@/data/agent-catalog-client";
 import * as api from "@/data/client";
+import { queryKeys } from "@/data/hooks";
 import { useRunGroup } from "@/data/run-groups-hooks";
 import aiderTwoKeysRow from "@/data/__fixtures__/aider-two-openrouter-keys-row.json";
 import junieDeferredRow from "@/data/__fixtures__/junie-deferred-row.json";
@@ -3011,7 +3012,15 @@ describe("BenchmarkRunLauncher", () => {
     expect(refresh).not.toHaveBeenCalled();
   });
 
-  it.each([true, false])("checks the Studio target and judge from fresh endpoint detail with ready Zero (alias changed: %s)", async (renamed) => {
+  it.each([
+    "renamed", "uncertified", "roster updates first", "run joins save", "target only", "detail rejected", "REST refetch pending",
+  ] as const)("checks the Studio target and judge after Studio settings settle (%s)", async (scenario) => {
+    const renamed = scenario !== "uncertified";
+    const rosterFirst = scenario === "roster updates first";
+    const joinsSave = scenario === "run joins save";
+    const targetOnly = scenario === "target only";
+    const detailRejected = scenario === "detail rejected";
+    const restRefetchPending = scenario === "REST refetch pending";
     const endpointId = "1a2b3c4d-0000-4000-8000-000000000001";
     const previousAlias = "sh-1a2b3c4d-muse";
     const currentAlias = renamed ? "sh-1a2b3c4d-muse-q8" : previousAlias;
@@ -3030,7 +3039,7 @@ describe("BenchmarkRunLauncher", () => {
       relay_port: null, has_upstream_key: false, anthropic_dialect: true, last_probe_at: null,
       models: [oldModel],
     };
-    vi.spyOn(zeroReads, "useZeroVaultEndpoints").mockReturnValue([{
+    vi.spyOn(zeroReads, "useZeroVaultEndpoints").mockReturnValue(restRefetchPending ? undefined : [{
       endpointId, userId: "dev-contributor", createdAt: Date.parse(createdAt), revokedAt: null,
       status: "connected", lastSeenAt: null, display,
     }]);
@@ -3040,19 +3049,31 @@ describe("BenchmarkRunLauncher", () => {
     };
     vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([{...judgeCatalog, models: [{slug: previousAlias, efforts: []}]}]);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({items: [task(1)], total: 1, limit: 500, offset: 0});
-    stubAgentRoster({items: [{...gatewayOnlyEntry(), selfHostedModels: {
+    const agent = {...gatewayOnlyEntry(), selfHostedModels: {
       state: "gateway_proven", freshness: "fresh", choices: [previousAlias], models: [{
         providerModelId: previousAlias, harborModelName: `openai/${previousAlias}`, displayName: "MUSE",
         contextLength: 4096, inputModalities: ["text"], outputModalities: ["text"],
         supportedParameters: [], price: null, efforts: [], isFree: true, available: true,
       }],
-    }}], total: 1, limit: 100, offset: 0});
-    const detail = vi.fn(/** Only the owner detail has the new alias while Zero still reports the old one. */ async () => Response.json({
-      ...display, endpoint_id: endpointId, created_at: createdAt, last_seen_at: null, revoked_at: null,
-      status: "connected", models: [{...oldModel, gateway_alias: currentAlias, harbor_model_name: `openai/${currentAlias}`,
-        context_length: 128000, judge_certified: false,
-        load_options: {...oldModel.load_options, context_length: 128000, gguf_variant: renamed ? "Q8_0" : "Q4_K_M"}}],
+    }} satisfies AgentRosterEntry;
+    const roster = stubAgentRoster({ items: [agent] });
+    const judgeRefresh = Promise.withResolvers<void>();
+    const detailRead = Promise.withResolvers<void>();
+    const restRefresh = Promise.withResolvers<void>();
+    const oldEndpoint = api.endpointFromWire(api.endpointWireSchema.parse({
+      ...display, endpoint_id: endpointId, created_at: createdAt, last_seen_at: null, revoked_at: null, status: "connected",
     }));
+    if (restRefetchPending) vi.mocked(api.fetchEndpoints).mockResolvedValue([oldEndpoint]);
+    const detail = vi.fn(/** Only the owner detail has the new alias while Zero still reports the old one. */ async () => {
+      if (joinsSave) await detailRead.promise;
+      if (detailRejected) return Response.json({detail: "Could not read the Studio endpoint."}, {status: 503});
+      return Response.json({
+        ...display, endpoint_id: endpointId, created_at: createdAt, last_seen_at: null, revoked_at: null,
+        status: "connected", models: [{...oldModel, gateway_alias: currentAlias, harbor_model_name: `openai/${currentAlias}`,
+          context_length: 128000, judge_certified: false,
+          load_options: {...oldModel.load_options, context_length: 128000, gguf_variant: renamed ? "Q8_0" : "Q4_K_M"}}],
+      });
+    });
     const previousFetch = globalThis.fetch;
     vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
       String(input).endsWith(`/settings/endpoints/${endpointId}`) && init?.method === "GET"
@@ -3061,7 +3082,20 @@ describe("BenchmarkRunLauncher", () => {
     const status = {state: "loaded" as const, phase: null, fraction: null, bytesLoaded: null,
       bytesTotal: null, startedAt: null, error: null};
     const load = vi.spyOn(api, "loadStudioModel").mockImplementation(/** The post-load catalog updates before the endpoint replica. */ async () => {
-      vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([{...judgeCatalog, models: [{slug: currentAlias, efforts: []}]}]);
+      if (rosterFirst) {
+        roster.serve({items: [{...agent, selfHostedModels: {
+          ...agent.selfHostedModels,
+          choices: [currentAlias],
+          models: agent.selfHostedModels.models.map((model) => ({
+            ...model, providerModelId: currentAlias, harborModelName: `openai/${currentAlias}`,
+          })),
+        }}]});
+      }
+      vi.mocked(api.fetchJudgeCatalog).mockImplementation(/** Hold judge invalidation while the roster publishes the new alias. */ async () => {
+        if (rosterFirst || restRefetchPending) await judgeRefresh.promise;
+        const aliases = joinsSave ? [previousAlias, currentAlias] : [detailRejected ? previousAlias : currentAlias];
+        return [{...judgeCatalog, models: aliases.map((slug) => ({slug, efforts: []}))}];
+      });
       return status;
     });
     vi.spyOn(api, "studioLoadProgress").mockResolvedValue(status);
@@ -3072,25 +3106,65 @@ describe("BenchmarkRunLauncher", () => {
       targets: [{harness: "grok-build", providerModelId: previousAlias}],
       rounds: 1, maxConcurrency: null, useActiveSkill: false,
       skillOverlay: {overlayId: "", compare: false}, automaticRetries: 1, runLane: "docker",
-      judge: {backend: "self-hosted", model: previousAlias, effort: "", credentialId: ""},
+      judge: {backend: targetOnly ? "" : "self-hosted", model: targetOnly ? "" : previousAlias, effort: "", credentialId: ""},
     });
     try {
-      await renderLauncher();
+      const { client } = await renderLauncher();
       const context = await screen.findByLabelText("Context length");
-      expect(screen.getByRole("combobox", {name: /^judge model/})).toHaveValue(previousAlias);
+      if (!targetOnly) expect(screen.getByRole("combobox", {name: /^judge model/})).toHaveValue(previousAlias);
       expect(detail).not.toHaveBeenCalled();
-      expect(api.fetchEndpoints).not.toHaveBeenCalled();
+      expect(api.fetchEndpoints).toHaveBeenCalledTimes(restRefetchPending ? 1 : 0);
       fireEvent.change(context, {target: {value: "128000"}});
       if (renamed) fireEvent.change(screen.getByLabelText("GGUF variant"), {target: {value: "Q8_0"}});
-      await act(async () => { fireEvent.click(screen.getByRole("button", {name: "Launch run group"})); });
+      if (joinsSave) {
+        await act(async () => { fireEvent.click(screen.getByRole("button", {name: "Save settings"})); });
+        expect(detail).toHaveBeenCalledOnce();
+      }
+      const launch = screen.getByRole("button", {name: "Launch run group"});
+      expect(launch).toBeEnabled();
+      await act(async () => { fireEvent.click(launch); });
+      if (joinsSave) {
+        expect(submit).not.toHaveBeenCalled();
+        await act(async () => { detailRead.resolve(); });
+      }
       expect(load).toHaveBeenCalledOnce();
+      if (rosterFirst) {
+        await waitFor(/** The agent roster finishes its refresh before the load action. */ () =>
+          expect(client.getQueryData<AgentRosterEntry>(queryKeys.agentModels("dev-contributor", "grok-build"))
+            ?.selfHostedModels?.choices).toEqual([currentAlias]));
+        await act(async () => { judgeRefresh.resolve(); });
+      }
+      if (restRefetchPending) {
+        const key = queryKeys.endpoints("dev-contributor");
+        const state = () => client.getQueryState(key);
+        await waitFor(/** The load's REST refresh has completed while judge invalidation still waits. */ () => {
+          expect(api.fetchEndpoints).toHaveBeenCalledTimes(3);
+          expect(state()).toMatchObject({status: "success", fetchStatus: "idle", isInvalidated: false});
+        });
+        vi.mocked(api.fetchEndpoints).mockImplementation(/** Independently start a pending background list refresh. */ async () => {
+          await restRefresh.promise;
+          return [oldEndpoint];
+        });
+        await act(async () => { void client.refetchQueries({queryKey: key, exact: true}); });
+        expect(state()).toMatchObject({status: "success", fetchStatus: "fetching", isInvalidated: false});
+        await act(async () => { judgeRefresh.resolve(); });
+      }
       expect(submit).not.toHaveBeenCalled();
-      expect(readLaunchDraft(slot)?.targets[0]?.providerModelId).toBe(currentAlias);
-      expect(screen.getByRole("combobox", {name: /^judge model/})).toHaveValue(currentAlias);
-      expect(screen.getByText(renamed ? /Model variant updated/ : /Servers.*Certify judge/)).toBeVisible();
+      const expectedAlias = detailRejected ? previousAlias : currentAlias;
+      expect(readLaunchDraft(slot)?.targets[0]?.providerModelId).toBe(expectedAlias);
+      if (!targetOnly) expect(screen.getByRole("combobox", {name: /^judge model/})).toHaveValue(expectedAlias);
+      if (detailRejected) {
+        expect(screen.getByText(/Model settings were not applied/)).toBeVisible();
+        expect(screen.getAllByText("Could not read the Studio endpoint.")[0]).toBeVisible();
+      } else {
+        expect(screen.getByText(renamed ? /Model variant updated/ : /Servers.*Certify judge/)).toBeVisible();
+      }
       expect(detail).toHaveBeenCalledOnce();
-      expect(api.fetchEndpoints).not.toHaveBeenCalled();
+      expect(api.fetchEndpoints).toHaveBeenCalledTimes(restRefetchPending ? 4 : 0);
     } finally {
+      judgeRefresh.resolve();
+      detailRead.resolve();
+      restRefresh.resolve();
       window.sessionStorage.clear();
       vi.unstubAllGlobals();
     }

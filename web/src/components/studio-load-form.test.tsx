@@ -1052,6 +1052,32 @@ describe("StudioLoadForm settings wait", () => {
 });
 
 describe("StudioLoadForm idle progress (PR 409 round 2 finding 2)", () => {
+  it("shows the endpoint verification failure after terminal load progress", async () => {
+    vi.useFakeTimers();
+    const onLoad = vi.fn().mockResolvedValue(idleStatus("loading"));
+    const onLoadProgress = vi.fn().mockResolvedValue(idleStatus("loaded"));
+    const onLoaded = vi.fn().mockRejectedValue(new Error("Could not read the Studio endpoint."));
+
+    renderLive(
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={model()}
+        onLoad={onLoad}
+        onUnload={vi.fn()}
+        onLoadProgress={onLoadProgress}
+        onLoaded={onLoaded}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^load$/i }));
+    await onLoad.mock.results[0]!.value;
+    await endpointsChanged();
+
+    expect(screen.getByText("Could not read the Studio endpoint.")).toBeVisible();
+    expect(streamSubjects()).toEqual([]);
+    expect(onLoadProgress).toHaveBeenCalledOnce();
+    expect(onLoaded).toHaveBeenCalledOnce();
+  });
+
   it("treats idle as terminal, stops listening, and renders a message", async () => {
     vi.useFakeTimers();
     const onLoad = vi.fn().mockResolvedValue(idleStatus("loading"));

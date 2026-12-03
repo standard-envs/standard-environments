@@ -637,7 +637,10 @@ function BenchmarkRunLauncherIntent({
       queryKey: queryKeys.endpoints(devUserId),
       exact: true,
     });
-    return query?.isActive() && query.state.status === "success" && !query.state.isInvalidated
+    return query?.isActive()
+      && query.state.status === "success"
+      && query.state.fetchStatus === "idle"
+      && !query.state.isInvalidated
       ? query.state.data
       : undefined;
   }
@@ -646,20 +649,21 @@ function BenchmarkRunLauncherIntent({
   async function refreshStudioSettings(endpointId: string) {
     const previous = endpoints.find((endpoint) => endpoint.id === endpointId);
     if (!previous) return;
-    const save = studioSave.current;
     // Zero can still have the old display when the load finishes.
     const current = freshRestEndpoints()?.find((endpoint) => endpoint.id === endpointId)
       ?? await fetchEndpoint(endpointId);
     if (!mounted.current || currentSelectionKey.current !== controlledSelectionKey) return;
     if (current.revokedAt) throw new Error("The Studio endpoint was revoked.");
-    if (save && studioSave.current === save) save.endpoints.set(endpointId, current);
+    // Run can join a manual settings save while the detail request is in flight.
+    const save = studioSave.current;
+    if (save) save.endpoints.set(endpointId, current);
     const aliases = new Map(previous.models.flatMap((model) => {
       const next = current.models.find((candidate) => candidate.modelId === model.modelId);
       return next && next.gatewayAlias !== model.gatewayAlias ? [[model.gatewayAlias, next.gatewayAlias]] : [];
     }));
     if (!aliases.size) return;
     const judgeAlias = aliases.get(judge.judgeModel);
-    if (save && studioSave.current === save && (judgeAlias
+    if (save && (judgeAlias
       || targets.some((target) => target.providerModelId && aliases.has(target.providerModelId)))) {
       save.rekeyed = true;
     }
