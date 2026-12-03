@@ -1,5 +1,6 @@
 """The map from code to tests, on shapes taken from real merged diffs."""
 
+import ast
 import subprocess
 from pathlib import Path
 
@@ -95,6 +96,17 @@ def test_a_new_function_with_a_generic_name_runs_nothing_at_import() -> None:
     """`main` names no code a test is about, but defining it is still only new code."""
     after = "A = 1\n\n\ndef main():\n    return A\n"
     assert not sm.change_in(SOURCE, "A = 1\n", after).behaves_differently
+
+
+def test_literal_dynamic_import_resolves_its_importlib_alias() -> None:
+    """A literal dynamic import remains discoverable when its callable is aliased."""
+    module = ast.parse(
+        "from importlib import import_module as load\n"
+        "load('ge_api.routers.prompt_workspaces')\n"
+    )
+    assert "ge_api.routers.prompt_workspaces" in sm.imported(
+        module, "ge_api.routers.jobs"
+    )
 
 
 @pytest.mark.parametrize("text", ["def broken(:\n", None])

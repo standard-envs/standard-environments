@@ -38,8 +38,13 @@ WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
 ROUTE_METHODS = frozenset(
     {"get", "post", "put", "patch", "delete", "head", "options", "trace", "api_route"}
 )
-#: Calls that load or find a module by its dotted name, as tests of plugins do.
-NAME_LOADERS = frozenset({"import_module", "__import__", "find_spec"})
+#: Supported imports of functions that load or find a dotted module name.
+IMPORT_LOADERS = {
+    "builtins": frozenset({"__import__"}),
+    "importlib": frozenset({"import_module"}),
+    "importlib.util": frozenset({"find_spec"}),
+}
+NAME_LOADERS = frozenset(name for names in IMPORT_LOADERS.values() for name in names)
 #: Names too common to say which code a test is about.
 GENERIC = frozenset(
     {
@@ -191,15 +196,29 @@ def _name_of(node: ast.expr) -> str:
     return node.id if isinstance(node, ast.Name) else ""
 
 
-def _loads_by_name(func: ast.expr) -> bool:
-    """Whether *func* is `importlib.import_module`, `__import__` or `find_spec`."""
-    return _name_of(func) in NAME_LOADERS
+def _loader_names(module: ast.Module) -> set[str]:
+    """Return supported dynamic-import names, including explicit import aliases."""
+    names = set(NAME_LOADERS)
+    for node in ast.walk(module):
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        imported = IMPORT_LOADERS.get(node.module or "", frozenset())
+        names.update(
+            alias.asname or alias.name for alias in node.names if alias.name in imported
+        )
+    return names
+
+
+def _loads_by_name(func: ast.expr, names: set[str]) -> bool:
+    """Whether *func* names one of the supported dynamic-import callables."""
+    return _name_of(func) in names
 
 
 def imported(module: ast.Module, package: str) -> set[str]:
     """Dotted names *module* imports anywhere, a `from` naming its submodules and a
-    literal `import_module` its module, relative ones resolved against *package*."""
+    literal loader call's module, relative ones resolved against *package*."""
     names: set[str] = set()
+    loaders = _loader_names(module)
     for node in ast.walk(module):
         if isinstance(node, ast.Import):
             names.update(alias.name for alias in node.names)
@@ -209,7 +228,7 @@ def imported(module: ast.Module, package: str) -> set[str]:
             stem = ".".join(part for part in parts if part)
             names.add(stem)
             names.update(f"{stem}.{alias.name}".lstrip(".") for alias in node.names)
-        elif isinstance(node, ast.Call) and _loads_by_name(node.func):
+        elif isinstance(node, ast.Call) and _loads_by_name(node.func, loaders):
             first = node.args[0] if node.args else None
             if isinstance(first, ast.Constant) and isinstance(first.value, str):
                 names.add(_absolute(first.value, node))

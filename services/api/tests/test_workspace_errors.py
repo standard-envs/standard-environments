@@ -73,12 +73,7 @@ def _api_imports(module: str) -> set[str]:
             continue
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             import_nodes.append(node)
-        elif isinstance(node, ast.Call) and (
-            getattr(node.func, "attr", None)
-            in {"import_module", "__import__", "find_spec"}
-            or getattr(node.func, "id", None)
-            in {"import_module", "__import__", "find_spec"}
-        ):
+        elif isinstance(node, ast.Call):
             import_nodes.append(ast.Expr(value=node))
         pending.extend(ast.iter_child_nodes(node))
     imports = source_imports(ast.Module(body=import_nodes, type_ignores=[]), package)
@@ -131,6 +126,30 @@ def test_workspace_router_import_scan_follows_parent_packages(
 
     monkeypatch.setattr(sys.modules[__name__], "_api_imports", imports)
     assert _imports_module("ge_api.routers.task_qa", "ge_api.routers.prompt_workspaces")
+
+
+def test_workspace_import_scan_resolves_aliased_dynamic_import(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The shared import resolver follows a literal dynamic-import alias."""
+    jobs = tmp_path / "jobs.py"
+    jobs.write_text(
+        "from importlib import import_module as load\n"
+        "load('ge_api.routers.prompt_workspaces')\n",
+        encoding="utf-8",
+    )
+    sibling = tmp_path / "prompt_workspaces.py"
+    sibling.write_text("ROUTE = True\n", encoding="utf-8")
+    sources = {
+        "ge_api.routers.jobs": jobs,
+        "ge_api.routers.prompt_workspaces": sibling,
+    }
+    monkeypatch.setattr(sys.modules[__name__], "_module_sources", lambda: sources)
+    _api_imports.cache_clear()
+    try:
+        assert "ge_api.routers.prompt_workspaces" in _api_imports("ge_api.routers.jobs")
+    finally:
+        _api_imports.cache_clear()
 
 
 @pytest.mark.parametrize(
