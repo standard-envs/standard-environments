@@ -578,6 +578,10 @@ def _drain(monkeypatch, marked: list) -> AsyncMock:
         AsyncMock(),
     )
     monkeypatch.setattr(
+        "ge_api.services.canonical_task_counts.lock_canonical_members",
+        AsyncMock(return_value=[]),
+    )
+    monkeypatch.setattr(
         "ge_api.services.canonical_task_counts.refresh_canonical_task_counts",
         AsyncMock(),
     )
@@ -661,6 +665,10 @@ def _skipping(monkeypatch) -> AsyncMock:
     monkeypatch.setattr(
         "ge_api.services.publication_ranking.refresh_publication_run_counts",
         AsyncMock(),
+    )
+    monkeypatch.setattr(
+        "ge_api.services.canonical_task_counts.lock_canonical_members",
+        AsyncMock(return_value=[]),
     )
     monkeypatch.setattr(
         "ge_api.services.canonical_task_counts.refresh_canonical_task_counts",

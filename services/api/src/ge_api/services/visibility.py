@@ -366,10 +366,14 @@ async def set_visibility(
     if visibility is not TaskVisibility.PRIVATE:
         await _require_security_approval(session, task.task_id)
     changed = task.visibility != visibility
-    task.visibility = visibility
     if changed:
+        from ge_api.services.canonical_task_counts import lock_canonical_members
+
+        # Lock canonical member rows before the tasks UPDATE trigger touches them.
+        await lock_canonical_members(session, families=[(task.org, task.name)])
         # Queue family projection so score-family locks precede publication locks.
         session.add(ScoreRefreshQueue(task_org=task.org, task_name=task.name))
+    task.visibility = visibility
     await session.flush()
     return task
 

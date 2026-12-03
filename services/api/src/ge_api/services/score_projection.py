@@ -1057,11 +1057,18 @@ async def skip_unscored(
     from ge_api.services.analyze_rebuild import request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards
     from ge_api.services.campaign_cells import follow_queued_jobs
-    from ge_api.services.canonical_task_counts import refresh_canonical_task_counts
+    from ge_api.services.canonical_task_counts import (
+        lock_canonical_members,
+        refresh_canonical_task_counts,
+    )
     from ge_api.services.completed_rounds import mark_round_registry
     from ge_api.services.leaderboard_totals import store_task_totals
     from ge_api.services.publication_ranking import refresh_publication_run_counts
 
+    if queued:
+        await lock_canonical_members(
+            session, families={(r.task_org, r.task_name) for r in queued}
+        )
     try:
         async with session.begin_nested():
             skipped = await _unlocked_unscored(session, queued)
@@ -1568,12 +1575,27 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
     from ge_api.db.session import SETTLED_KEY
     from ge_api.services.analyze_stats import lock_family_owners
     from ge_api.services.campaign_cells import follow_queued_jobs
+
+    # Lock canonical member rows in `"rows"` stage before `"families"` (`lock_families`)
+    # so `tasks` statement triggers cannot deadlock with the drain.
+    from ge_api.services.canonical_task_counts import lock_canonical_members
     from ge_api.services.comparison_verdicts import follow_comparisons
     from ge_api.services.run_ends import (
         ask_settled_now,
         run_families,
         settled_runs,
     )
+
+    asked_and_own = set(session.info.get(SETTLED_KEY) or ()) | {
+        row.job_id for row in queued if row.job_id
+    }
+    member_families = {(row.task_org, row.task_name) for row in queued}
+    if asked_and_own:
+        member_families |= await run_families(
+            session, await settled_runs(session, asked_and_own)
+        )
+    if member_families:
+        await lock_canonical_members(session, families=member_families)
 
     # A commit that projects here (a removal, or no drain) skips its unscored families
     # too; the drain's own sweep has already dropped them, so this query finds none.

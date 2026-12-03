@@ -108,6 +108,7 @@ async def backfill_task_runtime(
             return f"{task.qualified_name}: {type(exc).__name__}: {exc}"[:300]
 
     results = await asyncio.gather(*(inspect(task) for task in tasks))
+    updated_task_ids: list[UUID] = []
     for task, result in zip(tasks, results, strict=True):
         if isinstance(result, str):
             report.failures.append(result)
@@ -120,8 +121,15 @@ async def backfill_task_runtime(
         task.runtime_index_revision = RUNTIME_INDEX_REVISION
         runtime.declared_limits.retain(task)
         task.case_key = case_key
+        updated_task_ids.append(task.task_id)
         report.updated += 1
     await session.flush()
+    if updated_task_ids:
+        from ge_api.services.canonical_task_counts import (
+            refresh_canonical_member_readiness,
+        )
+
+        await refresh_canonical_member_readiness(session, updated_task_ids)
     report.last_task_id = tasks[-1].task_id if tasks else None
     report.page_exhausted = limit is None or len(tasks) < limit
     return report

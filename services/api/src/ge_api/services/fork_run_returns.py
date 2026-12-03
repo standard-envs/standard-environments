@@ -114,6 +114,13 @@ async def return_runs(
         .returning(TaskRunReturn.fork_task_id)
     )
     if inserted is not None:
+        from ge_api.services.canonical_task_counts import lock_canonical_members
+
+        # Lock canonical member rows before score-family locks so member trigger
+        # updates in other transactions cannot invert lock order.
+        await lock_canonical_members(
+            session, families=[(parent.org, parent.name), (fork.org, fork.name)]
+        )
         # The parent drain can carry this fork's vote before the return is visible.
         await lock_families(session, [(parent.org, parent.name), (fork.org, fork.name)])
         _refresh_family(session, parent.org, parent.name)

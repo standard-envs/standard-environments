@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
@@ -28,6 +29,7 @@ from ge_api.services import (
     owner_trust,
     review,
     score_projection,
+    task_runtime_backfill,
     user_roles,
     visibility,
 )
@@ -90,6 +92,8 @@ def test_migration_adds_count_columns_viewer_table_and_backfill() -> None:
     assert "INSERT INTO canonical_task_viewer_counts" in executed
     # Backfill excludes additional-grade jobs and aligns run_admission branches.
     assert "authoritative_counted_trials" in executed
+    assert "complete_grade_trials" in executed
+    assert "visitor_trial" in executed
     assert "js.grading_purpose IS DISTINCT FROM 'additional'" in executed
     assert (
         "WHEN t.visibility IN ('private', 'shared', 'collaborative') THEN "
@@ -162,6 +166,9 @@ async def test_score_projection_skip_unscored_refreshes_canonical_task_counts(
     monkeypatch.setattr(
         "ge_api.services.publication_ranking.refresh_publication_run_counts",
         AsyncMock(return_value=0),
+    )
+    monkeypatch.setattr(
+        canonical_task_counts, "lock_canonical_members", AsyncMock(return_value=[])
     )
     monkeypatch.setattr(
         score_projection, "_unlocked_unscored", AsyncMock(return_value={("org", "t1")})
@@ -308,10 +315,12 @@ async def test_cli_run_import_refreshes_canonical_task_counts(
     """`apply_cli_run_import` refreshes canonical task counts in its mark hook."""
     pub_refresh = AsyncMock(return_value=1)
     task_refresh = AsyncMock(return_value=1)
+    member_lock = AsyncMock(return_value=[("o", "t")])
     monkeypatch.setattr(
         "ge_api.services.publication_ranking.refresh_publication_run_counts",
         pub_refresh,
     )
+    monkeypatch.setattr(canonical_task_counts, "lock_canonical_members", member_lock)
     monkeypatch.setattr(
         canonical_task_counts, "refresh_canonical_task_counts", task_refresh
     )
@@ -385,6 +394,9 @@ async def test_cli_run_import_refreshes_canonical_task_counts(
         snapshot_root=Path("/tmp"),
     )
 
+    member_lock.assert_awaited_once_with(
+        session, families=[("o", "t")], dataset_ids=[dataset_id]
+    )
     task_refresh.assert_awaited_once_with(
         session, families=[("o", "t")], dataset_ids=[dataset_id]
     )
@@ -394,41 +406,140 @@ async def test_cli_run_import_refreshes_canonical_task_counts(
 async def test_harbor_dataset_publish_refreshes_canonical_task_counts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Publishing a canonical dataset seeds and stores per-task counts & readiness."""
-    src = (
-        _REPO_ROOT
-        / "services"
-        / "api"
-        / "src"
-        / "ge_api"
-        / "services"
-        / "harbor_dataset_publish.py"
-    ).read_text()
-    assert (
-        "refresh_publication_run_counts(session, dataset_ids=[dataset.dataset_id])"
-        in src
-    )
-    assert (
-        "refresh_canonical_task_counts(session, dataset_ids=[dataset.dataset_id])"
-        in src
-    )
-    # Verify order: lock_families -> project_then_mark
-    # -> refresh_publication_run_counts -> refresh_canonical_task_counts
-    assert src.index(
-        "refresh_publication_run_counts(session, dataset_ids=[dataset.dataset_id])"
-    ) < src.index(
-        "refresh_canonical_task_counts(session, dataset_ids=[dataset.dataset_id])"
-    )
+    """Publishing locks canonical members before families and refreshes counts."""
+    from ge_api.db.tables import Dataset
+    from ge_api.services import harbor_dataset_publish, lock_order, publication_ranking
+
     dataset_id = uuid4()
-    session = AsyncMock()
-    task_refresh = AsyncMock(return_value=1)
+    events: list[str] = []
+    task_obj = SimpleNamespace(org="mercor", name="task-1", task_id=uuid4())
+
+    class _FakePublishSession:
+        def __init__(self) -> None:
+            self.added: list[object] = []
+
+        def add(self, obj: object) -> None:
+            self.added.append(obj)
+            if isinstance(obj, Dataset):
+                obj.dataset_id = dataset_id
+
+        async def flush(self) -> None:
+            events.append("flush")
+
+        async def execute(self, _stmt: object) -> None:
+            events.append("execute")
+
+    session = _FakePublishSession()
+    monkeypatch.setattr(
+        harbor_dataset_publish,
+        "index_prepared_bundles",
+        AsyncMock(return_value=[SimpleNamespace(task=task_obj)]),
+    )
+    monkeypatch.setattr(
+        harbor_dataset_publish, "_legacy_content_hash", lambda _v: "hash123"
+    )
+    monkeypatch.setattr(harbor_dataset_publish, "_write_private_apps", AsyncMock())
+    monkeypatch.setattr(harbor_dataset_publish, "mark_dataset_round_registry", Mock())
+    monkeypatch.setattr(harbor_dataset_publish, "project_then_mark", AsyncMock())
+    monkeypatch.setattr(harbor_dataset_publish, "refresh_listings", AsyncMock())
+    monkeypatch.setattr(
+        harbor_dataset_publish, "_mark_publication_current", AsyncMock()
+    )
+    monkeypatch.setattr(
+        publication_ranking,
+        "publication_families_for_name",
+        AsyncMock(return_value=set()),
+        raising=False,
+    )
+    monkeypatch.setattr(
+        publication_ranking, "returned_fork_families", AsyncMock(return_value=set())
+    )
+    monkeypatch.setattr(
+        publication_ranking,
+        "refresh_publication_run_counts",
+        AsyncMock(side_effect=lambda *_a, **_k: events.append("pub_refresh")),
+    )
+    lock_members = AsyncMock(
+        side_effect=lambda *_a, **_k: events.append("lock_members")
+    )
+    lock_fam = AsyncMock(side_effect=lambda *_a, **_k: events.append("lock_families"))
+    task_refresh = AsyncMock(
+        side_effect=lambda *_a, **_k: events.append("task_refresh")
+    )
+    monkeypatch.setattr(canonical_task_counts, "lock_canonical_members", lock_members)
+    monkeypatch.setattr(lock_order, "lock_families", lock_fam)
     monkeypatch.setattr(
         canonical_task_counts, "refresh_canonical_task_counts", task_refresh
     )
-    await canonical_task_counts.refresh_canonical_task_counts(
-        session, dataset_ids=[dataset_id]
+
+    ds_model = SimpleNamespace(
+        name="mercor/apex",
+        version="1.0",
+        description="Suite",
+        source_revision=SimpleNamespace(kind="release", value="v1.0"),
+        model_dump=lambda mode="json": {"name": "mercor/apex"},
+    )
+    validated = SimpleNamespace(
+        manifest=SimpleNamespace(
+            dataset=ds_model,
+            format_version="ge.harbor-dataset-manifest/v1",
+            converter=SimpleNamespace(
+                name="harbor",
+                version="0.1",
+                source_commit=None,
+                mapping_digest="sha256:" + "0" * 64,
+            ),
+            harbor=SimpleNamespace(version="0.2", source_commit=None),
+            provenance=SimpleNamespace(
+                upstream=None,
+                source_digest=None,
+                source_published_at=datetime(2026, 6, 1, tzinfo=UTC),
+                license_expression="Apache-2.0",
+                license_source=None,
+                notices=[],
+            ),
+        ),
+        manifest_digest="sha256:" + "1" * 64,
+        components=[],
+        tasks=[
+            SimpleNamespace(
+                record=SimpleNamespace(
+                    ordinal=0,
+                    source_task_id=None,
+                    harbor_name="task-1",
+                    bundle_path="tasks/task-1",
+                    bundle_digest="sha256:" + "2" * 64,
+                    bundle_manifest_digest="sha256:" + "3" * 64,
+                    topology=SimpleNamespace(
+                        step_count=1,
+                        verifier_environment_mode="shared",
+                        environment_type="docker",
+                        criterion_count=1,
+                        dimensions=[],
+                    ),
+                    app_identities=[],
+                )
+            )
+        ],
+    )
+    publisher = object.__new__(harbor_dataset_publish.PostgresDatasetPublisher)
+    publisher._principal = SimpleNamespace(user_id="admin-1")  # type: ignore[assignment]
+    publisher._taxonomy_report = None
+    publisher._taxonomy_report_digest = None
+
+    out_id = await publisher._publish_locked(
+        session,  # type: ignore[arg-type]
+        validated,  # type: ignore[arg-type]
+        SimpleNamespace(tasks=[], components=[]),  # type: ignore[arg-type]
+        SimpleNamespace(components=[], private_apps=[]),  # type: ignore[arg-type]
+    )
+    assert out_id == dataset_id
+    lock_members.assert_awaited_once_with(
+        session, families={("mercor", "task-1")}, dataset_ids=[dataset_id]
     )
     task_refresh.assert_awaited_once_with(session, dataset_ids=[dataset_id])
+    assert events.index("lock_members") < events.index("lock_families")
+    assert events.index("pub_refresh") < events.index("task_refresh")
 
 
 @pytest.mark.asyncio
@@ -437,6 +548,8 @@ async def test_review_transition_queues_family_and_refreshes_readiness(
 ) -> None:
     """Review state change queues refresh on ACCEPTED edge and updates readiness."""
     readiness = AsyncMock(return_value=1)
+    member_lock = AsyncMock(return_value=[("o", "n")])
+    monkeypatch.setattr(canonical_task_counts, "lock_canonical_members", member_lock)
     monkeypatch.setattr(
         canonical_task_counts, "refresh_canonical_member_readiness", readiness
     )
@@ -453,6 +566,7 @@ async def test_review_transition_queues_family_and_refreshes_readiness(
         sub,  # type: ignore[arg-type]
         target=ReviewState.ACCEPTED,
     )
+    member_lock.assert_awaited_once_with(session, task_ids=[task_id])
     readiness.assert_awaited_once_with(session, [task_id])
     inserted = any(
         "score_refresh_queue" in str(call.args[0])
@@ -470,6 +584,8 @@ async def test_visibility_change_queues_score_refresh(
         visibility, "_locked_task", AsyncMock(side_effect=lambda _s, t: t)
     )
     monkeypatch.setattr(visibility, "_require_security_approval", AsyncMock())
+    member_lock = AsyncMock(return_value=[("o", "n")])
+    monkeypatch.setattr(canonical_task_counts, "lock_canonical_members", member_lock)
     session = AsyncMock()
     session.add = Mock()
     task = SimpleNamespace(
@@ -486,6 +602,7 @@ async def test_visibility_change_queues_score_refresh(
         Principal(user_id="u1", role=Role.CONTRIBUTOR),
         TaskVisibility.SHARED,
     )
+    member_lock.assert_awaited_once_with(session, families=[("o", "n")])
     queued = [
         c.args[0]
         for c in session.add.call_args_list
@@ -593,6 +710,8 @@ async def test_benchmark_share_grant_and_revoke_queue_families(
     )
     monkeypatch.setattr(benchmark_sharing, "require_approved_members", AsyncMock())
 
+    # New grant (can_edit=True) queues; repeated grant (already existed) skips queue.
+    session.scalar.return_value = "guest"
     await benchmark_sharing.grant_benchmark(
         session,
         Principal(user_id="owner", role=Role.CONTRIBUTOR),
@@ -600,7 +719,40 @@ async def test_benchmark_share_grant_and_revoke_queue_families(
         "guest@example.com",
         can_edit=True,
     )
-    queue.assert_awaited_with(session, bid)
+    queue.assert_awaited_once_with(session, bid)
+
+    queue.reset_mock()
+    session.scalar.return_value = None
+    await benchmark_sharing.grant_benchmark(
+        session,
+        Principal(user_id="owner", role=Role.CONTRIBUTOR),
+        bid,
+        "guest@example.com",
+        can_edit=True,
+    )
+    queue.assert_not_awaited()
+
+    # Non-edit repeat grant skips queue; new non-edit grant queues.
+    queue.reset_mock()
+    session.execute.return_value = SimpleNamespace(one=lambda: (False, "guest"))
+    await benchmark_sharing.grant_benchmark(
+        session,
+        Principal(user_id="owner", role=Role.CONTRIBUTOR),
+        bid,
+        "guest@example.com",
+        can_edit=False,
+    )
+    queue.assert_not_awaited()
+
+    session.execute.return_value = SimpleNamespace(one=lambda: (True, None))
+    await benchmark_sharing.grant_benchmark(
+        session,
+        Principal(user_id="owner", role=Role.CONTRIBUTOR),
+        bid,
+        "guest@example.com",
+        can_edit=False,
+    )
+    queue.assert_awaited_once_with(session, bid)
 
     queue.reset_mock()
     monkeypatch.setattr(custom_benchmarks_router, "require_grant_change", AsyncMock())
@@ -891,3 +1043,128 @@ async def test_refresh_canonical_task_counts_stores_shared_and_sparse_overrides(
     assert "audience:evidence" in params_text
     assert "user:alice" in params_text
     assert "user:bob" not in params_text
+
+
+@pytest.mark.asyncio
+async def test_backfill_task_runtime_refreshes_canonical_member_readiness(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Runtime backfill refreshes stored readiness for updated canonical tasks."""
+    tid = uuid4()
+    task = SimpleNamespace(
+        task_id=tid,
+        qualified_name="o/t",
+        archive_digest="sha256:" + "a" * 64,
+        runtime_verifier_environment_mode=None,
+        runtime_has_explicit_steps=None,
+        runtime_image_references=None,
+        runtime_image_policy=None,
+        runtime_index_revision=None,
+        case_key=None,
+    )
+    session = AsyncMock()
+    session.scalars.return_value = [task]
+    runtime = SimpleNamespace(
+        verifier_environment_mode="isolated",
+        has_explicit_steps=False,
+        image_references=["python:3.12"],
+        image_policy="prebuilt",
+        declared_limits=SimpleNamespace(retain=Mock()),
+    )
+    monkeypatch.setattr(
+        task_runtime_backfill,
+        "facts_from_storage",
+        AsyncMock(return_value=(runtime, None)),
+    )
+    readiness = AsyncMock(return_value=1)
+    monkeypatch.setattr(
+        canonical_task_counts, "refresh_canonical_member_readiness", readiness
+    )
+
+    report = await task_runtime_backfill.backfill_task_runtime(session, storage=Mock())
+    assert report.updated == 1
+    readiness.assert_awaited_once_with(session, [tid])
+
+
+@pytest.mark.asyncio
+async def test_candidate_user_ids_avoids_triple_outer_join() -> None:
+    """Benchmark candidate lookup unions disjoint tables instead of triple outerjoin."""
+    session = AsyncMock()
+    session.scalars.return_value = _scalars_result([])
+    await canonical_task_counts._candidate_user_ids(session, [("o", "t")])
+    stmt_sql = str(session.scalars.await_args.args[0])
+    assert "LEFT OUTER JOIN run_group_tasks" not in stmt_sql
+    assert "LEFT OUTER JOIN run_group_jobs" not in stmt_sql
+    assert "LEFT OUTER JOIN run_group_attempt_executions" not in stmt_sql
+
+
+@pytest.mark.asyncio
+async def test_startup_scan_covers_family_versions_and_returned_forks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Startup drift scan checks whole task family & returned forks, not task_id."""
+    monkeypatch.setattr(
+        canonical_task_counts,
+        "_run_startup_reconcile_pass",
+        AsyncMock(return_value=0),
+    )
+    executed: list[str] = []
+
+    class _Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_a):
+            return False
+
+        async def execute(self, stmt):
+            executed.append(str(stmt))
+            result = MagicMock()
+            result.scalars.return_value = _scalars_result([])
+            return result
+
+        async def rollback(self):
+            return None
+
+        async def commit(self):
+            return None
+
+    await canonical_task_counts.refresh_all_canonical_task_counts(lambda: _Session())  # type: ignore[arg-type]
+    scan_sql = executed[0]
+    assert "LEFT OUTER JOIN job_submissions" not in scan_sql
+    assert "task_run_returns" in scan_sql
+    assert "custom_benchmark_tasks" in scan_sql
+
+
+@pytest.mark.asyncio
+async def test_lock_canonical_members_enforces_rows_before_families(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Acquiring member rows after `families` stage raises LockOrderError."""
+    from ge_api.services import lock_order
+
+    tx = SimpleNamespace(parent=None)
+
+    class _FakeSyncSession:
+        def get_nested_transaction(self):
+            return None
+
+        def get_transaction(self):
+            return tx
+
+    session = SimpleNamespace(
+        info={},
+        sync_session=_FakeSyncSession(),
+        execute=AsyncMock(),
+    )
+    lock_order.reach(session, "families", "score:o/t")  # type: ignore[arg-type]
+    monkeypatch.setattr(
+        canonical_task_counts,
+        "_resolve_target_families",
+        AsyncMock(return_value=[("o", "t")]),
+    )
+    with pytest.raises(lock_order.LockOrderError):
+        await canonical_task_counts.lock_canonical_members(
+            session,
+            families=[("o", "t")],  # type: ignore[arg-type]
+        )

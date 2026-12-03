@@ -168,6 +168,10 @@ def _patch_publish_dependencies(
         AsyncMock(side_effect=lambda *_a, **_k: events.append("refresh_counts")),
     )
     monkeypatch.setattr(
+        "ge_api.services.canonical_task_counts.lock_canonical_members",
+        AsyncMock(return_value=[]),
+    )
+    monkeypatch.setattr(
         "ge_api.services.canonical_task_counts.refresh_canonical_task_counts",
         AsyncMock(side_effect=lambda *_a, **_k: events.append("refresh_task_counts")),
     )

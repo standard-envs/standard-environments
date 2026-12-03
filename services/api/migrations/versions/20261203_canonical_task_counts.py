@@ -116,9 +116,16 @@ superseded_agent_jobs(job_id) AS (
         )
     ) IS NOT NULL
 ),
+complete_grade_trials AS (
+    SELECT tr.trial_id, tr.job_id, tr.owner_only, tr.finished_at, tr.exception_type,
+           tr.n_output_tokens, tr.harbor_payload
+    FROM trials tr
+    WHERE EXISTS (SELECT 1 FROM trial_rewards r WHERE r.trial_id = tr.trial_id AND r.dimension = 'reward' AND r.status = 'scored')
+      AND NOT EXISTS (SELECT 1 FROM trial_rewards r WHERE r.trial_id = tr.trial_id AND r.status = 'errored')
+),
 counted_trials AS (
     SELECT tr.trial_id, tr.job_id, tr.owner_only
-    FROM trials tr
+    FROM complete_grade_trials tr
     WHERE tr.finished_at IS NOT NULL
       AND tr.exception_type IS NULL
       AND (tr.harbor_payload ->> '_ge_evidence_authority') IS DISTINCT FROM 'absent'
@@ -131,8 +138,6 @@ counted_trials AS (
               CAST('$ ? (@.agent_result.n_output_tokens > 0 || @.step_results[*].agent_result.n_output_tokens > 0)' AS JSONPATH)
           )
       )
-      AND EXISTS (SELECT 1 FROM trial_rewards r WHERE r.trial_id = tr.trial_id AND r.dimension = 'reward' AND r.status = 'scored')
-      AND NOT EXISTS (SELECT 1 FROM trial_rewards r WHERE r.trial_id = tr.trial_id AND r.status = 'errored')
 ),
 authoritative_counted_trials AS (
     SELECT ct.trial_id, ct.job_id, ct.owner_only
@@ -140,7 +145,7 @@ authoritative_counted_trials AS (
     JOIN job_submissions js ON js.job_id = ct.job_id
     WHERE js.grading_purpose IS DISTINCT FROM 'additional'
       AND NOT EXISTS (
-          SELECT 1 FROM job_submissions rj JOIN counted_trials rct ON rct.job_id = rj.job_id
+          SELECT 1 FROM job_submissions rj JOIN complete_grade_trials rct ON rct.job_id = rj.job_id
           WHERE rj.retry_of_trial_id = ct.trial_id AND rj.grading_purpose = 'replace' AND rj.status = 'succeeded' AND rj.purged_at IS NULL
       )
       AND NOT EXISTS (
@@ -148,7 +153,7 @@ authoritative_counted_trials AS (
             ON lj.retry_of_trial_id = oj.retry_of_trial_id AND lj.job_id != oj.job_id
            AND lj.grading_purpose = 'replace' AND lj.status = 'succeeded' AND lj.purged_at IS NULL
            AND (lj.submitted_at > oj.submitted_at OR (lj.submitted_at = oj.submitted_at AND lj.job_id > oj.job_id))
-          JOIN counted_trials lct ON lct.job_id = lj.job_id
+          JOIN complete_grade_trials lct ON lct.job_id = lj.job_id
           WHERE oj.job_id = ct.job_id AND oj.retry_of_trial_id IS NOT NULL
       )
 ),
@@ -237,6 +242,7 @@ eligible_trials AS (
         act.trial_id,
         ej.no_private_evidence AND act.owner_only IS FALSE AS trial_allowed,
         ej.public_task AND ej.not_unreviewed_or_draft AS public_trial,
+        ej.no_private_evidence AND act.owner_only IS FALSE AND ej.not_unreviewed_or_draft AND ej.visitor_task AS visitor_trial,
         ej.open_benchmark_shared AS open_bench_trial
     FROM eligible_jobs ej
     JOIN authoritative_counted_trials act ON act.job_id = ej.job_id
@@ -256,7 +262,7 @@ trial_counts AS (
         org,
         name,
         count(*) FILTER (WHERE trial_allowed AND (public_trial OR open_bench_trial))::int AS si_trials,
-        count(*) FILTER (WHERE public_trial)::int AS pub_trials,
+        count(*) FILTER (WHERE visitor_trial)::int AS pub_trials,
         count(*) FILTER (WHERE trial_allowed)::int AS ev_trials
     FROM eligible_trials
     GROUP BY org, name

@@ -159,6 +159,10 @@ async def transition(
 
     # One lifecycle, two rows. Keeping them in step here rather than leaving it
     # to callers is why the catalog and the review queue cannot disagree.
+    if submission.task_id is not None and previous_state != target:
+        from ge_api.services.canonical_task_counts import lock_canonical_members
+
+        await lock_canonical_members(session, task_ids=[submission.task_id])
     if submission.task_id is not None:
         await session.execute(
             sa.update(Task)

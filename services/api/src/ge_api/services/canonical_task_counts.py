@@ -192,26 +192,37 @@ async def _candidate_user_ids(
         TaskShare.task_id.in_(family_tids)
     )
 
-    group_benchmarks = (
+    bm_from_group_tasks = (
         sa.select(RunGroup.custom_benchmark_id)
-        .outerjoin(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
-        .outerjoin(RunGroupJob, RunGroupJob.group_id == RunGroup.group_id)
-        .outerjoin(JobSubmission, JobSubmission.job_id == RunGroupJob.job_id)
-        .outerjoin(
+        .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
+        .where(
+            RunGroup.custom_benchmark_id.is_not(None),
+            RunGroupTask.task_id.in_(family_tids),
+        )
+    )
+    bm_from_group_jobs = (
+        sa.select(RunGroup.custom_benchmark_id)
+        .join(RunGroupJob, RunGroupJob.group_id == RunGroup.group_id)
+        .join(JobSubmission, JobSubmission.job_id == RunGroupJob.job_id)
+        .where(
+            RunGroup.custom_benchmark_id.is_not(None),
+            JobSubmission.task_id.in_(family_tids),
+        )
+    )
+    bm_from_executions = (
+        sa.select(RunGroup.custom_benchmark_id)
+        .join(
             RunGroupAttemptExecution,
             RunGroupAttemptExecution.group_id == RunGroup.group_id,
         )
         .where(
             RunGroup.custom_benchmark_id.is_not(None),
-            sa.or_(
-                RunGroupTask.task_id.in_(family_tids),
-                JobSubmission.task_id.in_(family_tids),
-                RunGroupAttemptExecution.task_id.in_(family_tids),
-            ),
+            RunGroupAttemptExecution.task_id.in_(family_tids),
         )
-        .distinct()
-        .subquery("family_benchmark_ids")
     )
+    group_benchmarks = sa.union(
+        bm_from_group_tasks, bm_from_group_jobs, bm_from_executions
+    ).subquery("family_benchmark_ids")
     benchmark_owners = sa.select(CustomBenchmark.owner_id.label("user_id")).where(
         CustomBenchmark.benchmark_id.in_(
             sa.select(group_benchmarks.c.custom_benchmark_id)
@@ -491,6 +502,45 @@ async def refresh_canonical_task_counts(
     return changed
 
 
+async def lock_canonical_members(
+    session: AsyncSession,
+    *,
+    families: Iterable[Family] = (),
+    task_ids: Iterable[UUID] = (),
+    dataset_ids: Iterable[UUID] = (),
+) -> list[Family]:
+    """Lock `CanonicalDatasetTaskMember` rows before `lock_families`."""
+    from ge_api.services.lock_order import reach
+
+    target_families = await _resolve_target_families(
+        session, families=families, task_ids=task_ids, dataset_ids=dataset_ids
+    )
+    if not target_families:
+        return []
+    for org, name in target_families:
+        reach(session, "rows", f"canonical_members:{org}/{name}")
+    orgs = text_array(org for org, _ in target_families)
+    names = text_array(name for _, name in target_families)
+    await session.execute(
+        sa.select(
+            CanonicalDatasetTaskMember.dataset_id, CanonicalDatasetTaskMember.ordinal
+        )
+        .where(
+            in_arrays(
+                (CanonicalDatasetTaskMember.org, CanonicalDatasetTaskMember.name),
+                orgs,
+                names,
+            )
+        )
+        .order_by(
+            CanonicalDatasetTaskMember.dataset_id.asc(),
+            CanonicalDatasetTaskMember.ordinal.asc(),
+        )
+        .with_for_update()
+    )
+    return target_families
+
+
 async def refresh_canonical_member_readiness(
     session: AsyncSession, task_ids: Iterable[UUID]
 ) -> int:
@@ -498,6 +548,7 @@ async def refresh_canonical_member_readiness(
     ordered_ids = sorted(set(task_ids))
     if not ordered_ids:
         return 0
+    await lock_canonical_members(session, task_ids=ordered_ids)
     members = list(
         (
             await session.scalars(
@@ -674,7 +725,7 @@ async def refresh_all_canonical_task_counts(
     )
 
     async def _repair_dataset(session: AsyncSession, dataset_id: UUID) -> int:
-        """Lock families of one dataset in canonical order and refresh its rows."""
+        """Lock canonical members then score families in canonical order and refresh."""
         fam_rows = (
             await session.execute(
                 sa.select(member.org, member.name)
@@ -685,6 +736,7 @@ async def refresh_all_canonical_task_counts(
         families = {(org, name) for org, name in fam_rows}
         if families:
             fork_families = await returned_fork_families(session, families)
+            await lock_canonical_members(session, families=families | fork_families)
             await lock_families(session, families | fork_families)
         return await refresh_canonical_task_counts(session, dataset_ids=[dataset_id])
 
@@ -695,30 +747,51 @@ async def refresh_all_canonical_task_counts(
         drift_stmt=drift_stmt,
         repair=_repair_dataset,
     )
+    family_task_match = sa.or_(
+        sa.and_(Task.org == member.org, Task.name == member.name),
+        sa.exists().where(
+            TaskRunReturn.fork_task_id == Task.task_id,
+            TaskRunReturn.parent_org == member.org,
+            TaskRunReturn.parent_name == member.name,
+        ),
+    )
     async with sessions() as session:
         private_rows = (
             (
                 await session.execute(
                     sa.select(member.dataset_id)
-                    .join(
-                        JobSubmission,
-                        JobSubmission.task_id == member.task_id,
-                        isouter=True,
-                    )
                     .where(
                         sa.or_(
                             sa.exists().where(
-                                Task.org == member.org,
-                                Task.name == member.name,
-                                JobSubmission.task_id == Task.task_id,
+                                Task.task_id == JobSubmission.task_id,
+                                family_task_match,
                                 JobSubmission.kind == HARBOR_RUN_KIND,
                                 JobSubmission.purged_at.is_(None),
                                 ~AUDIENCES["signed_in"](),
                             ),
                             sa.exists().where(
-                                Task.org == member.org,
-                                Task.name == member.name,
-                                TaskShare.task_id == Task.task_id,
+                                Task.task_id == Trial.task_id,
+                                family_task_match,
+                                Trial.owner_only.is_(True),
+                            ),
+                            sa.exists().where(
+                                Task.task_id == TaskShare.task_id,
+                                family_task_match,
+                            ),
+                            sa.exists().where(
+                                Task.task_id == CustomBenchmarkTask.task_id,
+                                family_task_match,
+                                CustomBenchmark.benchmark_id
+                                == CustomBenchmarkTask.benchmark_id,
+                                CustomBenchmark.archived_at.is_(None),
+                                CustomBenchmark.deletion_started_at.is_(None),
+                                sa.or_(
+                                    CustomBenchmark.visibility != "public",
+                                    sa.exists().where(
+                                        CustomBenchmarkShare.benchmark_id
+                                        == CustomBenchmark.benchmark_id
+                                    ),
+                                ),
                             ),
                         )
                     )

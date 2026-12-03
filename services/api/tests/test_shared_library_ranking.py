@@ -435,6 +435,9 @@ async def test_visibility_and_review_writers_queue_score_refresh_for_lock_order(
     )
     monkeypatch.setattr(visibility, "_locked_task", AsyncMock(return_value=task))
     monkeypatch.setattr(visibility, "_require_security_approval", AsyncMock())
+    monkeypatch.setattr(
+        canonical_task_counts, "lock_canonical_members", AsyncMock(return_value=[])
+    )
     added: list[object] = []
     vis_session = SimpleNamespace(add=added.append, flush=AsyncMock())
     await visibility.set_visibility(
@@ -545,6 +548,9 @@ async def test_cli_run_import_refreshes_publication_counts_on_replay_repair(
     refresh = AsyncMock(return_value=1)
     monkeypatch.setattr(publication_ranking, "refresh_publication_run_counts", refresh)
     monkeypatch.setattr(
+        canonical_task_counts, "lock_canonical_members", AsyncMock(return_value=[])
+    )
+    monkeypatch.setattr(
         canonical_task_counts,
         "refresh_canonical_task_counts",
         AsyncMock(return_value=0),
@@ -583,6 +589,9 @@ async def test_score_projection_mark_skipped_refreshes_publication_counts(
     refresh = AsyncMock(return_value=1)
     monkeypatch.setattr(publication_ranking, "refresh_publication_run_counts", refresh)
     monkeypatch.setattr(
+        canonical_task_counts, "lock_canonical_members", AsyncMock(return_value=[])
+    )
+    monkeypatch.setattr(
         canonical_task_counts,
         "refresh_canonical_task_counts",
         AsyncMock(return_value=0),
@@ -618,6 +627,9 @@ async def test_score_projection_project_and_mark_refreshes_publication_counts(
     """_project_and_mark refreshes stored counts for projected and ended families."""
     refresh = AsyncMock(return_value=1)
     monkeypatch.setattr(publication_ranking, "refresh_publication_run_counts", refresh)
+    monkeypatch.setattr(
+        canonical_task_counts, "lock_canonical_members", AsyncMock(return_value=[])
+    )
     monkeypatch.setattr(
         canonical_task_counts,
         "refresh_canonical_task_counts",

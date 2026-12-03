@@ -76,3 +76,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched all 13 notes with rg for canonical_task_counts|CanonicalTaskViewerCount|CanonicalDatasetTaskMember|audience_graded_counts|canonical_dataset_task_members (0 hits in all 13 notes); STA-307 PR A only adds write hooks and canonical member/viewer-count projection alongside existing service paths. Rest of notes not read."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agent7/sta-307-task-counts-zero"
+  at: "2026-12-03T23:40:09.727288Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched two-vm-gcp-batch.md with rg for canonical_task_counts|CanonicalTaskViewerCount|CanonicalDatasetTaskMember|audience_graded_counts|canonical_dataset_task_members|task_runtime_backfill|backfill_task_runtime|runtime_backfill (only frontmatter sources entry on line 18, 0 hits in body); task_runtime_backfill only calls refresh_canonical_member_readiness on updated task IDs. Rest of note not read."

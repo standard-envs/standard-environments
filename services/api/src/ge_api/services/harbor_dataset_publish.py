@@ -1413,6 +1413,16 @@ class PostgresDatasetPublisher:
         )
         all_member_families = member_families | prior_families
         fork_families = await returned_fork_families(session, all_member_families)
+        from ge_api.services.canonical_task_counts import (
+            lock_canonical_members,
+            refresh_canonical_task_counts,
+        )
+
+        await lock_canonical_members(
+            session,
+            families=all_member_families | fork_families,
+            dataset_ids=[dataset.dataset_id],
+        )
         await lock_families(session, all_member_families | fork_families)
         mark_dataset_round_registry(session, dataset.dataset_id)
         # The task inserts queued their family; it is projected before any mark.
@@ -1421,7 +1431,6 @@ class PostgresDatasetPublisher:
         )
         # A publication can become any listed fork's nearest source, which pages name.
         await refresh_listings(session, sa.true())
-        from ge_api.services.canonical_task_counts import refresh_canonical_task_counts
         from ge_api.services.publication_ranking import refresh_publication_run_counts
 
         await refresh_publication_run_counts(session, dataset_ids=[dataset.dataset_id])
