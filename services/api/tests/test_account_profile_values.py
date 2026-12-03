@@ -74,12 +74,16 @@ def test_a_partial_write_without_linkedin_leaves_completion_to_the_stored_row() 
 
 
 @pytest.mark.anyio
-async def test_write_account_profile_skips_noop_and_upserts_named_columns() -> None:
-    """Empty writes skip SQL; partial writes update only named columns on conflict."""
+async def test_write_account_profile_skips_empty_writes() -> None:
+    """An unnamed write skips executing SQL."""
     noop_session = AsyncMock(spec=AsyncSession)
     await write_account_profile(cast(AsyncSession, noop_session), "u-1")
     noop_session.execute.assert_not_awaited()
 
+
+@pytest.mark.anyio
+async def test_write_account_profile_upserts_only_named_columns() -> None:
+    """Partial writes update only named columns on conflict."""
     session = AsyncMock(spec=AsyncSession)
     await write_account_profile(
         cast(AsyncSession, session),
@@ -101,6 +105,10 @@ async def test_write_account_profile_skips_noop_and_upserts_named_columns() -> N
     assert compiled.params["profile_complete"] is True
     assert compiled.params["record_gateway_calls"] is False
 
+
+@pytest.mark.anyio
+async def test_write_account_profile_updates_gateway_recording_flag() -> None:
+    """Naming record_gateway_calls alone toggles the flag on conflict."""
     toggle_session = AsyncMock(spec=AsyncSession)
     await write_account_profile(
         cast(AsyncSession, toggle_session),
@@ -116,6 +124,10 @@ async def test_write_account_profile_skips_noop_and_upserts_named_columns() -> N
     assert toggle_compiled.params["profile_complete"] is False
     assert toggle_compiled.params["record_gateway_calls"] is True
 
+
+@pytest.mark.anyio
+async def test_write_account_profile_defaults_gateway_recording_to_true() -> None:
+    """Omitting record_gateway_calls keeps it out of UPDATE while inserting True."""
     default_session = AsyncMock(spec=AsyncSession)
     await write_account_profile(
         cast(AsyncSession, default_session),

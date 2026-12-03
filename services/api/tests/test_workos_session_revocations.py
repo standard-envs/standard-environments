@@ -748,13 +748,22 @@ async def test_webhook_acks_matching_revocation_only_after_it_is_durable(
         "v1=abc",
         "t=not-digits,v1=abc",
         "t=1700000000000,v1=",
-        "t=\ufffd123,v1=abc",
+        "t=\u0663\u0664,v1=abc",
         "t=1700000000000,v1=\u00e9",
     ],
 )
 def test_workos_signature_rejects_malformed_headers(header: str) -> None:
     """Malformed or non-ASCII timestamp/signature headers fail verification."""
     assert signature_matches("synthetic-secret", header, b'{"event":"x"}') is False
+
+
+def test_workos_signature_rejects_non_ascii_digits_with_matching_hmac() -> None:
+    """A non-ASCII digit timestamp still fails even if v1 matches its HMAC."""
+    body = b'{"event":"x"}'
+    stamp = "\u0663\u0664"
+    digest = hmac.new(b"synthetic-secret", f"{stamp}.".encode() + body, hashlib.sha256)
+    header = f"t={stamp},v1={digest.hexdigest()}"
+    assert signature_matches("synthetic-secret", header, body) is False
 
 
 @pytest.mark.parametrize(

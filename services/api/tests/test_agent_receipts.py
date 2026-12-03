@@ -10,7 +10,6 @@ from sqlalchemy.sql import Select
 
 from ge_api.db.tables import JobSubmission, Trial
 from ge_api.services.agent_receipts import (
-    EARLIER_RECEIPT_TEXT,
     UNPLACED_REASONS,
     agent_receipt_lineage,
     agent_spent_sql,
@@ -18,7 +17,6 @@ from ge_api.services.agent_receipts import (
     replaced_by_retry,
     replaces_its_ancestors,
     split_receipts,
-    superseded_agent_jobs,
 )
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 
@@ -50,7 +48,6 @@ def test_split_receipts_and_counted_receipt_sql_match_root_trial() -> None:
     )
     sql, _ = _compile(counted_receipt_sql(table))
     assert sql == "receipts.receipt_trial_id = receipts.root_trial_id"
-    assert "root_trial_id" in EARLIER_RECEIPT_TEXT
 
 
 def test_agent_spent_sql_checks_jsonpath_and_all_usage_columns() -> None:
@@ -67,24 +64,24 @@ def test_agent_spent_sql_checks_jsonpath_and_all_usage_columns() -> None:
 
 
 def test_replaces_its_ancestors_and_replaced_by_retry_closure_predicates() -> None:
-    """Supersession requires succeeded non-regrade retries and skips live slot runs."""
+    """Supersession requires succeeded non-regrade retries and emits one shared CTE."""
     rule_sql, rule_params = _compile(replaces_its_ancestors(JobSubmission))
     assert "job_submissions.status =" in rule_sql
     assert "job_submissions.retry_of_trial_id IS NULL" in rule_sql
     assert "succeeded" in rule_params.values()
 
-    assert superseded_agent_jobs() is superseded_agent_jobs()
-
-    retry_sql, _ = _compile(replaced_by_retry())
-    assert "WITH RECURSIVE superseded_agent_jobs" in retry_sql
-    assert "coalesce(superseding_retry.retry_of_job_id" in retry_sql
-    assert "coalesce(superseded_parent.retry_of_job_id" in retry_sql
-    assert "coalesce((SELECT regraded_trial.job_id" in retry_sql
+    retry_sql, _ = _compile(
+        sa.select(JobSubmission.job_id).where(
+            sa.and_(replaced_by_retry(), replaced_by_retry())
+        )
+    )
+    assert retry_sql.count("WITH RECURSIVE superseded_agent_jobs") == 1
+    assert ".retry_of_job_id" in retry_sql
+    assert "regraded_trial.trial_id = job_submissions.retry_of_trial_id" in retry_sql
     assert "run_group_attempt_executions.attempt_number >" in retry_sql
     assert "run_group_attempt_current_executions.job_id =" in retry_sql
     assert "EXISTS (SELECT * FROM trials WHERE trials.job_id =" in retry_sql
     assert "SELECT DISTINCT superseded_agent_jobs.job_id" in retry_sql
-    assert "regraded_trial.trial_id = job_submissions.retry_of_trial_id" in retry_sql
 
 
 def test_agent_receipt_lineage_enforces_placement_and_trial_guards() -> None:

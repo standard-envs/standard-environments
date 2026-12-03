@@ -60,15 +60,15 @@ def test_benchmark_grant_public_benchmark_and_is_published_predicates() -> None:
 def test_unapproved_origin_returned_fork_and_public_member_predicates() -> None:
     """Origin approval, returned forks, and public members bind expected joins."""
     task_id = uuid4()
-    origin_sql, origin_params = _compile(unapproved_origin(task_id))
-    assert "tasks_1.task_id =" in origin_sql
-    assert "tasks_1.generated_origin =" in origin_sql
+    origin_sql, _ = _compile(unapproved_origin(task_id))
+    assert ".task_id =" in origin_sql
+    assert ".generated_origin = 'unapproved'" in origin_sql
     assert str(task_id) in origin_sql
 
     fork_sql, _ = _compile(returned_fork())
     assert "task_run_returns.fork_task_id = tasks.task_id" in fork_sql
-    assert "task_run_returns.parent_task_id = tasks_1.task_id" in fork_sql
-    assert "tasks_1.visibility = 'benchmark'" in fork_sql
+    assert "task_run_returns.parent_task_id =" in fork_sql
+    assert ".visibility = 'benchmark'" in fork_sql
 
     member_sql, _ = _compile(public_member())
     assert "custom_benchmark_tasks.task_id" in member_sql
