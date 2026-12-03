@@ -75,6 +75,12 @@ host = "EH"
 reason = "the GCP Batch in-container runner"
 
 [[allow]]
+module = "packages/ge-core/src/ge_core/gcp_batch/metadata_guard.py"
+names = ["tempfile"]
+host = "EH"
+reason = "the Batch host runnable separating workload containers from the runner (STA-81)"
+
+[[allow]]
 module = "packages/ge-core/src/ge_core/runner_bootstrap.py"
 names = ["download_as_bytes", "tempfile"]
 host = "EH"
