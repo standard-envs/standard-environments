@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 
+from scripts import surface_map
 from scripts.run_touched_tests import (
     _diff_paths,
     _git_output,
@@ -14,6 +15,14 @@ from scripts.run_touched_tests import (
     python_test_root,
     test_kind,
     touched_surfaces,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+# Plugin suites come from the gate's own root list, so a new plugin needs no row.
+PLUGIN_ROOTS = " ".join(
+    str(root.relative_to(ROOT))
+    for root in surface_map.test_roots(ROOT)
+    if root.is_relative_to(ROOT / "packages/plugins")
 )
 
 FULL_MATRIX = (
@@ -30,6 +39,7 @@ FULL_MATRIX = (
             "packages/ge-cloud-run-identity packages/ge-okf services/orchestrator cli"
         ),
     },
+    {"surface": "plugins", "paths": PLUGIN_ROOTS},
 )
 
 
