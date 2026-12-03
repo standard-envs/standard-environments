@@ -131,11 +131,15 @@ def world(monkeypatch):
     return SimpleNamespace(samples=samples, calls=calls)
 
 
-async def test_open_refuses_while_the_round_is_still_preparing(monkeypatch, world):
+@pytest.mark.parametrize(
+    "state",
+    ["collecting_runs", "waiting_for_artifacts", "insufficient_eligible_outputs"],
+)
+async def test_open_refuses_while_the_round_is_still_preparing(
+    monkeypatch, world, state
+):
     """A round that is not ready refuses the reviewer and writes no presentation."""
-    monkeypatch.setattr(
-        decisions, "_collection", _returning(_collection(state="preparing"))
-    )
+    monkeypatch.setattr(decisions, "_collection", _returning(_collection(state=state)))
     session = _session()
     with pytest.raises(HumanReviewConflict, match="still being prepared"):
         await decisions.open_human_review(session, REVIEWER, GROUP_ID, TASK_ID)

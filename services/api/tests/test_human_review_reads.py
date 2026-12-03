@@ -149,11 +149,19 @@ async def test_round_less_launch_still_collecting_names_its_waiting_state(
     assert (result.state, result.intended_count) == (state, 2)
 
 
-@pytest.mark.parametrize(("state", "eligible"), [("ready", 2), ("collecting", 1)])
+@pytest.mark.parametrize(
+    ("state", "eligible"),
+    [
+        ("ready", 2),
+        ("collecting_runs", 1),
+        ("waiting_for_artifacts", 1),
+        ("insufficient_eligible_outputs", 1),
+    ],
+)
 async def test_eligible_count_is_every_sample_once_ready_and_coverage_before(
     monkeypatch, world, state, eligible
 ):
-    """Ready counts every sample; a collecting round counts eligible coverage."""
+    """Ready counts every sample; an unfinished round counts eligible coverage."""
     coverage = [
         {"state": "eligible", "reason": None},
         {"state": "unavailable", "reason": "missing_artifacts"},
