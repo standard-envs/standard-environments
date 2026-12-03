@@ -26,9 +26,14 @@ from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 
 def _compile(
     statement: Select[Any] | sa.ColumnElement[Any],
+    *,
+    literal_binds: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     """Compile a SQL expression or statement with PostgreSQL dialect."""
-    compiled = statement.compile(dialect=postgresql.dialect())
+    compiled = statement.compile(
+        dialect=postgresql.dialect(),
+        compile_kwargs={"literal_binds": literal_binds},
+    )
     return " ".join(str(compiled).split()), dict(compiled.params)
 
 
@@ -120,21 +125,35 @@ def test_agent_receipt_lineage_enforces_placement_and_trial_guards() -> None:
         sa.column("root_job_id"),
     ).alias("root_jobs")
     receipts_cte, lineage_cte = agent_receipt_lineage(root_jobs)
-    sql, params = _compile(sa.select(receipts_cte).add_cte(lineage_cte))
+    sql, _ = _compile(
+        sa.select(receipts_cte).add_cte(lineage_cte),
+        literal_binds=True,
+    )
 
     assert "WITH RECURSIVE agent_retry_lineage" in sql
     assert "distinct_agent_receipt_jobs" in sql
     assert "receipt_task_trial_counts" in sql
     assert "task_agent_receipts" in sql
 
-    assert "agent_receipt_job.started_at IS NOT NULL" in sql
-    assert "agent_receipt_job.failure_stage IS DISTINCT FROM" in sql
-    assert "agent_receipt_job.failure_reason IS NULL" in sql
-    assert "agent_receipt_job.failure_reason NOT IN" in sql
-    assert UNPLACED_REASONS in params.values()
+    unplaced = ", ".join(f"'{reason}'" for reason in UNPLACED_REASONS)
+    placement_where = sql.split("distinct_agent_receipt_jobs AS (", 1)[1].split(
+        "), receipt_task_trial_counts AS (", 1
+    )[0]
+    assert placement_where.endswith(
+        " WHERE "
+        "agent_receipt_job.started_at IS NOT NULL "
+        "AND (agent_receipt_job.failure_stage IS DISTINCT FROM 'agent' "
+        "OR agent_receipt_job.failure_reason IS NULL "
+        f"OR (agent_receipt_job.failure_reason NOT IN ({unplaced}))) "
+        "OR (EXISTS (SELECT * FROM trials "
+        "WHERE trials.job_id = agent_receipt_job.job_id))"
+    )
 
-    assert "root_task_trial_count.trial_count =" in sql
-    assert "receipt_task_trial_count.trial_count =" in sql
+    assert (
+        "agent_receipt.job_id != receipt_root.job_id "
+        "AND root_task_trial_count.trial_count = 1 "
+        "AND receipt_task_trial_count.trial_count = 1"
+    ) in sql
     assert (
         "agent_receipt.trial_id IS NULL"
         " OR agent_receipt.trial_id = receipt_root.trial_id"
