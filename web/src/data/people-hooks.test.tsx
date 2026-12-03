@@ -301,7 +301,10 @@ it("leaves an expired resend when a later replica expiry is the answer", /** An 
   expect(result.current.invitations.data?.[0]?.expiresAt).toBe(later);
 });
 
-it("drops an expired resend once the replica no longer lists it", /** An expired resend leaves when the replica drops that invitation. */ async () => {
+it("drops an expired resend once the replica no longer lists it", /** An expired resend leaves when the replica drops that invitation.
+ * Review: "assert only after the stale REST answer" was shown invalid: with
+ * `supersedes: () => false` this test fails on the stale row, so the fallback's
+ * answer is already in `data` when the replica drops it. */ async () => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
   const sent = new Date(NOW + 86_400_000).toISOString();
