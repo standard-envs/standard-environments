@@ -593,11 +593,12 @@ async def test_an_archived_or_published_benchmark_refuses_its_owners_change(
     message: str,
 ) -> None:
     """An owner can neither edit nor archive an archived benchmark or a published
-    one; the benchmark keeps its fields."""
+    one; the benchmark keeps its fields, campaigns, pages and listings."""
     held = benchmark(**columns)
-    monkeypatch.setattr(campaigns, "end_benchmark_campaigns", AsyncMock())
-    monkeypatch.setattr(cb, "close_benchmark_pages", AsyncMock())
-    session = Session(scalar=[held], scalars=[[]])
+    ended, closed = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(campaigns, "end_benchmark_campaigns", ended)
+    monkeypatch.setattr(cb, "close_benchmark_pages", closed)
+    session = Session(scalar=[held], scalars=[[held.benchmark_id]])
 
     with pytest.raises(CustomBenchmarkConflict, match=message):
         if change == "update":
@@ -608,6 +609,9 @@ async def test_an_archived_or_published_benchmark_refuses_its_owners_change(
             await cb.archive_custom_benchmark(session, OWNER, held.benchmark_id)
 
     assert (held.name, held.archived_at) == ("Ledger tasks", columns.get("archived_at"))
+    ended.assert_not_awaited()
+    closed.assert_not_awaited()
+    rebuilds.assert_not_called()
 
 
 @pytest.mark.parametrize("visibility", ["public", "private"])
