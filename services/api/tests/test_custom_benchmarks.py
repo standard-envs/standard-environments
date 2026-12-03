@@ -169,6 +169,7 @@ async def test_only_a_taken_live_name_becomes_a_name_conflict(
         else:
             await cb.update_custom_benchmark(session, OWNER, held.benchmark_id, FIELDS)
 
+    assert caught.type is raised
     if raised is IntegrityError:
         assert caught.value is error
     else:
