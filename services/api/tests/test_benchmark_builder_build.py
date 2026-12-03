@@ -484,6 +484,42 @@ async def test_a_list_past_the_fork_limit_builds_one_chunk_without_ordering(
     assert listing.result["fields_written"] is created
 
 
+@pytest.mark.parametrize("created", [True, False])
+async def test_the_call_after_a_chunk_forks_the_rest_then_orders_and_finishes(
+    monkeypatch: pytest.MonkeyPatch, created: bool
+) -> None:
+    """The next call on the same list keeps the chunk's fork, forks only the pick still
+    to fork, orders both forks as listed and writes the fields, so the list is built."""
+    monkeypatch.setattr(builder, "FORK_BATCH_LIMIT", 1)
+    first, second = _task("first"), _task("second")
+    benchmark = _benchmark()
+    store = _Store(monkeypatch, catalog=[first, second], benchmark=benchmark)
+    store.forks = {task.task_id: _fork(task) for task in (first, second)}
+    chat = _conversation(None if created else benchmark.benchmark_id)
+    listing = _stored_list(chat, [first, second])
+    forks = [store.forks[first.task_id].task_id, store.forks[second.task_id].task_id]
+
+    await _build(store, chat, [listing], listing)
+    answer, _ = await _build(store, chat, [listing], listing)
+
+    assert (answer["status"], answer["remaining"], list(answer["added"])) == (
+        "built",
+        0,
+        [str(second.task_id)],
+    )
+    assert store.orders == [forks]
+    assert [details.name for details in store.updates] == [FIELDS["name"]]
+    assert (listing.status, listing.result["fields_written"]) == ("built", True)
+    assert listing.result["members"] == [str(task_id) for task_id in forks]
+    assert listing.result["picks"] == {
+        str(task.task_id): {
+            "status": "added",
+            "fork_id": str(store.forks[task.task_id].task_id),
+        }
+        for task in (first, second)
+    }
+
+
 async def test_a_new_benchmarks_board_is_marked_when_its_first_chunk_forks_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

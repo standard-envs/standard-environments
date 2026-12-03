@@ -66,6 +66,9 @@ the page changed. It also puts back the chat's stored benchmark, as the ORM's ro
 that rolls back leaves the chat with no benchmark. The fake catalog read returns a public task that cannot run only when asked with
 `include_not_runnable`, as the search does. The tests therefore check that a list, a build and a successor
 skip such tasks, and that `read_task` and `task_times` still answer them.
+The tests also build a list longer than `FORK_BATCH_LIMIT` through its next call on the same stored list. That call
+keeps the first chunk's fork and forks only the pick still to fork. It then orders both forks as listed and
+writes the fields, for a new benchmark and for one the chat already holds.
 Two SQL-only paths stay untested, the plain read in `_member_rows` and the `FOR UPDATE` lock on the chat's built
 benchmark.
 
