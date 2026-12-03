@@ -1,0 +1,104 @@
+// The footer style scanner's rules, checked on values and pages the built styles may not contain.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { buttonAim, buttonValue, declarations, drawsBox, footerReach, harborAim, harborValue, namesHarbor, styleRules } from "./footer-style.mjs";
+
+/** Checks drawsBox on declarations the built styles may not contain: each box it must flag and each reset it must pass. */
+test("a footer-link declaration counts as a button's box only when it draws one", () => {
+  // `--footer-hover` reaches `--button-fg` through `--footer-link`, set after it, so finding it takes a second pass; `--plain` reaches nothing.
+  const button = buttonValue(styleRules(".x { --footer-hover: var(--footer-link) } :root { --footer-link: var(--button-fg) } .y { --plain: red }"));
+  const cases = [
+    ["background: var(--button)", true],
+    ["color: var(--button-text)", true],
+    ["color: var(--footer-hover)", true],
+    ["border: var(--button-border)", true],
+    ["border-style: solid", true],
+    ["padding-inline: 8px", true],
+    ["background-image: linear-gradient(red, blue)", true],
+    ["background: rgba(0, 0, 0, 0.5)", true],
+    ["border: 1px solid black", true],
+    ["border: 1px solid rgb(0, 0, 0)", true],
+    ["border-top: 2px solid hsl(0 0% 0%)", true],
+    ["border: inherit", true],
+    ["border: initial", false],
+    ["--footer-accent: var(--button-text)", false],
+    ["color: var(--plain)", false],
+    ["border-color: red", false],
+    ["border-width: 2px", false],
+    ["border: 1px black", false],
+    ["background-position: center", false],
+    ["background: rgba(0, 0, 0, 0)", false],
+    ["background-color: rgb(0 0 0 / 0%)", false],
+    ["background: transparent !important", false],
+    ["background: transparent /* was var(--button) */", false],
+    ["background: #0000", false],
+    ["padding: 0 0", false],
+    ["border: none", false],
+    ["border-bottom: 2px hidden currentColor", false],
+    ["border: 0 solid rgb(0, 0, 0)", false],
+    ["border: 0 solid var(--button)", false],
+    ["border-color: var(--button-border)", false],
+    ["background-position: var(--button-offset)", false],
+    ["border-collapse: collapse", false],
+    ["text-decoration: underline", false],
+  ];
+  for (const [text, box] of cases) assert.equal(drawsBox(declarations(text)[0], button), box, text);
+});
+
+/** Checks a rule body splits only at a `;` outside quotes and calls, and drops only comments outside quotes, so no declaration loses text. */
+test("a rule body splits into declarations at semicolons outside strings and calls", () => {
+  assert.deepEqual(declarations('content: "x;Harbor"; background: url(data:image/png;base64,AA) !important; content: "a\\";b"; content: "/* Harbor */" /* note */'), [
+    ["content", '"x;harbor"'],
+    ["background", "url(data:image/png;base64,aa)"],
+    ["content", '"a\\";b"'],
+    ["content", '"/* harbor */"'],
+  ]);
+});
+
+/** Checks harborValue on values the built styles may not contain: each way a value can show Harbor and each it does not. */
+test("a style value names Harbor only when the text it shows does", () => {
+  // `--label` reaches `--brand` through a `var()`; `--front` and `--end` each hold half the name; `--plain` shows other text; `--loop` reads itself.
+  const harbor = harborValue(styleRules('.x { --label: var(--brand) } :root { --brand: "Harbor" } .z { --front: "Har"; --end: "bor" } .y { --plain: "Built on" } .c { --loop: var(--loop) }'));
+  const cases = [
+    ['"Harbor"', true],
+    ['"Har" "bor"', true],
+    ["'Har' 'bor'", true],
+    ['"\\48 arbor"', true],
+    ['"\\000048arbor"', true],
+    ['"\\48arbor"', false],
+    ["var(--label)", true],
+    ['var(--front) "bor"', true],
+    ['"Har" var(--end)', true],
+    ["var(--front) var(--end)", true],
+    ['"Har" var(--missing,) "bor"', true],
+    ['"Har" var(--missing, "bor")', true],
+    ['"Built on" var(--plain)', false],
+    ['var(--loop) "Har"', false],
+    ['"Har" counter(n) "bor"', false],
+    ["none", false],
+  ];
+  for (const [value, named] of cases) assert.equal(harbor(value), named, value);
+});
+
+/** Checks namesHarbor on declarations: only a property that renders text, here or through a custom property, shows Harbor. */
+test("a declaration shows Harbor only through a property that renders text", () => {
+  const harbor = harborValue(styleRules(':root { --brand: "Harbor" }'));
+  const cases = [
+    ['content: "Harbor"', true],
+    ["content: var(--brand)", true],
+    ['quotes: "Harbor" "x"', true],
+    ['list-style-type: "Harbor"', true],
+    ['list-style: "Harbor" inside', true],
+    ['font-family: "Harbor Sans", serif', false],
+    ['--brand: "Harbor"', false],
+  ];
+  for (const [text, shown] of cases) assert.equal(namesHarbor(declarations(text)[0], harbor), shown, text);
+});
+
+/** Checks footerReach reads a style attribute as a rule aimed at its own element, whose custom properties join the page's. */
+test("a footer style attribute is checked like a rule aimed at its element", () => {
+  const css = '.button { background: var(--button) } :root { --brand: "Harbor" } footer::after { content: var(--footer-label) }';
+  const page = ["x.html", '<html><body><footer style="--footer-label: var(--brand)"><a href="/x" style="background: var(--button)">x</a></footer></body></html>'];
+  assert.deepEqual(footerReach(buttonAim, css, [page]), ['x.html: a style="background: var(--button)"']);
+  assert.deepEqual(footerReach(harborAim, css, [page]), ["x.html: footer::after"]);
+});
