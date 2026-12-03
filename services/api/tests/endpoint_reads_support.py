@@ -92,13 +92,14 @@ class AskedSession:
         return _Rows(())
 
     async def scalar(self, statement: Any, *_args: object, **_kwargs: object) -> Any:
-        """The value for the column this statement selects."""
-        if isinstance(statement, sa.Update):
-            self._apply(statement)
+        """The value for the column this statement selects.
+        A returning update that matches nothing leaves the loaded row unchanged."""
         key = _asked(statement)
         if key not in self.scalar_answers:
             raise KeyError(key)
         value = self.scalar_answers[key]
+        if isinstance(statement, sa.Update) and value is not None:
+            self._apply(statement)
         self._remember(value)
         return value
 
@@ -164,9 +165,9 @@ class MemoryStore:
         self.destroyed.append(ref)
 
 
-# Review note: live stays 0. MAX_LIVE_ENDPOINTS has no dated incident, so
-# STA-336 removes it and this slice does not pin that refusal. rowcount is what
-# ensure_slots reads, and __iter__ is what the secret sweep walks.
+# Review note: live stays 0 so this slice does not pin the refusal. The cap is
+# still in _insert_endpoint; STA-336 removes it because it has no dated
+# incident. rowcount is what ensure_slots reads, and __iter__ is the sweep.
 def endpoint_session(
     *,
     live: int = 0,

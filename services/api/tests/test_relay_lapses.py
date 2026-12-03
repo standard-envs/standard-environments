@@ -1377,6 +1377,7 @@ async def test_a_claim_another_process_holds_is_not_probed(
         moments=[_MOMENT, _MOMENT, _MOMENT, _MOMENT, not_due],
     )
     assert transport.asked == []
+    assert endpoint.probe_requested_at is None
 
 
 async def test_a_claim_with_no_time_left_is_released(
