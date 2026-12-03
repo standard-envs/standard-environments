@@ -414,28 +414,39 @@ async def test_a_store_build_keeps_each_round_its_trials_and_what_it_covered(
 
 
 @pytest.mark.parametrize(
-    ("group", "offset", "listed"),
-    [(None, 0, ("shown", "idle")), (None, 5, ("shown",)), ("shown", 0, ("shown",))],
+    ("group", "offset", "ranked", "score", "listed"),
+    [
+        (None, 0, ("shown", "elsewhere"), "queued", ("shown", "idle")),
+        (None, 1, ("shown", "elsewhere"), "queued", ("shown",)),
+        ("shown", 0, ("shown",), "queued", ("shown",)),
+        ("idle", 0, (), "failed", ("idle",)),
+    ],
 )
 async def test_a_stored_page_reads_its_rounds_failures_and_flags(
-    seams: SimpleNamespace, group: str | None, offset: int, listed: tuple[str, ...]
+    seams: SimpleNamespace,
+    group: str | None,
+    offset: int,
+    ranked: tuple[str, ...],
+    score: str,
+    listed: tuple[str, ...],
 ) -> None:
-    """A stored page returns the stored rounds and total, the unowned failures the live
-    page would list, and is updating while a task it covers has a queued score."""
+    """A stored page lists its rounds, total and the live page's unowned failures, even
+    for a run with no rows; a queued score makes it updating, a failed one stale."""
     held, task_id = benchmark(), uuid4()
     runs = {"shown": uuid4(), "elsewhere": uuid4(), "idle": uuid4()}
-    read = round_read(runs["shown"])
+    rows = [round_read(runs["shown"])] if ranked else []
     failed = {"shown": 2, "elsewhere": 3, "idle": 1}
+    # With no rows, Postgres returns NULL for the ranked-id and payload aggregates.
     page_row = SimpleNamespace(
         unattributed_failures=[
             {"group_id": str(runs[name]), "failed_trials": count}
             for name, count in failed.items()
         ],
-        total=3,
-        ranked_ids=[runs["shown"], runs["elsewhere"]],
-        payloads=[read.model_dump(mode="json")],
+        total=3 if group is None else len(rows),
+        ranked_ids=[runs[name] for name in ranked] or None,
+        payloads=[row.model_dump(mode="json") for row in rows] or None,
     )
-    seams.queued.add(task_id)
+    getattr(seams, score).add(task_id)
     if group is None:
         flag_reads: dict[str, Any] = {"scalars": [[]], "scalar": [None, None, None]}
     else:
@@ -457,7 +468,8 @@ async def test_a_stored_page_reads_its_rounds_failures_and_flags(
     )
 
     assert page is not None
-    assert (page.rows, page.total, page.updating) == ([read], 3, True)
+    assert (page.rows, page.total) == (rows, page_row.total)
+    assert (page.updating, page.stale) == (score == "queued", score == "failed")
     assert [(item.group_id, item.failed_trials) for item in page.unattributed] == [
         (runs[name], failed[name]) for name in listed
     ]
@@ -494,6 +506,9 @@ async def test_a_stored_page_is_none_once_its_generation_or_shape_is_gone(
 RUN = uuid4()
 
 
+# Review finding shown invalid: a save refuses a comparison with an empty run list
+# ("select visible contributing run groups", `leaderboard_groups.py`), and the legacy
+# group skips that check, so no stored non-legacy comparison has one (Tests 3).
 @pytest.mark.parametrize(
     ("columns", "run_tasks", "covers"),
     [
@@ -571,6 +586,9 @@ async def test_a_page_is_updating_once_a_finished_trial_is_missing_from_the_stor
     assert result == flags
 
 
+# Review finding shown invalid: the read picks the covering groups' boards in SQL,
+# which only a database could run (Tests 5, STA-264). Which groups cover the run is
+# the code's choice, pinned here: the uncovered case queues a marked board.
 @pytest.mark.parametrize("covering", [True, False])
 async def test_a_run_page_follows_only_the_comparisons_covering_that_run(
     seams: SimpleNamespace, covering: bool

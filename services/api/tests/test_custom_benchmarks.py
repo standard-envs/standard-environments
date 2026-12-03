@@ -58,9 +58,10 @@ FIELDS = BenchmarkFields(
 )
 
 
-# Review finding shown invalid: the fake session never inserts, so no service test
-# fails when a builder drifts from its table. Greptile found three such drifts on
-# #3325; this test holds the builders to the table's checks (CLAUDE.md Tests 3).
+# Review findings shown invalid: the fake session never inserts, so this test holds the
+# builders to their tables (Tests 3; Greptile found three drifts on #3325). The digest
+# check is built from this same DIGEST_PATTERN; the publication check is SQL that only
+# a database could run (Tests 5), so the test restates it in Python.
 @pytest.mark.parametrize(
     "row",
     [task("ledger"), benchmark(), benchmark(visibility="public")],
