@@ -76,7 +76,7 @@ def upgrade() -> None:
     )
     op.execute(_ROW_SYNC)
     # A second provider cursor is a rotation; its time is not this sync.
-    # checked_at only moves forward, so the newer old time would stick.
+    # An older non-null time is kept, so the newer old time would stick.
     op.execute(
         "UPDATE people_directory_state AS state SET checked_at = cursor.checked_at "
         "FROM (SELECT max(checked_at) AS checked_at FROM identity_event_cursors "
