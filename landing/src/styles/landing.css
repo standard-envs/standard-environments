@@ -20,6 +20,7 @@ p { text-wrap: pretty; }
 .header nav { margin-left: auto; display: flex; align-items: center; gap: 28px; }
 .signIn { padding-left: 28px; border-left: 1px solid var(--rule); }
 .header nav a[aria-current="page"] { color: var(--blue); }
+/* STA-311 directs post prose links to stay inline; actions outside the body keep button styling. */
 .button:not(:where(.post .prose a)) { display: inline-block; padding: 8px 14px; border-radius: 8px; background: var(--button); color: var(--button-fg); font-weight: 650; text-decoration: none; }
 .button:not(:where(.post .prose a)):hover, .button:not(:where(.post .prose a)):focus-visible { background: var(--button-hover); color: var(--button-fg); text-decoration: none; }
 .prose a.button:not(:where(.post .prose a)) { color: var(--button-fg); text-decoration: none; }
