@@ -1,0 +1,7 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent8"
+  at: "2026-12-03T18:38:20.549208Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for settings-credentials-self-hosted-servers-studio-launch, 'refuses to continue', and the owned-endpoint launch read. It names other credentials paragraphs and says an interrupted Studio load is shown after its reservation expires. It does not restate that launch read. The rest of the note was not read."
+  details: "The Servers guide names the prefix-only sibling exception. This note does not restate that sentence."
