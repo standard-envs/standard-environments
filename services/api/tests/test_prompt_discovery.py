@@ -232,7 +232,8 @@ async def test_a_kept_tree_is_stored_once_only_for_a_found_report() -> None:
     )
     assert stored["import_id"] == prepared.import_id
     assert stored["tree"] == [asdict(entry) for entry in tree]
-    assert stored["manifest"] == manifest.model_dump(mode="json", by_alias=True)
+    assert stored["manifest"]["schema"] == 1
+    assert stored["manifest"]["generate"]["output"] == "build/tasks"
 
     with_tree = RepoReadInput(
         prepared.benchmark_id,

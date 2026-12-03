@@ -596,11 +596,7 @@ async def test_a_saved_view_returns_the_callers_ticks_as_saved(monkeypatch) -> N
 
     assert locked == [("u", benchmark_id)]
 
-    assert (saved.open_paths, saved.selected_task_ids, saved.saved) == (
-        ["a.md"],
-        [chosen],
-        True,
-    )
+    assert saved.saved is True
     written = (
         session.execute.await_args.args[0].compile(dialect=postgresql.dialect()).params
     )

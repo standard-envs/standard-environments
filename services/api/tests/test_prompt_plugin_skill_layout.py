@@ -376,8 +376,8 @@ async def test_an_edited_skill_file_is_read_from_its_edit_before_its_kept_blob(
     from ge_api.db.tables import PromptWorkspaceFile
 
     edited = _blob("a/review/SKILL.md", "e" * 40, 9)
-    kept = _blob("a/review/notes.md", "k" * 40, 7)
-    remote = _blob("a/review/extra.md", "r" * 40, 5)
+    kept = _blob("a/review/notes.md", "c" * 40, 7)
+    remote = _blob("a/review/extra.md", "d" * 40, 5)
     skill = workspace._plain_skill("a/review", [edited, kept, remote])
     edits = {
         edited.path: PromptWorkspaceFile(
@@ -442,6 +442,7 @@ def test_a_pick_must_name_a_folder_and_a_file_its_pattern_matches() -> None:
 
     tree = [
         TreeEntry("skills", "040000", "tree", "0" * 40, 0),
+        TreeEntry("skills/a", "040000", "tree", "0" * 40, 0),
         _blob("skills/a/SKILL.md"),
         _blob("docs/brief.md.tmpl"),
     ]
@@ -450,6 +451,10 @@ def test_a_pick_must_name_a_folder_and_a_file_its_pattern_matches() -> None:
         tree, PromptPicks(skills=["skills"], files=["**/*.tmpl"])
     )
     assert (chosen.skills, chosen.files) == (["skills"], ["**/*.tmpl"])
+    picked = workspace._checked_picks(
+        tree, PromptPicks(files=["skills/a/SKILL.md", "**/*.tmpl"])
+    )
+    assert (picked.skills, picked.files) == (["skills/a"], ["**/*.tmpl"])
     with pytest.raises(workspace.WorkspaceInvalid, match="not a folder"):
         workspace._checked_picks(tree, PromptPicks(skills=["missing"]))
     with pytest.raises(workspace.WorkspaceInvalid, match="names no file"):
