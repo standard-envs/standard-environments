@@ -1833,11 +1833,13 @@ async function taskCorpusRuns(
       unconfirmed.add(id);
     }
   }
-  // Ownership can make a trial visible without making its task version readable.
-  // Imports can share an executed digest across task IDs with different visibility.
-  // Confirm each candidate ID once so those visibility decisions stay independent.
+  // A viewer can own a trial for an unreadable task version.
+  // Imported aliases can share a digest while requiring separate ID checks.
   const attempt = new AbortController();
   const readSignal = signal ? AbortSignal.any([signal, attempt.signal]) : attempt.signal;
+  // Review finding declined (PR #3283): candidate IDs come from visible trials.
+  // Each ID gets one confirmation, and a rejection cancels pending sibling reads.
+  // Code rule 12 requires a dated incident before adding a cap.
   const confirmed = await Promise.all([...unconfirmed].map((id) => readCorpusRunVersion(id, readSignal)))
     .catch((error: unknown) => {
       attempt.abort();
