@@ -507,7 +507,7 @@ also derives `task_id`, `task_name`, `target_agent` and `target_model` via
 `jobs_target_context` (only when the viewer may read every targeted job, trial and task
 under `visible_to`; falling back to `JobSubmission` + `Task` before ingest and returning
 nulls if a private task or job is unreadable), so a `jobs` report header titles the
-evaluated task and uniform harness/model and links its eyebrow back to
+evaluated task and uniform harness/model and has a masthead button that links back to
 `/tasks/<task_id>?job=<job_id>` (or `/tasks/<task_id>` for multi-job runs of one task),
 while `analyses.model` is labelled `analyst: <model>` on analysis reports (`model: <model>`
 on `event`/`refinement`) and in `ge-analysis-results.tsx` and `analyze-control.tsx`'s

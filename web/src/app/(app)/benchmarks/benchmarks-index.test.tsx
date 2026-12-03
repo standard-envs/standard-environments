@@ -8,6 +8,7 @@ import type { DatasetSummary } from "@/data/dataset-client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
 import * as datasetApi from "@/data/dataset-client";
+import * as dataHooks from "@/data/hooks";
 import * as modelGroupsApi from "@/data/leaderboard-model-groups";
 import * as identityStore from "@/lib/identity-store";
 import { loads, visitFresh } from "@/test/beacons";
@@ -121,6 +122,41 @@ describe("BenchmarksPage", () => {
     expect(screen.queryByText("Skill2Env hosted acceptance")).not.toBeInTheDocument();
     expect(screen.queryByText(/only you can see/)).not.toBeInTheDocument();
     expect(screen.getByText("1 benchmarks")).toBeInTheDocument();
+  });
+
+  it("puts the benchmark count on the result line beside Refresh now, not in the page header (STA-291)", async () => {
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+
+    renderPage();
+
+    const count = await screen.findByText("1 benchmarks");
+    expect(count.closest(".workspace-header")).toBeNull();
+    expect(count.parentElement).toContainElement(screen.getByRole("button", { name: "Refresh now" }));
+    expect(count.compareDocumentPosition(screen.getByText("Apex Agents")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("keeps the benchmark count when the cards come live from Zero, which has no Refresh now (STA-291)", async () => {
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+    const real = dataHooks.useDatasets;
+    vi.spyOn(dataHooks, "useDatasets").mockImplementation(
+      (...args) => ({ ...real(...args), fromZero: true }) as ReturnType<typeof dataHooks.useDatasets>,
+    );
+
+    renderPage();
+
+    const count = await screen.findByText("1 benchmarks");
+    expect(screen.queryByRole("button", { name: "Refresh now" })).not.toBeInTheDocument();
+    expect(count.compareDocumentPosition(screen.getByText("Apex Agents")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("still says how many benchmarks a search found when it found none (STA-291)", async () => {
+    window.history.replaceState(null, "", "/benchmarks?q=nomatch");
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection());
+
+    renderPage();
+
+    const count = await screen.findByText("0 benchmarks found");
+    expect(count.closest(".workspace-header")).toBeNull();
   });
 
   it("derives a pretty display name from the benchmark slug", async () => {

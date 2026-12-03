@@ -1192,6 +1192,19 @@ it("keeps the Edit form reachable from Task QA", async () => {
   expect(await screen.findByRole("button", { name: "Save" })).toBeInTheDocument();
 });
 
+it("keeps the back button in the masthead on the Task QA tab (STA-291)", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.admin);
+  localStorage.clear();
+  serve([member(1)]);
+
+  renderDetail("qa");
+
+  const back = await screen.findByRole("link", { name: "my benchmark / detail" });
+  expect(back).toHaveAttribute("href", "/tasks");
+  expect(back.closest(".workspace-header")).not.toBeNull();
+  expect(back).toHaveClass("border", "bg-elev");
+});
+
 // Code review, PR 577: run counts were read once, and then a 30 s poll reread every
 // member page; members are now reread only when one of the benchmark's groups settles.
 it("rereads the members when a run group settles, and not on a timer", async () => {

@@ -44,7 +44,6 @@ export function RunsSurface({ initialSearch = "" }: { initialSearch?: string }) 
   return (
     <div className="h-full overflow-y-auto">
       <WorkspaceHeader
-        eyebrow="execution control"
         title="Run activity"
         description="Track live execution, recover errored work, and re-enter completed trials without losing context."
         actions={<Chip tone="accent">live index</Chip>}

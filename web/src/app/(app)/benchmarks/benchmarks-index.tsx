@@ -1,6 +1,7 @@
 "use client";
 
 import { BenchmarkFreshness } from "@/components/benchmark-freshness";
+import { ResultLine } from "@/components/result-line";
 import { accessFailure } from "@/lib/benchmark-cache/provider";
 
 import Link from "next/link";
@@ -55,6 +56,7 @@ export function BenchmarksIndex() {
   const facets = useDatasetFacets(identity.userId, filters);
   const filtered = Boolean(filters.q || filters.domain?.length || filters.capability?.length || filters.category);
   const rows = benchmarks.data?.items;
+  const count = benchmarks.data ? `${benchmarks.data.total} benchmarks${filtered ? " found" : ""}` : undefined;
   // Review finding shown invalid: `page_load` times content on screen, so a failed list marks nothing, as on every page; the failure is in `api_request`'s status.
   const view = queryView(benchmarks, { keepsData: (error) => !accessFailure(error) });
   useMarkContent(view === "content");
@@ -71,11 +73,6 @@ export function BenchmarksIndex() {
       <WorkspaceHeader
         title="Benchmark Library"
         description="Published benchmark suites, their sectors, task inventory, and live run history."
-        actions={
-          <span className="font-mono text-[11px] text-faint">
-            {benchmarks.data ? `${benchmarks.data.total} benchmarks${filtered ? " found" : ""}` : "—"}
-          </span>
-        }
       />
 
       <div className="mx-auto max-w-5xl p-5">
@@ -103,7 +100,8 @@ export function BenchmarksIndex() {
         <BenchmarkFilters filters={filters} update={update} facets={facets.data} facetsLoading={facets.isPending} />
         {facets.error ? <p role="alert" className="mt-3 text-xs text-err">Domain and capability options could not be loaded. <button type="button" className="underline" onClick={() => void facets.refetch()}>Retry</button></p> : null}
 
-        {view === "content" && !benchmarks.fromZero ? <BenchmarkFreshness query={benchmarks} /> : null}
+        {/* An empty answer is still content, so a search with no match says "0 benchmarks found". */}
+        {view === "content" ? <LibraryResultLine query={benchmarks} count={count} /> : null}
         {view === "failed" ? (
           <p role="alert" className="mt-5 font-mono text-[11.5px] text-err">
             {benchmarks.error?.message}
@@ -137,6 +135,11 @@ export function BenchmarksIndex() {
       </div>
     </div>
   );
+}
+
+/** The Library's result line: the count alone on a live Zero read, with the update time and Refresh now on an API read. */
+function LibraryResultLine({ query, count }: { query: ReturnType<typeof useDatasets>; count?: string }) {
+  return query.fromZero ? <ResultLine count={count} /> : <BenchmarkFreshness query={query} count={count} />;
 }
 
 /**

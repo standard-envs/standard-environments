@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { Fragment, useEffect, useRef, useState } from "react";
 
 import { ForkDialog, type ForkCandidate } from "@/components/fork-dialog";
@@ -389,13 +388,9 @@ function BenchmarkDetailForDataset({
   return (
     <div className="h-full overflow-y-auto">
       <WorkspaceHeader
-        eyebrow={
-          <Link href="/benchmarks" className="hover:text-text">
-            benchmark / detail
-          </Link>
-        }
+        back={{ href: "/benchmarks", label: "benchmark / detail" }}
         title={dataset.data ? qualifiedSlug(dataset.data) : datasetId}
-        description={dataset.data?.description ?? "Task inventory, sector coverage, and execution history."}
+        description={dataset.data?.description ? undefined : "Task inventory, sector coverage, and execution history."}
         meta={
           <>
             {dataset.data?.version ? <Chip>v{dataset.data.version}</Chip> : null}
@@ -422,6 +417,9 @@ function BenchmarkDetailForDataset({
           ) : undefined
         }
       />
+      {dataset.data?.description ? (
+        <p className="max-w-[72ch] px-4 pt-2 text-sm leading-relaxed text-muted sm:px-5">{dataset.data.description}</p>
+      ) : null}
 
       {/* Tasks and live Runs are two views of the same benchmark. */}
       <div

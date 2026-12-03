@@ -82,7 +82,6 @@ export function SettingsSurface({ section }: { section: SettingsSection }) {
     <div className="grid h-full grid-cols-1 grid-rows-[auto_auto_1fr] min-h-0 min-w-0 overflow-clip">
       <WorkspaceHeader
         sticky={false}
-        eyebrow="personal control plane"
         title="Settings"
         description="Credentials, identity context, and dataset publication controls."
         actions={<Chip>{roleLabel(identity.role)}</Chip>}

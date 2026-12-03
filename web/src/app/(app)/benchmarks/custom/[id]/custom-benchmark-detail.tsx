@@ -329,18 +329,9 @@ function CustomBenchmarkDetailView({
     <CustomBenchmarkEditReset.Provider value={grant.reset}>
     <div className={view === "qa" ? "flex h-full min-h-0 flex-col min-w-0 overflow-clip [&>.workspace-header]:shrink-0" : "h-full overflow-y-auto"}>
       <WorkspaceHeader
-        compact={view === "qa"}
-        eyebrow={
-          published && !owned ? (
-            <Link href="/benchmarks/custom" className="hover:text-text">
-              community benchmark / detail
-            </Link>
-          ) : (
-            <Link href="/tasks" className="hover:text-text">
-              my benchmark / detail
-            </Link>
-          )
-        }
+        back={published && !owned
+          ? { href: "/benchmarks/custom", label: "community benchmark / detail" }
+          : { href: "/tasks", label: "my benchmark / detail" }}
         title={data?.name ?? "Custom benchmark"}
         meta={
           <>

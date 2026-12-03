@@ -45,6 +45,18 @@ afterEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
 });
 
+it("puts the benchmark count above the cards, not in the page header (STA-291)", async () => {
+  vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([
+    customBenchmark({ name: "RandomBench", visibility: "public", ownerName: "Dev Admin", taskCount: 254 }),
+  ]);
+
+  renderPage();
+
+  const count = await screen.findByText("1 benchmarks");
+  expect(count.closest(".workspace-header")).toBeNull();
+  expect(count.compareDocumentPosition(screen.getByText("RandomBench")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
 it("lists published benchmarks with their owner, never the caller's private ones", async () => {
   const community = vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([
     customBenchmark({ name: "RandomBench", visibility: "public", ownerName: "Dev Admin", taskCount: 254 }),
@@ -176,6 +188,7 @@ it("narrows the list by domain and says when nothing matches", async () => {
     expect(community).toHaveBeenLastCalledWith({ domain: "software_computing" }, expect.anything()),
   );
   expect(await screen.findByText("No Community benchmarks match these filters.")).toBeInTheDocument();
+  expect(screen.getByText("0 benchmarks found")).toBeInTheDocument();
 });
 
 it("asks for a shorter search instead of retrying a validation error", /** Validation needs an edit, not a retry. */ async () => {

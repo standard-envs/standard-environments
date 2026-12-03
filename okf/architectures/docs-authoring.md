@@ -59,6 +59,7 @@ Each navigation section has a top-level guide (`tasks` is titled `Evaluations`, 
 is titled `Settings`), and its detail guides are children by `parent_slug`. Section-level
 context targets bind to the guide that explains them, and `DOCS_TARGETS` names that guide's slug.
 The Custom benchmarks guide explains how Community search and filters narrow published cards.
+The Benchmarks and Custom benchmarks guides say where the Library and Community counts sit, and the Benchmarks, Custom benchmarks and Analyze guides name each detail page's back button and where it returns to (2026-12-03, STA-291).
 The Campaigns guide explains when an expired pledge quote is checked again,
 that the quote includes the token bound plus one request fee for each trial and
 that model calls inside a trial sit outside that bound, that an older pledge
