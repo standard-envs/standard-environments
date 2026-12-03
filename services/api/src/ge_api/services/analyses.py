@@ -532,17 +532,17 @@ async def analysis_facts(
     """Each row's jobs, its round's current revision and whether the caller may read
     it; reads follow the target, while round summaries can be public."""
     ids = [row.analysis_id for row in rows]
-    shared_ids = (
-        set(
-            await session.scalars(
-                sa.select(Analysis.analysis_id).where(
-                    Analysis.analysis_id.in_(ids), shared_analysis(principal)
-                )
-            )
+    shared_candidate_ids = [
+        row.analysis_id
+        for row in rows
+        if row.target_kind
+        not in (
+            AnalysisTarget.ROUND,
+            AnalysisTarget.COMPARISON,
+            AnalysisTarget.REFINEMENT,
         )
-        if ids
-        else set()
-    )
+        and (not principal.is_admin or row.target_kind == AnalysisTarget.RUN_GROUP)
+    ]
     job_ids: dict[UUID, list[UUID]] = {}
     if ids:
         pairs = await session.execute(
@@ -552,6 +552,24 @@ async def analysis_facts(
         )
         for analysis_id, job_id in pairs.all():
             job_ids.setdefault(analysis_id, []).append(job_id)
+    shared_ids = (
+        set(
+            await session.scalars(
+                sa.select(Analysis.analysis_id).where(
+                    Analysis.analysis_id.in_(shared_candidate_ids),
+                    shared_analysis(
+                        principal,
+                        include_named_jobs=any(
+                            analysis_id in job_ids
+                            for analysis_id in shared_candidate_ids
+                        ),
+                    ),
+                )
+            )
+        )
+        if shared_candidate_ids
+        else set()
+    )
     trial_ids: dict[UUID, list[UUID]] = {}
     if job_ids:
         pairs = await session.execute(

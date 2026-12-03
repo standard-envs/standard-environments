@@ -634,6 +634,11 @@ read `default effort`). An Analyze handoff freezes `effective_reasoning_effort` 
 its selection line reads the level the leaderboard shows; a handoff frozen earlier reads the request.
 Explicit trial authorization applies the same visibility predicate as inventory,
 including owner-only restrictions for admins, both on admission and retained reads.
+For selected reports, `analysis_facts` queries sharing for run-group reports and
+when a non-operator views a job or event report. Round, comparison and
+refinement reports follow their own rules. A comparison still checks its source
+reports, including their sharing rules when applicable. The lookup includes
+the named-job rule only when a sharing candidate has a link in the report's job facts.
 Implicit all-trial tool listings use that predicate before pagination, retaining visible
 siblings without attempting forbidden detail reads.
 Trial IDs select artifacts globally; one model/harness filter spans all selected runs,

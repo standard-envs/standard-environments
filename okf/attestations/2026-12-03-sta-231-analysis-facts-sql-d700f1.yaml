@@ -1,0 +1,30 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-231-analysis-facts-sql"
+  at: "2026-12-03T23:19:44.910705Z"
+  kind: reread
+  status: pass
+  method: "Read the new report sharing passage against analysis_facts, shared_analysis and the recursive comparison-source read. Ran the isolated PostgreSQL before/after replay and the focused share tests. The rest of Task QA was not reread."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-231-analysis-facts-sql"
+  at: "2026-12-03T23:19:46.933776Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for analysis_facts, report sharing, and the linked Task QA evidence passage. The SQL selection changes which candidates need a share lookup. The linked capabilities, classification and comparison behavior were not reread or tested here."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-231-analysis-facts-sql"
+  at: "2026-12-03T23:19:46.933776Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for analysis_facts, report sharing, and the linked Task QA evidence passage. The SQL selection changes which candidates need a share lookup. The linked capabilities, classification and comparison behavior were not reread or tested here."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/sta-231-analysis-facts-sql"
+  at: "2026-12-03T23:19:46.933776Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for analysis_facts, report sharing, and the linked Task QA evidence passage. The SQL selection changes which candidates need a share lookup. The linked capabilities, classification and comparison behavior were not reread or tested here."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-231-analysis-facts-sql"
+  at: "2026-12-03T23:28:16.194303Z"
+  kind: reread
+  status: pass
+  method: "Read the benchmark access and shared-row paragraphs against the existing group and job predicates in run_group_visibility and the complete shared_analysis call retained by list_analyses. The direct contributor PostgreSQL probe verified the same grant and removal after the benchmark owner changed. Other run-submission passages were not reread."
