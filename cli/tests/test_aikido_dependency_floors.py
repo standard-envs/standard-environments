@@ -294,6 +294,8 @@ def test_plugin_run_build_uses_the_web_pnpm_integrity_pin() -> None:
 
 def test_plugin_run_build_preinstalls_python_version_pin() -> None:
     """Require the plugin image to install `.python-version` into the shared uv dir."""
+    # Review (STA-342), shown invalid: drift contract between plugin_exec's constant
+    # and the Dockerfile (mirrors the pnpm pin check above).
     from ge_core.plugin_exec import SANDBOX_UV_PYTHON_INSTALL_DIR
 
     pin = (ROOT / ".python-version").read_text().strip()
@@ -302,7 +304,7 @@ def test_plugin_run_build_preinstalls_python_version_pin() -> None:
     env_match = re.search(r"^ENV UV_PYTHON_INSTALL_DIR=(\S+)$", dockerfile, re.M)
     assert env_match is not None and env_match.group(1) == SANDBOX_UV_PYTHON_INSTALL_DIR
     assert "source=.python-version,target=/opt/python-version" in dockerfile
-    assert "tr -d '\\r\\n' < /opt/python-version" in dockerfile
+    assert "tr -d '\\r' < /opt/python-version" in dockerfile
     install_idx = dockerfile.index(
         'uv python install --no-bin --no-cache "$python_version"'
     )
@@ -315,28 +317,46 @@ def test_plugin_run_build_preinstalls_python_version_pin() -> None:
 
 
 @pytest.mark.parametrize(
-    ("version", "status"),
+    ("contents", "status"),
     [
         ("", 1),
-        ("3.13", 1),
-        ("3.13.0rc1", 1),
-        ("3.99.0", 0),
+        ("3.13\n", 1),
+        ("3.13.0rc1\n", 1),
+        ("3.99.0 \n", 1),
+        ("3.13\n.12\n", 1),
+        ("3.99.0\n3.99.1\n", 1),
+        ("3.99.0\n", 0),
+        ("3.99.0\r\n", 0),
     ],
 )
-def test_plugin_run_validates_python_version_pin(version: str, status: int) -> None:
-    """Run the image's shell guard against valid, missing and malformed Python pins."""
+def test_plugin_run_validates_python_version_pin(
+    tmp_path: Path, contents: str, status: int
+) -> None:
+    """Run the image's `.python-version` reader and guard on valid and bad files."""
     dockerfile = (ROOT / "images/plugin-run/Dockerfile").read_text()
-    command = next(
+    lines = dockerfile.splitlines()
+    read_cmd = next(
         line.strip().removesuffix("; \\")
-        for line in dockerfile.splitlines()
+        for line in lines
+        if "python_version=" in line and "/opt/python-version" in line
+    )
+    guard_cmd = next(
+        line.strip().removesuffix("; \\")
+        for line in lines
         if '"$python_version" | grep' in line
     )
+    pin_file = tmp_path / "python-version"
+    pin_file.write_bytes(contents.encode())
+    script = f"{read_cmd.replace('/opt/python-version', str(pin_file))}\n{guard_cmd}\n"
     result = subprocess.run(
-        ["/bin/sh", "-ec", f"python_version=$1\n{command}", "python-pin", version],
+        ["/bin/sh", "-ec", script],
         capture_output=True,
+        text=True,
         check=False,
     )
     assert result.returncode == status, result.stderr
+    if status != 0:
+        assert "invalid .python-version" in result.stderr
 
 
 def test_plugin_run_uv_python_dir_runs_read_only_across_homes(tmp_path: Path) -> None:
@@ -353,6 +373,8 @@ def test_plugin_run_uv_python_dir_runs_read_only_across_homes(tmp_path: Path) ->
         check=False,
     )
     if probe.returncode != 0:
+        # Review (STA-342), shown invalid: uv runs the candidate binary to probe
+        # version metadata, so this uses the host install as Corepack's test does.
         pytest.skip(
             f"uv-managed Python for .python-version ({pin}) not installed locally"
         )

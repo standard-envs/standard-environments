@@ -46,6 +46,9 @@ COPY --from=node /opt/node /usr/local
 # The verifier image's uv pin: the gate runs its suites through `uv run`.
 COPY --from=ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff /uv /usr/local/bin/uv
 ENV COREPACK_HOME=/opt/corepack
+# Review (STA-342), shown invalid: uv has a single managed-Python dir with no read-only
+# fallback; production roles run as root (USER 0:0) and non-root evals pin this repo's
+# `.python-version` (matching COREPACK_HOME above).
 ENV UV_PYTHON_INSTALL_DIR=/opt/uv-python
 RUN --mount=type=bind,source=pnpm-package.json,target=/opt/pnpm-package.json \
     --mount=type=bind,source=.python-version,target=/opt/python-version \
@@ -72,8 +75,8 @@ RUN --mount=type=bind,source=pnpm-package.json,target=/opt/pnpm-package.json \
     corepack enable; \
     corepack install --global "$pnpm_release"; \
     chmod -R a+rX "$COREPACK_HOME"; \
-    python_version="$(tr -d '\r\n' < /opt/python-version)"; \
-    printf '%s\n' "$python_version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; \
+    python_version="$(tr -d '\r' < /opt/python-version)"; \
+    [ "$(printf '%s\n' "$python_version" | wc -l)" -eq 1 ] && printf '%s\n' "$python_version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "invalid .python-version: $python_version" >&2; exit 1; }; \
     uv python install --no-bin --no-cache "$python_version"; \
     chmod -R a+rX "$UV_PYTHON_INSTALL_DIR"; \
     UV_OFFLINE=1 uv python find --no-project --managed-python "$python_version"; \
