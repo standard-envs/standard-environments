@@ -914,6 +914,7 @@ it("composes the Library facets snapshot only once all three views complete and 
     notices: [],
     dataset: { datasetId: "11111111-1111-4111-8111-111111111111", name: "a/b", org: "a", taskCount: 1 },
     facetPairs: [{ pairId: 1, datasetId: "11111111-1111-4111-8111-111111111111", domainKey: "mathematics", domainLabel: "Mathematics", capabilityKey: "tool_api_use", capabilityLabel: "Tool & API Use" }],
+    facetCounts: [{ countId: 1, datasetId: "11111111-1111-4111-8111-111111111111", domainKey: "mathematics", capabilityKey: null, taskCount: 5 }],
     staleMarks: [] as Array<{ markId: number; datasetId: string }>,
   };
   const view = render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
@@ -922,15 +923,17 @@ it("composes the Library facets snapshot only once all three views complete and 
     expect(screen.getByTestId("facets")).toHaveTextContent("pending");
     await act(/** Complete atomic publication facets and taxonomy stamp (2 of 3). */ async () => {
       sync.listeners[0]([basePub], "complete");
-      sync.listeners[1]({ id: true, facetsTaxonomyVersion: "v1" }, "complete");
+      sync.listeners[1]({ id: true, facetsTaxonomyVersion: "v1", facetCountsTaxonomyVersion: "v1" }, "complete");
     });
     expect(screen.getByTestId("facets")).toHaveTextContent("pending");
     await act(/** Completing the third view emits the composed snapshot. */ async () => {
       sync.listeners[2](0, "complete");
     });
-    await waitFor(/** Composed snapshot carries taxonomyVersion, pairs, and zero stale/viewer-only flags. */ () =>
+    await waitFor(/** Composed snapshot carries taxonomyVersion, countsTaxonomyVersion, pairs, counts, and zero stale/viewer-only flags. */ () =>
       expect(screen.getByTestId("facets")).toHaveTextContent('"taxonomyVersion":"v1"'),
     );
+    expect(screen.getByTestId("facets")).toHaveTextContent('"countsTaxonomyVersion":"v1"');
+    expect(screen.getByTestId("facets")).toHaveTextContent('"taskCount":5');
     expect(screen.getByTestId("facets")).toHaveTextContent('"hasStaleMarks":false');
     expect(screen.getByTestId("facets")).toHaveTextContent('"viewerOnlyMemberCount":0');
     await act(/** Adding a stale mark on the atomic publication row flips hasStaleMarks to true. */ async () => {

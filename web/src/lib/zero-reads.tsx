@@ -360,31 +360,45 @@ export type ZeroBenchmarkFacetPair = {
   readonly capabilityLabel: string | null | undefined;
 };
 
-/** Atomic Zero snapshot needed to compute Library facets locally with REST-parity health guards. */
+/** One stored Library single-select distinct-member count replicated from `benchmark_facet_counts`. */
+export type ZeroBenchmarkFacetCount = {
+  readonly countId: number;
+  readonly datasetId: string;
+  readonly domainKey: string | null | undefined;
+  readonly capabilityKey: string | null | undefined;
+  readonly taskCount: number;
+};
+
+/** Atomic Zero snapshot needed to compute Library facets and single-select taxonomy counts locally. */
 export type ZeroDatasetFacetsSnapshot = {
   readonly publications: readonly ZeroDatasetPublication[];
   readonly pairs: readonly ZeroBenchmarkFacetPair[];
+  readonly counts: readonly ZeroBenchmarkFacetCount[];
   readonly taxonomyVersion: string | null;
+  readonly countsTaxonomyVersion: string | null;
   readonly hasStaleMarks: boolean;
   readonly viewerOnlyMemberCount: number;
 };
 
-/** One publication row from `datasets.facets` carrying its dataset, stored facet pairs, and stale marks atomically. */
+/** One publication row from `datasets.facets` carrying its dataset, stored facet pairs, counts, and stale marks atomically. */
 type ZeroDatasetFacetPublication = ZeroDatasetPublication & {
   readonly facetPairs?: Iterable<ZeroBenchmarkFacetPair>;
+  readonly facetCounts?: Iterable<ZeroBenchmarkFacetCount>;
   readonly staleMarks?: Iterable<{ readonly markId: number; readonly datasetId: string }>;
 };
 
-/** Open current publications with their facet pairs and stale marks atomically alongside taxonomy stamp and non-benchmark count. */
+/** Open current publications with their facet pairs, counts, and stale marks atomically alongside taxonomy stamps and non-benchmark count. */
 function openDatasetFacetsSnapshot(zero: Zero<Schema>): FileView {
   const facetsView = zero.materialize(queries.datasets.facets({}), { ttl: 60 }) as FileView;
   const stateView = zero.materialize(queries.datasets.facetState({}), { ttl: 60 }) as FileView;
   const viewerOnlyView = zero.materialize(queries.datasets.viewerOnlyFacetMemberCount({}), { ttl: 60 }) as FileView;
   let publications: ZeroDatasetPublication[] | undefined;
   let pairs: ZeroBenchmarkFacetPair[] | undefined;
+  let counts: ZeroBenchmarkFacetCount[] | undefined;
   let hasStaleMarks: boolean | undefined;
   let stateReady = false;
   let taxonomyVersion: string | null = null;
+  let countsTaxonomyVersion: string | null = null;
   let viewerOnlyMemberCount: number | undefined;
   let destroyed = false;
   let scheduled = false;
@@ -406,6 +420,7 @@ function openDatasetFacetsSnapshot(zero: Zero<Schema>): FileView {
           if (
             publications === undefined ||
             pairs === undefined ||
+            counts === undefined ||
             hasStaleMarks === undefined ||
             !stateReady ||
             viewerOnlyMemberCount === undefined
@@ -413,19 +428,29 @@ function openDatasetFacetsSnapshot(zero: Zero<Schema>): FileView {
             listener([], "unknown");
             return;
           }
-          listener([{ publications, pairs, taxonomyVersion, hasStaleMarks, viewerOnlyMemberCount }], "complete");
+          listener([{
+            publications,
+            pairs,
+            counts,
+            taxonomyVersion,
+            countsTaxonomyVersion,
+            hasStaleMarks,
+            viewerOnlyMemberCount,
+          }], "complete");
         });
       };
       stops.push(
-        facetsView.addListener(/** Copy publications, stored facet pairs, and stale marks from one atomic query. */ (value, resultType) => {
+        facetsView.addListener(/** Copy publications, stored facet pairs, counts, and stale marks from one atomic query. */ (value, resultType) => {
           if (resultType !== "complete" || !Array.isArray(value)) {
             publications = undefined;
             pairs = undefined;
+            counts = undefined;
             hasStaleMarks = undefined;
           } else {
             const rows = value as ZeroDatasetFacetPublication[];
             const nextPubs: ZeroDatasetPublication[] = [];
             const nextPairs: ZeroBenchmarkFacetPair[] = [];
+            const nextCounts: ZeroBenchmarkFacetCount[] = [];
             let stale = false;
             for (const row of rows) {
               nextPubs.push(pickDatasetPublication(row));
@@ -439,25 +464,40 @@ function openDatasetFacetsSnapshot(zero: Zero<Schema>): FileView {
                   capabilityLabel: pair.capabilityLabel,
                 });
               }
+              for (const count of row.facetCounts ?? []) {
+                nextCounts.push({
+                  countId: count.countId,
+                  datasetId: count.datasetId,
+                  domainKey: count.domainKey,
+                  capabilityKey: count.capabilityKey,
+                  taskCount: count.taskCount,
+                });
+              }
               if (!stale && row.staleMarks && !row.staleMarks[Symbol.iterator]().next().done) {
                 stale = true;
               }
             }
             publications = nextPubs;
             pairs = nextPairs;
+            counts = nextCounts;
             hasStaleMarks = stale;
           }
           emit();
         }),
-        stateView.addListener(/** Read the stored facet taxonomy version stamp. */ (value, resultType) => {
+        stateView.addListener(/** Read the stored facet pairs and counts taxonomy version stamps. */ (value, resultType) => {
           if (resultType !== "complete") {
             stateReady = false;
             taxonomyVersion = null;
+            countsTaxonomyVersion = null;
           } else {
             stateReady = true;
             taxonomyVersion =
               value && typeof value === "object" && "facetsTaxonomyVersion" in value && typeof value.facetsTaxonomyVersion === "string"
                 ? value.facetsTaxonomyVersion
+                : null;
+            countsTaxonomyVersion =
+              value && typeof value === "object" && "facetCountsTaxonomyVersion" in value && typeof value.facetCountsTaxonomyVersion === "string"
+                ? value.facetCountsTaxonomyVersion
                 : null;
           }
           emit();

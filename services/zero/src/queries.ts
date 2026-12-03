@@ -463,11 +463,12 @@ export const queries = defineQueries({
       zql.canonicalDatasetPublications.where('datasetId', args.datasetId)
         .related('dataset', /** Legacy org, task_count, and description for the header. */ dataset => dataset)
         .one()),
-    // Atomic per-publication snapshot of current datasets, stored facet pairs, and pending stale marks.
-    facets: defineQuery(viewerArgs, /** Current publications with their legacy metadata, stored facet pairs, and stale marks. */ () =>
+    // Atomic per-publication snapshot of current datasets, stored facet pairs, single-select counts, and stale marks.
+    facets: defineQuery(viewerArgs, /** Current publications with their legacy metadata, stored facet pairs, counts, and stale marks. */ () =>
       zql.canonicalDatasetPublications.where('isCurrent', true)
         .related('dataset', /** Legacy org, task_count, and description for metadata narrowing. */ dataset => dataset)
         .related('facetPairs', /** Stored domain and capability facet pairs for each publication. */ pairs => pairs)
+        .related('facetCounts', /** Stored single-domain, single-capability, and pair task counts for each publication. */ counts => counts)
         .related('staleMarks', /** Pending stale marks awaiting facet rebuild for each publication. */ marks => marks)),
     // Single-row taxonomy stamp confirming `benchmark_facet_pairs` matches the bundled taxonomy version.
     facetState: defineQuery(viewerArgs, /** Stored facet taxonomy version stamp from `site_counts`. */ () =>

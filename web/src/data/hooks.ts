@@ -76,9 +76,14 @@ import type { RunLaunchRequest } from "./run-setup";
 import * as authoringApi from "./authoring-client";
 import * as fixtures from "./fixtures";
 import * as datasetApi from "./dataset-client";
-import { datasetFacetsFromZero } from "./dataset-facets-zero";
+import { classifyDatasetFilters, datasetFacetsFromZero } from "./dataset-facets-zero";
 import { useDatasetRestFallback } from "./dataset-zero-fallback";
-import { datasetCollectionFromZero, datasetDetailFromZero } from "./datasets-zero";
+import {
+  datasetCollectionFromZero,
+  datasetCollectionFromZeroMetadata,
+  datasetCollectionFromZeroTaxonomy,
+  datasetDetailFromZero,
+} from "./datasets-zero";
 import * as forkComparisonApi from "./fork-comparison-client";
 import {
   fetchRecordedTrajectory,
@@ -582,6 +587,7 @@ export function useInfiniteOwnTaskRows(
 
 /** Read Library domain and capability facets from Zero stored pairs when signed in, falling back to REST otherwise. */
 export function useDatasetFacets(devUserId: string, filters: datasetApi.DatasetFilters = {}) {
+  const filterKey = datasetApi.datasetFilterParams(filters).toString();
   const taskTextSearch = Boolean(filters.q?.trim()) && Boolean(filters.searchTasks);
   const zeroEnabled = Boolean(devUserId) && !taskTextSearch;
   const zero = useZeroDatasetFacets(zeroEnabled);
@@ -589,7 +595,8 @@ export function useDatasetFacets(devUserId: string, filters: datasetApi.DatasetF
   const zeroData = useMemo(
     /** Compute Library facet counts from stored Zero pairs when taxonomy version and marks are fresh. */
     () => (zeroSnapshot ? datasetFacetsFromZero(zeroSnapshot, filters) : undefined),
-    [zeroSnapshot, filters],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `filterKey` captures every normalized filter value across inline objects.
+    [zeroSnapshot, filterKey],
   );
   const zeroWaiting = zeroEnabled && zero === ZERO_PENDING;
   const restEnabled = !zeroWaiting && zeroData === undefined;
@@ -598,7 +605,7 @@ export function useDatasetFacets(devUserId: string, filters: datasetApi.DatasetF
     queryFn: /** Read Library facets from REST when Zero cannot answer. */ (signal) =>
       datasetApi.fetchDatasetFacets(filters, signal),
     restEnabled,
-    zeroAnswer: zeroData,
+    zeroAnswer: zeroData !== undefined ? zeroSnapshot : undefined,
   });
   if (zeroData !== undefined) {
     return {
@@ -627,18 +634,40 @@ export function useDatasetFacets(devUserId: string, filters: datasetApi.DatasetF
   return query;
 }
 
-/** Read Library cards from Zero when unfiltered and signed in, falling back to REST otherwise. */
+/** Read Library cards from Zero for unfiltered, metadata-search, and single-select taxonomy views; fall back to REST for task search, multi-select, stale/unbuilt counts, or visitors. */
 export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilters = {}) {
-  const isFiltered = datasetApi.datasetFilterParams(filters).size > 0;
-  const zeroEnabled = Boolean(devUserId) && !isFiltered;
-  const zero = useZeroDatasets(zeroEnabled);
-  const zeroRows = Array.isArray(zero) ? zero : undefined;
-  const zeroData = useMemo(
-    /** Map current replicated publications into the REST-ordered Library collection. */
-    () => (zeroRows ? datasetCollectionFromZero(zeroRows) : undefined),
-    [zeroRows],
+  const filterKey = datasetApi.datasetFilterParams(filters).toString();
+  const mode = useMemo(
+    /** Classify active Library filters into Zero-served vs REST-only modes. */
+    () => classifyDatasetFilters(filters),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `filterKey` captures every normalized filter value across inline objects.
+    [filterKey],
   );
-  const zeroWaiting = zeroEnabled && zero === ZERO_PENDING;
+  const signedIn = Boolean(devUserId);
+  const listZeroEnabled = signedIn && (mode.kind === "unfiltered" || mode.kind === "metadata");
+  const taxonomyZeroEnabled = signedIn && mode.kind === "single_taxonomy";
+  const zeroList = useZeroDatasets(listZeroEnabled);
+  const zeroFacets = useZeroDatasetFacets(taxonomyZeroEnabled);
+  const zeroRows = listZeroEnabled && Array.isArray(zeroList) ? zeroList : undefined;
+  const zeroSnapshot =
+    taxonomyZeroEnabled && zeroFacets && typeof zeroFacets === "object" && "counts" in zeroFacets
+      ? zeroFacets
+      : undefined;
+  const zeroData = useMemo(
+    /** Build the REST-ordered Library collection from replicated Zero publications and stored facet counts. */
+    () => {
+      if (mode.kind === "unfiltered") return zeroRows ? datasetCollectionFromZero(zeroRows) : undefined;
+      if (mode.kind === "metadata") return zeroRows ? datasetCollectionFromZeroMetadata(zeroRows, mode.words) : undefined;
+      if (mode.kind === "single_taxonomy") {
+        return zeroSnapshot ? datasetCollectionFromZeroTaxonomy(zeroSnapshot, mode) : undefined;
+      }
+      return undefined;
+    },
+    [mode, zeroRows, zeroSnapshot],
+  );
+  const zeroWaiting =
+    (listZeroEnabled && zeroList === ZERO_PENDING) ||
+    (taxonomyZeroEnabled && zeroFacets === ZERO_PENDING);
   // Review note: a completed empty Zero list answers directly without calling REST;
   // `DERIVED_CORPUS_ID` only synthesizes when `/datasets` returns 404/405/501 on a
   // pre-datasets server, where `datasets.list` is also absent and Zero falls back.
@@ -648,7 +677,7 @@ export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilter
     queryFn: /** Read the REST Library collection with active filters. */ (signal) =>
       datasetApi.fetchDatasets(signal, filters),
     restEnabled,
-    zeroAnswer: zeroRows,
+    zeroAnswer: listZeroEnabled ? zeroRows : (zeroData !== undefined ? zeroSnapshot : undefined),
   });
   if (zeroData !== undefined) {
     return {

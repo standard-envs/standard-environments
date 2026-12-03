@@ -211,8 +211,9 @@ describe("useDatasets over Zero", /** Cover Library card reads over Zero and RES
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("uses REST for filtered Library queries and when Zero cannot answer", /** Verify REST fallback for filtered reads and unavailable replica. */ async () => {
+  it("uses REST for task-text search, multi-select taxonomy filters, and when Zero cannot answer", /** Verify REST fallback for searchTasks, multi-select taxonomy, and unavailable replica. */ async () => {
     replica.list = [zeroPublication()];
+    replica.facets = zeroFacetsSnapshot();
     const restCollection: datasetApi.DatasetCollection = {
       items: [{
         id: AGENCY_ID,
@@ -233,18 +234,139 @@ describe("useDatasets over Zero", /** Cover Library card reads over Zero and RES
     const fetch = vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(restCollection);
     const { Wrapper } = makeWrapper();
 
-    const filtered = renderHook(
-      /** Read filtered Library cards over REST. */ () => useDatasets("dev-contributor", { q: "agency" }),
+    const taskSearch = renderHook(
+      /** Task-text search stays on Tantivy REST. */ () => useDatasets("dev-contributor", { q: "agency", searchTasks: true }),
       { wrapper: Wrapper },
     );
-    await waitFor(/** Wait for filtered REST answer. */ () => expect(filtered.result.current.data?.items[0]?.id).toBe(AGENCY_ID));
+    await waitFor(/** Wait for task-text search REST answer. */ () => expect(taskSearch.result.current.data?.items[0]?.id).toBe(AGENCY_ID));
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(replica.listEnabled.at(-1)).toBe(false);
+    expect(replica.facetsEnabled.at(-1)).toBe(false);
+
+    const multiDomain = renderHook(
+      /** Multi-select taxonomy falls back to REST. */ () => useDatasets("dev-contributor", { domain: ["Finance & Accounting", "Health & Medicine"] }),
+      { wrapper: Wrapper },
+    );
+    await waitFor(/** Wait for multi-select REST answer. */ () => expect(multiDomain.result.current.data?.items[0]?.id).toBe(AGENCY_ID));
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(replica.listEnabled.at(-1)).toBe(false);
+    expect(replica.facetsEnabled.at(-1)).toBe(false);
+
+    const multiCap = renderHook(
+      /** Two distinct capabilities across capability+category fall back to REST. */ () =>
+        useDatasets("dev-contributor", { capability: ["Tool & API Use"], category: "Data Analysis & Modeling" }),
+      { wrapper: Wrapper },
+    );
+    await waitFor(/** Wait for multi-capability REST answer. */ () => expect(multiCap.result.current.data?.items[0]?.id).toBe(AGENCY_ID));
+    expect(fetch).toHaveBeenCalledTimes(3);
 
     replica.list = undefined;
     const fallback = renderHook(/** Fall back to REST when replica is absent. */ () => useDatasets("dev-contributor"), { wrapper: Wrapper });
     await waitFor(/** Wait for fallback REST answer. */ () => expect(fallback.result.current.data?.items[0]?.id).toBe(AGENCY_ID));
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledTimes(4);
+  });
+
+  it("answers metadata search from Zero with 0 REST calls and matchingTaskCount=null", /** Verify metadata-only q search matches name, org, and description locally without REST. */ () => {
+    replica.list = [
+      zeroPublication({
+        datasetId: APEX_ID,
+        name: "mercor/apex-agents",
+        signedInScoredRunCount: 12,
+        dataset: { datasetId: APEX_ID, name: "mercor/apex-agents", org: "mercor", taskCount: 48, description: "Financial analysis tasks." },
+      }),
+      zeroPublication({
+        datasetId: AGENCY_ID,
+        name: "gair/agency-bench",
+        signedInScoredRunCount: 5,
+        dataset: { datasetId: AGENCY_ID, name: "gair/agency-bench", org: "gair", taskCount: 24, description: "Clinical health workflows." },
+      }),
+    ];
+    const fetch = vi.spyOn(datasetApi, "fetchDatasets");
+    const { Wrapper } = makeWrapper();
+
+    const meta = renderHook(
+      /** Multi-word case-insensitive search across org and description. */ () => useDatasets("dev-contributor", { q: "GAIR clinical" }),
+      { wrapper: Wrapper },
+    );
+    expect(meta.result.current.fromZero).toBe(true);
+    expect(meta.result.current.data?.items.map(/** Extract matching ids. */ (item) => item.id)).toEqual([AGENCY_ID]);
+    expect(meta.result.current.data?.items[0]?.matchingTaskCount).toBeNull();
+
+    // Whitespace-only q with searchTasks=true behaves as unfiltered Zero read.
+    const blankTaskSearch = renderHook(
+      /** Blank q with searchTasks=true stays on Zero unfiltered list. */ () => useDatasets("dev-contributor", { q: "   ", searchTasks: true }),
+      { wrapper: Wrapper },
+    );
+    expect(blankTaskSearch.result.current.fromZero).toBe(true);
+    expect(blankTaskSearch.result.current.data?.total).toBe(2);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("answers single-select taxonomy filters from Zero stored facet counts with exact matchingTaskCount and 0 REST calls", /** Verify single domain, single capability/category, pair, metadata+taxonomy, and zero-hit filters over Zero. */ async () => {
+    replica.facets = zeroFacetsSnapshot();
+    const fetch = vi.spyOn(datasetApi, "fetchDatasets");
+    const { Wrapper } = makeWrapper();
+
+    // Single domain by label (and duplicate key+label spelling deduplicates to single-select).
+    const byDomain = renderHook(
+      /** Filter by single domain with duplicate label/key spellings. */ () =>
+        useDatasets("dev-contributor", { domain: ["Finance & Accounting", "finance_accounting"] }),
+      { wrapper: Wrapper },
+    );
+    expect(byDomain.result.current.fromZero).toBe(true);
+    expect(byDomain.result.current.data?.items.map(/** Extract id and matching count. */ (i) => [i.id, i.matchingTaskCount])).toEqual([
+      [APEX_ID, 30],
+    ]);
+
+    // Single capability via deprecated category alias (ordered by shared run count, date, then name).
+    const byCap = renderHook(
+      /** Filter by single capability label via category. */ () => useDatasets("dev-contributor", { category: "Tool & API Use" }),
+      { wrapper: Wrapper },
+    );
+    expect(byCap.result.current.fromZero).toBe(true);
+    expect(byCap.result.current.data?.items.map(/** Extract id and matching count. */ (i) => [i.id, i.matchingTaskCount])).toEqual([
+      [AGENCY_ID, 9],
+      [APEX_ID, 18],
+    ]);
+
+    // Single domain + single capability + metadata q combined.
+    const byPairAndMeta = renderHook(
+      /** Combine single domain, single capability, and metadata keyword. */ () =>
+        useDatasets("dev-contributor", { q: "clinical", domain: "Health & Medicine", capability: "Tool & API Use" }),
+      { wrapper: Wrapper },
+    );
+    expect(byPairAndMeta.result.current.fromZero).toBe(true);
+    expect(byPairAndMeta.result.current.data?.items.map(/** Extract id and matching count. */ (i) => [i.id, i.matchingTaskCount])).toEqual([
+      [AGENCY_ID, 7],
+    ]);
+
+    // Zero-hit single domain returns empty Zero collection with 0 REST calls.
+    const zeroHit = renderHook(
+      /** Zero-hit domain answers empty from Zero. */ () => useDatasets("dev-contributor", { domain: "Cybersecurity" }),
+      { wrapper: Wrapper },
+    );
+    expect(zeroHit.result.current.fromZero).toBe(true);
+    expect(zeroHit.result.current.data).toEqual({ items: [], total: 0 });
+    expect(fetch).not.toHaveBeenCalled();
+
+    // Rolling deploy (null countsTaxonomyVersion), stale marks, or viewerOnlyMemberCount > 0 fall back to REST.
+    const restFallback: datasetApi.DatasetCollection = { items: [], total: 0 };
+    fetch.mockResolvedValue(restFallback);
+
+    replica.facets = zeroFacetsSnapshot({ countsTaxonomyVersion: null });
+    const unbuilt = renderHook(/** Unbuilt counts stamp falls back to REST. */ () => useDatasets("dev-contributor", { domain: "Health & Medicine" }), { wrapper: Wrapper });
+    await waitFor(/** Unbuilt counts triggers REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(1));
+    expect(unbuilt.result.current.fromZero).toBe(false);
+
+    replica.facets = zeroFacetsSnapshot({ hasStaleMarks: true });
+    const stale = renderHook(/** Stale marks fall back to REST. */ () => useDatasets("dev-contributor", { domain: "Finance & Accounting" }), { wrapper: Wrapper });
+    await waitFor(/** Stale marks trigger REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(2));
+    expect(stale.result.current.fromZero).toBe(false);
+
+    replica.facets = zeroFacetsSnapshot({ viewerOnlyMemberCount: 1 });
+    const privateMember = renderHook(/** Viewer-only member count > 0 falls back to REST. */ () => useDatasets("dev-contributor", { capability: "Tool & API Use" }), { wrapper: Wrapper });
+    await waitFor(/** Non-benchmark member triggers REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(3));
+    expect(privateMember.result.current.fromZero).toBe(false);
   });
 
   it("reads REST with public counts for signed-out visitors even when Zero is healthy", /** Verify signed-out visitors bypass Zero and receive REST public counts. */ async () => {
@@ -744,7 +866,16 @@ function zeroFacetsSnapshot(overrides: Partial<ZeroDatasetFacetsSnapshot> = {}):
       { pairId: 3, datasetId: AGENCY_ID, domainKey: "health_medicine", domainLabel: "Health & Medicine", capabilityKey: "tool_api_use", capabilityLabel: "Tool & API Use" },
       { pairId: 4, datasetId: AGENCY_ID, domainKey: "software_computing", domainLabel: "Software & Computing", capabilityKey: "coding_software_maintenance", capabilityLabel: "Coding & Software Maintenance" },
     ],
+    counts: [
+      { countId: 1, datasetId: APEX_ID, domainKey: "finance_accounting", capabilityKey: null, taskCount: 30 },
+      { countId: 2, datasetId: APEX_ID, domainKey: null, capabilityKey: "tool_api_use", taskCount: 18 },
+      { countId: 3, datasetId: APEX_ID, domainKey: "finance_accounting", capabilityKey: "tool_api_use", taskCount: 14 },
+      { countId: 4, datasetId: AGENCY_ID, domainKey: "health_medicine", capabilityKey: null, taskCount: 12 },
+      { countId: 5, datasetId: AGENCY_ID, domainKey: null, capabilityKey: "tool_api_use", taskCount: 9 },
+      { countId: 6, datasetId: AGENCY_ID, domainKey: "health_medicine", capabilityKey: "tool_api_use", taskCount: 7 },
+    ],
     taxonomyVersion: BUNDLED_TAXONOMY_REGISTRY.version,
+    countsTaxonomyVersion: BUNDLED_TAXONOMY_REGISTRY.version,
     hasStaleMarks: false,
     viewerOnlyMemberCount: 0,
     ...overrides,

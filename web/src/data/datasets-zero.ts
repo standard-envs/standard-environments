@@ -1,6 +1,8 @@
-import type { ZeroDatasetPublication } from "@/lib/zero-reads";
+import type { ZeroDatasetFacetsSnapshot, ZeroDatasetPublication } from "@/lib/zero-reads";
 
 import type { DatasetCollection, DatasetDetail, DatasetSummary } from "./dataset-client";
+import { type DatasetFilterMode, metadataMatchesDataset } from "./dataset-facets-zero";
+import { BUNDLED_TAXONOMY_REGISTRY } from "./taxonomy-registry";
 
 /** Convert an optional epoch-ms timestamp to ISO-8601; returns undefined on invalid input. */
 function isoFromZero(value: number | null | undefined): string | null | undefined {
@@ -70,6 +72,51 @@ export function datasetCollectionFromZero(
     const summary = datasetSummaryFromZero(row);
     if (!summary) return undefined;
     items.push(summary);
+  }
+  return { items, total: items.length };
+}
+
+/** Filter replicated current publications by metadata keywords in REST order, or undefined if any row is incomplete. */
+export function datasetCollectionFromZeroMetadata(
+  rows: readonly ZeroDatasetPublication[],
+  words: readonly string[],
+): DatasetCollection | undefined {
+  const ordered = [...rows].sort(comparePublications);
+  const items: DatasetSummary[] = [];
+  for (const row of ordered) {
+    const summary = datasetSummaryFromZero(row);
+    if (!summary) return undefined;
+    if (metadataMatchesDataset(row, words)) {
+      items.push(summary);
+    }
+  }
+  return { items, total: items.length };
+}
+
+/** Filter current publications by single-select taxonomy counts and optional metadata keywords, or undefined for REST fallback. */
+export function datasetCollectionFromZeroTaxonomy(
+  snapshot: ZeroDatasetFacetsSnapshot,
+  mode: Extract<DatasetFilterMode, { kind: "single_taxonomy" }>,
+): DatasetCollection | undefined {
+  if (snapshot.countsTaxonomyVersion !== BUNDLED_TAXONOMY_REGISTRY.version) return undefined;
+  if (snapshot.hasStaleMarks || snapshot.viewerOnlyMemberCount > 0) return undefined;
+  const countsByDataset = new Map<string, number>();
+  for (const row of snapshot.counts) {
+    if ((row.domainKey ?? null) !== mode.domainKey || (row.capabilityKey ?? null) !== mode.capabilityKey) {
+      continue;
+    }
+    if (!Number.isFinite(row.taskCount) || row.taskCount < 0) return undefined;
+    countsByDataset.set(row.datasetId, row.taskCount);
+  }
+  const ordered = [...snapshot.publications].sort(comparePublications);
+  const items: DatasetSummary[] = [];
+  for (const row of ordered) {
+    const summary = datasetSummaryFromZero(row);
+    if (!summary) return undefined;
+    const matched = countsByDataset.get(row.datasetId) ?? 0;
+    if (matched > 0 && metadataMatchesDataset(row, mode.words)) {
+      items.push({ ...summary, matchingTaskCount: matched });
+    }
   }
   return { items, total: items.length };
 }

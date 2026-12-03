@@ -29,3 +29,5 @@ class SiteCounts(Base):
     )
     #: The taxonomy version those pairs follow; facet reads use them only on a match.
     facets_taxonomy_version: Mapped[str | None] = mapped_column(sa.Text)
+    #: The taxonomy version `benchmark_facet_counts` follows; Zero counts need a match.
+    facet_counts_taxonomy_version: Mapped[str | None] = mapped_column(sa.Text)

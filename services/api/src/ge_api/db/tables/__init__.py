@@ -612,6 +612,7 @@ __all__ = [
     "RepoImportTask",
     "RepoSource",
     "SiteCounts",
+    "BenchmarkFacetCount",
     "BenchmarkFacetPair",
     "BenchmarkFacetStale",
     "CatalogSearchIndexVersion",
@@ -670,7 +671,11 @@ from ge_api.db.tables.activity import (
     ActivityInFlightDelta,
     ActivityLaunchBucket,
 )
-from ge_api.db.tables.benchmark_facets import BenchmarkFacetPair, BenchmarkFacetStale
+from ge_api.db.tables.benchmark_facets import (
+    BenchmarkFacetCount,
+    BenchmarkFacetPair,
+    BenchmarkFacetStale,
+)
 from ge_api.db.tables.catalog_search import CatalogSearchIndexVersion
 from ge_api.db.tables.leaderboard_model_groups import (
     LeaderboardModelGroup,

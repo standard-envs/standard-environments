@@ -501,7 +501,11 @@ describe("BenchmarksPage", () => {
       pairs: [
         { pairId: 1, datasetId: APEX_AGENTS.id, domainKey: "finance_accounting", domainLabel: "Finance & Accounting", capabilityKey: "tool_api_use", capabilityLabel: "Tool & API Use" },
       ],
+      counts: [
+        { countId: 1, datasetId: APEX_AGENTS.id, domainKey: "finance_accounting", capabilityKey: null, taskCount: 120 },
+      ],
       taxonomyVersion: BUNDLED_TAXONOMY_REGISTRY.version,
+      countsTaxonomyVersion: BUNDLED_TAXONOMY_REGISTRY.version,
       hasStaleMarks: false,
       viewerOnlyMemberCount: 0,
     };
@@ -511,7 +515,8 @@ describe("BenchmarksPage", () => {
     expect(await screen.findByRole("heading", { level: 2, name: "Apex Agents" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Refresh now" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("combobox", { name: "Domain" }));
-    expect(screen.getByRole("option", { name: /Finance & Accounting/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("option", { name: /Finance & Accounting/ }));
+    expect(await screen.findByText(/120 matching tasks/)).toBeInTheDocument();
     expect(fetch).not.toHaveBeenCalled();
     expect(fetchFacets).not.toHaveBeenCalled();
     zeroView.unmount();
