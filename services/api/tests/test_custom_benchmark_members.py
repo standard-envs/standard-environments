@@ -369,15 +369,17 @@ async def test_an_append_past_the_old_member_bound_is_placed(
     assert notices.await_count == 1
 
 
-def test_a_member_order_sets_no_count_cap() -> None:
-    """A full-list save's id fields declare no MaxLen. It does not send 100,001 ids."""
-    from annotated_types import MaxLen
+def test_a_member_order_accepts_a_list_past_the_old_member_bound() -> None:
+    """A full-list save accepts 100,001 ids in both lists, past the removed bound."""
+    from uuid import UUID
 
     from ge_api.schemas import CustomBenchmarkOrder
 
-    for name in ("task_ids", "expected_task_ids"):
-        metadata = CustomBenchmarkOrder.model_fields[name].metadata
-        assert not any(isinstance(item, MaxLen) for item in metadata)
+    ids = [UUID(int=number) for number in range(100_001)]
+    order = CustomBenchmarkOrder.model_validate(
+        {"task_ids": ids, "expected_task_ids": ids}
+    )
+    assert [len(order.task_ids), len(order.expected_task_ids)] == [100_001, 100_001]
 
 
 @pytest.mark.parametrize(
