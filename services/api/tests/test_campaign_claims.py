@@ -681,6 +681,21 @@ async def test_a_claim_tops_up_to_its_count_when_an_overlapping_join_took_some()
     assert restored == set()
 
 
+@pytest.mark.parametrize("named", [False, True])
+async def test_a_claim_selects_its_range_or_only_the_named_tasks(named: bool) -> None:
+    """A converted start claims only its named tasks, whatever their ordinals, and any
+    other join claims its ordinal range."""
+    a = uuid4()
+    here = join(from_ordinal=2, to_ordinal=7, only=frozenset({a}) if named else None)
+    session = Reads({CLOCK: [[(NOW,)]], OPEN: [True, False], CLAIM: [[(a, 3, NOW, 0)]]})
+
+    await campaigns._claim(session, here, OWNER)
+
+    params = bound(session.asked[CLAIM][0].select)
+    assert ([a] in params) is named
+    assert (2 in params and 7 in params) is not named
+
+
 @pytest.mark.parametrize("check_returned", [False, True])
 async def test_a_live_claim_drops_a_returned_tile_its_campaign_adopted(
     seams: SimpleNamespace, check_returned: bool
