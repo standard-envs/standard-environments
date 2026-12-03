@@ -99,6 +99,7 @@ HARBOR_READERS = (
     "packages/ge-core/tests/test_error_policy.py",
     "packages/ge-core/tests/test_harbor_pin.py",
     "packages/ge-core/tests/test_harbor_pin_artifacts.py",
+    "packages/ge-core/tests/test_harbor_pin_cpus.py",
     "packages/ge-core/tests/test_harbor_pin_criteria.py",
     "packages/ge-core/tests/test_harbor_pin_judge_cache.py",
     "packages/ge-core/tests/test_harbor_pin_multistep.py",

@@ -920,8 +920,11 @@ did not move, and RewardKit is unchanged.
   `GuardedDockerEnvironment` lowers to the VM's `GE_BATCH_CONTAINER_CPUS`, so the cores pinned
   are the quota's. `PinnedDockerEnvironment` and `SourceDockerEnvironment` reach the pin through
   their `start`'s `super()` chain.
-- `test_the_pin_pins_main_to_the_cpus_ge_gives_it` in `packages/ge-core/tests/test_harbor_pin.py`
+- `test_the_pin_pins_main_to_the_cpus_ge_gives_it` in `packages/ge-core/tests/test_harbor_pin_cpus.py`
   (all three GE Docker environments, with the task's 4 CPUs and with a VM holding 2) fails on
   `fc9e9889` and passes on `be2359de`.
+- `test_two_starts_take_the_host_lock_in_turn_and_disjoint_cores` in the same file starts two
+  environments at once and fails if either picks its cores or runs `up` without the host flock.
+  The file is a `HARBOR_READERS` row, so a pin move runs it.
 - The alert-triage eval turns the field on, and its generator sizes `main` to the Batch lane's
   default machine type ([alert-triage.md](alert-triage.md)).

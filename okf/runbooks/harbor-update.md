@@ -142,7 +142,7 @@ git -C <fork checkout> log --oneline <current pin>..origin/patched/<tag>
 ```
 
 A pin move changes only the pin lines and `uv.lock`, which no Harbor test names. The
-push hook runs these fourteen on any `uv.lock` change (`HARBOR_READERS` in
+push hook runs these fifteen on any `uv.lock` change (`HARBOR_READERS` in
 `scripts/run_touched_tests.py`). Measured 2026-11-11 on two workers: 326 tests in
 22 s for the first five in ge-core (`test_harbor_pin_artifacts.py` adds under a second;
 `test_harbor_pin_refusals.py` ran 14 tests in 1.3 s on 2026-11-16, `test_error_policy.py` 62 in 0.2 s on 2026-11-14), 84 tests in 39 s for the roster.
@@ -154,6 +154,7 @@ push hook runs these fourteen on any `uv.lock` change (`HARBOR_READERS` in
 | `test_harbor_pin.py` | the pin lines, the lock and the installed Harbor disagree |
 | `test_error_policy.py` | Harbor's error policy table (`harbor/models/trial/error_policy.py`) moved, was renamed or changed a row SE reads at runtime: which agent errors count their reward and which failures retry (issue 1863) |
 | `test_harbor_pin_artifacts.py` | the installed Harbor drops a sidecar's restored reward, no longer holds artifact paths inside the artifacts dir, follows a link swapped into a mounted entry (or skips a host fault as if it were one), or no longer hands a mounted verifier dir back before the reward is read, or a collect hook on `main` or a sidecar stops getting the type of the agent run's recorded error in `HARBOR_AGENT_EXCEPTION` (harbor-patches#114), or a Docker folder download writes an archive copy again or copies a folder whole after a full disk, or stops copying it whole after a pack fails for another cause (harbor-patches#115) |
+| `test_harbor_pin_cpus.py` | a GE Docker environment no longer writes main's `cpuset` as wide as its quota, or two starts on one host pick cores or run `up` without the host flock (harbor-patches#116, `STA-353`) |
 | `test_harbor_pin_criteria.py` | RewardKit's 13 file-reading built-in criteria stop refusing symlinks, workspace escapes, `tests/reference`, or non-regular files, `file_not_exists` follows dangling symlinks, or `image_similarity` `path2` stops resolving references (harbor-patches#113, `STA-142`) |
 | `test_harbor_pin_judge_cache.py` | RewardKit's own runner no longer grades parts that share a judge in one request, groups guarded parts that read different files, or sends individual criteria one cached prefix (harbor-patches#105) |
 | `test_harbor_pin_multistep.py` | a multi-step `mean` no longer divides by the configured steps, so a chain stopped after 2 of 8 reads 1.0 (harbor-patches#109) |

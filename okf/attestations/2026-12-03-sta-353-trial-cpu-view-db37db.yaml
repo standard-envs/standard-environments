@@ -50,3 +50,24 @@
   kind: reread
   status: pass
   method: "After the noslop pass, re-read the #116 bullet's unset-field sentence against the pinned Harbor's EnvironmentConfig.pin_cpus description (unset is off and keeps dumped task.toml files unchanged); the rest of the note was not re-read."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/sta-353-trial-cpu-view"
+  at: "2026-12-03T21:47:00.982230Z"
+  kind: reread
+  status: pass
+  method: "Review round 2: re-read the 2026-12-03 section's test bullets against packages/ge-core/tests/test_harbor_pin_cpus.py (both tests, the pick and up lock checks) and HARBOR_READERS in scripts/run_touched_tests.py; the rest of the note was not re-read."
+  details: "The two CPU-pin tests moved to test_harbor_pin_cpus.py, a HARBOR_READERS row; the two-start test now fails if a start picks its cores or runs up without the host flock."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-353-trial-cpu-view"
+  at: "2026-12-03T21:47:02.362448Z"
+  kind: reread
+  status: pass
+  method: "Re-read the uv.lock HARBOR_READERS sentence against scripts/run_touched_tests.py (fifteen entries) and cli/tests/test_prepush_scope.py's lock-change test; the rest of the runbook was not re-read."
+  details: "HARBOR_READERS names fifteen; test_harbor_pin_cpus.py joined it for STA-353."
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-353-trial-cpu-view"
+  at: "2026-12-03T21:47:03.778774Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'Moving this repo's pin' (the reader count and the table) against HARBOR_READERS in scripts/run_touched_tests.py, fifteen entries, and the docstrings of test_harbor_pin_cpus.py's two tests; the rest of the runbook was not re-read."
+  details: "The hook runs fifteen readers on a uv.lock change; the table gains test_harbor_pin_cpus.py."
