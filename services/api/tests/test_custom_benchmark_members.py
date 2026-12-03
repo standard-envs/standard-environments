@@ -163,6 +163,7 @@ async def test_a_rewrite_notifies_readers_only_when_a_member_left_or_moved(
 
     assert result == ({gone.task_id} if dropped else set())
     assert session.expunged == [stale]
+    assert session.identity_map == {"elsewhere": elsewhere, "held": held}
     assert notices.await_count == int(notified)
 
 

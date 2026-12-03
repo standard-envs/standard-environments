@@ -153,8 +153,11 @@ class Session:
         self.refreshed.append(row)
 
     def expunge(self, row: Any) -> None:
-        """Record *row* leaving the identity map."""
+        """Record *row* and take it out of the identity map, as a real expunge does."""
         self.expunged.append(row)
+        self.identity_map = {
+            key: kept for key, kept in self.identity_map.items() if kept is not row
+        }
 
 
 def task(name: str, *, org: str = "acme", **columns: Any) -> Task:
