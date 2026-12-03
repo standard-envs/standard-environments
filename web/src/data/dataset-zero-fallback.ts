@@ -5,11 +5,16 @@ import { useEffect } from "react";
 
 import { useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
 
-const zeroServedByClient = new WeakMap<QueryClient, Map<string, number>>();
+type ZeroServedState = {
+  epoch: number;
+  failedEpoch?: number;
+};
+
+const zeroServedByClient = new WeakMap<QueryClient, Map<string, ZeroServedState>>();
 let nextZeroServedEpoch = 0;
 
 /** Track query-key epochs that received live Zero data for *client* without clearing shared caches. */
-function zeroServedEpochs(client: QueryClient): Map<string, number> {
+function zeroServedEpochs(client: QueryClient): Map<string, ZeroServedState> {
   let epochs = zeroServedByClient.get(client);
   if (!epochs) {
     epochs = new Map();
@@ -31,7 +36,7 @@ export function useDatasetRestFallback<T>(options: {
   const served = zeroServedEpochs(client);
   useEffect(/** Record each Zero answer epoch and cancel any in-flight REST fallback once live Zero answers. */ () => {
     if (zeroAnswer === undefined) return;
-    served.set(keyHash, ++nextZeroServedEpoch);
+    served.set(keyHash, { epoch: ++nextZeroServedEpoch });
     if (!restEnabled) {
       void client.cancelQueries({
         predicate: /** Match this exact dataset query key. */ (item) => item.queryHash === keyHash,
@@ -41,21 +46,30 @@ export function useDatasetRestFallback<T>(options: {
   const refetchAfterZero = restEnabled && (served.has(keyHash) || zeroAnswer !== undefined);
   const query = useBenchmarkQuery({
     queryKey,
-    queryFn: /** Fetch REST and clear the Zero epoch only when no newer Zero answer arrived while in flight. */ async ({
+    queryFn: /** Fetch REST, clearing the Zero epoch on success or marking it failed if no newer Zero answer arrived. */ async ({
       signal,
     }) => {
-      const epochAtStart = served.get(keyHash);
-      const result = await queryFn(signal);
-      if (!signal.aborted && epochAtStart !== undefined && served.get(keyHash) === epochAtStart) {
-        served.delete(keyHash);
+      const epochAtStart = served.get(keyHash)?.epoch;
+      try {
+        const result = await queryFn(signal);
+        if (!signal.aborted && epochAtStart !== undefined && served.get(keyHash)?.epoch === epochAtStart) {
+          served.delete(keyHash);
+        }
+        return result;
+      } catch (error) {
+        const current = served.get(keyHash);
+        if (!signal.aborted && epochAtStart !== undefined && current?.epoch === epochAtStart) {
+          current.failedEpoch = epochAtStart;
+        }
+        throw error;
       }
-      return result;
     },
     enabled: restEnabled,
     ...(refetchAfterZero ? { staleTime: 0 } : {}),
   });
-  useEffect(/** Trigger one fresh REST read after an idle or superseded fetch settles with an unconsumed Zero epoch. */ () => {
-    if (restEnabled && query.fetchStatus === "idle" && !query.isError && served.has(keyHash)) {
+  useEffect(/** Trigger one fresh REST read after an idle or superseded fetch settles with an unattempted Zero epoch. */ () => {
+    const pending = served.get(keyHash);
+    if (restEnabled && query.fetchStatus === "idle" && pending !== undefined && pending.failedEpoch !== pending.epoch) {
       void client.refetchQueries(
         {
           type: "active",
@@ -64,6 +78,6 @@ export function useDatasetRestFallback<T>(options: {
         { cancelRefetch: false },
       );
     }
-  }, [client, served, keyHash, restEnabled, zeroAnswer, query.fetchStatus, query.dataUpdatedAt, query.isError]);
+  }, [client, served, keyHash, restEnabled, zeroAnswer, query.fetchStatus, query.dataUpdatedAt, query.errorUpdatedAt]);
   return query;
 }

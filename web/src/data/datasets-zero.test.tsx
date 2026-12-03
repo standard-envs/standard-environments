@@ -405,6 +405,80 @@ describe("useDatasets over Zero", /** Cover Library card reads over Zero and RES
     await waitFor(/** Rendered cards update from the third REST read. */ () => expect(hook.result.current.data?.items[0]?.scoredRunCount).toBe(11));
     client.clear();
   });
+
+  it("stops retrying a failed REST fallback without looping, retries once on a newer incomplete Zero row, and recovers on explicit retry", /** Verify failed post-Zero REST fallbacks do not loop while still recovering on new Zero epochs or explicit refetch. */ async () => {
+    const staleCollection: datasetApi.DatasetCollection = {
+      items: [{
+        id: APEX_ID,
+        org: "mercor",
+        name: "mercor/apex-agents",
+        version: "1.0.0",
+        taskCount: 48,
+        scoredRunCount: 1,
+        matchingTaskCount: null,
+        licenseExpression: "Apache-2.0",
+        sourceRevision: "v1.0.0",
+        description: "Financial analysis tasks.",
+        sourcePublishedAt: "2026-06-18T00:00:00.000Z",
+        derived: false,
+      }],
+      total: 1,
+    };
+    const fetch = vi.spyOn(datasetApi, "fetchDatasets")
+      .mockResolvedValueOnce(staleCollection)
+      .mockRejectedValueOnce(new Error("temporary outage"))
+      .mockResolvedValueOnce({ items: [{ ...staleCollection.items[0]!, scoredRunCount: 7 }], total: 1 })
+      .mockRejectedValueOnce(new Error("second outage"))
+      .mockResolvedValue({ items: [{ ...staleCollection.items[0]!, scoredRunCount: 11 }], total: 1 });
+    const client = new QueryClient({
+      defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false, retry: false } },
+    });
+    /** Provide production 30 s staleTime with instant error settlement for unit tests. */
+    function FastErrorWrapper({ children }: { children: ReactNode }) {
+      return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    }
+
+    replica.list = undefined;
+    const hook = renderHook(/** Seed initial REST cache. */ () => useDatasets("dev-contributor"), { wrapper: FastErrorWrapper });
+    await waitFor(/** Wait for initial REST cache to populate. */ () => expect(hook.result.current.data?.items[0]?.scoredRunCount).toBe(1));
+
+    // Failed REST fallback after an incomplete Zero row surfaces the error without looping on idle rerenders.
+    replica.list = [zeroPublication({ dataset: null })];
+    hook.rerender();
+    await waitFor(/** Incomplete Zero row triggers one REST attempt that fails. */ () => expect(hook.result.current.isError).toBe(true));
+    expect(fetch).toHaveBeenCalledTimes(2);
+    hook.rerender();
+    await Promise.resolve();
+    expect(fetch).toHaveBeenCalledTimes(2);
+
+    // A newer incomplete Zero row after the REST error triggers one fresh REST retry and recovers.
+    replica.list = [zeroPublication({ dataset: null })];
+    hook.rerender();
+    await waitFor(/** New Zero epoch retries REST once after the previous error. */ () => expect(fetch).toHaveBeenCalledTimes(3));
+    await waitFor(/** Recovery response replaces the error state with count 7. */ () => {
+      expect(hook.result.current.isError).toBe(false);
+      expect(hook.result.current.data?.items[0]?.scoredRunCount).toBe(7);
+    });
+
+    // A failed disconnect fallback also stays idle until an explicit refetch recovers.
+    replica.list = [zeroPublication({ signedInScoredRunCount: 11 })];
+    hook.rerender();
+    replica.list = undefined;
+    hook.rerender();
+    await waitFor(/** Disconnect fallback fails once without looping. */ () => expect(hook.result.current.isError).toBe(true));
+    expect(fetch).toHaveBeenCalledTimes(4);
+    hook.rerender();
+    await Promise.resolve();
+    expect(fetch).toHaveBeenCalledTimes(4);
+
+    await hook.result.current.refetch();
+    await waitFor(/** Explicit retry recovers cleanly to count 11. */ () => {
+      expect(hook.result.current.isError).toBe(false);
+      expect(hook.result.current.data?.items[0]?.scoredRunCount).toBe(11);
+    });
+    expect(fetch).toHaveBeenCalledTimes(5);
+    client.clear();
+  });
 });
 
 describe("useDataset over Zero", /** Cover canonical benchmark detail header reads over Zero and REST fallback. */ () => {
