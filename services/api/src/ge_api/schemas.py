@@ -2634,9 +2634,9 @@ class DatasetDetail(DatasetRead):
 
 
 class DatasetTaskCountsRequest(BaseModel):
-    """The member ids one Tasks page is showing: the page's own 500-row maximum."""
+    """The member ids one Tasks page is showing."""
 
-    task_ids: list[UUID] = Field(default_factory=list, max_length=500)
+    task_ids: list[UUID] = Field(default_factory=list)
 
 
 class DatasetTaskCountRead(BaseModel):

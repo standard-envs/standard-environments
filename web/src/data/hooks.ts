@@ -816,7 +816,6 @@ function canonicalTaskFromZero(row: ZeroCanonicalMember): datasetApi.CorpusTask 
   };
 }
 
-/** One canonical benchmark member page: the replica first, REST when it cannot answer. */
 /** One canonical benchmark page: replica members, viewer facts and REST fallback. */
 export function useCanonicalTaskPage(
   devUserId: string,
@@ -837,15 +836,19 @@ export function useCanonicalTaskPage(
   const zeroIds = useMemo(() => zeroPage?.items.map((row) => row.taskId) ?? [], [zeroPage]);
   const pageFacts = useBenchmarkTaskPageCounts(devUserId, query.datasetId ?? "", zeroIds,
     enabled && zeroPage !== undefined, live);
+  const derived = query.datasetId === undefined;
+  const factsComplete = zeroPage === undefined || pageFacts.data === undefined
+    || zeroPage.items.every((row) => pageFacts.data?.has(row.taskId) === true);
+  const countsFailed = pageFacts.isError || (zeroPage !== undefined && pageFacts.data !== undefined && !factsComplete);
   const rest = useCorpusTasks(devUserId, query,
-    enabled && (zero === undefined || revoked || pageFacts.isError));
+    enabled && (zero === undefined || revoked || countsFailed));
   const restIds = useMemo(() => rest.data?.items.map((task) => task.id) ?? [], [rest.data]);
   const restPageFacts = useBenchmarkTaskPageCounts(devUserId, query.datasetId ?? "", restIds,
-    enabled && zeroPage === undefined && rest.data !== undefined, live);
+    enabled && !derived && zeroPage === undefined && rest.data !== undefined, live);
   const legacy = useBenchmarkTaskNames(query.datasetId ?? "", devUserId,
-    enabled && query.datasetId !== undefined
-      && ((zeroPage === undefined && rest.data !== undefined && restPageFacts.isError)
-        || (zeroPage !== undefined && pageFacts.isError)), { live });
+    enabled && (derived ? rest.data !== undefined
+      : (zeroPage === undefined && rest.data !== undefined && restPageFacts.isError)
+        || (zeroPage !== undefined && countsFailed)), { live });
   const emptyZeroData = useMemo(() => zeroPage === undefined || zeroPage.items.length !== 0 ? undefined : {
     items: [] as datasetApi.CorpusTask[], total: zeroPage.total, limit: query.limit ?? 50,
     offset: query.offset ?? 0,
@@ -880,13 +883,13 @@ export function useCanonicalTaskPage(
       source: "zero" as const, next: null, facts: EMPTY_PAGE_FACTS, truncated: false,
     };
   }
-  if (zeroPage !== undefined && pageFacts.data !== undefined) {
+  if (zeroPage !== undefined && pageFacts.data !== undefined && factsComplete) {
     return {
       data: zeroData, error: null, isPending: false, isPlaceholderData: false,
       source: "zero" as const, next: zeroPage.next, facts: pageFacts.data, truncated: false,
     };
   }
-  if (zeroPage !== undefined && pageFacts.isError) {
+  if (zeroPage !== undefined && countsFailed) {
     return {
       data: rest.data, error: legacy.error ?? rest.error, isPending: rest.isPending,
       isPlaceholderData: rest.isPlaceholderData, source: "rest" as const, next: undefined,

@@ -2343,11 +2343,6 @@ describe("BenchmarkDetail runs tab", () => {
     ).toBeInTheDocument();
   });
 
-  /**
-   * The membership walk survives the tab it was written for: it scopes the
-   * per-task run counts on the Tasks view. A failed walk is reported there
-   * rather than silently drawing every count as a dash.
-   */
   it("shows an empty replica page without waiting for counts", /** An empty filtered page is a complete answer. */ async () => {
     vi.mocked(useZeroCanonicalMemberPage).mockReturnValue({ items: [], total: 0, next: null });
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });
@@ -2385,6 +2380,11 @@ describe("BenchmarkDetail runs tab", () => {
     expect(screen.queryByRole("checkbox", { name: `Select ${first.title}` })).not.toBeChecked();
   });
 
+  /**
+   * The membership walk survives the tab it was written for: it scopes the
+   * per-task run counts on the Tasks view. A failed walk is reported there
+   * rather than silently drawing every count as a dash.
+   */
   it("reports a failed membership walk on the task list", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(

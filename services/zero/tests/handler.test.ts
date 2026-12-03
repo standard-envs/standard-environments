@@ -299,7 +299,6 @@ test('every query has an arguments row, and no schema table is a grant or epoch 
   assert.deepEqual(Object.keys(KEYED_QUERIES).sort(), privateNames().sort());
 });
 
-/** A board's parts are matched to the viewer's stored keys through `analyze_board_keys`, and by nothing else. */
 /** One canonical member page: keyset, filters and the task-key gate, with no database. */
 test('canonical member pages are keyset, filtered and task-keyed', /** The query AST carries the page contract. */ async () => {
   const datasetId = '00000000-0000-4000-8000-0000000000cc';
@@ -317,11 +316,14 @@ test('canonical member pages are keyset, filtered and task-keyed', /** The query
   assert.deepEqual(searches.map(/** The word patterns. */ (condition) => condition.right?.value), ['%two%', '%words%']);
   requireExists(ast, 'task_keys', ['task_id'], ['task_id']);
 
-  const count = await handleRequest(request('canonicalBenchmarks.taskCount', { datasetId, q: 'two words' }));
+  const count = await handleRequest(request('canonicalBenchmarks.taskCount', { datasetId, after: 2, limit: 3, q: 'two words' }));
   assert.equal(count.status, 200);
-  assert.equal((await count.json()).queries[0].ast.table, 'canonical_dataset_task_members');
+  const countAst: QueryAST = (await count.json()).queries[0].ast;
+  assert.equal(countAst.table, 'canonical_dataset_task_members');
+  assert.equal(conjuncts(countAst.where).some(condition => condition.left?.name === 'ordinal'), false);
 });
 
+/** A board's parts are matched to the viewer's stored keys through `analyze_board_keys`, and by nothing else. */
 test('board parts open by the board\'s stored keys and nothing else, never its evidence parts', async () => {
   const response = await handleRequest(request('analyzeBoards.parts', {boardId: taskId}));
   assert.equal(response.status, 200);

@@ -8,6 +8,7 @@ import {
   datasetFilterParams,
   fetchAllDatasetLeaderboard,
   fetchBenchmarkTaskNames,
+  fetchBenchmarkTaskCounts,
   fetchCorpusTaskPage,
   fetchOwnTaskPage,
   fetchPublicationTaskPage,
@@ -2003,4 +2004,32 @@ it("reads a publication's tasks in its corpus order", async () => {
   );
   expect(page.items.map((task) => task.id)).toEqual([TASK_ID, second]);
   expect(page.total).toBe(2);
+});
+
+
+describe("fetchBenchmarkTaskCounts", () => {
+  it("posts the page's ids and maps the facts", /** One page read, one body, no per-task requests. */ async () => {
+    const datasetId = "11111111-1111-4111-8111-111111111111";
+    const taskId = "22222222-2222-4222-8222-222222222222";
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify([{
+        task_id: taskId, run_count: 3, graded_trial_count: 5,
+        run_readiness: { runnable: false, admission: "blocked", reason: "image" },
+        source_benchmark: "org/bench", fork_origin: null,
+      }]), { status: 200 }),
+    );
+
+    const facts = await fetchBenchmarkTaskCounts(datasetId, [taskId]);
+
+    expect(fetch).toHaveBeenCalledWith(
+      expect.stringContaining(`/datasets/${datasetId}/tasks/counts`),
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ task_ids: [taskId] }) }),
+    );
+    expect(facts).toEqual([{
+      taskId, runCount: 3, gradedTrialCount: 5,
+      runReadiness: { runnable: false, admission: "blocked", reason: "image" },
+      sourceBenchmark: "org/bench", forkOrigin: null,
+    }]);
+    fetch.mockRestore();
+  });
 });

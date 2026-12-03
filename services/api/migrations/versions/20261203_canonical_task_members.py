@@ -79,6 +79,11 @@ $$;
 CREATE FUNCTION refresh_member_from_membership() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
+    IF TG_OP = 'UPDATE' AND (OLD.dataset_id, OLD.ordinal)
+        IS DISTINCT FROM (NEW.dataset_id, NEW.ordinal) THEN
+        DELETE FROM canonical_dataset_task_members
+            WHERE dataset_id = OLD.dataset_id AND ordinal = OLD.ordinal;
+    END IF;
     IF TG_OP = 'DELETE' THEN
         DELETE FROM canonical_dataset_task_members
             WHERE dataset_id = OLD.dataset_id AND ordinal = OLD.ordinal;
