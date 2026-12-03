@@ -155,6 +155,24 @@
       ]
     },
     {
+      "table": "benchmark_facet_pairs",
+      "columns": [
+        "capability_key",
+        "capability_label",
+        "dataset_id",
+        "domain_key",
+        "domain_label",
+        "pair_id"
+      ]
+    },
+    {
+      "table": "benchmark_facet_stale",
+      "columns": [
+        "dataset_id",
+        "mark_id"
+      ]
+    },
+    {
       "table": "campaign_comparisons",
       "columns": [
         "campaign_id",
@@ -580,6 +598,13 @@
         "submitted_at",
         "submitted_by",
         "task_id"
+      ]
+    },
+    {
+      "table": "site_counts",
+      "columns": [
+        "facets_taxonomy_version",
+        "id"
       ]
     },
     {

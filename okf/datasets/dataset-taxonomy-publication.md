@@ -1041,10 +1041,14 @@ partial unique index `uq_canonical_dataset_publications_current_name` on `name` 
 `ge:dataset-name:<name>` advisory lock and unified member/prior-current family locks
 using the `created_at DESC, dataset_id DESC` rule, and reconciled once at process
 startup by `reconcile_publication_current_flags`). Signed-in
-unfiltered Benchmark Library cards (`useDatasets`) and canonical detail headers
-(`useDataset`) read `datasets.list` (`is_current = true`) and `datasets.get` over Zero
-with REST fallback, while filtered Library queries and signed-out visitors read REST
-directly.
+unfiltered Benchmark Library cards (`useDatasets`), non-task-search Library facets
+(`useDatasetFacets`, reusing stored `benchmark_facet_pairs`, `benchmark_facet_stale`,
+and `site_counts.facets_taxonomy_version` alongside a `viewerOnlyFacetMemberCount`
+guard), and canonical detail headers (`useDataset`) read `datasets.list`
+(`is_current = true`), `datasets.facetPairs`/`facetState`/`facetStale`/`viewerOnlyFacetMemberCount`,
+and `datasets.get` over Zero with REST fallback, while filtered Library card queries,
+task-text facet searches (`q` with `search_tasks=true`), stale/version-skewed facet
+snapshots, and signed-out visitors read REST directly.
 
 The browser reads completed rounds from `GET /datasets/{id}/leaderboard/snapshot`,
 which returns at most 1,000 rows and a generation timestamp. Progress is a separate

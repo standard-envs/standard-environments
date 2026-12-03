@@ -242,6 +242,20 @@ const canonicalDatasetPublications = table('canonicalDatasetPublications').from(
   notices: json<string[]>(), createdAt: number().from('created_at'),
   signedInScoredRunCount: number().from('signed_in_scored_run_count'), isCurrent: boolean().from('is_current'),
 }).primaryKey('datasetId');
+// Stored Library facet pairs for benchmark-visible members, rebuilt asynchronously when stale marks appear.
+const benchmarkFacetPairs = table('benchmarkFacetPairs').from('benchmark_facet_pairs').columns({
+  pairId: number().from('pair_id'), datasetId: string().from('dataset_id'),
+  domainKey: string().from('domain_key').optional(), domainLabel: string().from('domain_label').optional(),
+  capabilityKey: string().from('capability_key').optional(), capabilityLabel: string().from('capability_label').optional(),
+}).primaryKey('pairId');
+// Stale publication marks awaiting `rebuild_benchmark_facets`; non-empty triggers REST facet fallback.
+const benchmarkFacetStale = table('benchmarkFacetStale').from('benchmark_facet_stale').columns({
+  markId: number().from('mark_id'), datasetId: string().from('dataset_id'),
+}).primaryKey('markId');
+// One-row catalog taxonomy stamp confirming `benchmark_facet_pairs` matches the bundled taxonomy version.
+const siteCounts = table('siteCounts').from('site_counts').columns({
+  id: boolean(), facetsTaxonomyVersion: string().from('facets_taxonomy_version').optional(),
+}).primaryKey('id');
 // One viewer's board facts on one campaign; the relation is expanded only inside a keyed campaign.
 const campaignViewers = table('campaignViewers').from('campaign_viewers').columns({
   campaignId: string().from('campaign_id'), userId: string().from('user_id'),
@@ -315,9 +329,10 @@ const trialDisplayRelations = relationships(trialDisplay, /** A trial's display 
 const taskDisplayRelations = relationships(taskDisplay, /** A task's display row is read through its task's keys. */ ({many}) => ({
   keys: many({sourceField: ['taskId'], destField: ['taskId'], destSchema: taskKeys}),
 }));
-const canonicalDatasetTaskMemberRelations = relationships(canonicalDatasetTaskMembers, /** A member reads its task document through the task's keys. */ ({many, one}) => ({
+const canonicalDatasetTaskMemberRelations = relationships(canonicalDatasetTaskMembers, /** A member reads its task document through the task's keys and links to its publication. */ ({many, one}) => ({
   keys: many({sourceField: ['taskId'], destField: ['taskId'], destSchema: taskKeys}),
   document: one({sourceField: ['taskId'], destField: ['taskId'], destSchema: taskDisplay}),
+  publication: one({sourceField: ['datasetId'], destField: ['datasetId'], destSchema: canonicalDatasetPublications}),
 }));
 const analyzeBoardPartRelations = relationships(analyzeBoardParts, /** A board's parts are read through its board's keys, a page's evidence through its page's. */ ({many}) => ({
   keys: many({sourceField: ['boardId'], destField: ['boardId'], destSchema: analyzeBoardKeys}),
@@ -385,6 +400,12 @@ const githubInstallationGrantRelations = relationships(githubInstallationGrants,
 const canonicalDatasetPublicationRelations = relationships(canonicalDatasetPublications, /** Each publication joins its legacy datasets row for org, task count, and description. */ ({one}) => ({
   dataset: one({sourceField: ['datasetId'], destField: ['datasetId'], destSchema: datasets}),
 }));
+const benchmarkFacetPairRelations = relationships(benchmarkFacetPairs, /** Each stored facet pair links to its canonical publication to filter current rows. */ ({one}) => ({
+  publication: one({sourceField: ['datasetId'], destField: ['datasetId'], destSchema: canonicalDatasetPublications}),
+}));
+const benchmarkFacetStaleRelations = relationships(benchmarkFacetStale, /** Each stale mark links to its canonical publication to detect pending current rebuilds. */ ({one}) => ({
+  publication: one({sourceField: ['datasetId'], destField: ['datasetId'], destSchema: canonicalDatasetPublications}),
+}));
 const customBenchmarkRelations = relationships(customBenchmarks, /** A custom benchmark's read keys and header metadata links. */ ({many, one}) => ({
   keys: many({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarkKeys}),
   viewerShare: many({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarkShares}),
@@ -393,8 +414,8 @@ const customBenchmarkRelations = relationships(customBenchmarks, /** A custom be
   behindForks: one({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarkBehindForks}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [datasetPipelineDefinitions, datasetPipelineRuns, scrubOwners, accountProfile, peopleDirectory, peopleInvitations, peopleDirectoryState, activityInFlightCounts, activityInFlightDeltas, activityLaunchBuckets, apiKeys, userCredentials, credentialVaultOptions, vaultEndpoints, repoSources, orgs, orgMembers, githubInstallationGrants, datasets, canonicalDatasetPublications, repoBenchmarks, customBenchmarks, campaignViewers, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, taskDisplay, canonicalDatasetTaskMembers, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
-  relationships: [taskDisplayRelations, canonicalDatasetTaskMemberRelations, trialDisplayRelations, analyzeBoardPartRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, repoSourcesRelations, orgRelations, orgMemberRelations, githubInstallationGrantRelations, repoBenchmarkRelations, canonicalDatasetPublicationRelations, customBenchmarkRelations]});
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [datasetPipelineDefinitions, datasetPipelineRuns, scrubOwners, accountProfile, peopleDirectory, peopleInvitations, peopleDirectoryState, activityInFlightCounts, activityInFlightDeltas, activityLaunchBuckets, apiKeys, userCredentials, credentialVaultOptions, vaultEndpoints, repoSources, orgs, orgMembers, githubInstallationGrants, datasets, canonicalDatasetPublications, benchmarkFacetPairs, benchmarkFacetStale, siteCounts, repoBenchmarks, customBenchmarks, campaignViewers, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, taskDisplay, canonicalDatasetTaskMembers, taskKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
+  relationships: [taskDisplayRelations, canonicalDatasetTaskMemberRelations, trialDisplayRelations, analyzeBoardPartRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, repoSourcesRelations, orgRelations, orgMemberRelations, githubInstallationGrantRelations, repoBenchmarkRelations, canonicalDatasetPublicationRelations, benchmarkFacetPairRelations, benchmarkFacetStaleRelations, customBenchmarkRelations]});
 export type Schema = typeof schema;
 /** `keys` is the viewer's stored permission list (`users.permissions`); a client evaluating a query has none. */
 export type SyncContext = {userId: string; keys?: string[]; role?: string};

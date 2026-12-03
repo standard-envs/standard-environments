@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
-import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts,useZeroCampaignCards, useZeroCampaignTasks, useZeroCanonicalMemberPage, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints } from "./zero-reads";
+import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts, useZeroCampaignCards, useZeroCampaignTasks, useZeroCanonicalMemberPage, useZeroDatasetFacets, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints } from "./zero-reads";
 import { connectTo, openRows, pickRow, resetSync, runRow, sync } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
@@ -778,4 +778,44 @@ it("composes a canonical member page from the count and the keyset window", asyn
   ], "complete"));
   await waitFor(() => expect(screen.getByTestId("members")).toHaveTextContent('"total":2'));
   expect(screen.getByTestId("members")).toHaveTextContent('"next":1');
+});
+
+it("composes the Library facets snapshot only once all five views complete and releases them on unmount", /** Verify `useZeroDatasetFacets` stays pending until all five queries settle and cleans up every view. */ async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(/** Return a sync token. */ async () => Response.json({ token: "sync-jwt" })));
+  /** Render the current facet snapshot state. */
+  function Probe() {
+    const snapshot = useZeroDatasetFacets(true);
+    return <span data-testid="facets">{snapshot === ZERO_PENDING ? "pending" : JSON.stringify(snapshot)}</span>;
+  }
+  const view = render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  try {
+    await waitFor(/** Wait for all five backing facet subscriptions to open. */ () => expect(sync.listeners).toHaveLength(5));
+    expect(screen.getByTestId("facets")).toHaveTextContent("pending");
+    act(/** Complete publications, pairs, taxonomy stamp, and stale marks (4 of 5). */ () => {
+      sync.listeners[0]([{ datasetId: "11111111-1111-4111-8111-111111111111", name: "a/b", notices: [], dataset: { datasetId: "11111111-1111-4111-8111-111111111111", name: "a/b", org: "a", taskCount: 1 } }], "complete");
+      sync.listeners[1]([{ pairId: 1, datasetId: "11111111-1111-4111-8111-111111111111", domainKey: "mathematics", domainLabel: "Mathematics", capabilityKey: "tool_api_use", capabilityLabel: "Tool & API Use" }], "complete");
+      sync.listeners[2]({ id: true, facetsTaxonomyVersion: "v1" }, "complete");
+      sync.listeners[3]([], "complete");
+    });
+    expect(screen.getByTestId("facets")).toHaveTextContent("pending");
+    act(/** Completing the fifth view emits the composed snapshot. */ () => {
+      sync.listeners[4](0, "complete");
+    });
+    await waitFor(/** Composed snapshot carries taxonomyVersion, pairs, and zero stale/viewer-only flags. */ () =>
+      expect(screen.getByTestId("facets")).toHaveTextContent('"taxonomyVersion":"v1"'),
+    );
+    expect(screen.getByTestId("facets")).toHaveTextContent('"hasStaleMarks":false');
+    expect(screen.getByTestId("facets")).toHaveTextContent('"viewerOnlyMemberCount":0');
+    act(/** Adding a stale mark flips hasStaleMarks to true. */ () => {
+      sync.listeners[3]([{ markId: 1, datasetId: "11111111-1111-4111-8111-111111111111" }], "complete");
+    });
+    await waitFor(/** Stale mark is surfaced for REST fallback. */ () =>
+      expect(screen.getByTestId("facets")).toHaveTextContent('"hasStaleMarks":true'),
+    );
+  } finally {
+    view.unmount();
+  }
+  expect(sync.unsubscribe).toHaveBeenCalledTimes(5);
+  expect(sync.destroy).toHaveBeenCalledTimes(5);
 });

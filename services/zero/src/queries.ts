@@ -166,6 +166,8 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'activity.inFlight': viewerArgs, 'activity.inFlightDeltas': viewerArgs, 'activity.launches': viewerArgs,
   'customBenchmarks.get': benchmarkArgs, 'customBenchmarks.community': viewerArgs,
   'datasets.list': viewerArgs, 'datasets.get': datasetArgs,
+  'datasets.facetPairs': viewerArgs, 'datasets.facetState': viewerArgs, 'datasets.facetStale': viewerArgs,
+  'datasets.viewerOnlyFacetMemberCount': viewerArgs,
   'canonicalBenchmarks.tasks': canonicalTaskArgs, 'canonicalBenchmarks.taskCount': canonicalTaskArgs,
 };
 // Review note (STA-220): mirrors `ACTIVITY_WINDOW_DAYS = 30` in `ge_api/services/activity.py`
@@ -461,6 +463,21 @@ export const queries = defineQueries({
       zql.canonicalDatasetPublications.where('datasetId', args.datasetId)
         .related('dataset', /** Legacy org, task_count, and description for the header. */ dataset => dataset)
         .one()),
+    // Stored facet pairs for current publications; stale marks or version skew fall back to REST.
+    facetPairs: defineQuery(viewerArgs, /** Current publications' stored domain and capability facet pairs. */ () =>
+      zql.benchmarkFacetPairs.whereExists('publication', /** Restrict stored pairs to current publications. */ pub => pub.where('isCurrent', true))),
+    // Single-row taxonomy stamp confirming `benchmark_facet_pairs` matches the bundled taxonomy version.
+    facetState: defineQuery(viewerArgs, /** Stored facet taxonomy version stamp from `site_counts`. */ () =>
+      zql.siteCounts.one()),
+    // Current-publication stale marks; any row sends facet reads to REST until the rebuild commits.
+    facetStale: defineQuery(viewerArgs, /** Pending stale marks on current publications. */ () =>
+      zql.benchmarkFacetStale.whereExists('publication', /** Restrict stale marks to current publications. */ pub => pub.where('isCurrent', true))),
+    // Count viewer-visible non-benchmark members on current publications (0 in production; >0 falls back to REST).
+    viewerOnlyFacetMemberCount: defineQuery(viewerArgs, /** Count viewer-readable non-benchmark members on current publications. */ ({ctx}) => {
+      const rows = zql.canonicalDatasetTaskMembers.where('visibility', '!=', 'benchmark')
+        .whereExists('publication', /** Restrict members to current publications. */ pub => pub.where('isCurrent', true));
+      return (ctx.keys ? rows.whereExists('keys', /** Keep only tasks the viewer's keys open. */ held => held.where('key', 'IN', ctx.keys!)) : rows).count();
+    }),
   },
   customBenchmarks: {
     /** Published, live benchmarks with only the viewer's access metadata. */
