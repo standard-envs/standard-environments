@@ -1,0 +1,711 @@
+"""Unit coverage for catalog, identity, receipt, and run admission decisions."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Never
+from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables.canonical_datasets import CanonicalDatasetPublication
+from ge_api.db.tables.catalog import CatalogApp, RegistryComponent
+from ge_api.db.tables.dataset_pipelines import DatasetPipelineRun
+from ge_api.db.tables.tasks import Task as TaskRow
+from ge_api.services import harbor_dataset_publish as publish_service
+from ge_api.services.harbor_dataset_import import (
+    AppComponent,
+    AppDefinition,
+    AppRecord,
+    ConversionRecord,
+    ConverterRecord,
+    DatasetRecord,
+    HarborDatasetManifestV1,
+    HarborRecord,
+    ObjectRecord,
+    ProvenanceRecord,
+    SourceRevision,
+    TaskRecord,
+    TaskResources,
+    TopologyRecord,
+    ValidatedDatasetImport,
+    ValidatedObjectSnapshot,
+    ValidatedTaskSnapshot,
+    ValidationRecord,
+)
+from ge_api.services.harbor_dataset_publish import (
+    PostgresDatasetPublisher,
+    PrivateAppPlan,
+    PublicationPrecheck,
+    PublicationRefused,
+    ResolvedComponent,
+    _classify_license_diff,
+    _classify_locked,
+    _first_publication_error,
+    _resolve_app_locked,
+)
+from ge_core.layer_manifest import digest_bytes
+from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
+from ge_core.ports.identity import Principal, Role
+from ge_core.ports.storage import StoredObject
+
+SEED_DIGEST = f"sha256:{'3' * 64}"
+OTHER_DIGEST = f"sha256:{'4' * 64}"
+FINISHED_AT = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+def _app_record(
+    *, is_stateful: bool = False, seed_data_digest: str | None = None
+) -> AppRecord:
+    """Build a complete typed app declaration for publication decisions."""
+    return AppRecord(
+        identity="reviewed-app",
+        slug="reviewed-app",
+        version="1.0.0",
+        component=AppComponent(
+            path="components/reviewed-app",
+            digest=f"sha256:{'1' * 64}",
+            layer_manifest_digest=f"sha256:{'2' * 64}",
+            resources=TaskResources(file_count=1, logical_bytes=1, max_file_bytes=1),
+            kind="catalog_app",
+        ),
+        definition=AppDefinition(
+            name="Reviewed App",
+            description=None,
+            source_repo_url="https://example.test/reviewed-app.git",
+            source_commit="a" * 40,
+            license_expression="MIT",
+            transport="stdio",
+            command="reviewed-app",
+            args=[],
+            url=None,
+            image_ref=None,
+            install_lines=["pip install reviewed-app"],
+            tools=[],
+            credentials=[],
+            is_stateful=is_stateful,
+            seed_data_digest=seed_data_digest,
+            state_dump_command="dump" if is_stateful else None,
+            state_dump_path="/tmp/state.tar" if is_stateful else None,
+        ),
+    )
+
+
+def _publication(
+    validated: ValidatedDatasetImport,
+    *,
+    license_expression: str = "UNKNOWN",
+    license_source: str | None = None,
+) -> CanonicalDatasetPublication:
+    """Build the publication row using the manifest's recorded provenance."""
+    manifest = validated.manifest
+    revision = manifest.dataset.source_revision
+    return CanonicalDatasetPublication(
+        dataset_id=uuid4(),
+        name=manifest.dataset.name,
+        version=manifest.dataset.version,
+        source_revision_kind=revision.kind,
+        source_revision_value=revision.value,
+        manifest_digest=validated.manifest_digest,
+        manifest_format=manifest.format_version,
+        converter_name=manifest.converter.name,
+        converter_version=manifest.converter.version,
+        converter_source_commit=manifest.converter.source_commit,
+        converter_mapping_digest=manifest.converter.mapping_digest,
+        harbor_version=manifest.harbor.version,
+        harbor_source_commit=manifest.harbor.source_commit,
+        source_upstream=manifest.provenance.upstream,
+        source_digest=manifest.provenance.source_digest,
+        source_published_at=manifest.provenance.source_published_at,
+        license_expression=license_expression,
+        license_source=license_source,
+        notices=list(manifest.provenance.notices),
+        created_by=_principal().user_id,
+    )
+
+
+def _principal() -> Principal:
+    """Return a typed principal for publisher construction."""
+    return Principal(user_id="publisher-test", role=Role.ADMIN, display_name="Test")
+
+
+def _validated_import(
+    *, with_task: bool = True, standalone: ValidatedObjectSnapshot | None = None
+) -> ValidatedDatasetImport:
+    """Build a compact real manifest and task snapshot for publisher tests."""
+    task = TaskRecord(
+        ordinal=0,
+        source_task_id="source-task-1",
+        harbor_name="fixture/task-1",
+        bundle_path="tasks/task-1",
+        bundle_digest=f"sha256:{'5' * 64}",
+        bundle_manifest_digest=f"sha256:{'6' * 64}",
+        resources=TaskResources(file_count=1, logical_bytes=1, max_file_bytes=1),
+        conversion=ConversionRecord(status="converted", source_record_digest=None),
+        validation=ValidationRecord(
+            status="passed",
+            validator="fixture-validator",
+            validator_version="1.0.0",
+            evidence_digest=f"sha256:{'7' * 64}",
+        ),
+        topology=TopologyRecord(
+            step_count=1,
+            verifier_environment_mode="separate",
+            environment_type="docker",
+            criterion_count=0,
+            dimensions=[],
+        ),
+        app_identities=[],
+    )
+    manifest = HarborDatasetManifestV1(
+        apps=[],
+        conversion_failures=[],
+        converter=ConverterRecord(
+            name="fixture-converter",
+            version="1.0.0",
+            source_commit=None,
+            mapping_digest=f"sha256:{'8' * 64}",
+        ),
+        dataset=DatasetRecord(
+            name="fixture/dataset",
+            version="1.0.0",
+            title=None,
+            description="Publisher test dataset",
+            source_revision=SourceRevision(kind="release", value="v1.0.0"),
+        ),
+        format_version="ge.harbor-dataset-manifest/v1",
+        harbor=HarborRecord(version="0.1.0", source_commit=None),
+        objects=[standalone.record] if standalone is not None else [],
+        provenance=ProvenanceRecord(
+            upstream="urn:ge:test:publisher",
+            license_expression="UNKNOWN",
+            license_source=None,
+            source_digest=None,
+            notices=[],
+        ),
+        tasks=[task] if with_task else [],
+    )
+    manifest_bytes = manifest.model_dump_json().encode()
+    return ValidatedDatasetImport(
+        manifest=manifest,
+        manifest_bytes=manifest_bytes,
+        manifest_digest=digest_bytes(manifest_bytes),
+        tasks=(ValidatedTaskSnapshot(record=task, snapshot=Path("unused-task")),)
+        if with_task
+        else (),
+        components=(),
+        objects=(standalone,) if standalone is not None else (),
+    )
+
+
+def _no_session() -> Never:
+    """Fail if a storage or run-guard test tries to open a session."""
+    raise AssertionError("publisher opened an unexpected session")
+
+
+def _catalog_app(record: AppRecord, state: SecurityReviewState) -> CatalogApp:
+    """Build the catalog owner from the app's source and runtime declaration."""
+    definition = record.definition
+    return CatalogApp(
+        app_id=uuid4(),
+        slug=record.slug,
+        name=definition.name,
+        version=record.version,
+        source_repo_url=definition.source_repo_url,
+        source_commit=definition.source_commit,
+        license=definition.license_expression,
+        transport=McpTransport(definition.transport),
+        command=definition.command,
+        args=list(definition.args),
+        url=definition.url,
+        install_lines=list(definition.install_lines),
+        is_stateful=definition.is_stateful,
+        seed_data_digest=definition.seed_data_digest,
+        state_dump_command=definition.state_dump_command,
+        state_dump_path=definition.state_dump_path,
+        review_state=state,
+    )
+
+
+def _catalog_component(
+    record: AppRecord,
+    owner: CatalogApp,
+    *,
+    org: str = "general",
+) -> RegistryComponent:
+    """Build an approved candidate that matches its manifest and catalog owner."""
+    return RegistryComponent(
+        component_id=uuid4(),
+        app_id=owner.app_id,
+        kind=ComponentKind.CATALOG_APP,
+        org=org,
+        name=record.slug,
+        version=record.version,
+        digest=record.component.digest,
+        publisher_id="reviewer",
+        review_state=SecurityReviewState.APPROVED,
+        superseded_by_component_id=None,
+    )
+
+
+def _catalog_read(*rows: tuple[RegistryComponent, CatalogApp]) -> AsyncMock:
+    """Provide a catalog ownership read and the matching candidate rows."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = True
+    session.execute.return_value = Mock(all=Mock(return_value=list(rows)))
+    return session
+
+
+async def test_matching_component_cannot_bind_before_its_catalog_app_is_approved() -> (
+    None
+):
+    """An unreviewed catalog owner cannot be bypassed by a reviewed component."""
+    record = _app_record()
+    owner = _catalog_app(record, SecurityReviewState.SUBMITTED)
+    session = _catalog_read((_catalog_component(record, owner), owner))
+
+    with pytest.raises(PublicationRefused) as refused:
+        await _resolve_app_locked(session, record, frozenset())
+
+    assert refused.value.code == "unsupported_app_definition"
+    assert refused.value.status == "unsupported"
+    assert refused.value.kind == "app"
+
+
+@pytest.mark.parametrize("invalid", ["unapproved", "superseded", "wrong-kind"])
+async def test_owned_slug_refuses_an_ineligible_component(invalid: str) -> None:
+    """A catalog-owned slug must bind through an eligible component."""
+    record = _app_record()
+    owner = _catalog_app(record, SecurityReviewState.APPROVED)
+    component = _catalog_component(record, owner)
+    if invalid == "unapproved":
+        component.review_state = SecurityReviewState.REJECTED
+    elif invalid == "superseded":
+        component.superseded_by_component_id = uuid4()
+    else:
+        component.kind = ComponentKind.HARNESS
+
+    with pytest.raises(PublicationRefused) as refused:
+        await _resolve_app_locked(
+            _catalog_read((component, owner)), record, frozenset()
+        )
+
+    assert refused.value.code == "unsupported_app_definition"
+
+
+async def test_owned_slug_binds_the_active_component_at_the_declared_digest() -> None:
+    """Among active candidates the manifest digest selects the binding."""
+    record = _app_record()
+    owner = _catalog_app(record, SecurityReviewState.APPROVED)
+    wrong = _catalog_component(record, owner, org="other")
+    wrong.digest = OTHER_DIGEST
+    matching = _catalog_component(record, owner)
+
+    binding = await _resolve_app_locked(
+        _catalog_read((wrong, owner), (matching, owner)), record, frozenset()
+    )
+
+    assert isinstance(binding, ResolvedComponent)
+    assert binding.component_id == matching.component_id
+
+
+async def test_owned_slug_refuses_when_no_active_component_has_the_digest() -> None:
+    """An active binding must match the digest that the manifest declares."""
+    record = _app_record()
+    owner = _catalog_app(record, SecurityReviewState.APPROVED)
+    component = _catalog_component(record, owner)
+    component.digest = OTHER_DIGEST
+
+    with pytest.raises(PublicationRefused) as refused:
+        await _resolve_app_locked(
+            _catalog_read((component, owner)), record, frozenset()
+        )
+
+    assert refused.value.code == "reviewed_component_conflict"
+    assert refused.value.kind == "app"
+
+
+async def test_owned_slug_refuses_ambiguous_matching_components() -> None:
+    """Equal digests in two active rows do not authorize an arbitrary binding."""
+    record = _app_record()
+    owner = _catalog_app(record, SecurityReviewState.APPROVED)
+    first = _catalog_component(record, owner)
+    second = _catalog_component(record, owner, org="other")
+
+    with pytest.raises(PublicationRefused) as refused:
+        await _resolve_app_locked(
+            _catalog_read((first, owner), (second, owner)), record, frozenset()
+        )
+
+    assert refused.value.code == "reviewed_component_conflict"
+
+
+@pytest.mark.parametrize(
+    ("seed_data_digest", "declared_digests", "expected_detail"),
+    [
+        pytest.param(None, frozenset(), "seed_data_digest", id="missing-seed"),
+        pytest.param(
+            SEED_DIGEST, frozenset(), "seed_data_digest_undeclared", id="undeclared"
+        ),
+        pytest.param(SEED_DIGEST, frozenset({SEED_DIGEST}), None, id="declared-seed"),
+    ],
+)
+async def test_private_stateful_app_requires_its_seed_to_be_declared(
+    seed_data_digest: str | None,
+    declared_digests: frozenset[str],
+    expected_detail: str | None,
+) -> None:
+    """Only a declared seed lets a stateful private app enter the plan."""
+    record = _app_record(is_stateful=True, seed_data_digest=seed_data_digest)
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = False
+
+    if expected_detail is not None:
+        with pytest.raises(PublicationRefused) as refused:
+            await _resolve_app_locked(session, record, declared_digests)
+        assert refused.value.code == "unsupported_app_definition"
+        assert (
+            refused.value.detail
+            == f"incomplete private app definition: {expected_detail}"
+        )
+    else:
+        binding = await _resolve_app_locked(session, record, declared_digests)
+        assert isinstance(binding, PrivateAppPlan)
+
+
+async def test_same_manifest_identity_short_circuits_to_the_published_duplicate() -> (
+    None
+):
+    """An exact replay resolves to the existing publication and its app count."""
+    validated = _validated_import()
+    publication = _publication(validated)
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar = AsyncMock(side_effect=[publication, 2])
+    storage = AsyncMock()
+    storage.get_prefix.return_value = b"not a manifest"
+
+    result = await _classify_locked(session, validated, storage)
+
+    assert result.duplicate is True
+    assert result.dataset_id == publication.dataset_id
+    assert result.published_private_app_total == 2
+
+
+async def test_legacy_suite_identity_collision_refuses_before_task_classification() -> (
+    None
+):
+    """A legacy suite row already owning this task set blocks a second identity."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar = AsyncMock(side_effect=[None, uuid4()])
+    session.execute.return_value = []
+
+    with pytest.raises(PublicationRefused) as refused:
+        await _classify_locked(session, _validated_import(), AsyncMock())
+
+    assert refused.value.code == "identity_conflict"
+    assert refused.value.kind == "dataset"
+
+
+async def test_task_identity_with_different_archive_is_refused() -> None:
+    """An indexed task digest cannot be rebound to a different archive digest."""
+    validated = _validated_import()
+    task = validated.tasks[0].record
+    org, name = task.harbor_name.split("/", maxsplit=1)
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar = AsyncMock(side_effect=[None, None])
+    session.execute.return_value = [
+        TaskRow(
+            org=org,
+            name=name,
+            digest=task.bundle_digest,
+            archive_digest=OTHER_DIGEST,
+        )
+    ]
+
+    with pytest.raises(PublicationRefused) as refused:
+        await _classify_locked(session, validated, AsyncMock())
+
+    assert refused.value.code == "task_identity_conflict"
+    assert refused.value.kind == "task"
+
+
+@pytest.mark.parametrize(
+    (
+        "stored_license",
+        "incoming_license",
+        "incoming_license_source",
+        "change_description",
+        "resolved_published_at",
+        "expected",
+    ),
+    [
+        pytest.param(
+            "UNKNOWN",
+            "MIT",
+            "https://example.test/license",
+            False,
+            False,
+            "backfill",
+            id="unknown-backfill",
+        ),
+        pytest.param(
+            "MIT",
+            "MIT",
+            "https://example.test/license",
+            False,
+            False,
+            "duplicate",
+            id="same-license",
+        ),
+        pytest.param(
+            "Apache-2.0",
+            "MIT",
+            "https://example.test/license",
+            False,
+            False,
+            "conflict",
+            id="known-conflict",
+        ),
+        pytest.param(
+            "MIT", "UNKNOWN", None, False, False, "conflict", id="known-to-unknown"
+        ),
+        pytest.param(
+            "MIT",
+            "MIT",
+            "https://example.test/other-license",
+            False,
+            False,
+            "conflict",
+            id="license-source-conflict",
+        ),
+        pytest.param(
+            "UNKNOWN",
+            "MIT",
+            "https://example.test/license",
+            True,
+            False,
+            "conflict",
+            id="content-drift",
+        ),
+        pytest.param(
+            "UNKNOWN",
+            "MIT",
+            "https://example.test/license",
+            False,
+            True,
+            "backfill",
+            id="resolved-published-date",
+        ),
+    ],
+)
+async def test_license_change_is_allowed_only_as_a_metadata_backfill(
+    stored_license: str,
+    incoming_license: str,
+    incoming_license_source: str | None,
+    change_description: bool,
+    resolved_published_at: bool,
+    expected: str,
+) -> None:
+    """Only a license-only change on identical manifest content is accepted."""
+    validated = _validated_import()
+    stored = validated.manifest
+    provenance = stored.provenance.model_copy(
+        update={
+            "license_expression": incoming_license,
+            "license_source": incoming_license_source,
+            "source_published_at": FINISHED_AT if resolved_published_at else None,
+        }
+    )
+    incoming = stored.model_copy(update={"provenance": provenance})
+    if change_description:
+        incoming = incoming.model_copy(
+            update={
+                "dataset": stored.dataset.model_copy(
+                    update={"description": "different dataset contents"}
+                )
+            }
+        )
+    publication = _publication(
+        validated,
+        license_expression=stored_license,
+        license_source=(
+            None if stored_license == "UNKNOWN" else "https://example.test/license"
+        ),
+    )
+    if resolved_published_at:
+        publication.source_published_at = FINISHED_AT
+    storage = AsyncMock()
+    storage.get_prefix.return_value = stored.model_dump_json().encode()
+
+    outcome = await _classify_license_diff(storage, publication, incoming)
+
+    assert outcome == expected
+
+
+@pytest.mark.parametrize(
+    ("stored_bytes", "max_manifest_bytes"),
+    [
+        pytest.param(b"not-json", 64, id="malformed"),
+        pytest.param(None, 8, id="oversized-valid-json"),
+    ],
+)
+async def test_license_comparison_refuses_unreadable_stored_manifests(
+    stored_bytes: bytes | None,
+    max_manifest_bytes: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A malformed or oversized prior manifest cannot authorize a backfill."""
+    validated = _validated_import()
+    if stored_bytes is None:
+        stored_bytes = validated.manifest.model_dump_json().encode()
+    monkeypatch.setattr(publish_service, "MAX_LAYER_MANIFEST_BYTES", max_manifest_bytes)
+    storage = AsyncMock()
+    storage.get_prefix.return_value = stored_bytes
+
+    outcome = await _classify_license_diff(
+        storage,
+        _publication(validated),
+        validated.manifest,
+    )
+
+    assert outcome == "conflict"
+
+
+@pytest.mark.parametrize(
+    "wrong_receipt",
+    [pytest.param("digest", id="digest"), pytest.param("size", id="size")],
+)
+async def test_upload_refuses_a_manifest_receipt_that_disagrees_with_the_import(
+    wrong_receipt: str,
+) -> None:
+    """A manifest upload must return both the declared digest and byte count."""
+    validated = _validated_import(with_task=False)
+    receipt_digest = (
+        OTHER_DIGEST if wrong_receipt == "digest" else validated.manifest_digest
+    )
+    receipt_size = len(validated.manifest_bytes) + (1 if wrong_receipt == "size" else 0)
+    storage = AsyncMock()
+    storage.put_bytes.return_value = StoredObject(
+        digest=receipt_digest,
+        size_bytes=receipt_size,
+        content_type="application/vnd.ge.harbor-dataset-manifest.v1+json",
+    )
+    publisher = PostgresDatasetPublisher(
+        principal=_principal(),
+        storage=storage,
+        session_scope=_no_session,
+        allow_legacy_unclassified=True,
+    )
+
+    with pytest.raises(PublicationRefused) as refused:
+        await publisher.upload(
+            validated,
+            PublicationPrecheck(duplicate=False, components=()),
+        )
+
+    assert refused.value.code == "publication_conflict"
+    assert refused.value.kind == "storage"
+
+
+async def test_upload_unwraps_a_wrong_standalone_object_receipt() -> None:
+    """A bad standalone receipt leaves the upload group as a publication refusal."""
+    record = ObjectRecord(
+        digest=digest_bytes(b"x"),
+        kind="blob",
+        content_type="application/octet-stream",
+        size_bytes=1,
+    )
+    validated = _validated_import(
+        with_task=False,
+        standalone=ValidatedObjectSnapshot(record, Path("unused-object")),
+    )
+    storage = AsyncMock()
+    storage.put_bytes.return_value = StoredObject(
+        digest=validated.manifest_digest,
+        size_bytes=len(validated.manifest_bytes),
+        content_type=publish_service.MANIFEST_CONTENT_TYPE,
+    )
+    storage.put_file.return_value = StoredObject(
+        digest=OTHER_DIGEST,
+        size_bytes=record.size_bytes,
+        content_type=record.content_type,
+    )
+    publisher = PostgresDatasetPublisher(
+        principal=_principal(),
+        storage=storage,
+        session_scope=_no_session,
+        allow_legacy_unclassified=True,
+    )
+
+    with pytest.raises(PublicationRefused) as refused:
+        await publisher.upload(
+            validated,
+            PublicationPrecheck(duplicate=False, components=()),
+        )
+
+    assert refused.value.code == "publication_conflict"
+    assert refused.value.kind == "storage"
+
+
+def test_publication_refusal_wins_over_other_upload_group_errors() -> None:
+    """A domain refusal takes priority over transient sibling errors."""
+    refusal = PublicationRefused("publication_conflict", kind="storage")
+    group = BaseExceptionGroup(
+        "publication upload",
+        [
+            OSError("upload failed"),
+            BaseExceptionGroup("nested", [asyncio.CancelledError(), refusal]),
+        ],
+    )
+
+    assert _first_publication_error(group) is refusal
+
+
+def test_first_non_cancellation_error_wins_without_a_publication_refusal() -> None:
+    """Without a domain refusal, error priority preserves the first root cause."""
+    first = TimeoutError("storage timed out")
+    second = OSError("another sibling failed")
+    group = BaseExceptionGroup(
+        "publication upload", [asyncio.CancelledError(), first, second]
+    )
+
+    assert _first_publication_error(group) is first
+
+
+@pytest.mark.parametrize(
+    ("finished_at", "missing", "should_refuse"),
+    [
+        pytest.param(None, True, True, id="missing-run"),
+        pytest.param(FINISHED_AT, False, True, id="finished-run"),
+        pytest.param(None, False, False, id="unfinished-run"),
+    ],
+)
+async def test_only_a_missing_or_finished_run_blocks_publication(
+    finished_at: datetime | None, missing: bool, should_refuse: bool
+) -> None:
+    """The publication run guard refuses terminal and absent run rows."""
+    run_id = uuid4()
+    run = (
+        None if missing else DatasetPipelineRun(run_id=run_id, finished_at=finished_at)
+    )
+    session = AsyncMock(spec=AsyncSession)
+    session.execute.return_value = Mock(one_or_none=Mock(return_value=run))
+    publisher = PostgresDatasetPublisher(
+        principal=_principal(),
+        storage=AsyncMock(),
+        session_scope=_no_session,
+        allow_legacy_unclassified=True,
+        run_id=run_id,
+    )
+
+    if should_refuse:
+        with pytest.raises(PublicationRefused) as refused:
+            await publisher._check_run_unfinished(session)
+        assert refused.value.code == "publication_run_finished"
+        assert refused.value.kind == "run"
+    else:
+        await publisher._check_run_unfinished(session)
