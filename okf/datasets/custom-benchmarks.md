@@ -1488,10 +1488,11 @@ owner is not an admin). STA-107 deleted `test_follow_origin.py`, which covered e
   reopening reuses the viewer's cached details.
   Summaries retain aggregate tokens and costs with partial coverage; only actual
   jobs offer deletion, on their first child row for grouped histories and on the
-  summary for a single job. Since 2026-10-20 a group's round count, best grade and
-  pass@k come from the server's per-configuration totals (`POST /runs/by-tasks`
-  `configurations`), so they cover every run the viewer may see before older pages
-  load. There is no "partial history" or "loaded rounds" label any more. Opening a
+  summary for a single job. Since 2026-11-30 (STA-300) a group's round count, best grade and
+  pass@k fold from the outcome parts `runs.byFamily` publishes for the task family,
+  so they cover every run the viewer may see; where no replica answers, they come
+  from the server's per-configuration totals (`POST /runs/by-tasks`
+  `configurations`) instead. There is no "partial history" or "loaded rounds" label any more. Opening a
   trial expansion still loads remaining pages serially so every child row can be listed. The
   pass@k columns are Harbor's ladder (pass@1, powers of two, pass@n), the same as
   the leaderboards. A run with several configurations, or an unresolved one, has no

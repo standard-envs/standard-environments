@@ -1,0 +1,86 @@
+import { describe, expect, it } from "vitest";
+
+import { familyTotals } from "./run-family-totals";
+import type { ZeroRunRow } from "@/lib/zero-run-types";
+
+const DIGEST = `sha256:${"a".repeat(64)}`;
+const TASK = "00000001-ccea-4887-b7f7-d8e53cd0d2f3";
+/** Trial ids the wire schema accepts. */
+const TRIALS = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"];
+
+/** A stored run row whose public json parses, with the outcome parts a family's totals fold. */
+function row(n: number, options: {
+  graded?: boolean; version?: number; digest?: string;
+  outcomes?: Record<string, object>;
+} = {}): ZeroRunRow {
+  return {
+    jobId: `3990fc52-2a51-4a02-9a8a-0b4f4f3e2c0${n}`,
+    submittedAt: 1_000 - n,
+    statusRank: 4,
+    hasReward: true,
+    bestReward: 1,
+    graded: options.graded ?? true,
+    row: {
+      job_id: `3990fc52-2a51-4a02-9a8a-0b4f4f3e2c0${n}`,
+      task_id: TASK,
+      task_name: "apex-1",
+      task_version: options.version ?? 1,
+      task_org: "apex-agents",
+      status: "succeeded",
+      best_reward: 1,
+      cost_usd: 0.1,
+      submitted_at: "2026-08-27T02:15:00Z",
+      submitted_by: "dev-contributor",
+      trial_ids: Object.keys(options.outcomes ?? {}).filter((id) => /^[0-9a-f]{8}-/.test(id)),
+      evaluation_configurations: [{
+        digest: options.digest ?? DIGEST, model_provider: "openai", model_name: "gpt-5.4",
+        harness: "codex", harness_version: "1", reasoning_effort: "high", agent_options: {},
+        judge: { backend: "openai", model: "gpt-5.4", effort: "high" },
+      }],
+    },
+    outcomeParts: [{ outcomes: options.outcomes ?? {} }],
+  };
+}
+
+/** One outcome body as the replica publishes it. */
+function outcome(solved: boolean, grades: string[] = []) {
+  return { configuration: DIGEST, eligible: true, graded: true, solved, reward: solved ? 1 : 0, grades };
+}
+
+describe("familyTotals", () => {
+  it("lists graded runs only and folds every row's eligible outcomes into one configuration total", () => {
+    const { runs, totals, gradeCounts } = familyTotals([
+      row(1, { outcomes: { [TRIALS[0]]: outcome(true, ["grade-a", "grade-b"]), [TRIALS[1]]: outcome(false) } }),
+      row(2, { graded: false, outcomes: { [TRIALS[2]]: outcome(true) } }),
+    ]);
+    expect(runs.map((run) => run.jobId)).toEqual(["3990fc52-2a51-4a02-9a8a-0b4f4f3e2c01"]);
+    const total = totals.get(`${TASK} ${DIGEST}`);
+    expect(total).toMatchObject({ trialCount: 3, gradedCount: 3, successCount: 2, bestReward: 1 });
+    expect(total?.passAtK["1"]).toBeCloseTo(2 / 3, 12);
+    expect(total?.passAtK["2"]).toBe(1);
+    expect(gradeCounts).toEqual({ [TRIALS[0]]: 2 });
+  });
+
+  it("holds Harbor's ladder over a configuration's attempts and nothing for no graded attempt", () => {
+    const total = familyTotals([row(1, { outcomes: { [TRIALS[0]]: outcome(true), [TRIALS[1]]: outcome(false), [TRIALS[2]]: outcome(true) } })])
+      .totals.get(`${TASK} ${DIGEST}`);
+    expect(Object.keys(total?.passAtK ?? {})).toEqual(["1", "2", "3"]);
+    expect(total?.passAtK["1"]).toBeCloseTo(2 / 3, 12);
+    expect(total?.passAtK["2"]).toBe(1);
+    expect(familyTotals([row(1, { graded: true })]).totals.size).toBe(0);
+  });
+
+  it("keeps a configuration's best trial id the lower one on a tie", () => {
+    const first = row(1, { outcomes: { [TRIALS[1]]: outcome(true) } });
+    const second = row(2, { outcomes: { [TRIALS[0]]: outcome(true) } });
+    expect(familyTotals([first, second]).totals.get(`${TASK} ${DIGEST}`)?.bestTrialId).toBe(TRIALS[0]);
+  });
+
+  it("skips an ineligible outcome in the totals but keeps its grade count", () => {
+    const { totals, gradeCounts } = familyTotals([row(1, { outcomes: {
+      [TRIALS[0]]: { configuration: DIGEST, eligible: false, graded: true, solved: true, reward: 1, grades: ["a", "b"] },
+    } })]);
+    expect(totals.size).toBe(0);
+    expect(gradeCounts).toEqual({ [TRIALS[0]]: 2 });
+  });
+});

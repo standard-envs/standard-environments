@@ -55,4 +55,4 @@ export const openRows: OpenRows = (zero, id) => zero.materialize({ id } as never
 /** A row as it is. */
 export const pickRow = <Row,>(row: Row): Row => row;
 /** A stored run row with only the columns a cursor reads. */
-export const runRow = (jobId: string) => ({ jobId, row: {}, submittedAt: 1, statusRank: 0, hasReward: false, bestReward: undefined });
+export const runRow = (jobId: string) => ({ jobId, row: {}, submittedAt: 1, statusRank: 0, hasReward: false, bestReward: undefined, graded: true });

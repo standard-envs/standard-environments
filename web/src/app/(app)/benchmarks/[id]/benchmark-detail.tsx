@@ -635,7 +635,7 @@ function BenchmarkDetailForDataset({
                   onFork={(forked) => setForking({ count: 1, resolve: async () => [forked] })}
                 />
               )}
-              expansion={({ task }) => graded.renderExpansion(task.id)}
+              expansion={({ task }) => graded.renderExpansion(task.id, `${task.org}/${task.name}`)}
             />
           </fieldset>
 

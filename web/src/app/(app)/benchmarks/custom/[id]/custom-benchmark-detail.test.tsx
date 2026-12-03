@@ -1813,7 +1813,7 @@ it("expands a member's graded runs into the completed runs table", async () => {
   );
   expect(within(table).getByText("0.75")).toBeInTheDocument();
   expect(batch).toHaveBeenCalledWith(
-    [first.task.id], 20, expect.anything(),
+    [first.task.id], 20, expect.anything(), 0,
   );
   await user.click(screen.getByRole("button", { name: "2 graded trials" }));
   expect(screen.queryByRole("table", { name: "Graded runs" })).not.toBeInTheDocument();
@@ -1846,7 +1846,7 @@ it("lists the runs of every version of a member, each marked with its version", 
   expect(within(table).queryByText(/this version/)).not.toBeInTheDocument();
   expect(within(table).getByText("v1")).toBeInTheDocument();
   expect(batch).toHaveBeenCalledWith(
-    [first.task.id], 20, expect.anything(),
+    [first.task.id], 20, expect.anything(), 0,
   );
 });
 
@@ -1884,13 +1884,13 @@ it("batches custom trial counts independently of zero or unknown job counts", as
   expect(await screen.findByRole("button", { name: "5 graded trials" })).toBeInTheDocument();
   expect(screen.getByLabelText("0 graded trials")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Show all graded runs" }));
-  await waitFor(() => expect(batch).toHaveBeenCalledWith([first.task.id], 20, expect.anything()));
+  await waitFor(() => expect(batch).toHaveBeenCalledWith([first.task.id], 20, expect.anything(), 0));
   expect(screen.getAllByRole("table", { name: "Graded runs" })).toHaveLength(1);
   expect(screen.getAllByRole("columnheader", { name: "Graded trials" })).toHaveLength(1);
   expect(screen.getAllByRole("columnheader", { name: "Trials" })).toHaveLength(1);
 });
 
-it("shows every graded task's runs from one batch read", async () => {
+it("shows every graded task's runs from one read", async () => {
   const first = { ...member(1), runCount: 2, gradedTrialCount: 2 };
   serve([first, member(2)]);
   const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(
@@ -1902,7 +1902,7 @@ it("shows every graded task's runs from one batch read", async () => {
   await user.click(await screen.findByRole("button", { name: "Show all graded runs" }));
 
   expect(await screen.findByRole("table", { name: "Graded runs" })).toBeInTheDocument();
-  expect(batch).toHaveBeenCalledWith([first.task.id], 20, expect.anything());
+  expect(batch).toHaveBeenCalledWith([first.task.id], 20, expect.anything(), 0);
 });
 
 it("shows a Run scores tab that reads the rounds and mirrors ?view=scores", async () => {

@@ -77,7 +77,7 @@ const wirePreference = (preferred: number) => ({ machine_result_role: "execution
 /** The same preference as the page reads it. */
 const readPreference = (preferred: number) => ({ role: "execution_integrity", reviewEnabled: true, preferred, decided: 5, leading: false });
 /** A stored run row as the replica delivers it, newest first by its number. */
-const stored = (n: number, status = "succeeded", humanPreference: object | null = null) => ({ jobId: rowId(n), row: wireRun(n, status, humanPreference), submittedAt: 1_000_000 - n, statusRank: 4, hasReward: true, bestReward: 1 });
+const stored = (n: number, status = "succeeded", humanPreference: object | null = null) => ({ jobId: rowId(n), row: wireRun(n, status, humanPreference), submittedAt: 1_000_000 - n, statusRank: 4, hasReward: true, bestReward: 1, graded: true });
 /** The cursor a page after `n` starts from. */
 const cursorAfter = (n: number) => ({ jobId: rowId(n), submittedAt: 1_000_000 - n, statusRank: 4, hasReward: true, bestReward: 1 });
 

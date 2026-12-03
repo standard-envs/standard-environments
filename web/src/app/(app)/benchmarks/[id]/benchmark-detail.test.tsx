@@ -26,6 +26,7 @@ const routerReplace = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/zero-reads", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
   useZeroCanonicalMemberPage: vi.fn(),
+  useZeroRunsByFamily: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -117,13 +118,14 @@ import {
 } from "./benchmark-detail.test-support";
 import { emitChange, installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
 import { revealInApp } from "@/lib/docs-reveal.test-support";
-import { useZeroCanonicalMemberPage } from "@/lib/zero-reads";
+import { useZeroCanonicalMemberPage, useZeroRunsByFamily } from "@/lib/zero-reads";
 
 /** A batch page as the server sends it when it has no totals to report. */
 const NO_RUN_TOTALS = { configurations: [], gradeCounts: {}, scoresUpdating: false, scoresStale: false } as const;
 
 beforeEach(() => {
   vi.mocked(useZeroCanonicalMemberPage).mockReset();
+  vi.mocked(useZeroRunsByFamily).mockReset();
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockImplementation(
     async (_datasetId, field) =>
@@ -1255,8 +1257,43 @@ describe("BenchmarkDetail", () => {
     expect(screen.queryByText("leaderboard")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Next graded runs" })).not.toBeInTheDocument();
     expect(runsApi.fetchTaskRunBatch).toHaveBeenCalledWith(
-      ["00000001-ccea-4887-b7f7-d8e53cd0d2f3"], 20, expect.anything(),
+      ["00000001-ccea-4887-b7f7-d8e53cd0d2f3"], 20, expect.anything(), 0,
     );
+  });
+
+  it("reads an opened task family from Zero without a batch read", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    const visible = task(1);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [visible], total: 1, limit: 50, offset: 0 });
+    vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
+      ids: new Set<string>(), names: new Set([qualifiedTaskName(visible)]),
+      runCounts: new Map([[qualifiedTaskName(visible), 1]]), gradedTrialCounts: new Map([[qualifiedTaskName(visible), 1]]),
+      truncated: false,
+    });
+    const batch = vi.spyOn(runsApi, "fetchTaskRunBatch");
+    vi.mocked(useZeroRunsByFamily).mockImplementation((family) => family === `apex-agents/${visible.name}` ? [{
+      jobId: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+      submittedAt: Date.parse("2026-08-27T02:15:00Z"),
+      statusRank: 4,
+      hasReward: true,
+      bestReward: 1,
+      graded: true,
+      row: {
+        job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10", task_id: visible.id, task_name: visible.name,
+        task_version: 1, task_org: visible.org, status: "succeeded", best_reward: 1, cost_usd: 0.1,
+        submitted_at: "2026-08-27T02:15:00Z", submitted_by: "dev-contributor",
+        trial_ids: ["9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f"],
+      },
+    }] : undefined);
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await user.click(await screen.findByRole("button", { name: "Show all graded runs" }));
+
+    const table = await screen.findByRole("table", { name: "Graded runs" });
+    expect(within(table).getByRole("link", { name: "View run" })).toHaveAttribute("href", "/trials/9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f");
+    expect(useZeroRunsByFamily).toHaveBeenCalledWith(`apex-agents/${visible.name}`, true);
+    expect(batch).not.toHaveBeenCalled();
   });
 
   it("keeps show-all graded runs beside the table while tasks are selected", async () => {
@@ -1295,8 +1332,9 @@ describe("BenchmarkDetail", () => {
     }));
 
     expect(await screen.findAllByRole("table", { name: "Graded runs" })).toHaveLength(2);
+    // One shared continuation read serves both opened expansions.
     expect(batch).toHaveBeenCalledTimes(1);
-    expect(batch).toHaveBeenCalledWith(tasks.map((item) => item.id), 20, expect.anything());
+    expect(batch).toHaveBeenCalledWith(expect.arrayContaining(tasks.map((item) => item.id)), 20, expect.anything(), 0);
     expect(individual).not.toHaveBeenCalled();
     expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Select Task 2" })).not.toBeChecked();
@@ -1333,7 +1371,8 @@ describe("BenchmarkDetail", () => {
     expect(await screen.findByRole("button", { name: "5 graded trials" })).toBeInTheDocument();
     expect(await screen.findByLabelText("0 graded trials")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Show all graded runs" }));
-    await waitFor(() => expect(batch).toHaveBeenCalledWith(expected.map((item) => item.id), 20, expect.anything()));
+    await waitFor(() => expect(batch).toHaveBeenCalledTimes(1));
+    expect(batch).toHaveBeenCalledWith(expect.arrayContaining(expected.map((item) => item.id)), 20, expect.anything(), 0);
     expect(screen.getAllByRole("table", { name: "Graded runs" })).toHaveLength(expected.length);
     expect(screen.getByRole("columnheader", { name: "Graded trials" })).toBeInTheDocument();
   });
@@ -1365,7 +1404,7 @@ describe("BenchmarkDetail", () => {
     await user.click(await screen.findByRole("button", { name: "Show all graded runs" }));
 
     expect(await screen.findByRole("table", { name: "Graded runs" })).toBeInTheDocument();
-    expect(batch).toHaveBeenCalledWith([visibleTask.id], 20, expect.anything());
+    expect(batch).toHaveBeenCalledWith([visibleTask.id], 20, expect.anything(), 0);
   });
 
   it("keeps an expanded row in the batch when it loses its grade count", async () => {
@@ -1402,7 +1441,7 @@ describe("BenchmarkDetail", () => {
     await act(async () => { emitChange(["user_runs:dev-contributor"]); await vi.advanceTimersByTimeAsync(1); });
 
     await vi.waitFor(() => expect(batch).toHaveBeenCalledTimes(2));
-    expect(batch).toHaveBeenLastCalledWith([visibleTask.id], 20, expect.anything());
+    expect(batch).toHaveBeenLastCalledWith([visibleTask.id], 20, expect.anything(), 0);
     const hide = screen.getByRole("button", { name: "Hide graded trials" });
     fireEvent.click(hide);
     expect(screen.queryByText("graded runs")).not.toBeInTheDocument();

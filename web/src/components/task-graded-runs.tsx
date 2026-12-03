@@ -9,16 +9,16 @@ import { CompletedRunsTable } from "@/app/(app)/benchmarks/completed-runs-table"
 import {
   configurationTotalKey, fetchTaskRunBatch, type ConfigurationTotal, type TaskRunBatchPage,
 } from "@/data/runs-client";
-import { useTaskRunBatch } from "@/data/runs-hooks";
+import { familyTotals } from "@/data/run-family-totals";
 import { createTaskRunPageLoader, type TaskRunPageLoader } from "@/data/task-run-page-loader";
 import { ScoresStatus } from "@/components/scores-status";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { ZERO_PENDING } from "@/lib/zero-connection";
+import { useZeroRunsByFamily } from "@/lib/zero-reads";
 
 const GRADED_RUN_PAGE_SIZE = 20;
-const MAX_BATCH_GRADED_RUN_ROWS = 2_500;
 
-/** Batch the first pages of all expanded tasks, including individually opened rows.
- * `gradedTaskIds` are the page's tasks known to have runs for "Show all". */
+/** Expand one task's graded runs: read its family from Zero, and fall back to REST only when no replica will answer. */
 export function useGradedRunExpansion(
   userId: string, gradedTaskIds: readonly string[], visibleTaskIds: readonly string[],
   active = true,
@@ -30,16 +30,8 @@ export function useGradedRunExpansion(
   }
   const allExpanded =
     gradedTaskIds.length > 0 && gradedTaskIds.every((taskId) => expansion.has(taskId));
-  const batchTaskIds = visibleTaskIds.filter((taskId) => expansion.has(taskId)).sort();
-  const batchPageSize = Math.min(
-    GRADED_RUN_PAGE_SIZE, Math.floor(MAX_BATCH_GRADED_RUN_ROWS / Math.max(1, batchTaskIds.length)),
-  );
-  const batchRuns = useTaskRunBatch(userId, batchTaskIds, batchPageSize, {
-    live: true,
-    enabled: active,
-  });
 
-  /** Opens every graded task's runs in one batch, or closes every visible expansion. */
+  /** Opens every graded task's runs in one step, or closes every visible expansion. */
   function toggleAll() {
     setExpansion((current) => {
       const next = new Set(current);
@@ -61,23 +53,17 @@ export function useGradedRunExpansion(
     });
   }
 
-  /** The expansion row for a task, or null while it is collapsed. */
-  function renderExpansion(taskId: string): ReactNode {
+  /** The expansion row for a task family (`org/name`), or null while it is collapsed. */
+  function renderExpansion(taskId: string, family: string): ReactNode {
     if (!expansion.has(taskId)) return null;
     return (
       <TaskRunExpansion
         key={`${userId}:${taskId}`}
         taskId={taskId}
+        family={family}
         devUserId={userId}
         active={active}
         loadPage={pageLoader.load}
-        batchResult={{
-          page: batchRuns.data?.get(taskId),
-          unavailable: batchRuns.data === null,
-          error: batchRuns.error,
-          updatedAt: batchRuns.dataUpdatedAt,
-          retry: batchRuns.refetch,
-        }}
       />
     );
   }
@@ -119,37 +105,32 @@ export function GradedRunsToggle({
   );
 }
 
-/** One task's graded runs, loaded as the user scrolls through its expansion. */
+/** One task family's graded runs: Zero's whole history, or REST's pages where no replica answers. */
 export function TaskRunExpansion({
   taskId,
+  family,
   devUserId,
-  batchResult,
   loadPage,
   active = true,
 }: {
   taskId: string;
+  family: string;
   devUserId: string;
   loadPage?: TaskRunPageLoader;
   active?: boolean;
-  batchResult?: {
-    page?: TaskRunBatchPage;
-    unavailable: boolean;
-    error: Error | null;
-    updatedAt?: number;
-    retry?: () => unknown;
-  };
 }) {
   const viewport = useRef<HTMLDivElement>(null);
   const [loadAllRounds, setLoadAllRounds] = useState(false);
   const sentinel = useRef<HTMLDivElement>(null);
-  const previousBatch = useRef({ page: batchResult?.page, updatedAt: batchResult?.updatedAt });
-  const scrollKey = ["runs", "task-scroll", devUserId, taskId, batchResult !== undefined];
+  const scrollKey = ["runs", "task-scroll", devUserId, taskId];
+  const replica = useZeroRunsByFamily(family, active);
+  const folded = Array.isArray(replica) ? familyTotals(replica) : undefined;
+  const reading = replica === undefined;
   const runs = useInfiniteQuery({
     queryKey: scrollKey,
     initialPageParam: 0,
-    /** Reuse the batch first page, then fetch older graded runs by offset. */
+    /** Fetch the family's graded runs by offset while no replica answers. */
     queryFn: async ({ pageParam, signal }): Promise<TaskRunBatchPage | null> => {
-      if (pageParam === 0 && batchResult) return batchResult.page ?? null;
       const page = loadPage
         ? await loadPage(taskId, GRADED_RUN_PAGE_SIZE, signal, pageParam)
         : (await fetchTaskRunBatch(
@@ -163,22 +144,13 @@ export function TaskRunExpansion({
       if (!page || page.items.length === 0) return undefined;
       return page.hasMore ? page.offset + page.limit : undefined;
     },
-    enabled: active && (!batchResult || batchResult.page !== undefined),
+    enabled: active && reading,
   });
-  // Every loaded page re-reads as the viewer's runs finish or go, and while scores are stored;
-  // a batch-fed expansion follows its batch instead.
+  // A REST-fed expansion re-reads as the viewer's runs finish or go, and while scores are stored;
+  // Zero's rows arrive live and the family's whole history is already held.
   const storing = runs.data?.pages.some((page) => page?.scoresUpdating) ?? false;
-  useLiveSubjects([!batchResult && active && liveSubject.userRuns(devUserId),
-    !batchResult && active && storing && liveSubject.scores], scrollKey);
+  useLiveSubjects(reading ? [active && liveSubject.userRuns(devUserId), active && storing && liveSubject.scores] : [], scrollKey);
   const { refetch, fetchNextPage, hasNextPage, isFetching, isError } = runs;
-
-  useEffect(() => {
-    if (active && batchResult?.page && (previousBatch.current.page !== batchResult.page
-      || previousBatch.current.updatedAt !== batchResult.updatedAt)) {
-      previousBatch.current = { page: batchResult.page, updatedAt: batchResult.updatedAt };
-      void refetch({ cancelRefetch: false });
-    }
-  }, [active, batchResult?.page, batchResult?.updatedAt, refetch]);
 
   useEffect(() => {
     if (!active || !viewport.current || !sentinel.current || !hasNextPage || isFetching || isError) return;
@@ -203,25 +175,29 @@ export function TaskRunExpansion({
     }
   }, [active, loadAllRounds, hasNextPage, isFetching, isError, fetchNextPage]);
 
-  const pages = runs.data?.pages;
-  const error = batchResult?.error ?? runs.error;
-  if (error && !pages) return <p role="alert" className="text-err">{error.message}</p>;
-  if (batchResult?.unavailable || pages?.[0] === null) {
+  if (replica === ZERO_PENDING && !folded) return <p className="text-faint">loading…</p>;
+  if (replica && !Array.isArray(replica) && replica !== ZERO_PENDING) {
     return <p className="text-faint">Graded runs unavailable.</p>;
   }
-  if (!pages) return <p className="text-faint">loading…</p>;
-  const items = Array.from(new Map(pages.flatMap((page) => page?.items ?? [])
-    .map((run) => [run.jobId, run])).values());
-  const loaded = pages.filter((page): page is TaskRunBatchPage => page !== null);
-  // Every page totals the same runs; a later page only adds configurations.
-  const totals = new Map<string, ConfigurationTotal>(loaded.flatMap((page) => page.configurations
+  const pages = runs.data?.pages;
+  const error = reading ? runs.error : null;
+  if (error && !pages) return <p role="alert" className="text-err">{error.message}</p>;
+  if (reading && pages?.[0] === null) {
+    return <p className="text-faint">Graded runs unavailable.</p>;
+  }
+  if (reading && !pages) return <p className="text-faint">loading…</p>;
+  const loaded = (pages ?? []).filter((page): page is TaskRunBatchPage => page !== null);
+  const restRuns = loaded.flatMap((page) => page.items);
+  const items = folded ? folded.runs : restRuns;
+  // Every REST page totals the same runs; a later page only adds configurations.
+  const totals = folded?.totals ?? new Map<string, ConfigurationTotal>(loaded.flatMap((page) => page.configurations
     .map((total) => [configurationTotalKey(total.taskId, total.configurationDigest), total] as const)));
-  const gradeCounts = Object.assign({}, ...loaded.map((page) => page.gradeCounts)) as Record<string, number>;
+  const gradeCounts = folded?.gradeCounts ?? Object.assign({}, ...loaded.map((page) => page.gradeCounts)) as Record<string, number>;
   const updating = loaded.some((page) => page.scoresUpdating);
   const stale = loaded.some((page) => page.scoresStale);
 
   return (
-    <section className="grid gap-3 font-mono text-[11.5px]" aria-busy={isFetching}>
+    <section className="grid gap-3 font-mono text-[11.5px]" aria-busy={reading && isFetching}>
       <h3 className="section-label">graded runs</h3>
       <ScoresStatus updating={updating} stale={stale} />
       <FourRowScroll
@@ -230,7 +206,7 @@ export function TaskRunExpansion({
         onScroll={(event) => {
           const element = event.currentTarget;
           if (element.scrollHeight - element.scrollTop - element.clientHeight <= 100
-            && active && hasNextPage && !isFetching && !isError) void fetchNextPage({ cancelRefetch: false });
+            && active && reading && hasNextPage && !isFetching && !isError) void fetchNextPage({ cancelRefetch: false });
         }}
       >
         {items.length === 0 ? (
@@ -240,12 +216,11 @@ export function TaskRunExpansion({
             totals={totals} gradeCounts={gradeCounts} onShowAllRounds={() => setLoadAllRounds(true)} />
         )}
         <div ref={sentinel} aria-hidden="true" className="h-px" />
-        {runs.isFetchingNextPage && <p role="status" className="text-faint">Loading older runs…</p>}
+        {reading && runs.isFetchingNextPage && <p role="status" className="text-faint">Loading older runs…</p>}
         {error && (
           <div role="alert" className="text-err">
             <span>{error.message}</span>
             <Button size="sm" disabled={isFetching} onClick={() => {
-              if (batchResult?.error) { void batchResult.retry?.(); return; }
               void (runs.isFetchNextPageError ? fetchNextPage({ cancelRefetch: false }) : refetch());
             }}>Retry</Button>
           </div>

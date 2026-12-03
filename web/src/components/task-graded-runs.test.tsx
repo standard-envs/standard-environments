@@ -2,18 +2,70 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useState, type ComponentProps } from "react";
-import type { Run } from "@/data/runs-client";
 import * as api from "@/data/runs-client";
+import type { Run } from "@/data/runs-client";
+import { ZERO_PENDING } from "@/lib/zero-connection";
+import { useZeroRunsByFamily } from "@/lib/zero-reads";
+import type { ZeroRunRow } from "@/lib/zero-run-types";
 import { TaskRunExpansion } from "./task-graded-runs";
+
+vi.mock("@/lib/zero-reads", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
+  useZeroRunsByFamily: vi.fn(),
+}));
+
+const DIGEST = `sha256:${"a".repeat(64)}`;
+const TASK_ID = "00000001-ccea-4887-b7f7-d8e53cd0d2f3";
+/** Trial ids the wire schema accepts. */
+const TRIALS = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"];
 
 /** A batch page as the server sends it when it has no totals to report. */
 const NO_RUN_TOTALS = { configurations: [], gradeCounts: {}, scoresUpdating: false, scoresStale: false } as const;
+
+/** A persisted run row as `runs.byFamily` publishes it, with trial outcomes a total folds. */
+function zeroRow(n: number, options: {
+  version?: number; graded?: boolean; outcomes?: Record<string, object>;
+} = {}): ZeroRunRow {
+  const jobId = `3990fc52-2a51-4a02-9a8a-0b4f4f3e2c0${n}`;
+  return {
+    jobId,
+    submittedAt: 1_000 - n,
+    statusRank: 4,
+    hasReward: true,
+    bestReward: 1,
+    graded: options.graded ?? true,
+    row: {
+      job_id: jobId,
+      task_id: TASK_ID,
+      task_name: "apex-1",
+      task_version: options.version ?? 1,
+      task_org: "apex-agents",
+      status: "succeeded",
+      best_reward: 1,
+      cost_usd: 0.1,
+      submitted_at: "2026-08-27T02:15:00Z",
+      submitted_by: "dev-contributor",
+      trial_ids: Object.keys(options.outcomes ?? {}).filter((id) => /^[0-9a-f]{8}-/.test(id)),
+      evaluation_configurations: [{
+        digest: DIGEST, model_provider: "openai", model_name: "gpt-5.4",
+        harness: "codex", harness_version: "1", reasoning_effort: "high", agent_options: {},
+        judge: { backend: "openai", model: "gpt-5.4", effort: "high" },
+      }],
+    },
+    outcomeParts: [{ outcomes: options.outcomes ?? {} }],
+  };
+}
+
+/** One published trial outcome. */
+function outcome(solved: boolean) {
+  return { configuration: DIGEST, eligible: true, graded: true, solved, reward: solved ? 1 : 0, grades: [] };
+}
 
 /** A persisted completed run with optional overrides. */
 function run(overrides: Partial<Run> = {}): Run {
   return {
     jobId: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
-    taskId: "00000001-ccea-4887-b7f7-d8e53cd0d2f3",
+    taskId: TASK_ID,
     taskName: "apex-1",
     taskVersion: null,
     org: "apex-agents",
@@ -41,46 +93,75 @@ function run(overrides: Partial<Run> = {}): Run {
   };
 }
 
-/** Render one expansion with isolated, retry-free query state. */
+/** A REST page of runs with generated ids. */
+function page(offset: number, count: number, total: number) {
+  return {
+    items: Array.from({ length: count }, (_, index) => run({
+      jobId: `run-${offset + index}`, trialIds: [`trial-${offset + index}`],
+    })),
+    offset, limit: 20, ...NO_RUN_TOTALS, hasMore: offset + count < total,
+  };
+}
+
+/** Render one expansion with isolated, retry-free query state; no replica answers unless a test says so. */
 function setup(props: Partial<ComponentProps<typeof TaskRunExpansion>> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(<QueryClientProvider client={client}>
-    <TaskRunExpansion taskId="task" devUserId="viewer" {...props} />
+    <TaskRunExpansion taskId="task" family="apex-agents/apex-1" devUserId="viewer" {...props} />
   </QueryClientProvider>);
   return { client, ...view };
 }
 
-/** Return identifiable rows in a production-shaped page. */
-function page(offset: number, count: number, total: number) {
-  return { items: Array.from({ length: count }, (_, index) => run({ jobId: `run-${offset + index}`, trialIds: [`trial-${offset + index}`] })),
-    offset, limit: 20, ...NO_RUN_TOTALS, hasMore: offset + count < total };
-}
-
-afterEach(() => vi.unstubAllGlobals());
-
-it("keeps all ten batch-started runs accessible without paging controls", async () => {
-  const first = page(0, 5, 10);
-  const load = vi.spyOn(api, "fetchTaskRunBatch").mockResolvedValue(new Map([["task", page(5, 5, 10)]]));
-  setup({ batchResult: { page: { ...first, limit: 5, ...NO_RUN_TOTALS, hasMore: true }, unavailable: false, error: null } });
-  const region = await screen.findByRole("region");
-  expect(region).toHaveAttribute("tabindex", "0");
-  Object.defineProperties(region, {
-    scrollHeight: { value: 1000, configurable: true },
-    clientHeight: { value: 500, configurable: true },
-  });
-  fireEvent.scroll(region, { target: { scrollTop: 399 } });
-  expect(load).not.toHaveBeenCalled();
-  fireEvent.scroll(region, { target: { scrollTop: 100 } });
-  expect(load).not.toHaveBeenCalled();
-  fireEvent.scroll(region, { target: { scrollTop: 400 } });
-  await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(11));
-  expect(load).toHaveBeenCalledWith(["task"], 20, expect.anything(), 5);
-  fireEvent.scroll(region);
-  expect(load).toHaveBeenCalledTimes(1);
-  expect(screen.queryByRole("button", { name: /Next|Previous/ })).not.toBeInTheDocument();
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.mocked(useZeroRunsByFamily).mockReset();
 });
 
-it("appends beyond twenty rows and retains them when scrolling back up", async () => {
+it("lists a task family's graded runs, their totals and newest first from Zero without a REST read", async () => {
+  const read = vi.spyOn(api, "fetchTaskRunBatch");
+  vi.mocked(useZeroRunsByFamily).mockReturnValue([
+    zeroRow(1, { version: 1, outcomes: { [TRIALS[0]]: outcome(true), [TRIALS[1]]: outcome(false) } }),
+    zeroRow(2, { version: 2, outcomes: { [TRIALS[2]]: outcome(true) } }),
+  ]);
+  setup();
+  expect(await screen.findByRole("columnheader", { name: "pass@1" })).toBeInTheDocument();
+  expect(screen.getByRole("columnheader", { name: "pass@1" })).toHaveAccessibleName("pass@1");
+  // Three eligible trials of one public configuration, two solved: 2/3 at pass@1, all of them by pass@3.
+  expect(screen.getAllByText("66.67%")).toHaveLength(2);
+  expect(screen.getAllByText("100.00%")).toHaveLength(4);
+  // Newest first: the version 2 row leads the table.
+  expect(screen.getAllByRole("link", { name: "View run" })[0]).toHaveAttribute("href", `/trials/${TRIALS[2]}`);
+  expect(read).not.toHaveBeenCalled();
+});
+
+it("leaves an ungraded family row out of the list while its outcomes still total", async () => {
+  vi.mocked(useZeroRunsByFamily).mockReturnValue([
+    zeroRow(1, { graded: true, outcomes: { [TRIALS[0]]: outcome(true) } }),
+    zeroRow(2, { graded: false, outcomes: { [TRIALS[1]]: outcome(false) } }),
+  ]);
+  setup();
+  await screen.findByRole("table", { name: "Graded runs" });
+  expect(screen.getAllByRole("link", { name: "View run" })).toHaveLength(1);
+  // The ungraded row's failed trial still counts against the configuration: one of two solved.
+  expect(screen.getByText("50.00%")).toBeInTheDocument();
+});
+
+it("says loading while a replica is about to answer, and unavailable once it is revoked", async () => {
+  vi.mocked(useZeroRunsByFamily).mockReturnValue(ZERO_PENDING);
+  const { rerender } = setup();
+  expect(await screen.findByText("loading…")).toBeInTheDocument();
+  vi.mocked(useZeroRunsByFamily).mockReturnValue({ zeroReadRevokedAt: Date.now() });
+  rerender(<QueryClientProvider client={new QueryClient()}><TaskRunExpansion taskId="task" family="apex-agents/apex-1" devUserId="viewer" /></QueryClientProvider>);
+  expect(await screen.findByText("Graded runs unavailable.")).toBeInTheDocument();
+});
+
+it("shows an empty family as no graded runs", async () => {
+  vi.mocked(useZeroRunsByFamily).mockReturnValue([]);
+  setup();
+  expect(await screen.findByText("No graded runs.")).toBeInTheDocument();
+});
+
+it("appends beyond twenty REST rows and retains them when scrolling back up", async () => {
   const load = vi.spyOn(api, "fetchTaskRunBatch").mockImplementation(async (taskIds, _limit, _signal, offset) =>
     new Map(taskIds.map((taskId) => [taskId, offset ? page(20, 5, 25) : page(0, 20, 25)])));
   setup();
@@ -99,7 +180,7 @@ it("retains rows on continuation failure and retries without duplicates", async 
   fireEvent.scroll(region);
   expect(await screen.findByRole("alert")).toHaveTextContent("Temporary failure");
   expect(screen.getAllByRole("row")).toHaveLength(21);
-  load.mockResolvedValue(new Map([["task", { ...page(20, 1, 21), items: [run({ jobId: "run-19" }), run({ jobId: "run-20" })] }]]));
+  load.mockResolvedValue(new Map([["task", { ...page(20, 2, 21), items: [run({ jobId: "run-19" }), run({ jobId: "run-20" })] }]]));
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(22));
 });
@@ -144,31 +225,13 @@ it("refreshes loaded pages without replacing the scroll viewport", async () => {
   expect(load).toHaveBeenCalledTimes(4);
 });
 
-it("refreshes older batch-loaded rows even when the first page is unchanged", async () => {
-  const firstPage = { ...page(0, 5, 6), limit: 5, ...NO_RUN_TOTALS, hasMore: true };
-  const batch = { page: firstPage, unavailable: false, error: null, updatedAt: 1 };
-  const load = vi.spyOn(api, "fetchTaskRunBatch").mockResolvedValue(new Map([["task", page(5, 1, 6)]]));
-  const { client, rerender } = setup({ batchResult: batch });
-  const region = await screen.findByRole("region");
-  fireEvent.scroll(region);
-  await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(7));
-  load.mockResolvedValue(new Map([["task", { ...page(5, 1, 6), items: [run({ jobId: "run-5", model: "Updated model" })] }]]));
-  rerender(<QueryClientProvider client={client}>
-    <TaskRunExpansion taskId="task" devUserId="viewer" batchResult={{ ...batch, updatedAt: 2 }} />
-  </QueryClientProvider>);
-  expect(await screen.findByText("Updated model")).toBeInTheDocument();
-  expect(load).toHaveBeenCalledTimes(2);
-  expect(screen.getByRole("region")).toBe(region);
-});
-
-
 it("loads older runs only for the task being scrolled", async () => {
   const load = vi.spyOn(api, "fetchTaskRunBatch").mockImplementation(async (taskIds, _limit, _signal, offset) =>
     new Map(taskIds.map((taskId) => [taskId, offset ? page(20, 1, 21) : page(0, 20, 21)])));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}>
-    <TaskRunExpansion taskId="first" devUserId="viewer" />
-    <TaskRunExpansion taskId="second" devUserId="viewer" />
+    <TaskRunExpansion taskId="first" family="apex-agents/first" devUserId="viewer" />
+    <TaskRunExpansion taskId="second" family="apex-agents/second" devUserId="viewer" />
   </QueryClientProvider>);
   const first = await screen.findByRole("region", { name: "Graded runs for task first" });
   const second = await screen.findByRole("region", { name: "Graded runs for task second" });
@@ -186,7 +249,7 @@ it("can collapse and reopen after loading older runs", async () => {
   function Toggle() {
     const [expanded, setExpanded] = useState(true);
     return <><button onClick={() => setExpanded(!expanded)}>Toggle task</button>
-      {expanded && <TaskRunExpansion taskId="task" devUserId="viewer" />}</>;
+      {expanded && <TaskRunExpansion taskId="task" family="apex-agents/apex-1" devUserId="viewer" />}</>;
   }
   render(<QueryClientProvider client={client}><Toggle /></QueryClientProvider>);
   fireEvent.scroll(await screen.findByRole("region"));
@@ -204,28 +267,26 @@ it("fills short viewports without IntersectionObserver before waiting for scroll
   vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
     return this.querySelectorAll("tbody tr").length > 5 ? 800 : 400;
   });
-  const load = vi.spyOn(api, "fetchTaskRunBatch").mockResolvedValue(new Map([["task", page(5, 20, 30)]]));
-  setup({ batchResult: { page: { ...page(0, 5, 30), limit: 5, ...NO_RUN_TOTALS, hasMore: true }, unavailable: false, error: null } });
+  const load = vi.spyOn(api, "fetchTaskRunBatch").mockImplementation(async (taskIds, _limit, _signal, offset) =>
+    new Map(taskIds.map((taskId) => [taskId, offset ? page(5, 20, 30) : { ...page(0, 5, 30), limit: 5 }])));
+  setup();
   await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(26));
-  expect(load).toHaveBeenCalledTimes(1);
-  expect(load).toHaveBeenCalledWith(["task"], 20, expect.anything(), 5);
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(load).toHaveBeenLastCalledWith(["task"], 20, expect.anything(), 5);
 });
 
 /** Opening all rounds drains continuation pages without needing more scroll events. */
 it("loads all older rounds serially from the trial disclosure", async () => {
-  const first = { ...page(0, 1, 41), items: [run({ trialIds: ["a", "b"] })], limit: 1 };
-  let finish: ((value: Map<string, ReturnType<typeof page>>) => void) | undefined;
+  const first = { ...page(0, 1, 21), limit: 1, items: [run({ jobId: "run-0", trialIds: [TRIALS[0], TRIALS[1]] })] };
   const load = vi.spyOn(api, "fetchTaskRunBatch")
-    .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
-    .mockResolvedValueOnce(new Map([["task", page(21, 20, 41)]]));
-  setup({ batchResult: { page: first, unavailable: false, error: null } });
+    .mockResolvedValueOnce(new Map([["task", first]]))
+    .mockResolvedValueOnce(new Map([["task", page(1, 20, 21)]]));
+  setup();
   fireEvent.click(await screen.findByRole("button", { name: "2 trials" }));
-  await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
-  expect(load).toHaveBeenLastCalledWith(["task"], 20, expect.anything(), 1);
-  await act(async () => finish?.(new Map([["task", page(1, 20, 41)]])));
   await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
-  expect(load).toHaveBeenLastCalledWith(["task"], 20, expect.anything(), 21);
-  await waitFor(() => expect(screen.getAllByRole("link", { name: "View run" })).toHaveLength(40));
+  expect(load).toHaveBeenLastCalledWith(["task"], 20, expect.anything(), 1);
+  // The opened group shows its two trials beside the twenty-one runs loaded: header, 21 runs, 2 trial rows.
+  await waitFor(() => expect(within(screen.getByRole("table", { name: "Graded runs" })).getAllByRole("row")).toHaveLength(24));
 });
 
 /** Totals the projector has not stored yet, or failed to, say so above the table. */
@@ -233,6 +294,7 @@ it.each([
   [{ scoresUpdating: true, scoresStale: false }, "Scores are still updating."],
   [{ scoresUpdating: true, scoresStale: true }, "Scores may be stale: their last update failed."],
 ])("labels totals that are not current: %o", async (state, label) => {
-  setup({ batchResult: { page: { ...page(0, 1, 1), ...state }, unavailable: false, error: null } });
+  vi.spyOn(api, "fetchTaskRunBatch").mockResolvedValue(new Map([["task", { ...page(0, 1, 1), ...state }]]));
+  setup();
   expect(await screen.findByText(label)).toHaveAttribute("role", "status");
 });
