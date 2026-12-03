@@ -1,0 +1,13 @@
+- note: "okf/architectures/repo-imports.md"
+  by: "lane9/sta-79-cas-pointer-ownership"
+  at: "2026-12-03T21:14:35.150130Z"
+  kind: reread
+  status: pass
+  method: "Read the pointer and folder-read sections against repo_imports._allowed_pointer_manifests_query, _pointer_bytes, _pointed, read_folder, and _scan_pointed; verified all 16 mocked tests in test_repo_imports_pointer_ownership.py (fail before, pass after). The rest of the note was not re-read."
+  details: "STA-79: repo-import *.cas.toml pointers now check ownership/readability/fork-parent before _copy_blobs and in _scan_pointed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "lane9/sta-79-cas-pointer-ownership"
+  at: "2026-12-03T21:14:36.698402Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because docs_seed/import-from-github.json changed. Searched docs-authoring.md for cas.toml, import-from-github, pointer, and repo_imports with no matches; the note describes seed and authoring mechanics, not pointer ownership rules. The note was not re-read."

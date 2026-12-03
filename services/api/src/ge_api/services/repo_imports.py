@@ -18,14 +18,17 @@ from uuid import UUID
 import httpx
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import (
     CustomBenchmark,
+    DraftRevision,
     RepoBenchmark,
     RepoImport,
     RepoImportTask,
     RepoSource,
     Task,
+    TaskDraft,
     TaskOwnerTrust,
     ValidityGateResult,
 )
@@ -63,7 +66,7 @@ from ge_api.services.upload_secrets import (
     flagged_stored,
     record_verdicts,
 )
-from ge_api.services.visibility import set_visibility
+from ge_api.services.visibility import set_visibility, visible_to
 from ge_core.bundle import (
     MAX_BUNDLE_DECOMPRESSED_BYTES,
     MAX_BUNDLE_ENTRIES,
@@ -598,34 +601,135 @@ async def _keep_copy(
     await session.commit()
 
 
+def _allowed_pointer_manifests_query(
+    owner_id: str, digests: AbstractSet[str]
+) -> sa.CompoundSelect[tuple[str | None]]:
+    """Query manifests on tasks readable by *owner_id*, drafts, or fork parents."""
+    wanted = tuple(digests)
+    principal = Principal(user_id=owner_id, role=Role.CONTRIBUTOR)
+    fork_task = aliased(Task)
+    visible_tasks = sa.select(Task.archive_digest).where(
+        Task.archive_digest.in_(wanted),
+        visible_to(principal),
+    )
+    own_drafts = (
+        sa.select(DraftRevision.manifest_digest)
+        .join(TaskDraft, TaskDraft.draft_id == DraftRevision.draft_id)
+        .where(
+            TaskDraft.contributor_id == owner_id,
+            DraftRevision.manifest_digest.in_(wanted),
+        )
+    )
+    fork_parents = (
+        sa.select(Task.archive_digest)
+        .join(fork_task, fork_task.forked_from_digest == Task.digest)
+        .where(
+            fork_task.contributor_id == owner_id,
+            fork_task.forked_from_digest.is_not(None),
+            Task.archive_digest.in_(wanted),
+        )
+    )
+    draft_fork_parents = (
+        sa.select(Task.archive_digest)
+        .join(TaskDraft, TaskDraft.forked_from_digest == Task.digest)
+        .where(
+            TaskDraft.contributor_id == owner_id,
+            TaskDraft.forked_from_digest.is_not(None),
+            Task.archive_digest.in_(wanted),
+        )
+    )
+    return sa.union(visible_tasks, own_drafts, fork_parents, draft_fork_parents)
+
+
+async def _allowed_pointer_manifests(
+    session: AsyncSession, owner_id: str, digests: AbstractSet[str]
+) -> set[str]:
+    """Return which *digests* *owner_id*'s repository import may name in a pointer."""
+    if not digests:
+        return set()
+    rows = await session.scalars(_allowed_pointer_manifests_query(owner_id, digests))
+    return {digest for digest in rows if digest is not None}
+
+
 async def _pointer_bytes(
-    storage: ObjectStorage, entry: TreeEntry, kept: Mapping[str, StoredObject]
+    storage: ObjectStorage,
+    entry: TreeEntry,
+    kept: Mapping[str, StoredObject],
+    *,
+    github: GithubApp | None = None,
+    token: str | None = None,
+    full_name: str | None = None,
+    reads: asyncio.Semaphore | None = None,
 ) -> bytes:
-    """A pointer file's bytes from its stored copy."""
-    # Review note (PR 1288): a prefix read, unverified; only an object altered in the
-    # store could differ from its digest, and every run's read checks each digest.
-    stored = kept[entry.sha]
-    if stored.size_bytes == 0:
-        return b""
-    return await storage.get_prefix(stored.digest, stored.size_bytes)
+    """A pointer's bytes from its kept copy, or read from GitHub without storing it."""
+    if (stored := kept.get(entry.sha)) is not None:
+        # Review note (PR 1288): a prefix read, unverified; only an altered store object
+        # could differ from its digest, and every run's read checks each digest.
+        if stored.size_bytes == 0:
+            return b""
+        return await storage.get_prefix(stored.digest, stored.size_bytes)
+    if github is None or token is None or full_name is None:
+        raise ValueError(f"{entry.path} is not kept")
+    raw = bytearray()
+    async with (
+        reads or contextlib.nullcontext(),
+        aclosing(github.blob(token, full_name, entry.sha)) as chunks,
+    ):
+        async for chunk in chunks:
+            raw += chunk
+            if len(raw) > MAX_MANIFEST_BYTES:
+                raise ValueError(f"{entry.path} is over {MAX_MANIFEST_BYTES} bytes")
+    return bytes(raw)
 
 
 async def _pointed(
+    session: AsyncSession,
     storage: ObjectStorage,
+    owner_id: str,
     files: Sequence[TreeEntry],
     kept: Mapping[str, StoredObject],
+    *,
+    github: GithubApp | None = None,
+    token: str | None = None,
+    full_name: str | None = None,
+    reads: asyncio.Semaphore | None = None,
 ) -> dict[str, TreeEntry]:
     """The files the folder's `*.cas.toml` pointers name in the content store, by path;
-    ValueError for a bad pointer, a missing manifest or a path git already holds."""
+    ValueError for a bad pointer, an unowned/missing manifest or a duplicate path."""
     committed = {entry.path for entry in files}
+    parsed = [
+        (
+            entry,
+            parse_pointer(
+                entry.path,
+                await _pointer_bytes(
+                    storage,
+                    entry,
+                    kept,
+                    github=github,
+                    token=token,
+                    full_name=full_name,
+                    reads=reads,
+                ),
+            ),
+        )
+        for entry in files
+        if entry.path.endswith(POINTER_SUFFIX)
+    ]
+    if not parsed:
+        return {}
+    # STA-79 (2026-12-03): supersedes the 2026-10-14 no-owner-check note; only manifests
+    # readable by *owner_id* or on their drafts/forks/fork-parents resolve.
+    allowed = await _allowed_pointer_manifests(
+        session, owner_id, {pointer.manifest for _, pointer in parsed}
+    )
+    await session.commit()
     found: dict[str, TreeEntry] = {}
-    for entry in files:
-        if not entry.path.endswith(POINTER_SUFFIX):
-            continue
-        pointer = parse_pointer(entry.path, await _pointer_bytes(storage, entry, kept))
-        # Review note (eval cases plan, principal-approved 2026-10-14): no owner check;
-        # the store keys everything by sha256, so naming one takes knowing its digest.
-        # An owner check would need a new record of who staged each manifest.
+    for entry, pointer in parsed:
+        if pointer.manifest not in allowed:
+            raise ValueError(
+                f"{entry.path}: {pointer.manifest} is not in the content store"
+            )
         try:
             manifest = await read_layer_manifest(storage, pointer.manifest)
         except FileNotFoundError as exc:
@@ -747,6 +851,17 @@ async def read_folder(
             session, source.source_id, (entry.sha for entry in listing.files)
         )
         await session.commit()
+        pointed = await _pointed(
+            session,
+            storage,
+            source.owner_id,
+            listing.files,
+            kept,
+            github=github,
+            token=token,
+            full_name=source.full_name,
+            reads=reads,
+        )
         missing = {e.sha: e for e in listing.files if e.sha not in kept}
         scanned = {e.sha for e in listing.files if not _is_archive(e.path)}
         kept |= await _copy_blobs(
@@ -760,7 +875,6 @@ async def read_folder(
             key_prefix,
             reads,
         )
-        pointed = await _pointed(storage, listing.files, kept)
         entries = [
             LayerEntry(e.path, kept[e.sha].digest, e.size, mode=REGULAR_MODES[e.mode])
             for e in listing.files
@@ -995,7 +1109,7 @@ async def prefetch_blobs(
         reads,
         skip_refused=True,
     )
-    await _scan_pointed(session, storage, listed, kept, key_prefix)
+    await _scan_pointed(session, storage, source.owner_id, listed, kept, key_prefix)
 
 
 def _by_folder(
@@ -1027,6 +1141,7 @@ def _by_folder(
 async def _scan_pointed(
     session: AsyncSession,
     storage: ObjectStorage,
+    owner_id: str,
     listed: Mapping[str, Sequence[TreeEntry]],
     kept: Mapping[str, StoredObject],
     key_prefix: str,
@@ -1038,7 +1153,7 @@ async def _scan_pointed(
         if not pointers or any(e.sha not in kept for e in pointers):
             continue
         try:
-            named = await _pointed(storage, files, kept)
+            named = await _pointed(session, storage, owner_id, files, kept)
             _check_limits([_layer(e) for e in [*files, *named.values()]])
         except (ValueError, FileNotFoundError, TooLarge, UploadRefused):
             continue
