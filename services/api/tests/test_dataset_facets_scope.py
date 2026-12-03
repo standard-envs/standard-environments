@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import importlib.util
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -234,6 +236,54 @@ async def test_rebuild_benchmark_facets_rebuilds_counts_after_pair_drain() -> No
         f"INSERT INTO {BenchmarkFacetPair.__tablename__}" in stmt for stmt in sqls
     )
     assert not any(f"UPDATE {SiteCounts.__tablename__}" in stmt for stmt in sqls)
+
+
+@pytest.mark.asyncio
+async def test_rebuild_benchmark_facets_rebuilds_counts_for_pair_only_mark() -> None:
+    """A pair-only mark from an in-flight pre-migration write still rebuilds counts."""
+    marked_id = uuid4()
+    session = _FakeRebuildSession(
+        stamps=(TAXONOMY_REGISTRY.version, TAXONOMY_REGISTRY.version),
+        marked_pairs=[marked_id],
+        marked_counts=[],
+    )
+    await rebuild_benchmark_facets(session)  # type: ignore[arg-type]
+
+    sqls = [str(stmt) for stmt in session.executed]
+    assert any(
+        stmt.startswith(f"DELETE FROM {BenchmarkFacetPair.__tablename__} WHERE")
+        for stmt in sqls
+    )
+    assert any(
+        stmt.startswith(f"DELETE FROM {BenchmarkFacetCount.__tablename__} WHERE")
+        for stmt in sqls
+    )
+    assert any(
+        f"INSERT INTO {BenchmarkFacetCount.__tablename__}" in stmt for stmt in sqls
+    )
+    assert not any(f"UPDATE {SiteCounts.__tablename__}" in stmt for stmt in sqls)
+
+
+def test_migration_mark_benchmark_facets_stale_writes_both_stale_tables() -> None:
+    """The counts migration updates `mark_benchmark_facets_stale` for both tables."""
+    migration_path = (
+        Path(__file__).resolve().parents[1]
+        / "migrations/versions/20261203_benchmark_facet_counts.py"
+    )
+    spec = importlib.util.spec_from_file_location("facet_counts_mig", migration_path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    mark_both: str = module._MARK_BOTH
+    assert "INSERT INTO benchmark_facet_stale (dataset_id)" in mark_both
+    assert "INSERT INTO benchmark_facet_count_stale (dataset_id)" in mark_both
+    assert mark_both.count("FOR KEY SHARE SKIP LOCKED") == 2
+    assert "PERFORM pg_notify('site_counts', '');" in mark_both
+
+    mark_pairs_only: str = module._MARK_PAIRS_ONLY
+    assert "INSERT INTO benchmark_facet_stale (dataset_id)" in mark_pairs_only
+    assert "benchmark_facet_count_stale" not in mark_pairs_only
 
 
 @pytest.mark.asyncio

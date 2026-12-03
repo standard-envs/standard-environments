@@ -287,9 +287,11 @@ async def rebuild_benchmark_facets(session: AsyncSession) -> None:
             await session.execute(
                 sa.insert(Pair).from_select(_STORED, facet_pairs(pair_members))
             )
-        if marked_counts:
+        # Rebuild counts for pair-only marks too, bridging writers across cutover.
+        counts_to_rebuild = marked_pairs | marked_counts
+        if counts_to_rebuild:
             count_ids = sa.bindparam(
-                "marked_counts", list(marked_counts), type_=ARRAY(sa.Uuid)
+                "marked_counts", list(counts_to_rebuild), type_=ARRAY(sa.Uuid)
             )
             await session.execute(
                 sa.delete(Count).where(Count.dataset_id == sa.any_(count_ids))
