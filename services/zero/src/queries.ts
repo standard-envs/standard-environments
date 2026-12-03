@@ -134,16 +134,16 @@ export const pipelineRunsArgs = z.strictObject({limit: z.int().positive(), start
 const canonicalTaskArgs = z.object({
   datasetId: lowerUuid,
   after: z.number().int().nonnegative().optional(),
-  limit: z.number().int().min(1).max(500).default(50),
-  q: z.string().trim().min(1).max(200).optional(),
-  domain: z.string().trim().min(1).max(200).optional(),
-  category: z.string().trim().min(1).max(200).optional(),
+  limit: z.number().int().min(1).default(50),
+  q: z.string().trim().min(1).optional(),
+  domain: z.string().trim().min(1).optional(),
+  category: z.string().trim().min(1).optional(),
 }).strict();
 /** The member rows under one benchmark, after the `after` ordinal and matching the filters. */
 const canonicalTaskRows = (args: z.output<typeof canonicalTaskArgs>, keys: string[] | undefined) => {
   let rows = zql.canonicalDatasetTaskMembers.where('datasetId', args.datasetId);
   if (args.after !== undefined) rows = rows.where('ordinal', '>', args.after);
-  if (args.q) for (const word of args.q.split(/\s+/).filter(/** A non-empty search word. */ (word) => word.length > 0)) {
+  if (args.q) for (const word of new Set(args.q.split(/\s+/).filter((word) => word.length > 0))) {
     rows = rows.where('searchText', 'ILIKE', `%${word.replace(/[\\%_]/g, '\\$&')}%`);
   }
   if (args.domain) rows = rows.where('domain', args.domain);
@@ -357,7 +357,7 @@ export const queries = defineQueries({
     }),
   },
   canonicalBenchmarks: {
-    tasks: defineQuery(canonicalTaskArgs, /** One member page, with the visible task document. */ ({args, ctx}) => canonicalTaskRows(args, ctx.keys).orderBy('ordinal', 'asc').limit(args.limit + 1).related('document', document => document)),
+    tasks: defineQuery(canonicalTaskArgs, /** One member page, with the visible task document. */ ({args, ctx}) => canonicalTaskRows(args, ctx.keys).orderBy('ordinal', 'asc').limit(args.limit + 1)),
     taskCount: defineQuery(canonicalTaskArgs, /** The filtered member total, without the cursor. */ ({args, ctx}) => canonicalTaskRows({...args, after: undefined}, ctx.keys).count()),
   },
   tasks: {

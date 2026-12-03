@@ -300,6 +300,28 @@ test('every query has an arguments row, and no schema table is a grant or epoch 
 });
 
 /** A board's parts are matched to the viewer's stored keys through `analyze_board_keys`, and by nothing else. */
+/** One canonical member page: keyset, filters and the task-key gate, with no database. */
+test('canonical member pages are keyset, filtered and task-keyed', /** The query AST carries the page contract. */ async () => {
+  const datasetId = '00000000-0000-4000-8000-0000000000cc';
+  const response = await handleRequest(request('canonicalBenchmarks.tasks', {
+    datasetId, after: 2, limit: 3, q: 'two words', domain: 'commerce', category: 'analysis',
+  }));
+  assert.equal(response.status, 200);
+  const ast: QueryAST = (await response.json()).queries[0].ast;
+  assert.equal(ast.table, 'canonical_dataset_task_members');
+  requireScalar(ast, 'dataset_id', '=', datasetId);
+  requireScalar(ast, 'ordinal', '>', 2);
+  requireScalar(ast, 'domain', '=', 'commerce');
+  requireScalar(ast, 'category', '=', 'analysis');
+  const searches = conjuncts(ast.where).filter(/** One ILIKE per search word. */ (condition) => condition.type === 'simple' && condition.op === 'ILIKE');
+  assert.deepEqual(searches.map(/** The word patterns. */ (condition) => condition.right?.value), ['%two%', '%words%']);
+  requireExists(ast, 'task_keys', ['task_id'], ['task_id']);
+
+  const count = await handleRequest(request('canonicalBenchmarks.taskCount', { datasetId, q: 'two words' }));
+  assert.equal(count.status, 200);
+  assert.equal((await count.json()).queries[0].ast.table, 'canonical_dataset_task_members');
+});
+
 test('board parts open by the board\'s stored keys and nothing else, never its evidence parts', async () => {
   const response = await handleRequest(request('analyzeBoards.parts', {boardId: taskId}));
   assert.equal(response.status, 200);

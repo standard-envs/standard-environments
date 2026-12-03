@@ -28,8 +28,6 @@ import {
 } from "@/data/dataset-client";
 import {
   useBenchmarkTaxonomyFacets,
-  useBenchmarkTaskNames,
-  useBenchmarkTaskPageCounts,
   useCanonicalTaskPage,
   useDataset,
 } from "@/data/hooks";
@@ -175,38 +173,12 @@ function BenchmarkDetailForDataset({
     ...(offset === 0 ? {} : { after: cursors.current[offset] }),
     offset,
     limit: pageSize,
-  }, tasksVisible);
+  }, tasksVisible, view === "tasks");
   const hasDomains = (domains.data?.items.length ?? 0) > 0;
   const hasCategories = (categories.data?.items.length ?? 0) > 0;
 
-  /** One batched counts read for this page; the Runs tab uses the server join. */
   const scoped = datasetId !== DERIVED_CORPUS_ID;
-  const pageData = tasks.data;
-  const pageTaskIdsAll = pageData?.items.map((task) => task.id) ?? [];
-  const pageCounts = useBenchmarkTaskPageCounts(identity.userId, datasetId, pageTaskIdsAll, scoped && tasksVisible, view === "tasks");
-  // The route is new: an older API still answers the batched membership walk, kept only as a fallback.
-  const legacyCounts = useBenchmarkTaskNames(datasetId, identity.userId,
-    scoped && tasksVisible && pageCounts.isError, { live: view === "tasks" });
-  const legacyPageCounts = useMemo(() => legacyCounts.data === undefined ? undefined : new Map(
-    (pageData?.items ?? []).flatMap((task) => {
-      const graded = legacyCounts.data?.gradedTrialCounts?.get(qualifiedTaskName(task));
-      return graded === undefined ? [] : [[task.id, {
-        taskId: task.id, runCount: legacyCounts.data?.runCounts.get(qualifiedTaskName(task)) ?? 0,
-        gradedTrialCount: graded, runReadiness: undefined, sourceBenchmark: null, forkOrigin: null,
-      }] as const];
-    })), [legacyCounts.data, pageData]);
-  const counts = pageCounts.data ?? legacyPageCounts;
-  const page = useMemo(() => pageData && counts
-    ? { ...pageData, items: pageData.items.map((task) => {
-        const fact = counts.get(task.id);
-        return fact ? {
-          ...task,
-          ...(fact.runReadiness !== undefined ? { runReadiness: fact.runReadiness } : {}),
-          ...(fact.sourceBenchmark ? { sourceBenchmark: fact.sourceBenchmark } : {}),
-          ...(fact.forkOrigin ? { forkOrigin: fact.forkOrigin } : {}),
-        } : task;
-      }) }
-    : pageData, [pageData, counts]);
+  const page = tasks.data;
   useMarkContent(view === "tasks" && queryView(tasks) === "content");
   const people = usePersonNames((page?.items ?? []).map((task) => task.org));
   // Blocked ids across every page visited; the latest read of a page replaces what it said before.
@@ -239,9 +211,8 @@ function BenchmarkDetailForDataset({
   useEffect(() => {
     for (const task of page?.items ?? []) seenTasks.current.set(task.id, task);
   }, [page]);
-
-  const gradedTrialCounts = counts ?? EMPTY_GRADED_TRIAL_COUNTS;
-  const countsTruncated = pageCounts.isError && legacyCounts.data?.truncated === true;
+  const gradedTrialCounts = tasks.facts ?? EMPTY_GRADED_TRIAL_COUNTS;
+  const countsTruncated = tasks.truncated;
   const shown = page ? page.items.length : 0;
   const window = page && shown > 0 ? `${page.offset + 1}–${page.offset + shown}` : "0";
   const totalTaskCount =
@@ -491,11 +462,6 @@ function BenchmarkDetailForDataset({
       {/* Tasks stays mounted under Runs: its launcher may hold a launch in flight. */}
       <div hidden={view !== "tasks"}>
       {/* Report incomplete membership instead of presenting unknown counts as empty. */}
-      {pageCounts.error && legacyCounts.error ? (
-        <p role="alert" className="px-3.5 pt-2 font-mono text-[11.5px] text-err">
-          {legacyCounts.error.message}
-        </p>
-      ) : null}
       <div className="flex flex-wrap items-center gap-2 border-b border-border-soft px-3.5 py-2">
         <label className="grid gap-1 font-mono text-[11px] text-faint">
           Search
@@ -609,6 +575,11 @@ function BenchmarkDetailForDataset({
         </p>
       ) : null}
 
+      {tasks.truncated ? (
+        <p className="border-b border-border-soft px-3.5 py-2 font-mono text-[11px] text-faint">
+          The batched counts walk hit its page cap; per-task counts may be incomplete.
+        </p>
+      ) : null}
       {tasks.isPending ? (
         <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
       ) : tasks.error ? (
@@ -679,9 +650,9 @@ function BenchmarkDetailForDataset({
               Previous page
             </Button>
             <Button
-              disabled={!page || (tasks.next === null ? true : page.offset + shown >= page.total)}
+              disabled={!page || tasks.next === null || (tasks.next === undefined && page.offset + shown >= page.total)}
               onClick={() => {
-                if (tasks.next != null) cursors.current[offset + pageSize] = tasks.next;
+                if (tasks.next !== null && tasks.next !== undefined) cursors.current[offset + pageSize] = tasks.next;
                 setOffset(offset + pageSize);
               }}
             >

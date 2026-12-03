@@ -812,7 +812,7 @@ function canonicalTaskFromZero(row: ZeroCanonicalMember): datasetApi.CorpusTask 
     provenance: row.provenance as datasetApi.CorpusTask["provenance"],
     primaryDomainKey: row.primaryDomainKey ?? null, primaryCapabilityKey: row.primaryCapabilityKey ?? null,
     visibility: row.visibility as datasetApi.CorpusTask["visibility"],
-    isFork: row.forkedFromDigest != null, sourceBenchmark: null, forkOrigin: null,
+    isFork: row.forkedFromDigest !== null && row.forkedFromDigest !== undefined, sourceBenchmark: null, forkOrigin: null,
   };
 }
 
@@ -821,28 +821,70 @@ export function useCanonicalTaskPage(
   devUserId: string,
   query: datasetApi.CorpusQuery & { readonly after?: number },
   enabled = true,
+  live = false,
 ) {
-  const zeroQuery = query.datasetId === undefined ? undefined : {
+  const hasCursor = query.offset === undefined || query.offset === 0 || query.after !== undefined;
+  const search = query.q?.trim();
+  const zeroQuery = query.datasetId === undefined || !hasCursor ? undefined : {
     datasetId: query.datasetId, after: query.after, limit: query.limit ?? 50,
-    ...(query.q ? { q: query.q } : {}), ...(query.domain ? { domain: query.domain } : {}),
+    ...(search ? { q: search } : {}), ...(query.domain ? { domain: query.domain } : {}),
     ...(query.category ? { category: query.category } : {}),
   };
   const zero = useZeroCanonicalMemberPage(zeroQuery, enabled && zeroQuery !== undefined);
+  const zeroPage = zero !== undefined && typeof zero === "object" && !("zeroReadRevokedAt" in zero) ? zero : undefined;
   const revoked = zero !== undefined && typeof zero === "object" && "zeroReadRevokedAt" in zero;
-  const rest = useCorpusTasks(devUserId, query, enabled && (zero === undefined || revoked));
-  if (zero === ZERO_PENDING) {
-    return { data: undefined, error: null, isPending: true, isPlaceholderData: false, next: null };
-  }
-  if (zero !== undefined && typeof zero === "object" && !("zeroReadRevokedAt" in zero)) {
+  const zeroIds = useMemo(() => zeroPage?.items.map((row) => row.taskId) ?? [], [zeroPage]);
+  const pageFacts = useBenchmarkTaskPageCounts(devUserId, query.datasetId ?? "", zeroIds,
+    enabled && zeroPage !== undefined, live);
+  const fallback = zeroPage === undefined || pageFacts.isError;
+  const legacy = useBenchmarkTaskNames(query.datasetId ?? "", devUserId,
+    enabled && fallback && query.datasetId !== undefined, { live });
+  const rest = useCorpusTasks(devUserId, query,
+    enabled && (zero === undefined || revoked || pageFacts.isError));
+  const zeroData = useMemo(() => zeroPage === undefined || pageFacts.data === undefined ? undefined : {
+    items: zeroPage.items.map((row) => {
+      const task = canonicalTaskFromZero(row);
+      const fact = pageFacts.data?.get(task.id);
+      return fact ? {
+        ...task,
+        ...(fact.runReadiness !== undefined ? { runReadiness: fact.runReadiness } : {}),
+        ...(fact.sourceBenchmark ? { sourceBenchmark: fact.sourceBenchmark } : {}),
+        ...(fact.forkOrigin ? { forkOrigin: fact.forkOrigin } : {}),
+      } : task;
+    }),
+    total: zeroPage.total, limit: query.limit ?? 50, offset: query.offset ?? 0,
+  }, [zeroPage, pageFacts.data, query.limit, query.offset]);
+  const legacyFacts = useMemo(() => {
+    if (legacy.data === undefined || rest.data === undefined) return undefined;
+    return new Map(rest.data.items.flatMap((task) => {
+      const graded = legacy.data?.gradedTrialCounts?.get(datasetApi.qualifiedTaskName(task));
+      return graded === undefined ? [] : [[task.id, {
+        taskId: task.id, runCount: legacy.data?.runCounts.get(datasetApi.qualifiedTaskName(task)) ?? 0,
+        gradedTrialCount: graded, runReadiness: task.runReadiness,
+        sourceBenchmark: task.sourceBenchmark ?? null, forkOrigin: task.forkOrigin ?? null,
+      }] as const];
+    }));
+  }, [legacy.data, rest.data]);
+  if (zeroPage !== undefined && pageFacts.data !== undefined) {
     return {
-      data: {
-        items: zero.items.map(canonicalTaskFromZero),
-        total: zero.total, limit: query.limit ?? 50, offset: query.offset ?? 0,
-      },
-      error: null, isPending: false, isPlaceholderData: false, next: zero.next,
+      data: zeroData, error: null, isPending: false, isPlaceholderData: false,
+      next: zeroPage.next, facts: pageFacts.data, truncated: false,
     };
   }
-  return { ...rest, next: undefined };
+  if (zeroPage !== undefined && pageFacts.isError) {
+    return {
+      data: rest.data, error: legacy.error ?? rest.error, isPending: rest.isPending,
+      isPlaceholderData: rest.isPlaceholderData, next: undefined, facts: legacyFacts,
+      truncated: legacy.data?.truncated ?? false,
+    };
+  }
+  if (zero === ZERO_PENDING || (zeroPage !== undefined && pageFacts.data === undefined)) {
+    return { data: undefined, error: null, isPending: true, isPlaceholderData: false, next: null, facts: undefined, truncated: false };
+  }
+  return {
+    ...rest, error: legacy.error ?? rest.error, next: undefined, facts: legacyFacts,
+    truncated: legacy.data?.truncated ?? false,
+  };
 }
 
 export function useCorpusTasks(
@@ -930,9 +972,10 @@ export function useBenchmarkTaxonomyFacets(
   });
 }
 
-/** One benchmark's membership and grade counts; `live` re-reads them as the viewer's
- *  own runs finish, which is when a grading lands. */
-/** One page's per-task counts; one batched REST read, never one per task. */
+/** Keep one page's fact map unchanged for an unchanged response. */
+const pageCountFacts = (rows: readonly datasetApi.BenchmarkTaskCount[]) => new Map(rows.map((row) => [row.taskId, row] as const));
+
+/** One page's per-task counts and readiness facts; one batched REST read, never one per task. */
 export function useBenchmarkTaskPageCounts(
   devUserId: string,
   datasetId: string,
@@ -940,19 +983,22 @@ export function useBenchmarkTaskPageCounts(
   enabled: boolean,
   live = false,
 ) {
-  const ids = [...taskIds].sort();
-  const queryKey = ["benchmark-task-counts", datasetId, ...ids] as const;
+  const ids = useMemo(() => [...taskIds].sort(), [taskIds]);
+  const keyIds = ids.join(",");
+  const queryKey = useMemo(() => ["benchmark-task-counts", devUserId, datasetId, keyIds] as const, [devUserId, datasetId, keyIds]);
   useLiveSubjects([enabled && live && liveSubject.userRuns(devUserId)], queryKey);
   return useQuery({
     queryKey,
     queryFn: ({ signal }) => datasetApi.fetchBenchmarkTaskCounts(datasetId, ids, signal),
-    select: (rows) => new Map(rows.map((row) => [row.taskId, row] as const)),
+    select: pageCountFacts,
     enabled: enabled && ids.length > 0,
     retry: false,
     staleTime: 30_000,
   });
 }
 
+/** One benchmark's membership and grade counts; `live` re-reads them as the viewer's
+ *  own runs finish, which is when a grading lands. */
 export function useBenchmarkTaskNames(
   datasetId: string,
   devUserId: string,

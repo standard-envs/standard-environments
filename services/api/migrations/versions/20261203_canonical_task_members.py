@@ -135,18 +135,15 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("dataset_id", "ordinal"),
     )
     op.create_index(
-        "ix_canonical_task_members_ordinal",
-        "canonical_dataset_task_members",
-        ["dataset_id", "ordinal"],
-    )
-    op.create_index(
         "ix_canonical_task_members_task",
         "canonical_dataset_task_members",
         ["task_id"],
     )
-    op.execute(_MEMBER.format(where="true"))
     op.execute(_INSERT_MEMBER.format(insert=_REFRESH_TASK))
     op.execute(_TRIGGERS)
+    # The triggers are live before the seed: a write that commits during this
+    # INSERT is kept by its trigger, and the seed never overwrites it.
+    op.execute(_MEMBER.format(where="true") + " ON CONFLICT (dataset_id, ordinal) DO NOTHING")
 
 
 def downgrade() -> None:

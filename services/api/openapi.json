@@ -10400,7 +10400,6 @@
               "format": "uuid",
               "type": "string"
             },
-            "maxItems": 500,
             "title": "Task Ids",
             "type": "array"
           }

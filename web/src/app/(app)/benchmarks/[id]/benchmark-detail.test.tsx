@@ -23,6 +23,11 @@ import { BenchmarkDetail } from "./benchmark-detail";
 const routerPush = vi.hoisted(() => vi.fn());
 const routerReplace = vi.hoisted(() => vi.fn());
 
+vi.mock("@/lib/zero-reads", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
+  useZeroCanonicalMemberPage: vi.fn(),
+}));
+
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: routerPush, replace: routerReplace }),
   useSearchParams: () => new URLSearchParams(window.location.search),
@@ -112,6 +117,7 @@ import {
 } from "./benchmark-detail.test-support";
 import { emitChange, installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
 import { revealInApp } from "@/lib/docs-reveal.test-support";
+import { useZeroCanonicalMemberPage } from "@/lib/zero-reads";
 
 /** A batch page as the server sends it when it has no totals to report. */
 const NO_RUN_TOTALS = { configurations: [], gradeCounts: {}, scoresUpdating: false, scoresStale: false } as const;
@@ -2341,6 +2347,34 @@ describe("BenchmarkDetail runs tab", () => {
    * per-task run counts on the Tasks view. A failed walk is reported there
    * rather than silently drawing every count as a dash.
    */
+  it("uses the successful batched counts and readiness for a replica page", /** The healthy counts path feeds the table and its blocked state. */ async () => {
+    const first = task(1);
+    vi.mocked(useZeroCanonicalMemberPage).mockReturnValue({
+      items: [{
+        datasetId: APEX_AGENTS_ID, ordinal: 0, taskId: first.id, taskDigest: first.digest,
+        org: first.org, name: first.name, title: first.title, domain: first.domain,
+        category: first.category, difficulty: first.difficulty, tags: [...first.tags],
+        appSlugs: [...first.appSlugs], primaryDomainKey: first.primaryDomainKey ?? null,
+        primaryCapabilityKey: first.primaryCapabilityKey ?? null, visibility: first.visibility ?? "benchmark",
+        provenance: first.provenance, state: first.state, version: first.version, digest: first.digest,
+        forkedFromDigest: null, createdAt: Date.parse(first.createdAt), searchText: first.title,
+      }],
+      total: 1, next: null,
+    });
+    vi.spyOn(datasetApi, "fetchBenchmarkTaskCounts").mockResolvedValue([{
+      taskId: first.id, runCount: 3, gradedTrialCount: 5,
+      runReadiness: { runnable: false, admission: "blocked", reason: "image unavailable" },
+      sourceBenchmark: null, forkOrigin: null,
+    }]);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });
+
+    renderDetail(APEX_AGENTS_ID);
+
+    expect(await screen.findByRole("button", { name: "5 graded trials" })).toBeInTheDocument();
+    expect(await screen.findByText(/image unavailable/)).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: `Select ${first.title}` })).not.toBeChecked();
+  });
+
   it("reports a failed membership walk on the task list", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
