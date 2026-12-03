@@ -536,7 +536,61 @@ describe("ComputeUsage", () => {
     // 2026-10's books are cached, so they show at once rather than after a load.
     url.search = new URLSearchParams("section=compute-usage&month=2026-10");
     reopen();
-    expect(await screen.findByRole("button", { name: "Close month" })).toBeEnabled();
+    await userEvent.click(await screen.findByRole("button", { name: "Close month" }));
+    const group = within(screen.getByRole("group", { name: "Confirm close" }));
+    expect(group.getByRole("button", { name: "Close 2026-10 permanently" })).toBeEnabled();
+    expect(group.getByRole("button", { name: "Cancel" })).toBeEnabled();
+  });
+
+  it("keeps a month's Close off when you leave and come back, while its close is in flight and after it succeeds", async () => {
+    /** Answers the close POST when the test says so. */
+    let answer: (value: Response) => void = () => undefined;
+    const posted = new Promise<Response>((resolve) => { answer = resolve; });
+    const fetchMock = serve(
+      base({
+        "GET /months": () =>
+          response({
+            months: [
+              { month: "2026-10", closed: false, ended: true, latest_usage_date: "2026-10-31" },
+              { month: "2026-09", closed: false, ended: true, latest_usage_date: "2026-09-30" },
+            ],
+            markup: MARKUP,
+          }),
+        "GET /months/2026-10": () => response(month("2026-10")),
+        "GET /months/2026-10/users": () => response([]),
+        "GET /months/2026-10/accuracy": () => response([]),
+        "GET /months/2026-10/cloud-run-days": () => response([]),
+        "POST /months/2026-09/close": () => posted,
+      }),
+    );
+    const { ui, client } = open();
+    const view = render(ui);
+    /** The page again under the same client, after the URL moved to *target*. */
+    const visit = async (target: string) => {
+      url.search = new URLSearchParams(`section=compute-usage&month=${target}`);
+      view.rerender(<QueryClientProvider client={client}><ComputeUsage /></QueryClientProvider>);
+      await screen.findByRole("button", { name: "Close month" });
+    };
+    /** 2026-09's confirm button, after opening its Close again. */
+    const confirm = async () => {
+      await userEvent.click(screen.getByRole("button", { name: "Close month" }));
+      return within(screen.getByRole("group", { name: "Confirm close" })).getByRole("button", { name: "Close 2026-09 permanently" });
+    };
+    await screen.findByRole("button", { name: "Close month" });
+    await visit("2026-09");
+    await screen.findByRole("button", { name: /^Amy/ });
+    await userEvent.click(await confirm());
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1));
+
+    await visit("2026-10");
+    await visit("2026-09");
+    expect(await confirm()).toBeDisabled();
+
+    answer(response({ ...CLOSE, invoice_month: "2026-09" }, 201));
+    await visit("2026-10");
+    await visit("2026-09");
+    expect(await confirm()).toBeDisabled();
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
   });
 
   it("offers no Close control for a month that has not ended", async () => {

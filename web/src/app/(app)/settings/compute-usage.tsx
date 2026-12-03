@@ -26,6 +26,7 @@ import {
 import {
   useCloseUsageMonth,
   useCloudRunDays,
+  useMonthCloseSent,
   useUsageAccuracy,
   useUsageAttempts,
   useUsageFeatures,
@@ -306,8 +307,8 @@ function ClosedMonth({ books }: { books: UsageMonth }) {
 function CloseMonth({ books }: { books: UsageMonth }) {
   const [confirming, setConfirming] = useState(false);
   const close = useCloseUsageMonth();
-  // A close that succeeded stays done until the stored month carries it, so it is not sent twice.
-  const closing = close.isPending || close.isSuccess;
+  // A close on its way or done stays so, even across month switches, until the stored month carries it.
+  const closing = useMonthCloseSent(books.month);
   if (!confirming) {
     return (
       <div className="border-t border-border pt-3">

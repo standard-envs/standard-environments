@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { keepPreviousData, type QueryKey, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, type QueryKey, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { usageMonthArgs } from "../../../services/zero/src/queries";
 import { MAX_TIMEOUT_MS } from "@/lib/timers";
@@ -225,11 +225,27 @@ export function useUsageAttempts(query: {
   });
 }
 
+/** The mutation key every month's close shares, so its state outlives the page's parts. */
+const CLOSE_KEY = [...computeUsageKeys.all, "close"] as const;
+
 /** Close a month, then refetch every compute usage query. */
 export function useCloseUsageMonth() {
   const queryClient = useQueryClient();
   return useMutation({
+    mutationKey: CLOSE_KEY,
     mutationFn: (month: string) => closeUsageMonth(month),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: computeUsageKeys.all }),
   });
+}
+
+/** Whether a close of *month* is on its way or has succeeded, read from the mutation cache
+ *  so leaving the month and coming back does not offer it again. */
+export function useMonthCloseSent(month: string): boolean {
+  const sent = useMutationState({
+    filters: {
+      mutationKey: CLOSE_KEY,
+      predicate: ({ state }) => state.variables === month && (state.status === "pending" || state.status === "success"),
+    },
+  });
+  return sent.length > 0;
 }
