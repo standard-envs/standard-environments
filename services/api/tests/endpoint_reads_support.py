@@ -3,6 +3,7 @@ keeps a secret until a refusal deletes it."""
 
 from __future__ import annotations
 
+import operator
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from contextlib import asynccontextmanager
 from typing import Any
@@ -14,6 +15,17 @@ from ge_api.db.tables import ModelEndpoint
 from ge_core.ports.secrets import SecretNotFound
 
 _UNSET: Any = object()
+
+
+def _added(column: Any, clause: Any) -> int | None:
+    """The integer added to *column*, when the clause adds an integer to it."""
+    if getattr(clause, "operator", None) is not operator.add:
+        return None
+    name = column if isinstance(column, str) else getattr(column, "key", None)
+    if getattr(getattr(clause, "left", None), "key", None) != name:
+        return None
+    added = getattr(getattr(clause, "right", None), "effective_value", None)
+    return added if type(added) is int else None
 
 
 def _asked(statement: Any) -> str:
@@ -83,6 +95,7 @@ class AskedSession:
         self.loaded: dict[str, Any] = {}
         self.added: list[Any] = []
         self.assigned: list[str] = []
+        self.increments: dict[str, int] = {}
         self._on_refresh = on_refresh
 
     def _remember(self, value: Any) -> None:
@@ -104,9 +117,13 @@ class AskedSession:
     async def execute(self, statement: Any, *_args: object, **_kwargs: object) -> _Rows:
         """Apply an update, and return no rows for a lock or an insert."""
         if isinstance(statement, sa.Update):
-            # A column + 1 compiles to a suffixed bind, so the name is kept here.
-            for column in statement._values or {}:
-                self.assigned.append(column if isinstance(column, str) else column.key)
+            # A column + 1 compiles to a suffixed bind, so the added integer is kept.
+            for column, clause in (statement._values or {}).items():
+                name = column if isinstance(column, str) else column.key
+                self.assigned.append(name)
+                added = _added(column, clause)
+                if added is not None:
+                    self.increments[name] = added
             self._apply(statement)
         return _Rows(())
 

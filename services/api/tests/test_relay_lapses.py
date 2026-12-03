@@ -1629,7 +1629,7 @@ async def test_a_routing_edit_clears_the_probe_and_the_judge_mark() -> None:
     assert model.quantization is None
     assert model.quantization_unrecognized is False
     assert model.rejected_quantization_digest is None
-    assert "studio_loaded_facts_version" in session.assigned
+    assert session.increments.get("studio_loaded_facts_version") == 1
 
 
 async def test_certify_refuses_a_revoked_endpoint() -> None:
