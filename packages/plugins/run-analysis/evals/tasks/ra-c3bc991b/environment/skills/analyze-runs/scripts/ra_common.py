@@ -108,6 +108,22 @@ METHOD_LINES = {
 #: A line shaped like a tier, rating or keyed bullet, indented or with an empty key; one no pattern
 #: above reads is refused, never dropped.
 KEY_LINE_SHAPE = re.compile(r"^ {0,3}(?:- \*\*Tier \d|\| [^|]*\(`[^`]*`\) \||- `[^`]*`)", re.M)
+#: A Markdown code fence: up to three spaces in, then three or more backticks or tildes.
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+def in_fence(lines: list[str]) -> list[bool]:
+    """Whether each of *lines* is a fence or code inside one; a block closes only on a bare fence of its
+    opener's character at least as long, so a `~~~` line inside a backtick block is code."""
+    fence, out = "", []
+    for line in lines:
+        mark = FENCE.match(line)
+        out.append(bool(fence or mark))
+        if fence and mark and mark.group(1).startswith(fence) and not line.strip().strip(fence[0]):
+            fence = ""
+        elif not fence and mark:
+            fence = mark.group(1)
+    return out
 
 
 def method_section(text: str, heading: str | None) -> tuple[int, str]:
@@ -126,7 +142,8 @@ def method_section(text: str, heading: str | None) -> tuple[int, str]:
 def diagnosis() -> dict[str, Any]:
     """The Task QA keys (issue #2341) read from the shared METHOD.md, which alone states them, for ra_check; refused
     when a kind is missing, a key repeats or goes unread, rule 2 names no rating, or the gap bands do not join."""
-    text = shared_file("failure-analysis", "METHOD.md")
+    lines = shared_file("failure-analysis", "METHOD.md").split("\n")
+    text = "\n".join("" if code else line for line, code in zip(lines, in_fence(lines), strict=True))
     found: dict[str, list[Any]] = {}
     read: set[int] = set()
     for kind, (heading, pattern) in METHOD_LINES.items():
