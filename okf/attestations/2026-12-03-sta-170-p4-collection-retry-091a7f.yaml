@@ -69,3 +69,16 @@
   status: pass
   method: "Read that clause against results._read_trial_results (grader_tree from batch_job_dir's <job_dir>/<phase>/jobs/<job_id> layout, copy_source) and batch_evidence.agent_phase_trial_dir; test_only_an_agent_tree_judges_a_batch_trial_by_its_own_folder fails its grader case before and passes after. The rest of the note was not re-read."
   details: "STA-170 P4 local review (2026-12-03): a grader trial whose agent phase cannot be found is not judged for a lost copy, since its own folder holds no copy of the agent's."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-170-p4-collection-retry"
+  at: "2026-12-03T17:53:20.957891Z"
+  kind: reread
+  status: pass
+  method: "Read the added clause against results._read_trial_results (lost now requires evidence.authority != absent, which batch_evidence and evidence.py set only for trial_cancelled) and the ingest path that deletes a cancelled trial's rewards; test_a_cancelled_batch_grader_is_not_judged_by_its_agent_phase_copy fails before the change and passes after. The rest of the note was not re-read."
+  details: "STA-170 P4 review round 3 (2026-12-03): a cancelled trial is not judged for a lost copy, since its cancellation is its outcome."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-170-p4-collection-retry"
+  at: "2026-12-03T17:53:22.487504Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because docs_seed/retry-and-rerun.json changed (one clause added to the collection-failed paragraph). Searched the body for artifact_collection_failed, retry-and-rerun and cancelled trial; the one hit is the USER_PAID_REASONS payer row, unchanged. Not re-read."

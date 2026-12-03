@@ -741,7 +741,8 @@ def _read_trial_results(
         # missing source copy before any verifier runs (_validate_artifact_coverage),
         # so that grader's only exception is the RegradeError (STA-170 P4 ruling).
         lost = (
-            copy_source is not None
+            evidence.authority != "absent"  # cancellation owns its outcome
+            and copy_source is not None
             and not has_any_rewards(payload)
             and collection_lost(*copy_source)
         )

@@ -260,3 +260,30 @@ def test_a_batch_grader_judges_the_copy_by_its_resolved_agent_phase(
     )
 
     assert _lost(root) is True
+
+
+def test_a_cancelled_batch_grader_is_not_judged_by_its_agent_phase_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cancellation owns a cancelled trial's outcome even when its agent phase lost
+    the copy, so Retry failed never reruns cancelled work (review on #3359)."""
+    job = tmp_path / "job"
+    root = job / "grader" / "jobs" / "j1"
+    cancelled = {"exception_type": "CancelledError", "exception_message": ""}
+    payload = _payload(exception_info=cancelled)
+    grader = root / "widget__lost"
+    grader.mkdir(parents=True)
+    (grader / "result.json").write_text(json.dumps(payload))
+    agent_trial = job / "agent" / "jobs" / "j0" / "widget__lost"
+    (agent_trial / "artifacts").mkdir(parents=True)
+    (agent_trial / "artifacts" / "manifest.json").write_text(json.dumps([_FAILED_APP]))
+    monkeypatch.setattr(results, "batch_job_dir", lambda _: job)
+    monkeypatch.setattr(results, "agent_phase_window", lambda _: None)
+    monkeypatch.setattr(results, "agent_phase_result", lambda _: _payload())
+    monkeypatch.setattr(results, "agent_phase_trial_dir", lambda _: agent_trial)
+    reason = FilesystemEvidence("absent", "trial_cancelled", False)
+    monkeypatch.setattr(
+        results, "inspect_batch_runs", lambda *a, **k: {UUID(payload["id"]): reason}
+    )
+
+    assert _lost(root) is False
