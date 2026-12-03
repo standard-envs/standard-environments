@@ -127,7 +127,7 @@ def _rows(
 
 
 def _session(rows: SimpleNamespace, *, lost: str | None = None) -> Any:
-    """A session holding *rows*' stored rows, except the one named *lost*; its `held`
+    """A session holding the stored rows of *rows* except the one named *lost*; `held`
     maps each model to the rows it finds."""
     found = {
         "analysis": (TrialAnalysis, rows.job.job_id, rows.analysis),

@@ -200,7 +200,7 @@ async def test_an_unfinished_trial_is_refused() -> None:
 async def test_a_source_without_retained_outputs_is_refused_before_the_lock(
     trial_fields, source_fields
 ) -> None:
-    """A trial with no source job, a purged one, or one with no outputs is refused as
+    """A trial whose source job is missing, purged or without outputs is refused as
     artifact-unavailable, without taking the advisory lock."""
     scene = _scene(source_fields=source_fields, **trial_fields)
 
@@ -368,8 +368,8 @@ async def test_a_running_key_analysis_is_returned_when_the_same_key_is_chosen(
 
 
 async def test_a_model_must_be_known_to_queue(monkeypatch) -> None:
-    """With no model asked for, recorded on the trial or kept by an earlier analysis,
-    the launch is refused with the model-unknown code."""
+    """A launch is refused with the model-unknown code when no model is asked for,
+    recorded on the trial or kept by an earlier analysis."""
     _admission(monkeypatch)
     scene = _scene(resolved_model_name=None, model_name=None)
 
