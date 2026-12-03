@@ -11,6 +11,14 @@ from typing import Any
 TOKEN = re.compile(r'#[^\n]*|"""(?:\\"""|(?!""")[\s\S])*"""|"(?:\\.|[^"\\])*"|\.\.\.|[A-Za-z_]\w*|[{}()]')
 #: The object types a fragment may name here; one on any other type is not something this cut can judge.
 OBJECTS = ("Repository", "PullRequest", "User", "Bot", "Organization", "Mannequin", "EnterpriseUserAccount")
+#: Fields of an object type, or a list of one, that the fake serves; GraphQL refuses one picked with no selection
+#: by its type, so it is refused here whatever it holds, a null `parent` or an empty `nodes` included.
+OBJECT_FIELDS = frozenset(
+    {"author", "authors", "comments", "commit", "commits", "createPullRequest", "defaultBranchRef"}
+    | {"headRepositoryOwner", "nodes", "owner", "pageInfo", "parent", "pullRequest", "pullRequests"}
+    | {"reactionGroups", "repository", "resolveReviewThread", "reviewThreads", "reviews", "thread", "user"}
+    | {"users", "viewer"}
+)
 #: One selected field or fragment: ("field", name, selection), ("on", type, selection) or ("spread", name, None).
 Pick = tuple[str, str, Any]
 
@@ -138,7 +146,7 @@ def selects(picks: list[Pick] | None, *path: str) -> bool:
 
 def cut(data: Any, picks: list[Pick] | None, fragments: dict[str, tuple[str, list[Pick]]]) -> Any:
     """`data` with only the selected fields; a fragment applies where `__typename` is its type. A callable value
-    is called with the picks under its field, only when the answer holds it; an object with none is refused."""
+    is called with the picks under its field, only when the answer holds it; an object field picked bare is refused."""
     if isinstance(data, list):
         return [cut(item, picks, fragments) for item in data]
     if not isinstance(data, dict):
@@ -158,6 +166,8 @@ def cut(data: Any, picks: list[Pick] | None, fragments: dict[str, tuple[str, lis
                 out = _merged(out, cut(data, inner, fragments))
         elif name not in data:
             raise NoSuchField(name)
+        elif inner is None and name in OBJECT_FIELDS:
+            raise NoSelection(f"Field {name!r} of an object type must have selections")
         else:
             value = data[name]
             found = cut(value(inner) if callable(value) else value, inner, fragments)
