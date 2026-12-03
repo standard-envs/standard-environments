@@ -70,12 +70,17 @@ test("a rule body splits into declarations at semicolons outside strings and cal
   ]);
 });
 
-/** Checks a brace inside a string or comment neither opens nor closes a rule, so a rule showing "Harbor {}" is read whole and reported. */
-test("a brace inside a string or comment leaves its rule whole", () => {
+/** Checks a brace inside a string, comment or unquoted `url()` neither opens nor closes a rule, so a rule showing "Harbor {}" is read whole and reported. */
+test("a brace inside a string, comment or unquoted url() leaves its rule whole", () => {
   const css = 'footer::after { content: "Harbor {}" } /* { */ .x { /* } */ content: "{" }';
   assert.deepEqual(styleRules(css), [
     { selectors: ["footer::after"], body: ' content: "Harbor {}" ' },
     { selectors: [".x"], body: ' /* } */ content: "{" ' },
+  ]);
+  assert.deepEqual(styleRules('a { background: url(x}y) } b { background: URL( x\\){y ) } c { background: url("z)}") }'), [
+    { selectors: ["a"], body: " background: url(x}y) " },
+    { selectors: ["b"], body: " background: URL( x\\){y ) " },
+    { selectors: ["c"], body: ' background: url("z)}") ' },
   ]);
   const page = ["x.html", '<html><body><footer><a href="/x">x</a></footer></body></html>'];
   assert.deepEqual(footerReach(harborAim, css, [page]), ["x.html: footer::after"]);
@@ -171,12 +176,12 @@ test("a footer button rule limited to resting links or to one theme is reported"
   assert.deepEqual(footerReach(buttonAim, css, [page]), ["x.html: footer a:not(:hover)", 'x.html: :root[data-theme="dark"] footer nav a']);
 });
 
-/** Checks footerReach reads a link state, `:not(`, pseudo-element or skipped `:first-line` written in any case, and leaves a `::` or
- * state name inside a selector's string, or an escaped `:` in a class name, as written. */
+/** Checks footerReach reads a link state, `:not(`, pseudo-element or skipped `:first-line` written in any case, and leaves a `::`, comma
+ * or state name inside a selector's string, or an escaped `:` in a class name, as written. */
 test("a footer rule's state names are read in any case, and its strings and escapes as written", () => {
-  const css = 'footer a:HOVER { padding: 4px } footer a:NOT(:Hover) { padding: 4px } footer a[title*="::"] { padding: 4px } footer a[title^=":hover"] { padding: 4px } .x\\:hover { padding: 4px } footer a:FIRST-LINE { padding: 4px }';
-  const page = ["x.html", '<html><body><footer><a href="/x" title=":hover::b" class="x:hover">x</a></footer></body></html>'];
-  assert.deepEqual(footerReach(buttonAim, css, [page]), ["x.html: footer a:HOVER", "x.html: footer a:NOT(:Hover)", 'x.html: footer a[title*="::"]', 'x.html: footer a[title^=":hover"]', "x.html: .x\\:hover"]);
+  const css = 'footer a:HOVER { padding: 4px } footer a:NOT(:Hover) { padding: 4px } footer a[title*="::"] { padding: 4px } footer a[title^=":hover"] { padding: 4px } .x\\:hover { padding: 4px } footer a:FIRST-LINE { padding: 4px } footer a[title*=","] { padding: 4px } footer { a[title$="b,c"] { padding: 4px } } footer :is(nav, a[title*=","]) { padding: 4px }';
+  const page = ["x.html", '<html><body><footer><a href="/x" title=":hover::b,c" class="x:hover">x</a></footer></body></html>'];
+  assert.deepEqual(footerReach(buttonAim, css, [page]), ["x.html: footer a:HOVER", "x.html: footer a:NOT(:Hover)", 'x.html: footer a[title*="::"]', 'x.html: footer a[title^=":hover"]', "x.html: .x\\:hover", 'x.html: footer a[title*=","]', 'x.html: :is(footer) a[title$="b,c"]', 'x.html: footer :is(nav, a[title*=","])']);
   assert.deepEqual(footerReach(harborAim, 'footer a::BEFORE { content: "Harbor" }', [page]), ["x.html: footer a::BEFORE"]);
 });
 

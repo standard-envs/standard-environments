@@ -58,14 +58,17 @@ function nestedIn(selector, parents) {
   return out === selector ? `${is} ${selector}` : out;
 }
 
-/** Cuts a selector list at commas outside parentheses and trims each selector. */
+/** Cuts a selector list at commas outside parentheses, strings and escapes, and trims each selector. */
 function selectorList(list) {
   const selectors = [""];
   let depth = 0;
-  for (const char of list) {
-    if (char === "," && depth === 0) selectors.push("");
-    else selectors[selectors.length - 1] += char;
-    depth += char === "(" ? 1 : char === ")" ? -1 : 0;
+  for (let i = 0; i < list.length; i++) {
+    const end = Math.max(quotedEnd(list, i), i);
+    const part = list.slice(i, end + 1);
+    if (part === "," && depth === 0) selectors.push("");
+    else selectors[selectors.length - 1] += part;
+    depth += part === "(" ? 1 : part === ")" ? -1 : 0;
+    i = end;
   }
   return selectors.map(/** Trims one selector. */ (selector) => selector.trim());
 }
@@ -181,10 +184,18 @@ function stringEnd(value, at) {
   return Math.min(i, value.length);
 }
 
-/** Finds the last character of the string or escaped character that starts at `at`, or -1 when neither starts there. */
+/** An unquoted `url(`, which CSS reads to its `)` as one token, so a brace, comma or `;` inside it is text. */
+const BARE_URL = /url\(\s*[^\s"')]/iy;
+
+/** Finds the last character of the string, escaped character or unquoted `url()` that starts at `at`, or -1 when none starts there. */
 function quotedEnd(text, at) {
   if (text[at] === "\\") return at + 1;
-  return text[at] === '"' || text[at] === "'" ? stringEnd(text, at) : -1;
+  if (text[at] === '"' || text[at] === "'") return stringEnd(text, at);
+  BARE_URL.lastIndex = at;
+  if (!BARE_URL.test(text)) return -1;
+  let i = at + 4;
+  while (i < text.length && text[i] !== ")") i += text[i] === "\\" ? 2 : 1;
+  return Math.min(i, text.length);
 }
 
 /** Drops each string and escaped character from a selector or value, leaving the names and calls CSS reads in it. */
@@ -303,7 +314,6 @@ export function drawsBox([property, value], button) {
   const line = /var\(|^(inherit|revert|revert-layer)$/.test(value) || parts.some(/** Finds a style that draws a line. */ (part) => /^(solid|dashed|dotted|double|groove|ridge|inset|outset)$/.test(part));
   if (shorthand && (!line || parts.some(/** Finds a zero width or a none or hidden style. */ (part) => ZERO.test(part) || /^(none|hidden)$/.test(part)))) return false;
   if (button(value)) return true;
-  // A border's width or color, or a background's position or size, paints nothing by itself, so only these properties count.
   if (!/^(background(-(color|image))?|padding(-[\w-]+)?|border(-(top|right|bottom|left|block|inline)(-(start|end))?)?(-style)?)$/.test(property)) return false;
   return !parts.every(/** Tells whether one part draws nothing. */ (part) => ZERO.test(part) || /^(none|hidden|transparent|#[\da-f]{3}0|#[\da-f]{6}00)$/.test(part));
 }
