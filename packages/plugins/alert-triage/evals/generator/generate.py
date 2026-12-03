@@ -175,7 +175,7 @@ def _copy(root: Path, path: Path) -> None:
 
 def world_layout(root: Path, case: Path, source: Path | None) -> Path:
     """Lay the sidecar's build context at `root` as the repo has it: the world's modules and the files it reads for
-    `case`, and with `source` the one-commit copy of the case's commit; returns the entrypoint."""
+    `case`, and with `source` the one-commit copies of its commit and its lock's git sources; returns the entrypoint."""
     # Review (bot, 2026-12-02), not changed: the layout is byte copies of repo files, held to them by the generator
     # test, so a finding on a copy (a long comment in the Terraform grant) belongs to its source, never the copy.
     for path in sorted(WORLD.rglob("*")):
@@ -185,7 +185,10 @@ def world_layout(root: Path, case: Path, source: Path | None) -> Path:
         _copy(root, path)
     if source is not None:
         commit = tomllib.loads((case / "case.toml").read_text(encoding="utf-8"))["repository"]["commit"]
-        world.shallow_copy(root / sidecar.SOURCE.name, "main", source, commit)
+        bare = root / sidecar.SOURCE.name
+        world.shallow_copy(bare, "main", source, commit)
+        for repo, pins in world.pinned(bare, "main", case.name).items():  # the lock's git sources, served too
+            world.copy_pins(bare, source, repo, pins)
     return root / (WORLD / "sidecar.py").relative_to(REPO_ROOT)
 
 
@@ -541,14 +544,27 @@ def _stage(b: dict[str, Any], plugin_: Plugin, slug: str, stage: Path, source: P
 
 
 def _holds(copy: Path, slug: str) -> bool:
-    """Whether `copy` is a repository whose `main` is the case's commit, so a run without --source may keep it."""
+    """Whether `copy` is a repository whose `main` is the case's commit and that holds every commit its uv.lock pins,
+    so a run without --source may keep it."""
     if not copy.is_dir():
         return False
     commit = tomllib.loads((CASES / slug / "case.toml").read_text(encoding="utf-8"))["repository"]["commit"]
     env = {"PATH": os.environ.get("PATH", ""), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
     argv = ["git", "--git-dir", str(copy), "rev-parse", "--verify", "-q", "main^{commit}"]
     done = subprocess.run(argv, env=env, capture_output=True, text=True)
-    return done.returncode == 0 and done.stdout.strip() == commit
+    if done.returncode or done.stdout.strip() != commit:
+        return False
+    kept = subprocess.run(
+        ["git", "--git-dir", str(copy), "for-each-ref", "--format=%(refname)", world.PINS],
+        env=env,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+    # Review (bot, 2026-12-03), not changed: only `copy_pins` writes `refs/pins/<sha>`, by fetching that sha, so a
+    # ref's name is its commit; `main` alone is compared by commit, since its name says nothing about it.
+    return {sha for pins in world.pinned(copy, "main", slug).values() for sha in pins} <= {
+        ref.removeprefix(f"{world.PINS}/") for ref in kept
+    }
 
 
 @contextlib.contextmanager

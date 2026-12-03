@@ -30,6 +30,7 @@ from step_world import step_module
 from ge_core.plugin_step import StepContext
 
 world_builder = world_module("world")
+pytestmark = pytest.mark.usefixtures("no_pin_copy")
 Call = world_module("exchange").Call
 world_server = world_module("server")
 serve = world_server.serve

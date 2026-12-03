@@ -21,6 +21,7 @@ from at_support import PLUGIN, REPO_ROOT, generator, send_to_loopback, world_mod
 from step_world import step_module
 
 world_builder = world_module("world")
+pytestmark = pytest.mark.usefixtures("no_pin_copy")
 sidecar_module = world_module("sidecar")
 SignIn = world_module("fake_google_sign_in").GoogleSignIn
 SecretManager = world_module("fake_secret_manager").SecretManager
@@ -30,6 +31,11 @@ SLUG = "dependency-bump"
 CASE = PLUGIN / "evals" / "generator" / "cases" / SLUG
 PROJECT = "general-envs-poc-20260824"
 CLOUD = "https://www.googleapis.com/auth/cloud-platform"
+#: Runs the entrypoint (the first argument) as a script with the lock's git sources unread, as `no_pin_copy` does here.
+WITHOUT_PINS = (
+    "import os, runpy, sys; sys.path.insert(0, os.path.dirname(sys.argv[1])); import world; "
+    "world.pinned = lambda *_: {}; sys.argv[:] = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+)
 
 
 def layout(root: Path) -> Path:
@@ -44,7 +50,19 @@ class Running:
     def __init__(self, tmp: Path, entry: Path) -> None:
         """Start `serve` with every port picked by the system, and read the line it prints once ready."""
         self.entry, self.out, self.trust, self.keys = entry, tmp / "world", tmp / "trust", tmp / "keys"
-        argv = [sys.executable, str(entry), "serve", "--case", SLUG, "--port", "0", "--control", "0"]
+        argv = [
+            sys.executable,
+            "-c",
+            WITHOUT_PINS,
+            str(entry),
+            "serve",
+            "--case",
+            SLUG,
+            "--port",
+            "0",
+            "--control",
+            "0",
+        ]
         argv += ["--out", str(self.out), "--trust", str(self.trust), "--keys", str(self.keys)]
         self.process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         assert self.process.stdout is not None

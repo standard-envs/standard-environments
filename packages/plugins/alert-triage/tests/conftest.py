@@ -11,6 +11,18 @@ if str(GRAPH) not in sys.path:
     sys.path.insert(0, str(GRAPH))
 
 
+# Review (headless, 2026-12-03), not changed: `test_eval_world_sources.py` runs the real `pinned` and `copy_pins`
+# through `build` and `world_layout`. These suites test other behavior on case commits whose pinned objects, from a
+# private repository, this one does not hold.
+@pytest.fixture
+def no_pin_copy(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The world reads no git source from a case's uv.lock, whose pinned commits this repository does not hold;
+    `test_eval_world_sources.py` copies them for real."""
+    from at_support import world_module
+
+    monkeypatch.setattr(world_module("world"), "pinned", lambda *_: {})
+
+
 @pytest.fixture
 def run_dir(tmp_path: Path) -> Path:
     """A folder for one run's files."""

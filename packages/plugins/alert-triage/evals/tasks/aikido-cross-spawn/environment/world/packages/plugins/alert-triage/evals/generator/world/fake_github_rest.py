@@ -50,10 +50,12 @@ class GithubRest:
         clock: Callable[[], float] = time.time,
         git: Git | None = None,
         reviews: bool = False,
+        read_only: Sequence[str] = (),
     ) -> None:
-        """Hold the App's public key, each installation's repositories and each sign-in's account; with `git`, the
-        git server's reads, it answers what `gh` asks, and with `reviews` Codex reviews each pushed head."""
+        """Hold the App's public key, each installation's repositories and each sign-in's account. `git` (the git
+        server's reads) makes it answer `gh`, `reviews` has Codex review each head, a sign-in reads `read_only`."""
         self._log = log
+        self._read_only = frozenset(read_only)
         self._app_id = app_id
         self._public_key = public_key
         self._installations = {number: list(repos) for number, repos in installations.items()}
@@ -173,6 +175,11 @@ class GithubRest:
         with self._lock:
             token, user = self._tokens.get(secret), self._users.get(secret)
             if user is not None:
+                # Review (headless, 2026-12-03), not changed: only a sign-in reads these, since the gate's `uv run`
+                # fetches with the fixer's sign-in and an App token reaches only the repositories it was minted
+                # for, as on GitHub. uv asks for the lock's own URL, so its case is the key, as the target's is.
+                if repo in self._read_only:
+                    return "read"
                 return "write" if repo.split("/")[0] == user["login"] else "none"
             if token is None or self._clock() >= token["expiry"]:
                 return None
