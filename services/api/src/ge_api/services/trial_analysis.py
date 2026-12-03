@@ -373,9 +373,8 @@ async def enqueue_trial_analysis(
                 if catalogs is None:
                     raise TrialAnalysisRefused("Model catalog is unavailable.")
                 selected_credential_id = credential_id or source_route.credential_id
-                # Review finding shown invalid: a BYOK route always names a credential
-                # (`is_byok` is `credential_id is not None`), so this never fires.
-                # A cast would hide a broken invariant; the assert fails loudly.
+                # A BYOK route always names a credential (`is_byok` is
+                # `credential_id is not None`); a cast would hide a broken invariant.
                 assert selected_credential_id is not None
                 intent = await _litellm_byok_intent(
                     session,
