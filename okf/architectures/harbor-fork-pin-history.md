@@ -925,6 +925,8 @@ did not move, and RewardKit is unchanged.
   `fc9e9889` and passes on `be2359de`.
 - `test_two_starts_take_the_host_lock_in_turn_and_disjoint_cores` in the same file starts two
   environments at once and fails if either picks its cores or runs `up` without the host flock.
-  The file is a `HARBOR_READERS` row, so a pin move runs it.
+  `test_a_task_that_leaves_pin_cpus_unset_starts_main_unpinned` fails if a task without the
+  field gets a `cpuset` or its start reads other containers' cores. The file is a
+  `HARBOR_READERS` row, so a pin move runs it.
 - The alert-triage eval turns the field on, and its generator sizes `main` to the Batch lane's
   default machine type ([alert-triage.md](alert-triage.md)).

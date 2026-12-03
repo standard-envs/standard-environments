@@ -71,3 +71,24 @@
   status: pass
   method: "Re-read 'Moving this repo's pin' (the reader count and the table) against HARBOR_READERS in scripts/run_touched_tests.py, fifteen entries, and the docstrings of test_harbor_pin_cpus.py's two tests; the rest of the runbook was not re-read."
   details: "The hook runs fifteen readers on a uv.lock change; the table gains test_harbor_pin_cpus.py."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/sta-353-trial-cpu-view"
+  at: "2026-12-03T22:21:37.056857Z"
+  kind: reread
+  status: pass
+  method: "Review round 3: re-read the Current pin line against packages/ge-core/tests/test_harbor_pin_cpus.py, where test_the_pin_pins_main_to_the_cpus_ge_gives_it now lives; the rest of the note was not re-read."
+  details: "The current-pin note names test_harbor_pin_cpus.py instead of test_harbor_pin.py."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/sta-353-trial-cpu-view"
+  at: "2026-12-03T22:21:38.599869Z"
+  kind: reread
+  status: pass
+  method: "Review round 3: re-read the 2026-12-03 section's test bullets against the three tests in packages/ge-core/tests/test_harbor_pin_cpus.py and Harbor's _cpus_to_pin, which returns None when pin_cpus is unset; the rest of the note was not re-read."
+  details: "The bullet names the default-off test: a task without pin_cpus keeps its quota, gets no cpuset and reads no other container's cores."
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-353-trial-cpu-view"
+  at: "2026-12-03T22:21:40.317627Z"
+  kind: reread
+  status: pass
+  method: "Re-read the test_harbor_pin_cpus.py table row against the module's three test docstrings; the rest of the runbook was not re-read."
+  details: "The row adds the default-off failure: a task that leaves pin_cpus unset gets a cpuset."

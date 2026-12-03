@@ -31,6 +31,33 @@ def _environment_class(environment: str) -> Any:
     return getattr(importlib.import_module(f"ge_core.harbor.{module}"), name)
 
 
+def _faked_environment(
+    environment: str, tmp_path: Path, session: str, config: dict[str, Any]
+) -> Any:
+    """A GE environment on a faked 12-CPU engine, with every start step stubbed except
+    the core pick and Compose, which each test fakes itself."""
+    paths = TrialPaths(tmp_path / session)
+    paths.mkdir()
+    env = _environment_class(environment)(
+        environment_dir=tmp_path,
+        environment_name="pin",
+        session_id=session,
+        trial_paths=paths,
+        task_env_config=EnvironmentConfig.model_validate(config),
+    )
+    env._engine_output = AsyncMock(return_value="12")
+    env._validate_daemon_mode = MagicMock()
+    for step in (
+        "_validate_image_os",
+        "_wait_until_compose_exec_ready",
+        "_apply_egress_control_bypass",
+        "ensure_dirs",
+        "_upload_environment_dir_after_start",
+    ):
+        setattr(env, step, AsyncMock())
+    return env
+
+
 @pytest.mark.parametrize("environment", ENVIRONMENTS)
 @pytest.mark.parametrize(
     ("vm_cpus", "pinned"),
@@ -104,16 +131,8 @@ async def test_two_starts_take_the_host_lock_in_turn_and_disjoint_cores(
 
     async def start(session: str) -> None:
         """Start one environment on a faked engine, logging each pick and `up`."""
-        paths = TrialPaths(tmp_path / session)
-        paths.mkdir()
         config = {"docker_image": "ubuntu:24.04", "cpus": 4, "pin_cpus": True}
-        env = _environment_class(environment)(
-            environment_dir=tmp_path,
-            environment_name="pin",
-            session_id=session,
-            trial_paths=paths,
-            task_env_config=EnvironmentConfig.model_validate(config),
-        )
+        env = _faked_environment(environment, tmp_path, session, config)
 
         async def pinned_cpusets() -> list[str]:
             """The engine's view: every container whose `up` has finished."""
@@ -129,18 +148,8 @@ async def test_two_starts_take_the_host_lock_in_turn_and_disjoint_cores(
                 running.append(override["services"]["main"]["cpuset"])
             return MagicMock()
 
-        env._engine_output = AsyncMock(return_value="12")
         env._pinned_cpusets = pinned_cpusets
         env._run_docker_compose_command = compose
-        env._validate_daemon_mode = MagicMock()
-        for step in (
-            "_validate_image_os",
-            "_wait_until_compose_exec_ready",
-            "_apply_egress_control_bypass",
-            "ensure_dirs",
-            "_upload_environment_dir_after_start",
-        ):
-            setattr(env, step, AsyncMock())
         await env.start(force_build=False)
 
     await asyncio.gather(start("a"), start("b"))
@@ -149,3 +158,30 @@ async def test_two_starts_take_the_host_lock_in_turn_and_disjoint_cores(
     second = "b" if first == "a" else "a"
     assert events == [(first, "pick"), (first, "up"), (second, "pick"), (second, "up")]
     assert running == ["0-1", "2-5", "6-9"]
+
+
+@pytest.mark.parametrize("environment", ENVIRONMENTS)
+async def test_a_task_that_leaves_pin_cpus_unset_starts_main_unpinned(
+    environment: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With `pin_cpus` unset, main keeps its CPU quota with no `cpuset` and the start
+    reads no other container's cores, so a task without the field runs as before."""
+    monkeypatch.setattr(docker_module, "CPUSET_LOCK_PATH", tmp_path / "cpuset.lock")
+    monkeypatch.delenv(CONTAINER_CPUS_ENV, raising=False)
+    config = {"docker_image": "ubuntu:24.04", "cpus": 4}
+    env = _faked_environment(environment, tmp_path, "unset", config)
+    env._pinned_cpusets = AsyncMock(return_value=["0-1"])
+    mains: list[dict[str, Any]] = []
+
+    async def compose(command: list[str], *args: Any, **kwargs: Any) -> MagicMock:
+        """Fake Compose: `up` records main's resources from the override it is given."""
+        if command[0] == "up":
+            override = yaml.safe_load(env._resources_compose_path.read_text())
+            mains.append(override["services"]["main"])
+        return MagicMock()
+
+    env._run_docker_compose_command = compose
+    await env.start(force_build=False)
+
+    assert [(main.get("cpus"), "cpuset" in main) for main in mains] == [(4.0, False)]
+    env._pinned_cpusets.assert_not_awaited()
