@@ -35,17 +35,21 @@ def _sql(statement: Any) -> str:
 
 
 async def test_a_phases_disk_peak_is_stored_with_its_measurement():
-    """The sampler's peak reaches `compute_usage_measurements`, where the next launch
-    of the task reads it."""
+    """A Batch job's peak reaches `compute_usage_measurements` under its task's digest,
+    the key the task's next launch reads it by."""
     session = AsyncMock()
+    session.get.return_value = SimpleNamespace(
+        harbor_job_config=CONFIG, source_agent_job_id=None
+    )
     attempt: Any = SimpleNamespace(
-        attempt_id=uuid4(), subject_kind="plugin_run", subject_id="x"
+        attempt_id=uuid4(), subject_kind="job", subject_id=str(uuid4())
     )
     await metering._record_measurement(
         session, attempt, PhaseUsage(disk_used_gib=31, disk_peak_gib=49)
     )
     insert = session.execute.await_args.args[0]
     params = insert.compile(dialect=postgresql.dialect()).params
+    assert params["task_digest"] == TASK
     assert (params["disk_used_gib"], params["disk_peak_gib"]) == (31, 49)
 
 
