@@ -44,6 +44,10 @@ def test_python_shards_cover_every_configured_suite_exactly_once():
     gate_roots = [str(root.relative_to(ROOT)) for root in surface_map.test_roots(ROOT)]
     expected = runnable(gate_roots)
     assert runnable(roots) <= expected
+    plugins = [
+        str(path.relative_to(ROOT)) for path in ROOT.glob("packages/plugins/*/tests")
+    ]
+    assert runnable(plugins) <= expected
     selected = []
     for shard in matrix:
         selected.extend(

@@ -39,6 +39,8 @@ FULL_MATRIX = (
             "packages/ge-cloud-run-identity packages/ge-okf services/orchestrator cli"
         ),
     },
+    # CI's 60 s per-test limit, which the hook does not set, needs no override here:
+    # the slowest plugin tests took 34 s and 20 s under CI's flags (2026-12-03, Mac).
     {"surface": "plugins", "paths": PLUGIN_ROOTS},
 )
 
