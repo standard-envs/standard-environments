@@ -4,7 +4,7 @@ job, trial and tree builders."""
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
@@ -45,51 +45,6 @@ CLEAR = {
     "validity_gate_runs.draft_revision_id": None,
     "draft_quality_check_runs.revision_id": None,
 }
-
-
-def _column(statement: Any) -> str:
-    """The "table.column" a select reads, or just the table for a whole-row select."""
-    entity = statement.column_descriptions[0]["expr"]
-    if isinstance(entity, type):
-        return cast(Any, entity).__tablename__
-    return str(next(iter(statement.selected_columns)))
-
-
-def _db(
-    *,
-    scalar: dict[str, Any] | None = None,
-    scalars: dict[str, Any] | None = None,
-    get: dict[Any, Any] | None = None,
-    chain: list[Any] | None = None,
-) -> Any:
-    """A session answering each read by what it selects, "table.column" or the table
-    for a whole-row select, not by read order."""
-    # Review finding shown invalid: the where clauses (`_live_name_clause`, the trial,
-    # share and campaign predicates) stay unpinned, because pinning them needs a
-    # database test (CLAUDE.md Tests 5) or a SQL-text assert (STA-264 brief), and both
-    # are barred. An unlisted column raises KeyError.
-    answers, many, loaded = scalar or {}, scalars or {}, get or {}
-
-    async def one(statement: Any) -> Any:
-        """The value a single-column read finds."""
-        return answers[_column(statement)]
-
-    async def rows(statement: Any) -> Any:
-        """The values a column read returns."""
-        return list(many[_column(statement)])
-
-    async def load(model: Any, *_: Any, **__: Any) -> Any:
-        """The row a primary-key load finds."""
-        return loaded[model]
-
-    return SimpleNamespace(
-        scalar=AsyncMock(side_effect=one),
-        scalars=AsyncMock(side_effect=rows),
-        get=AsyncMock(side_effect=load),
-        execute=AsyncMock(return_value=SimpleNamespace(all=lambda: list(chain or []))),
-        close=AsyncMock(),
-        commit=AsyncMock(),
-    )
 
 
 def _job(*, owner: str = "owner", private: bool = False) -> JobSubmission:

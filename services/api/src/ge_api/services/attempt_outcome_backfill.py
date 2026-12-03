@@ -94,9 +94,11 @@ def _gateway_requests(payload: dict) -> int | None:
         return None
     requests = usage.get("requests")
     failed = usage.get("failed_requests", 0)
-    if not isinstance(requests, int):
+    if isinstance(requests, bool) or not isinstance(requests, int):
         return None
-    return max(requests - (failed if isinstance(failed, int) else 0), 0)
+    if isinstance(failed, bool) or not isinstance(failed, int):
+        return None
+    return max(requests - failed, 0)
 
 
 async def backfill_attempt_outcomes(
