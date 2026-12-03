@@ -1175,11 +1175,11 @@ async def test_a_batch_is_written_a_table_at_a_time_and_committed(
 
     assert written is True
     assert finished.await_args_list == [call(session, trial_id, lock=True)]
-    inserted = [args.args[1] for args in session.execute.await_args_list]
-    assert [[row["path"] for row in values] for values in inserted] == (
-        [[path] * len(leading)] if leading else []
-    ) + [[path]]
-    assert inserted[-1] == [file]
+    calls = session.execute.await_args_list
+    sent = [(args.args[0].table, args.args[1]) for args in calls]
+    table = {"trajectory": TrialStep, "log": TrialRecordText}[kind]
+    first = [(table.__table__, [row for _, row in leading])] if leading else []
+    assert sent == first + [(TrialRecordFile.__table__, [file])]
     session.commit.assert_awaited_once()
     session.close.assert_awaited_once()
     session.rollback.assert_not_awaited()
