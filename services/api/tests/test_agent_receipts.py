@@ -114,7 +114,15 @@ def test_replaces_its_ancestors_and_replaced_by_retry_closure_predicates() -> No
     assert "run_group_attempt_executions.attempt_number >" in retry_sql
     assert "run_group_attempt_current_executions.job_id =" in retry_sql
     assert "EXISTS (SELECT * FROM trials WHERE trials.job_id =" in retry_sql
-    assert "SELECT DISTINCT superseded_agent_jobs.job_id" in retry_sql
+    membership_clause = (
+        "coalesce((SELECT regraded_trial.job_id FROM trials AS regraded_trial "
+        "WHERE regraded_trial.trial_id = job_submissions.retry_of_trial_id), "
+        "job_submissions.job_id) "
+        "IN (SELECT DISTINCT superseded_agent_jobs.job_id "
+        "FROM superseded_agent_jobs)"
+    )
+    assert f"WHERE {membership_clause} AND {membership_clause}" in retry_sql
+    assert "NOT IN" not in retry_sql
 
 
 def test_agent_receipt_lineage_enforces_placement_and_trial_guards() -> None:

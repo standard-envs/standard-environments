@@ -42,12 +42,15 @@ def test_benchmark_grant_public_benchmark_and_is_published_predicates() -> None:
 
     read_sql = _compile(benchmark_grant(principal, bench_id, edit=False))
     edit_sql = _compile(benchmark_grant(principal, bench_id, edit=True))
-    assert "custom_benchmark_shares.benchmark_id =" in read_sql
-    assert "custom_benchmark_shares.user_id =" in read_sql
-    assert "custom_benchmark_shares.can_edit IS true" not in read_sql
-    assert "custom_benchmark_shares.can_edit IS true" in edit_sql
-    assert str(bench_id) in read_sql
-    assert "viewer-1" in read_sql
+    base_grant = (
+        "SELECT 1 FROM custom_benchmark_shares "
+        f"WHERE custom_benchmark_shares.benchmark_id = '{bench_id}' "
+        "AND custom_benchmark_shares.user_id = 'viewer-1'"
+    )
+    assert read_sql == f"EXISTS ({base_grant})"
+    assert edit_sql == (
+        f"EXISTS ({base_grant} AND custom_benchmark_shares.can_edit IS true)"
+    )
 
     pub_sql = _compile(public_benchmark())
     assert "custom_benchmarks.visibility = 'public'" in pub_sql
