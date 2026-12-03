@@ -19,7 +19,15 @@ from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_
 from ge_core.harbor.evidence import EvidenceReason, FilesystemEvidence
 from ge_core.ports.runner import RunStatus
 
-_FAILED_APP = {"source": "/app", "destination": "artifacts/app", "status": "failed"}
+_FAILED_APP = {
+    "source": "/app",
+    "destination": "artifacts/app",
+    "type": "directory",
+    "status": "failed",
+    "service": None,
+    "exclude": ["node_modules", "__pycache__"],
+    "provenance": 1,
+}
 
 
 def _graded_in_place_trial(root: Path, payload: dict[str, Any]) -> None:
@@ -72,6 +80,19 @@ def test_a_scored_trial_with_a_lost_copy_keeps_its_score(tmp_path: Path) -> None
     _graded_in_place_trial(
         tmp_path, _payload(verifier_result={"rewards": {"reward": 0.5}})
     )
+
+    assert _lost(tmp_path) is False
+
+
+def test_a_step_reward_beside_a_lost_copy_keeps_its_score(tmp_path: Path) -> None:
+    """A multi-step trial scored only in a step is not lost (review on #3359)."""
+    step = {
+        "step_name": "build",
+        "agent_result": {"n_input_tokens": 10, "n_output_tokens": 5},
+        "verifier_result": {"rewards": {"reward": 1.0}},
+        "exception_info": None,
+    }
+    _graded_in_place_trial(tmp_path, _payload(step_results=[step]))
 
     assert _lost(tmp_path) is False
 

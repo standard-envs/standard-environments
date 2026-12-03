@@ -729,13 +729,13 @@ def _read_trial_results(
             reported_agent = _reported_agent(trajectory_agent)
         # A Batch regrade's agent phase made the copy, so read its record and folder;
         # a grader whose agent phase is unresolved holds no copy of its own to judge.
-        copy_source = (
-            (agent_trial, agent_record)
-            if agent_trial is not None and agent_record is not None
-            else None
-            if grader_tree
-            else (result_path.parent, payload)
-        )
+        copy_source: tuple[TaskPath, Mapping[str, Any]] | None
+        if agent_trial is not None and agent_record is not None:
+            copy_source = (agent_trial, agent_record)
+        elif grader_tree:
+            copy_source = None
+        else:
+            copy_source = (result_path.parent, payload)
         # Review findings shown invalid: neither `batch_grader_incomplete` nor a split
         # grader's exception outranks a lost copy. Harbor's regrade refuses a failed or
         # missing source copy before any verifier runs (_validate_artifact_coverage),
