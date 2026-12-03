@@ -2334,9 +2334,10 @@ def test_a_plugin_suite_with_no_runnable_tests_selects_nothing(
     suite = tmp_path / "packages" / "plugins" / "helpers" / "tests"
     suite.mkdir(parents=True)
     (suite / "conftest.py").write_text("")
-    roots, _, _ = gate.touched_surfaces(["packages/plugins/helpers/plugin.toml"])
+    roots, _, unknown = gate.touched_surfaces(["packages/plugins/helpers/plugin.toml"])
 
     assert "packages/plugins/helpers/tests" not in roots
+    assert unknown == []
 
 
 def test_an_unnamed_plugin_asset_runs_its_suite_and_stays_mapped() -> None:

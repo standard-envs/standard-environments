@@ -7,8 +7,8 @@
   details: "The test-data sentence now says a document runs its readers, else its root when that root can run, and a nested tests folder no registered root holds is never selected."
 - note: "okf/runbooks/pre-push-reviews.md"
   by: "pi/sta-330-plugin-files-select-their-suite"
-  at: "2026-12-03T13:47:45.048516Z"
+  at: "2026-12-03T15:59:58.762090Z"
   kind: reread
   status: pass
-  method: "Read the rewritten passage against scripts/run_touched_tests.py fixture_readers, _runnable_folder, in_registered_test_root, tests_reaching and _touched_surfaces, and against the plugin and test-root tests in cli/tests/test_prepush_scope.py; the rest of the runbook was not re-read."
-  details: "The test-data clause now says a document runs its readers, else its root when it can run, and a folder no registered root holds is never selected."
+  method: "Read the corrected sentences against scripts/run_touched_tests.py plugin_asset_path, plugin_asset_suite, fixture_readers, in_registered_test_root and _touched_surfaces, and measured one unnamed plugin .py (unknown) and a helper-only plugin manifest (mapped, no roots) on this head; the rest of the runbook was not re-read."
+  details: "The plugin-selection passage: a plugin Python file nothing names is unmapped, an asset with no runnable suite selects none and stays mapped, and a doc inside a test root runs its readers or its root."

@@ -399,12 +399,14 @@ single head so two migration PRs conflict on that file. Before then a revision s
 A file under an `OWNED_TREES` row is owned by that row's test: the run-analysis eval
 tasks, and since 2026-12-02 (STA-191) the alert-triage eval tasks (`test_eval_generate.py`), by the
 test that rebuilds and compares them, migrations by
-`services/api/tests/test_migrations.py`. Any other Python file a plugin's tests cannot
-import runs that plugin's own suite; the next tree is a row. A file in a plugin folder
+`services/api/tests/test_migrations.py`. A plugin Python file nothing imports or names is
+unmapped and fails the push, as any other source is, never the plugin's suite; the next
+tree is a row. A file in a plugin folder
 that is neither Python nor under its `tests/` — the manifest, a prompt, an asset — runs
 that plugin's suite when the folder has one, unless an `OWNED_TREES` row names the one
 test that owns it; since 2026-11-12 a folder with none, or with only helpers,
-selects no suite, because pytest exits 4 or 5 on what cannot run. Since 2026-12-03 (STA-330)
+selects no suite, because pytest exits 4 or 5 on what cannot run, and the file stays
+mapped, so an asset with no runnable suite never turns the plan full. Since 2026-12-03 (STA-330)
 that is the only plugin rule that names a suite from a path: a plugin's Python source
 keeps the map's import selection as every other source does, and before then a manifest
 edit ran only the CLI test that names `plugin.toml` and never the plugin's own suite. A

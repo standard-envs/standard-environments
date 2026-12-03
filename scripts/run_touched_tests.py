@@ -728,13 +728,18 @@ def python_surface(path: str) -> str | None:
     return None
 
 
+def plugin_asset_path(path: str) -> bool:
+    """Whether *path* is a plugin's non-Python file outside that plugin's `tests/`."""
+    parts = Path(path).parts
+    if parts[:2] != ("packages", "plugins") or len(parts) < 4:
+        return False
+    return not path.endswith(".py") and parts[3] != "tests"
+
+
 def plugin_asset_suite(path: str) -> str | None:
     """The plugin's own suite for its non-Python file, when that folder holds runnable
     tests; a plugin's code keeps the map's selection."""
-    parts = Path(path).parts
-    if parts[:2] != ("packages", "plugins") or len(parts) < 4:
-        return None
-    if path.endswith(".py") or parts[3] == "tests":
+    if not plugin_asset_path(path):
         return None
     surface = python_surface(path)
     return surface if surface and _runnable_folder(Path(surface)) else None
@@ -1597,7 +1602,7 @@ def _touched_surfaces(
             or launchers_reading(path)
             or plugin_readers(path)
             or _tree_owners(path)
-            or plugin_asset_suite(path)
+            or plugin_asset_path(path)
             or import_readers(path)
         )
 
