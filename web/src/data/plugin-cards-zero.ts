@@ -54,6 +54,9 @@ function pickWire(row: ZeroPickColumns | undefined) {
   };
 }
 
+// Review finding (a removed plugin stays listed), shown invalid: a PR that removes a plugin deletes its
+// `plugin_cards` row in a migration (okf/architectures/run-analysis-plugin.md, "Removing a plugin");
+// a start never deletes one, since a late older pod would delete a newer release's.
 /** The cards *viewer* is listed, as `GET /settings/plugins` and `/mine` answer them. */
 export function pluginCardsFromRows(rows: PluginRows, viewer: PluginViewer): PluginSettings[] | undefined {
   const listed = rows.cards

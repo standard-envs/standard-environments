@@ -178,6 +178,17 @@ it("moves an open card's switch with another admin's, as its pickers move", asyn
   expect(screen.getByLabelText("Who can launch it")).toHaveValue("admins");
 });
 
+it.each(["settings", "roles"])("shows an admin no form until the shared %s rows have answered", async (table) => {
+  replica.commit({ [table]: ZERO_PENDING });
+  nav.go("/settings?section=plugins&plugin=run-analysis");
+  show();
+  expect(screen.queryByLabelText("Who can launch it")).not.toBeInTheDocument();
+
+  act(() => replica.commit({ [table]: [] }));
+
+  expect(await screen.findByLabelText("Who can launch it")).toHaveValue("everyone");
+});
+
 it("mounts no form from a cached REST answer while the replica has not answered", async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(["settings", "harbor-checks", identityStore.PRESETS.admin.userId], {

@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { clearPendingWrites, PENDING_WRITE_MS, pendingWrites } from "@/lib/pending-writes";
 
-import { holdPluginSave, usePluginCards } from "./plugin-cards-hooks";
+import { holdHarborSave, holdPluginSave, usePluginCards } from "./plugin-cards-hooks";
 import * as api from "./plugin-settings-client";
 
 vi.mock("@/lib/zero-reads", async (importOriginal) => ({
@@ -34,6 +34,19 @@ it("lets go of a save once the replica answers without its card", () => {
 
   expect(write.matches([card("task-qa")])).toBe(true);
   expect(write.matches(undefined)).toBe(false);
+});
+
+it("holds a save that changes only a pick's route, on a card, a role and Harbor checks", () => {
+  const role: api.PluginRole = { role: "triage", clis: ["codex"], agent: "codex", model: "m", credentialId: null, agentOptions: {}, pickedModel: "m" };
+  const direct = { ...card("run-analysis"), roles: [role] };
+  const harbor: api.HarborChecksPick = { ...direct, launch: "everyone" };
+  holdPluginSave("card", { ...direct, gateway: "litellm" }, 1);
+  holdPluginSave("role", { ...direct, roles: [{ ...role, gateway: "litellm" }] }, 1);
+  holdHarborSave("harbor", { ...harbor, gateway: "litellm" }, 1);
+
+  expect(pendingWrites("plugin-cards:card")[0].matches([direct])).toBe(false);
+  expect(pendingWrites("plugin-cards:role")[0].matches([direct])).toBe(false);
+  expect(pendingWrites("harbor-checks-pick:harbor")[0].matches(harbor)).toBe(false);
 });
 
 it("asks REST nothing for a disabled read, though a save's one shot has ended", async () => {

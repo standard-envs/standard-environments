@@ -61,6 +61,14 @@ describe("plugin cards from the replica", () => {
     expect(cards?.map((each) => [each.plugin, each.model])).toEqual([["run-analysis", "own"]]);
   });
 
+  it("gives an admin the shared pick on a closed card with no roles", () => {
+    const closed = { ...rows(), cards: [card("run-analysis", "admins")] };
+
+    expect(pluginCardsFromRows(closed, { userId: "me", admin: true })?.[0]).toMatchObject({
+      agent: "codex", model: "shared", pickedModel: "shared", credentialId: pick("shared").credentialId, gateway: null,
+    });
+  });
+
   it.each([
     { admin: true, launch: "admins", model: "shared-checker" },
     { admin: false, launch: "admins", model: "own-checker" },

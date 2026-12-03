@@ -44,9 +44,10 @@ const harborWriteKey = (userId: string) => `harbor-checks-pick:${userId}`;
 // Review finding (saving A, B, A inside the replica's lag can show B between the commits), kept: B was saved,
 // and every `lib/pending-writes` consumer matches a replica value this way.
 /** What a save writes, the switch and each pick, to tell its commit from the rows before it. */
-function savedFields(card: PluginPick & Pick<PluginSettings, "launch" | "roles">): string {
-  /** One pick's saved columns, in a fixed order. */
-  const fields = (pick: PluginPick) => [pick.agent, pick.model, pick.credentialId, pick.pickedModel, Object.entries(pick.agentOptions).toSorted()];
+function savedFields(card: PluginPick & Pick<PluginSettings, "launch" | "roles" | "gateway">): string {
+  /** One pick's saved columns and its route, in a fixed order. */
+  const fields = (pick: PluginPick & Pick<PluginSettings, "gateway">) =>
+    [pick.agent, pick.model, pick.credentialId, pick.pickedModel, pick.gateway ?? null, Object.entries(pick.agentOptions).toSorted()];
   return JSON.stringify([card.launch, fields(card), (card.roles ?? []).map(/** One role's pick. */ (role) => [role.role, fields(role)])]);
 }
 
