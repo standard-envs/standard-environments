@@ -52,14 +52,17 @@ export const loadECharts: ChartLoader = () => import("./analysis-charts.ts");
 /** The charts See more opens under the tile, drawn into their host: told each new set of leaderboard rows, and to redraw
  *  when the theme switches. */
 export interface MoreView {
-  /** Take the leaderboard's *rows*, the *tile*'s groups, whose colours they keep, the measures part's rows and the last
-   *  `bytask` part received, and redraw. */
-  set(rows: LeaderboardRow[], tile: PublicAnalysis["models"], measured?: PublicMeasureRow[], byTask?: ByTask): void;
+  /** Take the leaderboard's *rows*, the *tile*'s groups, whose colours they keep, the measures part's rows, the `bytask`
+   *  parts received and the term picked, and redraw. */
+  set(rows: LeaderboardRow[], tile: PublicAnalysis["models"], measured?: PublicMeasureRow[], byTasks?: ByTasks, term?: MoreTerm | null): void;
   /** Draw again, as when the theme switches. */
   redraw(): void;
 }
-/** The last `bytask` part received: the measure it was asked for, and the part, null when the listing has none. */
-export type ByTask = { measure: string; part: PublicByTaskPart | null } | null;
+/** The `bytask` parts received, by the measure each was asked for; a part is null when the listing has none, and absent until it arrives. */
+export type ByTasks = Readonly<Record<string, PublicByTaskPart | null>>;
+/** The term picked in the tile, which See more's figures narrow to: the `org/name` of each task it counts, and the tile's
+ *  mean on them, `means[i]` belonging to the tile's `models[i]`; null while All is pressed. */
+export interface MoreTerm { tasks: readonly string[]; means: (AnalysisMean | null)[]; }
 /** What `analysis-more.ts` exports. */
 export interface MoreModule {
   /** Build See more's tiles in *host* of *doc*, drawing with *charts*; By task calls *ask* with the measure it shows. */
@@ -223,7 +226,7 @@ export const barFill = (index: number, t: Tokens) => {
   return { color: solid(index, t), ...(t.faint.includes(slot) ? { borderColor: t.steps[slot], borderWidth: 2 } : {}) };
 };
 /** A row's identity: its model, harness and reasoning. */
-const rowKey = (row: { model: string; harness: string; reasoning: string }) => [row.model, row.harness, row.reasoning].join("\u0000");
+export const rowKey = (row: { model: string; harness: string; reasoning: string }) => [row.model, row.harness, row.reasoning].join("\u0000");
 /** Each row's colour slot by its place in *rows*, from its identity's place among the rows sorted, so a rank or a pick
  *  never moves it; rows with one identity, as two providers of one model have, take the next slots in *rows* order. */
 // A row joining or leaving can shift the slots that sort after it. Distinct colours for every row need slots
@@ -479,7 +482,10 @@ function chevron(doc: Document): SVGSVGElement {
 export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: MoreLoader = loadMoreCharts,
   askByTask: (measure: string) => void = () => {}, onPick: (pick: TermPick) => void = () => {}) {
   let data: PublicAnalysis | null = null;
-  let byTask: ByTask = null;
+  let byTasks: ByTasks = {};
+  // The picked term as See more reads it, and its text, which tells whether it changed.
+  let term: MoreTerm | null = null;
+  let shownTerm: string | null = null;
   let axis: Axis = "domain";
   // The picked term on `axis`, or null for All.
   let picked: string | null = null;
@@ -586,7 +592,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
     } finally {
       opening = false;
     }
-    if (more) return more.set(board, data?.models ?? [], measuredRows, byTask);
+    if (more) return more.set(board, data?.models ?? [], measuredRows, byTasks, term);
     if (reopened && !moreHost.hidden) return openMore();
     showMore(false);
   }
@@ -609,9 +615,17 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
     return table;
   }
 
-  /** Tell `onPick` the tasks of the term on screen when they change: none while All is pressed or no part is drawn. */
+  /** Tell `onPick` the tasks of the term on screen when they change: none while All is pressed or no part is drawn; See more
+   *  is told the term and its means when either changes, and takes All's figures for a part that names no tasks. */
   function tell(): void {
     const sector = data && picked !== null ? sectorsOf(data, axis).find(/** Whether *each* is the pick. */ each => each.key === picked) : undefined;
+    const moreTerm: MoreTerm | null = sector?.task_keys ? { tasks: sector.task_keys, means: sector.means ?? [] } : null;
+    const termText = JSON.stringify(moreTerm);
+    if (termText !== shownTerm) {
+      shownTerm = termText;
+      term = moreTerm;
+      more?.set(board, data?.models ?? [], measuredRows, byTasks, term);
+    }
     const pick: TermPick = sector ? sector.task_keys ?? [] : null;
     const last = told;
     // Review (pre-push, an O(n) compare where identity would do) does not hold: Zero may hand `set` a fresh copy of an
@@ -832,12 +846,12 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
       }
       // See more redraws in place only when its rows', the tile's groups' or the measures rows' text changes, as the tile does for its part;
       // it runs after the section's visibility is set, so a hidden section's charts draw nothing.
-      if (rowsChanged || measuredChanged) more?.set(board, part?.models ?? [], measuredRows, byTask);
+      if (rowsChanged || measuredChanged) more?.set(board, part?.models ?? [], measuredRows, byTasks, term);
     },
     /** Take the `bytask` part of *measure*, null when the listing has none, and redraw See more; the tile never reads it. */
     setByTask(measure: string, part: PublicByTaskPart | null): void {
-      byTask = { measure, part };
-      more?.set(board, data?.models ?? [], measuredRows, byTask);
+      byTasks = { ...byTasks, [measure]: part };
+      more?.set(board, data?.models ?? [], measuredRows, byTasks, term);
     },
   };
 }

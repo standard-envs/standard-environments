@@ -54,14 +54,13 @@ export function startPublicBenchmark(root: HTMLElement, server: string, listing:
     return;
   }
   const runViews = new Map<number, View>();
-  let byTask: { measure: string; view: View } | null = null;
-  /** Show *measure*'s per-task rows as one part once their result is complete, dropping the last measure's view: By task
-   *  reads one measure at a time, and a partial result may lack a chunk. */
+  const byTaskViews = new Map<string, View>();
+  /** Show *measure*'s per-task rows as one part once their result is complete, keeping one view per measure asked (See more
+   *  reads up to seven, and the page's measures are the only keys): a partial result may lack a chunk. */
   const showByTask = (measure: string) => {
-    if (byTask?.measure === measure) return;
-    byTask?.view.destroy();
+    if (byTaskViews.has(measure)) return;
     const view = zero.materialize(publicQueries.publicBenchmark.bytask({ listing, measure })) as View;
-    byTask = { measure, view };
+    byTaskViews.set(measure, view);
     view.addListener((rows, result) => {
       if (result === "complete") page.setByTask(measure, joinByTask(rows as StoredPart[], measure));
     });
@@ -70,11 +69,11 @@ export function startPublicBenchmark(root: HTMLElement, server: string, listing:
   // the `bytask` parts, a new one leaves them out and knows the `bytask` query, and an old API writes no `measures`.
   let pageRows: StoredPart[] = [];
   let pageComplete = false;
-  let wanted: string | null = null;
-  /** Hand By task *measure*'s per-task rows from a complete page's own rows, else ask the `bytask` query once a complete
+  const wanted = new Set<string>();
+  /** Hand See more *measure*'s per-task rows from a complete page's own rows, else ask the `bytask` query once a complete
    *  page shows the server knows it; a partial page or one with no `measures` part decides nothing. */
   const askByTask = (measure: string) => {
-    wanted = measure;
+    wanted.add(measure);
     if (!pageComplete) return;
     if (pageRows.some(row => row.part.startsWith("bytask:"))) {
       page.setByTask(measure, joinByTask(pageRows, measure));
@@ -105,6 +104,6 @@ export function startPublicBenchmark(root: HTMLElement, server: string, listing:
     pageRows = rows as StoredPart[];
     pageComplete = result === "complete";
     page.setParts(pageRows, pageComplete);
-    if (wanted) askByTask(wanted);
+    wanted.forEach(askByTask);
   });
 }

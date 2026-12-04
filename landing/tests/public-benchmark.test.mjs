@@ -752,7 +752,7 @@ test("the socket carries no credentials, keeps nothing, and a drop never falls b
   assert.equal(runs.destroyed, true);
 });
 
-test("By task's measure is read through one bytask view at a time, asked once per measure, its chunks handed as one part once complete", /** Fails if a switch keeps the last view, a measure is asked twice, a partial result is handed, or the chunks are not joined. */ async () => {
+test("See more's measures are each read through one bytask view, asked once per measure and kept, their chunks handed as one part once complete", /** Fails if a switch drops a view still read, a measure is asked twice, a partial result is handed, or the chunks are not joined. */ async () => {
   const { document } = parseHTML("<!doctype html><html><body><main></main></body></html>");
   const root = document.querySelector("main");
   const { FakeZero, made } = fakeZero();
@@ -765,7 +765,7 @@ test("By task's measure is read through one bytask view at a time, asked once pe
   const loadMore = async () => ({
     mountMore: /** Keep *ask*. */ (doc, host, charts, ask) => {
       held.ask = ask;
-      return { set: /** Keep *byTask*. */ (rows, tile, measured, byTask) => held.sets.push(byTask), redraw() {} };
+      return { set: /** Keep *byTasks*. */ (rows, tile, measured, byTasks) => held.sets.push(byTasks), redraw() {} };
     },
   });
   startPublicBenchmark(root, "https://zero.example", LISTING, { Client: FakeZero, loadCharts, loadMore });
@@ -784,14 +784,15 @@ test("By task's measure is read through one bytask view at a time, asked once pe
   first.fire(chunks.slice(0, 1), "unknown");
   assert.equal(held.sets.some(isInputTokens), false, "a partial result decides nothing");
   first.fire(chunks, "complete");
-  assert.deepEqual(held.sets.at(-1), { measure: "input_tokens", part: { groups: ["g0"], tasks: [task("acme", "early"), task("acme", "late"), task("zeta", "a")] } },
+  assert.deepEqual(held.sets.at(-1).input_tokens, { groups: ["g0"], tasks: [task("acme", "early"), task("acme", "late"), task("zeta", "a")] },
     "every chunk's tasks, in the writer's org-then-name order");
   held.ask("output_tokens");
-  assert.equal(first.destroyed, true, "the last measure's view goes");
+  assert.equal(first.destroyed, false, "a measure's view stays, since a picked term reads several measures at once");
   const second = zero.views.at(-1);
   assert.deepEqual(second.query.args, { listing: LISTING, measure: "output_tokens" });
   second.fire([], "complete");
-  assert.deepEqual(held.sets.at(-1), { measure: "output_tokens", part: null }, "a listing with no part for the measure hands over none");
+  assert.equal(held.sets.at(-1).output_tokens, null, "a listing with no part for the measure hands over none");
+  assert.notEqual(held.sets.at(-1).input_tokens, undefined, "the first measure's part is still held");
 });
 
 /** A `measures` part with no rows, as a writer that knows measures stores it. */
@@ -801,7 +802,7 @@ const task = (org, name) => ({ org, name, means: [1], n: [1] });
 /** Chunk *chunk* of *measure*'s `bytask` part, holding *tasks*. */
 const byTaskRow = (measure, chunk = 0, tasks = [task("acme", "wide")]) => ({ listingId: LISTING, part: `bytask:${measure}:${chunk}`, digest: "b", content: { groups: ["g0"], tasks } });
 /** Whether *set* is Input tokens. */
-const isInputTokens = set => set?.measure === "input_tokens";
+const isInputTokens = set => set !== undefined && "input_tokens" in set;
 
 /** A results page whose page query first returns *rows* as *result*, with See more open; it keeps every `bytask` part
  *  the page hands By task and the ask See more was given. */
@@ -816,7 +817,7 @@ async function byTaskPage(rows, result = "complete") {
   const loadMore = async () => ({
     mountMore: /** Keep *ask*. */ (doc, host, charts, ask) => {
       held.ask = ask;
-      return { set: /** Keep *byTask*. */ (rows, tile, measured, byTask) => held.sets.push(byTask), redraw() {} };
+      return { set: /** Keep *byTasks*. */ (rows, tile, measured, byTasks) => held.sets.push(byTasks), redraw() {} };
     },
   });
   startPublicBenchmark(root, "https://zero.example", LISTING, { Client: FakeZero, loadCharts: async () => ({ init: () => chart }), loadMore });
@@ -837,11 +838,11 @@ test("an old Zero, whose page query returns the bytask parts, feeds By task from
   const { held, asked } = await byTaskPage([MEASURES, byTaskRow("input_tokens", 0, [task("acme", "a")]), byTaskRow("input_tokens", 1, [task("acme", "b")]),
     byTaskRow("input_tokens_x", 0, [task("acme", "other")]), byTaskRow("output_tokens"), unchunked]);
   held.ask("input_tokens");
-  assert.deepEqual(held.sets.at(-1), { measure: "input_tokens", part: { groups: ["g0"], tasks: [task("acme", "a"), task("acme", "b")] } });
+  assert.deepEqual(held.sets.at(-1).input_tokens, { groups: ["g0"], tasks: [task("acme", "a"), task("acme", "b")] });
   held.ask("output_tokens");
-  assert.deepEqual(held.sets.at(-1), { measure: "output_tokens", part: byTaskRow("output_tokens").content });
+  assert.deepEqual(held.sets.at(-1).output_tokens, byTaskRow("output_tokens").content);
   held.ask("reasoning_tokens");
-  assert.deepEqual(held.sets.at(-1), { measure: "reasoning_tokens", part: unchunked.content }, "the unchunked name is read");
+  assert.deepEqual(held.sets.at(-1).reasoning_tokens, unchunked.content, "the unchunked name is read");
   assert.equal(asked().length, 0);
 });
 
@@ -849,7 +850,7 @@ test("when a page holds a measure's unchunked row and its chunks, the chunks win
   const unchunked = { ...byTaskRow("input_tokens", 0, [task("acme", "stale")]), part: "bytask:input_tokens" };
   const { held, asked } = await byTaskPage([MEASURES, unchunked, byTaskRow("input_tokens", 0, [task("acme", "a")]), byTaskRow("input_tokens", 1, [task("acme", "b")])]);
   held.ask("input_tokens");
-  assert.deepEqual(held.sets.at(-1), { measure: "input_tokens", part: { groups: ["g0"], tasks: [task("acme", "a"), task("acme", "b")] } },
+  assert.deepEqual(held.sets.at(-1).input_tokens, { groups: ["g0"], tasks: [task("acme", "a"), task("acme", "b")] },
     "the chunks, not the stale unchunked row");
   assert.equal(asked().length, 0);
 });
@@ -859,7 +860,7 @@ test("a measure's chunks sort their tasks by code point, so a private-use name p
   const privateUse = task("acme", "\uE000");
   const { held, asked } = await byTaskPage([MEASURES, byTaskRow("input_tokens", 0, [supplementary]), byTaskRow("input_tokens", 1, [privateUse])]);
   held.ask("input_tokens");
-  assert.deepEqual(held.sets.at(-1), { measure: "input_tokens", part: { groups: ["g0"], tasks: [privateUse, supplementary] } },
+  assert.deepEqual(held.sets.at(-1).input_tokens, { groups: ["g0"], tasks: [privateUse, supplementary] },
     "code point order, not UTF-16 code units");
   assert.equal(asked().length, 0);
 });
@@ -877,7 +878,7 @@ test("a page with no measures part, an old API, asks nothing for By task", /** F
   const { held, asked } = await byTaskPage([]);
   held.ask("input_tokens");
   assert.equal(asked().length, 0);
-  assert.equal(held.sets.filter(Boolean).length, 0);
+  assert.equal(held.sets.filter(set => Object.keys(set).length).length, 0);
 });
 
 test("a partial page decides nothing: the query waits for the complete result, and goes if that result still has no bytask part", /** Fails if a partial first paint sends the query. */ async () => {
@@ -895,8 +896,8 @@ test("a partial old-Zero page waits even when it holds the measure's chunks, the
   zero.views[0].fire([...page, MEASURES, byTaskRow("output_tokens"), byTaskRow("input_tokens")], "unknown");
   assert.equal(held.sets.some(isInputTokens), false, "a partial page may lack a chunk");
   zero.views[0].fire([...page, MEASURES, byTaskRow("output_tokens"), byTaskRow("input_tokens")], "complete");
-  assert.deepEqual(held.sets.at(-1), { measure: "input_tokens", part: byTaskRow("input_tokens").content }, "the chunks, once the page is complete");
+  assert.deepEqual(held.sets.at(-1).input_tokens, byTaskRow("input_tokens").content, "the chunks, once the page is complete");
   zero.views[0].fire([...page, MEASURES, byTaskRow("output_tokens")], "complete");
-  assert.deepEqual(held.sets.at(-1), { measure: "input_tokens", part: null }, "none once the complete page lacks them");
+  assert.equal(held.sets.at(-1).input_tokens, null, "none once the complete page lacks them");
   assert.equal(asked().length, 0);
 });
