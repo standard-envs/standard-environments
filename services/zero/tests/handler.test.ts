@@ -324,7 +324,7 @@ test('canonical member pages are keyset, filtered and task-keyed', /** The query
 });
 
 /** A page past REST's list maximum is not a page of the benchmark task view. */
-test('a canonical member page past the list maximum is refused before the stored list is read', async () => {
+test('a canonical member page past the list maximum is refused before the stored list is read', /** Refuse a page past the list maximum before the stored list is read. */ async () => {
   const datasetId = '00000000-0000-4000-8000-0000000000cc';
   let reads = 0;
   const held = /** Count a permission read and answer it, so a missed refusal returns 200. */ async () => {
