@@ -77,9 +77,15 @@ commit against those branches. A local tag that differs from upstream's
 tag of the same name stops that fetch, and git's refusal names the tag.
 
 When an update builds its replay queue, it takes every commit after the old
-branch's base. A patch commit that upstream already holds, on a side branch or
-merged after the release, is still queued. A patch whose change the target
-already holds replays empty and is dropped as already in upstream.
+branch's base that the target does not hold. A commit the target holds, because
+upstream took the stack as it was, is left out. A patch commit that upstream
+holds only on a side branch, or merged after the release, is still queued. A
+patch whose change the target holds under another commit replays empty and is
+dropped as already in upstream.
+
+`update <tag>` takes only a `vX.Y.Z` tag, because the branch it makes must name
+its base. Any other tag is refused before a branch is made; `update --at <tag>`
+stands on that tag's commit instead.
 
 The name `upstream` is reserved for Harbor's own repository. In a checkout where
 `upstream` names another remote, such as the fork, `status`, `pin`, `checkout` and

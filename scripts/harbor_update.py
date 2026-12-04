@@ -232,8 +232,8 @@ def newest_patched(repo: Path, remote: str) -> tuple[str, str] | None:
     return name, ref
 
 
-def read_stack(repo: Path, base: str, tip: str) -> list[Patch]:
-    """Our patches from `base` to `tip` in order, each with three trailers or a row;
+def read_stack(repo: Path, base: str, tip: str, held: str | None = None) -> list[Patch]:
+    """Patches `base`..`tip` not in `held`, in order, each with three trailers or a row;
     a slug's later commit joins it unless a patch in between shares a file."""
     raw = _out(
         repo,
@@ -242,6 +242,7 @@ def read_stack(repo: Path, base: str, tip: str) -> list[Patch]:
         "--no-merges",
         "--format=%H%x1f%s%x1f%(trailers:only,unfold)%x1e",
         f"{base}..{tip}",
+        *(("--not", held) if held else ()),
     )
     described = registry_trailers(TRAILER_REGISTRY)
     patches: list[tuple[str, str, str, list[str], set[str]]] = []
@@ -333,6 +334,11 @@ def begin(
         if not _out(repo, "for-each-ref", "--contains", target, upstream_branches):
             raise UpdateError(f"{at} is not a commit on an upstream branch")
     else:
+        if tag and not _RELEASE_TAG.fullmatch(tag):
+            raise UpdateError(
+                f"{tag} is not a vX.Y.Z release, so patched/{tag} would name no base; "
+                f"use --at {tag}"
+            )
         if tag and not _out(repo, "ls-remote", "--tags", UPSTREAM, f"refs/tags/{tag}"):
             raise UpdateError(f"upstream has no tag {tag}")
         tag = tag or newest_release(repo)
@@ -345,7 +351,8 @@ def begin(
     newest = newest_patched(repo, remote)
     if newest is not None:
         old_name, old_ref = newest
-        # A patch the target already holds replays empty and is marked absorbed.
+        # Commits the target holds are not queued; a patch upstream rewrote replays
+        # empty and is marked absorbed.
         old_base = declared_base(repo, old_name, old_ref)
         previous = {"name": old_name, "base": old_base}
         queue = [
@@ -359,7 +366,7 @@ def begin(
                 "conflicted": False,
                 "stopped": False,
             }
-            for patch in read_stack(repo, old_base, old_ref)
+            for patch in read_stack(repo, old_base, old_ref, held=target)
         ]
     worktree = repo.parent / f"{repo.name}-worktrees" / f"sync-{name}"
     if (

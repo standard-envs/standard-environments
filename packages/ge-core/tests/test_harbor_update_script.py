@@ -298,6 +298,32 @@ def test_a_run_replays_a_patch_an_upstream_branch_holds_but_the_release_lacks(
     assert [item["slug"] for item in state["queue"]] == ["alpha", "beta", "gamma"]
 
 
+def test_a_release_that_holds_the_old_stack_queues_none_of_it(world: World) -> None:
+    """Commits the target already holds stay out of the queue, so a stack upstream
+    took as-is is not replayed onto itself."""
+    mod = _load()
+    _git(world.upstream, "fetch", "--quiet", str(world.origin), "patched/v1.0.0")
+    _git(world.upstream, "tag", "v1.2.0", "FETCH_HEAD")
+
+    state = _begin(mod, world, tag="v1.2.0")
+
+    assert state["queue"] == []
+
+
+def test_an_update_to_a_tag_that_is_not_a_release_makes_no_branch(
+    world: World,
+) -> None:
+    """`update <tag>` takes only a vX.Y.Z tag, since the branch it makes must name
+    its base; another tag is refused before any branch is made."""
+    mod = _load()
+    _git(world.upstream, "tag", "v1.1.0-rc1", world.v110)
+
+    with pytest.raises(mod.UpdateError, match="v1.1.0-rc1 is not a vX.Y.Z release"):
+        _begin(mod, world, tag="v1.1.0-rc1")
+
+    assert _git(world.clone, "branch", "--list", "*v1.1.0-rc1") == ""
+
+
 def test_a_commit_without_trailers_takes_them_from_its_registry_row(
     world: World, tmp_path: Path
 ) -> None:
