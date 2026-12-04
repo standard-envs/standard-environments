@@ -2527,6 +2527,37 @@ describe("BenchmarkDetail runs tab", () => {
     expect(screen.queryByRole("checkbox", { name: `Select ${first.title}` })).not.toBeChecked();
   });
 
+  it("keeps `/tasks/counts` when a canonical replica page includes a fork", /** A fork member still reads `forkOrigin` and `sourceBenchmark` from `/tasks/counts`. */ async () => {
+    const fork = task(1);
+    vi.mocked(useZeroCanonicalMemberPage).mockReturnValue({
+      items: [{
+        datasetId: APEX_AGENTS_ID, ordinal: 0, taskId: fork.id, taskDigest: fork.digest,
+        org: fork.org, name: fork.name, title: fork.title, domain: fork.domain,
+        category: fork.category, difficulty: fork.difficulty, tags: [...fork.tags],
+        appSlugs: [...fork.appSlugs], primaryDomainKey: fork.primaryDomainKey ?? null,
+        primaryCapabilityKey: fork.primaryCapabilityKey ?? null, visibility: fork.visibility ?? "benchmark",
+        provenance: fork.provenance, state: fork.state, version: fork.version, digest: fork.digest,
+        forkedFromDigest: "sha256:" + "f".repeat(64), createdAt: Date.parse(fork.createdAt), searchText: fork.title,
+        signedInRunCount: 0, signedInGradedTrialCount: 0,
+        runReadiness: { runnable: true, admission: "accepted", reason: null },
+        viewerCounts: [],
+      }],
+      total: 1, next: null,
+    });
+    const countsSpy = vi.spyOn(datasetApi, "fetchBenchmarkTaskCounts").mockResolvedValue([{
+      taskId: fork.id, runCount: 1, gradedTrialCount: 2,
+      runReadiness: { runnable: true, admission: "accepted", reason: null },
+      sourceBenchmark: null, forkOrigin: { version: 1, latestVersion: 3, canUpdate: true },
+    }]);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });
+
+    renderDetail(APEX_AGENTS_ID);
+
+    expect(await screen.findByRole("button", { name: "2 graded trials" })).toBeInTheDocument();
+    expect(await screen.findByText(/behind origin v1/)).toBeInTheDocument();
+    expect(countsSpy).toHaveBeenCalledTimes(1);
+  });
+
   /**
    * The membership walk survives the tab it was written for: it scopes the
    * per-task run counts on the Tasks view. A failed walk is reported there

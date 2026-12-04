@@ -34,7 +34,7 @@ export function factsCompleteFor(
   return facts !== undefined && ids.every((id) => facts.has(id));
 }
 
-/** Resolve stored counts and readiness from Zero rows when present on every member, preferring `user:<id>` over `audience:evidence` over the `signed_in` baseline. */
+/** Resolve stored counts and readiness from Zero rows when present and non-fork, preferring `user:<id>` over `audience:evidence` over `signed_in`. */
 export function zeroPageFacts(
   userId: string,
   rows: readonly ZeroCanonicalMember[],
@@ -46,6 +46,7 @@ export function zeroPageFacts(
       typeof row.signedInRunCount !== "number"
       || typeof row.signedInGradedTrialCount !== "number"
       || row.runReadiness == null
+      || row.forkedFromDigest != null
     ) {
       return undefined;
     }
