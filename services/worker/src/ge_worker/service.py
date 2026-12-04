@@ -1456,8 +1456,9 @@ class JobService:
         row = job.gateway_route
         if row is not None and (judge_key := self._judge_key_route(row)) is not None:
             # Review finding shown invalid (STA-143): a route with an agent token and no
-            # judge token mints here without the agent mint's lock. No worker makes that
-            # state (production count 0, 2026-12-04), so a lock for it would never run.
+            # judge token gets its judge key minted here without the agent mint's lock.
+            # No worker makes that state (production count 0, 2026-12-04), so a lock for
+            # it would never run.
             return await self._activate_judge_key(job, row, judge_key)
         if selector is None or own_key_judge_row(selector) is None:
             return None

@@ -275,8 +275,8 @@ async def test_a_failed_judge_mint_never_leaves_a_launch_on_the_fallback() -> No
 
 
 async def test_a_route_with_an_agent_key_and_no_judge_key_gets_the_judge_key() -> None:
-    """A route naming a judge key it holds none of gets that key minted, never a
-    verifier left on the agent's key."""
+    """A route that names a judge key but holds only an agent token gets the judge key
+    minted, never a verifier left on the agent's key."""
     events: list[str] = []
     gateway = OrderedMinter(events)
     route = _route(gateway, uuid4(), protocol="openai_compatible")

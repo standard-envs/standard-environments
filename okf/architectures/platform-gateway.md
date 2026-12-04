@@ -386,11 +386,11 @@ key is in that key's metered spend, and floors at the share when the harness rep
 judge key, and tries each even when the other fails, so a judge cleanup that keeps failing
 never leaves the agent's key live; the route stays unreleased for the cleanup pass until both
 succeed. A pause hand-back drops both tokens. No key this code mints lists a second
-model: STA-143 removed the two paths that served routes from before STA-101 (an agent key
-listing the judge through `extra_models`, and a verifier left on an agent key a worker from
-before had minted), after a production count on 2026-12-04 found no unfinished route needing
-either. A shared key an older worker had already minted would not be re-minted. A finished
-route's spend still reads as above.
+model. STA-143 removed the two paths that served routes from before STA-101: an agent key
+listing the judge through `extra_models`, and a verifier left on an agent key an older
+worker had minted. It did so after a production count on 2026-12-04 found no unfinished
+route needing either. A shared key an older worker had already minted would not be
+re-minted. A finished route's spend still reads as above.
 
 Before minting, `prepare` deletes any key under the alias `ge-job-<job id>`. Such a key exists
 only when a worker minted it and died before saving its token. `revoke_virtual_key_alias` first
