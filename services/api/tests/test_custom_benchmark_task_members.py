@@ -84,17 +84,43 @@ def test_migration_installs_statement_triggers_seeds_safely_and_reverses() -> No
     )
     executed = "\n".join(call.args[0] for call in up.execute.call_args_list)
     normalized = " ".join(executed.split())
-    assert "INSERT INTO custom_benchmark_task_members" in executed
-    assert "task_taxonomy_assignments" in executed
-    assert "t.contributor_id" in executed
+    expected_projection = (
+        "INSERT INTO custom_benchmark_task_members ( "
+        "benchmark_id, ordinal, task_id, task_digest, contributor_id, org, name, "
+        "title, domain, category, difficulty, tags, app_slugs, primary_domain_key, "
+        "primary_capability_key, visibility, provenance, state, version, digest, "
+        "forked_from_digest, created_at ) "
+        "SELECT m.benchmark_id, m.ordinal, m.task_id, m.task_digest, "
+        "t.contributor_id, t.org, t.name, t.title, t.domain, t.category, "
+        "t.difficulty, to_jsonb(t.tags), to_jsonb(t.app_slugs), "
+        "(SELECT a.term_key FROM task_taxonomy_assignments a "
+        "WHERE a.task_id = t.task_id AND a.axis = 'domain' AND a.is_primary "
+        "ORDER BY a.taxonomy_version DESC LIMIT 1), "
+        "(SELECT a.term_key FROM task_taxonomy_assignments a "
+        "WHERE a.task_id = t.task_id AND a.axis = 'capability' AND a.is_primary "
+        "ORDER BY a.taxonomy_version DESC LIMIT 1), "
+        "t.visibility::text, t.provenance::text, t.state::text, t.version, "
+        "t.digest, t.forked_from_digest, t.created_at "
+        "FROM custom_benchmark_tasks m "
+        "JOIN tasks t ON t.task_id = m.task_id AND t.digest = m.task_digest"
+    )
+    assert normalized.count(expected_projection) == 2
     assert (
-        normalized.count(
-            "JOIN tasks t ON t.task_id = m.task_id AND t.digest = m.task_digest"
-        )
-        == 2
+        "ON CONFLICT (benchmark_id, ordinal) DO UPDATE SET "
+        "task_id = EXCLUDED.task_id, task_digest = EXCLUDED.task_digest, "
+        "contributor_id = EXCLUDED.contributor_id, org = EXCLUDED.org, "
+        "name = EXCLUDED.name, title = EXCLUDED.title, domain = EXCLUDED.domain, "
+        "category = EXCLUDED.category, difficulty = EXCLUDED.difficulty, "
+        "tags = EXCLUDED.tags, app_slugs = EXCLUDED.app_slugs, "
+        "primary_domain_key = EXCLUDED.primary_domain_key, "
+        "primary_capability_key = EXCLUDED.primary_capability_key, "
+        "visibility = EXCLUDED.visibility, provenance = EXCLUDED.provenance, "
+        "state = EXCLUDED.state, version = EXCLUDED.version, "
+        "digest = EXCLUDED.digest, "
+        "forked_from_digest = EXCLUDED.forked_from_digest, "
+        "created_at = EXCLUDED.created_at" in normalized
     )
     assert "ORDER BY m.benchmark_id, m.ordinal" in executed
-    assert "ON CONFLICT (benchmark_id, ordinal) DO UPDATE" in executed
     assert "ON CONFLICT (benchmark_id, ordinal) DO NOTHING" in executed
     assert executed.count("FOR EACH STATEMENT") == 7
     assert executed.count("REFERENCING") == 7
@@ -144,20 +170,31 @@ def test_migration_installs_statement_triggers_seeds_safely_and_reverses() -> No
         "WHERE c.benchmark_id = m.benchmark_id AND c.ordinal = m.ordinal );"
         in normalized
     )
+    # Tasks and taxonomy triggers sort before benchmark_facets_ and canonical_member_.
+    ordered_triggers = (
+        "a_custom_benchmark_member_statement_task",
+        "a_custom_benchmark_member_statement_taxonomy_insert",
+        "a_custom_benchmark_member_statement_taxonomy_update",
+        "a_custom_benchmark_member_statement_taxonomy_delete",
+    )
+    for name in ordered_triggers:
+        assert name < "benchmark_facets_"
+        assert name < "canonical_member_"
+        assert len(name) <= 63
     for trigger_spec in (
-        "CREATE TRIGGER custom_benchmark_member_statement_task "
+        "CREATE TRIGGER a_custom_benchmark_member_statement_task "
         "AFTER UPDATE ON tasks REFERENCING OLD TABLE AS old_rows "
         "NEW TABLE AS new_rows FOR EACH STATEMENT "
         "EXECUTE FUNCTION refresh_custom_benchmark_members_task_update();",
-        "CREATE TRIGGER custom_benchmark_member_statement_taxonomy_insert "
+        "CREATE TRIGGER a_custom_benchmark_member_statement_taxonomy_insert "
         "AFTER INSERT ON task_taxonomy_assignments REFERENCING NEW TABLE AS new_rows "
         "FOR EACH STATEMENT "
         "EXECUTE FUNCTION refresh_custom_benchmark_members_taxonomy_new();",
-        "CREATE TRIGGER custom_benchmark_member_statement_taxonomy_update "
+        "CREATE TRIGGER a_custom_benchmark_member_statement_taxonomy_update "
         "AFTER UPDATE ON task_taxonomy_assignments REFERENCING OLD TABLE AS old_rows "
         "NEW TABLE AS new_rows FOR EACH STATEMENT "
         "EXECUTE FUNCTION refresh_custom_benchmark_members_taxonomy_changed();",
-        "CREATE TRIGGER custom_benchmark_member_statement_taxonomy_delete "
+        "CREATE TRIGGER a_custom_benchmark_member_statement_taxonomy_delete "
         "AFTER DELETE ON task_taxonomy_assignments REFERENCING OLD TABLE AS old_rows "
         "FOR EACH STATEMENT "
         "EXECUTE FUNCTION refresh_custom_benchmark_members_taxonomy_old();",
@@ -176,7 +213,7 @@ def test_migration_installs_statement_triggers_seeds_safely_and_reverses() -> No
     ):
         assert trigger_spec in normalized
     # Seed runs after triggers are live so concurrent commits are never overwritten.
-    assert executed.index("CREATE TRIGGER custom_benchmark_member_statement_") < (
+    assert executed.index("CREATE TRIGGER a_custom_benchmark_member_statement_") < (
         executed.index("ON CONFLICT (benchmark_id, ordinal) DO NOTHING")
     )
 
@@ -185,10 +222,10 @@ def test_migration_installs_statement_triggers_seeds_safely_and_reverses() -> No
         module.downgrade()
     downgraded = "\n".join(call.args[0] for call in down.execute.call_args_list)
     for trigger in (
-        "custom_benchmark_member_statement_task",
-        "custom_benchmark_member_statement_taxonomy_insert",
-        "custom_benchmark_member_statement_taxonomy_update",
-        "custom_benchmark_member_statement_taxonomy_delete",
+        "a_custom_benchmark_member_statement_task",
+        "a_custom_benchmark_member_statement_taxonomy_insert",
+        "a_custom_benchmark_member_statement_taxonomy_update",
+        "a_custom_benchmark_member_statement_taxonomy_delete",
         "custom_benchmark_member_statement_membership_insert",
         "custom_benchmark_member_statement_membership_update",
         "custom_benchmark_member_statement_membership_delete",

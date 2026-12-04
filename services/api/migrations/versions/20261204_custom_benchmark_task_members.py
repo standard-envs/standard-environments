@@ -56,6 +56,7 @@ _UPSERT_MEMBERS = (
 )
 
 _REFRESH = f"""
+-- Refresh members for targets, locking task_keys (and tasks first when lock_tasks).
 CREATE OR REPLACE FUNCTION refresh_custom_benchmark_member_tasks(
     targets uuid[], prune boolean DEFAULT true, lock_tasks boolean DEFAULT false
 ) RETURNS void
@@ -88,6 +89,7 @@ $$;
 """
 
 _STATEMENT_FUNCTIONS = """
+-- Project inserted custom_benchmark_tasks rows, serialized on task_keys only.
 CREATE FUNCTION refresh_custom_benchmark_members_new() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE targets uuid[];
@@ -99,6 +101,7 @@ BEGIN
     RETURN NULL;
 END;
 $$;
+-- Refresh taxonomy keys on domain/capability insert, locking tasks first.
 CREATE FUNCTION refresh_custom_benchmark_members_taxonomy_new() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE targets uuid[];
@@ -112,6 +115,7 @@ BEGIN
     RETURN NULL;
 END;
 $$;
+-- Refresh taxonomy keys on domain/capability delete, locking tasks first.
 CREATE FUNCTION refresh_custom_benchmark_members_taxonomy_old() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE targets uuid[];
@@ -125,6 +129,7 @@ BEGIN
     RETURN NULL;
 END;
 $$;
+-- Refresh taxonomy keys on domain/capability update, locking tasks first.
 CREATE FUNCTION refresh_custom_benchmark_members_taxonomy_changed() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE targets uuid[];
@@ -141,6 +146,7 @@ BEGIN
     RETURN NULL;
 END;
 $$;
+-- Prune and upsert members on custom_benchmark_tasks update via task_keys.
 CREATE FUNCTION refresh_custom_benchmark_members_membership_changed() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE targets uuid[];
@@ -153,6 +159,7 @@ BEGIN
     RETURN NULL;
 END;
 $$;
+-- Prune deleted custom_benchmark_tasks ordinals, serialized on task_keys only.
 CREATE FUNCTION refresh_custom_benchmark_members_membership_delete() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE targets uuid[];
@@ -175,6 +182,7 @@ BEGIN
     RETURN NULL;
 END;
 $$;
+-- Refresh projected task columns on tasks UPDATE (caller already locks tasks).
 CREATE FUNCTION refresh_custom_benchmark_members_task_update() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE targets uuid[];
@@ -197,17 +205,18 @@ $$;
 """
 
 _TRIGGERS = """
-CREATE TRIGGER custom_benchmark_member_statement_task AFTER UPDATE ON tasks
+-- Prefix a_ sorts before benchmark_facets_ and canonical_member_ so tasks lock first.
+CREATE TRIGGER a_custom_benchmark_member_statement_task AFTER UPDATE ON tasks
     REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
     FOR EACH STATEMENT EXECUTE FUNCTION refresh_custom_benchmark_members_task_update();
-CREATE TRIGGER custom_benchmark_member_statement_taxonomy_insert AFTER INSERT
+CREATE TRIGGER a_custom_benchmark_member_statement_taxonomy_insert AFTER INSERT
     ON task_taxonomy_assignments REFERENCING NEW TABLE AS new_rows
     FOR EACH STATEMENT EXECUTE FUNCTION refresh_custom_benchmark_members_taxonomy_new();
-CREATE TRIGGER custom_benchmark_member_statement_taxonomy_update AFTER UPDATE
+CREATE TRIGGER a_custom_benchmark_member_statement_taxonomy_update AFTER UPDATE
     ON task_taxonomy_assignments REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
     FOR EACH STATEMENT
     EXECUTE FUNCTION refresh_custom_benchmark_members_taxonomy_changed();
-CREATE TRIGGER custom_benchmark_member_statement_taxonomy_delete AFTER DELETE
+CREATE TRIGGER a_custom_benchmark_member_statement_taxonomy_delete AFTER DELETE
     ON task_taxonomy_assignments REFERENCING OLD TABLE AS old_rows
     FOR EACH STATEMENT EXECUTE FUNCTION refresh_custom_benchmark_members_taxonomy_old();
 CREATE TRIGGER custom_benchmark_member_statement_membership_insert AFTER INSERT
@@ -283,18 +292,20 @@ def downgrade() -> None:
         "ON custom_benchmark_tasks"
     )
     op.execute(
-        "DROP TRIGGER IF EXISTS custom_benchmark_member_statement_taxonomy_delete "
+        "DROP TRIGGER IF EXISTS a_custom_benchmark_member_statement_taxonomy_delete "
         "ON task_taxonomy_assignments"
     )
     op.execute(
-        "DROP TRIGGER IF EXISTS custom_benchmark_member_statement_taxonomy_update "
+        "DROP TRIGGER IF EXISTS a_custom_benchmark_member_statement_taxonomy_update "
         "ON task_taxonomy_assignments"
     )
     op.execute(
-        "DROP TRIGGER IF EXISTS custom_benchmark_member_statement_taxonomy_insert "
+        "DROP TRIGGER IF EXISTS a_custom_benchmark_member_statement_taxonomy_insert "
         "ON task_taxonomy_assignments"
     )
-    op.execute("DROP TRIGGER IF EXISTS custom_benchmark_member_statement_task ON tasks")
+    op.execute(
+        "DROP TRIGGER IF EXISTS a_custom_benchmark_member_statement_task ON tasks"
+    )
     op.execute("DROP FUNCTION IF EXISTS refresh_custom_benchmark_members_task_update()")
     op.execute(
         "DROP FUNCTION IF EXISTS refresh_custom_benchmark_members_membership_delete()"
