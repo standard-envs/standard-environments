@@ -174,8 +174,7 @@ def test_too_many_files_refuse_the_folder(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr("ge_api.services.repo_imports.MAX_BUNDLE_ENTRIES", 1)
     listing = FolderFiles(files=(_file("a.txt"), _file("b.txt")), evidence=None)
     refusal = _tree_refusal(listing)
-    assert refusal is not None
-    assert "1" in refusal
+    assert refusal == "bundle has more than 1 entries"
 
 
 def test_a_tree_inside_the_limits_is_not_refused() -> None:
@@ -280,6 +279,7 @@ class _Task:
     def __init__(self, row: RepoImportTask | None) -> None:
         """The row `get` answers, or None when the folder is gone."""
         self.row = row
+        self.flushed = False
 
     async def get(self, model: object, ident: object, **kwargs: object) -> object:
         """Return the task the test staged."""
@@ -287,7 +287,8 @@ class _Task:
         return self.row
 
     async def flush(self) -> None:
-        """The state change is already on the row."""
+        """Record that the state change was written."""
+        self.flushed = True
 
 
 async def test_a_pending_folder_is_failed_with_the_reason() -> None:
@@ -313,13 +314,6 @@ async def test_a_finished_folder_is_not_failed_again() -> None:
 async def test_a_missing_folder_is_not_failed() -> None:
     """No task row means there is nothing to fail, and the session is not written."""
     session = _Task(None)
-    session.flushed = False
-
-    async def flush() -> None:
-        """Record that the missing folder was written."""
-        session.flushed = True
-
-    session.flush = flush  # type: ignore[method-assign]
     await fail_task(session, uuid4(), "evals/one", "gone")
     assert session.flushed is False
 
