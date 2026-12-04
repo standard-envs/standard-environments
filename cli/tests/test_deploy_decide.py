@@ -57,6 +57,36 @@ def test_an_unreadable_jobs_list_is_unknown_not_waiting(
     assert "leaving it running" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("jobs", "waiting"),
+    [
+        ([{"name": "build", "status": "queued"}], True),
+        ([{"name": "build", "status": "in_progress"}], False),
+        ([{"name": "build", "status": "completed"}], False),
+        (
+            [
+                {"name": "build", "status": "in_progress"},
+                {"name": "other", "status": "completed"},
+            ],
+            False,
+        ),
+        ([{"name": "other", "status": "completed"}], True),
+    ],
+)
+def test_a_run_is_waiting_when_its_build_job_is_queued_or_absent(
+    jobs: list[dict[str, str]], waiting: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a queued or missing build job is safe to cancel; a started one is not."""
+    monkeypatch.setattr(
+        deploy_decide,
+        "_gh",
+        lambda *args, **kwargs: subprocess.CompletedProcess(
+            [], 0, json.dumps([{"jobs": jobs}]), ""
+        ),
+    )
+    assert deploy_decide._build_job_waiting("repos/o/r/actions/runs/1") is waiting
+
+
 def test_cancel_older_skips_a_run_whose_jobs_it_cannot_read(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -83,11 +113,19 @@ def test_cancel_older_skips_a_run_whose_jobs_it_cannot_read(
             }
         ]
     )
-    monkeypatch.setattr(
-        deploy_decide,
-        "_gh",
-        lambda *args, **kwargs: subprocess.CompletedProcess([], 0, pages, ""),
-    )
+
+    def gh(
+        api: str, endpoint: str, *args: str, **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        """List the runs only under the first active status, as GitHub would."""
+        listed = (
+            pages
+            if "status=queued" in endpoint
+            else json.dumps([{"workflow_runs": []}])
+        )
+        return subprocess.CompletedProcess([], 0, listed, "")
+
+    monkeypatch.setattr(deploy_decide, "_gh", gh)
     monkeypatch.setattr(deploy_decide, "superseded", lambda *args, **kwargs: True)
     monkeypatch.setattr(
         deploy_decide,
@@ -106,5 +144,8 @@ def test_cancel_older_skips_a_run_whose_jobs_it_cannot_read(
     summary.write_text("")
     deploy_decide._cancel_older_builds("a" * 40, "o/r", summary, cwd=tmp_path)
     assert cancelled == ["repos/o/r/actions/runs/2"]
-    assert "left running" in summary.read_text()
-    assert "cancellation requested" in summary.read_text()
+    text = summary.read_text()
+    assert "left running" in text
+    assert "cancellation requested" in text
+    assert "https://github.com/o/r/actions/runs/1" in text
+    assert "https://github.com/o/r/actions/runs/2" in text
