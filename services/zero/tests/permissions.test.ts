@@ -23,9 +23,14 @@ test('the reader returns the list the database stores for an account, and an emp
   assert.match(new URL(url).pathname, /^\/ge_test/);
   const sql = postgres(url, {max: 1, onnotice: /** Ignore fixture database notices. */ () => {}});
   const account = `zero-permissions-${process.pid}-${Math.random().toString(16).slice(2)}`;
-  t.after(/** Remove only the account this test wrote. */ async () => {
-    await sql`DELETE FROM public.users WHERE user_id = ${account}`;
-    await sql.end({timeout: 1});
+  t.after(/** Remove only the rows this account owns, its trigger-made organization before the user. */ async () => {
+    try {
+      await sql`DELETE FROM public.organization_members WHERE user_id = ${account}`;
+      await sql`DELETE FROM public.organizations WHERE created_by = ${account}`;
+      await sql`DELETE FROM public.users WHERE user_id = ${account}`;
+    } finally {
+      await sql.end({timeout: 1});
+    }
   });
   const held = permissionsReader(sql);
   assert.deepEqual(await held(account), {keys: [], role: ''});
