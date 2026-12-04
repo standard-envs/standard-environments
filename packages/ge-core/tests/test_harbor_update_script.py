@@ -232,6 +232,20 @@ def test_an_untagged_upstream_commit_is_the_base_of_a_branch_built_on_it(
     assert mod.base_of(world.clone, tip) == untagged
 
 
+def test_a_run_replays_a_patch_an_upstream_branch_holds_but_the_release_lacks(
+    world: World,
+) -> None:
+    """Only the release a run moves to marks the old base, so a patch commit that an
+    upstream side branch holds is still queued for replay."""
+    mod = _load()
+    alpha = "patched/v1.0.0~3:refs/heads/side"
+    _git(world.clone, "push", "--quiet", str(world.upstream), alpha)
+
+    state = _begin(mod, world)
+
+    assert [item["slug"] for item in state["queue"]] == ["alpha", "beta", "gamma"]
+
+
 def test_a_commit_without_trailers_takes_them_from_its_registry_row(
     world: World, tmp_path: Path
 ) -> None:

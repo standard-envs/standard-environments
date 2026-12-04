@@ -70,6 +70,14 @@ a `vX.Y.Z` one, so a tag made in the fork on a patch commit does not move the
 base. Upstream's release tags already sit on its `main`. Every command fetches
 upstream before it reads a base.
 
+When an update builds its replay queue, it reads the old branch's base against
+the release or `--at` commit it moves to, not every upstream branch. A patch
+commit that an upstream side branch holds, or that upstream merged after that
+release, is still replayed. Only a target that holds the exact commit skips
+it. If the target does not hold the old base, for example a move from an `--at`
+commit on a side branch that upstream then squash-merged, the update stops and
+names the upstream commits it cannot read as patches.
+
 The name `upstream` is reserved for Harbor's own repository. In a checkout where
 `upstream` names another remote, such as the fork, every command stops with
 "`upstream` remote is not https://github.com/harbor-framework/harbor.git"

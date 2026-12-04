@@ -111,18 +111,10 @@ def newest_release(repo: Path) -> str:
     return max(tags)[1]
 
 
-def base_of(repo: Path, ref: str) -> str:
+def base_of(repo: Path, ref: str, within: str = f"--remotes={UPSTREAM}") -> str:
     """The upstream commit a patched branch stands on: the newest commit in its
-    first-parent history that an upstream branch holds, so no local tag counts."""
-    ours = _out(
-        repo,
-        "rev-list",
-        "--count",
-        "--first-parent",
-        ref,
-        "--not",
-        f"--remotes={UPSTREAM}",
-    )
+    first-parent history that `within` holds (any upstream branch, by default)."""
+    ours = _out(repo, "rev-list", "--count", "--first-parent", ref, "--not", within)
     base = _run(repo, "rev-parse", "-q", "--verify", f"{ref}~{ours}^{{commit}}")
     if base.returncode != 0:
         raise UpdateError(f"{ref} shares no history with an upstream branch")
@@ -298,7 +290,9 @@ def begin(
     newest = newest_patched(repo, remote)
     if newest is not None:
         old_name, old_ref = newest
-        old_base = base_of(repo, old_ref)
+        # Only the target marks what is upstream, so no other upstream branch can
+        # hold a patch commit and keep it out of the replay.
+        old_base = base_of(repo, old_ref, within=target)
         previous = {"name": old_name, "base": old_base}
         queue = [
             {
