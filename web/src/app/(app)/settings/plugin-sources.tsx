@@ -150,7 +150,7 @@ function SourcesEditor({ plugin, spec, snapshot, reading, readError, committedRe
   const savedKeys = new Set(rows.map((row) => String(row[spec.key])));
   const offered = suggestions?.filter((item) => !savedKeys.has(String(item.values[spec.key])));
   const refusal = error instanceof SourceRefusal ? error : null;
-  if (draft?.index !== null && draft?.index !== undefined && draft.original !== JSON.stringify(rows[draft.index])) setDraft(null);
+  if (loaded && draft?.index !== null && draft?.index !== undefined && draft.original !== JSON.stringify(rows[draft.index])) setDraft(null);
 
   /** A 403 withdraws every private answer and stops late requests from restoring it. */
   const failed = (cause: unknown, controller: AbortController, suggestion = false) => {
@@ -181,9 +181,8 @@ function SourcesEditor({ plugin, spec, snapshot, reading, readError, committedRe
   const commit = async (index: number | null, values: SourceValues | null) => {
     const controller = scope.current;
     if (!controller || busy || controller.signal.aborted) return;
-    // Whole-list PUTs retain the existing last-commit-wins contract between admins.
-    // STA-232 adds replica checks while preserving the whole-list save contract.
-    // test_save_after_an_observation_advances_the_current_revision holds that behavior.
+    // Keep whole-list PUTs so concurrent admins retain last-commit-wins behavior.
+    // This editor waits for its confirmed revision before another live PUT.
     const next = rows.filter((_, at) => at !== index || values !== null).map((row, at) => (at === index && values ? values : row));
     setSaving(true);
     setError(undefined);

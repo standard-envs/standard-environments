@@ -935,24 +935,30 @@ it("keeps every plugin read's rows through a disconnect, since no live event kee
   expect(screen.getByTestId("plugins")).toHaveTextContent("1,1,1,1");
 });
 
-it("offers a missing source snapshot for explicit recovery, decodes checks, and withdraws removed rows", async () => {
+it("offers REST for an initially missing source snapshot, decodes checks, and withdraws removed rows", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   const request = vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 }));
   vi.stubGlobal("fetch", request);
   /** Show a source snapshot without any REST fallback. */
   function Probe() {
     const sources = useZeroPluginSources("alert-triage", true);
-    return <span data-testid="sources">{JSON.stringify(sources)}</span>;
+    return <span data-testid="sources">{JSON.stringify(sources) ?? "rest"}</span>;
   }
   render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
   await waitFor(() => expect(sync.listeners).toHaveLength(1));
   expect(sync.queries[0]).toEqual({ pluginSources: { plugin: "alert-triage" } });
+  expect(screen.getByTestId("sources")).toHaveTextContent('"pending"');
+  act(() => sync.listeners[0](undefined, "partial"));
+  expect(screen.getByTestId("sources")).toHaveTextContent('"pending"');
   act(() => sync.listeners[0](undefined, "complete"));
-  expect(screen.getByTestId("sources")).toHaveTextContent('"view":null');
+  expect(screen.getByTestId("sources")).toHaveTextContent("rest");
   act(() => sync.listeners[0]({ plugin: "alert-triage", revision: 1, view: { rows: "outdated shape" } }, "complete"));
   expect(screen.getByTestId("sources")).toHaveTextContent('"view":null');
   act(() => sync.listeners[0]({ plugin: "alert-triage", revision: 1, view: { rows: [{ values: { address: "sender@example.com" }, checks: [] }], needs_sign_in: false, sign_in: false } }, "complete"));
-  expect(screen.getByTestId("sources")).toHaveTextContent("sender@example.com");
+  expect(JSON.parse(screen.getByTestId("sources").textContent!)).toEqual({
+    plugin: "alert-triage", revision: 1,
+    view: { rows: [{ values: { address: "sender@example.com" }, checks: [] }], needs_sign_in: false, sign_in: false },
+  });
   act(() => sync.listeners[0](undefined, "complete"));
   expect(screen.getByTestId("sources")).toHaveTextContent("zeroReadRevokedAt");
   expect(screen.getByTestId("sources")).not.toHaveTextContent("sender@example.com");

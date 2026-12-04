@@ -213,11 +213,12 @@ stay REST.
 checks and revision through `plugin_source_displays`. The verified user's
 stored admin or dev role authorizes the query. The published row carries a
 display snapshot. Trigger state, sign-in state and provider tokens remain
-private. Settings waits for a pending Zero read. It makes one source GET if
-Zero is disabled or unavailable. A save commits the list and checks together.
-**Recheck** makes one explicit POST and writes its
-observation only if the saved revision still matches. **Find senders** makes its
-provider GET only on click. Withdrawal clears the rows, draft and suggestions.
+private. Settings waits for a pending Zero read. It makes one source GET when
+Zero is disabled, unavailable or completes without an initial display. A pending
+replacement read keeps the current draft. A changed source row discards its draft.
+A save commits the list and checks together. **Recheck** makes one explicit POST
+and writes its observation only if the saved revision still matches. **Find senders**
+makes its provider GET only on click. Withdrawal clears the rows, draft and suggestions.
 
 Since 2026-12-02 (STA-219), Dataset imports reads its existing pipeline definitions
 and runs through Zero, publishing only the display fields from their existing

@@ -714,22 +714,18 @@ export function useZeroPluginRoleSettings(enabled: boolean) {
   return useZeroRows<ZeroRolePick>("plugin-role-settings", openPluginRoleSettings, pickPluginRow, enabled, { emptyIsAnswer: true, read: "plugins.roleSettings" });
 }
 
-/** One admin-authorized plugin source list; null means its initial display needs repair. */
+/** One admin-authorized plugin source display. A null view could not be decoded. */
 export type ZeroPluginSources = { plugin: string; revision: number; view: SourcesView | null };
 
 /** Read stored provider checks with the shared pending and unavailable states. */
 export function useZeroPluginSources(plugin: string, enabled: boolean) {
-  const materialize = useCallback(/** Keep an initial missing display distinct from a withdrawn answer. */ (zero: Zero<Schema>): DisplayView => {
+  const materialize = useCallback(/** Subscribe to this plugin's published source display. */ (zero: Zero<Schema>): DisplayView => {
     const view = zero.materialize(queries.plugins.sources({ plugin }), { ttl: 60 });
-    let hadRow = false;
     return {
-      /** Decode only the display JSON and preserve the shared hook's withdrawal detection. */
+      /** Decode published JSON and leave empty results to the shared reader. */
       addListener(listener) {
         return view.addListener((row, resultType) => {
-          if (row) {
-            hadRow = true;
-            listener({ plugin: row.plugin, revision: row.revision, view: decodeSourcesView(row.view) }, resultType);
-          } else listener(!hadRow && resultType === "complete" ? { plugin, revision: 0, view: null } : row, resultType);
+          listener(row ? { plugin: row.plugin, revision: row.revision, view: decodeSourcesView(row.view) } : row, resultType);
         });
       },
       /** Release the underlying materialized query. */

@@ -175,6 +175,27 @@ it("drops an edited row's draft if another save moves that row", async () => {
   expect(screen.queryByRole("form", { name: "Edit source" })).not.toBeInTheDocument();
 });
 
+it("keeps an edited row's draft while unavailable Zero sources reload unchanged", async () => {
+  let finish!: (response: Response) => void;
+  const request = vi.fn<typeof fetch>(() => new Promise<Response>((resolve) => { finish = resolve; }));
+  vi.stubGlobal("fetch", request);
+  replica.commit(snapshot(1, ["hello@aikido.dev"]));
+  show();
+  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+  await userEvent.clear(screen.getByRole("textbox"));
+  await userEvent.type(screen.getByRole("textbox"), "draft@example.com");
+
+  act(() => replica.commit(undefined));
+  await act(async () => {});
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(request.mock.calls[0]?.[0]).toMatch(/\/plugin-events\/alert-triage\/sources$/);
+  await act(async () => finish(new Response(JSON.stringify(snapshot().view))));
+
+  expect(await screen.findByText("hello@aikido.dev")).toBeInTheDocument();
+  expect(screen.getByRole("textbox")).toHaveValue("draft@example.com");
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
 it.each([
   [ZERO_PENDING, "Reading the sources…"],
   [{ zeroReadRevokedAt: 4 }, "Access to the saved sources was withdrawn."],
