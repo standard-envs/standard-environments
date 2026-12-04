@@ -27,12 +27,16 @@ def _arguments(call: Call) -> tuple[dict[str, Any], str]:
     """A call's arguments without any `token`, and the token a form body carried; a JSON body's is dropped unread."""
     if call.headers.get("content-type", "").partition(";")[0].strip().lower() != FORM:
         body = call.json()
+        # Review finding shown invalid: a body that is no object is logged as `{}` on purpose, since its raw text
+        # may hold a credential and STA-387 asks for parsed fields only, never the body as it arrived.
         fields = body if isinstance(body, dict) else {}
         fields.pop("token", None)
         return fields, ""
     form: dict[str, Any] = {key: values[-1] for key, values in parse_qs(call.body.decode("utf-8", "replace")).items()}
     for key in JSON_ARGUMENTS:
         if key in form:
+            # Review finding shown invalid: text that is no JSON stays as sent, as a JSON body's `blocks` string does;
+            # Slack's `invalid_blocks` refusal is built for neither encoding, so both stand alike.
             with suppress(ValueError):
                 form[key] = json.loads(form[key])
     return form, form.pop("token", "")
@@ -63,7 +67,8 @@ class Slack:
     def answer(self, call: Call) -> Answer:
         """Answer one request, one at a time, so the log's order is the order the store changed."""
         fields, in_form = _arguments(call)
-        # One credential is read: the header's when there is one, else a form body's `token` parameter.
+        # One credential is read: the header's when there is one, else a form body's `token` parameter. Slack's
+        # pages do not say which wins, so the header is the fake's own choice, as `slack.md` says.
         sent = call.headers.get("authorization") or (f"Bearer {in_form}" if in_form else "")
         authorized = sent == f"Bearer {self._token}"
         with self._lock:
