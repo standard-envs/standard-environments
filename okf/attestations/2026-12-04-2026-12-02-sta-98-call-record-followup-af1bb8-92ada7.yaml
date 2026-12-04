@@ -1,0 +1,7 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/sta-98-call-record-followup"
+  at: "2026-12-04T17:15:22.181601Z"
+  kind: reread
+  status: pass
+  method: "Read the bucket Terraform, worker deletion and expiry paths, API deletion endpoint, and gateway note against the rebased code."
+  details: "Document the seven-day GCS soft-delete restoration window; retention remains unset by default."
