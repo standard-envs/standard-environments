@@ -130,6 +130,53 @@ async def test_a_registry_that_expires_during_the_pass_is_read_again(
     assert len(built_from) == 1 and built_from[0] is fresh
 
 
+def _clock(monkeypatch, *instants: datetime) -> None:
+    """Serve *instants* in turn as the verdict module's clock, then the last again."""
+    queue = list(instants)
+
+    class Clock(datetime):
+        """A wall clock that answers the queued instants."""
+
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:  # type: ignore[override]
+            """The next queued instant."""
+            return queue.pop(0) if len(queue) > 1 else queue[0]
+
+    monkeypatch.setattr(rows_service, "datetime", Clock)
+
+
+async def test_each_viewer_is_built_at_the_instant_its_registry_was_checked(
+    monkeypatch,
+) -> None:
+    """The expiry check and the build read one clock instant, so a viewer is never
+    built past the expiry of the registry the check just admitted."""
+    _complete_discovery(monkeypatch)
+    deployment = replace(
+        _reads(),
+        registry=HarnessRegistryView(rows=(), freshness="fresh", generated_at=NOW),
+    )
+    expiry = rows_service.registry_expiry(deployment.registry)
+    assert expiry is not None
+    second = timedelta(seconds=1)
+    _clock(monkeypatch, NOW, expiry - second, expiry + second)
+    built: list[tuple[datetime, datetime | None]] = []
+
+    async def reads():
+        """The same fresh registry on every read."""
+        return deployment
+
+    async def rebuild(_session, read, _user_id, _version, *, now):
+        """Note the instant the viewer was built at and its registry's expiry."""
+        built.append((now, rows_service.registry_expiry(read.registry)))
+        return True
+
+    monkeypatch.setattr(rows_service, "rebuild_viewer", rebuild)
+
+    await rebuild_agent_verdicts(_pass_factory([("viewer", uuid4())], []), reads)
+
+    assert [until is None or now < until for now, until in built] == [True]
+
+
 @pytest.mark.parametrize(
     ("ahead", "wait"), [(timedelta(minutes=20), 1200.0), (-timedelta(minutes=1), 0.0)]
 )

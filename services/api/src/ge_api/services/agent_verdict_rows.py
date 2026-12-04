@@ -563,16 +563,16 @@ async def rebuild_agent_verdicts(
     # nothing: each viewer's write is one transaction, and an unwritten viewer keeps
     # its marker.
     for user_id, version in pending:
+        # One instant per viewer, so it is never built past the expiry just checked.
+        now = datetime.now(UTC)
         expiry = registry_expiry(deployment.registry)
-        if expiry is not None and expiry <= datetime.now(UTC):
+        if expiry is not None and expiry <= now:
             # Past its day the roster refuses its routing proof, so read it again.
             deployment = await reads()
         # A session per viewer, so no row a previous viewer loaded is reused.
         try:
             async with factory() as session:
-                await rebuild_viewer(
-                    session, deployment, user_id, version, now=datetime.now(UTC)
-                )
+                await rebuild_viewer(session, deployment, user_id, version, now=now)
         except Exception:  # noqa: BLE001 -- its marker stays set for the retry
             logger.exception("agent verdict rebuild failed for %s", user_id)
             failed += 1
