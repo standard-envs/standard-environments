@@ -131,7 +131,7 @@ def test_migration_keeps_shared_run_eligibility_and_projection_descriptors(
         "model",
     ]
 
-    assert (
+    conversation_select = (
         "SELECT s.session_id, s.plugin, "
         "to_char(s.created_at AT TIME ZONE 'UTC', "
         '\'YYYY-MM-DD"T"HH24:MI:SS.US"Z"\'), s.owner_id, s.status, '
@@ -143,7 +143,10 @@ def test_migration_keeps_shared_run_eligibility_and_projection_descriptors(
         "WHEN jsonb_typeof(s.artifacts) = 'array' THEN s.artifacts "
         "ELSE '[]'::jsonb END) WITH ORDINALITY f(item, ordinal)), "
         "'[]'::jsonb) FROM task_qa_sessions s"
-    ) in conversation_backfill
+    )
+    assert conversation_select in conversation_backfill
+    assert conversation_select in trigger_sql
+    assert "UPDATE task_qa_sessions" not in trigger_sql + conversation_backfill
     assert conversation_backfill.endswith("FROM task_qa_sessions s")
     assert "ON CONFLICT (session_id) DO UPDATE SET" in trigger_sql
 
