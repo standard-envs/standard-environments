@@ -64,7 +64,7 @@
       "content": [
         {
           "type": "text",
-          "text": "The tiles update by themselves: a save by you or by another admin shows without a reload.",
+          "text": "The tiles update by themselves: a save by you or by another admin shows without a reload. Harness availability also updates while the plugin page is open when your credentials change.",
           "styles": {}
         }
       ],
@@ -1313,6 +1313,7 @@
     "okf/architectures/ui-lab-consoles.md",
     "okf/architectures/code-review-plugin.md",
     "okf/architectures/alert-triage.md",
-    "okf/architectures/docs-authoring.md"
+    "okf/architectures/docs-authoring.md",
+    "okf/schemas/agent-roster.md"
   ]
 }

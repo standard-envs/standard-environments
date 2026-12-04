@@ -407,8 +407,10 @@ failed build is inside its 30-second retry wait. A row that is due while another
 in the same process holds the lock is served as it stands (`retained_view`), with no
 wait. A build that fails saves a stale view, the last snapshot marked stale with the error,
 or, with no snapshot to keep, an unavailable view holding only the error; when another
-process wrote the row during the build, that row is served instead (STA-383). Nothing reads
-the stored verdicts yet: `GET /agents` still answers, and publishing them is STA-228's.
+process wrote the row during the build, that row is served instead (STA-383). The picker
+and Vault read their own ordered verdicts and build marker together through Zero. An
+initially dirty marker waits for its build, including one that produces no rows; REST
+answers when the replica cannot. `GET /agents` stays available for other clients.
 
 A viewer is rebuilt when its `agent_verdict_viewers.dirty_version` is set, by triggers
 from migration `df449a680077`:
@@ -487,7 +489,7 @@ gateway available). A candidate is an unrevoked, connected public endpoint with 
 `probe_reason`, probed more than 30 minutes ago: `reprobe_candidate` in
 `services/endpoints.py`, the rule each re-probe checks again under the endpoint's lock.
 The rebuild at that endpoint's `next_at` sets the flag once. A reader that opens such a
-row sends `POST /agents/reprobe` once (STA-228 adds that reader), and the route queues
+row sends `POST /agents/reprobe` once per open, and the route queues
 `reprobe_stale_endpoints` for the caller to start after its 204, through
 `deps.reprobe_after_response`, the one helper `GET /agents` and `GET /judges/models` also
 call. The re-probe's commit writes `last_probe_at`, `status` or `probe_reason`, all

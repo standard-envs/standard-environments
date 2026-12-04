@@ -1255,6 +1255,11 @@ export async function fetchAgentVerdicts(
   const query = new URLSearchParams({ compact_models: "true", defer_models: "true" });
   if (pluginPicks) query.set("plugin_picks", "true");
   const { rows } = await fetchAgentRosterRows(query, signal);
+  return agentVerdictsFromWire(rows);
+}
+
+/** Decode the same deferred roster rows from REST or the replica. */
+export function agentVerdictsFromWire(rows: readonly unknown[]): AgentVerdictList {
   const verdicts: AgentVerdict[] = [];
   const unreadable: UnreadableAgent[] = [];
   rows.forEach((row, index) => {
@@ -1268,6 +1273,12 @@ export async function fetchAgentVerdicts(
     }
   });
   return { verdicts, unreadable };
+}
+
+/** Ask the server to re-probe this viewer's stale public endpoints. */
+export async function reprobeAgentEndpoints(): Promise<void> {
+  const response = await fetch(`${API_BASE_URL}/agents/reprobe`, { method: "POST" });
+  if (!response.ok) throw new Error(`Endpoint re-probe failed (${response.status}).`);
 }
 
 /** One picked agent's full row at `version` (default the newest release); a choice's

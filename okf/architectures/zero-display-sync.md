@@ -166,9 +166,12 @@ the deployment's option list and display facts from one row built by the API
 from the same settings and registries as REST, including gateway URL validation.
 Credential, options and usage GETs remain available when Zero cannot answer,
 including when an older browser cannot parse a replica payload. A null health
-answer gets time to repair before the credential read falls back. Roster reads
-use REST. Since 2026-12-03 (STA-224) the deferred roster is also stored per account
-in `agent_verdicts`, which is not in the publication yet (see the roster schema note).
+answer gets time to repair before the credential read falls back. The picker and Vault
+read the viewer's deferred trial or plugin roster through `agentVerdicts.list`. Its
+owner marker and ordered verdicts arrive in one query, and an initially dirty marker
+waits for its first build. A missing or dirty marker is pending until the shared
+deadline, then REST answers. Withdrawn access clears the old answer before REST
+reauthorizes it. The full picked-card model read remains on REST (STA-230).
 
 `vault.endpoints` (STA-248) reads the token owner's live endpoint display rows
 oldest first. The source transaction deletes the published display when an
@@ -226,8 +229,8 @@ elsewhere leaves them as they were. A save stays REST, and its answer is held ov
 the replica (`lib/pending-writes`, matched on the switch and picks) until the
 replica shows them or no longer lists the card, a later change supersedes them, or
 the one-shot deadline asks REST, with the saved answer cached meanwhile.
-Settings > Plugins starts the vault and agent verdict reads with the list; both
-stay REST.
+Settings > Plugins starts the vault and plugin verdict reads with the list. Their
+stored answers arrive over Zero; each retains its REST fallback.
 
 `plugins.sources` (STA-232) serves one plugin's saved source list, provider
 checks and revision through `plugin_source_displays`. The verified user's

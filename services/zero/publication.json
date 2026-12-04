@@ -61,6 +61,24 @@
       ]
     },
     {
+      "table": "agent_verdict_viewers",
+      "columns": [
+        "dirty_version",
+        "user_id"
+      ]
+    },
+    {
+      "table": "agent_verdicts",
+      "columns": [
+        "context",
+        "harness",
+        "position",
+        "reprobe_due",
+        "user_id",
+        "verdict"
+      ]
+    },
+    {
       "table": "analyze_board_keys",
       "columns": [
         "board_id",

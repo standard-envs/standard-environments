@@ -1,0 +1,124 @@
+import { renderHook, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
+import { ZERO_PENDING } from "@/lib/zero-connection";
+import * as api from "./client";
+import { useAgentRoster, useVault } from "./hooks";
+
+const zero = vi.hoisted(() => ({ verdicts: vi.fn(), credentials: vi.fn(), endpoints: vi.fn(), options: vi.fn() }));
+vi.mock("@/lib/zero-reads", async (original) => ({
+  ...await original<typeof import("@/lib/zero-reads")>(),
+  useZeroAgentVerdicts: zero.verdicts,
+  useZeroVaultCredentials: zero.credentials,
+  useZeroVaultEndpoints: zero.endpoints,
+  useZeroVaultOptions: zero.options,
+}));
+
+/** A deferred roster row in the API's wire format. */
+function wire(name: string, state: "available" | "unavailable") {
+  return {
+    name, state, credential_provider: null, credential_kinds: [],
+    satisfying_credential_id: null, satisfying_credential_source: null,
+    reason: state === "unavailable" ? "Sign-in revoked" : null,
+    routing: {
+      classification: "credentialless", routing_mechanism: "credentialless", accepted_providers: [],
+      model_name_separator: null, credential_channel: "undetermined", source_sha256: null,
+      gateway_blocker: null, gateway_smoke_proven: false, gateway_smoke_model: null,
+      self_hosted_smoke_proven: false, self_hosted_smoke_model: null,
+      evidence_freshness: "fresh", evidence_error: null,
+    },
+  };
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+beforeEach(() => {
+  installFakeEventSource();
+  zero.credentials.mockReturnValue([]);
+  zero.endpoints.mockReturnValue([]);
+  zero.options.mockReturnValue(undefined);
+});
+
+it("updates picker and Vault verdicts from the viewer's replica without a roster GET", () => {
+  let state: "available" | "unavailable" = "available";
+  zero.verdicts.mockImplementation((_user: string, plugin: boolean) => [{
+    userId: "alice", dirtyVersion: null,
+    verdicts: [{ userId: "alice", context: plugin ? "plugin" : "trial", harness: "codex", position: 0,
+      verdict: wire("codex", state), reprobeDue: false }],
+  }]);
+  const get = vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [], unreadable: [] });
+  const { Wrapper, client } = liveWrapper();
+  const picker = renderHook(() => useAgentRoster("alice", true), { wrapper: Wrapper });
+  const vault = renderHook(() => useVault("alice", { agentRoster: true }), { wrapper: Wrapper });
+  try {
+    expect(picker.result.current.data?.verdicts).toMatchObject([{ name: "codex", state: "available" }]);
+    expect(picker.result.current).toMatchObject({ isPending: false, isLoading: false, isSuccess: true, status: "success" });
+    expect(vault.result.current.resources.agentRoster).toMatchObject([{ name: "codex", state: "available" }]);
+    state = "unavailable";
+    picker.rerender();
+    vault.rerender();
+    expect(picker.result.current.data?.verdicts).toMatchObject([{ name: "codex", state: "unavailable", reason: "Sign-in revoked" }]);
+    expect(vault.result.current.resources.agentRoster).toMatchObject([{ name: "codex", state: "unavailable" }]);
+    expect(get).not.toHaveBeenCalled();
+  } finally {
+    picker.unmount();
+    vault.unmount();
+    client.clear();
+  }
+});
+
+it("does not show an older REST verdict after replica access is withdrawn", () => {
+  let withdrawn = false;
+  zero.verdicts.mockImplementation(() => withdrawn ? { zeroReadRevokedAt: 42 } : [{
+    userId: "alice", dirtyVersion: null,
+    verdicts: [{ userId: "alice", context: "trial", harness: "codex", position: 0,
+      verdict: wire("codex", "available"), reprobeDue: false }],
+  }]);
+  vi.spyOn(api, "fetchAgentVerdicts").mockImplementation(() => new Promise(() => {}));
+  const { Wrapper, client } = liveWrapper();
+  client.setQueryData(["agents", "alice"], { verdicts: [{ name: "old-private-row" }], unreadable: [] });
+  client.setQueryData(["agents", "alice", "authority", 1], { verdicts: [{ name: "previous-authority" }], unreadable: [] });
+  const picker = renderHook(() => useAgentRoster("alice"), { wrapper: Wrapper });
+  try {
+    expect(picker.result.current.data?.verdicts).toMatchObject([{ name: "codex" }]);
+    withdrawn = true;
+    picker.rerender();
+    expect(picker.result.current.data).toBeUndefined();
+  } finally {
+    picker.unmount();
+    client.clear();
+  }
+});
+
+
+it("asks once per stale trial row while the roster stays open", async () => {
+  zero.verdicts.mockReturnValue([{ userId: "alice", dirtyVersion: null, verdicts: [
+    { userId: "alice", context: "trial", harness: "codex", position: 0, verdict: wire("codex", "available"), reprobeDue: true },
+    { userId: "alice", context: "trial", harness: "goose", position: 1, verdict: wire("goose", "unavailable"), reprobeDue: true },
+  ] }]);
+  const reprobe = vi.spyOn(api, "reprobeAgentEndpoints").mockResolvedValue();
+  const { Wrapper, client } = liveWrapper();
+  const picker = renderHook(() => useAgentRoster("alice"), { wrapper: Wrapper });
+  try {
+    await waitFor(() => expect(reprobe).toHaveBeenCalledTimes(2));
+    picker.rerender();
+    expect(reprobe).toHaveBeenCalledTimes(2);
+  } finally { picker.unmount(); client.clear(); }
+});
+
+
+it("waits for Zero and reads REST when the replica cannot answer", async () => {
+  zero.verdicts.mockReturnValue(ZERO_PENDING);
+  const get = vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [], unreadable: [] });
+  const { Wrapper, client } = liveWrapper();
+  const picker = renderHook(() => useAgentRoster("alice"), { wrapper: Wrapper });
+  try {
+    expect(picker.result.current.isPending).toBe(true);
+    expect(get).not.toHaveBeenCalled();
+    zero.verdicts.mockReturnValue(undefined);
+    picker.rerender();
+    await waitFor(() => expect(get).toHaveBeenCalledOnce());
+    await waitFor(() => expect(picker.result.current.data).toEqual({ verdicts: [], unreadable: [] }));
+  } finally { picker.unmount(); client.clear(); }
+});

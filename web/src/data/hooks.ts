@@ -1,6 +1,6 @@
 "use client";
 
-import { useZeroDataset, useZeroDatasetFacets, useZeroDatasets, useZeroTaskDisplay } from "@/lib/zero-reads";
+import { useZeroAgentVerdicts, useZeroDataset, useZeroDatasetFacets, useZeroDatasets, useZeroTaskDisplay } from "@/lib/zero-reads";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 
 import { useBenchmarkQuery } from "@/lib/benchmark-query";
@@ -1003,13 +1003,43 @@ function agentRosterQuery(devUserId: string, pluginPicks = false) {
   };
 }
 
-/** Every agent's verdict, kept a minute; `pluginPicks` reads the verdicts a plugin's
- *  pick is judged by, under its own cache entry. */
-export function useAgentRoster(devUserId: string, pluginPicks = false) {
-  // A self-hosted re-probe or a platform listing refresh finishes after the roster read returns; either event re-reads it.
-  // Review (PR 1906), shown invalid: it fires rarely, as 20261107_drop_studio_progress took Studio load progress off it.
-  useLiveSubjects([liveSubject.credentials(devUserId), liveSubject.endpoints(devUserId), liveSubject.platformModels], queryKeys.agents(devUserId));
-  return useQuery({ ...agentRosterQuery(devUserId, pluginPicks), staleTime: 60_000 });
+/** The viewer's verdicts from Zero, or the event-backed REST read when Zero cannot answer. */
+export function useAgentRoster(devUserId: string, pluginPicks = false, enabled = true) {
+  const rows = useZeroAgentVerdicts(devUserId, pluginPicks, enabled);
+  const fromZero = Array.isArray(rows) && rows.length === 1 && rows[0]?.userId === devUserId;
+  const pending = rows === ZERO_PENDING;
+  const rest = enabled && !fromZero && !pending;
+  const revokedAt = rows && typeof rows === "object" && "zeroReadRevokedAt" in rows ? rows.zeroReadRevokedAt : undefined;
+  const scope = `${devUserId}:${pluginPicks}`;
+  const [authority, setAuthority] = useState<{ scope: string; wasZero: boolean; revokedAt?: number; generation?: string }>({ scope, wasZero: false });
+  const currentAuthority = authority.scope === scope ? authority : { scope, wasZero: false };
+  const boundary = (revokedAt !== undefined && revokedAt !== currentAuthority.revokedAt) || (rest && currentAuthority.wasZero);
+  const nextAuthority = boundary
+    ? { scope, wasZero: false, revokedAt, generation: crypto.randomUUID() }
+    : fromZero && !currentAuthority.wasZero ? { ...currentAuthority, wasZero: true } : currentAuthority;
+  if (nextAuthority !== authority) setAuthority(nextAuthority);
+  useLiveSubjects([rest && liveSubject.credentials(devUserId), rest && liveSubject.endpoints(devUserId), rest && liveSubject.platformModels], queryKeys.agents(devUserId));
+  const rosterQuery = agentRosterQuery(devUserId, pluginPicks);
+  const queryKey = nextAuthority.generation ? [...rosterQuery.queryKey, "authority", nextAuthority.generation] : rosterQuery.queryKey;
+  const query = useQuery({ ...rosterQuery, queryKey, enabled: rest, staleTime: 60_000 });
+  const marker = fromZero ? rows[0] : undefined;
+  const data = useMemo(() => marker ? api.agentVerdictsFromWire(marker.verdicts.map((row) => row.verdict)) : undefined, [marker]);
+  const asked = useRef<{ key: string; harnesses: Set<string> }>({ key: "", harnesses: new Set() });
+  const key = `${devUserId}:${pluginPicks}`;
+  useEffect(() => {
+    if (asked.current.key !== key) asked.current = { key, harnesses: new Set() };
+    if (!marker) return;
+    for (const row of marker.verdicts) {
+      if (!row.reprobeDue || asked.current.harnesses.has(row.harness)) continue;
+      asked.current.harnesses.add(row.harness);
+      void api.reprobeAgentEndpoints().catch(() => undefined);
+    }
+  }, [key, marker]);
+  if (fromZero) return { ...query, data, error: null, status: "success" as const, isSuccess: true,
+    isError: false, isPending: false, isLoading: false, isFetching: false, isFetched: true };
+  if (pending) return { ...query, data: undefined, error: null, status: "pending" as const, isSuccess: false,
+    isError: false, isPending: true, isLoading: true };
+  return query;
 }
 
 const NO_VERDICTS: readonly AgentVerdict[] = [];
@@ -2628,14 +2658,8 @@ export function useVault(
     enabled: restUsage,
   });
 
-  /** The roster the self-hosted-servers module requires; opt-in, and never
-   *  gating `isLoading`, so a slow roster cannot hide stored credentials. */
-  const roster = useQuery({ ...agentRosterQuery(devUserId), enabled: loadAgentRoster });
-  // The vault displays registry-proven harness names, which credentials do not change.
-  useLiveSubjects(
-    [loadAgentRoster && liveSubject.endpoints(devUserId), loadAgentRoster && liveSubject.platformModels],
-    queryKeys.agents(devUserId),
-  );
+  // The self-hosted module's opt-in roster never gates the Vault.
+  const roster = useAgentRoster(devUserId, false, loadAgentRoster);
 
   const {
     queryKey: endpointKey,
