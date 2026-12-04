@@ -27,6 +27,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Final, cast
 from uuid import UUID
 
@@ -65,6 +66,11 @@ from ge_core.ports.identity import Capability, Principal, Role, people_owner
 from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
+
+
+def _utcnow() -> datetime:
+    """The wall clock `require_fresh_auth` measures a sign-in's age on."""
+    return datetime.now(UTC)
 
 
 async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
