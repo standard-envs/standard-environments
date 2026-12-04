@@ -831,7 +831,7 @@ async def test_the_viewer_stores_its_first_live_probe_or_key_expiry(
     monkeypatch.setattr(rows_service, "list_endpoints", endpoints)
     version = uuid4()
     session = _rebuild_session(
-        "contributor", version, [("trial", "aider", 0, {"state": "available"})]
+        "contributor", version, [("trial", "aider", 0, {"state": "available"}, False)]
     )
 
     assert await rebuild_viewer(session, _reads(), "viewer", version, now=NOW)
