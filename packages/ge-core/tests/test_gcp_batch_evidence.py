@@ -144,16 +144,12 @@ def test_the_whole_conjunction_grants_batch_attested(tmp_path: Path) -> None:
     assert batch_job_dir(tree.grader_out) == tree.job_dir
 
 
-@pytest.mark.parametrize("budget_error", [True, False])
-def test_a_rewardless_batch_grade_needs_a_finished_budget_error(
-    tmp_path: Path, budget_error: bool
-) -> None:
-    """An attested grader that ran may leave a budget attempt's reward empty."""
+def _rewardless_batch_tree(tmp_path: Path, kind: str) -> Tree:
+    """Build the existing split evidence tree with an empty, completed budget grade."""
     tree = Tree(tmp_path)
     agent = next(tree.agent_out.glob("trial-*/result.json"))
     grader = next(tree.grader_out.glob("trial-*/result.json"))
     finished = "2026-08-28T12:01:00Z"
-    kind = "OutputTokenExceededError" if budget_error else "ModelNotFoundError"
     agent.write_text(
         json.dumps(
             {
@@ -175,6 +171,16 @@ def test_a_rewardless_batch_grade_needs_a_finished_budget_error(
         )
     )
     tree.write_handle()
+    return tree
+
+
+@pytest.mark.parametrize("budget_error", [True, False])
+def test_a_rewardless_batch_grade_needs_a_finished_budget_error(
+    tmp_path: Path, budget_error: bool
+) -> None:
+    """An attested grader that ran may leave a budget attempt's reward empty."""
+    kind = "OutputTokenExceededError" if budget_error else "ModelNotFoundError"
+    tree = _rewardless_batch_tree(tmp_path, kind)
 
     expected = (
         FilesystemEvidence("batch_attested", None, True)
@@ -182,6 +188,33 @@ def test_a_rewardless_batch_grade_needs_a_finished_budget_error(
         else FilesystemEvidence("invalid", "batch_grader_incomplete", False)
     )
     assert tree.inspect() == expected
+
+
+@pytest.mark.parametrize(
+    ("mismatch", "reason"),
+    [
+        ("source", "batch_source_trial_mismatch"),
+        ("task", "batch_task_digest_mismatch"),
+        ("manifest", "batch_source_trial_mismatch"),
+    ],
+)
+def test_a_rewardless_budget_grade_keeps_its_batch_bindings(
+    tmp_path: Path, mismatch: str, reason: EvidenceInvalidReason
+) -> None:
+    """An otherwise admissible budget zero still requires matching source evidence."""
+    tree = _rewardless_batch_tree(tmp_path, "OutputTokenExceededError")
+    grader = next(tree.grader_out.glob("trial-*"))
+    lock = json.loads((grader / "lock.json").read_text())
+    if mismatch == "source":
+        lock["source_trial"]["trial_id"] = str(uuid4())
+    if mismatch == "task":
+        lock["source_trial"]["task"]["digest"] = "sha256:" + "2" * 64
+    if mismatch == "manifest":
+        (grader / "artifacts" / "manifest.json").write_bytes(b'{"entries":[1]}')
+    (grader / "lock.json").write_text(json.dumps(lock))
+    tree.write_handle()
+
+    assert tree.inspect() == FilesystemEvidence("invalid", reason, False)
 
 
 async def test_tree_digest_matches_the_layered_store_digest(tmp_path: Path) -> None:

@@ -521,6 +521,9 @@ A finished budget-exhausted attempt whose verifier started and left no reward
 (`budget_zero_key`) scores 0. On Batch, the grader sidecars must have been checked
 under attestation, or in a readable grader-only regrade backed by its source checks.
 A Batch phase or binding mismatch leaves an attempt without a reward unscored.
+Invalid local verifier evidence also blocks a synthetic zero when it prevented
+reading the grader sidecars. A counted error preserves a successful grade
+recorded on its step.
 Ingest uses `zero_reward_view` to write `reward: 0.0` and
 keeps the raw Harbor result. Only `_ge_timeout_zero` enters the timeout counts. The
 worker's `_promote_graded_agent_errors` accepts either zero marker for a `harbor_run`

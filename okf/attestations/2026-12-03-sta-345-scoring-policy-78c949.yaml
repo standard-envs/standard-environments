@@ -47,3 +47,10 @@
   status: unknown
   method: "Dependency-only: Searched the note for the dataset-loading dependency, CLI import and rewardless grading. Read the dependency references, rather than rechecking the orchestration implementation."
   details: "The Batch grading admission change leaves Temporal workflow steps and execution untouched."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/agent4"
+  at: "2026-12-04T22:57:39.091996Z"
+  kind: reread
+  status: pass
+  method: "Reread the score handling against the GE classifier and ingest gate. Mocked ingest confirmed unread refused local evidence leaves no synthetic budget zero, while earned grades stay."
+  details: "Counted step-only grades, mixed budget and refusal evidence, and rewardless Batch binding controls were verified with focused tests."

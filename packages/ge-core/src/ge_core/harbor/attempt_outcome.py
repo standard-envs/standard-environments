@@ -252,6 +252,8 @@ def classify_agent_phase(
 
 def _provider_refusal(info: object) -> bool:
     """A recorded provider policy rejection proves the request reached the model."""
+    # Harbor gives provider rejection and call-free safety refusal the same cause;
+    # its policy has no request-evidence field, so only the provider type proves a call.
     return (
         isinstance(info, Mapping)
         and info.get("exception_type") == "ContentPolicyViolationError"
@@ -643,15 +645,15 @@ def _step_failure(
     grading_only: bool,
     reward_errors: Mapping[str, Any] | None,
 ) -> AttemptFailure | None:
-    """Classify a step error. A counted agent error can keep an earned grade,
-    including a legacy step timeout's grade, or qualify for a rewardless budget zero."""
+    """Classify a step error. Counted agent errors keep successful root or step grades,
+    or qualify for a rewardless budget zero."""
     info = step.get("exception_info")
     kind = info.get("exception_type") if isinstance(info, Mapping) else None
     counted = isinstance(kind, str) and reward_counts(kind)
     if not isinstance(info, Mapping) or (counted and graded):
         return None
-    if kind == AGENT_TIMEOUT and _successful_grade(step, reward_errors):
-        return None  # An older result can carry the timeout's grade only on its step.
+    if counted and _successful_grade(step, reward_errors):
+        return None
     if _cancelled(info):
         return None
     image = classify_verifier_phase(step, None)  # grader images are named by path

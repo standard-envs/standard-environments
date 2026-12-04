@@ -110,6 +110,37 @@ async def test_ingest_persists_a_split_budget_zero_only_with_readable_grader_evi
     assert rewards == ([] if expected is None else [("reward", expected, "scored")])
 
 
+@pytest.mark.parametrize("earned", [None, 0.5])
+async def test_ingest_does_not_synthesize_zero_after_a_local_verifier_refusal(
+    monkeypatch: pytest.MonkeyPatch, earned: float | None
+) -> None:
+    """Blocked local verifier evidence leaves any recorded grade as written."""
+    finished = "2026-12-03T12:01:00Z"
+    payload = {
+        "id": str(uuid4()),
+        "finished_at": finished,
+        "exception_info": {"exception_type": "OutputTokenExceededError"},
+        "agent_execution": {"finished_at": finished},
+        "agent_result": {
+            "n_input_tokens": 10,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+        },
+        "verifier": {"started_at": "2026-12-03T12:00:00Z"},
+        "verifier_result": None if earned is None else {"rewards": {"reward": earned}},
+    }
+    evidence = results._TrialEvidence(
+        authority="invalid",
+        reason="verifier_resource_bounds_exceeded",
+        reward_details_present=False,
+    )
+
+    stored, rewards = await _capture_grade(monkeypatch, payload, evidence)
+
+    assert "_ge_budget_zero" not in stored["harbor_payload"]
+    assert rewards == ([] if earned is None else [("reward", earned, "scored")])
+
+
 async def _capture_grade(
     monkeypatch: pytest.MonkeyPatch,
     payload: dict[str, Any],

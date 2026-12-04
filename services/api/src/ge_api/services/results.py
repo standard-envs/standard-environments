@@ -472,7 +472,7 @@ class _TrialEvidence:
 
     @property
     def allow_budget_zero(self) -> bool:
-        """A Batch zero needs a bound grader whose reward-error files were readable."""
+        """Allow synthetic zeros when the lane's grader evidence supports them."""
         if not timeout_grade_evidence(self.authority):
             return False
         if (
@@ -484,7 +484,7 @@ class _TrialEvidence:
                 self.authority == "batch_attested"
                 or self.reason == "batch_regrade_agent_elsewhere"
             )
-        return True
+        return self.authority != "invalid" or self.reward_details_present
 
     @property
     def source_agent(self) -> _SourceAgentEvidence:

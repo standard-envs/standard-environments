@@ -1649,6 +1649,44 @@ def test_clean_steps_and_a_step_agent_timeout_still_score() -> None:
 
 
 @pytest.mark.parametrize(
+    "kind", [*_BUDGET_ERRORS, "AgentSafetyRefusalError", "ContentPolicyViolationError"]
+)
+@pytest.mark.parametrize("score", [0.0, 0.5])
+def test_a_counted_error_keeps_a_successful_step_only_grade(kind, score) -> None:
+    """A counted step error keeps its finite earned grade without a root reward."""
+    trial = {
+        "finished_at": FINISHED["finished_at"],
+        "step_results": [_step("solve", {"exception_type": kind}, score)],
+    }
+
+    assert classify_step_failures(trial) is None
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "ContextWindowExceededError",
+        "OutputTokenExceededError",
+        "AgentSafetyRefusalError",
+    ],
+)
+@pytest.mark.parametrize("invalid", ["missing", "malformed", "errored"])
+def test_a_counted_step_only_error_requires_a_successful_grade(kind, invalid) -> None:
+    """Missing rewards, malformed values and grader errors cannot clear a step error."""
+    step = _step("solve", {"exception_type": kind}, 0.5)
+    errors = _JUDGE_DOWN if invalid == "errored" else None
+    if invalid == "missing":
+        step.update(verifier_result=None, verifier=None)
+    if invalid == "malformed":
+        step["verifier_result"] = {"rewards": {"reward": float("nan")}}
+    trial = {"finished_at": FINISHED["finished_at"], "step_results": [step]}
+
+    failure = classify_step_failures(trial, reward_errors=errors)
+
+    assert failure is not None and failure.phase == "agent"
+
+
+@pytest.mark.parametrize(
     ("exception_type", "retryable"),
     [
         ("VerifierTimeoutError", False),
@@ -1854,6 +1892,24 @@ def test_a_rewardless_refusal_step_fails_the_attempt() -> None:
     assert failure.retryable is False
     graded = {**rewardless, "verifier_result": _SPLIT_GRADE["verifier_result"]}
     assert classify_step_failures(graded) is None
+
+
+def test_a_budget_error_beside_a_refusal_never_synthesizes_zero() -> None:
+    """A rewardless refusal keeps a mixed budget attempt unscored."""
+    from ge_core.harbor.attempt_outcome import budget_zero_key, scored_agent_error
+
+    trial = {
+        "finished_at": FINISHED["finished_at"],
+        "exception_info": {"exception_type": "OutputTokenExceededError"},
+        "step_results": [
+            _step("solve", {"exception_type": "AgentSafetyRefusalError"}, None)
+        ],
+    }
+
+    assert budget_zero_key(trial) is None
+    assert not scored_agent_error(trial)
+    failure = classify_step_failures(trial)
+    assert failure is not None and failure.phase == "agent"
 
 
 @pytest.mark.parametrize("kind", _BUDGET_ERRORS)
