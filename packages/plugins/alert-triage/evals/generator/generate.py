@@ -339,6 +339,9 @@ def compose(b: dict[str, Any]) -> str:
     `main` runs under Docker's init, which reaps orphans, exactly when the Batch lane's `docker run` of a role does."""
     aliases = "\n".join(f"          - {host}" for host in world.hosts())
     trust, keys = sidecar.TRUST, sidecar.KEYS
+    # Review (headless, 2026-12-04), not changed: a new `_docker` signature raises here and in the generator tests, and
+    # a dropped or respelled `--init` fails test_a_fresh_generation_is_the_committed_task_file_for_file (tried by
+    # deleting the flag); reading the lane's own argv keeps the flag stated once, in `_docker`.
     lane = plugin_exec._docker(["true"], home=Path("/"), env={}, image="", egress=False)
     init = "    init: true\n" if "--init" in lane else ""
     return f"""# harbor-canary GUID {b["canary"]}

@@ -1,5 +1,6 @@
 - note: "okf/architectures/alert-triage.md"
   by: "claude/sta-356-eval-main-init"
+  # Review (headless, 2026-12-04), not changed: `at` is UTC; the session's local date was still 2026-12-03 (EST).
   at: "2026-12-04T01:34:48.774643Z"
   kind: reread
   status: pass

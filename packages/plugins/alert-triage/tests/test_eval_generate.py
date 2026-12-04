@@ -137,6 +137,8 @@ def test_main_runs_under_docker_init_exactly_when_the_lane_runs_a_role_under_it(
 ) -> None:
     """`main` asks Compose for Docker's init exactly when the Batch lane's `docker run` of a role passes `--init`,
     so an orphan the gate kills is reaped as it is on the lane."""
+    # Review (headless, 2026-12-04), not changed: the committed compose files and the real `_docker`'s `--init` are
+    # held by test_a_fresh_generation_is_the_committed_task_file_for_file, which failed for both tasks with it deleted.
 
     def launch(argv: list[str], **_: Any) -> list[str]:
         """A stand-in for the lane's `docker run` of *argv*, with or without `--init`."""
