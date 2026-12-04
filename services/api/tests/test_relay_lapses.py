@@ -23,7 +23,7 @@ from ge_api.services.ask_consumer import FIRST_BACKOFF_SECONDS, LAST_BACKOFF_SEC
 from ge_api.services.endpoints import RELAY_LIVE
 from ge_api.services.relay_plugin import PluginOp, PluginRequest
 from ge_api.services.worker_wakes import LIVE_CHANNEL, QUEUE_CHANNEL, WorkerWakes
-from ge_core.adapters.litellm_proxy import VirtualKeyGrant
+from ge_core.adapters.litellm_proxy import LiteLlmProxyError, VirtualKeyGrant
 from ge_core.adapters.self_hosted_probe import HttpResponse
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
 from ge_core.ports.model_gateway import CatalogUnavailableReason
@@ -752,16 +752,31 @@ class _PassingJudge:
         return 200, body
 
 
+class _FailingJudge:
+    """A transport whose completion is the fixed grading probe, failed."""
+
+    async def post(
+        self, _url: str, *, headers: Mapping[str, str], json_body: Mapping[str, Any]
+    ) -> tuple[int, bytes]:
+        """Return one schema-valid fail."""
+        del headers, json_body
+        content = json.dumps({"verdict": "fail", "reason": "not ready"})
+        body = json.dumps({"choices": [{"message": {"content": content}}]}).encode()
+        return 200, body
+
+
 class _CertifyProxy:
     """A gateway that issues one key and records when that key is revoked."""
 
     def __init__(self) -> None:
-        """Start with no revoked key."""
+        """Start with no minted or revoked key."""
         self.base_url = "https://gateway.invalid"
+        self.minted: list[dict[str, Any]] = []
         self.revoked: list[str] = []
 
-    async def mint_scoped_key(self, **_kwargs: object) -> VirtualKeyGrant:
-        """Hand back a made-up key."""
+    async def mint_scoped_key(self, **kwargs: object) -> VirtualKeyGrant:
+        """Remember the request and hand back a made-up key."""
+        self.minted.append(dict(kwargs))
         return VirtualKeyGrant(
             secret=SecretStr("made-up-certify-key"),
             token_id="made-up-token",
@@ -771,6 +786,21 @@ class _CertifyProxy:
     async def revoke_virtual_key(self, token_id: str) -> None:
         """Remember the key the certification gives back."""
         self.revoked.append(token_id)
+
+
+class _SamplingProxy:
+    """A gateway that records a sampling registration, or refuses it."""
+
+    def __init__(self, *, refuse: bool = False) -> None:
+        """Start with no registration. *refuse* makes the gateway reject it."""
+        self.refuse = refuse
+        self.registered: list[str] = []
+
+    async def add_model(self, registration: Any) -> None:
+        """Record the alias, or refuse the deployment."""
+        if self.refuse:
+            raise LiteLlmProxyError("made-up refusal")
+        self.registered.append(registration.alias)
 
 
 def _freeze(monkeypatch: pytest.MonkeyPatch, moment: datetime) -> None:
@@ -1736,6 +1766,55 @@ async def test_a_passing_certification_is_stored_and_the_key_is_revoked(
     assert session.increments.get("studio_loaded_facts_version") == 1
 
 
+async def test_a_failed_certification_clears_the_mark_and_revokes_the_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed probe clears an existing mark, and the scoped key is still revoked."""
+    model = _model(judge_certified_at=_MOMENT, judge_certification_reason="held")
+    endpoint = _public_endpoint()
+    endpoint.models = [model]
+    proxy: Any = _CertifyProxy()
+    session = endpoint_session()
+    _freeze(monkeypatch, _MOMENT)
+    _row, result = await endpoints.certify_endpoint_judge(
+        session,
+        proxy,
+        endpoint,
+        gateway_alias_value=model.gateway_alias,
+        transport=_FailingJudge(),
+    )
+    assert result.passed is False
+    assert model.judge_certified_at is None
+    assert (
+        model.judge_certification_reason == "the model failed the fixed grading probe"
+    )
+    assert proxy.revoked == ["made-up-token"]
+
+
+async def test_a_certification_mints_a_key_for_that_alias_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The temporary key names that alias, costs a cent, and lasts ten minutes."""
+    model = _model(judge_certified_at=None)
+    endpoint = _public_endpoint()
+    endpoint.models = [model]
+    proxy: Any = _CertifyProxy()
+    _freeze(monkeypatch, _MOMENT)
+    await endpoints.certify_endpoint_judge(
+        endpoint_session(),
+        proxy,
+        endpoint,
+        gateway_alias_value=model.gateway_alias,
+        transport=_PassingJudge(),
+    )
+    minted = proxy.minted[0]
+    assert minted["models"] == (model.gateway_alias,)
+    assert minted["max_budget_usd"] == 0.01
+    assert minted["duration"] == "10m"
+    assert minted["metadata"]["purpose"] == "judge-certification"
+    assert str(minted["alias"]).startswith(f"ge-certify-{model.gateway_alias}-")
+
+
 async def test_declare_refuses_a_revoked_endpoint() -> None:
     """A revoked endpoint cannot have a quantization declared."""
     endpoint = _public_endpoint(revoked_at=_MOMENT)
@@ -1858,6 +1937,49 @@ async def test_a_changed_sampling_is_stored_and_clears_certification() -> None:
     assert model.sampling == {"temperature": 0.2}
     assert model.judge_certified_at is None
     assert model.judge_certification_reason == "the served model changed; certify again"
+
+
+async def test_a_changed_sampling_is_registered_on_the_gateway() -> None:
+    """A new sampling value is written onto the gateway deployment."""
+    model = _model(sampling={"temperature": 0.1})
+    endpoint = _public_endpoint()
+    endpoint.models = [model]
+    session = endpoint_session()
+    session.scalar_answers["job_gateway_routes.count"] = 0
+    proxy: Any = _SamplingProxy()
+    await endpoints.set_model_sampling(
+        session,
+        MemoryStore(),
+        _host_settings(),
+        proxy,
+        endpoint,
+        gateway_alias=model.gateway_alias,
+        sampling={"temperature": 0.2},
+        resolver=_PublicResolver(),
+    )
+    assert model.sampling == {"temperature": 0.2}
+    assert proxy.registered == [model.gateway_alias]
+
+
+async def test_a_refused_registration_restores_the_previous_sampling() -> None:
+    """A gateway refusal puts the stored sampling back."""
+    model = _model(sampling={"temperature": 0.1})
+    endpoint = _public_endpoint()
+    endpoint.models = [model]
+    session = endpoint_session()
+    session.scalar_answers["job_gateway_routes.count"] = 0
+    with pytest.raises(endpoints.EndpointRefused, match="did not confirm"):
+        await endpoints.set_model_sampling(
+            session,
+            MemoryStore(),
+            _host_settings(),
+            _SamplingProxy(refuse=True),
+            endpoint,
+            gateway_alias=model.gateway_alias,
+            sampling={"temperature": 0.2},
+            resolver=_PublicResolver(),
+        )
+    assert model.sampling == {"temperature": 0.1}
 
 
 async def test_sampling_refuses_a_revoked_endpoint() -> None:
