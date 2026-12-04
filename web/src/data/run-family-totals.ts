@@ -36,11 +36,14 @@ function eligibleKValues(maxK: number): number[] {
   return [...ks].sort((left, right) => left - right);
 }
 
-/** Harbor's ladder over one task's `graded` attempts with `successes` solved, pass@1 included. */
+/** Harbor's ladder over one task's attempts with `successes` solved, pass@1 included. */
 function binaryPassAtK(successes: number, graded: number): Record<string, number> {
+  // The server prints no ladder without a scored attempt. With one, its sample list is
+  // successes then failures, so n is the larger count, as `[True]*c + [False]*(g-c)` is.
   if (graded === 0) return {};
-  const ks = [...new Set([1, ...eligibleKValues(graded), ...(graded >= 2 ? [graded] : [])])].sort((left, right) => left - right);
-  return Object.fromEntries(ks.map((k) => [String(k), passAtK(graded, successes, k)]));
+  const attempts = Math.max(graded, successes);
+  const ks = [...new Set([1, ...eligibleKValues(attempts), ...(attempts >= 2 ? [attempts] : [])])].sort((left, right) => left - right);
+  return Object.fromEntries(ks.map((k) => [String(k), passAtK(attempts, successes, k)]));
 }
 
 /** One trial's outcome as the reader sees it, with every grade the held keys open. */
@@ -57,9 +60,16 @@ function outcomesOf(row: ZeroRunRow): Map<string, Collected> {
   const merged = new Map<string, Collected>();
   /** Fold one trial's json into its entry, keeping the fuller body and every grade seen. */
   const add = (trialId: string, raw: unknown) => {
+    // A row's outcome always names one of these; a grades-only part names grades. An empty or
+    // renamed body is a schema drift, so it fails the fold and the caller reads REST.
+    const fields = Object.keys(outcomeSchema.shape);
+    const named = typeof raw === "object" && raw !== null
+      && fields.some((key) => key in raw);
+    if (!named) throw new Error("unparseable family outcome");
     const parsed = outcomeSchema.safeParse(raw);
     const seen = merged.get(trialId);
-    if (!parsed.success) return;
+    // A body this bundle cannot parse fails the fold, so the caller reads REST rather than partial totals.
+    if (!parsed.success) throw new Error("unparseable family outcome");
     const full = typeof raw === "object" && raw !== null && Object.keys(raw).some((key) => key !== "grades");
     const grades = new Set([...(seen?.grades ?? []), ...parsed.data.grades]);
     // A part a key opens for its grades alone carries no outcome; a body that arrives later is the trial's.
@@ -84,7 +94,7 @@ function visibleRun(stored: ZeroRunRow, collected: Map<string, Collected>): Run 
 }
 
 /** A family's graded rows as runs, with the totals and grade counts its whole history folds to.
- *  It matches `run_totals._configuration_totals` in the API, which still serves the no-replica REST path. */
+ *  It matches `run_totals._configuration_totals` for the rows it gets; purged runs are not published. */
 export function familyTotals(rows: readonly ZeroRunRow[]): FamilyRuns {
   const runs: Run[] = [];
   const tallies = new Map<string, Tally>();

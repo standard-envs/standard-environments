@@ -73,6 +73,7 @@ describe("familyTotals", () => {
   });
 
   it("holds every ladder step up to the attempts, powers and fives included", () => {
+    /** A distinct trial id for the `n`th attempt. */
     const trial = (n: number) => `44444444-4444-4444-8444-${String(n).padStart(12, "0")}`;
     const outcomes = Object.fromEntries(Array.from({ length: 8 }, (_, index) => [trial(index), outcome(index < 5)]));
     const total = familyTotals([row(1, { outcomes })]).totals.get(`${TASK} ${DIGEST}`);
@@ -141,7 +142,47 @@ describe("familyTotals", () => {
     const { totals } = familyTotals([row(1, { outcomes: {
       [TRIALS[0]]: { configuration: DIGEST, eligible: true, graded: false, solved: null, reward: null, grades: [] },
     } })]);
-    expect(totals.get(`${TASK} ${DIGEST}`)).toMatchObject({ trialCount: 1, gradedCount: 0, successCount: 0, passAtK: {} });
+    const total = totals.get(`${TASK} ${DIGEST}`);
+    expect(total).toMatchObject({ trialCount: 1, gradedCount: 0, successCount: 0 });
+    expect(total?.passAtK).toEqual({});
+  });
+
+  it("refuses an outcome body this bundle cannot parse instead of counting it partially", () => {
+    expect(() => familyTotals([row(1, { outcomes: { [TRIALS[0]]: { ...outcome(true), reward: "high" } } })]))
+      .toThrow("unparseable family outcome");
+  });
+
+  it("refuses an empty or renamed outcome body rather than folding it as zero", () => {
+    expect(() => familyTotals([row(1, { outcomes: { [TRIALS[0]]: {} } })]))
+      .toThrow("unparseable family outcome");
+    expect(() => familyTotals([row(1, { outcomes: { [TRIALS[0]]: { score: 1 } } })]))
+      .toThrow("unparseable family outcome");
+  });
+
+  it("still accepts a grades-only part, which names grades and no outcome", () => {
+    const { totals, gradeCounts } = familyTotals([row(1, {
+      publicOutcomes: { [TRIALS[0]]: outcome(true) },
+      parts: [{ outcomes: { [TRIALS[0]]: { grades: ["grade-a", "grade-b"] } } }],
+    })]);
+    expect(totals.get(`${TASK} ${DIGEST}`)?.trialCount).toBe(1);
+    expect(gradeCounts).toEqual({ [TRIALS[0]]: 2 });
+  });
+
+  it("prints no ladder without a scored attempt, as the server folds it", () => {
+    const { totals } = familyTotals([row(1, { outcomes: {
+      [TRIALS[0]]: { configuration: DIGEST, eligible: true, graded: false, solved: true, reward: null, grades: [] },
+    } })]);
+    const total = totals.get(`${TASK} ${DIGEST}`);
+    expect(total).toMatchObject({ gradedCount: 0, successCount: 1 });
+    expect(total?.passAtK).toEqual({});
+  });
+
+  it("counts a solved attempt beyond the scored ones in the ladder", () => {
+    const { totals } = familyTotals([row(1, { outcomes: {
+      [TRIALS[0]]: outcome(true),
+      [TRIALS[1]]: { configuration: DIGEST, eligible: true, graded: false, solved: true, reward: null, grades: [] },
+    } })]);
+    expect(totals.get(`${TASK} ${DIGEST}`)?.passAtK).toEqual({ "1": 1, "2": 1 });
   });
 
   it("skips an ineligible outcome in the totals but keeps its grade count", () => {

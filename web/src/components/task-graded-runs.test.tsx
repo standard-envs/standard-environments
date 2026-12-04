@@ -195,6 +195,33 @@ it("re-reads the REST fallback on a run change and while scores are stored", asy
   await waitFor(() => expect(load.mock.calls.length).toBeGreaterThan(before));
 });
 
+it("warns once for a family whose rows it cannot fold, even when it fails again", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  vi.spyOn(api, "fetchTaskRunBatch").mockResolvedValue(new Map([["task", page(0, 1, 1)]]));
+  const bad = [{ ...zeroRow(1), row: { job_id: "not-a-run" } }];
+  vi.mocked(useZeroRunsByFamily).mockReturnValue(bad);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(<QueryClientProvider client={client}>
+    <TaskRunExpansion taskId="task" family="apex-agents/apex-1" devUserId="viewer" />
+  </QueryClientProvider>);
+  await screen.findByRole("table", { name: "Graded runs" });
+  /** The fold-failure warnings this test recorded. */
+  const warnings = () => warn.mock.calls.filter(([line]) => String(line).includes("could not be folded"));
+  await waitFor(() => expect(warnings()).toHaveLength(1));
+  vi.mocked(useZeroRunsByFamily).mockReturnValue([zeroRow(2, { outcomes: { [TRIALS[0]]: outcome(true) } })]);
+  view.rerender(<QueryClientProvider client={client}>
+    <TaskRunExpansion taskId="task" family="apex-agents/apex-1" devUserId="viewer" />
+  </QueryClientProvider>);
+  await screen.findByText("100.00%");
+  vi.mocked(useZeroRunsByFamily).mockReturnValue([...bad]);
+  view.rerender(<QueryClientProvider client={client}>
+    <TaskRunExpansion taskId="task" family="apex-agents/apex-1" devUserId="viewer" />
+  </QueryClientProvider>);
+  await waitFor(() => expect(screen.getByRole("table", { name: "Graded runs" })).toBeInTheDocument());
+  expect(warnings()).toHaveLength(1);
+  warn.mockRestore();
+});
+
 it("falls back to REST for a family whose rows this bundle cannot parse", async () => {
   const load = vi.spyOn(api, "fetchTaskRunBatch").mockResolvedValue(new Map([["task", page(0, 1, 1)]]));
   vi.mocked(useZeroRunsByFamily).mockReturnValue([{ ...zeroRow(1), row: { job_id: "not-a-run" } }]);
@@ -363,16 +390,27 @@ it("fills short viewports without IntersectionObserver before waiting for scroll
 
 /** Opening all rounds drains continuation pages without needing more scroll events. */
 it("loads all older rounds serially from the trial disclosure", async () => {
-  const first = { ...page(0, 1, 21), limit: 1, items: [run({ jobId: "run-0", trialIds: [TRIALS[0], TRIALS[1]] })] };
-  const load = vi.spyOn(api, "fetchTaskRunBatch")
-    .mockResolvedValueOnce(new Map([["task", first]]))
-    .mockResolvedValueOnce(new Map([["task", page(1, 20, 21)]]));
+  const pages = [
+    { ...page(0, 1, 3), limit: 1, items: [run({ jobId: "run-0", trialIds: [TRIALS[0], TRIALS[1]] })] },
+    { ...page(1, 1, 3), limit: 1 },
+    { ...page(2, 1, 3), limit: 1 },
+  ];
+  // Each page answers a tick later, so the drain sees the next-page state between continuations, as it does live.
+  const load = vi.spyOn(api, "fetchTaskRunBatch").mockImplementation(async (_taskIds, _limit, _signal, offset) => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return new Map([["task", pages[offset as number]]]);
+  });
   setup();
   fireEvent.click(await screen.findByRole("button", { name: "2 trials" }));
-  await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
-  expect(load).toHaveBeenLastCalledWith(["task"], 20, expect.anything(), 1);
-  // The opened group shows its two trials beside the twenty-one runs loaded: header, 21 runs, 2 trial rows.
-  await waitFor(() => expect(within(screen.getByRole("table", { name: "Graded runs" })).getAllByRole("row")).toHaveLength(24));
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(3));
+  for (const call of load.mock.calls) {
+    expect(call[0]).toEqual(["task"]);
+    expect(call[1]).toBe(20);
+  }
+  expect(load.mock.calls[1]?.[3]).toBe(1);
+  expect(load.mock.calls[2]?.[3]).toBe(2);
+  // Both continuations landed: the opened group shows its two trials beside the three runs.
+  await waitFor(() => expect(within(screen.getByRole("table", { name: "Graded runs" })).getAllByRole("row")).toHaveLength(6));
 });
 
 /** Totals the projector has not stored yet, or failed to, say so above the table. */
