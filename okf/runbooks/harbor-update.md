@@ -78,8 +78,9 @@ the form `update --at` wrote before, is refused the same way and must be renamed
 with the full commit; the fork has no such branch. `status`, `pin`, `checkout`
 and an `update` that starts a run fetch
 upstream's branches and tags before they read a base, and drop each branch
-upstream deleted. `update` refuses a target no upstream branch holds, a release
-tag's commit as well as an `--at` commit, before it makes any branch. A
+upstream deleted. `update` refuses a target that no upstream branch holds before
+it makes any branch, whether the target is a release tag's commit or an `--at`
+commit. A
 local tag that differs from upstream's tag of the same name stops that fetch,
 and git's refusal names the tag. A tag upstream withdrew stays in the checkout,
 since git keeps fetched tags, so a base is trusted only while an upstream branch
@@ -299,7 +300,11 @@ except `upstream`, which is reserved (see above). It also adds the fetch-only
 lacks it, and fetches its branches and tags; the tags give each `patched/vX.Y.Z`
 branch its base.
 Branches are ordered by the base their names give, so a `patched/at-*` branch is
-placed by the upstream commit in its name. It refuses a checkout with uncommitted changes to tracked
+placed by the upstream commit in its name. Each base must hold the one before it.
+Two branches on upstream commits neither of which holds the other, such as an
+`--at` commit on a diverging upstream branch, are refused by name, since neither
+is newer. Every command that reads the branches stops until one is deleted.
+It refuses a checkout with uncommitted changes to tracked
 files and leaves it where it is.
 
 ## The first stack

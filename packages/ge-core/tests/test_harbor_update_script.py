@@ -3,128 +3,19 @@ two release tags, a fork carrying a patch stack, and a working clone of the fork
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import subprocess
-import sys
-from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-
-SCRIPTS = Path(__file__).resolve().parents[3] / "scripts"
-SCRIPT = SCRIPTS / "harbor_update.py"
-#: Two entries in the shape upstream Harbor's CHANGELOG.md writes them.
-CHANGELOG_BASE = "# Changelog\n\n## Read only Legacy archive\n\nOld entries.\n"
-CHANGELOG_NEXT = (
-    "# Changelog\n\n"
-    "## Unreleased\n\n"
-    "- **Breaking (separate verifiers):** Verifier-specific images now take "
-    "precedence over inherited agent images.\n\n"
-    "## Unreleased — RewardKit pass-style aggregations require full marks\n\n"
-    "**Breaking.** `all-pass`, `any-pass`, and `required-pass` count a score as\n"
-    "passing only when it is at least `1.0`.\n\n"
-    "## Unreleased — Qwen Code subagent trajectories included in trials\n\n"
-    "Subagent trajectories are saved.\n\n"
-    "## Read only Legacy archive\n\nOld entries.\n"
-)
-
-
-def _load():
-    """Import the script as a module, with `scripts/` importable for its sibling."""
-    if str(SCRIPTS) not in sys.path:
-        sys.path.insert(0, str(SCRIPTS))
-    spec = importlib.util.spec_from_file_location("harbor_update", SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-def _git(repo: Path, *args: str) -> str:
-    """Run git in `repo` and return its trimmed stdout."""
-    return subprocess.run(
-        ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True
-    ).stdout.strip()
-
-
-def _init(repo: Path, *, bare: bool = False) -> Path:
-    """Create a repository whose commits need no global identity or signing key."""
-    repo.mkdir(parents=True)
-    subprocess.run(
-        ["git", "init", "--quiet", "-b", "main", *(["--bare"] if bare else []), "."],
-        cwd=repo,
-        check=True,
-    )
-    _git(repo, "config", "user.email", "t@example.com")
-    _git(repo, "config", "user.name", "t")
-    _git(repo, "config", "commit.gpgsign", "false")
-    return repo
-
-
-def _commit(repo: Path, message: str, **files: str) -> str:
-    """Write `files` (underscores in a name become dots), commit, return the sha."""
-    for name, text in files.items():
-        (repo / name.replace("__", ".")).write_text(text)
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "--quiet", "-m", message)
-    return _git(repo, "rev-parse", "HEAD")
-
-
-def _patch(subject: str, slug: str) -> str:
-    """A patch commit message carrying the three trailers the stack requires."""
-    return (
-        f"{subject}\n\nPatch: {slug}\nWhy: we need {slug}\n"
-        f"Proof: tests/test_{slug}.py\n"
-    )
-
-
-@dataclass(frozen=True)
-class World:
-    """The three repositories a run touches, plus the tag commits upstream holds."""
-
-    upstream: Path
-    origin: Path
-    clone: Path
-    v100: str
-    v110: str
+from harbor_fork_world import World, _commit, _git, _init, _load, _patch, build_world
 
 
 @pytest.fixture
 def world(tmp_path: Path) -> World:
-    """Upstream at v1.0.0 and v1.1.0; the fork's `patched/v1.0.0` holds four commits
-    in three patches: one clean, one that conflicts, one upstream later absorbed."""
-    upstream = _init(tmp_path / "upstream")
-    v100 = _commit(
-        upstream,
-        "base",
-        a__txt="one\ntwo\nthree\n",
-        b__txt="b\n",
-        CHANGELOG__md=CHANGELOG_BASE,
-    )
-    _git(upstream, "tag", "v1.0.0")
-    v110 = _commit(
-        upstream,
-        "upstream moves",
-        a__txt="one\nTWO upstream\nthree\n",
-        b__txt="b\nabsorbed\n",
-        CHANGELOG__md=CHANGELOG_NEXT,
-    )
-    _git(upstream, "tag", "v1.1.0")
-
-    origin = _init(tmp_path / "origin.git", bare=True)
-    clone = _init(tmp_path / "harbor-patches")
-    _git(clone, "remote", "add", "origin", str(origin))
-    _git(clone, "fetch", "--quiet", str(upstream), "tag", "v1.0.0")
-    _git(clone, "switch", "--quiet", "-c", "patched/v1.0.0", "v1.0.0")
-    _commit(clone, _patch("add c", "alpha"), c__txt="c\n")
-    _commit(clone, _patch("patch a", "beta"), a__txt="one\ntwo patched\nthree\n")
-    _commit(clone, _patch("extend b", "gamma"), b__txt="b\nabsorbed\n")
-    _commit(clone, _patch("more c", "alpha"), c__txt="c\nmore\n")
-    _git(clone, "push", "--quiet", "origin", "patched/v1.0.0", "v1.0.0")
-    _git(clone, "switch", "--quiet", "--detach")
-    return World(upstream, origin, clone, v100, v110)
+    """Upstream at v1.0.0 and v1.1.0 and a fork stack on v1.0.0, as
+    `harbor_fork_world.build_world` makes them."""
+    return build_world(tmp_path)
 
 
 def _begin(mod, world: World, **target: str):
@@ -202,133 +93,6 @@ def test_a_trailerless_tip_still_stands_on_its_upstream_base(world: World) -> No
     assert mod.declared_base(world.clone, "v1.0.0", "patched/v1.0.0") == world.v100
 
 
-def test_a_local_release_tag_that_differs_from_upstream_stops_the_fetch(
-    world: World,
-) -> None:
-    """A branch's base is the tag its name gives, so a local tag of that name moved
-    onto a patch stops the upstream fetch instead of moving the base."""
-    mod = _load()
-    _git(world.clone, "tag", "--force", "v1.0.0", "patched/v1.0.0")
-
-    with pytest.raises(mod.UpdateError, match="would clobber existing tag"):
-        mod.ensure_upstream(world.clone, str(world.upstream))
-
-
-def test_an_at_branch_stands_on_the_upstream_commit_its_name_gives(
-    world: World,
-) -> None:
-    """An `--at` branch has no tag, so the commit in its name marks where our
-    patches start."""
-    mod = _load()
-    untagged = _commit(world.upstream, "upstream after the release", e__txt="e\n")
-    mod.ensure_upstream(world.clone, str(world.upstream))
-    message = _patch("patch on it", "alpha")
-    tip = _git(
-        world.clone,
-        "commit-tree",
-        f"{untagged}^{{tree}}",
-        "-p",
-        untagged,
-        "-m",
-        message,
-    )
-
-    assert mod.declared_base(world.clone, f"at-{untagged}", tip) == untagged
-
-
-def test_a_side_branch_holding_an_old_patch_does_not_make_its_stack_newest(
-    world: World,
-) -> None:
-    """An upstream side branch that holds an old stack's commit cannot rank that
-    stack past a newer release, because each branch's base comes from its name."""
-    mod = _load()
-    message = _patch("alpha on the release", "alpha")
-    tip = _git(
-        world.upstream,
-        "commit-tree",
-        f"{world.v110}^{{tree}}",
-        "-p",
-        world.v110,
-        "-m",
-        message,
-    )
-    stack = f"{tip}:refs/heads/patched/v1.1.0"
-    _git(world.upstream, "push", "--quiet", str(world.origin), stack)
-    side = "patched/v1.0.0~1:refs/heads/side"
-    _git(world.clone, "push", "--quiet", str(world.upstream), side)
-    mod.ensure_upstream(world.clone, str(world.upstream))
-    _git(world.clone, "fetch", "--quiet", "origin")
-
-    assert mod.newest_patched(world.clone, "origin")[0] == "v1.1.0"
-
-
-@pytest.mark.parametrize(
-    ("name", "refused"),
-    [
-        ("experiment", "declares no base"),
-        ("v1.1.0", "does not stand on v1.1.0"),
-        (
-            "at-00000000",
-            "declares no base: name it after a vX.Y.Z tag or at-<full commit>",
-        ),
-        (f"at-{'0' * 40}", f"does not stand on {'0' * 40}"),
-    ],
-)
-def test_a_patched_branch_whose_name_gives_no_base_under_it_is_refused(
-    world: World, name: str, refused: str
-) -> None:
-    """Only its name gives a branch its base, so a branch whose name declares none,
-    or that does not hold the base its name gives, is refused by name."""
-    mod = _load()
-    _git(world.clone, "push", "--quiet", "origin", f"patched/v1.0.0:patched/{name}")
-    mod.ensure_upstream(world.clone, str(world.upstream))
-    _git(world.clone, "fetch", "--quiet", "origin")
-
-    with pytest.raises(mod.UpdateError, match=f"patched/{name} {refused}"):
-        mod.newest_patched(world.clone, "origin")
-
-
-@pytest.mark.parametrize("form", ["release", "at"])
-def test_a_patched_branch_whose_base_no_upstream_branch_holds_is_refused(
-    world: World, form: str
-) -> None:
-    """A base must be upstream code: naming one of our commits as the base would keep
-    the patches under it out of every replay, so the branch is refused."""
-    mod = _load()
-    ours = _git(world.clone, "rev-parse", "patched/v1.0.0~1")
-    name = "v1.2.0" if form == "release" else f"at-{ours}"
-    if form == "release":
-        _git(world.clone, "tag", name, ours)
-    refspec = f"patched/v1.0.0:refs/heads/patched/{name}"
-    _git(world.clone, "push", "--quiet", "origin", refspec)
-    mod.ensure_upstream(world.clone, str(world.upstream))
-    _git(world.clone, "fetch", "--quiet", "origin")
-
-    with pytest.raises(mod.UpdateError, match="which no upstream branch holds"):
-        mod.newest_patched(world.clone, "origin")
-
-
-def test_a_release_upstream_withdrew_with_its_branch_is_refused(world: World) -> None:
-    """A fetched tag outlives its withdrawal upstream, so the fetch drops the deleted
-    branch that held it and the base is refused as held by no upstream branch."""
-    mod = _load()
-    rc_tree = f"{world.v110}^{{tree}}"
-    rc = _git(world.upstream, "commit-tree", rc_tree, "-p", world.v110, "-m", "rc")
-    _git(world.upstream, "update-ref", "refs/heads/rc", rc)
-    _git(world.upstream, "tag", "v1.2.0", rc)
-    mod.ensure_upstream(world.clone, str(world.upstream))
-    message = _patch("alpha on the rc", "alpha")
-    tip = _git(world.clone, "commit-tree", f"{rc}^{{tree}}", "-p", rc, "-m", message)
-    _git(world.clone, "push", "--quiet", "origin", f"{tip}:refs/heads/patched/v1.2.0")
-    _git(world.upstream, "tag", "-d", "v1.2.0")
-    _git(world.upstream, "update-ref", "-d", "refs/heads/rc")
-    mod.ensure_upstream(world.clone, str(world.upstream))
-    _git(world.clone, "fetch", "--quiet", "origin")
-
-    with pytest.raises(mod.UpdateError, match="v1.2.0, which no upstream branch holds"):
-        mod.newest_patched(world.clone, "origin")
-
-
 def test_a_run_replays_a_patch_an_upstream_branch_holds_but_the_release_lacks(
     world: World,
 ) -> None:
@@ -356,6 +120,25 @@ def test_a_release_that_holds_the_old_stack_queues_none_of_it(world: World) -> N
     assert state["queue"] == []
 
 
+def test_a_release_that_merged_one_old_patch_queues_only_the_rest(
+    world: World,
+) -> None:
+    """A patch commit the target holds through a merged side parent stays out of the
+    queue, while the commits the target lacks are still queued."""
+    mod = _load()
+    first, last = (
+        _git(world.clone, "rev-parse", f"patched/v1.0.0{at}") for at in ("~3", "")
+    )
+    _git(world.upstream, "fetch", "--quiet", str(world.origin), "patched/v1.0.0")
+    _git(world.upstream, "merge", "--quiet", "--no-ff", "-m", "take alpha", first)
+    _git(world.upstream, "tag", "v1.2.0")
+
+    queue = _begin(mod, world, tag="v1.2.0")["queue"]
+
+    assert [patch["slug"] for patch in queue] == ["beta", "gamma", "alpha"]
+    assert queue[-1]["commits"] == [last]
+
+
 def test_an_update_to_a_tag_that_is_not_a_release_makes_no_branch(
     world: World,
 ) -> None:
@@ -373,8 +156,8 @@ def test_an_update_to_a_tag_that_is_not_a_release_makes_no_branch(
 def test_an_update_to_a_release_no_upstream_branch_holds_makes_no_branch(
     world: World,
 ) -> None:
-    """A release's commit must be on an upstream branch, as an `--at` commit must,
-    or its branch would be refused on every read; it is refused before any is made."""
+    """`update` refuses a release whose commit no upstream branch holds, as it does an
+    `--at` commit, since every later read would refuse the branch it made."""
     mod = _load()
     tree = f"{world.v110}^{{tree}}"
     loose = _git(world.upstream, "commit-tree", tree, "-p", world.v110, "-m", "loose")

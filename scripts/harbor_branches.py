@@ -5,13 +5,14 @@ from __future__ import annotations
 
 import re
 import subprocess
+from itertools import pairwise
 from pathlib import Path
 
 UPSTREAM = "upstream"
 _RELEASE_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
-# Review note: neither the fork nor this Mac's checkout has an `at-` branch named
-# with 8 characters (checked 2026-12-04), so that old form is not read; a stray
-# local one is refused by name and told to use the full commit.
+# Review note: the 8-character `at-` form the old `update --at` wrote is refused,
+# not read, since a name git later finds ambiguous would stop every command; the
+# refusal tells a stray one to use the full commit.
 #: How `update --at` names a branch: `at-` and its full commit.
 _AT_COMMIT = re.compile(r"^at-([0-9a-f]{40})$")
 _GITHUB = re.compile(
@@ -146,19 +147,27 @@ def pinned_base(repo: Path, remote: str, commit: str) -> str:
 
 
 def patched_branches(repo: Path, remote: str) -> list[tuple[str, str]]:
-    """Each `patched/<name>` as (name, ref), oldest upstream base first; the fork's
-    copy of a branch is preferred to a local one."""
+    """Each `patched/<name>` as (name, ref), oldest base first, the fork's copy over a
+    local one; two branches are refused when neither one's base holds the other's."""
     refs: dict[str, str] = {}
     for prefix in ("refs/heads/patched/", f"refs/remotes/{remote}/patched/"):
         listed = _out(repo, "for-each-ref", "--format=%(refname)", prefix)
         for ref in listed.splitlines():
             refs[ref.removeprefix(prefix)] = ref
-    return sorted(
+    bases = {name: declared_base(repo, name, ref) for name, ref in refs.items()}
+    order = sorted(
         refs.items(),
-        key=lambda item: int(
-            _out(repo, "rev-list", "--count", declared_base(repo, *item))
-        ),
+        key=lambda item: int(_out(repo, "rev-list", "--count", bases[item[0]])),
     )
+    for (older, _), (newer, _) in pairwise(order):
+        ordered = _run(repo, "merge-base", "--is-ancestor", bases[older], bases[newer])
+        if ordered.returncode != 0:
+            raise UpdateError(
+                f"patched/{older} and patched/{newer} stand on upstream commits "
+                "neither of which holds the other, so neither is newer; "
+                "delete the one not in use"
+            )
+    return order
 
 
 def newest_patched(repo: Path, remote: str) -> tuple[str, str] | None:
