@@ -44,8 +44,20 @@ def test_a_successful_gh_call_prints_only_retry_notices(
     assert "noise" not in err
 
 
-def test_an_unreadable_jobs_list_is_unknown_not_waiting(
+def test_a_failed_unchecked_call_keeps_its_stderr_out_of_the_log(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A handled 409 is reported by the caller, not printed as a raw gh error."""
+    done = subprocess.CompletedProcess([], 1, "", "gh: conflict (HTTP 409)\n")
+    monkeypatch.setattr(deploy_decide.subprocess, "run", lambda *args, **kwargs: done)
+    deploy_decide._gh(
+        "api", "--method", "POST", "repos/o/r/actions/runs/1/cancel", check=False
+    )
+    assert "HTTP 409" not in capsys.readouterr().err
+
+
+def test_an_unreadable_jobs_list_is_unknown_not_waiting(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A failed read leaves the answer unknown, so the caller skips the cancel."""
 
@@ -53,6 +65,18 @@ def test_an_unreadable_jobs_list_is_unknown_not_waiting(
         raise subprocess.CalledProcessError(1, args, stderr="boom")
 
     monkeypatch.setattr(deploy_decide, "_gh", fail)
+    assert deploy_decide._build_job_waiting("repos/o/r/actions/runs/1") is None
+
+
+def test_a_malformed_jobs_response_is_unknown_too(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A 200 with no readable jobs is unknown, not a crashed admission."""
+    monkeypatch.setattr(
+        deploy_decide,
+        "_gh",
+        lambda *args, **kwargs: subprocess.CompletedProcess([], 0, "", ""),
+    )
     assert deploy_decide._build_job_waiting("repos/o/r/actions/runs/1") is None
     assert "leaving it running" in capsys.readouterr().err
 
@@ -149,3 +173,66 @@ def test_cancel_older_skips_a_run_whose_jobs_it_cannot_read(
     assert "cancellation requested" in text
     assert "https://github.com/o/r/actions/runs/1" in text
     assert "https://github.com/o/r/actions/runs/2" in text
+
+
+def test_cancel_older_does_not_fail_when_the_run_list_cannot_be_read(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An unreadable list leaves older runs running instead of failing admission."""
+
+    def fail(*args: str, **kwargs: object) -> subprocess.CompletedProcess[str]:
+        raise subprocess.CalledProcessError(1, args, stderr="boom")
+
+    monkeypatch.setattr(deploy_decide, "_gh", fail)
+    cancelled: list[str] = []
+    monkeypatch.setattr(
+        deploy_decide,
+        "_request_build_cancel",
+        lambda endpoint: cancelled.append(endpoint),
+    )
+    summary = Path("/tmp/rel-admit-list.md")
+    summary.write_text("")
+    deploy_decide._cancel_older_builds("a" * 40, "o/r", summary, cwd=Path("/tmp"))
+    assert cancelled == []
+    assert "Could not list active Build runs" in capsys.readouterr().err
+
+
+def test_cancel_older_notes_a_cancel_post_that_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A failed cancel leaves the run with one notice, not a failed admission."""
+    pages = json.dumps(
+        [
+            {
+                "workflow_runs": [
+                    {
+                        "id": 3,
+                        "display_title": f"Build images {'c' * 40}",
+                        "head_branch": "main",
+                        "event": "workflow_run",
+                        "status": "in_progress",
+                    }
+                ]
+            }
+        ]
+    )
+    monkeypatch.setattr(
+        deploy_decide,
+        "_gh",
+        lambda api, endpoint, *args, **kwargs: subprocess.CompletedProcess(
+            [], 0, pages, ""
+        ),
+    )
+    monkeypatch.setattr(deploy_decide, "superseded", lambda *args, **kwargs: True)
+    monkeypatch.setattr(deploy_decide, "_build_job_waiting", lambda endpoint: True)
+    monkeypatch.setattr(
+        deploy_decide,
+        "_request_build_cancel",
+        lambda endpoint: subprocess.CompletedProcess([], 1, "", "HTTP 502\n"),
+    )
+    summary = tmp_path / "summary.md"
+    summary.write_text("")
+    deploy_decide._cancel_older_builds("a" * 40, "o/r", summary, cwd=tmp_path)
+    text = summary.read_text()
+    assert "left running: HTTP 502" in text
+    assert "https://github.com/o/r/actions/runs/3" in text

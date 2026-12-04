@@ -155,7 +155,7 @@ def _gh(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
         [str(RETRY_NETWORK), "gh", *args], check=False, capture_output=True, text=True
     )
     for line in done.stderr.splitlines():
-        if done.returncode or line.startswith(RETRY_NOTICE):
+        if line.startswith(RETRY_NOTICE) or (check and done.returncode):
             print(line, file=sys.stderr)
     if check:
         done.check_returncode()
@@ -167,18 +167,21 @@ def _build_job_waiting(run_endpoint: str) -> bool | None:
     could not be read, leaving that run uncancelled rather than failing admission."""
     try:
         done = _gh("api", f"{run_endpoint}/jobs?filter=latest", "--paginate", "--slurp")
+        pages = json.loads(done.stdout)
+        return all(
+            job["name"] != "build" or job["status"] == "queued"
+            for page in pages
+            for job in page["jobs"]
+        )
     except subprocess.CalledProcessError:
+        # _gh printed the command's stderr; the caller's notice names the skipped run.
+        return None
+    except (ValueError, TypeError, KeyError):
         print(
             f"Could not read the jobs of {run_endpoint}; leaving it running.",
             file=sys.stderr,
         )
         return None
-    pages = json.loads(done.stdout)
-    return all(
-        job["name"] != "build" or job["status"] == "queued"
-        for page in pages
-        for job in page["jobs"]
-    )
 
 
 def _request_build_cancel(run_endpoint: str) -> subprocess.CompletedProcess[str]:
@@ -196,7 +199,15 @@ def _cancel_older_builds(
             f"repos/{repository}/actions/workflows/build-images.yml/runs"
             f"?branch=main&event=workflow_run&status={status}&per_page=100"
         )
-        pages = json.loads(_gh("api", endpoint, "--paginate", "--slurp").stdout)
+        try:
+            pages = json.loads(_gh("api", endpoint, "--paginate", "--slurp").stdout)
+        except (subprocess.CalledProcessError, ValueError, TypeError, KeyError):
+            print(
+                f"Could not list active Build runs ({status}); leaving older builds "
+                "running.",
+                file=sys.stderr,
+            )
+            continue
         for page in pages:
             for run in page["workflow_runs"]:
                 run_id = run["id"]
@@ -228,9 +239,17 @@ def _cancel_older_builds(
                     continue
                 result = _request_build_cancel(run_endpoint)
                 if result.returncode and "(HTTP 409)" not in result.stderr:
-                    raise RuntimeError(
-                        f"Could not cancel Build run {run_id}: {result.stderr.strip()}"
+                    detail = (
+                        result.stderr.strip().splitlines()
+                        or [f"exit {result.returncode}"]
+                    )[-1]
+                    _build_notice(
+                        f"Could not cancel Build images {title[1]} "
+                        f"https://github.com/{repository}/actions/runs/{run_id}; "
+                        f"left running: {detail}",
+                        summary,
                     )
+                    continue
                 outcome = (
                     "cancellation requested"
                     if result.returncode == 0

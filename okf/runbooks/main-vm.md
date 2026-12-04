@@ -773,10 +773,11 @@ When `main` moves mid-chain:
 - Build checks the CI-tested SHA against `main` on a hosted runner. The current SHA's
   admission job uses each Build's titled commit to find strict ancestors and checks
   their jobs before requesting cancellation. Only runs with a queued or absent
-  Beast `build` job are eligible. A jobs read that fails prints its stderr and
-  leaves that older run uncancelled; it still cannot release an older image over a
-  newer one, because Deploy skips a commit the last release or newest attempt already
-  contains (`scripts/deploy_decide.py:141`, `deploy.yml`'s `SUPERSEDED` gate). Beast builds an admitted commit even while newer
+  Beast `build` job are eligible. A jobs read or cancel POST that fails prints its
+  stderr and leaves that older run uncancelled; it still cannot release an older
+  image over a newer one, because Deploy skips a commit the last release or newest
+  attempt already contains (`superseded()` in `scripts/deploy_decide.py`, gated by
+  `deploy.yml`'s `SUPERSEDED`). Beast builds an admitted commit even while newer
   CI is pending. A job that starts between the job lookup and cancellation request
   may be cancelled after it starts.
 - A Build that hosted admission finds stale records both SHAs and requests its own
