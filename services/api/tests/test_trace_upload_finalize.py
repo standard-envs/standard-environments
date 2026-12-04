@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -425,6 +426,7 @@ async def test_finalize_refuses_missing_or_unowned_folder_id_and_cleans_up() -> 
     session.scalar.side_effect = [
         _trace_session_row(owner=SHAREE, folder_name=None, folder_id=FOLDER_ID),
         None,
+        None,
     ]
     session.scalars.return_value = files
     services = SimpleNamespace(
@@ -749,7 +751,7 @@ async def test_finalize_trace_group_runs_storage_io_before_locking_folder() -> N
     deleted_row = _trace_session_row(owner=OWNER, folder_name=None, folder_id=FOLDER_ID)
     deleted_storage = _MemoryStorage({upload_sessions.staged_name(SESSION_ID, 0): lead})
     deleted_session = AsyncMock(spec=AsyncSession)
-    deleted_session.scalar.side_effect = [deleted_row, FOLDER_ID, None]
+    deleted_session.scalar.side_effect = [deleted_row, FOLDER_ID, None, None]
     deleted_session.scalars.return_value = files
     remembered: list[set[str]] = []
 
@@ -1080,45 +1082,43 @@ async def test_finalize_trace_group_refuses_size_or_digest_mismatch(
     assert storage.cleared == [f"{SESSION_ID.hex}-"]
 
 
-async def test_finalize_trace_group_refreshes_activity_between_slow_batches() -> None:
-    """Multi-batch trace finalizes refresh `last_active_at` past `ACTIVITY_REFRESH`."""
-    payloads = [f'{{"idx":{i}}}\n'.encode() for i in range(9)]
-    paths = ["lead.jsonl"] + [f"lead/subagents/agent-{i}.jsonl" for i in range(1, 9)]
+async def test_finalize_trace_group_refreshes_activity_during_single_slow_file() -> (
+    None
+):
+    """Activity keepalive refreshes `last_active_at` during one long storage op."""
+    lead = b'{"type":"user","message":{"role":"user","content":"slow"}}\n'
     files = [
         UploadSessionFile(
             session_id=SESSION_ID,
-            ordinal=i,
-            path=path,
-            digest=digest_bytes(data),
-            size=len(data),
+            ordinal=0,
+            path="lead.jsonl",
+            digest=digest_bytes(lead),
+            size=len(lead),
             executable=False,
             needed=True,
         )
-        for i, (path, data) in enumerate(zip(paths, payloads, strict=True))
     ]
-    storage = _MemoryStorage(
-        {upload_sessions.staged_name(SESSION_ID, i): payloads[i] for i in range(9)}
-    )
     folder = TraceFolder(
         folder_id=FOLDER_ID, owner_id=OWNER.user_id, name="Slow", created_at=NOW
     )
     row = _trace_session_row(owner=OWNER, folder_name="Slow")
     touches = 0
-    clock = [0.0]
 
-    class _SlowBatchStorage(_MemoryStorage):
-        """Advance synthetic monotonic clock once the first batch publishes."""
+    class _SlowSingleFileStorage(_MemoryStorage):
+        """Hold one single-file publish longer than the patched keepalive interval."""
 
         async def publish_staged(
             self, name: str, *, version: str, digest: str, size: int, md5: str
         ) -> None:
-            """Simulate slow storage I/O crossing `ACTIVITY_REFRESH`."""
-            clock[0] += upload_sessions.ACTIVITY_REFRESH.total_seconds()
+            """Sleep past two keepalive ticks inside one file publish."""
+            await asyncio.sleep(0.06)
             await super().publish_staged(
                 name, version=version, digest=digest, size=size, md5=md5
             )
 
-    slow_storage = _SlowBatchStorage(storage.staged)
+    slow_storage = _SlowSingleFileStorage(
+        {upload_sessions.staged_name(SESSION_ID, 0): lead}
+    )
     session = AsyncMock(spec=AsyncSession)
     session.scalar.side_effect = [row, folder, row]
     session.scalars.return_value = files
@@ -1133,7 +1133,7 @@ async def test_finalize_trace_group_refreshes_activity_between_slow_batches() ->
 
     session.execute.side_effect = count_touches
 
-    with patch.object(upload_sessions.time, "monotonic", side_effect=lambda: clock[0]):
+    with patch.object(upload_sessions, "ACTIVITY_REFRESH", timedelta(milliseconds=15)):
         await finalize(
             session,
             cast(ObjectStorage, slow_storage),
@@ -1141,4 +1141,80 @@ async def test_finalize_trace_group_refreshes_activity_between_slow_batches() ->
             SESSION_ID,
             key_prefix="ge-sk-",
         )
-    assert touches >= 2
+    assert touches >= 3
+
+
+async def test_finalize_trace_group_recovers_winner_on_all_errors_with_expiry() -> None:
+    """Winner recovery runs on `TraceNotFound`/not-found too and checks `expires_at`."""
+    lead = b'{"type":"user","message":{"role":"user","content":"race"}}\n'
+    files = [
+        UploadSessionFile(
+            session_id=SESSION_ID,
+            ordinal=0,
+            path="lead.jsonl",
+            digest=digest_bytes(lead),
+            size=len(lead),
+            executable=False,
+            needed=True,
+        )
+    ]
+    existing_group = TraceGroup(
+        group_id=GROUP_ID,
+        folder_id=FOLDER_ID,
+        label="Sprint run",
+        source=TraceSource.CLAUDE_CODE,
+        status=TraceGroupStatus.UPLOADED,
+        failure=None,
+        upload_manifest_digest="sha256:" + "f" * 64,
+        uploaded_at=NOW,
+        byte_count=len(lead),
+        lane_count=1,
+    )
+    open_row = _trace_session_row(owner=OWNER, folder_name=None, folder_id=FOLDER_ID)
+    finalized_row = _trace_session_row(
+        owner=OWNER,
+        folder_name=None,
+        folder_id=FOLDER_ID,
+        finalized_at=NOW,
+        trace_group_id=GROUP_ID,
+    )
+    storage = _MemoryStorage({upload_sessions.staged_name(SESSION_ID, 0): lead})
+    # Phase 1 sees open_row + FOLDER_ID; Phase 2 sees None (TraceNotFound);
+    # recovery query returns finalized_row.
+    recovery_sql: list[str] = []
+    responses = iter([open_row, FOLDER_ID, None, finalized_row])
+
+    async def tracked_scalar(stmt: sa.ClauseElement) -> object:
+        """Capture SQL statements and return scripted scalar results."""
+        sql = _sql(stmt)
+        if "finalized_at IS NOT NULL" in sql:
+            recovery_sql.append(sql)
+        return next(responses)
+
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.side_effect = tracked_scalar
+    session.scalars.return_value = files
+    session.get.return_value = existing_group
+    remembered: list[set[str]] = []
+
+    async def capture_deleted(_db: AsyncSession, digests: set[str]) -> None:
+        """Record any CAS root retirement attempts."""
+        remembered.append(set(digests))
+
+    with patch.object(
+        upload_sessions, "remember_deleted_cas_roots", side_effect=capture_deleted
+    ):
+        result = await finalize(
+            session,
+            cast(ObjectStorage, storage),
+            OWNER,
+            SESSION_ID,
+            key_prefix="ge-sk-",
+        )
+    assert isinstance(result, upload_sessions.TraceUploadResult)
+    assert result.created is False
+    assert result.group is existing_group
+    assert remembered == []
+    assert storage.cleared == []
+    assert len(recovery_sql) == 1
+    assert "expires_at >" in recovery_sql[0]

@@ -7,8 +7,8 @@ import asyncio
 import io
 import logging
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterator, Sequence
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
 from typing import IO, NamedTuple
@@ -70,7 +70,7 @@ from ge_core.layer_manifest import (
     encode_layer_manifest,
 )
 from ge_core.ports.identity import Principal, Role, principal_has_any_role
-from ge_core.ports.storage import ObjectStorage
+from ge_core.ports.storage import ObjectStorage, StoredObject
 from ge_core.secret_scan import task_toml_refusal
 from ge_core.storage_stream import (
     STREAM_CHUNK_BYTES,
@@ -80,6 +80,7 @@ from ge_core.storage_stream import (
 )
 from ge_core.trace_layout import (
     MAX_CODEX_META_LINE_BYTES,
+    TraceGroupLayout,
     TraceLayoutError,
     validate_trace_group_links,
     validate_trace_group_paths,
@@ -543,18 +544,19 @@ async def finalize(
         TooLarge,
         trace_service.TraceNotFound,
         UploadSessionNotFound,
-    ) as exc:
+    ):
         # Reviewed: every refusal ends the session, also one a later change could clear
         # (an org not yet joined, an open draft). A session is one push: `se push`
         # cancels on any failure, and its next push skips what an indexed version holds.
         await session.rollback()
-        if is_trace and isinstance(exc, UploadRefused):
-            # A concurrent trace finalize may have committed and dropped staged files.
+        if is_trace:
+            # A concurrent trace finalize may have committed before this failure.
             current = await session.scalar(
                 sa.select(UploadSession)
                 .where(
                     UploadSession.session_id == session_id,
                     UploadSession.owner_id == principal.user_id,
+                    UploadSession.expires_at > datetime.now(UTC),
                     UploadSession.finalized_at.is_not(None),
                 )
                 .execution_options(populate_existing=True)
@@ -618,6 +620,29 @@ async def _touch_session_activity(session: AsyncSession, session_id: UUID) -> No
     await session.commit()
 
 
+# polling-allowed: lease-expiry _with_activity_keepalive refreshes upload lease
+async def _with_activity_keepalive[T](
+    session: AsyncSession, session_id: UUID, coro: Coroutine[object, object, T]
+) -> T:
+    """Run *coro* while refreshing `last_active_at` every `ACTIVITY_REFRESH`."""
+    task: asyncio.Task[T] = asyncio.create_task(coro)
+    interval = ACTIVITY_REFRESH.total_seconds()
+    try:
+        # Activity keepalive (CLAUDE.md Code rule 11): waits on *task* and only
+        # refreshes the lease while unlocked storage I/O remains in flight.
+        while not task.done():
+            done, _ = await asyncio.wait({task}, timeout=interval)
+            if done:
+                return task.result()
+            await _touch_session_activity(session, session_id)
+        return task.result()
+    except BaseException:
+        task.cancel()
+        with suppress(BaseException):
+            await task
+        raise
+
+
 async def _read_and_publish_files(
     storage: ObjectStorage,
     row: UploadSession,
@@ -625,7 +650,6 @@ async def _read_and_publish_files(
     scans: Callable[[str, int], MemberScan],
     *,
     published_digests: set[str] | None = None,
-    on_batch: Callable[[], Awaitable[None]] | None = None,
 ) -> tuple[dict[str, str], set[str]]:
     """Read, verify, scan, and publish every session file, closing streams on error."""
     flagged: set[str] = set()
@@ -674,8 +698,6 @@ async def _read_and_publish_files(
             )
         )
         staged |= {name: read.version for _, name, read in sent if read.version}
-        if on_batch is not None:
-            await on_batch()
     return staged, flagged
 
 
@@ -739,75 +761,83 @@ async def _finalize_trace_group(
     # Refresh activity and close the read transaction before unlocked storage I/O
     # so `open_session`'s idle eviction does not reap a finalizing trace upload.
     await _touch_session_activity(session, peek.session_id)
-    refreshed = time.monotonic()
 
-    async def _maybe_refresh_activity() -> None:
-        """Keep `last_active_at` fresh across slow multi-batch trace uploads."""
-        nonlocal refreshed
-        if time.monotonic() - refreshed >= ACTIVITY_REFRESH.total_seconds():
-            await _touch_session_activity(session, peek.session_id)
-            refreshed = time.monotonic()
-
-    try:
-        layout = await asyncio.to_thread(
-            validate_trace_group_paths, [file.path for file in files]
+    async def _publish_trace_objects() -> tuple[
+        TraceGroupLayout, dict[str, str], StoredObject
+    ]:
+        """Validate paths/links and publish trace files and manifest unlocked."""
+        try:
+            layout = await asyncio.to_thread(
+                validate_trace_group_paths, [file.path for file in files]
+            )
+        except TraceLayoutError as exc:
+            raise UploadRefused(str(exc)) from exc
+        is_multi_codex = (
+            layout.source == TraceSource.CODEX.value and layout.lane_count > 1
         )
-    except TraceLayoutError as exc:
-        raise UploadRefused(str(exc)) from exc
-    is_multi_codex = layout.source == TraceSource.CODEX.value and layout.lane_count > 1
-    by_path = {file.path: file for file in files}
-    if is_multi_codex:
+        by_path = {file.path: file for file in files}
+        if is_multi_codex:
 
-        def _open_staged_codex_lines(path: str) -> Iterator[str]:
-            """Stream byte-bounded UTF-8 lines from a staged Codex rollout."""
-            file = by_path[path]
+            def _open_staged_codex_lines(path: str) -> Iterator[str]:
+                """Stream byte-bounded UTF-8 lines from a staged Codex rollout."""
+                file = by_path[path]
+                try:
+                    opened = storage.open_staged(
+                        staged_name(peek.session_id, file.ordinal)
+                    )
+                except FileNotFoundError as exc:
+                    raise _gone(file) from exc
+                return _iter_bounded_utf8_lines(opened.stream, max_bytes=file.size)
+
             try:
-                opened = storage.open_staged(staged_name(peek.session_id, file.ordinal))
-            except FileNotFoundError as exc:
-                raise _gone(file) from exc
-            return _iter_bounded_utf8_lines(opened.stream, max_bytes=file.size)
+                layout = await asyncio.to_thread(
+                    validate_trace_group_links, layout, _open_staged_codex_lines
+                )
+            except (CorruptObject, FileNotFoundError) as exc:
+                raise UploadRefused(
+                    f"codex rollout changed during scan: {exc}"
+                ) from exc
+            except TraceLayoutError as exc:
+                raise UploadRefused(str(exc)) from exc
+        # D4: trace_group bytes skip credential refusal here; conversion masks them.
+        # Review (PR 3446), declined: STA-172 D4 forbids upload-time secret refusal,
+        # and STA-280/283 store pending uploads in shared CAS then retire the root.
+        staged, _flagged = await _read_and_publish_files(
+            storage,
+            peek,
+            files,
+            lambda _path, _size: _NoOpScan(),
+            published_digests=published_digests,
+        )
+        if is_multi_codex:
 
-        try:
-            layout = await asyncio.to_thread(
-                validate_trace_group_links, layout, _open_staged_codex_lines
-            )
-        except (CorruptObject, FileNotFoundError) as exc:
-            raise UploadRefused(f"codex rollout changed during scan: {exc}") from exc
-        except TraceLayoutError as exc:
-            raise UploadRefused(str(exc)) from exc
-    # D4: trace_group bytes skip credential refusal here; conversion masks them.
-    # Review (PR 3446), declined: STA-172 D4 forbids upload-time secret refusal,
-    # and STA-280/283 store pending uploads in shared CAS then retire the root.
-    staged, _flagged = await _read_and_publish_files(
-        storage,
-        peek,
-        files,
-        lambda _path, _size: _NoOpScan(),
-        published_digests=published_digests,
-        on_batch=_maybe_refresh_activity,
+            def _open_codex_lines(path: str) -> Iterator[str]:
+                """Stream byte-bounded UTF-8 lines from a verified CAS rollout."""
+                file = by_path[path]
+                raw = storage.open_reader(file.digest, expected_size=file.size)
+                return _iter_bounded_utf8_lines(raw, max_bytes=file.size)
+
+            try:
+                layout = await asyncio.to_thread(
+                    validate_trace_group_links, layout, _open_codex_lines
+                )
+            except (CorruptObject, FileNotFoundError) as exc:
+                raise UploadRefused(
+                    f"codex rollout could not be re-read: {exc}"
+                ) from exc
+            except TraceLayoutError as exc:
+                raise UploadRefused(str(exc)) from exc
+        entries = _layer_entries(files)
+        manifest = await storage.put_bytes(
+            encode_layer_manifest(entries), content_type=CONTENT_TYPE
+        )
+        if published_digests is not None:
+            published_digests.add(manifest.digest)
+        return layout, staged, manifest
+
+    layout, staged, manifest = await _with_activity_keepalive(
+        session, peek.session_id, _publish_trace_objects()
     )
-    if is_multi_codex:
-
-        def _open_codex_lines(path: str) -> Iterator[str]:
-            """Stream byte-bounded UTF-8 lines from a verified Codex rollout in CAS."""
-            file = by_path[path]
-            raw = storage.open_reader(file.digest, expected_size=file.size)
-            return _iter_bounded_utf8_lines(raw, max_bytes=file.size)
-
-        try:
-            layout = await asyncio.to_thread(
-                validate_trace_group_links, layout, _open_codex_lines
-            )
-        except (CorruptObject, FileNotFoundError) as exc:
-            raise UploadRefused(f"codex rollout could not be re-read: {exc}") from exc
-        except TraceLayoutError as exc:
-            raise UploadRefused(str(exc)) from exc
-    entries = _layer_entries(files)
-    manifest = await storage.put_bytes(
-        encode_layer_manifest(entries), content_type=CONTENT_TYPE
-    )
-    if published_digests is not None:
-        published_digests.add(manifest.digest)
     # Lock trace_folders before upload_sessions only for the short commit step,
     # keeping storage I/O outside the folder lock and matching delete_trace_folder.
     folder = await _lock_trace_folder_for_finalize(session, principal, peek)
