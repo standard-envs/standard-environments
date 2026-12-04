@@ -614,6 +614,8 @@ a group or setup with no stored page and no build coming, a dropped partition, a
 whose evidence parts are missing or damaged or whose page schema is older, and the custom
 benchmark, dataset group and setup previews. Until STA-156 each of these read live, logged
 `leaderboard_live_read reason=viewer|revision|preview|no_group|unstored|dropped|evidence|schema|default`.
+The API printed none of these lines, nor `leaderboard_building`, until STA-363 opened `ge_api`
+INFO under its WARNING root (`ge_api/main.py`), so a count of them starts at that release.
 A fold that would be wrong still reads live, logged `leaderboard_live_read kind= owner=
 reason=` (`reads_live`). `totals`: the owner has no totals rows (`folded_evidence` returns
 None), a creator has no current state row or their dataset has a queued drain in

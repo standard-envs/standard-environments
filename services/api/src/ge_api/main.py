@@ -183,12 +183,19 @@ from ge_core.adapters.factory import build_object_storage, build_services
 from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.adapters.oidc_identity import workos_provider
 from ge_core.config import get_settings
-from ge_core.process_logging import configure_process_logging, start_cpu_line
+from ge_core.process_logging import (
+    configure_process_logging,
+    info_line,
+    start_cpu_line,
+)
 
 logger = logging.getLogger(__name__)
-# WARNING keeps today's volume (Python's last-resort handler level) and adds the level
-# token the production alerts match; uvicorn's own loggers keep their handlers.
+# A WARNING root keeps libraries quiet and adds the level token the production alerts
+# match; uvicorn's own loggers keep their handlers.
 configure_process_logging(logging.WARNING)
+# Our own INFO lines are the telemetry production reads, so both packages print them.
+info_line("ge_api")
+info_line("ge_core")
 
 
 def _receive_live_change(connection: Any, pid: int, channel: str, payload: str) -> None:

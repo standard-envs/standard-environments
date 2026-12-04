@@ -14,7 +14,7 @@ import pytest
 # such tables by importing sibling test modules.
 from drain_timing_support import PROCESS_ROOT_LEVELS
 
-from ge_api.services import run_group_lanes, sandbox
+from ge_api.services import sandbox
 
 
 @contextmanager
@@ -54,10 +54,3 @@ async def test_an_image_publish_start_logs_its_stage(caplog, process) -> None:
 
     assert (started, failure) == (("workflow", "run"), None)
     assert _stages(caplog, "run-group preflight stage=") == ["publish_start"]
-
-
-def test_only_the_stage_lines_are_raised_to_info() -> None:
-    """An INFO call on either module's own logger stays below the WARNING root."""
-    with _root_at(PROCESS_ROOT_LEVELS["api"]):
-        for module in (sandbox, run_group_lanes):
-            assert not logging.getLogger(module.__name__).isEnabledFor(logging.INFO)

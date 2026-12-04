@@ -1,0 +1,28 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-363-telemetry-logs"
+  at: "2026-12-04T22:46:38.898751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for ge_api/main.py, whose change adds two logger levels (ge_api, ge_core at INFO) under the unchanged WARNING root. Searched each note for process_logging, configure_process_logging, info_line, root level, INFO, WARNING and log-line wording; read gcp-control-plane.md's cloud_sql_connect, api_request and loop_slow_step passages and live-events.md's channel warning lines. Nothing else in these notes was read."
+  details: "STA-363: no statement in these notes about the API's logging changes."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-363-telemetry-logs"
+  at: "2026-12-04T22:46:38.898751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for ge_api/main.py, whose change adds two logger levels (ge_api, ge_core at INFO) under the unchanged WARNING root. Searched each note for process_logging, configure_process_logging, info_line, root level, INFO, WARNING and log-line wording; read gcp-control-plane.md's cloud_sql_connect, api_request and loop_slow_step passages and live-events.md's channel warning lines. Nothing else in these notes was read."
+  details: "STA-363: no statement in these notes about the API's logging changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-363-telemetry-logs"
+  at: "2026-12-04T22:46:38.898751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for ge_api/main.py, whose change adds two logger levels (ge_api, ge_core at INFO) under the unchanged WARNING root. Searched each note for process_logging, configure_process_logging, info_line, root level, INFO, WARNING and log-line wording; read gcp-control-plane.md's cloud_sql_connect, api_request and loop_slow_step passages and live-events.md's channel warning lines. Nothing else in these notes was read."
+  details: "STA-363: no statement in these notes about the API's logging changes."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-363-telemetry-logs"
+  at: "2026-12-04T22:46:40.214196Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze-board.md changed: it gained one sentence on when the live-read lines began printing. Searched campaigns.md for leaderboard_live_read, leaderboard_building and log wording; found no such claim. The note was not re-read."
+  details: "STA-363: logging only; no campaign behavior changes."
