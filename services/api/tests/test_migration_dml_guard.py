@@ -279,6 +279,28 @@ def test_dml_guard_rejects_unbounded_dml_and_while_loops() -> None:
         "    for sql in stmts:\n"
         "        op.execute(sql)\n"
     )
+    default_param_alias = (
+        "from alembic import op\n"
+        "def upgrade(run=op.execute):\n"
+        '    run("DELETE FROM t")\n'
+    )
+    merge_stmt = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute("MERGE INTO t USING s ON t.id=s.id WHEN MATCHED THEN DELETE")\n'
+    )
+    truncate_stmt = (
+        'from alembic import op\ndef upgrade():\n    op.execute("TRUNCATE TABLE t")\n'
+    )
+    copy_stmt = (
+        'from alembic import op\ndef upgrade():\n    op.execute("COPY t FROM STDIN")\n'
+    )
+    with_dml = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute("WITH dead AS (SELECT id FROM t) "'
+        ' "DELETE FROM t WHERE id IN (SELECT id FROM dead)")\n'
+    )
     for bad in (
         unmarked,
         const_dml,
@@ -320,6 +342,11 @@ def test_dml_guard_rejects_unbounded_dml_and_while_loops() -> None:
         walrus_dynamic,
         branch_alias_dml,
         dict_key_iter,
+        default_param_alias,
+        merge_stmt,
+        truncate_stmt,
+        copy_stmt,
+        with_dml,
     ):
         assert len(migration_dml_violations(bad, "m.py")) == 1
     assert len(migration_dml_violations(shared_line, "m.py")) == 2

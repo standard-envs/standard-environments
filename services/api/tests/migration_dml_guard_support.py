@@ -739,6 +739,17 @@ def _child_stmt_blocks(stmt: ast.stmt) -> Iterator[list[ast.stmt]]:
                             yield nested
 
 
+def _param_default_pairs(args: ast.arguments) -> Iterator[tuple[str, ast.AST]]:
+    """Yield `(param_name, default_expr)` pairs declared on `args`."""
+    pos = [*args.posonlyargs, *args.args]
+    if args.defaults:
+        for arg, default in zip(pos[-len(args.defaults) :], args.defaults, strict=True):
+            yield arg.arg, default
+    for arg, kw_default in zip(args.kwonlyargs, args.kw_defaults, strict=True):
+        if kw_default is not None:
+            yield arg.arg, kw_default
+
+
 def _file_checked_call_line_counts(tree: ast.AST) -> dict[int, int]:
     """Count checked DB and alias calls touching each 1-based line in the file."""
     candidate_aliases: set[str] = set()
@@ -758,6 +769,13 @@ def _file_checked_call_line_counts(tree: ast.AST) -> dict[int, int]:
                     _collect_target_names(target, candidate_aliases)
         elif isinstance(node, ast.NamedExpr):
             candidate_aliases.add(node.target.id)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for name, default in _param_default_pairs(node.args):
+                if (
+                    isinstance(default, ast.Attribute)
+                    and default.attr in _CHECKED_METHODS
+                ) or isinstance(default, ast.Name):
+                    candidate_aliases.add(name)
     dummy_aliases = {name: "execute" for name in candidate_aliases}
     counts: dict[int, int] = {}
     for node in ast.walk(tree):
@@ -832,6 +850,9 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 for name in _arg_names(stmt.args):
                     fn_env.pop(name, None)
                     fn_aliases.pop(name, None)
+                for name, default in _param_default_pairs(stmt.args):
+                    if method := _exec_alias_method(default, local_aliases):
+                        fn_aliases[name] = method
                 walk_stmts(stmt.body, fn_env, fn_aliases)
                 continue
             _bind_assignment(stmt, local_env, local_aliases)
