@@ -257,3 +257,29 @@ async def test_people_can_move_a_contributor_to_dev(
     before = await set_people_role(session, user.user_id, Role.DEV)
     assert before is Role.CONTRIBUTOR
     assert user.role is Role.DEV
+
+
+async def test_crossing_the_admin_line_refreshes_canonical_counts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An admin-line change refreshes that account; a same-side change does not."""
+    _quiet(monkeypatch)
+    refreshed: list[str] = []
+
+    async def record(session: object, user_id: str) -> None:
+        """Remember whose counts were refreshed."""
+        del session
+        refreshed.append(user_id)
+
+    monkeypatch.setattr(
+        "ge_api.services.canonical_task_counts.refresh_user_canonical_task_counts",
+        record,
+    )
+    crossing = _user(Role.LAB)
+    await set_role(_Session(crossing), crossing.user_id, Role.ADMIN)
+    assert refreshed == [crossing.user_id]
+    assert crossing.role is Role.ADMIN
+    staying = _user(Role.ADMIN)
+    await set_role(_Session(staying), staying.user_id, Role.DEV)
+    assert refreshed == [crossing.user_id]
+    assert staying.role is Role.DEV
