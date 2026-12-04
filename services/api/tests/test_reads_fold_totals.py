@@ -50,7 +50,7 @@ def stored(monkeypatch) -> AsyncMock:
     )
     monkeypatch.setattr(
         leaderboard_totals,
-        "_private_gaps",
+        "private_families",
         AsyncMock(side_effect=AssertionError("scanned trials")),
     )
     for name in ("_keeps_creator_rows", "_reads_folded_trials"):

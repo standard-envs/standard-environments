@@ -170,7 +170,7 @@ async def test_a_creator_folds_their_rows_else_the_communitys(monkeypatch):
     )
     monkeypatch.setattr(
         leaderboard_totals,
-        "_private_gaps",
+        "private_families",
         AsyncMock(side_effect=AssertionError("scanned trials")),
     )
 
@@ -202,7 +202,7 @@ async def test_a_creator_fold_reads_one_state_row_instead_of_scanning_trials(
     )
     monkeypatch.setattr(
         leaderboard_totals,
-        "_private_gaps",
+        "private_families",
         AsyncMock(side_effect=AssertionError("scanned trials")),
     )
     session = SimpleNamespace(execute=AsyncMock(return_value=[]))

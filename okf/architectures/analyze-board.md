@@ -1065,12 +1065,11 @@ Zero does not publish the table.
 
 Each process's start pass (`score_projection._project_queued`, after its other backfills)
 runs `leaderboard_totals.backfill_task_totals`: every owner holding a row in any of its kind's
-board tables that is unstored (`stored_owners`) is stored whole, each creator on those
+board tables that is unstored (`stored_owners`) is stored whole, and each creator on those
 datasets missing from `stored_creators` has their creator rows replaced from their private
 families and recorded in `leaderboard_totals_creators` (`_store_gap` ->
-`_sync_unstored_creators`, even when the creator holds no private family), and synced
-creators are checked once on startup via `_private_gaps` so any row dropped by an older pod
-during a rolling deploy is repaired. Each
+`_sync_unstored_creators`, even when the creator holds no private family), skipping already-synced
+creators without scanning trials. Each
 owner is done in its own commit under the owner lock the drain takes
 (`lock_order.lock_owners`), its stored state re-checked under that lock. Two starts or a start and a drain therefore store an owner once, and a crash
 leaves the rest for the next start. Every published dataset has a rounds header row by then
@@ -1084,10 +1083,14 @@ after it refills every owner. STA-254's migration (`20261202_leaderboard_totals_
 deletes every creator row, so the next start pass stores only their private families. Its
 downgrade deletes them again, since the older start pass takes any creator with rows as
 stored and stores only rowless ones whole. STA-326's migration
-(`20261204_leaderboard_totals_creators`) creates `leaderboard_totals_creators` empty, so
-during a rolling deploy older pods continue maintaining `leaderboard_task_totals` through
-`_store_creators` while new pods sync each creator once before folding; its downgrade drops
-the table. The lists these reads, upserts and deletes
+(`20261204_leaderboard_totals_creators`) creates `leaderboard_totals_creators` empty and
+installs `AFTER DELETE` triggers on `leaderboard_groups`, `leaderboard_model_settings`
+(`drop_gone_creator_totals_state`, clearing a creator's state row when their last custom group
+or setup is deleted) and `leaderboard_task_totals` (`drop_deleted_creator_totals_state`,
+clearing a creator's state row whenever their dataset totals rows are deleted, so an older
+pod's `unstore_new_creator` or drain during a rolling deploy cannot leave a surviving state
+row behind); new pods re-upsert the state row after replacing rows in the same transaction,
+and the downgrade drops the triggers, functions, and table. The lists these reads, upserts and deletes
 take (creators, families, owners, (dataset, family) pairs) each bind one array per column
 (`db.base.in_arrays` or `unnest`), so a pass over many stays under asyncpg's 32767-parameter limit.
 Since STA-155 each row carries `writer_version`. This code writes
@@ -1135,11 +1138,10 @@ pool is left to the drain. With no new creator, the step reads only `with_creato
 step `totals`, and the workflow reruns it; a crash is recovered by the next start pass.
 Between the save and that step a new creator has no state row, so
 a build or read reads that creator live until the step commits (`folded_evidence`). Deleting a
-creator's last custom group (`dataset_groups.delete_dataset_group`) calls
-`leaderboard_totals.unstore_gone_creator` after its flush to drop their state row under
-`lock_owners` when no custom group or setup remains, while keeping their totals rows (every
-reader names owners through `with_creators`, which no longer lists them, and their return
-replaces both). A benchmark is not stored when created, since it
+creator's last custom group or setup triggers `drop_gone_creator_totals_state` to drop their
+state row in PostgreSQL (covering both old and new pods during rollout), while keeping their
+totals rows (every reader names owners through `with_creators`, which no longer lists them,
+and their return replaces both). A benchmark is not stored when created, since it
 gains attempts only through its own run groups, whose scoring drains it and stores it whole;
 a dataset's community pool fills through publishing, which drains its families.
 

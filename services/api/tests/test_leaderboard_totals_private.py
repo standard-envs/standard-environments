@@ -326,13 +326,15 @@ async def test_the_migration_drops_every_creator_row_and_keeps_the_communitys(
 
 
 def test_creator_state_migration_creates_and_drops_the_table(monkeypatch):
-    """Upgrading creates `leaderboard_totals_creators` matching the ORM model with no
-    FKs; downgrading drops the table cleanly."""
+    """Upgrading creates `leaderboard_totals_creators` matching the model with no FKs
+    plus rollout-safe invalidation triggers; downgrading drops triggers and table."""
     migration = _migration(CREATOR_STATE_MIGRATION)
     create = Mock()
     drop = Mock()
+    execute = Mock()
     monkeypatch.setattr(migration.op, "create_table", create)
     monkeypatch.setattr(migration.op, "drop_table", drop)
+    monkeypatch.setattr(migration.op, "execute", execute)
     monkeypatch.setattr(migration.op, "f", lambda name: name)
 
     migration.upgrade()
@@ -349,6 +351,28 @@ def test_creator_state_migration_creates_and_drops_the_table(monkeypatch):
     )
     assert [c.name for c in table.primary_key.columns] == ["dataset_id", "creator"]
     assert not table.foreign_keys
+    upgrade_sql = "\n".join(call.args[0] for call in execute.call_args_list)
+    for fragment in (
+        "CREATE TRIGGER trg_leaderboard_groups_drop_creator_state",
+        "AFTER DELETE ON leaderboard_groups",
+        "CREATE TRIGGER trg_leaderboard_model_settings_drop_creator_state",
+        "AFTER DELETE ON leaderboard_model_settings",
+        "DELETE FROM leaderboard_totals_creators",
+        "CREATE TRIGGER trg_leaderboard_task_totals_drop_creator_state",
+        "AFTER DELETE ON leaderboard_task_totals",
+        "REFERENCING OLD TABLE AS deleted",
+    ):
+        assert fragment in upgrade_sql, fragment
 
+    execute.reset_mock()
     migration.downgrade()
+    downgrade_sql = "\n".join(call.args[0] for call in execute.call_args_list)
+    for fragment in (
+        "DROP TRIGGER IF EXISTS trg_leaderboard_task_totals_drop_creator_state",
+        "DROP FUNCTION IF EXISTS drop_deleted_creator_totals_state()",
+        "DROP TRIGGER IF EXISTS trg_leaderboard_model_settings_drop_creator_state",
+        "DROP TRIGGER IF EXISTS trg_leaderboard_groups_drop_creator_state",
+        "DROP FUNCTION IF EXISTS drop_gone_creator_totals_state()",
+    ):
+        assert fragment in downgrade_sql, fragment
     drop.assert_called_once_with(LeaderboardTotalsCreator.__tablename__)
