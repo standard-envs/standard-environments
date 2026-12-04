@@ -219,13 +219,13 @@ it("plays the next group's lead lane, not the lane picked in the group before, w
   expect(screen.getByRole("button", { name: /^Lead/ })).toHaveAttribute("aria-pressed", "true");
 });
 
-it("keeps a lane whose display read fails retryable, and Retry plays it once the read succeeds", async () => {
+it.each([503, 429])("keeps a lane whose display read fails with %i retryable, and Retry plays it once the read succeeds", async (code) => {
   launchSwitch(null);
   let down = true;
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (!String(url).includes("/trace-lanes/")) return new Response(JSON.stringify(group("ready", [lane("l-1")])), { status: 200 });
     return down
-      ? new Response(JSON.stringify({ detail: "upstream down" }), { status: 503 })
+      ? new Response(JSON.stringify({ detail: "upstream down" }), { status: code })
       : new Response(JSON.stringify(display("lead-session", 1)), { status: 200 });
   }));
 
@@ -273,4 +273,54 @@ it.each([
   renderGroup();
 
   expect(await screen.findByRole("status")).toHaveTextContent("Loading trace group…");
+});
+
+/** Load g-1 ready with lane l-1 playing, then answer the group's next read with *code*. */
+async function reReadGroupAs(code: number) {
+  launchSwitch(null);
+  let answer = 200;
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => (
+    String(url).includes("/trace-lanes/")
+      ? new Response(JSON.stringify(display("lead-session", 1)), { status: 200 })
+      : new Response(JSON.stringify(answer === 200 ? group("ready", [lane("l-1")]) : { detail: "down" }), { status: answer })
+  )));
+  renderGroup();
+  expect(await screen.findByRole("status", { name: "trajectory viewer" })).toHaveTextContent("lead-session: 1 steps");
+  await waitFor(() => expect(streamSubjects()).toContain(`trace_folder:${FOLDER_ID}`));
+  await act(async () => {
+    FakeSource.instances.at(-1)!.emit("ready");
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+  answer = code;
+  act(() => FakeSource.instances.at(-1)!.changed([`trace_folder:${FOLDER_ID}`]));
+  return () => { answer = 200; };
+}
+
+it("keeps the loaded group and its playing lane when a re-read fails, with Retry", async () => {
+  const recover = await reReadGroupAs(503);
+
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Could not load this trace group.");
+  expect(screen.getByRole("heading", { name: "Refactor session" })).toBeInTheDocument();
+  expect(screen.getByRole("status", { name: "trajectory viewer" })).toHaveTextContent("lead-session: 1 steps");
+  recover();
+  await userEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+});
+
+it("says the group is gone when a re-read answers 404, as it does once the group is deleted", async () => {
+  await reReadGroupAs(404);
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("This trace group was not found.");
+  expect(screen.queryByRole("status", { name: "trajectory viewer" })).toBeNull();
+});
+
+it("says a group with no lanes has none, instead of an empty viewer", async () => {
+  launchSwitch(null);
+  serve({ "/trace-groups/g-1": () => ({ ...group("failed", []), failure: "no events in trace" }) });
+
+  renderGroup();
+
+  expect(await screen.findByText("no events in trace")).toBeInTheDocument();
+  expect(screen.getByRole("status")).toHaveTextContent("This group has no lanes.");
 });

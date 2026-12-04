@@ -79,6 +79,7 @@ function AgentTraceFolders() {
   if (folders.error instanceof DatasetRequestError && folders.error.status === 404) return null;
   return (
     <TracesSection count={folders.data?.length}>
+      {/* A failed re-read keeps the folders it showed, as My tasks' other lists do. */}
       {folders.isError ? (
         <p role="alert" className="flex flex-wrap items-center gap-2 px-4 py-3 font-mono text-[11.5px] text-err">
           Could not load your trace folders.
@@ -86,7 +87,8 @@ function AgentTraceFolders() {
             Retry
           </button>
         </p>
-      ) : folders.data?.length === 0 ? (
+      ) : null}
+      {folders.data?.length === 0 ? (
         <p className="px-4 py-3 font-mono text-[11px] text-faint">No trace folders yet.</p>
       ) : (
         <ul className="divide-y divide-border-soft">
@@ -102,6 +104,8 @@ function AgentTraceFolders() {
 /** One folder and its groups, re-read when its own `trace_folder` subject changes. */
 function TraceFolderRow({ folder, userId }: { folder: TraceFolder; userId: string }) {
   const key = traceKeys.folder(userId, folder.folder_id);
+  // Review note: one read per folder, kept without a measured cost (CLAUDE.md Code 12, Evidence 4):
+  // a folder's notice re-reads only that folder, and no incident has shown a caller with many folders.
   const detail = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchTraceFolder(folder.folder_id, signal) });
   useLiveSubjects([liveSubject.traceFolder(folder.folder_id)], key);
   // A deleted or unshared folder answers 404 before the list's re-read drops its row.
@@ -116,7 +120,8 @@ function TraceFolderRow({ folder, userId }: { folder: TraceFolder; userId: strin
             Retry
           </button>
         </p>
-      ) : detail.data?.groups.length === 0 ? (
+      ) : null}
+      {detail.data?.groups.length === 0 ? (
         <p className="font-mono text-[11px] text-faint">No uploads yet.</p>
       ) : (
         <ul className="space-y-1.5">

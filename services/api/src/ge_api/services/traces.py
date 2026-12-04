@@ -305,6 +305,9 @@ async def delete_trace_folder(
     )
     await _remember_group_roots(session, groups)
     # Before the cascade, since the notice reads the owner and sharees from these rows.
+    # Review note: an open group page still hears it. `routers/live.py` admits `rest`
+    # subjects once, at subscribe, and re-checks only owner and operator subjects on
+    # events, so its `trace_folder:<id>` stays subscribed and its re-read answers 404.
     await notify_trace_folder(session, folder_id)
     await session.execute(
         sa.delete(TraceFolder).where(TraceFolder.folder_id == folder_id)

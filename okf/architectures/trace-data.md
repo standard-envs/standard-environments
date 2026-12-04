@@ -150,7 +150,11 @@ loads it says so. The client decodes the lane display with the trial display's
 `createDisplayAssembler` as one finished page. A display holding fewer steps
 than its `step_count` is refused instead of played cut short. A 404 shows as not
 found. A lane read the route refuses (404, or 413 over the playback limit) shows
-its message; any other failed group or lane read offers Retry.
+its message; any other failed group or lane read offers Retry. A group whose re-read
+fails for any reason but 404 keeps its page and lane on screen, with the alert and
+Retry under its header, and the section's folder list and folders keep their rows the
+same way. A group re-read that answers 404 replaces the page with not found. A group
+with no lanes says so in the viewer pane.
 
 ## Live updates
 

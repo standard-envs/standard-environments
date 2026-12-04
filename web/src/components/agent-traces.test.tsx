@@ -207,3 +207,34 @@ it("says so when the caller has no trace folders", async () => {
   const section = await screen.findByRole("region", { name: "Agent traces" });
   expect(await within(section).findByText("No trace folders yet.")).toBeInTheDocument();
 });
+
+it.each([
+  ["the folder list", `trace_folders:${USER}`, "Could not load your trace folders."],
+  ["a folder's detail", `trace_folder:${FOLDER.folder_id}`, "Could not load this folder."],
+])("keeps the groups it showed when a re-read of %s fails, with the alert and Retry", async (_read, subject, message) => {
+  launchSwitch(null);
+  let down = false;
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockImplementation(async () => {
+    if (down && subject.startsWith("trace_folders:")) throw new DatasetRequestError("upstream down", 503);
+    return [FOLDER];
+  });
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockImplementation(async () => {
+    if (down && subject.startsWith("trace_folder:")) throw new DatasetRequestError("upstream down", 503);
+    return detail([group("ready", { group_id: "g-1", label: "session" })]);
+  });
+
+  renderSection();
+  expect(await screen.findByRole("listitem", { name: "session" })).toBeInTheDocument();
+  await waitFor(() => expect(streamSubjects()).toContain(subject));
+  await act(async () => {
+    FakeSource.instances.at(-1)!.emit("ready");
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+  down = true;
+  act(() => FakeSource.instances.at(-1)!.changed([subject]));
+
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent(message);
+  expect(within(alert).getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  expect(screen.getByRole("listitem", { name: "session" })).toBeInTheDocument();
+});

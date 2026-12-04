@@ -39,21 +39,21 @@ function TraceGroupBody({ groupId }: { groupId: string }) {
   const group = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchTraceGroup(groupId, signal) });
   useLiveSubjects([liveSubject.traceFolder(group.data?.folder_id)], key);
   const [picked, setPicked] = useState<string | null>(null);
+  // Review note: a pick is not checked against a re-read tree, because no code removes a lane from a
+  // group that stays: lanes go only by the cascade of their group's delete, which re-reads into 404.
   const laneId = picked ?? group.data?.lanes[0]?.lane_id ?? null;
   const lane = useQuery({ ...traceLaneQuery(identity.userId, laneId ?? ""), enabled: laneId !== null && group.data?.status === "ready" });
 
-  if (group.isError) {
-    const missing = group.error instanceof DatasetRequestError && group.error.status === 404;
-    return (
-      <p role="alert" className="flex flex-wrap items-center gap-2 p-6 text-sm text-err">
-        {missing ? "This trace group was not found." : "Could not load this trace group."}
-        {missing ? null : <button type="button" className="button-secondary" onClick={() => void group.refetch()}>Retry</button>}
-      </p>
-    );
+  const missing = group.error instanceof DatasetRequestError && group.error.status === 404;
+  // A gone or never-read group takes the page; any other failed re-read keeps what it showed.
+  if (missing || (group.isError && !group.data)) {
+    return <GroupFailure missing={missing} onRetry={() => void group.refetch()} className="p-6" />;
   }
   if (!group.data) return <Loading />;
   const converting = group.data.status === "uploaded" || group.data.status === "converting";
-  const placeholder = converting ? "Lanes play once the group is ready." : lane.isLoading ? "Loading lane…" : null;
+  const placeholder = converting
+    ? "Lanes play once the group is ready."
+    : lane.isLoading ? "Loading lane…" : group.data.lanes.length === 0 ? "This group has no lanes." : null;
   return (
     <div className="flex h-[calc(100dvh-3.5rem)] min-h-0 flex-col">
       <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
@@ -63,6 +63,7 @@ function TraceGroupBody({ groupId }: { groupId: string }) {
         <TraceStatusChip status={group.data.status} />
         {group.data.status === "failed" && group.data.failure ? <span className="text-[11px] text-err">{group.data.failure}</span> : null}
       </header>
+      {group.isError ? <GroupFailure missing={false} onRetry={() => void group.refetch()} className="border-b border-border px-4 py-2" /> : null}
       <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[18rem_minmax(0,1fr)]">
         <nav aria-label="Lanes" className="min-h-0 overflow-y-auto border-b border-border p-3 lg:border-b-0 lg:border-r">
           <LaneTree lanes={group.data.lanes} selected={laneId} onSelect={setPicked} />
@@ -70,6 +71,16 @@ function TraceGroupBody({ groupId }: { groupId: string }) {
         <LanePane lane={lane} placeholder={placeholder} capabilities={capabilities} />
       </div>
     </div>
+  );
+}
+
+/** Why the group read failed: not found, or a failure another read may fix, with Retry. */
+function GroupFailure({ missing, onRetry, className }: { missing: boolean; onRetry: () => void; className: string }) {
+  return (
+    <p role="alert" className={`flex flex-wrap items-center gap-2 text-sm text-err ${className}`}>
+      {missing ? "This trace group was not found." : "Could not load this trace group."}
+      {missing ? null : <button type="button" className="button-secondary" onClick={onRetry}>Retry</button>}
+    </p>
   );
 }
 
@@ -82,7 +93,7 @@ function LanePane({ lane, placeholder, capabilities }: {
 }) {
   if (lane.isError) {
     // The route's 404 (not readable) and 413 (over the playback limit) are final; another read may fix the rest.
-    const refused = lane.error instanceof DatasetRequestError && lane.error.status < 500;
+    const refused = lane.error instanceof DatasetRequestError && (lane.error.status === 404 || lane.error.status === 413);
     return (
       <p role="alert" className="flex flex-wrap items-center gap-2 p-6 text-sm text-err">
         {lane.error.message}
