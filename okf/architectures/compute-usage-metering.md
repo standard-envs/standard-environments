@@ -126,8 +126,8 @@ references only, so a deleted job, analysis or user keeps its usage (R20):
 An estimate (`pricing.py`) prices each billable part of an attempt's shape (cores,
 RAM, boot disk, GPUs, Cloud Run CPU and memory) at the newest `compute_prices` row in
 effect when it started (`rate_micros`), choosing by `PRICE_SOURCE_PRECEDENCE`
-(`bill_export` before `catalog`, so bill-learned prices stay unchanged until list basis is
-chosen while catalog rows immediately cover SKUs the bill has not seen yet); a part with no row leaves the attempt unpriced, never partly
+(`catalog` before `bill_export` since 2026-12-04, STA-66: a `catalog` row (Google's list price) prices its
+part even when a `bill_export` row is newer, and `bill_export` rows price SKUs the list lacks); a part with no row leaves the attempt unpriced, never partly
 priced. `SERVICE_MINIMUM_SECONDS` applies Compute Engine's 60-second minimum to any attempt that ran (`seconds > 0`), while `never_started` (0 s) stays 0 and Cloud Run bills exact seconds (`billable_seconds`, `estimate_from_rate`). `INSTANCE_SKU`, `ACCELERATOR_SKU` and `CLOUD_RUN_SKU` name those SKUs once,
 for the estimate and for deciding which SKUs' prices are worth learning.
 `FAMILY_SKU["a2"]` is `A2`, so an `a2-ultragpu-Ng` attempt prices `A2 Instance Core`, `A2 Instance Ram` and, through `GPU_SKU`, `Nvidia Tesla A100 80GB GPU`, and an `a2-highgpu-Ng` attempt prices the same core and RAM SKUs with `Nvidia Tesla A100 GPU`. `machine_shape` reads both from `gpus._NAMED_SIZES`: 12 vCPUs per GPU, with 170 GiB (`a2-ultragpu`) or 85 GiB (`a2-highgpu`) per GPU. A prefix the bill does not use leaves the attempt unpriced. The 2026-10-18 probe names n1 and g2 only.
@@ -208,7 +208,10 @@ the reason existed. That override came with `PAYER_RULE_VERSION` 2026-12-02.1, a
 `test_metering_registries.py` pins the version to a digest of the rows and both reason sets. An attempt with no user is the platform's. An operator rerun of a void
 trial (`void_trial`) or of a trial a group cancel stopped (`cancelled_trial`, added
 2026-11-03 with `PAYER_RULE_VERSION` 2026-11-03.1) is the user's own spend. Reservation
-holds and Cloud Build are platform lines. `failure_class` applies the same reasons to evaluation
+holds, Cloud Build and review runners are platform lines. A review runner is a Batch VM named
+`review-runner-*` that serves GitHub review jobs. Since `COST_CLASS_VERSION` 2026-12-04.1 the
+`review-runners` row claims a review runner's lines before `batch-vm` does, so allocation no
+longer splits their cost over users' attempts. Lines imported before then keep their class. `failure_class` applies the same reasons to evaluation
 statistics: a system error kind or platform reason is `system` and stays out of a
 model's rates (GE Analyze's export and Compare runs), anything else is `agent`;
 `USER_PAID_REASONS` changes only the payer, so `artifact_collection_failed` stays `system`.

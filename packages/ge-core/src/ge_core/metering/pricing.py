@@ -73,11 +73,11 @@ PRICE_DIGITS = 4
 #: the full import of 2026-10-18: N2 cores alternated $0.03160 and $0.03161 (0.03%)
 #: on one day, so 4 significant figures alone still wrote a row per window.
 PRICE_TOLERANCE = Decimal("0.001")
-#: Price source precedence: bill-learned rows take precedence so existing net-rate
-#: estimates do not shift, while catalog rows immediately price unseen SKUs.
+#: Price source precedence: a `catalog` row (Google's list price) prices its part when
+#: one exists (principal, STA-66, 2026-12-03); `bill_export` rows price the rest.
 PRICE_SOURCE_PRECEDENCE: tuple[PriceSource, ...] = (
-    PriceSource.BILL_EXPORT,
     PriceSource.CATALOG,
+    PriceSource.BILL_EXPORT,
 )
 
 

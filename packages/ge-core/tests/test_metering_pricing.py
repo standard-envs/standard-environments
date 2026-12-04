@@ -461,25 +461,25 @@ def test_half_cent_boundaries_survive_repeating_per_second_rates() -> None:
     assert estimate_from_rate("cloudrun", Decimal("4999.999999999"), Decimal(1)) == 0
 
 
-def test_price_source_precedence_prefers_bill_export_and_falls_back_to_catalog() -> (
+def test_price_source_precedence_prefers_catalog_and_falls_back_to_bill_export() -> (
     None
 ):
-    """Bill-learned rows win over newer catalog rows; catalog fills unseen SKUs."""
+    """List-price rows win over newer bill-learned rows; the bill fills unseen SKUs."""
     from ge_core.metering.pricing import PRICE_SOURCE_PRECEDENCE, rate_micros
     from ge_core.metering.usage import PriceSource
 
-    assert PRICE_SOURCE_PRECEDENCE == (PriceSource.BILL_EXPORT, PriceSource.CATALOG)
+    assert PRICE_SOURCE_PRECEDENCE == (PriceSource.CATALOG, PriceSource.BILL_EXPORT)
     dec = date(2026, 12, 1)
     rows = [
-        # Core & RAM exist in both sources: bill_export ($0.36/$0.036 -> 560 µ$/s)
-        # must win over newer catalog rows ($0.72/$0.072 -> 1,120 µ$/s).
+        # Core & RAM exist in both sources: catalog ($0.72/$0.072 -> 1,120 µ$/s)
+        # must win over newer bill_export rows ($0.36/$0.036 -> 560 µ$/s).
         PriceRow(
             uuid4(),
             "N2 Instance Core running in Americas",
             "us-east1",
             "hour",
             Decimal("0.36"),
-            AUG,
+            dec,
             PriceSource.BILL_EXPORT,
         ),
         PriceRow(
@@ -488,7 +488,7 @@ def test_price_source_precedence_prefers_bill_export_and_falls_back_to_catalog()
             "us-east1",
             "gibibyte hour",
             Decimal("0.036"),
-            AUG,
+            dec,
             PriceSource.BILL_EXPORT,
         ),
         PriceRow(
@@ -497,7 +497,7 @@ def test_price_source_precedence_prefers_bill_export_and_falls_back_to_catalog()
             "us-east1",
             "hour",
             Decimal("0.72"),
-            dec,
+            AUG,
             PriceSource.CATALOG,
         ),
         PriceRow(
@@ -506,10 +506,10 @@ def test_price_source_precedence_prefers_bill_export_and_falls_back_to_catalog()
             "us-east1",
             "gibibyte hour",
             Decimal("0.072"),
-            dec,
+            AUG,
             PriceSource.CATALOG,
         ),
-        # GPU SKU exists only in catalog ($36/h -> 10,000 µ$/s): catalog fills it.
+        # GPU SKU exists only in the bill ($36/h -> 10,000 µ$/s): the bill fills it.
         PriceRow(
             uuid4(),
             "Nvidia L4 GPU running in Americas",
@@ -517,12 +517,12 @@ def test_price_source_precedence_prefers_bill_export_and_falls_back_to_catalog()
             "hour",
             Decimal("36"),
             dec,
-            PriceSource.CATALOG,
+            PriceSource.BILL_EXPORT,
         ),
     ]
     host_only = rate_micros(_batch(boot_disk_gib=None), rows, dec)
-    assert host_only == Decimal("560")
+    assert host_only == Decimal("1120")
     with_unseen_gpu = rate_micros(
         _batch(boot_disk_gib=None, gpu_type="L4", gpu_count=1), rows, dec
     )
-    assert with_unseen_gpu == Decimal("10560")
+    assert with_unseen_gpu == Decimal("11120")

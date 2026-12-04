@@ -630,47 +630,36 @@ async def test_close_sweep_queries_closed_months_once() -> None:
 
 
 async def test_worker_pricing_preserves_compute_price_source_precedence() -> None:
-    """Both `record_launch` and `write_estimates` keep `p.source`: `bill_export` wins
-    over newer `catalog` rows while `catalog` fills SKUs absent from the bill."""
+    """Both `record_launch` and `write_estimates` keep `p.source`: `catalog` wins over
+    newer `bill_export` rows while `bill_export` fills SKUs absent from the list."""
     sep = date(2026, 9, 1)
     mixed_prices = [
-        # Core & RAM in both sources: bill_export ($0.36/$0.036 -> 560 µ$/s) must beat
-        # newer catalog rows ($0.72/$0.072 -> 1,120 µ$/s).
-        _price_orm("N2 Instance Core running in Americas", "hour", "0.36"),
-        _price_orm("N2 Instance Ram running in Americas", "gibibyte hour", "0.036"),
-        ComputePrice(
-            price_id=uuid4(),
-            source=PriceSource.CATALOG,
-            sku="N2 Instance Core running in Americas",
-            sku_id="BB77",
-            region="us-east1",
-            unit="hour",
-            unit_price=Decimal("0.72"),
-            effective_from=sep,
-            recorded_at=datetime(2026, 9, 1, tzinfo=UTC),
+        # Core & RAM in both sources: catalog ($0.72/$0.072 -> 1,120 µ$/s) must beat
+        # newer bill_export rows ($0.36/$0.036 -> 560 µ$/s).
+        _price_orm(
+            "N2 Instance Core running in Americas", "hour", "0.36", effective_from=sep
         ),
-        ComputePrice(
-            price_id=uuid4(),
-            source=PriceSource.CATALOG,
-            sku="N2 Instance Ram running in Americas",
-            sku_id="5B01",
-            region="us-east1",
-            unit="gibibyte hour",
-            unit_price=Decimal("0.072"),
+        _price_orm(
+            "N2 Instance Ram running in Americas",
+            "gibibyte hour",
+            "0.036",
             effective_from=sep,
-            recorded_at=datetime(2026, 9, 1, tzinfo=UTC),
         ),
-        # L4 GPU exists only in catalog ($36/h -> 10,000 µ$/s): catalog fills it.
-        ComputePrice(
-            price_id=uuid4(),
+        _price_orm(
+            "N2 Instance Core running in Americas",
+            "hour",
+            "0.72",
             source=PriceSource.CATALOG,
-            sku="Nvidia L4 GPU running in Americas",
-            sku_id="A88A",
-            region="us-east1",
-            unit="hour",
-            unit_price=Decimal("36"),
-            effective_from=sep,
-            recorded_at=datetime(2026, 9, 1, tzinfo=UTC),
+        ),
+        _price_orm(
+            "N2 Instance Ram running in Americas",
+            "gibibyte hour",
+            "0.072",
+            source=PriceSource.CATALOG,
+        ),
+        # L4 GPU exists only in the bill ($36/h -> 10,000 µ$/s): the bill fills it.
+        _price_orm(
+            "Nvidia L4 GPU running in Americas", "hour", "36", effective_from=sep
         ),
     ]
     launch_session = _FakeSession(prices=mixed_prices)
@@ -679,8 +668,8 @@ async def test_worker_pricing_preserves_compute_price_source_precedence() -> Non
         _batch_launch(gpu_type="L4", gpu_count=1),
     )
     _, _, launch_params = launch_session.inserts[0]
-    # 560 µ$/s (bill_export host) + 10,000 µ$/s (catalog GPU) = 10,560 µ$/s.
-    assert launch_params["cost_micros_per_second"] == Decimal("10560")
+    # 1,120 µ$/s (catalog host) + 10,000 µ$/s (bill_export GPU) = 11,120 µ$/s.
+    assert launch_params["cost_micros_per_second"] == Decimal("11120")
 
     legacy = _attempt_orm(cost_rate=None, gpu_type="L4", gpu_count=1)
     legacy_close = ComputeUsageClose(
@@ -696,5 +685,5 @@ async def test_worker_pricing_preserves_compute_price_source_precedence() -> Non
     )
     assert await write_estimates(backfill_session) == 1  # type: ignore[arg-type]
     _, backfill_rows = _estimate_rows(backfill_session)[0]
-    # 10,560 µ$/s * 60 s = 63.36 c -> 63 cents (11,120 µ$/s would give 67 cents).
-    assert backfill_rows[0]["cents"] == 63
+    # 11,120 µ$/s * 60 s = 66.72 c -> 67 cents (10,560 µ$/s would give 63 cents).
+    assert backfill_rows[0]["cents"] == 67
