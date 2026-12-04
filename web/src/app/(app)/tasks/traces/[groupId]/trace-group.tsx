@@ -49,10 +49,10 @@ function TraceGroupBody({ groupId }: { groupId: string }) {
     return <GroupFailure missing={missing} onRetry={() => void group.refetch()} className="p-6" />;
   }
   if (!group.data) return <Loading />;
-  const converting = group.data.status === "uploaded" || group.data.status === "converting";
-  const placeholder = converting
-    ? "Lanes play once the group is ready."
-    : lane.isLoading ? "Loading lane…" : group.data.lanes.length === 0 ? "This group has no lanes." : null;
+  let placeholder: string | null = null;
+  if (group.data.status === "uploaded" || group.data.status === "converting") placeholder = "Lanes play once the group is ready.";
+  else if (lane.isLoading) placeholder = "Loading lane…";
+  else if (group.data.lanes.length === 0) placeholder = "This group has no lanes.";
   return (
     <div className="flex h-[calc(100dvh-3.5rem)] min-h-0 flex-col">
       <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
