@@ -9,6 +9,7 @@ from migration_dml_guard_allowlist import (
     ALLOWLIST_CUTOFF,
     API_ROOT,
 )
+from migration_dml_guard_sql import strip_sql_non_top_level
 from migration_dml_guard_support import migration_dml_violations
 
 
@@ -176,10 +177,10 @@ def test_dml_guard_rejects_unbounded_dml_and_while_loops() -> None:
     )
     partial_helper = (
         "from alembic import op\n"
-        "def _sql(flag):\n"
+        "def _sql():\n"
         '    if flag:\n        return "SELECT 1"\n'
         "    return load_sql()\n"
-        "def upgrade():\n    op.execute(_sql(False))\n"
+        "def upgrade():\n    op.execute(_sql())\n"
     )
     shadowed_param = (
         "from alembic import op\n"
@@ -331,11 +332,20 @@ def test_dml_guard_rejects_unbounded_dml_and_while_loops() -> None:
         "def upgrade():\n"
         "    Helper.run()\n"
     )
-    mutated_list_collection = (
+    mutated_dict = (
         "from alembic import op\n"
         "def upgrade():\n"
-        '    statements = ["SELECT 1"]\n'
-        '    statements.append("DELETE FROM t")\n'
+        '    statements = {"SELECT 1": "read"}\n'
+        '    statements.update({"DELETE FROM t": "bad"})\n'
+        "    for sql in statements:\n"
+        "        op.execute(sql)\n"
+    )
+    aliased_dict_mutation = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    statements = {"SELECT 1": "read"}\n'
+        "    other = statements\n"
+        '    other.update({"DELETE FROM t": "bad"})\n'
         "    for sql in statements:\n"
         "        op.execute(sql)\n"
     )
@@ -371,6 +381,9 @@ def test_dml_guard_rejects_unbounded_dml_and_while_loops() -> None:
     prepare_execute = (
         "from alembic import op\n"
         'def upgrade():\n    op.execute("PREPARE p AS DELETE FROM t")\n'
+    )
+    execute_prepared = (
+        'from alembic import op\ndef upgrade():\n    op.execute("EXECUTE p")\n'
     )
     quoted_fn_call = (
         "from alembic import op\n"
@@ -480,6 +493,31 @@ def test_dml_guard_rejects_unbounded_dml_and_while_loops() -> None:
     cluster_ddl = (
         'from alembic import op\ndef upgrade():\n    op.execute("CLUSTER items")\n'
     )
+    matview_dml = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute("CREATE MATERIALIZED VIEW mv AS SELECT * FROM items")\n'
+    )
+    values_fn = (
+        "from alembic import op\n"
+        "def upgrade():\n    op.execute(\"VALUES (setval('seq', 1, false))\")\n"
+    )
+    class_scope_leak = (
+        "from alembic import op\n"
+        'SQL = "DELETE FROM t"\n'
+        "class H:\n"
+        '    SQL = "SELECT 1"\n'
+        "    def run(self):\n"
+        "        op.execute(SQL)\n"
+    )
+    late_closure_alias = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    run = print\n"
+        '    def inner():\n        run("DELETE FROM t")\n'
+        "    run = op.execute\n"
+        "    inner()\n"
+    )
     for bad in (
         unmarked,
         const_dml,
@@ -530,13 +568,15 @@ def test_dml_guard_rejects_unbounded_dml_and_while_loops() -> None:
         chained_exec_alias,
         late_closure_global,
         class_helper_dml,
-        mutated_list_collection,
+        mutated_dict,
+        aliased_dict_mutation,
         comp_shadow,
         lambda_shadow,
         dollar_inside_ident,
         set_join,
         redefined_helper_var,
         prepare_execute,
+        execute_prepared,
         quoted_fn_call,
         getattr_alias,
         unclosed_comment,
@@ -558,6 +598,10 @@ def test_dml_guard_rejects_unbounded_dml_and_while_loops() -> None:
         executemany_dml,
         partial_sink,
         cluster_ddl,
+        matview_dml,
+        values_fn,
+        class_scope_leak,
+        late_closure_alias,
     ):
         assert len(migration_dml_violations(bad, "m.py")) == 1
     assert len(migration_dml_violations(shared_line, "m.py")) == 2
@@ -606,8 +650,14 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         "  # bounded: 1 row\n"
         "    op.execute(\"SELECT 'it''s; DELETE FROM t'\")\n"
         "    op.execute('''SELECT \"a\"\"b\"; SELECT 1''')\n"
+        '    statements = {"SELECT 1": "read"}\n'
+        "    for sql in statements:\n        op.execute(sql)\n"
+        '    read_scalar = op.get_bind().execute(sa.text("SELECT 1")).scalar\n'
+        '    read_scalar(); op.execute("UPDATE seed SET ok=1")  # bounded: 1 row\n'
     )
     assert migration_dml_violations(trigger_fn, "m.py") == []
     assert migration_dml_violations(inline_marked, "m.py") == []
     assert migration_dml_violations(above_marked, "m.py") == []
     assert migration_dml_violations(safe_generated, "m.py") == []
+    assert strip_sql_non_top_level("SELECT 'it''s'") == "SELECT  "
+    assert strip_sql_non_top_level('SELECT "a""b"') == "SELECT  _ident_ "

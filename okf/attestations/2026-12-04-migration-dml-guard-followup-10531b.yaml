@@ -12,3 +12,10 @@
   status: pass
   method: "Re-read test_migration_dml_guard.py, migration_dml_guard_support.py, migration_dml_guard_sql.py, and migration_dml_guard_allowlist.py after /review high fixes (star import, always-bounded methods, sink arg escapes, CLUSTER/VACUUM FULL); ran ruff, mypy, and pytest (--durations=0, 7 passed)."
   details: "Document CLUSTER, VACUUM FULL, GLOBAL/LOCAL TEMP, batch methods, and sink-escape checks in approved-database-migrations.md"
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "antigravity/migration-dml-guard-followup"
+  at: "2026-12-04T23:12:18.516393Z"
+  kind: reread
+  status: pass
+  method: "Rebased #3476 onto origin/main (4d1e68b8bb); added 3 newly-merged pre-cutoff origin/main migrations to allowlist and fixed late Round-5 items + strip_sql_non_top_level doubled-quote checks; ran ruff, mypy, pytest (7 passed)."
+  details: "Document CREATE MATERIALIZED VIEW and VALUES fn() in approved-database-migrations.md"

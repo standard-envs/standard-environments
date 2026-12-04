@@ -484,13 +484,23 @@ def _assign_targets(
     value: ast.AST | None,
     env: SqlEnv,
     aliases: dict[str, str],
+    dict_vars: set[str] | None = None,
 ) -> None:
     """Bind or invalidate target names from an assignment RHS expression."""
-    sql = None if value is None else _eval_sql_expr(value, env)
+    if dict_vars is not None and isinstance(value, ast.Name) and value.id in dict_vars:
+        env.pop(value.id, None)
+        dict_vars.discard(value.id)
+        sql: SqlVal | None = None
+    else:
+        sql = None if value is None else _eval_sql_expr(value, env)
     alias = None if value is None else _exec_alias_method(value, aliases)
     for target in targets:
         _invalidate_sql_target(target, env)
         if isinstance(target, ast.Name):
+            if dict_vars is not None:
+                dict_vars.discard(target.id)
+                if isinstance(value, ast.Dict) and sql is not None:
+                    dict_vars.add(target.id)
             if sql is not None:
                 env[target.id] = sql
             if alias is not None:
@@ -499,12 +509,17 @@ def _assign_targets(
                 aliases.pop(target.id, None)
 
 
-def _bind_assignment(stmt: ast.stmt, env: SqlEnv, aliases: dict[str, str]) -> None:
+def _bind_assignment(
+    stmt: ast.stmt,
+    env: SqlEnv,
+    aliases: dict[str, str],
+    dict_vars: set[str] | None = None,
+) -> None:
     """Update or invalidate SQL bindings, preserving sink alias tracking."""
     if isinstance(stmt, ast.Assign):
-        _assign_targets(stmt.targets, stmt.value, env, aliases)
+        _assign_targets(stmt.targets, stmt.value, env, aliases, dict_vars)
     elif isinstance(stmt, ast.AnnAssign):
-        _assign_targets([stmt.target], stmt.value, env, aliases)
+        _assign_targets([stmt.target], stmt.value, env, aliases, dict_vars)
     elif isinstance(stmt, ast.AugAssign):
         prev = env.get(stmt.target.id) if isinstance(stmt.target, ast.Name) else None
         rhs = _eval_sql_expr(stmt.value, env) if isinstance(stmt.op, ast.Add) else None
@@ -631,15 +646,61 @@ def _param_default_pairs(args: ast.arguments) -> Iterator[tuple[str, ast.AST]]:
             yield arg.arg, kw_default
 
 
+def _later_aliases(nodes: list[ast.stmt], base: dict[str, str]) -> dict[str, str]:
+    """Collect DB sink aliases assigned after a closure in the same block."""
+    out: dict[str, str] = {}
+    aliases = dict(base)
+    stack: list[ast.AST] = list(reversed(nodes))
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        if (
+            isinstance(cur, (ast.Assign, ast.AnnAssign))
+            and getattr(cur, "value", None) is not None
+        ):
+            val: ast.AST | None = cur.value
+            if val is not None and (method := _exec_alias_method(val, aliases)):
+                targets = cur.targets if isinstance(cur, ast.Assign) else [cur.target]
+                names: set[str] = set()
+                for target in targets:
+                    _collect_target_names(target, names)
+                for name in names:
+                    _merge_aliases(out, {name: method})
+                    _merge_aliases(aliases, {name: method})
+        elif isinstance(cur, ast.NamedExpr):
+            if method := _exec_alias_method(cur.value, aliases):
+                _merge_aliases(out, {cur.target.id: method})
+                _merge_aliases(aliases, {cur.target.id: method})
+        elif isinstance(cur, ast.ImportFrom):
+            imported = _import_from_aliases(cur)
+            _merge_aliases(out, imported)
+            _merge_aliases(aliases, imported)
+        for child in reversed(list(ast.iter_child_nodes(cur))):
+            stack.append(child)
+    return out
+
+
 def _file_checked_call_line_counts(tree: ast.AST) -> dict[int, int]:
     """Count checked DB and alias calls touching each 1-based line in the file."""
     candidate_aliases: dict[str, str] = {}
     nodes = list(ast.walk(tree))
+
+    def record(name: str, val_node: ast.AST) -> bool:
+        """Merge candidate alias for `name` from `val_node`; return True if changed."""
+        method = _exec_alias_method(val_node, candidate_aliases)
+        if method is None and not isinstance(val_node, ast.Name):
+            return False
+        resolved = method or candidate_aliases.get(val_node.id, "execute")  # type: ignore[attr-defined]
+        prev = candidate_aliases.get(name)
+        _merge_aliases(candidate_aliases, {name: resolved})
+        return candidate_aliases.get(name) != prev
+
     for node in nodes:
         if isinstance(node, ast.ImportFrom):
-            candidate_aliases.update(_import_from_aliases(node))
+            _merge_aliases(candidate_aliases, _import_from_aliases(node))
         elif isinstance(node, ast.NamedExpr):
-            candidate_aliases[node.target.id] = "execute"
+            record(node.target.id, node.value)
     changed = True
     while changed:
         changed = False
@@ -649,10 +710,7 @@ def _file_checked_call_line_counts(tree: ast.AST) -> dict[int, int]:
                 and getattr(node, "value", None) is not None
             ):
                 val = node.value
-                if val is not None and (
-                    _exec_alias_method(val, candidate_aliases) is not None
-                    or isinstance(val, ast.Name)
-                ):
+                if val is not None:
                     targets = (
                         node.targets if isinstance(node, ast.Assign) else [node.target]
                     )
@@ -660,17 +718,10 @@ def _file_checked_call_line_counts(tree: ast.AST) -> dict[int, int]:
                     for target in targets:
                         _collect_target_names(target, names)
                     for name in names:
-                        if name not in candidate_aliases:
-                            candidate_aliases[name] = "execute"
-                            changed = True
+                        changed |= record(name, val)
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 for name, default in _param_default_pairs(node.args):
-                    if (
-                        _exec_alias_method(default, candidate_aliases) is not None
-                        or isinstance(default, ast.Name)
-                    ) and name not in candidate_aliases:
-                        candidate_aliases[name] = "execute"
-                        changed = True
+                    changed |= record(name, default)
     counts: dict[int, int] = {}
     for node in nodes:
         if isinstance(node, ast.Call) and _checked_call_method(node, candidate_aliases):
@@ -750,18 +801,43 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         check_expr_calls([stmt], stmt.lineno, env, aliases)
 
     def walk_stmts(
-        stmts: list[ast.stmt], env: SqlEnv, aliases: dict[str, str]
+        stmts: list[ast.stmt],
+        env: SqlEnv,
+        aliases: dict[str, str],
+        enclosing_env: SqlEnv | None = None,
+        dict_vars: set[str] | None = None,
     ) -> dict[str, str]:
         """Walk statements sequentially; return union of DB aliases seen in blocks."""
         local_env = dict(env)
         local_aliases = dict(aliases)
         seen_aliases = dict(aliases)
+        local_dicts = set(dict_vars or ())
+
+        def walk_block(
+            block: list[ast.stmt], block_env: SqlEnv, block_aliases: dict[str, str]
+        ) -> None:
+            """Walk a nested block inheriting dict bindings and merge aliases."""
+            _merge_aliases(
+                local_aliases,
+                walk_stmts(
+                    block,
+                    block_env,
+                    block_aliases,
+                    enclosing_env=enclosing_env,
+                    dict_vars=local_dicts,
+                ),
+            )
+
         for idx, stmt in enumerate(stmts):
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 _apply_named_exprs(stmt, local_env, local_aliases)
                 _merge_aliases(seen_aliases, local_aliases)
                 check_stmt_calls(stmt, local_env, local_aliases)
-                fn_env, fn_aliases = dict(local_env), dict(local_aliases)
+                fn_env = dict(enclosing_env if enclosing_env is not None else local_env)
+                fn_aliases = dict(local_aliases)
+                _merge_aliases(
+                    fn_aliases, _later_aliases(stmts[idx + 1 :], local_aliases)
+                )
                 nonlocals: set[str] = {
                     name
                     for node in ast.walk(stmt)
@@ -786,12 +862,20 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 cls_env, cls_aliases = dict(local_env), dict(local_aliases)
                 for name in _mutated_names(stmts[idx + 1 :]):
                     cls_env.pop(name, None)
+                body_enclosing = enclosing_env if enclosing_env is not None else cls_env
                 _merge_aliases(
-                    local_aliases, walk_stmts(stmt.body, cls_env, cls_aliases)
+                    local_aliases,
+                    walk_stmts(
+                        stmt.body,
+                        cls_env,
+                        cls_aliases,
+                        enclosing_env=body_enclosing,
+                        dict_vars=local_dicts,
+                    ),
                 )
                 _merge_aliases(seen_aliases, local_aliases)
                 continue
-            _bind_assignment(stmt, local_env, local_aliases)
+            _bind_assignment(stmt, local_env, local_aliases, local_dicts)
             _apply_named_exprs(stmt, local_env, local_aliases)
             _merge_aliases(seen_aliases, local_aliases)
             if isinstance(stmt, ast.Match):
@@ -808,18 +892,14 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 _invalidate_sql_target(stmt.target, for_env)
                 if iter_sql is not None:
                     _bind_target_names(stmt.target, iter_sql, for_env)
-                branch_aliases = walk_stmts(stmt.body, for_env, for_aliases)
+                walk_block(stmt.body, for_env, for_aliases)
                 orelse_env = dict(local_env)
                 _invalidate_sql_target(stmt.target, orelse_env)
                 for name in _mutated_names(stmt.body):
                     orelse_env.pop(name, None)
-                orelse_aliases = walk_stmts(
-                    stmt.orelse, orelse_env, dict(local_aliases)
-                )
+                walk_block(stmt.orelse, orelse_env, dict(local_aliases))
                 for name in _mutated_names([stmt]):
                     local_env.pop(name, None)
-                _merge_aliases(local_aliases, branch_aliases)
-                _merge_aliases(local_aliases, orelse_aliases)
                 _merge_aliases(seen_aliases, local_aliases)
             elif isinstance(stmt, ast.Match):
                 for case in stmt.cases:
@@ -833,17 +913,12 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                             case_env,
                             local_aliases,
                         )
-                    _merge_aliases(
-                        local_aliases,
-                        walk_stmts(case.body, case_env, dict(local_aliases)),
-                    )
+                    walk_block(case.body, case_env, dict(local_aliases))
                 for name in _mutated_names([stmt]):
                     local_env.pop(name, None)
                 _merge_aliases(seen_aliases, local_aliases)
             elif isinstance(stmt, (ast.Try, ast.TryStar)):
-                _merge_aliases(
-                    local_aliases, walk_stmts(stmt.body, local_env, local_aliases)
-                )
+                walk_block(stmt.body, local_env, local_aliases)
                 try_mutated = _mutated_names(stmt.body)
                 handler_stmts: list[ast.stmt] = []
                 for handler in stmt.handlers:
@@ -852,26 +927,17 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                         {handler.name} if handler.name else set()
                     ):
                         h_env.pop(name, None)
-                    _merge_aliases(
-                        local_aliases,
-                        walk_stmts(handler.body, h_env, dict(local_aliases)),
-                    )
+                    walk_block(handler.body, h_env, dict(local_aliases))
                     handler_stmts.extend(handler.body)
                 else_env = dict(local_env)
                 for name in try_mutated:
                     else_env.pop(name, None)
-                _merge_aliases(
-                    local_aliases,
-                    walk_stmts(stmt.orelse, else_env, dict(local_aliases)),
-                )
+                walk_block(stmt.orelse, else_env, dict(local_aliases))
                 fin_env = dict(local_env)
                 prior = [*stmt.body, *handler_stmts, *stmt.orelse]
                 for name in _mutated_names(prior):
                     fin_env.pop(name, None)
-                _merge_aliases(
-                    local_aliases,
-                    walk_stmts(stmt.finalbody, fin_env, dict(local_aliases)),
-                )
+                walk_block(stmt.finalbody, fin_env, dict(local_aliases))
                 for name in _mutated_names([stmt]):
                     local_env.pop(name, None)
                 _merge_aliases(seen_aliases, local_aliases)
@@ -885,9 +951,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                     if isinstance(stmt, ast.While):
                         for name in _mutated_names(stmt.body):
                             child_env.pop(name, None)
-                    _merge_aliases(
-                        local_aliases, walk_stmts(block, child_env, child_aliases)
-                    )
+                    walk_block(block, child_env, child_aliases)
                 for name in _mutated_names([stmt]):
                     local_env.pop(name, None)
                 _merge_aliases(seen_aliases, local_aliases)

@@ -9,10 +9,12 @@ SqlVal = str | tuple[str, ...]
 _TOP_LEVEL_DML = re.compile(
     r"^\s*(?:(?:INSERT|UPDATE|DELETE|MERGE|TRUNCATE|COPY|DO|CALL|CLUSTER"
     r"|VACUUM\s+FULL|REFRESH\s+MATERIALIZED)\b"
-    r"|CREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?(?:TEMP(?:ORARY)?\s+|UNLOGGED\s+)?TABLE\b"
+    r"|CREATE\s+(?:MATERIALIZED\s+VIEW"
+    r"|(?:(?:GLOBAL|LOCAL)\s+)?(?:TEMP(?:ORARY)?\s+|UNLOGGED\s+)?TABLE)\b"
     r".*\bAS\s+\(*\s*(?:SELECT|WITH|VALUES|TABLE)\b"
     r"|ALTER\s+TABLE\b.*\bUSING\b"
     r"|SELECT\b.*(?:\bINTO\b|\b[A-Za-z_]\w*\s*\()"
+    r"|VALUES\b.*\b[A-Za-z_]\w*\s*\("
     r"|EXPLAIN\b.*\bANALYZE\b"
     r"|PREPARE\b|EXECUTE\b"
     r"|WITH\b.*\b(?:INSERT|UPDATE|DELETE|MERGE|"
