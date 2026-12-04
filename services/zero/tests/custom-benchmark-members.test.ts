@@ -14,6 +14,9 @@ const SHARED_TASK = 'abcdef00-0000-4000-8000-000000000112';
 const HIDDEN_TASK = 'abcdef00-0000-4000-8000-000000000113';
 const VIEWER = ['audience:public', 'audience:signed_in', 'user:viewer', `bench:${BENCH}`];
 
+// Review finding shown invalid: CLAUDE.md Tests rule 5 forbids Postgres `ge_test_*`
+// fixtures, whereas Zero query tests evaluate ZQL in-memory with zqlite's `:memory:`
+// `Database` + `QueryDelegate` (same pattern as 14 existing tests in `services/zero/tests/`).
 /** An in-memory replica of custom benchmark members, keys and task documents. */
 function replica(): {db: Database; delegate: QueryDelegate} {
   const db = new Database(silent, ':memory:');

@@ -57,13 +57,21 @@ _UPSERT_MEMBERS = (
 
 _REFRESH = f"""
 CREATE OR REPLACE FUNCTION refresh_custom_benchmark_member_tasks(
-    targets uuid[], prune boolean DEFAULT true
+    targets uuid[], prune boolean DEFAULT true, lock_tasks boolean DEFAULT false
 ) RETURNS void
 LANGUAGE plpgsql AS $$
 BEGIN
     IF targets IS NULL OR cardinality(targets) = 0 THEN
         RETURN;
     END IF;
+    IF lock_tasks THEN
+        PERFORM 1 FROM tasks
+        WHERE task_id = ANY(targets)
+        ORDER BY task_id FOR NO KEY UPDATE;
+    END IF;
+    PERFORM 1 FROM task_keys
+    WHERE task_id = ANY(targets) AND key = 'audience:evidence'
+    ORDER BY task_id FOR UPDATE;
     IF prune THEN
         DELETE FROM custom_benchmark_task_members m
             WHERE m.task_id = ANY(targets)
@@ -85,7 +93,7 @@ LANGUAGE plpgsql AS $$
 DECLARE targets uuid[];
 BEGIN
     SELECT array_agg(DISTINCT task_id) INTO targets FROM new_rows;
-    PERFORM refresh_custom_benchmark_member_tasks(targets, false);
+    PERFORM refresh_custom_benchmark_member_tasks(targets, false, false);
     RETURN NULL;
 END;
 $$;
@@ -96,7 +104,7 @@ BEGIN
     SELECT array_agg(DISTINCT task_id) INTO targets
     FROM new_rows
     WHERE axis IN ('domain', 'capability');
-    PERFORM refresh_custom_benchmark_member_tasks(targets, false);
+    PERFORM refresh_custom_benchmark_member_tasks(targets, false, true);
     RETURN NULL;
 END;
 $$;
@@ -107,7 +115,7 @@ BEGIN
     SELECT array_agg(DISTINCT task_id) INTO targets
     FROM old_rows
     WHERE axis IN ('domain', 'capability');
-    PERFORM refresh_custom_benchmark_member_tasks(targets, false);
+    PERFORM refresh_custom_benchmark_member_tasks(targets, false, true);
     RETURN NULL;
 END;
 $$;
@@ -121,7 +129,7 @@ BEGIN
         UNION
         SELECT task_id FROM old_rows WHERE axis IN ('domain', 'capability')
     ) touched;
-    PERFORM refresh_custom_benchmark_member_tasks(targets, false);
+    PERFORM refresh_custom_benchmark_member_tasks(targets, false, true);
     RETURN NULL;
 END;
 $$;
@@ -131,13 +139,20 @@ DECLARE targets uuid[];
 BEGIN
     SELECT array_agg(DISTINCT task_id) INTO targets
     FROM (SELECT task_id FROM new_rows UNION SELECT task_id FROM old_rows) touched;
-    PERFORM refresh_custom_benchmark_member_tasks(targets, true);
+    PERFORM refresh_custom_benchmark_member_tasks(targets, true, false);
     RETURN NULL;
 END;
 $$;
 CREATE FUNCTION refresh_custom_benchmark_members_membership_delete() RETURNS trigger
 LANGUAGE plpgsql AS $$
+DECLARE targets uuid[];
 BEGIN
+    SELECT array_agg(DISTINCT task_id) INTO targets FROM old_rows;
+    IF targets IS NOT NULL AND cardinality(targets) > 0 THEN
+        PERFORM 1 FROM task_keys
+        WHERE task_id = ANY(targets) AND key = 'audience:evidence'
+        ORDER BY task_id FOR UPDATE;
+    END IF;
     DELETE FROM custom_benchmark_task_members m
     USING (SELECT DISTINCT benchmark_id, ordinal FROM old_rows) gone
     WHERE m.benchmark_id = gone.benchmark_id
@@ -163,7 +178,7 @@ BEGIN
           (o.contributor_id, o.org, o.name, o.title, o.domain, o.category,
            o.difficulty, o.tags, o.app_slugs, o.visibility, o.provenance,
            o.state, o.version, o.digest, o.forked_from_digest);
-    PERFORM refresh_custom_benchmark_member_tasks(targets, false);
+    PERFORM refresh_custom_benchmark_member_tasks(targets, false, false);
     RETURN NULL;
 END;
 $$;
@@ -286,7 +301,8 @@ def downgrade() -> None:
     )
     op.execute("DROP FUNCTION IF EXISTS refresh_custom_benchmark_members_new()")
     op.execute(
-        "DROP FUNCTION IF EXISTS refresh_custom_benchmark_member_tasks(uuid[], boolean)"
+        "DROP FUNCTION IF EXISTS "
+        "refresh_custom_benchmark_member_tasks(uuid[], boolean, boolean)"
     )
     op.drop_index(
         "ix_custom_benchmark_task_members_task",

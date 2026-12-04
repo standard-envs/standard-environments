@@ -147,7 +147,7 @@ export const pipelineRunsArgs = z.strictObject({limit: z.int().positive(), start
 // applies whole commits in order and a campaign's key is rewritten in the commit that changes its rule, so a trailing replica gives a
 // campaign with the key it held at that commit, never later rows under an earlier key. The endpoint's ids filtered rows of this same
 // replica, and an open view was asked again only every 5 s.
-/** Page-size maximum matching `ApiSettings.max_page_size` (2026-08-26, `settings.py`). */
+/** Page-size maximum matching `ApiSettings.max_page_size` (`settings.py`). */
 const MAX_MEMBER_PAGE_SIZE = 500;
 /** One canonical benchmark's members: keyset by ordinal, REST's filters in the query. */
 const canonicalTaskArgs = z.object({
@@ -184,14 +184,18 @@ const customMemberDocumentsArgs = z.object({
   benchmarkId: lowerUuid,
   taskIds: z.array(lowerUuid).min(1),
 }).strict();
-/** Custom benchmark member rows gated by both benchmark read keys and task visibility keys. */
-const customMemberRows = (args: z.output<typeof customMemberArgs>, keys: string[] | undefined) => {
-  let rows = zql.customBenchmarkTaskMembers.where('benchmarkId', args.benchmarkId);
-  if (args.after !== undefined) rows = rows.where('ordinal', '>', args.after);
+/** One custom benchmark's member rows gated by both benchmark read keys and task visibility keys. */
+const accessibleCustomMemberRows = (benchmarkId: string, keys: string[] | undefined) => {
+  const rows = zql.customBenchmarkTaskMembers.where('benchmarkId', benchmarkId);
   if (!keys) return rows;
   return rows
     .whereExists('benchmarkKeys', /** A benchmark read key the viewer holds. */ held => held.where('key', 'IN', keys))
     .whereExists('taskKeys', /** A task visibility key the viewer holds. */ held => held.where('key', 'IN', keys));
+};
+/** Custom benchmark member rows after the optional keyset cursor, gated by both benchmark and task keys. */
+const customMemberRows = (args: z.output<typeof customMemberArgs>, keys: string[] | undefined) => {
+  const rows = accessibleCustomMemberRows(args.benchmarkId, keys);
+  return args.after !== undefined ? rows.where('ordinal', '>', args.after) : rows;
 };
 export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'datasetPipelines.definitions': pipelineDefinitionsArgs, 'datasetPipelines.definitionCount': viewerArgs,
@@ -556,17 +560,11 @@ export const queries = defineQueries({
       customMemberRows(args, ctx.keys).orderBy('ordinal', 'asc').limit(args.limit + 1)),
     memberCount: defineQuery(customMemberArgs, /** The visible member total, without the cursor. */ ({args, ctx}) =>
       customMemberRows({...args, after: undefined}, ctx.keys).count()),
-    memberDocuments: defineQuery(customMemberDocumentsArgs, /** Visible-page member rows with their ready v1 task documents. */ ({args, ctx}) => {
-      const keys = ctx.keys;
-      let rows = zql.customBenchmarkTaskMembers.where('benchmarkId', args.benchmarkId).where('taskId', 'IN', args.taskIds);
-      if (keys) {
-        rows = rows
-          .whereExists('benchmarkKeys', /** A benchmark read key the viewer holds. */ held => held.where('key', 'IN', keys))
-          .whereExists('taskKeys', /** A task visibility key the viewer holds. */ held => held.where('key', 'IN', keys));
-      }
-      return rows.related('document', /** Only ready v1 task display projections. */ doc => doc.where('state', 'ready').where('projectorVersion', 1))
-        .orderBy('ordinal', 'asc');
-    }),
+    memberDocuments: defineQuery(customMemberDocumentsArgs, /** Visible-page member rows with their ready v1 task documents. */ ({args, ctx}) =>
+      accessibleCustomMemberRows(args.benchmarkId, ctx.keys)
+        .where('taskId', 'IN', args.taskIds)
+        .related('document', /** Only ready v1 task display projections. */ doc => doc.where('state', 'ready').where('projectorVersion', 1))
+        .orderBy('ordinal', 'asc')),
   },
   viewer: {
     // The viewer's own counter row: `permissionsGeneration` moves when their stored list does, and the tab then asks for a fresh token.

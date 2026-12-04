@@ -83,9 +83,16 @@ def test_migration_installs_statement_triggers_seeds_safely_and_reverses() -> No
         for call in up.create_index.call_args_list
     )
     executed = "\n".join(call.args[0] for call in up.execute.call_args_list)
+    normalized = " ".join(executed.split())
     assert "INSERT INTO custom_benchmark_task_members" in executed
     assert "task_taxonomy_assignments" in executed
     assert "t.contributor_id" in executed
+    assert (
+        normalized.count(
+            "JOIN tasks t ON t.task_id = m.task_id AND t.digest = m.task_digest"
+        )
+        == 2
+    )
     assert "ORDER BY m.benchmark_id, m.ordinal" in executed
     assert "ON CONFLICT (benchmark_id, ordinal) DO UPDATE" in executed
     assert "ON CONFLICT (benchmark_id, ordinal) DO NOTHING" in executed
@@ -94,6 +101,29 @@ def test_migration_installs_statement_triggers_seeds_safely_and_reverses() -> No
     assert "pg_advisory_xact_lock" not in executed
     assert "IS DISTINCT FROM" in executed
     assert "c.task_digest = m.task_digest" in executed
+    # Taxonomy triggers lock tasks before task_keys; membership triggers lock task_keys.
+    assert (
+        "PERFORM 1 FROM tasks WHERE task_id = ANY(targets) "
+        "ORDER BY task_id FOR NO KEY UPDATE;" in normalized
+    )
+    assert (
+        normalized.count(
+            "PERFORM 1 FROM task_keys WHERE task_id = ANY(targets) "
+            "AND key = 'audience:evidence' ORDER BY task_id FOR UPDATE;"
+        )
+        == 2
+    )
+    assert (
+        normalized.index("ORDER BY task_id FOR NO KEY UPDATE;")
+        < normalized.index("ORDER BY task_id FOR UPDATE;")
+        < normalized.index("ON CONFLICT (benchmark_id, ordinal) DO UPDATE")
+    )
+    assert (
+        normalized.count("refresh_custom_benchmark_member_tasks(targets, false, true)")
+        == 3
+    )
+    assert "refresh_custom_benchmark_member_tasks(targets, false, false)" in normalized
+    assert "refresh_custom_benchmark_member_tasks(targets, true, false)" in normalized
     for trigger in (
         "custom_benchmark_member_statement_task",
         "custom_benchmark_member_statement_taxonomy_insert",
@@ -124,8 +154,8 @@ def test_migration_installs_statement_triggers_seeds_safely_and_reverses() -> No
     ):
         assert f"DROP TRIGGER IF EXISTS {trigger}" in downgraded
     assert (
-        "DROP FUNCTION IF EXISTS refresh_custom_benchmark_member_tasks(uuid[], boolean)"
-        in downgraded
+        "DROP FUNCTION IF EXISTS "
+        "refresh_custom_benchmark_member_tasks(uuid[], boolean, boolean)" in downgraded
     )
     assert any(
         call.args[0] == "custom_benchmark_task_members"
