@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +24,9 @@ UPSTREAM = "upstream"
 DEFAULT_FORK = Path.home() / "Projects" / "harbor-patches"
 #: What every patch commit must say about itself; no other record of a patch exists.
 TRAILERS = ("Patch", "Why", "Proof")
+#: The three trailers, plus the fork PR, for commits squash-merged without them.
+TRAILER_REGISTRY = Path(__file__).with_name("harbor_patch_trailers.toml")
+_ROW_FIELDS = ("pr", "patch", "why", "proof")
 STATE_FILE = "ge-harbor-update.json"
 ABSORBED = "already in upstream: every commit replayed empty"
 _RELEASE_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
@@ -109,19 +113,39 @@ def newest_release(repo: Path) -> str:
 
 def base_of(repo: Path, ref: str) -> str:
     """The upstream commit a patched branch stands on: the newest commit in its
-    history that carries no `Patch:` trailer."""
-    log = _out(
+    first-parent history that an upstream branch or a tag holds."""
+    ours = _out(
         repo,
-        "log",
+        "rev-list",
+        "--count",
         "--first-parent",
-        "--format=%H%x09%(trailers:key=Patch,valueonly,separator=%x2C)",
         ref,
+        "--not",
+        f"--remotes={UPSTREAM}",
+        "--tags",
     )
-    for line in log.splitlines():
-        commit, _, slug = line.partition("\t")
-        if not slug.strip():
-            return commit
-    raise UpdateError(f"every commit reachable from {ref} is a patch")
+    base = _run(repo, "rev-parse", "-q", "--verify", f"{ref}~{ours}^{{commit}}")
+    if base.returncode != 0:
+        raise UpdateError(f"{ref} shares no history with an upstream branch or tag")
+    return base.stdout.strip()
+
+
+def registry_trailers(path: Path) -> dict[str, dict[str, str]]:
+    """Each registry row as the trailers its commit was merged without; a row not
+    keyed by a full commit, or missing a field, is refused by name."""
+    rows: dict[str, dict[str, str]] = {}
+    for commit, row in tomllib.loads(path.read_text()).items():
+        if not (
+            _COMMIT.fullmatch(commit)
+            and isinstance(row, dict)
+            and all(row.get(name) for name in _ROW_FIELDS)
+        ):
+            raise UpdateError(
+                f"{path.name} row {commit} needs a full commit and "
+                + ", ".join(_ROW_FIELDS)
+            )
+        rows[commit] = {key: str(row[key.lower()]) for key in TRAILERS}
+    return rows
 
 
 def patched_branches(repo: Path, remote: str) -> list[tuple[str, str]]:
@@ -158,7 +182,8 @@ def newest_patched(repo: Path, remote: str) -> tuple[str, str] | None:
 
 def read_stack(repo: Path, base: str, tip: str) -> list[Patch]:
     """Our patches between `base` and `tip` in commit order, each needing all three
-    trailers; a slug's later commit joins it unless a patch in between shares a file."""
+    trailers, or a registry row when it has none; a slug's later commit joins it
+    unless a patch in between shares a file."""
     raw = _out(
         repo,
         "log",
@@ -167,6 +192,7 @@ def read_stack(repo: Path, base: str, tip: str) -> list[Patch]:
         "--format=%H%x1f%s%x1f%(trailers:only,unfold)%x1e",
         f"{base}..{tip}",
     )
+    described = registry_trailers(TRAILER_REGISTRY)
     patches: list[tuple[str, str, str, list[str], set[str]]] = []
     undescribed = []
     for record in filter(None, (chunk.strip("\n") for chunk in raw.split("\x1e"))):
@@ -176,6 +202,8 @@ def read_stack(repo: Path, base: str, tip: str) -> list[Patch]:
             key, separator, value = line.partition(":")
             if separator:
                 found.setdefault(key.strip(), value.strip())
+        if not any(found.get(key) for key in TRAILERS) and commit in described:
+            found = described[commit]
         missing = [key for key in TRAILERS if not found.get(key)]
         if missing:
             undescribed.append(f"{commit[:12]} {subject} (no {', '.join(missing)})")
@@ -267,12 +295,6 @@ def begin(
     if newest is not None:
         old_name, old_ref = newest
         old_base = base_of(repo, old_ref)
-        upstream_refs = (f"refs/remotes/{UPSTREAM}", "refs/tags")
-        if not _out(repo, "for-each-ref", "--contains", old_base, *upstream_refs):
-            subject = _out(repo, "log", "-1", "--format=%h %s", old_base)
-            raise UpdateError(
-                f"patched/{old_name} has a commit with no trailers: {subject}"
-            )
         previous = {"name": old_name, "base": old_base}
         queue = [
             {
@@ -406,6 +428,23 @@ def _settle(repo: Path, state: dict, worktree: Path, item: dict) -> None:
         if not _nothing_staged(worktree):
             _out(worktree, "commit", "--quiet", "-C", item["folding"])
         item["folding"] = None
+    head = _out(worktree, "log", "-1", "--format=%H%x09%(trailers:key=Patch,valueonly)")
+    commit, _, named = head.partition("\t")
+    if commit != item["start"] and not named.strip():
+        # A registry-described commit gets its trailers, so the new stack needs no row.
+        values = (item["slug"], item["why"], item["proof"])
+        _out(
+            worktree,
+            "commit",
+            "--quiet",
+            "--amend",
+            "--no-edit",
+            "--no-verify",
+            *(
+                f"--trailer={key}: {value}"
+                for key, value in zip(TRAILERS, values, strict=True)
+            ),
+        )
     fate = state["rewritten" if item["conflicted"] else "kept"]
     if item["slug"] not in fate:
         fate.append(item["slug"])
@@ -844,6 +883,7 @@ def _pin(args: argparse.Namespace) -> int:
     pin = harbor_fork_pin()
     assert pin.url is not None and pin.commit is not None
     remote = fork_remote(args.fork, pin.url)
+    ensure_upstream(args.fork, UPSTREAM_URL)
     _out(args.fork, "fetch", "--quiet", remote)
     if args.commit is None:
         newest = newest_patched(args.fork, remote)
@@ -859,6 +899,8 @@ def _pin(args: argparse.Namespace) -> int:
         return 0
     # Bases first: a commit on unrelated history is refused before any file moves.
     new_base = base_of(args.fork, new)
+    # A commit with neither trailers nor a registry row is refused here, by name.
+    read_stack(args.fork, new_base, new)
     old_base = _out(args.fork, "merge-base", pin.commit, new_base)
     moved = move_pin(REPO_ROOT, url=pin.url, old=pin.commit, new=new, lock=_uv_lock)
     for path in moved:

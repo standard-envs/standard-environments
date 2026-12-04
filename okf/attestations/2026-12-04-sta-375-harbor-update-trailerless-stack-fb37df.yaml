@@ -1,0 +1,7 @@
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-375-harbor-update-trailerless-stack"
+  at: "2026-12-04T19:58:08.902403Z"
+  kind: reread
+  status: pass
+  method: "Read the whole runbook against scripts/harbor_update.py on this branch: base_of, registry_trailers, read_stack, begin, advance, resume, _settle, _pin and checkout; did not re-read the fork's own code"
+  details: "Adds the trailer registry and its four fields, merging fork pull requests by rebase, the upstream base found by ancestry, the replay writing a row's trailers into the new commit, and pin fetching upstream and refusing a commit with neither trailers nor a row"

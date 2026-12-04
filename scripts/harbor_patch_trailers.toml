@@ -1,0 +1,92 @@
+# Patch, Why and Proof for harbor-patches commits squash-merged without them, keyed by full
+# commit; `harbor_update.py` reads a row only for a commit that carries none of the three.
+
+[26687e56b087d51145ed4873da8af635634429c0]
+pr = 95
+patch = "verifier-dir-hand-back"
+why = "Terminal-Bench 4.1's test.sh makes /logs/verifier root-only, so on a non-root Linux host with auto-mounting the reward read raised PermissionError"
+proof = "tests/unit/test_verifier.py"
+
+[efd01db7199cac463b2d94f3932db94466ddd9a5]
+pr = 99
+patch = "refusals-score-zero"
+why = "a refused task was graded by its verifier; a recorded AgentSafetyRefusalError or ContentPolicyViolationError now records 0 without it, and a Claude Code soft refusal is one"
+proof = "tests/unit/models/test_trial_result_policy.py"
+
+[d81a19778b4389207cafdbb1d30b7dc74d4be478]
+pr = 100
+patch = "refusals-score-zero"
+why = "only Claude Code's fallback event read as a refusal, so a timeout after a safety stop with no fallback model was graded"
+proof = "tests/unit/agents/installed/test_claude_code_refusal.py"
+
+[ddd94ddba036e330e416ed67cd5f59dfa681de06]
+pr = 101
+patch = "refusals-score-zero"
+why = "OpenAI's safety stop names any category but only the cybersecurity one matched, so a Codex biology stop was graded; this squash also carries cursor-auth-file's login file and lab package"
+proof = "tests/unit/agents/installed/test_codex_refusal.py"
+
+[a054db5634ff653abc191d20ff48a9091e653252]
+pr = 106
+patch = "muse-auth-file"
+why = "a Muse Code trial with no META_API_KEY could not sign in; it now copies the auth.json MUSE_AUTH_JSON_PATH names, owner-only, and a key still wins"
+proof = "tests/unit/agents/installed/test_muse_code.py"
+
+[bab01ce6e7ac84ebde3bc644bd17d88261bddf2d]
+pr = 109
+patch = "multi-step-mean-denominator"
+why = "a step with no verifier result dropped out of the mean, so a chain that passed 2 of 8 steps and stopped recorded 1.0"
+proof = "tests/unit/test_multi_step_reward_denominator.py"
+
+[7bbf7452de8e7860384d9f84206479c24fa35627]
+pr = 110
+patch = "algotune-time-limit"
+why = "the algotune grader did not enforce the instruction's 10x per-instance time limit"
+proof = "adapters/algotune/tests/test_grader_time_limit.py"
+
+[24564ec4a944d6aadfe38aee2e087b5fdba07f97]
+pr = 111
+patch = "algotune-time-limit"
+why = "a limit per call killed the reference solver itself on algotune-pagerank, so each instance's agent calls share one time budget"
+proof = "adapters/algotune/tests/test_grader_time_limit.py"
+
+[c21d007a69b0a0737146430ad668073542fed487]
+pr = 113
+patch = "rewardkit-builtin-path-refusals"
+why = "RewardKit's file-reading built-in criteria followed symlinks and read workspace escapes, tests/reference and non-regular files (STA-142)"
+proof = "packages/rewardkit/tests/unit/test_criteria.py"
+
+[03c7a8d5edaead5a6a016c0cd208208fd3a15b88]
+pr = 114
+patch = "collect-hook-agent-exception"
+why = "a collect hook that closes the run could not tell an unfinished agent run, so it handed on what that run left behind (STA-236)"
+proof = "tests/unit/test_single_step_trial.py"
+
+[fc9e98896a28c02b068eeb7bfdbdb874e13ff6a1]
+pr = 115
+patch = "docker-stream-dir-download"
+why = "a folder collected with exclusions was packed to an archive in the container and copied to the host, so the disk needed room for the tree plus two archives (STA-170)"
+proof = "tests/unit/environments/test_docker_stream_collection.py"
+
+[be2359dee1be64d43eb6e6fe1acd1db6cde4e6ef]
+pr = 116
+patch = "pin-cpus"
+why = "a Compose cpus limit is a CFS quota, so nproc reported every host CPU; a task that sets pin_cpus gets a cpuset of that many whole cores (STA-353)"
+proof = "tests/unit/environments/test_docker.py"
+
+[3e53e04138f3b36f53d78c8b56902e9c81975a48]
+pr = 120
+patch = "egress-drop-net-raw"
+why = "CAP_NET_RAW let a process in an egress-controlled container mark its sockets past the egress sidecar's rules"
+proof = "tests/unit/environments/test_docker.py"
+
+[34f9697db56e1686b01e3f637b13d8e4f206d729]
+pr = 122
+patch = "egress-proxy-fail-closed"
+why = "gost forwarded blocked hosts on five adversarial HTTP and TLS probes and cannot be set to fail closed, so an asyncio egress-proxy replaces it"
+proof = "tests/unit/environments/docker/test_egress_proxy.py"
+
+[38fc06e731c0572439afca6151f71e5c262e709b]
+pr = 123
+patch = "blocked-hosts"
+why = "live-web benchmarks need network_mode public while blocking the hosts that serve their answers, so a public policy takes an opt-in blocked_hosts that fails closed"
+proof = "tests/unit/environments/docker/test_dns_snoop_denylist.py"

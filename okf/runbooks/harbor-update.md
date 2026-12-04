@@ -52,6 +52,19 @@ it into that patch's commit, under the first commit's message. A fix that
 edits a file some patch in between also edits stays a separate commit in its
 original place, so the stack replays in the order it was written.
 
+Merge every fork pull request by rebase. A squash merge writes GitHub's own
+message and drops the trailers. A commit that landed without them gets a row in
+`scripts/harbor_patch_trailers.toml`, keyed by its full commit. The row gives the
+fork pull request the commit came from, plus `patch`, `why` and `proof`. The tool
+reads a row only for a commit that carries none of the three trailers. The next
+update writes the row's trailers into the replayed commit, so the new stack needs
+no row. The file holds the 15 squash merges on `patched/v0.25.0`,
+harbor-patches#95 to #123. A row without a full commit or one of its four
+fields is refused by name.
+
+A branch's upstream base is the newest commit on its first-parent line that an
+upstream branch or tag holds; everything after it is ours.
+
 ## Commands
 
 All four run from this repo and work in a fork checkout, `~/Projects/harbor-patches`
@@ -74,7 +87,9 @@ unless `--fork <dir>` is given.
    beside the checkout, in `harbor-patches-worktrees/`. It refuses to start
    when a local `sync/<tag>` already exists, and leaves that branch alone.
 3. Replays the previous stack with `git cherry-pick`, patch by patch. A patch
-   whose every commit replays empty is dropped as already in upstream.
+   whose every commit replays empty is dropped as already in upstream. A patch
+   whose replayed commit has no `Patch:` trailer, because the registry described
+   it, gets that patch's three trailers added to its message.
 4. Refuses a worktree with uncommitted changes, untracked files included: the gate
    would test them but the push would leave them out. Then runs the fork gate in
    the worktree: `uv sync --locked` (a patch that changes
@@ -125,11 +140,13 @@ After the fork pull request merges, in a worktree of this repo:
 mise run harbor:pin
 ```
 
-It rewrites every `pyproject.toml` line that pins the fork at the old commit,
-runs `uv lock`, and prints the breaking entries upstream's `CHANGELOG.md` gained
-between the two bases. Put those entries in the pull request's "Rules this sets
-for users" box. A commit that shares no history with the current pin is refused
-before any file changes. The rest is "Changing the pin" in the
+It fetches upstream's branches and tags as `update` does, rewrites every
+`pyproject.toml` line that pins the fork at the old commit, runs `uv lock`, and
+prints the breaking entries upstream's `CHANGELOG.md` gained between the two
+bases. Put those entries in the pull request's "Rules this sets for users" box.
+A commit that shares no history with the current pin is refused before any file
+changes. So is a stack holding a commit with neither trailers nor a registry row,
+and the refusal names that commit. The rest is "Changing the pin" in the
 [Harbor fork chain](../architectures/harbor-fork-chain.md): the images rebuild
 their wheels from the new pin, and no image is published by hand.
 
