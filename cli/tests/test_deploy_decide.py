@@ -253,3 +253,18 @@ def test_a_malformed_run_list_is_skipped(
     summary.write_text("")
     deploy_decide._cancel_older_builds("a" * 40, "o/r", summary, cwd=tmp_path)
     assert "Could not list active Build runs" in capsys.readouterr().err
+
+
+def test_a_null_run_entry_is_skipped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """One null record in the run list does not fail admission."""
+    pages = json.dumps([{"workflow_runs": [None]}])
+    monkeypatch.setattr(
+        deploy_decide,
+        "_gh",
+        lambda *args, **kwargs: subprocess.CompletedProcess([], 0, pages, ""),
+    )
+    summary = tmp_path / "summary.md"
+    summary.write_text("")
+    deploy_decide._cancel_older_builds("a" * 40, "o/r", summary, cwd=tmp_path)

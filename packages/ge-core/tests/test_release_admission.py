@@ -331,7 +331,7 @@ def test_a_network_blip_on_each_admission_call_is_retried_not_failed(
 
 
 @pytest.mark.parametrize("returncode", [0, 1])
-def test_gh_replays_only_the_retry_notices_whether_the_call_passes_or_fails(
+def test_gh_prints_retry_notices_and_the_error_text_on_failure(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     returncode: int,

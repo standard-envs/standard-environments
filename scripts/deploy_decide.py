@@ -210,6 +210,8 @@ def _cancel_older_builds(
             )
             continue
         for run in runs:
+            if not isinstance(run, dict):
+                continue
             run_id = run["id"]
             title = BUILD_RUN_TITLE.fullmatch(run["display_title"])
             if (
