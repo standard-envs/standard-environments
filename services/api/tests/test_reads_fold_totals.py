@@ -522,11 +522,15 @@ async def test_a_standard_round_gap_asks_about_every_slot_a_run_launched(
     from ge_api.services import round_completion
 
     gap = _gap(monkeypatch, False, None)
-    state = AsyncMock(return_value=(False, False))
+    slot = uuid4()
+    gap.session.scalars = AsyncMock(return_value=iter([slot]))
+    state = AsyncMock(side_effect=lambda session, ids: (slot in ids, False))
     monkeypatch.setattr(round_completion, "scores_state", state)
 
     await gap.read()
 
+    assert state.await_args.args[1] == [slot]
+    assert not _folded(gap, False)
     asked = gap.session.scalars.await_args.args[0]
     sql = " ".join(str(asked.compile(dialect=postgresql.dialect())).split())
     assert "FROM run_group_tasks JOIN run_groups" in sql
