@@ -1,0 +1,7 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/agent4"
+  at: "2026-12-04T00:34:39.452960Z"
+  kind: reread
+  status: pass
+  method: "Read the added Trace Studio threat row against local relay authentication, scoped transport, launcher environment and revocation. Checked the mocked regressions and browser proof with synthetic local data."
+  details: "Record the relay and PTY trust boundary, with hosted metadata, credential placement, egress, and recording checks open."

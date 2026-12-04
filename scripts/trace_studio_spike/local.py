@@ -1,0 +1,233 @@
+"""Run one disposable trace studio entirely on loopback."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import contextlib
+import os
+import secrets
+import shutil
+import signal
+import socket
+import tempfile
+from collections.abc import AsyncIterator, Iterator
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+import uvicorn
+from fastapi import FastAPI
+
+from scripts.trace_studio_spike.dashboard_fixture import create_dashboard
+from scripts.trace_studio_spike.launcher import LauncherConfig, PtySession, run_launcher
+from scripts.trace_studio_spike.relay import (
+    Binding,
+    LocalRelay,
+    create_page_app,
+    create_relay,
+)
+
+
+class LocalServer(uvicorn.Server):
+    """Expose Uvicorn startup as an event and leave signals to the fixture."""
+
+    def __init__(self, app: FastAPI) -> None:
+        """Serve the app without request or terminal logging."""
+        super().__init__(uvicorn.Config(app, access_log=False, log_level="warning"))
+        self.ready = asyncio.Event()
+
+    @contextmanager
+    def capture_signals(self) -> Iterator[None]:
+        """Leave signal handling to the process that owns all three servers."""
+        yield
+
+    async def startup(self, sockets: list[socket.socket] | None = None) -> None:
+        """Signal readiness only after Uvicorn starts serving the socket."""
+        await super().startup(sockets)
+        if self.started:
+            self.ready.set()
+
+
+def _loopback_socket(port_setting: str) -> socket.socket:
+    """Bind the configured IPv4 loopback port from the sandbox allowlist."""
+    port = int(os.environ[port_setting])
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(("127.0.0.1", port))
+    except BaseException:
+        listener.close()
+        raise
+    return listener
+
+
+@asynccontextmanager
+async def _serve(app: FastAPI, listener: socket.socket) -> AsyncIterator[None]:
+    """Start a local server and stop it once the owning fixture exits."""
+    server = LocalServer(app)
+    task = asyncio.create_task(server.serve(sockets=[listener]))
+    ready = asyncio.create_task(server.ready.wait())
+    try:
+        await asyncio.wait({task, ready}, return_when=asyncio.FIRST_COMPLETED)
+        if task.done():
+            await task
+            raise RuntimeError("The local fixture server stopped before startup.")
+        yield
+    finally:
+        ready.cancel()
+        server.should_exit = True
+        await asyncio.gather(ready, return_exceptions=True)
+        await task
+
+
+async def _stop_tmux(tmux: str, address: Path, env: dict[str, str]) -> None:
+    """Stop only the private tmux server created in the fixture's scratch directory."""
+    shutdown = await asyncio.create_subprocess_exec(
+        tmux,
+        "-S",
+        str(address),
+        "kill-server",
+        env=env,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    await shutdown.wait()
+
+
+@dataclass(frozen=True, slots=True)
+class LocalStudio:
+    """The browser URL and trusted revocation handle of one local fixture."""
+
+    app_origin: str
+    relay_origin: str
+    relay: LocalRelay
+    terminal_stopped: asyncio.Event
+
+
+@asynccontextmanager
+async def local_studio(
+    scratch: Path, *, xterm_js: Path, xterm_css: Path
+) -> AsyncIterator[LocalStudio]:
+    """Start the local dashboard, relay, browser page and one synthetic shell."""
+    tmux = shutil.which("tmux")
+    if tmux is None:
+        raise RuntimeError("The local spike requires tmux on PATH.")
+    async with AsyncExitStack() as stack:
+        home = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=scratch)))
+        tmux_socket = home / "tmux.sock"
+        child_env = {
+            "PATH": "/opt/homebrew/bin:/usr/bin:/bin",
+            "TERM": "xterm-256color",
+        }
+        dashboard_socket = stack.enter_context(
+            _loopback_socket("TRACE_SPIKE_DASHBOARD_PORT")
+        )
+        relay_socket = stack.enter_context(_loopback_socket("TRACE_SPIKE_RELAY_PORT"))
+        app_socket = stack.enter_context(_loopback_socket("TRACE_SPIKE_APP_PORT"))
+        dashboard_origin = f"http://127.0.0.1:{dashboard_socket.getsockname()[1]}"
+        relay_origin = f"http://localhost:{relay_socket.getsockname()[1]}"
+        app_origin = f"http://localhost:{app_socket.getsockname()[1]}"
+        binding = Binding(
+            user_id="local-owner", session_id="local-session", generation=1
+        )
+        token = secrets.token_urlsafe()
+        relay = LocalRelay(
+            binding=binding,
+            app_origin=app_origin,
+            relay_origin=relay_origin,
+            launcher_token=token,
+        )
+        await stack.enter_async_context(_serve(create_dashboard(), dashboard_socket))
+        await stack.enter_async_context(_serve(create_relay(relay), relay_socket))
+        await stack.enter_async_context(
+            _serve(
+                create_page_app(relay, xterm_js=xterm_js, xterm_css=xterm_css),
+                app_socket,
+            )
+        )
+        pty = PtySession(
+            (
+                tmux,
+                "-S",
+                str(tmux_socket),
+                "-f",
+                "/dev/null",
+                "new-session",
+                "-s",
+                "studio",
+                "/bin/sh",
+                "-i",
+            ),
+            home=home,
+            env=child_env,
+        )
+        config = LauncherConfig(
+            relay_url=relay_origin.replace("http://", "ws://")
+            + f"/launcher/{binding.session_id}/{binding.generation}",
+            relay_origin=relay_origin,
+            dashboard_origin=dashboard_origin,
+            token=token,
+        )
+
+        terminal_stopped = asyncio.Event()
+
+        async def launch_terminal() -> None:
+            """Reap the private tmux server when the launcher ends or is revoked."""
+            try:
+                await run_launcher(config, pty)
+            finally:
+                await _stop_tmux(tmux, tmux_socket, child_env)
+                terminal_stopped.set()
+
+        launcher = asyncio.create_task(launch_terminal())
+        ready = asyncio.create_task(relay.launcher_connected.wait())
+        try:
+            await asyncio.wait({ready, launcher}, return_when=asyncio.FIRST_COMPLETED)
+            if launcher.done():
+                await launcher
+                raise RuntimeError("The local launcher stopped before pairing.")
+            yield LocalStudio(app_origin, relay_origin, relay, terminal_stopped)
+        finally:
+            launcher_attached = relay.launcher_connected.is_set()
+            ready.cancel()
+            try:
+                await relay.revoke()
+            finally:
+                if not launcher_attached:
+                    launcher.cancel()
+                await asyncio.gather(ready, return_exceptions=True)
+                with contextlib.suppress(asyncio.CancelledError):
+                    await launcher
+
+
+async def _run(args: argparse.Namespace) -> None:
+    """Print the disposable browser URL and wait for one shutdown signal."""
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    signals = (signal.SIGINT, signal.SIGTERM)
+    for shutdown_signal in signals:
+        loop.add_signal_handler(shutdown_signal, stop.set)
+    try:
+        async with local_studio(
+            args.scratch, xterm_js=args.xterm_js, xterm_css=args.xterm_css
+        ) as fixture:
+            print(f"Trace studio fixture: {fixture.app_origin}", flush=True)
+            await stop.wait()
+    finally:
+        for shutdown_signal in signals:
+            loop.remove_signal_handler(shutdown_signal)
+
+
+def main() -> None:
+    """Start the disposable fixture with installed local xterm assets."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--scratch", required=True, type=Path)
+    parser.add_argument("--xterm-js", required=True, type=Path)
+    parser.add_argument("--xterm-css", required=True, type=Path)
+    asyncio.run(_run(parser.parse_args()))
+
+
+if __name__ == "__main__":
+    main()
