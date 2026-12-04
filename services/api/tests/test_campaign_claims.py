@@ -776,6 +776,17 @@ async def test_a_release_reopens_one_generation_and_follows_newer_versions(
     assert f"campaign_tasks.contributor_user_id = '{OWNER.user_id}'" in sql
     assert "campaign_tasks.state = 'claimed'" in sql
     assert "campaign_tasks.group_id IS NULL" in sql
+    where = sql.partition(" WHERE ")[2].partition(" RETURNING ")[0]
+    assert where == (
+        f"campaign_tasks.campaign_id = '{here.campaign_id}'"
+        f" AND campaign_tasks.join_key = '{here.key}'"
+        f" AND campaign_tasks.contributor_user_id = '{OWNER.user_id}'"
+        " AND campaign_tasks.state = 'claimed'"
+        " AND campaign_tasks.group_id IS NULL"
+        " AND (campaign_tasks.task_id, campaign_tasks.claimed_at) IN "
+        f"(SELECT unnest(ARRAY['{a}', '{b}']) AS unnest_1, "
+        f"unnest(ARRAY['{STAMP}', '{EARLIER}']) AS unnest_2)"
+    )
     assert session.log == [("follow", [(here.campaign_id, a), (here.campaign_id, b)])]
 
 
