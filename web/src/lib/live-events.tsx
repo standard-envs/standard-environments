@@ -560,6 +560,10 @@ export const liveSubject = {
   endpoints: (id: string | null | undefined) => (id ? `endpoints:${id}` : null),
   listings: (id: string | null | undefined) => (id ? `listings:${id}` : null),
   repoImports: (id: string | null | undefined) => (id ? `repo_imports:${id}` : null),
+  /** A trace folder renamed, shared, unshared or deleted, or a group in it added, deleted or changing status. */
+  traceFolder: (id: string | null | undefined) => (id ? `trace_folder:${id}` : null),
+  /** The viewer's trace folder list: a folder created, renamed, deleted, shared or unshared. */
+  traceFolders: (id: string | null | undefined) => (id ? `trace_folders:${id}` : null),
   /** Fires when a benchmark's or dataset's leaderboard page is stored, or a held score mark is
    *  written on a dataset's rounds header mid-run; a Building page waits on it. */
   leaderboard: (id: string | null | undefined) => (id ? `leaderboard:${id}` : null),

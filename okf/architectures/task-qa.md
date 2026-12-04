@@ -732,7 +732,8 @@ reads benchmarks they own, tasks visible to them, their own runs and trials visi
 
 The web asks `GET /analyses/launch-options?plugin=<name>` through `useChatAccess`
 (`web/src/data/chat-access.ts`) at every entry point: the Task QA tab, the chat component,
-Build with agent and its page, and Refine on an Analyze issue. The switch and the pick gate
+Build with agent and its page, Refine on an Analyze issue, and My tasks' Agent traces section and
+trace group page, which ask for `trace-to-skill` (2026-12-04, STA-284; `trace-data.md`). The switch and the pick gate
 starting, never reading: a caller with no pick keeps their conversations, and the start panel
 shows Set up where Start conversation would be. A caller the switch keeps out is asked once
 whether they have conversations in that workspace (`GET /task-qa/sessions`); with any, the

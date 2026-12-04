@@ -10,6 +10,7 @@ import * as datasetApi from "@/data/dataset-client";
 import type { CorpusTask, CorpusTaskPage } from "@/data/dataset-client";
 import * as orgsApi from "@/data/orgs-client";
 import * as personNamesApi from "@/data/person-names-client";
+import * as tracesApi from "@/data/traces-client";
 import * as identityStore from "@/lib/identity-store";
 
 import TasksPage from "./page";
@@ -77,4 +78,5 @@ export function mockPageDefaults() {
   vi.spyOn(customBenchmarksApi, "fetchSharedCustomBenchmarks").mockResolvedValue([]);
   vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(TEST_TAXONOMY);
   vi.spyOn(orgsApi, "fetchOrgs").mockResolvedValue({ orgs: [], githubOrganizations: [] });
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([]);
 }

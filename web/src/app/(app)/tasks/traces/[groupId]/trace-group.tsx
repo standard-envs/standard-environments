@@ -1,0 +1,94 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import Link from "next/link";
+import { useState } from "react";
+
+import { TRACE_TO_SKILL, TraceStatusChip } from "@/components/agent-traces";
+import { useChatAccess } from "@/data/chat-access";
+import { DatasetRequestError } from "@/data/dataset-client";
+import { diagnosticsLayout } from "@/data/layouts";
+import { fetchTraceGroup, traceKeys, traceLaneQuery, type TraceLane } from "@/data/traces-client";
+import { useIdentity } from "@/lib/identity";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { ModuleHost } from "@/modules/host";
+
+/** One trace group's page, behind the same launch switch as My tasks' Agent traces section. */
+export function TraceGroupView({ groupId }: { groupId: string }) {
+  const access = useChatAccess(TRACE_TO_SKILL);
+  if (access.failed) return <p role="alert" className="p-6 text-sm text-err">Could not check whether agent traces are open to your account.</p>;
+  if (access.known && !access.shown) return <p role="alert" className="p-6 text-sm text-warn">Agent traces are not open to your account.</p>;
+  return access.shown ? <TraceGroupBody groupId={groupId} /> : null;
+}
+
+/** The group's status and lane tree, re-read on its folder's subject, with the chosen lane in the viewer. */
+function TraceGroupBody({ groupId }: { groupId: string }) {
+  const { identity, capabilities } = useIdentity();
+  const key = traceKeys.group(identity.userId, groupId);
+  const group = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchTraceGroup(groupId, signal) });
+  useLiveSubjects([liveSubject.traceFolder(group.data?.folder_id)], key);
+  const [picked, setPicked] = useState<string | null>(null);
+  const laneId = picked ?? group.data?.lanes[0]?.lane_id ?? null;
+  const lane = useQuery({ ...traceLaneQuery(identity.userId, laneId ?? ""), enabled: laneId !== null && group.data?.status === "ready" });
+
+  if (group.isError) {
+    const missing = group.error instanceof DatasetRequestError && group.error.status === 404;
+    return (
+      <p role="alert" className="p-6 text-sm text-err">
+        {missing ? "This trace group was not found." : "Could not load this trace group."}{" "}
+        {missing ? null : <button type="button" className="underline" onClick={() => void group.refetch()}>Retry</button>}
+      </p>
+    );
+  }
+  if (!group.data) return null;
+  return (
+    <div className="flex h-[calc(100dvh-3.5rem)] min-h-0 flex-col">
+      <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
+        <Link className="button-secondary" href="/tasks">My tasks</Link>
+        <h1 className="text-[15px] font-medium">{group.data.label}</h1>
+        <span className="font-mono text-[10.5px] text-muted">{group.data.source}</span>
+        <TraceStatusChip status={group.data.status} />
+        {group.data.status === "failed" && group.data.failure ? <span className="text-[11px] text-err">{group.data.failure}</span> : null}
+      </header>
+      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[18rem_minmax(0,1fr)]">
+        <nav aria-label="Lanes" className="min-h-0 overflow-y-auto border-b border-border p-3 lg:border-b-0 lg:border-r">
+          <LaneTree lanes={group.data.lanes} selected={laneId} onSelect={setPicked} />
+        </nav>
+        {lane.isError ? (
+          <p role="alert" className="p-6 text-sm text-err">{lane.error.message}</p>
+        ) : lane.data ? (
+          <ModuleHost
+            layout={diagnosticsLayout}
+            slot="trajectory"
+            resources={{ trajectory: lane.data }}
+            actions={{}}
+            capabilities={capabilities}
+            className="h-full"
+          />
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/** Lanes as nested lists, the lead first and each subagent under the lane that started it. */
+function LaneTree({ lanes, selected, onSelect }: { lanes: TraceLane[]; selected: string | null; onSelect: (laneId: string) => void }) {
+  return (
+    <ul className="space-y-1 pl-3 first:pl-0">
+      {lanes.map((lane) => (
+        <li key={lane.lane_id}>
+          <button
+            type="button"
+            aria-pressed={lane.lane_id === selected}
+            onClick={() => onSelect(lane.lane_id)}
+            className="button-secondary flex w-full justify-between text-left aria-pressed:border-accent aria-pressed:text-accent"
+          >
+            <span>{lane.agent_id ?? (lane.parent_lane_id ? "Subagent" : "Lead")}</span>
+            <span className="font-mono text-[10.5px] text-faint">{lane.harness} · {lane.event_count} events</span>
+          </button>
+          {lane.children.length ? <LaneTree lanes={lane.children} selected={selected} onSelect={onSelect} /> : null}
+        </li>
+      ))}
+    </ul>
+  );
+}

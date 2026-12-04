@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import TraceFolder, TraceFolderShare, TraceGroup, TraceLane, User
 from ge_api.services.deleted_analysis_trees import remember_deleted_cas_roots
+from ge_api.services.live_changes import notify_trace_folder
 from ge_api.services.transcript_projection import run_read_in_projection_slot
 from ge_api.services.trial_display import MAX_PLAYBACK_BYTES, playback_chunks
 from ge_core.layer_manifest import LayerEntry
@@ -64,6 +65,23 @@ async def list_trace_folders(
             sa.select(TraceFolder)
             .where(_read_access(principal))
             .order_by(TraceFolder.created_at.desc(), TraceFolder.folder_id)
+        )
+    )
+
+
+async def readable_trace_folders(
+    session: AsyncSession, principal: Principal, folder_ids: set[UUID]
+) -> set[UUID]:
+    """The folders among *folder_ids* the caller may read; an operator reads none."""
+    try:
+        _require_reader(principal)
+    except TraceNotFound:
+        return set()
+    return set(
+        await session.scalars(
+            sa.select(TraceFolder.folder_id).where(
+                TraceFolder.folder_id.in_(folder_ids), _read_access(principal)
+            )
         )
     )
 
@@ -184,6 +202,7 @@ async def create_trace_folder(
     folder = TraceFolder(owner_id=principal.user_id, name=name)
     session.add(folder)
     await _flush_folder_name(session)
+    await notify_trace_folder(session, folder.folder_id)
     return folder
 
 
@@ -194,6 +213,7 @@ async def rename_trace_folder(
     folder = await _owned_folder(session, principal, folder_id)
     folder.name = name
     await _flush_folder_name(session)
+    await notify_trace_folder(session, folder_id)
     return folder
 
 
@@ -251,6 +271,8 @@ async def delete_trace_folder(
         )
     )
     await _remember_group_roots(session, groups)
+    # Before the cascade, since the notice reads the owner and sharees from these rows.
+    await notify_trace_folder(session, folder_id)
     await session.execute(
         sa.delete(TraceFolder).where(TraceFolder.folder_id == folder_id)
     )
@@ -282,6 +304,7 @@ async def delete_trace_group(
     if group is None:
         raise TraceNotFound
     await _remember_group_roots(session, [group])
+    await notify_trace_folder(session, folder_id)
     await session.execute(sa.delete(TraceGroup).where(TraceGroup.group_id == group_id))
     await session.flush()
 
@@ -312,6 +335,7 @@ async def share_trace_folder(
         await session.flush()
     except IntegrityError as exc:
         raise TraceConflict from exc
+    await notify_trace_folder(session, folder_id)
 
 
 async def unshare_trace_folder(
@@ -319,6 +343,8 @@ async def unshare_trace_folder(
 ) -> None:
     """Withdraw a read grant while holding the owning folder lock."""
     await _owned_folder(session, principal, folder_id)
+    # Before the delete, so the withdrawn reader's `trace_folders` gets the notice.
+    await notify_trace_folder(session, folder_id)
     await session.execute(
         sa.delete(TraceFolderShare).where(
             TraceFolderShare.folder_id == folder_id, TraceFolderShare.user_id == user_id

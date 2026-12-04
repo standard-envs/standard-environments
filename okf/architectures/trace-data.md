@@ -5,6 +5,7 @@ description: "Private trace folders, inherited reader grants, agent lane trees a
 status: draft
 tags: [architecture, traces, privacy, retention]
 related:
+  - "okf/architectures/live-events.md"
   - "okf/architectures/run-submission.md"
   - "okf/architectures/task-qa.md"
   - "okf/architectures/prepared-display-reads.md"
@@ -15,10 +16,16 @@ sources:
   - resource: "services/api/src/ge_api/services/traces.py"
   - resource: "services/api/src/ge_api/services/transcript_projection.py"
   - resource: "services/api/src/ge_api/services/deleted_analysis_trees.py"
+  - resource: "web/src/components/agent-traces.tsx"
+  - resource: "web/src/data/traces-client.ts"
+  - resource: "web/src/app/(app)/tasks/traces/[groupId]/trace-group.tsx"
 covers:
   - "services/api/tests/test_traces.py"
   - "services/api/tests/test_trace_display_projection.py"
   - "services/api/tests/test_trace_lane_tree.py"
+  - "web/src/components/agent-traces.test.tsx"
+  - "web/src/data/traces-client.test.ts"
+  - "web/src/app/(app)/tasks/traces/[groupId]/trace-group.test.tsx"
 ---
 
 # Uploaded trace data
@@ -65,3 +72,61 @@ same transaction that deletes the rows. The route locks the folder, groups and
 lanes before collecting their addresses. The existing stopped-writers
 content-store sweep reclaims eligible objects from the shared CAS while
 preserving objects that another live record or its manifest still references.
+
+## Agent traces on My tasks
+
+`/tasks` shows the Agent traces section (`web/src/components/agent-traces.tsx`)
+only when `useChatAccess("trace-to-skill").shown`, the same launch switch that
+gates the trace-to-skill plugin. While no plugin has that name,
+`/analyses/launch-options` refuses it and the section is hidden from everyone.
+The section also hides itself when `GET /trace-folders` answers 404, which is how
+the API refuses admins and devs. An operator the switch admits therefore sees no
+section instead of an error, and the operator rule stays in `_require_reader`.
+Neither rule reads a run lane, so both apply alike on every lane.
+
+The section lists the caller's own and shared folders. Under each folder, each
+group shows its label, source, lane count, upload time and status chip: grey for
+`uploaded`, blue for `converting`, green for `ready`, red for `failed`. A failed
+group also shows its `failure` text. Open goes to `/tasks/traces/<group_id>`,
+which is behind the same switch. That page shows the lane tree from
+`GET /trace-groups/{id}`, with the lead first and each subagent under the lane
+that started it. It plays the lead lane in the trajectory viewer
+(`diagnosticsLayout`'s `trajectory` slot), or the lane the reader picks. The
+client decodes the lane display with the trial display's
+`createDisplayAssembler` as one finished page. A display holding fewer steps
+than its `step_count` is refused instead of played cut short. A 404 shows as not
+found.
+
+## Live updates
+
+`services/live_changes.py` registers two kinds:
+
+- `trace_folder:<folder_id>` is a `rest` kind admitted by `readable_trace_folders`.
+  That is the routes' owner-or-sharee rule, with operators refused.
+- `trace_folders:<user_id>` is a `self` kind for the folder list.
+
+`notify_trace_folder(session, folder_id)` queues `trace_folder:<id>` and one
+`trace_folders:<user>` for the owner and each sharee. Its SQL reads those
+readers when the statement runs, and the notices go out at commit. The order
+decides who hears a write:
+
+- Create, rename and share call it after their write, so a new sharee hears the
+  share.
+- Folder delete, group delete and unshare call it before their delete, so the
+  removed reader still hears the removal.
+
+A write that adds a group or moves its status (upload finalize, the conversion
+worker) must queue `trace_folder:<folder_id>`, through this helper or the bare
+key.
+
+What re-reads on each notice:
+
+- The section re-reads the folder list on `trace_folders:<viewer>`.
+- It re-reads each folder on that folder's `trace_folder:<id>`.
+- The group page re-reads on its folder's subject.
+
+Like every `rest` kind, `trace_folder` is checked only when a tab subscribes
+(`live-events.md`). A sharee whose share is withdrawn while the page is open keeps
+hearing the subject name, never data, until the page drops it. The unshare
+notice on `trace_folders:<sharee>` makes the list re-read without that folder,
+so the page stops subscribing.
