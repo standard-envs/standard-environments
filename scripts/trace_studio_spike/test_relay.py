@@ -3,7 +3,7 @@
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -108,6 +108,30 @@ def test_dashboard_exchange_ticket_is_single_use(studio) -> None:
     replay = client.post(COOKIE, headers=APP_HEADERS, json={"ticket": ticket})
     assert replay.status_code == 403
     assert "set-cookie" not in replay.headers
+
+
+@pytest.mark.parametrize("dimension", ["cols", "rows"])
+def test_terminal_rejects_size_outside_pty_range(
+    studio, monkeypatch, dimension: str
+) -> None:
+    """An invalid resize never reaches the launcher or breaks its attachment."""
+    relay, page, client = studio
+    forward = AsyncMock(side_effect=ValueError("size outside PTY range"))
+    monkeypatch.setattr(relay, "_send", forward)
+    with client.websocket_connect(LAUNCHER) as launcher:
+        launcher.send_text(LAUNCHER_TOKEN)
+        assert client.portal is not None
+        client.portal.call(relay.launcher_connected.wait)
+        with client.websocket_connect(TERMINAL, headers=APP_HEADERS) as browser:
+            browser.send_text(_tickets(page)["terminal_ticket"])
+            size = {"cols": 80, "rows": 24}
+            size[dimension] = 1 << 16
+            browser.send_json({"type": "resize", **size})
+            with pytest.raises(WebSocketDisconnect) as rejected:
+                browser.receive_text()
+            assert rejected.value.code == 4403
+        forward.assert_not_awaited()
+        assert relay.launcher_connected.is_set()
 
 
 @pytest.mark.parametrize("destination", ["dashboard", "terminal"])
