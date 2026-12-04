@@ -5,7 +5,7 @@ import { LeaderboardGrouping } from "@/components/leaderboard-model-groups";
 import { effortLabel } from "@/lib/effort-label";
 
 import { BenchmarkFreshness } from "@/components/benchmark-freshness";
-import { accessFailure } from "@/lib/benchmark-cache/provider";
+import { accessFailure } from "@/lib/benchmark-query";
 
 import { configurationModelLabel } from "@/lib/self-hosted";
 import { leaderboardRetainedCostLabel } from "@/lib/retained-metrics";

@@ -1,6 +1,6 @@
 "use client";
 
-import { accessFailure } from "@/lib/benchmark-cache/provider";
+import { accessFailure } from "@/lib/benchmark-query";
 import { effortLabel } from "@/lib/effort-label";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import { BenchmarkFreshness } from "@/components/benchmark-freshness";

@@ -1,5 +1,5 @@
 import type { Role } from "@/contracts";
-import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
+import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
 import { type QueryClient, type QueryFilters, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 

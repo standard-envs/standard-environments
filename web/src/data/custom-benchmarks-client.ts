@@ -1,4 +1,3 @@
-import { benchmarkFetch } from "@/lib/benchmark-cache/client";
 import { z } from "zod";
 
 import type { BehindFork, ForkUpdatePlan, TaskState } from "@/contracts";
@@ -26,7 +25,7 @@ export class CustomBenchmarkRequestError extends Error {
 
 /** Fetches an API path as JSON, throwing `CustomBenchmarkRequestError` on a non-2xx. */
 export async function fetchCustomBenchmarkJson(path: string, init?: RequestInit): Promise<unknown> {
-  const response = await benchmarkFetch(`${API_BASE_URL}${path}`, {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "GET",
     ...init,
     headers: init?.body

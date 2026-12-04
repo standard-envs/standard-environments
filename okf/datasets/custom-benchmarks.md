@@ -1647,7 +1647,7 @@ judge settings. Public benchmark pages are unchanged. See
 ## Overall leaderboard
 
 Private list/detail reads, leaderboard pages and saved group summaries use the
-[shared browser benchmark cache](../architectures/run-outcome-classification.md#browser-benchmark-cache).
+[shared browser benchmark read client](../architectures/run-outcome-classification.md#browser-benchmark-reads).
 Revision, group, partition, sort and offset remain part of each query key. Settings
 choices, concurrency tokens and editor drafts are not persisted. Background
 score refresh errors retain the last result with its timestamp and a retry action.

@@ -93,9 +93,8 @@ export async function saveModelGroupSettings(ownerKind: GroupOwnerKind, ownerId:
   return modelGroupSettingsSchema.parse(await fetchCustomBenchmarkJson(route(ownerKind, ownerId, audience, "/settings"), { method: "PUT", body: JSON.stringify(settings) }));
 }
 
-// Review (PR 1343, coordinator routing): these reads stay outside `benchmarkRead` on purpose.
-// The worker stores each response in IndexedDB under a 20-second deadline; these pages stay in
-// memory (`cacheableKey`), and the API admits one read per user and four per process.
+// These pages stay in memory with every benchmark read.
+// The shared query client holds them, and the API admits one read per user and four per process.
 /** Read every saved group with completed rounds, partial coverage and original evidence. */
 export async function fetchModelGroupPage(ownerKind: GroupOwnerKind, ownerId: string, audience: ModelGroupAudience, offset: number, sort: readonly string[], signal?: AbortSignal) {
   const params = new URLSearchParams({ limit: "50", offset: String(offset) });

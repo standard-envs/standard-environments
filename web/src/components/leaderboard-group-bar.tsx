@@ -3,7 +3,7 @@
 import { partialMatchKey, useQueryClient } from "@tanstack/react-query";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
+import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
 import { CustomBenchmarkEditReset } from "@/lib/custom-benchmark-edit-reset";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { leaderboardPageKey } from "@/lib/comparison-query-keys";

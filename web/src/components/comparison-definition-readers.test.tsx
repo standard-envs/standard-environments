@@ -1,4 +1,4 @@
-import { focusManager, hashKey, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -7,8 +7,7 @@ import { CustomBenchmarkLeaderboard } from "./custom-benchmark-leaderboard";
 import { useLeaderboardComparison } from "./leaderboard-group-bar";
 import { ModelGroupsLeaderboard } from "./leaderboard-model-groups";
 import { API_BASE_URL } from "@/lib/api-base";
-import { BenchmarkCacheProvider, useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
-import type { CacheEntry } from "@/lib/benchmark-cache/protocol";
+import { useBenchmarkQuery } from "@/lib/benchmark-query";
 import { IdentityProvider } from "@/lib/identity";
 import { LiveEventsProvider } from "@/lib/live-events";
 import { FakeSource, installFakeEventSource, streamSubjects } from "@/lib/live-events.test-support";
@@ -22,7 +21,6 @@ import { ID, page, row, saved, settings } from "./leaderboard-model-groups.test-
 
 const ports = vi.hoisted(() => ({
   replica: undefined as unknown,
-  restore: undefined as ((key: string) => Promise<CacheEntry | undefined>) | undefined,
 }));
 
 vi.mock("next/navigation", () => ({
@@ -45,30 +43,6 @@ vi.mock("@/lib/zero-reads", async (importOriginal) => {
     },
   };
 });
-
-/** Keep the real cache provider ready while its browser persistence port stays in memory. */
-vi.mock("@/lib/benchmark-cache/client", () => ({
-  benchmarkFetch: /** Send production data requests through the test's HTTP boundary. */ (input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init),
-  setBenchmarkCache: /** Leave cache ownership with the real provider. */ () => {},
-  /** Stand in for browser persistence while the actual query provider subscribes. */
-  BenchmarkCache: class {
-    epoch = 1;
-    /** Bind the fake cache to the provider's verified identity. */
-    constructor(readonly scope: string) {}
-    /** Open the cache without reporting an identity change. */
-    async open() { return false; }
-    /** Restore the saved entry only when a scene supplies one. */
-    async get(key: string) { return ports.restore?.(key); }
-    /** Accept cache writes without retaining page data in the test port. */
-    async put() {}
-    /** Advance the cache generation when the provider invalidates it. */
-    async clear() { this.epoch += 1; }
-    /** Adopt the shared generation after a remote invalidation. */
-    async synchronize() {}
-    /** Close the fake browser port. */
-    close() {}
-  },
-}));
 
 const VIEWER = "viewer-account";
 const OTHER_VIEWER = "other-account";
@@ -104,7 +78,7 @@ function mountCacheReaders(readers: ReactNode, viewer = VIEWER) {
   const identity = { userId: viewer, role: "contributor" as const, displayName: "Viewer", canReview: false };
   installFakeEventSource();
   return { client, ...render(<QueryClientProvider client={client}><IdentityProvider initialIdentity={identity}>
-    <BenchmarkCacheProvider><LiveEventsProvider>{readers}</LiveEventsProvider></BenchmarkCacheProvider>
+    <LiveEventsProvider>{readers}</LiveEventsProvider>
   </IdentityProvider></QueryClientProvider>) };
 }
 
@@ -222,7 +196,6 @@ afterEach(/** Restore browser state and discard the test replica and cache. */ (
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   ports.replica = undefined;
-  ports.restore = undefined;
   localStorage.clear();
   window.history.replaceState(null, "", "/");
   Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
@@ -261,42 +234,6 @@ it("re-reads only the matching Standard summary on a cache-ready definition wake
   });
   expect(reads.filter((read) => read === UNRELATED_PATH), "UNRELATED_CACHEABLE_GETS").toHaveLength(0);
   expect(reads.filter((read) => read === path), "STANDARD_SUMMARY_GETS").toHaveLength(1);
-});
-
-it("refreshes the Standard selector when a stored page arrives before cache restore", /** A recently cached group list cannot mask a newer stored page. */ async () => {
-  const [savedGroup] = standardGroups.groups;
-  const name = "Current Standard comparison";
-  const summaryKey = hashKey([...customBenchmarkKeys.leaderboard(VIEWER, ID), "groups-summary"]);
-  const cached = Promise.withResolvers<CacheEntry>();
-  const calculation = Math.floor(Date.now() / 1000);
-  ports.restore = /** Hold only the summary snapshot while Zero supplies the page. */ async (key) =>
-    key === summaryKey ? cached.promise : undefined;
-  ports.replica = pageReplica(/** The newer Standard page is already in the replica on entry. */ (args) => pageRow(args, {
-    calculation,
-    items: standardPage.items.map(/** Make the stored result distinguishable from any REST fallback. */ (item) => ({ ...item, mean_score: 0.73 })),
-  }));
-  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
-  const summary = vi.fn(/** Answer the current saved comparison. */ () =>
-    jsonResponse({ ...standardGroups, groups: [{ ...savedGroup, name }] }));
-  vi.stubGlobal("fetch", /** Serve the summary at the HTTP boundary. */ async (input: RequestInfo | URL) =>
-    new URL(String(input), "http://localhost").pathname.endsWith("/leaderboard/groups/summary")
-      ? summary() : jsonResponse(standardPage));
-  localStorage.setItem(`ge.leaderboard-grouping:${VIEWER}:custom:${ID}`, "standard");
-  mountCacheReaders(<CustomBenchmarkLeaderboard benchmarkId={ID} devUserId={VIEWER} />);
-  try {
-    expect(await screen.findByRole("table", { name: "Ranked configurations" })).toHaveTextContent("0.7300");
-    expect(summary).not.toHaveBeenCalled();
-  } finally {
-    await act(async () => {
-      cached.resolve({ key: summaryKey, value: standardGroups, updatedAt: Date.now() - 2_000, epoch: 1 });
-    });
-  }
-
-  await waitFor(() => {
-    const select = screen.queryByRole<HTMLSelectElement>("combobox", { name: "Leaderboard group" });
-    expect(select?.selectedOptions[0]?.textContent, "RESTORED_STANDARD_SELECTOR").toBe(name);
-  });
-  expect(summary).toHaveBeenCalledTimes(1);
 });
 
 it("hides a retained Standard page after the recipient's summary is refused", /** A denied summary hides the page before Zero removes its row. */ async () => {

@@ -1066,7 +1066,7 @@ The browser reads completed rounds from `GET /datasets/{id}/leaderboard/snapshot
 which returns at most 1,000 rows and a generation timestamp. Progress is a separate
 `section=progress` read; changing its offset does not refetch completed scores.
 The original endpoint defaults to the combined response for existing API callers.
-Both public and private browser reads use the [bounded persistent cache](../architectures/run-outcome-classification.md#browser-benchmark-cache).
+Both public and private browser reads use the [shared query client](../architectures/run-outcome-classification.md#browser-benchmark-reads).
 
 Community leaderboards materialize retry ancestry, root ordering and attempt
 counts once per query. These intermediate results live only for the statement;

@@ -4,13 +4,18 @@ import type { ReactNode } from "react";
 import { AppShell } from "@/components/app-shell";
 import { ProfileGate } from "@/components/profile-gate";
 import { LiveEventsProvider } from "@/lib/live-events";
-import { useBenchmarkCacheStatus } from "@/lib/benchmark-cache/provider";
+import { BenchmarkSession, useBenchmarkSessionStatus } from "@/lib/benchmark-session";
 import { ZeroReadProvider } from "@/lib/zero-reads";
 
 /** Mount identity-scoped reads and live updates around the application shell; *profileGate*
  * adds the "add your name" banner inside the replica provider, so its read reaches Zero. */
 export function AccountScopedShell({ children, profileGate = false }: { children: ReactNode; profileGate?: boolean }) {
-  const status = useBenchmarkCacheStatus();
+  return <BenchmarkSession><ScopedContent profileGate={profileGate}>{children}</ScopedContent></BenchmarkSession>;
+}
+
+/** Tear down private transports when a different account is active. */
+function ScopedContent({ children, profileGate }: { children: ReactNode; profileGate: boolean }) {
+  const status = useBenchmarkSessionStatus();
   if (status === "identity-changed") return <AppShell>{null}</AppShell>;
   const shell = <LiveEventsProvider><AppShell>{children}</AppShell></LiveEventsProvider>;
   return <ZeroReadProvider>{profileGate ? <ProfileGate>{shell}</ProfileGate> : shell}</ZeroReadProvider>;

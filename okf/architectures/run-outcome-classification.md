@@ -14,11 +14,9 @@ status: stable
 sources:
   - resource: "services/api/migrations/versions/20261127_score_cost_authority.py"
   - resource: "web/src/components/benchmark-freshness.tsx"
-  - resource: "web/src/lib/benchmark-cache/client.ts"
-  - resource: "web/src/lib/benchmark-cache/protocol.ts"
-  - resource: "web/src/lib/benchmark-cache/eviction.ts"
-  - resource: "web/src/lib/benchmark-cache/worker.ts"
-  - resource: "web/src/lib/benchmark-cache/provider.tsx"
+  - resource: "web/src/lib/benchmark-session.tsx"
+  - resource: "web/src/lib/benchmark-query.ts"
+  - resource: "web/src/lib/viewer-cache.tsx"
   - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
   - resource: "services/api/src/ge_api/settings.py"
   - resource: "services/api/src/ge_api/services/cli_evidence_policy.py"
@@ -2691,79 +2689,36 @@ current (PR 1140; a statement-order test per reader). A page showing "updating" 
 re-reads when the score drain lands (a `scores` live event) until the flag clears: Run
 scores, the dataset leaderboard and its round progress, and the runs table.
 
-## Browser benchmark cache
+## Browser benchmark reads
 
-The authenticated layout persists benchmark lists, facets, detail reads, leaderboard
-results and comparison-group summaries in IndexedDB. Cache keys include the API
-origin, schema version, identity and complete query parameters. Editor drafts,
-settings tokens, credentials and raw trajectories are excluded. Only a requested
-entry is restored into TanStack Query; the whole database is never hydrated.
+Benchmark pages read through the app's ordinary TanStack
+Query client. The shared IndexedDB cache, its SharedWorker and dedicated-worker
+fallback, Web Locks, restore hold and request queue are removed; `web/src/lib/benchmark-cache/`
+is deleted. `useBenchmarkQuery` in `web/src/lib/benchmark-query.ts` wraps `useQuery`,
+defaulting focus refetch on as the retired wrapper did, and `accessFailure` is the
+401/403/404 rule they share. `dataset-client.ts` and `custom-benchmarks-client.ts` use direct abortable
+`fetch`; concurrent identical reads follow TanStack's own dedupe, and no worker or lock
+serializes them.
 
-The optional Model groups leaderboard keeps its settings and page in memory, never in
-IndexedDB. A save invalidates the owner's model-group queries without clearing Standard's
-persisted browsing results, and the stored page arrives through Zero; both modes retain
-authorization-failure purges.
+`BenchmarkSession` (`web/src/lib/benchmark-session.tsx`) wraps `AccountScopedShell`
+inside `ViewerQueryClient`. It deletes the legacy `ge-benchmark-cache-v1` database once
+per page load, cancels and removes benchmark queries (`datasets`/`custom-benchmarks`) on
+an identity change from another tab, shows the account-changed notice with Reload until
+the tab reloads, and broadcasts benchmark invalidations and purges across tabs. Sign-out clears the same
+queries and announces the purge. A 401, 403 or 404 on a benchmark read purges every
+benchmark query; a 404 on a detail or member read clears that benchmark's group and
+keeps unrelated results. There is no stored result to authorize a later call and no
+restore hold: the authenticated shell renders immediately.
 
-Comparison pages with an event source for the viewer skip window-focus reads. Model
-groups metadata follows definition saves and currently open settings follow the same
-wake. A comparison page answered over REST follows the stored-page wake when Zero
-has no usable row. Named historical Standard pages keep their previous focus behavior.
-Custom-benchmark viewers whose explicit grant the detail response cannot identify retain
-the focus read. These settings apply to individual readers and leave the cache default
-in place for the remaining benchmark readers.
+The dataset leaderboard's completed and progress sections keep one shared subscription
+on the `leaderboard` key prefix, so one event re-reads both once. Each read records a
+monotonic start order; a progress response that started before the completed response
+cannot make a stale Building state win, and equal starts fall back to the completion
+time with completed winning ties. The progress read still starts only after the
+completed section answers and is not building, and the progress retry rules are
+unchanged.
 
-A shared worker owns storage and request scheduling. The dedicated-worker fallback
-uses Web Locks across tabs. Two benchmark GETs may run at once, including at most
-one leaderboard read. Concurrent identical reads share a response; a later manual
-refresh rereads completed scores and progress. The API retains its independent connection/admission
-limits (the 10-second leaderboard deadline was removed on 2026-10-27).
-A queued worker fetch exceeding the client deadline reports a request error without
-disabling the coordinator or starting a duplicate direct request.
-
-Stored payloads are capped at 500,000,000 bytes, reduced when the browser reports
-less available quota. Writes evict least recently accessed entries. A `building: true`
-leaderboard response is never persisted and evicts any previously stored entry for that
-query key (plus the paired completed snapshot when a dataset progress read answers `building: true`)
-in the current generation without clearing unrelated cached benchmarks. Browser storage
-remains expendable; a failed initialization falls back to in-memory queries.
-Scores older than 30 seconds remain visible during background refresh, with an
-update time and Refresh now action. A failed refresh keeps saved scores and shows
-the error. Benchmark list refresh errors also retain saved cards with a refresh warning.
-Failed progress pages keep their selected offsets and Retry action until progress succeeds.
-Authorization failures clear displayed and persisted benchmark data.
-A missing resource clears its displayed query across tabs while preserving comparison
-metadata and unrelated displayed results; persisted storage is conservatively cleared.
-Authorization purges and identity changes clear every in-memory benchmark query,
-including members, rounds and editor settings. Access-failure handling remains active
-when workers or Web Locks are absent or cache startup fails.
-Access failures from uncached benchmark reads also purge saved results; a missing
-private benchmark reported by its detail, members or editor read clears that benchmark across tabs.
-
-Benchmark invalidation requests clear stored reads and notify other tabs, including
-keys absent from memory. A request that names one cacheable query re-reads only the cacheable
-reads under that key, with react-query's own prefix matching and the caller's `exact`, `type`,
-`stale` and `refetchType`, so one live event no longer re-reads the page. A request queued behind a
-running pass keeps its own direction: a remote one never rebroadcasts, a local one always does, and
-a queued whole pass broadcasts when any queued scope is local. A whole pass that reaches a tab which
-queued a local key clears the stored generation instead of adopting the sending tab's, so its own
-re-reads land after this tab's write and a response another tab stored before that write cannot
-outlive it. Storage stays conservative — a keyed pass still clears the stored generation. Dedicated workers without IndexedDB advance their local
-generation on remote invalidation; shared workers and persisted state adopt the
-originating invalidation without clearing another tab's fresh results, except the pass that finds a
-local key queued behind it, which clears as above. Unrelated keyed invalidations and successful mutations
-without a benchmark invalidation leave the cache intact. Generation checks
-reject network responses, writes and restores from reads that started before invalidation. Identity
-changes and logout clear stored results; cached data never authorizes an API call.
-The authenticated shell stays available while the benchmark cache opens; routed
-benchmark content waits for initialization. The account-change listener is active
-during cache opening. A tab receiving another account's identity change removes
-private route content, documentation and operator controls, closes its Zero replica
-and live-event connection, and requires Reload
-to resolve the current authenticated identity. Its static navigation remains visible.
-A late cache-open completion cannot reopen private content for that tab.
-Logout also clears storage when worker setup is pending or unavailable. Successful
-API responses remain usable if writing their cache entry fails. Storage read failures
-fall back to direct API reads; failed cache clients cannot block invalidation or
-authorization purges. Cache diagnostics omit query contents and identities.
-The browser records `benchmark-cache-restore` timing through the next animation
-frame without including query values or identities.
+Comparison readers keep their existing focus rules through the ordinary query client.
+Leaderboard pages that a save invalidates are re-read by their query keys; comparison
+settings stay in memory and are not persisted. The browser no longer records a
+`benchmark-cache-restore` measure or keeps cache diagnostics.

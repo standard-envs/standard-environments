@@ -21,6 +21,10 @@ vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({
 }));
 vi.mock("@/data/page-views-client", () => pageViews);
 vi.mock("next/dynamic", /** Keep the shell test independent of reader data. */ () => ({ default: /** Supply a lightweight reader. */ () => /** Render the reader stub. */ function Reader() { return <p>Guide content</p>; } }));
+vi.mock("@tanstack/react-query", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-query")>()),
+  useQueryClient: () => ({ cancelQueries: vi.fn(async () => {}), removeQueries: vi.fn() }),
+}));
 
 const NO_NAME: Identity = { userId: "ge-alice", displayName: "", role: "contributor", canReview: false };
 

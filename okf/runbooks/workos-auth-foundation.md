@@ -262,12 +262,12 @@ The account menu displays safe profile information and offers server-action sign
 WorkOS returns sign-out to the registered `/auth/signed-out` URI, which redirects
 to `/` and follows the site's normal entry routing. Only `reason=unverified` shows
 the account-verification recovery page there.
-Benchmark read caching starts beneath the verified identity boundary, scoped by user,
-role and review capability. Identity changes and sign-out clear its IndexedDB data;
-the app's query cache is mounted under the same scope, so an identity change replaces
-it with an empty one while a same-identity rerender keeps it.
-401, 403 and 404 responses also discard saved results. The worker uses the same-origin
-bridge and stores no credentials. See the [browser cache contract](../architectures/run-outcome-classification.md#browser-benchmark-cache).
+Benchmark reads start beneath the verified identity boundary, scoped by user, role and
+review capability. Identity changes and sign-out clear their in-memory results; the
+app's query cache is mounted under the same scope, so an identity change replaces it
+with an empty one while a same-identity rerender keeps it. 401, 403 and 404 responses
+also discard benchmark results. Browser data clients use the same-origin bridge and
+store no credentials. See the [browser read contract](../architectures/run-outcome-classification.md#browser-benchmark-reads).
 
 Browser data clients use `/api/ge/...` in OIDC mode. The bridge authenticates with
 AuthKit, forwards only approved request headers and a server-resolved bearer token,

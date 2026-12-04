@@ -55,7 +55,7 @@ import type { CorpusTask } from "@/data/dataset-client";
 import { usePersonNames } from "@/data/person-names-hooks";
 import { customBenchmarkSource } from "@/data/run-groups-client";
 import { useChatAccess } from "@/data/chat-access";
-import { accessFailure } from "@/lib/benchmark-cache/provider";
+import { accessFailure } from "@/lib/benchmark-query";
 import { CustomBenchmarkEditReset } from "@/lib/custom-benchmark-edit-reset";
 import { useIdentity } from "@/lib/identity";
 import { afterCurrentQueryReads, liveSubject, oneAtATime, useLiveEvents, useLiveSubjects } from "@/lib/live-events";
