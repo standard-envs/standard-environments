@@ -96,8 +96,8 @@ def test_a_trailerless_tip_still_stands_on_its_upstream_base(world: World) -> No
 def test_a_run_replays_a_patch_an_upstream_branch_holds_but_the_release_lacks(
     world: World,
 ) -> None:
-    """Only the release a run moves to marks the old base, so a patch commit that an
-    upstream side branch holds is still queued for replay."""
+    """The queue leaves out only commits the target release holds, so a patch commit
+    that an upstream side branch holds, but the release lacks, is still replayed."""
     mod = _load()
     alpha = "patched/v1.0.0~3:refs/heads/side"
     _git(world.clone, "push", "--quiet", str(world.upstream), alpha)
