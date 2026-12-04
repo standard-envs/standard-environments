@@ -1136,6 +1136,7 @@ def test_an_interrupt_kills_the_probe_the_terminal_cannot_reach(
         "    time.sleep(60)\n"
         "    os._exit(0)\n"
         "os.write(fd, f'{os.getpid()}\\n'.encode())\n"
+        # The leader keeps its pipe end, so the EOF below means it has exited.
         "time.sleep(60)\n",
     )
     env = {
@@ -1185,8 +1186,10 @@ def test_an_interrupt_kills_the_probe_the_terminal_cannot_reach(
         proc.wait(timeout=5)
         if target == "supervisor":
             assert proc.returncode > 128
-        # At EOF every pipe holder has exited (the shell, perl, the leader, its child).
-        # Whether PID 1 has reaped the orphaned leader yet is not checked (STA-366).
+        # Review (headless, 2026-12-04), not changed: the leader keeps its pipe end,
+        # so EOF proves it exited. Polling `ps` for gone or `Z` is a timed wait (Code
+        # rule 10), and gone asks whether PID 1 has reaped it yet (the STA-366 race).
+        # At EOF the shell, perl, the leader and its child have all exited.
         readable, _, _ = select.select([read_fd], [], [], 5)
         assert readable and os.read(read_fd, 1) == b""
     finally:
