@@ -14,12 +14,12 @@ let navigation: Navigation | undefined;
 let tokenAt: number | undefined;
 let connectedAt: number | undefined;
 
-/** Tell the usage route something: a beacon the browser sends even as the page leaves, or one keepalive fetch when it refuses that. */
+/** Tell the usage route something: a beacon the browser sends even as the page leaves, or one plain fetch when it refuses that. */
 function send(body: object): void {
   const payload = JSON.stringify(body);
   try { if (navigator.sendBeacon("/api/usage/page-reads", payload)) return; } catch { /* the browser threw; the fetch below is the one fallback */ }
   try {
-    void fetch("/api/usage/page-reads", { method: "POST", body: payload, keepalive: true, headers: { "content-type": "application/json" } })
+    void fetch("/api/usage/page-reads", { method: "POST", body: payload, headers: { "content-type": "application/json" } })
       .then((response) => { if (!response.ok) console.warn(`Page-read report refused (${response.status}).`); })
       .catch(() => console.warn("Page-read report could not be sent."));
   } catch { console.warn("Page-read report could not be sent."); }

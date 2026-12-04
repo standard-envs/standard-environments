@@ -113,7 +113,7 @@ describe("reportFallback", () => {
     expect(beacons()).toHaveLength(4);
   });
 
-  it("falls back once to a keepalive fetch, and never throws, when the browser throws", async () => {
+  it("falls back once to a plain fetch, and never throws, when the browser throws", async () => {
     vi.mocked(navigator.sendBeacon).mockImplementation(() => { throw new TypeError("blocked"); });
     const send = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", send);
@@ -122,9 +122,10 @@ describe("reportFallback", () => {
     startNavigation();
     expect(() => reportFallback("runs.list", "no-url")).not.toThrow();
     expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][1].keepalive).toBeFalsy();
   });
 
-  it("falls back once to a keepalive fetch when the browser refuses to queue the report", async () => {
+  it("falls back once to a plain fetch when the browser refuses to queue the report", async () => {
     vi.mocked(navigator.sendBeacon).mockReturnValue(false);
     const send = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", send);
@@ -133,7 +134,8 @@ describe("reportFallback", () => {
     startNavigation();
     reportFallback("runs.list", "no-url");
     expect(send).toHaveBeenCalledTimes(1);
-    expect(send).toHaveBeenCalledWith("/api/usage/page-reads", expect.objectContaining({ method: "POST", keepalive: true }));
+    expect(send).toHaveBeenCalledWith("/api/usage/page-reads", expect.objectContaining({ method: "POST" }));
+    expect(send.mock.calls[0][1].keepalive).toBeFalsy();
     expect(JSON.parse(send.mock.calls[0][1].body)).toEqual({ kind: "fallback", path: "/runs", view: null, read: "runs.list", reason: "no-url" });
   });
 
