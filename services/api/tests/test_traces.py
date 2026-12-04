@@ -174,14 +174,14 @@ async def test_sharee_reads_nested_lane_tree_without_storage_digests() -> None:
     assert f"trace_groups.group_id = '{GROUP_ID}'" in _sql(group_query.whereclause)
     lane_query = session.scalars.await_args.args[0]
     assert f"trace_lanes.group_id = '{GROUP_ID}'" in _sql(lane_query.whereclause)
-    data = group.model_dump()
+    data = json.loads(bytes(group.body))
     (lead,) = data["lanes"]
     (child,) = lead["children"]
     (leaf,) = child["children"]
     assert (lead["lane_id"], child["lane_id"], leaf["lane_id"]) == (
-        LEAD_ID,
-        CHILD_ID,
-        LEAF_ID,
+        str(LEAD_ID),
+        str(CHILD_ID),
+        str(LEAF_ID),
     )
     assert leaf["children"] == []
     assert "upload_manifest_digest" not in data

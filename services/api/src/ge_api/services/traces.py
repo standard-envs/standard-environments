@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import TraceFolder, TraceFolderShare, TraceGroup, TraceLane, User
 from ge_api.services.deleted_analysis_trees import remember_deleted_cas_roots
-from ge_api.services.transcript_projection import run_in_projection_slot
+from ge_api.services.transcript_projection import run_read_in_projection_slot
 from ge_api.services.trial_display import MAX_PLAYBACK_BYTES, playback_chunks
 from ge_core.layer_manifest import LayerEntry
 from ge_core.ports.identity import ADMIN_ROLES, Principal
@@ -129,18 +129,24 @@ async def read_trace_lane_display(
     if lane is None or lane.atif_digest is None:
         raise TraceNotFound
     try:
-        size = await storage.stat(lane.atif_digest)
-        data = await read_entry(
-            storage,
-            LayerEntry(path="trajectory.json", digest=lane.atif_digest, size=size),
-            # The trace display contract reuses the established trial reader budget.
-            cap=MAX_PLAYBACK_BYTES,
+        return await run_read_in_projection_slot(
+            partial(_read_trace_atif, storage, lane.atif_digest), _trace_playback
         )
-        return await run_in_projection_slot(partial(_trace_playback, data))
     except TooLarge as exc:
         raise TraceDisplayTooLarge from exc
     except (FileNotFoundError, CorruptObject, ValueError) as exc:
         raise TraceNotFound from exc
+
+
+async def _read_trace_atif(storage: ObjectStorage, digest: str) -> bytes:
+    """Read one bounded, verified ATIF after acquiring projection admission."""
+    size = await storage.stat(digest)
+    return await read_entry(
+        storage,
+        LayerEntry(path="trajectory.json", digest=digest, size=size),
+        # The trace display contract reuses the established trial reader budget.
+        cap=MAX_PLAYBACK_BYTES,
+    )
 
 
 def _trace_playback(data: bytes) -> tuple[dict[str, Any], list[dict[str, Any]], int]:

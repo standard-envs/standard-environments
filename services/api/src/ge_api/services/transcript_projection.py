@@ -5,8 +5,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from functools import partial
 from typing import overload
 from uuid import UUID
 
@@ -36,20 +37,35 @@ async def run_in_projection_slot[T](work: Callable[[], T]) -> T:
     """Run blocking *work* in a thread under a projection slot; a cancelled caller
     keeps the slot until the thread ends, since a thread cannot be stopped."""
     async with PROJECTION_SLOTS:
-        worker = asyncio.create_task(asyncio.to_thread(work))
-        try:
-            return await asyncio.shield(worker)
-        except asyncio.CancelledError:
-            while not worker.done():
-                try:
-                    await asyncio.shield(worker)
-                except asyncio.CancelledError:
-                    continue
-                except Exception:
-                    break
-            with suppress(Exception):
-                worker.result()
-            raise
+        return await _run_projection_worker(work)
+
+
+async def run_read_in_projection_slot[T, R](
+    read: Callable[[], Awaitable[T]], project: Callable[[T], R]
+) -> R:
+    """Keep an async read and its blocking projection under one permit, retaining
+    the permit until an active projection thread finishes after cancellation."""
+    async with PROJECTION_SLOTS:
+        data = await read()
+        return await _run_projection_worker(partial(project, data))
+
+
+async def _run_projection_worker[T](work: Callable[[], T]) -> T:
+    """Drain blocking projection work before propagating caller cancellation."""
+    worker = asyncio.create_task(asyncio.to_thread(work))
+    try:
+        return await asyncio.shield(worker)
+    except asyncio.CancelledError:
+        while not worker.done():
+            try:
+                await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                break
+        with suppress(Exception):
+            worker.result()
+        raise
 
 
 async def stored_projection(
