@@ -196,14 +196,17 @@ def test_a_trailerless_tip_still_stands_on_its_upstream_base(world: World) -> No
     """The base is found by ancestry, so a squash-merged tip is not read as upstream."""
     mod = _load()
     _squash_merge(world, "squash-merged fix (#9)", d__txt="d\n")
+    mod.ensure_upstream(world.clone, str(world.upstream))
 
     assert mod.base_of(world.clone, "patched/v1.0.0") == world.v100
 
 
-def test_a_marker_tag_on_a_patch_is_not_read_as_upstream(world: World) -> None:
-    """Only upstream branches and `vX.Y.Z` release tags mark the base."""
+@pytest.mark.parametrize("tag", ["v1.0.0-patched", "v9.9.9"])
+def test_a_local_tag_on_a_patch_is_not_read_as_upstream(world: World, tag: str) -> None:
+    """Only upstream's branches mark the base, so a tag in the fork moves nothing."""
     mod = _load()
-    _git(world.clone, "tag", "v1.0.0-patched", "patched/v1.0.0")
+    _git(world.clone, "tag", tag, "patched/v1.0.0")
+    mod.ensure_upstream(world.clone, str(world.upstream))
 
     assert mod.base_of(world.clone, "patched/v1.0.0") == world.v100
 
@@ -244,6 +247,19 @@ def test_a_commit_without_trailers_takes_them_from_its_registry_row(
         "we need delta",
         "tests/test_delta.py",
     )
+
+
+def test_a_registry_row_does_not_complete_a_commit_with_some_trailers(
+    world: World, tmp_path: Path
+) -> None:
+    """A row describes only a commit with none of the three trailers, so a partly
+    described commit is still refused rather than credited to the row."""
+    mod = _load()
+    sha = _squash_merge(world, "partly described fix\n\nPatch: delta\n", d__txt="d\n")
+    _registry(mod, tmp_path, delta=sha)
+
+    with pytest.raises(mod.UpdateError, match=sha[:12]):
+        mod.read_stack(world.clone, "v1.0.0", "patched/v1.0.0")
 
 
 @pytest.mark.parametrize("pr", ["", 'pr = "nine"\n'])

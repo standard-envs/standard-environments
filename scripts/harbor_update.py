@@ -113,12 +113,7 @@ def newest_release(repo: Path) -> str:
 
 def base_of(repo: Path, ref: str) -> str:
     """The upstream commit a patched branch stands on: the newest commit in its
-    first-parent history that an upstream branch or a `vX.Y.Z` release tag holds."""
-    releases = [
-        f"refs/tags/{name}"
-        for name in _out(repo, "tag", "--list", "v*").splitlines()
-        if _RELEASE_TAG.fullmatch(name)
-    ]
+    first-parent history that an upstream branch holds, so no local tag counts."""
     ours = _out(
         repo,
         "rev-list",
@@ -127,11 +122,10 @@ def base_of(repo: Path, ref: str) -> str:
         ref,
         "--not",
         f"--remotes={UPSTREAM}",
-        *releases,
     )
     base = _run(repo, "rev-parse", "-q", "--verify", f"{ref}~{ours}^{{commit}}")
     if base.returncode != 0:
-        raise UpdateError(f"{ref} shares no history with an upstream branch or tag")
+        raise UpdateError(f"{ref} shares no history with an upstream branch")
     return base.stdout.strip()
 
 

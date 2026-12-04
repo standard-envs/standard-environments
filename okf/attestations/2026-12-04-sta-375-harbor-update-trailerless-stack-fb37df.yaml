@@ -19,3 +19,10 @@
   status: pass
   method: "Re-read the registry paragraph and Moving an editable checkout against scripts/harbor_update.py after review round 1: registry_trailers, checkout, ensure_upstream; did not re-read the rest of the runbook"
   details: "A registry row's patch, why and proof must be non-blank text, and checkout adds and fetches the upstream remote so patched/at-* branches order by their untagged base"
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-375-harbor-update-trailerless-stack"
+  at: "2026-12-04T20:55:33.570059Z"
+  kind: reread
+  status: pass
+  method: "Re-read the base rule, the new reserved-upstream paragraph and Moving an editable checkout against scripts/harbor_update.py after review round 2: base_of, ensure_upstream, checkout; checked that upstream's v0.24.0 to v0.26.0 tags sit on its main in a local upstream clone; did not re-read the rest of the runbook"
+  details: "base_of counts only upstream's branches, so no fork tag moves the base, and the upstream remote name is reserved for Harbor's repository"

@@ -64,8 +64,15 @@ when `pr` is not a number, or when `patch`, `why` or `proof` is missing, not tex
 or blank.
 
 A branch's upstream base is the newest commit on its first-parent line that an
-upstream branch or a `vX.Y.Z` release tag holds. Every commit after it is ours,
-so a marker tag on a patch commit does not move the base.
+upstream branch holds. Every commit after it is ours. A tag does not count, even
+a `vX.Y.Z` one, so a tag made in the fork on a patch commit does not move the
+base. Upstream's release tags already sit on its `main`. Every command fetches
+upstream before it reads a base.
+
+The name `upstream` is reserved for Harbor's own repository. In a checkout where
+`upstream` names another remote, such as the fork, every command stops with
+"`upstream` remote is not https://github.com/harbor-framework/harbor.git"
+before it changes anything. Rename that remote, then run the command again.
 
 ## Commands
 
@@ -252,8 +259,9 @@ request body carries the trial table: harness, old pin, new pin.
 mise run harbor:checkout /mnt/HDD14TB/datasets/harbor
 ```
 
-The command finds the fork by URL, so it does not matter what the checkout
-calls the remote. It also adds the fetch-only `upstream` remote if the checkout
+The command finds the fork by URL, so the fork's remote can have any name
+except `upstream`, which is reserved (see above). It also adds the fetch-only
+`upstream` remote if the checkout
 lacks it, and fetches it. Upstream's branches hold the base of an `--at` branch,
 which has no tag, so `patched/at-*` branches are ordered by the upstream commit
 they stand on. It refuses a checkout with uncommitted changes to tracked
