@@ -93,11 +93,18 @@ test("a rule body splits into declarations at semicolons outside strings and cal
     ["content", '"url(x"'],
     ["background", "url(y)"],
   ]);
-  const page =["x.html", '<html><body><footer><a href="/x">x</a></footer></body></html>'];
+  // A stray `)` or `]` closes nothing, so the next `;` still ends its declaration.
+  assert.deepEqual(declarations("color: red); padding: 4px]; background: blue"), [
+    ["color", "red)"],
+    ["padding", "4px]"],
+    ["background", "blue"],
+  ]);
+  const page = ["x.html", '<html><body><footer><a href="/x">x</a></footer></body></html>'];
   assert.deepEqual(footerReach(harborAim, 'footer::after { background: url(x{y); content: "Harbor" }', [page]), ["x.html: footer::after"]);
   assert.deepEqual(footerReach(harborAim, String.raw`footer::after { background: u\72l(x{y); content: "Harbor" }`, [page]), ["x.html: footer::after"]);
   assert.deepEqual(footerReach(buttonAim, "footer a { --icon: url(icon[.svg); padding: 4px }", [page]), ["x.html: footer a"]);
   assert.deepEqual(footerReach(buttonAim, "footer a { --icon: image-url(var(--asset)); padding: 4px }", [page]), ["x.html: footer a"]);
+  assert.deepEqual(footerReach(buttonAim, "footer a { color: red); background: var(--button) }", [page]), ["x.html: footer a"]);
 });
 
 /** Checks a brace inside a string, comment or unquoted `url()` neither opens nor closes a rule, so a rule showing "Harbor {}" is read whole and reported. */
@@ -116,8 +123,20 @@ test("a brace inside a string, comment or unquoted url() leaves its rule whole",
     { selectors: ["d"], body: String.raw` background: ur\6c(x}y) ` },
     { selectors: ["e"], body: String.raw` background: \75 rl(x}y) ` },
   ]);
+  // A `{}` inside a call or `[]` belongs to it, as CSS reads it, so it opens no rule in a value or a selector.
+  assert.deepEqual(styleRules("f { background: var(--x, {}); padding: 4px } g:is(a, {b}) { color: red } h[x='{'] { color: blue }"), [
+    { selectors: ["f"], body: " background: var(--x, {}); padding: 4px " },
+    { selectors: ["g:is(a, {b})"], body: " color: red " },
+    { selectors: ["h[x='{']"], body: " color: blue " },
+  ]);
   const page = ["x.html", '<html><body><footer><a href="/x">x</a></footer></body></html>'];
   assert.deepEqual(footerReach(harborAim, css, [page]), ["x.html: footer::after"]);
+  // CSS closes each block still open where the stylesheet ends, so a rule missing its `}` keeps its declarations.
+  assert.deepEqual(styleRules("i { color: red } footer::after { content: 'Harbor}"), [
+    { selectors: ["i"], body: " color: red " },
+    { selectors: ["footer::after"], body: " content: 'Harbor}" },
+  ]);
+  assert.deepEqual(footerReach(harborAim, 'footer::after { content: "Harbor"', [page]), ["x.html: footer::after"]);
   // An escaped brace is text too, so `\}` in a custom property neither ends its rule nor hides the Harbor after it.
   const escaped = '.a\\{ { --x: \\}; } footer::after { --y: \\}; content: "Harbor" }';
   assert.deepEqual(styleRules(escaped), [

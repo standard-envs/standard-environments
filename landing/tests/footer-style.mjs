@@ -14,23 +14,29 @@ function meaningful([type]) {
   return type !== TokenType.Whitespace && type !== TokenType.Comment;
 }
 
-/** The token types that open a call or block. */
-const OPENS = new Set([TokenType.Function, TokenType.OpenParen, TokenType.OpenSquare, TokenType.OpenCurly]);
+/** Each token type that opens a call or block, and the type that closes it. */
+const CLOSER = new Map([
+  [TokenType.Function, TokenType.CloseParen],
+  [TokenType.OpenParen, TokenType.CloseParen],
+  [TokenType.OpenSquare, TokenType.CloseSquare],
+  [TokenType.OpenCurly, TokenType.CloseCurly],
+]);
 
-/** The token types that close a call or block. */
-const CLOSES = new Set([TokenType.CloseParen, TokenType.CloseSquare, TokenType.CloseCurly]);
-
-/** Gives 1 for a token that opens a call or block, -1 for one that closes it, else 0. */
-function nesting([type]) {
-  return OPENS.has(type) ? 1 : CLOSES.has(type) ? -1 : 0;
+/** Updates `open`, the closers still awaited, for `token` and returns it: an opener adds its closer, the awaited closer ends it, and
+ * any other closer is text, as CSS reads a stray `)`. */
+function nest(open, [type]) {
+  if (CLOSER.has(type)) open.push(CLOSER.get(type));
+  else if (type === open.at(-1)) open.pop();
+  return open;
 }
 
 /** Splits tokens at each token the check `at` accepts outside nested calls and blocks, dropping the tokens it splits at. */
 function split(list, at) {
-  let depth = 0;
+  const open = [];
   return list.reduce(/** Adds one token to the last part, or starts a part. */ (parts, token) => {
-    if ((depth += nesting(token)) === 0 && at(token)) parts.push([]);
+    if (!open.length && at(token)) parts.push([]);
     else parts.at(-1).push(token);
+    nest(open, token);
     return parts;
   }, [[]]);
 }
@@ -64,18 +70,30 @@ function valueOf(list) {
 }
 
 /** Splits a stylesheet into rules, each with its selector list and only its own declarations, and reads a nested rule's selector inside
- * its parent's. A brace or `;` counts only as a token of its own, so `content: "Harbor {}"` and `url(x{y)` stay in one rule. */
+ * its parent's. A brace or `;` counts only as a token outside any call or `[]`, so `"Harbor {}"`, `url(x{y)` and `:is({b})` stay whole. */
 export function styleRules(css) {
   const rules = [];
   // Each open block keeps `from` (where its head starts), `at` (its `{`), `cuts` (the nested blocks to drop from its body),
   // `rule` (the rule it fills, if any) and `scope` (the rule its children nest in).
   const open = [];
+  const close = /** Ends the innermost open block at `end` and sets its rule's body to the text up to there, less its nested blocks. */ (end) => {
+    const block = open.pop();
+    let [body, at] = ["", block.at + 1];
+    for (const [cut, stop] of block.cuts) [body, at] = [body + css.slice(at, cut), stop];
+    if (block.rule) block.rule.body = body + css.slice(at, end);
+    open.at(-1)?.cuts.push([block.from, end + 1]);
+  };
   const list = tokens(css);
+  // `inner` holds the closers still awaited by the calls and `[]` blocks opened in the current head.
+  const inner = [];
   let head = [];
   let from = 0;
   for (let i = 0; i < list.length; i++) {
     const [type, , start] = list[i];
-    if (type === TokenType.OpenCurly) {
+    if (inner.length || ![TokenType.OpenCurly, TokenType.CloseCurly, TokenType.Semicolon].includes(type)) {
+      if (type !== TokenType.Comment) head.push(list[i]);
+      nest(inner, list[i]);
+    } else if (type === TokenType.OpenCurly) {
       const words = head.filter(meaningful);
       // Inside a rule, `--name: {` starts a custom property whose value holds a {}-block, never a nested rule, as CSS reads it.
       if (open.length && nameOf(words[0]).startsWith("--") && words[1]?.[0] === TokenType.Colon) {
@@ -94,28 +112,20 @@ export function styleRules(css) {
       if (rule) rules.push(rule);
       open.push({ from, at: start, cuts: [], rule, scope: text.startsWith("@") ? scope : (rule ?? scope) });
       [head, from] = [[], start + 1];
-    } else if (type === TokenType.CloseCurly) {
-      const block = open.pop();
-      if (block) {
-        let [body, at] = ["", block.at + 1];
-        for (const [cut, end] of block.cuts) [body, at] = [body + css.slice(at, cut), end];
-        if (block.rule) block.rule.body = body + css.slice(at, start);
-        open.at(-1)?.cuts.push([block.from, start + 1]);
-      }
+    } else {
+      if (type === TokenType.CloseCurly && open.length) close(start);
       [head, from] = [[], start + 1];
-    } else if (type === TokenType.Semicolon) [head, from] = [[], start + 1];
-    else if (type !== TokenType.Comment) head.push(list[i]);
+    }
   }
+  // CSS closes each block still open where the stylesheet ends.
+  while (open.length) close(css.length);
   return rules;
 }
 
-/** Finds the index of the `}` token that closes the `{` at `at`, counting the braces inside, or the last index if none does. */
+/** Finds the index of the `}` token that closes the `{` at `at`, reading the calls and blocks inside, or the last index if none does. */
 function blockEnd(list, at) {
-  let depth = 0;
-  for (let i = at; i < list.length; i++) {
-    depth += list[i][0] === TokenType.OpenCurly ? 1 : list[i][0] === TokenType.CloseCurly ? -1 : 0;
-    if (!depth) return i;
-  }
+  const open = [];
+  for (let i = at; i < list.length; i++) if (!nest(open, list[i]).length) return i;
   return list.length - 1;
 }
 
@@ -186,8 +196,8 @@ function call(value, name) {
   const list = tokens(value);
   const at = list.findIndex(/** Finds the call's name. */ ([type, , , , data]) => type === TokenType.Function && data.value.toLowerCase() === name);
   if (at < 0) return null;
-  let depth = 0;
-  const shut = list.findIndex(/** Finds the token that closes the call. */ (token, i) => i > at && (depth += nesting(token)) < 0);
+  const open = [];
+  const shut = list.findIndex(/** Finds the token that closes the call. */ (token, i) => i >= at && !nest(open, token).length);
   const args = list.slice(at + 1, shut < 0 ? list.length : shut);
   const close = shut < 0 ? value.length : list[shut][2];
   const [head, ...rest] = split(args, comma);
@@ -348,9 +358,12 @@ const TEXT = /^(content|quotes|list-style(-type)?)$/;
 const ZERO = /^[+-]?(0+\.?0*|\.0+)([a-z]+|%)?$/;
 
 /** Tells whether a color call's tokens draw nothing: its alpha, after `/` or as a fourth argument, is zero. */
+// Review finding shown invalid: an alpha written as math, such as `rgb(0 0 0 / calc(0))`, is not read as zero and counts as a box.
+// Evaluating CSS math is beyond this guard, and the miss only fails the build on a clear color, which a person rewrites, where
+// reading an unknown alpha as clear would pass a painted one.
 function clearColor([name, ...rest]) {
   if (name[0] !== TokenType.Function || !/^(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)$/i.test(name[4].value)) return false;
-  const args = CLOSES.has(rest.at(-1)?.[0]) ? rest.slice(0, -1) : rest;
+  const args = rest.at(-1)?.[0] === TokenType.CloseParen ? rest.slice(0, -1) : rest;
   const slashed = split(args, /** Tells whether a token is a `/`. */ ([type, text]) => type === TokenType.Delim && text === "/");
   const alpha = (slashed.length > 1 ? slashed[1] : split(args, comma)[3])?.filter(meaningful);
   return alpha?.length === 1 && ZERO.test(alpha[0][1]);
@@ -362,9 +375,9 @@ function valueParts(value) {
   const list = tokens(value);
   const parts = [];
   for (let i = 0; i < list.length; i++) {
-    if (nesting(list[i]) > 0) {
-      let [depth, end] = [0, i];
-      while (end < list.length - 1 && (depth += nesting(list[end])) > 0) end++;
+    if (CLOSER.has(list[i][0])) {
+      let end = i;
+      for (const open = nest([], list[i]); open.length && end < list.length - 1; ) nest(open, list[++end]);
       parts.push(clearColor(list.slice(i, end + 1)) ? "transparent" : "fn");
       i = end;
     } else if (list[i][0] === TokenType.URL || list[i][0] === TokenType.BadURL) parts.push("fn");
