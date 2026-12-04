@@ -57,6 +57,23 @@ def test_added_code_and_comments_change_no_behaviour(
     assert sm.change_in(SOURCE, before, after).behaves_differently is False
 
 
+def test_new_code_is_selected_for_a_test_whose_computed_import_is_unknown() -> None:
+    """A computed loader can reach code a push adds, so the unknown importer is kept."""
+    current = _map(
+        {SOURCE: "def count(): ...\n"},
+        {
+            "services/api/tests/test_a.py": (
+                "import importlib\nimportlib.import_module(resolve_target())\n"
+            ),
+        },
+    )
+    change = sm.change_in(
+        SOURCE, "def count(): ...\n", "def count(): ...\n\ndef added():\n    return 1\n"
+    )
+    assert not change.behaves_differently
+    assert _chosen(current, change) == {"services/api/tests/test_a.py"}
+
+
 def test_a_changed_field_names_itself_and_its_class() -> None:
     """A route is matched by the class, since field names repeat across schemas."""
     change = sm.change_in(

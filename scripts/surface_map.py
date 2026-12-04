@@ -1073,6 +1073,7 @@ def select(current: SurfaceMap, changes: Iterable[Change]) -> dict[str, dict[str
     chosen: dict[str, dict[str, str]] = {}
     for change in changes:
         found: dict[str, str] = {}
+        unknown = _unknown_importers(current, change.path)
         if change.behaves_differently:
             direct = {
                 **_through_routes(current, change),
@@ -1085,7 +1086,6 @@ def select(current: SurfaceMap, changes: Iterable[Change]) -> dict[str, dict[str
                 or linked(current, change.path)
                 or _nearest(current, aimed, change.path)
             )
-            found = {**_unknown_importers(current, change.path), **found}
             # Importers add to the tests the rules above chose, dropping none.
             found = {
                 **_importers(current, change.path, change.names, uses, change.whole),
@@ -1093,7 +1093,8 @@ def select(current: SurfaceMap, changes: Iterable[Change]) -> dict[str, dict[str
             }
             if change.gone:
                 found = {**found, **linked(current, change.path)}
-        chosen[change.path] = found
+        # A test named by no import can still reach new code through a computed loader.
+        chosen[change.path] = {**unknown, **found}
     return chosen
 
 

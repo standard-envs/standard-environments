@@ -94,7 +94,13 @@ def _workspace_router_importers() -> dict[str, set[str]]:
                 or ("ge_api.routers" in imports and f".{name}" in source_text)
                 or (
                     UNRESOLVED_DYNAMIC_IMPORT in imports
-                    and "ge_api.routers" in source_text
+                    and (
+                        "ge_api.routers" in source_text
+                        or (
+                            module.startswith("ge_api.routers.")
+                            and f".{name}" in source_text
+                        )
+                    )
                 )
             ):
                 importers[target].add(module)
@@ -164,6 +170,33 @@ def test_workspace_import_scan_resolves_aliased_dynamic_import(
     _api_imports.cache_clear()
     try:
         assert "ge_api.routers.prompt_workspaces" in _api_imports("ge_api.routers.jobs")
+    finally:
+        _api_imports.cache_clear()
+
+
+def test_workspace_import_scan_finds_a_relative_computed_sibling_import(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A relative computed loader in a router module can reach its sibling."""
+    jobs = tmp_path / "jobs.py"
+    jobs.write_text(
+        "import importlib\n"
+        "importlib.import_module('.prompt_workspaces', package=__package__)\n",
+        encoding="utf-8",
+    )
+    sibling = tmp_path / "prompt_workspaces.py"
+    sibling.write_text("ROUTE = True\n", encoding="utf-8")
+    sources = {
+        "ge_api.routers.jobs": jobs,
+        "ge_api.routers.prompt_workspaces": sibling,
+    }
+    monkeypatch.setattr(sys.modules[__name__], "_module_sources", lambda: sources)
+    _api_imports.cache_clear()
+    try:
+        assert (
+            "ge_api.routers.jobs"
+            in _workspace_router_importers()["ge_api.routers.prompt_workspaces"]
+        )
     finally:
         _api_imports.cache_clear()
 
