@@ -298,9 +298,11 @@ def group_trial_evidence_readable_to(
     )
 
 
-def shared_analysis(principal: Principal) -> sa.ColumnElement[bool]:
-    """A report is shared through its group while the reader can open the group's
-    trials, or when every execution job it names is shared with them."""
+def shared_analysis(
+    principal: Principal, *, include_named_jobs: bool = True
+) -> sa.ColumnElement[bool]:
+    """Share through readable group evidence or every named execution job;
+    known-empty named-job sets may omit that arm."""
     from ge_api.db.tables import Analysis, AnalysisJob
 
     group = (
@@ -317,6 +319,8 @@ def shared_analysis(principal: Principal) -> sa.ColumnElement[bool]:
         .correlate_except(RunGroup)
         .exists()
     )
+    if not include_named_jobs:
+        return sa.and_(Analysis.owner_only.is_(False), group)
     named = (
         sa.select(1)
         .where(AnalysisJob.analysis_id == Analysis.analysis_id)
