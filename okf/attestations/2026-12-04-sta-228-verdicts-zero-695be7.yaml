@@ -75,3 +75,10 @@
   status: pass
   method: "Read the changed reprobe passages against useAgentRoster and its failure and later-update tests; other passages were not re-read."
   details: "One request covers stale trial rows; failed requests retry twice and can restart after a later verdict change."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-228"
+  at: "2026-12-04T22:37:59.243493Z"
+  kind: reread
+  status: pass
+  method: "Read the call-site and drift sections against the regenerated inventory and reprobe client; other passages were not re-read."
+  details: "The inventory records the roster reprobe POST caller."
