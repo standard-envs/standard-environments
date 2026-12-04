@@ -1,0 +1,18 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent10/sta-267f-results-coverage"
+  at: "2026-12-04T17:11:10.075440Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: tests-only plus one category-set line; searched the note for invalid-evidence-authority, quarantine categories and unsupported attested evidence; its quarantine sentences describe savepoint behavior and the completeness inventory, neither of which names the categories. Not otherwise re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent10/sta-267f-results-coverage"
+  at: "2026-12-04T17:39:31.049820Z"
+  kind: reread
+  status: pass
+  method: "Reread the quarantine and evidence-authority passages around lines 1241 and 1707 after the category-set change: they describe savepoint quarantine and the completeness inventory, not the category names, so the new invalid-evidence-authority mapping for an attested contradiction is consistent with the note. The rest of the note was not re-read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agent10/sta-267f-results-coverage"
+  at: "2026-12-04T17:39:32.733167Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: results.py is listed as a resource; searched the note for evidence categories, quarantine and _quarantine_reason and read no matching claim. Not otherwise re-read."
