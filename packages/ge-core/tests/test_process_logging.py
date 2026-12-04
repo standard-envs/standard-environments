@@ -22,27 +22,6 @@ def test_a_second_call_applies_its_level() -> None:
     assert line.split()[2:] == ["DEBUG", "[ge.x]", "fine", "detail"]
 
 
-def test_the_api_setup_prints_our_info_lines_and_keeps_libraries_quiet() -> None:
-    """The API's setup in a fresh process: our packages at INFO, and not the root."""
-    code = (
-        "import logging\n"
-        "from ge_core.process_logging import configure_api_logging\n"
-        "configure_api_logging()\n"
-        "for name in ('ge_api.services.x', 'ge_core.adapters.y', 'httpx'):\n"
-        "    logging.getLogger(name).info('probe')\n"
-        "logging.getLogger('httpx').warning('loud')\n"
-    )
-    completed = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, check=True
-    )
-
-    assert [line.split()[2:] for line in completed.stderr.splitlines()] == [
-        ["INFO", "[ge_api.services.x]", "probe"],
-        ["INFO", "[ge_core.adapters.y]", "probe"],
-        ["WARNING", "[httpx]", "loud"],
-    ]
-
-
 def test_the_cpu_line_reaches_a_warning_root_and_counts_the_work() -> None:
     """The API's root stays at WARNING, and the dashboard reads this line from it."""
     code = (

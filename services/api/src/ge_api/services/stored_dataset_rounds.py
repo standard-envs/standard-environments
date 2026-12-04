@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import logging
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -49,8 +48,11 @@ from ge_api.services.dataset_leaderboard import (
 from ge_api.services.effective_effort import observed_efforts
 from ge_api.services.score_state import scores_state
 from ge_api.services.visibility import public_task_clause, trial_readable_to
+from ge_core.process_logging import info_line
 
-logger = logging.getLogger(__name__)
+#: Its `leaderboard_building` lines are counted in production, so they reach the log
+#: under the API's WARNING root.
+logger = info_line(__name__)
 
 # What a row holds in its own columns or only in the statement, so not in its payload.
 # Review: `round_id` and `latest_analysis_id` are joined when a row is read, because the

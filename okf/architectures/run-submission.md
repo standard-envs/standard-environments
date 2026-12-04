@@ -2178,9 +2178,9 @@ A launch logs one INFO line per pre-flight stage with its elapsed ms:
 lane's whole readiness check (`run_group_lanes.remote_lane_reasons`); for GCP Batch that
 time includes the registry call only when the lane's settings do not refuse it first.
 Each module writes them through its own `.stage` logger opened by
-`ge_core.process_logging.info_line`, so they reach the log under the API's WARNING root;
-until 2026-11-18 the API dropped them, and a 20 s campaign launch logged no stage. Since
-STA-363 the API also prints every other `ge_api` and `ge_core` INFO line. The contract-check line is written in
+`ge_core.process_logging.info_line`, so they reach the log under the API's WARNING root
+while an INFO call on either module's own logger stays below it; until 2026-11-18 the API dropped
+them, and a 20 s campaign launch logged no stage. The contract-check line is written in
 a `finally`, so a registry call that raises still logs its time.
 Test: `services/api/tests/test_launch_stage_lines.py`.
 
