@@ -86,6 +86,10 @@ def _row(model: Any, **values: Any) -> dict[str, Any]:
     }
 
 
+#: Every table the projection writes, parent before child, each by `_write_projection`.
+WRITTEN = (TrialOutcome, TrialGrade, JobOutcome, TrialMetricValue)
+
+
 def _projection(**fields: Any) -> score_projection.FamilyProjection:
     """A computed projection of two outcomes, a grade, a job and two metric values."""
     rows: dict[str, Any] = {
@@ -231,21 +235,22 @@ async def test_the_digest_read_and_each_delete_reach_only_the_family_and_its_job
     )
 
 
-async def test_the_projection_rows_carry_every_column_each_table_is_written_with():
+async def test_the_projection_rows_carry_every_column_each_table_is_written_with(
+    monkeypatch,
+):
     """Each table's rows go through the real writer, so a row missing a column its
     table writes fails here, and the writes run parent table before child."""
     session = _db(scalars={DIGESTS: []})
     session.execute = AsyncMock()
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(score_projection, "lock_families", AsyncMock())
-        patch.setattr(
-            score_projection, "compute_family", AsyncMock(return_value=_projection())
-        )
-        await score_projection.project_family(session, "acme", "task")
-    writes = [call.args[0] for call in session.execute.await_args_list[4:]]
-    models = (TrialOutcome, TrialGrade, JobOutcome, TrialMetricValue)
-    assert [write.table.name for write in writes] == [m.__tablename__ for m in models]
-    for write, model in zip(writes, models, strict=True):
+    monkeypatch.setattr(score_projection, "lock_families", AsyncMock())
+    monkeypatch.setattr(
+        score_projection, "compute_family", AsyncMock(return_value=_projection())
+    )
+    await score_projection.project_family(session, "acme", "task")
+    writes = [call.args[0] for call in session.execute.await_args_list]
+    writes = [write for write in writes if write.is_insert]
+    assert [write.table.name for write in writes] == [m.__tablename__ for m in WRITTEN]
+    for write, model in zip(writes, WRITTEN, strict=True):
         columns = [c.name for c in model.__table__.columns if c.name != "projected_at"]
         assert list(_unnested(write)) == columns, model
 
@@ -348,14 +353,12 @@ async def test_a_table_without_a_projection_stamp_writes_all_its_columns():
     }
 
 
-#: Each written table with its key columns and the fields a stored row can differ in.
-WRITES = {
-    JobOutcome: (
-        ("job_id", "task_org", "task_name"),
-        ("eligible", "best_display_reward", "solved", "trial_count", "graded_count"),
-    ),
-    TrialMetricValue: (("trial_id", "metric_key"), ("value", "complete")),
-}
+def _keys_and_fields(model: Any) -> tuple[list[str], list[str]]:
+    """A table's key columns and the fields a stored row of it can differ in."""
+    table = model.__table__
+    keys = [column.name for column in table.primary_key]
+    fields = [c.name for c in table.columns if c.name not in {*keys, "projected_at"}]
+    return keys, fields
 
 
 async def _written_sql(model: Any) -> str:
@@ -366,12 +369,12 @@ async def _written_sql(model: Any) -> str:
     return _sql(session.execute.await_args.args[0])
 
 
-@pytest.mark.parametrize("model", WRITES, ids=lambda model: model.__tablename__)
+@pytest.mark.parametrize("model", WRITTEN, ids=lambda model: model.__tablename__)
 async def test_a_write_inserts_only_rows_the_table_does_not_hold_unchanged(model):
     """The insert selects only the rows with no stored twin: each key equal, each other
     column the same by `IS NOT DISTINCT FROM`, which also matches two NULLs."""
     table = model.__tablename__
-    keys, fields = WRITES[model]
+    keys, fields = _keys_and_fields(model)
     sql = await _written_sql(model)
     assert f"WHERE NOT (EXISTS (SELECT 1 FROM {table} WHERE {table}." in sql
     for key in keys:
@@ -380,12 +383,12 @@ async def test_a_write_inserts_only_rows_the_table_does_not_hold_unchanged(model
         assert f"{table}.{field} IS NOT DISTINCT FROM anon_1.{field}" in sql, field
 
 
-@pytest.mark.parametrize("model", WRITES, ids=lambda model: model.__tablename__)
+@pytest.mark.parametrize("model", WRITTEN, ids=lambda model: model.__tablename__)
 async def test_a_conflicting_row_is_updated_only_when_one_of_its_fields_differs(model):
     """On a key conflict every field is set from the proposal, and the update runs only
     when some field `IS DISTINCT FROM` it, so an identical row is left alone."""
     table = model.__tablename__
-    keys, fields = WRITES[model]
+    keys, fields = _keys_and_fields(model)
     sql = await _written_sql(model)
     assert f"ON CONFLICT ({', '.join(keys)}) DO UPDATE SET " in sql
     for field in fields:
@@ -396,6 +399,17 @@ async def test_a_conflicting_row_is_updated_only_when_one_of_its_fields_differs(
             f"{table}.{field} IS DISTINCT FROM excluded.{field}" for field in fields
         )
     )
+
+
+@pytest.mark.parametrize("model", WRITTEN, ids=lambda model: model.__tablename__)
+async def test_a_changed_row_gets_a_fresh_stamp_only_where_the_table_has_one(model):
+    """A table with a `projected_at` column restamps a changed row from the clock, which
+    the listing fingerprints read; a table without one writes no such column."""
+    sql = await _written_sql(model)
+    if "projected_at" in model.__table__.c:
+        assert " projected_at = clock_timestamp()" in sql
+    else:
+        assert "projected_at" not in sql
 
 
 #: The job lineage links `_LINKS` unions, each as its query normalised to one line.
@@ -444,6 +458,16 @@ async def test_a_lineage_read_unions_every_kind_of_link_once(link):
     await score_projection.lineage_jobs(session, [A])
     query = " ".join(session.scalars.await_args.args[0].text.split())
     assert query.count(LINKS[link]) == 1, link
+
+
+async def test_a_lineage_read_joins_its_links_by_union_and_no_other_way():
+    """The links are joined by a plain `UNION`, one fewer than the links, so a link
+    cannot be added or joined by `UNION ALL` without a row in `LINKS`."""
+    session = _linking([[]])
+    await score_projection.lineage_jobs(session, [A])
+    query = " ".join(session.scalars.await_args.args[0].text.split())
+    assert query.count(" UNION SELECT ") == len(LINKS) - 1
+    assert query.count("UNION") == len(LINKS) - 1
 
 
 async def test_a_lineage_is_walked_until_no_new_job_is_found():
