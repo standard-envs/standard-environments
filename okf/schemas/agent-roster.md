@@ -16,6 +16,7 @@ sources:
   - "packages/ge-core/src/ge_core/adapters/direct_openrouter_gateway.py"
   - "services/api/src/ge_api/routers/agents.py"
   - "services/api/src/ge_api/services/agents.py"
+  - "services/api/src/ge_api/services/agent_catalog_reads.py"
   - "services/api/src/ge_api/services/agent_verdict_rows.py"
   - "services/api/src/ge_api/db/tables/agent_verdicts.py"
   - "services/api/src/ge_api/services/own_key_catalogs.py"
@@ -376,7 +377,7 @@ metadata, because full OpenRouter rows legitimately omit it (two keys and no
 default: `model_catalog` stays the bare default, pinned by
 `test_several_openrouter_keys_without_a_default_offer_a_choice`). A catalog
 that carries `models` is written only by `_live_catalog` in
-`services/agents.py`, which always sets its freshness and timestamps. The
+`services/agent_catalog_reads.py`, which always sets its freshness and timestamps. The
 web tests serve two recorded rows (`web/src/data/__fixtures__/`): `junie` as
 `GET /agents?defer_models=true` returned it on 2026-09-30, and `aider` dumped
 from that server test with `model_dump(mode="json", exclude_unset=True)`, its

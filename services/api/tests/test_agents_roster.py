@@ -38,7 +38,7 @@ class _FakeSecretStore:
 
 
 def test_gateway_catalog_marks_only_expired_registrations_unavailable() -> None:
-    from ge_api.services.agents import _platform_gateway_catalog
+    from ge_api.services.agent_catalog_reads import _platform_gateway_catalog
     from ge_core.ports.model_gateway import CatalogModel, CatalogUnavailableReason
 
     catalog = _platform_gateway_catalog(
@@ -85,7 +85,7 @@ def _listed_catalog(provider: CredentialProvider, count: int):
 
 def test_a_catalog_with_no_search_route_is_embedded_whole() -> None:
     """Only OpenRouter can reach past a page, so no other list loses rows to one."""
-    from ge_api.services.agents import _live_catalog
+    from ge_api.services.agent_catalog_reads import _live_catalog
 
     catalog = _listed_catalog(CredentialProvider.CHEAPERINFERENCE, 332)
     read = _live_catalog(catalog, list(catalog.models))
@@ -96,7 +96,7 @@ def test_a_catalog_with_no_search_route_is_embedded_whole() -> None:
 
 def test_openrouter_keeps_its_searchable_page() -> None:
     """Search reaches OpenRouter's rows past the page, so its list stays bounded."""
-    from ge_api.services.agents import _live_catalog
+    from ge_api.services.agent_catalog_reads import _live_catalog
 
     catalog = _listed_catalog(CredentialProvider.OPENROUTER, 452)
     read = _live_catalog(catalog, list(catalog.models))
@@ -109,7 +109,7 @@ def test_openrouter_keeps_its_searchable_page() -> None:
 def test_gateway_page_holds_every_registration_and_openrouters_own_page() -> None:
     """The picker lists sources from embedded rows, so registrations never crowd
     OpenRouter out: a source with no embedded row would vanish from it."""
-    from ge_api.services.agents import _platform_gateway_catalog
+    from ge_api.services.agent_catalog_reads import _platform_gateway_catalog
 
     registered = _listed_catalog(CredentialProvider.CHEAPERINFERENCE, 332).models
     openrouter = _listed_catalog(CredentialProvider.OPENROUTER, 452)
@@ -1344,7 +1344,7 @@ def test_own_key_choices_keep_openrouters_bare_ids() -> None:
     """Review of the own-key branch (P2): an OpenRouter own-key route offered
     `openrouter/<id>`, which `ModelTarget` refuses; it offers the bare id now."""
     from ge_api.schemas import AgentModelCatalogRead, ModelCatalogState
-    from ge_api.services.agents import _own_key_choices
+    from ge_api.services.agent_catalog_reads import _own_key_choices
 
     catalog = AgentModelCatalogRead(
         state=ModelCatalogState.GATEWAY_PROVEN,
