@@ -657,6 +657,8 @@ async def test_each_refresh_queue_column_is_fed_by_its_own_task_or_job_column():
     session = _db()
     await score_projection.queue_parked_batch_trial(session, C)
     statement = session.execute.await_args.args[0]
+    # `_select_names` is private: SQLAlchemy has no public getter, and a rename
+    # fails loudly.
     fed = {
         name: (column.table.name, column.key)
         for name, column in zip(
