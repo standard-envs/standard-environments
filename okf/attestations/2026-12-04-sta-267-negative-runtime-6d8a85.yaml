@@ -1,0 +1,21 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-267-negative-runtime"
+  at: "2026-12-04T15:55:05.438177Z"
+  kind: reread
+  status: pass
+  method: "Read the leaderboard cost and runtime paragraph (the sentence this PR adds) against trial_policy.trial_runtime_seconds, score_projection._known_runtime and dataset_leaderboard.family_round_rows; searched the note for runtime, elapsed, started_at and finished_at and found no other statement the change alters. The rest of the note was not re-read."
+  details: "Adds one sentence: a trial that finished before it started reports no runtime, in the stored outcome and the leaderboard sum."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-267-negative-runtime"
+  at: "2026-12-04T15:55:08.338841Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because score_projection.py and dataset_leaderboard.py changed. Searched both notes for runtime, elapsed, started_at, finished_at and trial_outcomes columns; analyze-board.md names runtime only in task-runtime-backfill and an unrelated phase-start sentence, dataset-taxonomy-publication.md says only that a progress panel computes no runtime. Neither note's body was otherwise read."
+  details: "No statement in either note changes."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-267-negative-runtime"
+  at: "2026-12-04T15:55:08.338841Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because score_projection.py and dataset_leaderboard.py changed. Searched both notes for runtime, elapsed, started_at, finished_at and trial_outcomes columns; analyze-board.md names runtime only in task-runtime-backfill and an unrelated phase-start sentence, dataset-taxonomy-publication.md says only that a progress panel computes no runtime. Neither note's body was otherwise read."
+  details: "No statement in either note changes."

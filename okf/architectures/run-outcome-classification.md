@@ -1951,7 +1951,10 @@ the public model projection on the row (judges listed, not hashed), so identitie
 that differ only by a public option field never look identical while omitted
 credential and environment categories cannot be tested against the persisted digest. Cost and runtime are summed from the trials that
 report them and carry explicit coverage counts, so missing optional telemetry does
-not erase a valid score or masquerade as complete metadata. Ranked rows credit
+not erase a valid score or masquerade as complete metadata. A trial that finished
+before it started reports no runtime, in the stored outcome and in the leaderboard
+sum alike (`trial_policy.trial_runtime_seconds`; none of the 17,360 timed trials
+counted on 2026-12-04 finished before starting). Ranked rows credit
 contributors by `contributor_label` only; credentials, funding route, and worker
 lane are absent from them. The
 benchmark page shows this table in its Leaderboard tab and labels partial

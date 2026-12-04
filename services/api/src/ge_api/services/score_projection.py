@@ -78,6 +78,7 @@ from ge_api.services.trial_policy import (
     completed_graded_run,
     counted_trial,
     outcome_class,
+    trial_runtime_seconds,
 )
 from ge_core.harbor.attempt_outcome import NO_ANSWER, REFUSAL, SCORE_REASON_KEY
 from ge_core.models.trial import RewardStatus
@@ -248,6 +249,11 @@ def _has_reward(status: str) -> sa.ColumnElement[bool]:
     )
 
 
+def _known_runtime(seconds: Any) -> float | None:
+    """A trial's runtime as a float; unknown when missing or below zero."""
+    return float(seconds) if seconds is not None and seconds >= 0 else None
+
+
 def _root(trial_id: UUID, parents: dict[UUID, UUID | None]) -> UUID:
     """Walk regrade parents to the run a grade belongs to; a cycle stops where it
     closes, as the lineage CTE's UNION makes historical cycles converge."""
@@ -311,7 +317,6 @@ def _family_jobs(scope: Sequence[UUID] | None, family_tasks: sa.Select[Any]) -> 
 def _trial_detail(org: str, name: str, scope: Sequence[UUID] | None) -> sa.Select[Any]:
     """Every harbor trial of the family. Eligibility is joined once per job.
     Joined to the round rows in the same statement, not issued beside them."""
-    duration = sa.extract("epoch", Trial.finished_at - Trial.started_at)
     return (
         sa.select(
             Trial.trial_id,
@@ -330,7 +335,7 @@ def _trial_detail(org: str, name: str, scope: Sequence[UUID] | None) -> sa.Selec
             Trial.artifacts_digest,
             JobSubmission.output_dir,
             JobSubmission.failure_reason,
-            sa.cast(duration, sa.Float).label("runtime_seconds"),
+            sa.cast(trial_runtime_seconds(), sa.Float).label("runtime_seconds"),
             authoritative_trial(Trial).label("authoritative"),
             counted_trial(Trial).label("counted"),
             outcome_class(
@@ -471,16 +476,13 @@ async def _metric_values(
 
     def record(trial: Any, trace: Any) -> None:
         """Store what the registry extracts for one trial and its current trace."""
-        runtime = trial.runtime_seconds
         source = TrialMetricInput(
             agent_name=trial.agent_name,
             n_input_tokens=trial.n_input_tokens,
             n_cache_tokens=trial.n_cache_tokens,
             n_output_tokens=trial.n_output_tokens,
             cost_usd=trial.cost_usd,
-            runtime_seconds=float(runtime)
-            if runtime is not None and runtime >= 0
-            else None,
+            runtime_seconds=_known_runtime(trial.runtime_seconds),
             harbor_payload=trial.harbor_payload,
             job_trial_count=job_trials.get(trial.job_id, 1),
             rewards=[
@@ -567,7 +569,6 @@ async def compute_family(
         # Order, root and run metrics are lineage facts both sets carry alike.
         ranked = eligible.get(trial.trial_id) or ungraded.get(trial.trial_id)
         root = _root(trial.trial_id, parents)
-        runtime = trial.runtime_seconds
         outcomes[trial.trial_id] = {
             "trial_id": trial.trial_id,
             "job_id": trial.job_id,
@@ -601,7 +602,7 @@ async def compute_family(
             "root_finished_at": ranked.root_finished_at if ranked else None,
             "finished_at": trial.finished_at,
             "cost_usd": trial.cost_usd,
-            "runtime_seconds": float(runtime) if runtime is not None else None,
+            "runtime_seconds": _known_runtime(trial.runtime_seconds),
             "is_imported": bool(ranked.is_imported) if ranked else None,
             "attempt_count": ranked.attempt_count if ranked else None,
             **{
