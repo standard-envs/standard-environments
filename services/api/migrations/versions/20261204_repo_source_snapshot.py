@@ -18,6 +18,8 @@ def upgrade() -> None:
         "repo_sources",
         sa.Column("snapshot", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
     )
+    op.create_index("ix_repo_sources_github_repo", "repo_sources", ["github_repo_id"])
+    op.create_index("ix_repo_sources_installation", "repo_sources", ["installation_id"])
     op.add_column(
         "repo_sources",
         sa.Column(
@@ -33,3 +35,5 @@ def downgrade() -> None:
     """Drop the stored snapshot and its invalidation time."""
     op.drop_column("repo_sources", "snapshot_stale_at")
     op.drop_column("repo_sources", "snapshot")
+    op.drop_index("ix_repo_sources_installation", table_name="repo_sources")
+    op.drop_index("ix_repo_sources_github_repo", table_name="repo_sources")

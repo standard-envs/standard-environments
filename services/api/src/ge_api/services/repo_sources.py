@@ -6,11 +6,12 @@ from dataclasses import dataclass
 from datetime import timedelta
 from hashlib import sha256
 from pathlib import PurePosixPath
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import GithubInstallationGrant, RepoBenchmark, RepoSource
@@ -506,6 +507,13 @@ async def mark_snapshot_stale(
     return list((await session.scalars(statement)).all())
 
 
+def headline_report(reports: list[ManifestReport]) -> ManifestReport:
+    """The report whose status and reason headline a read."""
+    only = reports[0] if len(reports) == 1 else None
+    found = next((report for report in reports if report.status == "found"), None)
+    return only or found or reports[0]
+
+
 def snapshot_of(reports: list[ManifestReport]) -> dict[str, Any]:
     """The default branch's sets as the response and stored snapshot show them."""
     sets = [
@@ -522,22 +530,13 @@ def snapshot_of(reports: list[ManifestReport]) -> dict[str, Any]:
     ]
     only = reports[0] if len(reports) == 1 else None
     found = next((report for report in reports if report.status == "found"), None)
-    headline = only or found or reports[0]
+    headline = headline_report(reports)
     return {
         "status": headline.status,
         "commit": reports[0].commit,
         "reason": headline.reason if only or found is None else None,
         "sets": sets,
     }
-
-
-def store_snapshot(
-    source: RepoSource, reports: list[ManifestReport], stale_at: object
-) -> None:
-    """Store the sets; clear the stale marker only when no event replaced it."""
-    source.snapshot = snapshot_of(reports)
-    if source.snapshot_stale_at == stale_at:
-        source.snapshot_stale_at = None
 
 
 async def load_repo_source_by_id(session: AsyncSession, source_id: UUID) -> RepoSource:
@@ -565,7 +564,27 @@ async def read_sets(
     else:
         reports = await eval_sets(source, github, token, ref or source.default_branch)
     if ref is None:
-        store_snapshot(source, reports, stale_at)
+        payload = snapshot_of(reports)
+        cleared = cast(
+            CursorResult[Any],
+            await session.execute(
+                sa.update(RepoSource)
+                .where(
+                    RepoSource.source_id == source.source_id,
+                    RepoSource.snapshot_stale_at.is_not_distinct_from(stale_at),
+                )
+                .values(snapshot=payload, snapshot_stale_at=None)
+            ),
+        )
+        source.snapshot = payload
+        if cleared.rowcount:
+            source.snapshot_stale_at = None
+        else:
+            await session.execute(
+                sa.update(RepoSource)
+                .where(RepoSource.source_id == source.source_id)
+                .values(snapshot=payload)
+            )
         await session.flush()
     return reports
 

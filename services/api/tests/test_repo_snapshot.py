@@ -28,9 +28,12 @@ def _reports() -> list[ManifestReport]:
     return [ManifestReport("found", "abc123", path="evals/one/se.toml")]
 
 
-def _session() -> SimpleNamespace:
-    """A session that records flushes without a database."""
-    return SimpleNamespace(flush=AsyncMock())
+def _session(rowcount: int = 1) -> SimpleNamespace:
+    """A session whose conditional update reports *rowcount* without a database."""
+    return SimpleNamespace(
+        flush=AsyncMock(),
+        execute=AsyncMock(return_value=SimpleNamespace(rowcount=rowcount)),
+    )
 
 
 @pytest.mark.anyio
@@ -56,6 +59,7 @@ async def test_default_branch_read_stores_the_snapshot(monkeypatch) -> None:
         ],
     }
     assert source.snapshot_stale_at is None
+    session.execute.assert_awaited()
     session.flush.assert_awaited_once()
 
 
@@ -76,7 +80,7 @@ async def test_explicit_ref_read_stores_nothing(monkeypatch) -> None:
 @pytest.mark.anyio
 async def test_event_during_the_read_keeps_the_snapshot_stale(monkeypatch) -> None:
     """A webhook that marks the row while GitHub is being read is not cleared."""
-    source, session = _source(), _session()
+    source, session = _source(), _session(rowcount=0)
     newer = datetime(2026, 12, 4, 12, 5, tzinfo=UTC)
 
     async def read(*_args, **_kwargs):

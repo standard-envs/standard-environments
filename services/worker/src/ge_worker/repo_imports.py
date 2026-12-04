@@ -130,7 +130,7 @@ class RepoImportActivities:
 
     def all(self) -> list[Callable[..., Any]]:
         """Every activity, for the control queue's worker."""
-        return [self.pending, self.blobs, self.task, self.finish]
+        return [self.pending, self.blobs, self.task, self.finish, self.snapshot]
 
 
 def _github_wait(headers: Mapping[str, str]) -> timedelta | None:

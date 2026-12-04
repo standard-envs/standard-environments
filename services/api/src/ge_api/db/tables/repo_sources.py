@@ -62,6 +62,8 @@ class RepoSource(Base):
         ),
         sa.CheckConstraint(MANIFEST_PATH_RELATIVE, name="manifest_path_relative"),
         sa.Index("ix_repo_sources_owner_created", "owner_id", "created_at"),
+        sa.Index("ix_repo_sources_github_repo", "github_repo_id"),
+        sa.Index("ix_repo_sources_installation", "installation_id"),
     )
 
     source_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid4)

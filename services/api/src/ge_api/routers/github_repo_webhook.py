@@ -22,11 +22,12 @@ async def repo_source_webhook(
 ) -> Response:
     """Verify the delivery before any database read, then refresh what it names."""
     secret = api.repo_sources_webhook_secret
-    if secret is None:
+    secret_value = secret.get_secret_value() if secret is not None else ""
+    if not secret_value:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
     body = await request.body()
     if not signature_matches(
-        secret.get_secret_value(), request.headers.get("x-hub-signature-256", ""), body
+        secret_value, request.headers.get("x-hub-signature-256", ""), body
     ):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid signature")
     try:

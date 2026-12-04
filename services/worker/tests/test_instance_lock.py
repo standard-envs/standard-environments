@@ -357,6 +357,7 @@ def test_imports_get_their_own_capped_worker(monkeypatch) -> None:
     control worker's; control keeps them registered so a run in flight drains."""
     from ge_worker.settings import WorkerSettings
     from ge_worker.workflows.repo_import import RepoImportWorkflow
+    from ge_worker.workflows.repo_snapshot import RepoSnapshotWorkflow
 
     built: dict[str, dict] = {}
     monkeypatch.setattr(
@@ -379,7 +380,7 @@ def test_imports_get_their_own_capped_worker(monkeypatch) -> None:
     for scope, queue in (("control", "c"), ("imports", "i")):
         worker_main._worker(None, scope, queue, NoJobs(), settings, [read_folder])
 
-    assert built["i"]["workflows"] == [RepoImportWorkflow]
+    assert built["i"]["workflows"] == [RepoImportWorkflow, RepoSnapshotWorkflow]
     assert built["i"]["activities"] == [read_folder]
     assert built["i"]["max_concurrent_activities"] == 7
     assert RepoImportWorkflow in built["c"]["workflows"]

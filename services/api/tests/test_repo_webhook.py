@@ -34,7 +34,6 @@ def _client(secret: str | None, mark, start) -> AsyncClient:
     )
     app.dependency_overrides[get_session] = lambda: session
     app.dependency_overrides[get_repo_snapshot_starter] = lambda: start
-    github_repo_webhook.mark_snapshot_stale = mark
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
 
 
@@ -42,6 +41,7 @@ def _client(secret: str | None, mark, start) -> AsyncClient:
 async def test_unset_secret_answers_404(monkeypatch) -> None:
     """Without the App's secret the route does not exist."""
     mark, start = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(github_repo_webhook, "mark_snapshot_stale", mark)
     async with _client(None, mark, start) as client:
         response = await client.post("/repo-sources/github/webhook", content=b"{}")
     assert response.status_code == 404
@@ -53,6 +53,7 @@ async def test_unset_secret_answers_404(monkeypatch) -> None:
 async def test_bad_signature_is_refused_before_any_read(monkeypatch) -> None:
     """A wrong signature is 401 and the row marker is never called."""
     mark, start = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(github_repo_webhook, "mark_snapshot_stale", mark)
     body = (
         b'{"repository": {"id": 7, "default_branch": "main"}, "ref": "refs/heads/main"}'
     )
@@ -68,9 +69,10 @@ async def test_bad_signature_is_refused_before_any_read(monkeypatch) -> None:
 
 
 @pytest.mark.anyio
-async def test_verified_push_marks_and_starts_the_refresh() -> None:
+async def test_verified_push_marks_and_starts_the_refresh(monkeypatch) -> None:
     """A signed default-branch push marks its row and starts one refresh."""
     mark, start = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(github_repo_webhook, "mark_snapshot_stale", mark)
     source_id = uuid4()
     mark.return_value = [source_id]
     body = json.dumps(
@@ -107,3 +109,14 @@ def test_event_ids_cover_push_repository_and_installation() -> None:
     assert snapshot_event_ids("installation", installation) == ([], [99])
     assert snapshot_event_ids("installation_repositories", installation) == ([], [99])
     assert snapshot_event_ids("issues", {}) == ([], [])
+
+
+@pytest.mark.anyio
+async def test_empty_secret_answers_404(monkeypatch) -> None:
+    """An empty environment value is unconfigured, not an empty signing key."""
+    mark, start = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(github_repo_webhook, "mark_snapshot_stale", mark)
+    async with _client("", mark, start) as client:
+        response = await client.post("/repo-sources/github/webhook", content=b"{}")
+    assert response.status_code == 404
+    mark.assert_not_awaited()
