@@ -22,6 +22,7 @@ from typing import Any
 import httpx
 from harbor.agents.installed.langgraph import LangGraph
 
+from ge_core import plugin_exec
 from ge_core.config import GcpBatchSettings
 from ge_core.gcp_batch.machine_types import machine_vcpus
 from ge_core.gcp_batch.shape import room_mib
@@ -334,15 +335,18 @@ def settings(b: dict[str, Any], case: dict[str, Any], slug: str) -> Replay:
 
 
 def compose(b: dict[str, Any]) -> str:
-    """`main` mounts the sidecar's volumes read-only and reaches it by alias; start.sh waits for the certificate."""
+    """`main` mounts the sidecar's volumes read-only and reaches it by alias; start.sh waits for the certificate.
+    `main` runs under Docker's init, which reaps orphans, exactly when the Batch lane's `docker run` of a role does."""
     aliases = "\n".join(f"          - {host}" for host in world.hosts())
     trust, keys = sidecar.TRUST, sidecar.KEYS
+    lane = plugin_exec._docker(["true"], home=Path("/"), env={}, image="", egress=False)
+    init = "    init: true\n" if "--init" in lane else ""
     return f"""# harbor-canary GUID {b["canary"]}
 # `main` mounts the world's authority and the job's key read-only, and waits for the certificate in start.sh.
 # Named volumes have no options, as the platform requires; each trial is its own Compose project.
 services:
   main:
-    volumes:
+{init}    volumes:
       - {trust.name}:{trust}:ro
       - {keys.name}:{keys}:ro
 

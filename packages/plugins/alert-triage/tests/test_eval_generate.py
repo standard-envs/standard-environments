@@ -131,6 +131,22 @@ def test_a_larger_lane_vm_sizes_main_to_it(monkeypatch: pytest.MonkeyPatch) -> N
     assert (environment["cpus"], environment["memory_mb"]) == (8, 30720)
 
 
+@pytest.mark.parametrize("init", [True, False])
+def test_main_runs_under_docker_init_exactly_when_the_lane_runs_a_role_under_it(
+    monkeypatch: pytest.MonkeyPatch, init: bool
+) -> None:
+    """`main` asks Compose for Docker's init exactly when the Batch lane's `docker run` of a role passes `--init`,
+    so an orphan the gate kills is reaped as it is on the lane."""
+
+    def launch(argv: list[str], **_: Any) -> list[str]:
+        """A stand-in for the lane's `docker run` of *argv*, with or without `--init`."""
+        return ["docker", "run", "--rm", *(["--init"] if init else []), "image", *argv[1:]]
+
+    monkeypatch.setattr("ge_core.plugin_exec._docker", launch)
+    main = yaml.safe_load(generate.compose(tomllib.loads(generate.BUNDLE.read_text())))["services"]["main"]
+    assert main.get("init", False) is init
+
+
 def test_start_sh_starts_the_gates_postgres_as_root_before_the_agent_is_ready() -> None:
     """`start.sh` runs as root: `start-test-postgres` runs there after the opening driver and before the file the
     healthcheck waits on, so the agent's own call in the gate setup finds the cluster up."""
