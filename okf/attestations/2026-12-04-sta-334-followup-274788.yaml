@@ -5,12 +5,6 @@
   status: pass
   method: "Read the See more paragraph on the picked term (the tiles' parts, the folds, and which tiles hide) against analysis-more.ts as changed in this PR, and usage_totals in services/api/src/ge_api/services/analyze_stats.py for the total-tokens rule it keeps; the rest of the note was not read."
   details: "A tile hides once each of its own measures has no figure; an empty shown part asks for the tile's other parts"
-- note: "okf/runbooks/main-vm.md"
-  by: "claude/sta-334-followup"
-  at: "2026-12-04T02:57:53.762563Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: searched each note for bytask, See more, analysis-more, picked term and By task; the only See more text, main-vm.md line 283 (every See more tile follows the term picked in Analysis), is unchanged by this diff, and analyze-board's By task is the app's Analyze board. The rest of each note was not read."
 - note: "okf/architectures/analyze-board.md"
   by: "claude/sta-334-followup"
   at: "2026-12-04T02:57:53.762563Z"
