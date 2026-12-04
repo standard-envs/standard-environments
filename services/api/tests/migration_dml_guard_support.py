@@ -7,327 +7,19 @@ import io
 import re
 import tokenize
 from collections.abc import Iterator
-from datetime import date
-from pathlib import Path
 
-API_ROOT = Path(__file__).resolve().parents[1]
-
-_TOP_LEVEL_DML = re.compile(
-    r"^\s*(?:(?:INSERT|UPDATE|DELETE|MERGE|TRUNCATE|COPY|DO|CALL"
-    r"|REFRESH\s+MATERIALIZED)\b"
-    r"|CREATE\s+(?:TEMP(?:ORARY)?\s+|UNLOGGED\s+)?TABLE\b.*\bAS\s+\(*\s*"
-    r"(?:SELECT|WITH|VALUES|TABLE)\b"
-    r"|ALTER\s+TABLE\b.*\bUSING\b"
-    r"|SELECT\b.*(?:\bINTO\b|\b[A-Za-z_]\w*\s*\()"
-    r"|EXPLAIN\b.*\bANALYZE\b"
-    r"|PREPARE\b|EXECUTE\b"
-    r"|WITH\b.*\b(?:INSERT|UPDATE|DELETE|MERGE|"
-    r"SELECT\b.*(?:\bINTO\b|\b[A-Za-z_]\w*\s*\()))",
-    re.IGNORECASE | re.DOTALL,
+from migration_dml_guard_sql import (
+    SqlVal,
+    has_val_top_level_dml,
+    strip_sql_non_top_level,
 )
+
+SqlEnv = dict[str, SqlVal]
+
 _BOUNDED_COMMENT = re.compile(r"^#\s*bounded:\s*\S", re.IGNORECASE)
-ALLOWLIST_CUTOFF = date(2026, 12, 4)
-_DOLLAR_TAG = re.compile(r"\$[A-Za-z_0-9]*\$")
 _CHECKED_METHODS = frozenset(
     {"execute", "exec_driver_sql", "bulk_insert", "scalar", "scalars"}
 )
-
-# Pre-existing migrations from on/before 2026-12-04 pinned by exact count.
-_DATED_MIGRATION_DML_ALLOWLIST: dict[str, tuple[str, int]] = {
-    "20260817_2200_007_task_visibility_and_lineage.py": ("2026-12-04", 1),
-    "20260818_0130_017_image_origin.py": ("2026-12-04", 3),
-    "20260818_1000_101_job_credential_roles.py": ("2026-12-04", 2),
-    "20260818_1100_022_job_env_security_sweep.py": ("2026-12-04", 4),
-    "20260818_1230_016_reward_errors.py": ("2026-12-04", 1),
-    "20260818_1400_021_gate_batch.py": ("2026-12-04", 1),
-    "20260819_1200_110_diagnostics_store.py": ("2026-12-04", 2),
-    "20260820_1400_103_trial_provenance_and_submission_target.py": ("2026-12-04", 2),
-    "20260820_1900_103_submission_gate_evidence.py": ("2026-12-04", 1),
-    "20260821_0000_108_draft_gate_subject.py": ("2026-12-04", 4),
-    "20260821_0500_108_draft_quality_checks.py": ("2026-12-04", 2),
-    "20260821_0900_108_draft_review_approval.py": ("2026-12-04", 1),
-    "20260821_1800_109_fork_drafts.py": ("2026-12-04", 1),
-    "20260823_1700_118_openrouter_provider.py": ("2026-12-04", 1),
-    "20260823_1800_118_model_routes.py": ("2026-12-04", 1),
-    "20260825_0100_116_canonical_dataset_publication.py": ("2026-12-04", 1),
-    "20260825_0200_116_private_apps_and_import_attempts.py": ("2026-12-04", 2),
-    "20260826_0100_125_antigravity_provider.py": ("2026-12-04", 1),
-    "20260826_0200_125_agy_judge_selector.py": ("2026-12-04", 1),
-    "20260827_0100_126_judge_model_surface.py": ("2026-12-04", 1),
-    "20260827_0200_127_provider_llm_judge.py": ("2026-12-04", 1),
-    "20260827_0300_128_codex_catalog_models.py": ("2026-12-04", 1),
-    "20260827_0400_135_task_quality_checks.py": ("2026-12-04", 1),
-    "20260827_0500_136_canary_is_provenance.py": ("2026-12-04", 1),
-    "20260827_0600_142_cost_measurement_source.py": ("2026-12-04", 1),
-    "20260828_0000_145_codex_judge_effort.py": ("2026-12-04", 3),
-    "20260828_0100_148_dataset_source_metadata.py": ("2026-12-04", 3),
-    "20260828_0300_150_dataset_content_authority.py": ("2026-12-04", 1),
-    "20260828_0400_151_task_taxonomy.py": ("2026-12-04", 3),
-    "20260828_0600_154_asi_bench_source_dates.py": ("2026-12-04", 1),
-    "20260828_0700_155_analysis_task_attribution.py": ("2026-12-04", 4),
-    "20260828_0800_153_gate_quality_credential.py": ("2026-12-04", 1),
-    "20260829_0400_157_dataset_admission_identity.py": ("2026-12-04", 1),
-    "20260831_0200_159_source_publication_dates.py": ("2026-12-04", 1),
-    "20260831_0600_154_attempt_slots.py": ("2026-12-04", 4),
-    "20260831_0630_154_attempt_execution_lineage.py": ("2026-12-04", 4),
-    "20260901_0300_152_anthropic_gateway_protocol.py": ("2026-12-04", 1),
-    "20260902_1200_144_self_hosted_endpoints.py": ("2026-12-04", 1),
-    "20260902_1300_144_gateway_judge_model.py": ("2026-12-04", 1),
-    "20260903_0200_232_claude_live_oauth_catalog.py": ("2026-12-04", 2),
-    "20260905_0100_workos_identity_lifecycle.py": ("2026-12-04", 1),
-    "20260905_0200_aws_execution_fanout.py": ("2026-12-04", 1),
-    "20260905_1200_182_capacity_retry_policy.py": ("2026-12-04", 1),
-    "20260909_0100_aws_allocation_slot_active_index.py": ("2026-12-04", 2),
-    "20260915_self_hosted_kinds_and_declared_quantization.py": ("2026-12-04", 1),
-    "20260917_425_cheaperinference_judge.py": ("2026-12-04", 1),
-    "20260918_445_operator_platform_failure_retry.py": ("2026-12-04", 1),
-    "20260922_456_controlled_task_taxonomy.py": ("2026-12-04", 3),
-    "20260922_460_deepseek_provider.py": ("2026-12-04", 1),
-    "20260922_461_user_spend_cap.py": ("2026-12-04", 1),
-    "20260922_462_agy_live_catalog.py": ("2026-12-04", 3),
-    "20260923_harness_version_targets.py": ("2026-12-04", 1),
-    "20260924_0100_taxonomy_rollout_operation.py": ("2026-12-04", 1),
-    "20260925_invite_dev_role.py": ("2026-12-04", 1),
-    "20260925_temporal_job_execution.py": ("2026-12-04", 7),
-    "20260928_benchmark_imports_accepted.py": ("2026-12-04", 2),
-    "20260930_custom_benchmarks.py": ("2026-12-04", 2),
-    "20261001_runner_image_preparation.py": ("2026-12-04", 3),
-    "20261001_skill2env.py": ("2026-12-04", 3),
-    "20261002_0100_retire_aws_batch.py": ("2026-12-04", 2),
-    "20261002_agy_base_effort.py": ("2026-12-04", 1),
-    "20261003_runner_preparation_policy.py": ("2026-12-04", 1),
-    "20261005_gateway_login_models.py": ("2026-12-04", 2),
-    "20261006_self_hosted_route_entry.py": ("2026-12-04", 1),
-    "20261007_huggingface_compute_credential.py": ("2026-12-04", 1),
-    "20261007_operator_retry_no_spend_ceiling.py": ("2026-12-04", 1),
-    "20261007_user_profile_columns.py": ("2026-12-04", 2),
-    "20261008_round_identity_without_judge.py": ("2026-12-04", 4),
-    "20261010_analyses_targets.py": ("2026-12-04", 4),
-    "20261011_plugin_runs.py": ("2026-12-04", 1),
-    "20261011_task_listing_indexes.py": ("2026-12-04", 1),
-    "20261012_analysis_previous.py": ("2026-12-04", 1),
-    "20261012_draft_delete_triggers.py": ("2026-12-04", 4),
-    "20261014_skill_refinement.py": ("2026-12-04", 1),
-    "20261016_benchmark_shares.py": ("2026-12-04", 1),
-    "20261018_compute_usage_books.py": ("2026-12-04", 2),
-    "20261018_sync_reads.py": ("2026-12-04", 3),
-    "20261018_xai_provider.py": ("2026-12-04", 1),
-    "20261019_comparison_reads.py": ("2026-12-04", 5),
-    "20261020_score_projection.py": ("2026-12-04", 3),
-    "20261020_trial_metric_values.py": ("2026-12-04", 4),
-    "20261021_stored_leaderboard_reads.py": ("2026-12-04", 6),
-    "20261022_in_transaction_scores.py": ("2026-12-04", 9),
-    "20261022_own_key_provider_upstreams.py": ("2026-12-04", 1),
-    "20261023_additional_gradings.py": ("2026-12-04", 1),
-    "20261023_analyze_group_stats.py": ("2026-12-04", 2),
-    "20261025_count_graded_trials.py": ("2026-12-04", 2),
-    "20261025_void_trial_retry.py": ("2026-12-04", 2),
-    "20261027_grader_failure_reasons.py": ("2026-12-04", 1),
-    "20261027_public_analyze_boards.py": ("2026-12-04", 4),
-    "20261027_stored_leaderboard_page.py": ("2026-12-04", 3),
-    "20261028_analyze_board_parts.py": ("2026-12-04", 2),
-    "20261028_dataset_group_boards.py": ("2026-12-04", 2),
-    "20261028_grader_keys_span_tasks.py": ("2026-12-04", 1),
-    "20261028_leaderboard_groups_table.py": ("2026-12-04", 2),
-    "20261028_reward_is_a_mean.py": ("2026-12-04", 6),
-    "20261030_look_at.py": ("2026-12-04", 2),
-    "20261030_stored_flag_follows_mark.py": ("2026-12-04", 3),
-    "20261031_fork_versions_keep_lineage.py": ("2026-12-04", 1),
-    "20261031_proposal_kind.py": ("2026-12-04", 1),
-    "20261031_round_identity_without_credential.py": ("2026-12-04", 3),
-    "20261101_campaign_filling.py": ("2026-12-04", 2),
-    "20261101_no_answer_counts.py": ("2026-12-04", 2),
-    "20261101_review_across_groups.py": ("2026-12-04", 5),
-    "20261102_model_boards_compared_cohort.py": ("2026-12-04", 3),
-    "20261102_model_setup_boards.py": ("2026-12-04", 7),
-    "20261102_review_across_versions.py": ("2026-12-04", 5),
-    "20261102_site_counts.py": ("2026-12-04", 3),
-    "20261102_site_counts_notify.py": ("2026-12-04", 1),
-    "20261103_cancelled_trial_retry.py": ("2026-12-04", 2),
-    "20261103_catalog_source_dates.py": ("2026-12-04", 2),
-    "20261103_live_changes_notify.py": ("2026-12-04", 6),
-    "20261103_trial_failure_class.py": ("2026-12-04", 2),
-    "20261104_se_toml_manifest_paths.py": ("2026-12-04", 3),
-    "20261105_custom_benchmark_publication.py": ("2026-12-04", 1),
-    "20261105_live_activity_notify.py": ("2026-12-04", 4),
-    "20261105_task_qa_commands.py": ("2026-12-04", 2),
-    "20261106_campaign_custom_benchmarks.py": ("2026-12-04", 1),
-    "20261106_dataset_stored_pages.py": ("2026-12-04", 2),
-    "20261106_live_user_runs.py": ("2026-12-04", 1),
-    "20261106_run_group_summaries.py": ("2026-12-04", 10),
-    "20261106_score_insert_rows_defer.py": ("2026-12-04", 2),
-    "20261106_studio_in_use_wakes.py": ("2026-12-04", 1),
-    "20261106_zero_publication_revision.py": ("2026-12-04", 3),
-    "20261107_analysis_events.py": ("2026-12-04", 1),
-    "20261107_drop_studio_progress.py": ("2026-12-04", 1),
-    "20261107_live_job_stage.py": ("2026-12-04", 1),
-    "20261107_live_leaderboard_pages.py": ("2026-12-04", 3),
-    "20261107_watch_visibility_and_share_edit.py": ("2026-12-04", 2),
-    "20261108_plugin_roles.py": ("2026-12-04", 2),
-    "20261108_user_plugin_picks.py": ("2026-12-04", 2),
-    "20261109_analysis_event_issue.py": ("2026-12-04", 1),
-    "20261109_catalog_search.py": ("2026-12-04", 2),
-    "20261109_one_se_key.py": ("2026-12-04", 6),
-    "20261109_own_key_judges.py": ("2026-12-04", 1),
-    "20261110_gateway_call_records.py": ("2026-12-04", 1),
-    "20261110_judge_effort.py": ("2026-12-04", 2),
-    "20261111_admin_keys_and_usage_reads.py": ("2026-12-04", 1),
-    "20261111_harbor_check_runs.py": ("2026-12-04", 3),
-    "20261112_board_mark_changes_column.py": ("2026-12-04", 1),
-    "20261112_flag_triggers_read_queue_by_family.py": ("2026-12-04", 2),
-    "20261113_trial_evaluation_config_unrecorded.py": ("2026-12-04", 1),
-    "20261114_campaign_newer_version_asks.py": ("2026-12-04", 7),
-    "20261114_compute_usage_stored_reads.py": ("2026-12-04", 4),
-    "20261114_live_run_group_retry.py": ("2026-12-04", 6),
-    "20261114_run_list_rows.py": ("2026-12-04", 3),
-    "20261114_serving_provider_calls_only.py": ("2026-12-04", 1),
-    "20261114_summary_ask_provider_phases.py": ("2026-12-04", 13),
-    "20261115_retry_state_missed_wakes.py": ("2026-12-04", 10),
-    "20261116_cursor_provider.py": ("2026-12-04", 1),
-    "20261117_draft_source_harbor_content.py": ("2026-12-04", 2),
-    "20261117_user_cli_model_groups.py": ("2026-12-04", 2),
-    "20261119_gateway_call_record_trace_fields.py": ("2026-12-04", 1),
-    "20261119_se_key_access_minted_at.py": ("2026-12-04", 1),
-    "20261120_muse_provider.py": ("2026-12-04", 1),
-    "20261121_skill2env_retire_live_jobs.py": ("2026-12-04", 4),
-    "20261121_user_cli_models_per_key.py": ("2026-12-04", 1),
-    "20261122_live_credentials.py": ("2026-12-04", 2),
-    "20261122_replacement_failure_messages.py": ("2026-12-04", 2),
-    "20261122_restore_owner_failure_messages.py": ("2026-12-04", 2),
-    "20261122_retry_watch_source_proof.py": ("2026-12-04", 4),
-    "20261122_trial_outcome_refusal.py": ("2026-12-04", 1),
-    "20261123_stamp_generated_origin.py": ("2026-12-04", 4),
-    "20261125_campaigns_take_added_members.py": ("2026-12-04", 1),
-    "20261126_benchmark_publish_marks_boards.py": ("2026-12-04", 4),
-    "20261126_benchmark_share_marks_boards.py": ("2026-12-04", 3),
-    "20261126_heal_holed_group_boards.py": ("2026-12-04", 1),
-    "20261126_task_share_marks_boards.py": ("2026-12-04", 3),
-    "20261127_live_rounds_header_built.py": ("2026-12-04", 4),
-    "20261127_pg_stat_statements.py": ("2026-12-04", 2),
-    "20261127_round_registry_marks.py": ("2026-12-04", 1),
-    "20261127_run_group_trial_visibility.py": ("2026-12-04", 6),
-    "20261127_score_cost_authority.py": ("2026-12-04", 2),
-    "20261127_slot_regrade_newer_version.py": ("2026-12-04", 2),
-    "20261128_drop_effort_count_check.py": ("2026-12-04", 1),
-    "20261128_drop_length_checks.py": ("2026-12-04", 3),
-    "20261128_one_unfinished_dataset_run.py": ("2026-12-04", 2),
-    "20261128_run_list_ask_jit_off.py": ("2026-12-04", 1),
-    "20261128_trialless_group_visibility_asks.py": ("2026-12-04", 4),
-    "20261128_user_permissions.py": ("2026-12-04", 4),
-    "20261129_catalog_search_community.py": ("2026-12-04", 2),
-    "20261129_open_benchmark_key.py": ("2026-12-04", 5),
-    "20261129_task_keys.py": ("2026-12-04", 6),
-    "20261129_watch_unrecognized_quantization.py": ("2026-12-04", 1),
-    "20261130_analyze_board_keys.py": ("2026-12-04", 2),
-    "20261130_analyze_page_keys.py": ("2026-12-04", 2),
-    "20261130_campaign_keys.py": ("2026-12-04", 9),
-    "20261130_confirmed_server_kind.py": ("2026-12-04", 1),
-    "20261130_custom_benchmark_header_zero.py": ("2026-12-04", 16),
-    "20261130_keep_display_transcripts.py": ("2026-12-04", 1),
-    "20261130_live_improvement_issues.py": ("2026-12-04", 6),
-    "20261130_unvouched_generic_kind.py": ("2026-12-04", 2),
-    "20261201_account_profile_rows.py": ("2026-12-04", 1),
-    "20261201_custom_benchmark_behind_forks.py": ("2026-12-04", 5),
-    "20261201_gateway_call_deletion.py": ("2026-12-04", 1),
-    "20261201_leaderboard_totals_attempts.py": ("2026-12-04", 2),
-    "20261201_rename_skill_refinement_plugin.py": ("2026-12-04", 4),
-    "20261201_requeue_refused_regrade_transcripts.py": ("2026-12-04", 1),
-    "20261201_run_group_failure_trace_asks.py": ("2026-12-04", 1),
-    "20261201_sta110_board_cleanup.py": ("2026-12-04", 4),
-    "20261202_activity_counts.py": ("2026-12-04", 3),
-    "20261202_benchmark_access_marks_boards.py": ("2026-12-04", 7),
-    "20261202_campaign_viewers.py": ("2026-12-04", 2),
-    "20261202_compute_usage_month_views.py": ("2026-12-04", 5),
-    "20261202_credential_usage_identity.py": ("2026-12-04", 2),
-    "20261202_credential_vault_zero.py": ("2026-12-04", 1),
-    "20261202_leaderboard_totals_sparse_creators.py": ("2026-12-04", 2),
-    "20261202_people_directory.py": ("2026-12-04", 5),
-    "20261202_people_snapshot_order.py": ("2026-12-04", 2),
-    "20261202_publication_is_current.py": ("2026-12-04", 1),
-    "20261202_shared_library_ranking.py": ("2026-12-04", 1),
-    "20261202_vault_endpoint_rows.py": ("2026-12-04", 2),
-    "20261203_agent_verdicts.py": ("2026-12-04", 3),
-    "20261203_benchmark_facet_counts.py": ("2026-12-04", 1),
-    "20261203_canonical_task_counts.py": ("2026-12-04", 1),
-    "20261203_canonical_task_members.py": ("2026-12-04", 1),
-    "20261203_compute_usage_attempt_views.py": ("2026-12-04", 1),
-    "20261203_organizations.py": ("2026-12-04", 4),
-    "20261203_organizations_launch_cols.py": ("2026-12-04", 4),
-    "20261203_vault_endpoint_label.py": ("2026-12-04", 3),
-    "20261204_canonical_member_statement_triggers.py": ("2026-12-04", 2),
-    "20261204_custom_benchmark_task_members.py": ("2026-12-04", 1),
-    "20261204_vault_endpoint_label_only.py": ("2026-12-04", 4),
-}
-
-
-def _scan_quoted_span(sql: str, idx: int, quote: str) -> int | None:
-    """Scan past a single- or double-quoted SQL span; return end index or None."""
-    idx += 1
-    length = len(sql)
-    while idx < length:
-        if sql[idx] == quote:
-            if idx + 1 < length and sql[idx + 1] == quote:
-                idx += 2
-            else:
-                return idx + 1
-        else:
-            idx += 1
-    return None
-
-
-def _strip_sql_non_top_level(sql: str) -> str | None:
-    """Strip comments, quoted spans, and dollar quotes; return None if unclosed."""
-    out: list[str] = []
-    idx, length = 0, len(sql)
-    while idx < length:
-        if sql.startswith("--", idx):
-            end = sql.find("\n", idx)
-            idx = length if end == -1 else end
-            continue
-        if sql.startswith("/*", idx):
-            depth, idx = 1, idx + 2
-            while idx < length and depth > 0:
-                if sql.startswith("/*", idx):
-                    depth, idx = depth + 1, idx + 2
-                elif sql.startswith("*/", idx):
-                    depth, idx = depth - 1, idx + 2
-                else:
-                    idx += 1
-            if depth != 0:
-                return None
-            out.append(" ")
-            continue
-        if sql[idx] in {"'", '"'}:
-            quote = sql[idx]
-            span_end = _scan_quoted_span(sql, idx, quote)
-            if span_end is None:
-                return None
-            idx = span_end
-            out.append(" _ident_ " if quote == '"' else " ")
-            continue
-        if (
-            sql[idx] == "$"
-            and (idx == 0 or not (sql[idx - 1].isalnum() or sql[idx - 1] in {"_", "$"}))
-            and (tag_m := _DOLLAR_TAG.match(sql, idx))
-        ):
-            tag = tag_m.group(0)
-            close = sql.find(tag, tag_m.end())
-            if close == -1:
-                return None
-            idx = close + len(tag)
-            out.append(" ")
-            continue
-        out.append(sql[idx])
-        idx += 1
-    return "".join(out)
-
-
-def _has_top_level_dml(sql: str) -> bool:
-    """Return True when SQL runs top-level DML, calls, EXPLAIN ANALYZE, or unclosed."""
-    cleaned = _strip_sql_non_top_level(sql)
-    if cleaned is None:
-        return True
-    return any(_TOP_LEVEL_DML.match(stmt) for stmt in cleaned.split(";"))
 
 
 def _bounded_comment_lines(source: str) -> set[int]:
@@ -377,14 +69,39 @@ def _call_has_bounded_marker(
     )
 
 
-def _eval_str_dict(node: ast.Dict, env: dict[str, str]) -> dict[str, str] | None:
+def _flatten_sql_vals(vals: list[SqlVal | None]) -> tuple[str, ...] | None:
+    """Flatten resolved SQL strings/tuples or fail closed with None."""
+    out: list[str] = []
+    for val in vals:
+        if val is None:
+            return None
+        if isinstance(val, tuple):
+            out.extend(val)
+        else:
+            out.append(val)
+    return tuple(out)
+
+
+def _eval_sql_str(node: ast.AST, env: SqlEnv) -> str | None:
+    """Resolve an expression to a SQL string, joining balanced tuple items with `;`."""
+    val = _eval_sql_expr(node, env)
+    if isinstance(val, str):
+        return val
+    if isinstance(val, tuple):
+        if any(strip_sql_non_top_level(item) is None for item in val):
+            return None
+        return "\n;\n".join(val)
+    return None
+
+
+def _eval_str_dict(node: ast.Dict, env: SqlEnv) -> dict[str, str] | None:
     """Evaluate a literal string-keyed dict or fail closed with None."""
     mapping: dict[str, str] = {}
     for key_node, val_node in zip(node.keys, node.values, strict=True):
         if key_node is None:
             return None
-        key = _eval_sql_expr(key_node, env)
-        val = _eval_sql_expr(val_node, env)
+        key = _eval_sql_str(key_node, env)
+        val = _eval_sql_str(val_node, env)
         if key is None or val is None:
             return None
         mapping[key] = val
@@ -392,14 +109,14 @@ def _eval_str_dict(node: ast.Dict, env: dict[str, str]) -> dict[str, str] | None
 
 
 def _eval_percent_format(
-    left_node: ast.AST, right_node: ast.AST, env: dict[str, str]
+    left_node: ast.AST, right_node: ast.AST, env: SqlEnv
 ) -> str | None:
     """Resolve `%` SQL formatting only when template and arguments are static."""
-    template = _eval_sql_expr(left_node, env)
+    template = _eval_sql_str(left_node, env)
     if template is None:
         return None
     if isinstance(right_node, ast.Tuple):
-        parts = [_eval_sql_expr(elt, env) for elt in right_node.elts]
+        parts = [_eval_sql_str(elt, env) for elt in right_node.elts]
         rhs: str | tuple[str, ...] | dict[str, str] | None = (
             None
             if any(p is None for p in parts)
@@ -408,7 +125,7 @@ def _eval_percent_format(
     elif isinstance(right_node, ast.Dict):
         rhs = _eval_str_dict(right_node, env)
     else:
-        rhs = _eval_sql_expr(right_node, env)
+        rhs = _eval_sql_str(right_node, env)
     if rhs is None:
         return None
     try:
@@ -417,8 +134,17 @@ def _eval_percent_format(
         return None
 
 
-def _eval_sql_expr(node: ast.AST, env: dict[str, str]) -> str | None:
-    """Statically resolve SQL string expressions, returning None when unresolvable."""
+def _add_sql_vals(left: SqlVal | None, right: SqlVal | None) -> SqlVal | None:
+    """Concatenate two SQL strings or two SQL tuples, else fail closed with None."""
+    if isinstance(left, str) and isinstance(right, str):
+        return left + right
+    if isinstance(left, tuple) and isinstance(right, tuple):
+        return left + right
+    return None
+
+
+def _eval_sql_expr(node: ast.AST, env: SqlEnv) -> SqlVal | None:
+    """Statically resolve SQL expressions to strings/tuples, else None."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
     if isinstance(node, ast.Name):
@@ -426,53 +152,47 @@ def _eval_sql_expr(node: ast.AST, env: dict[str, str]) -> str | None:
     if isinstance(node, ast.Subscript):
         return None
     if isinstance(node, ast.JoinedStr):
-        parts = [_eval_sql_expr(part, env) for part in node.values]
+        parts = [_eval_sql_str(part, env) for part in node.values]
         if any(part is None for part in parts):
             return None
         return "".join(part for part in parts if part is not None)
     if isinstance(node, ast.FormattedValue):
-        return _eval_sql_expr(node.value, env)
+        return _eval_sql_str(node.value, env)
     if isinstance(node, ast.BinOp):
         if isinstance(node.op, ast.Add):
-            left, right = (
-                _eval_sql_expr(node.left, env),
-                _eval_sql_expr(node.right, env),
+            return _add_sql_vals(
+                _eval_sql_expr(node.left, env), _eval_sql_expr(node.right, env)
             )
-            return None if left is None or right is None else left + right
         if isinstance(node.op, ast.Mod):
             return _eval_percent_format(node.left, node.right, env)
         return None
     if isinstance(node, (ast.List, ast.Set)):
         return None
     if isinstance(node, ast.Tuple):
-        items = [_eval_sql_expr(elt, env) for elt in node.elts]
-        if any(item is None for item in items):
-            return None
-        return "\n;\n".join(item for item in items if item is not None)
+        return _flatten_sql_vals([_eval_sql_expr(elt, env) for elt in node.elts])
     if isinstance(node, ast.Dict):
-        keys = [None if key is None else _eval_sql_expr(key, env) for key in node.keys]
-        if any(key is None for key in keys):
-            return None
-        return "\n;\n".join(key for key in keys if key is not None)
+        return _flatten_sql_vals(
+            [None if key is None else _eval_sql_expr(key, env) for key in node.keys]
+        )
     if isinstance(node, ast.Call):
         return _eval_sql_call(node, env)
     return None
 
 
-def _eval_strip_call(node: ast.Call, method: str, env: dict[str, str]) -> str | None:
+def _eval_strip_call(node: ast.Call, method: str, env: SqlEnv) -> str | None:
     """Evaluate `.strip`/`.lstrip`/`.rstrip` with resolved chars or return None."""
     if len(node.args) > 1 or node.keywords or not isinstance(node.func, ast.Attribute):
         return None
-    base = _eval_sql_expr(node.func.value, env)
+    base = _eval_sql_str(node.func.value, env)
     if base is None:
         return None
     if not node.args:
         return str(getattr(base, method)())
-    chars = _eval_sql_expr(node.args[0], env)
+    chars = _eval_sql_str(node.args[0], env)
     return None if chars is None else str(getattr(base, method)(chars))
 
 
-def _eval_sql_call(node: ast.Call, env: dict[str, str]) -> str | None:
+def _eval_sql_call(node: ast.Call, env: SqlEnv) -> SqlVal | None:
     """Resolve string operations, SQLAlchemy text helpers, and local SQL functions."""
     func = node.func
     if isinstance(func, ast.Attribute):
@@ -481,11 +201,11 @@ def _eval_sql_call(node: ast.Call, env: dict[str, str]) -> str | None:
         if func.attr in {"bindparams", "execution_options", "columns", "params"}:
             return _eval_sql_expr(func.value, env)
         if func.attr == "join" and len(node.args) == 1 and not node.keywords:
-            sep = _eval_sql_expr(func.value, env)
+            sep = _eval_sql_str(func.value, env)
             seq = node.args[0]
             if sep is None or not isinstance(seq, (ast.List, ast.Tuple)):
                 return None
-            parts = [_eval_sql_expr(elt, env) for elt in seq.elts]
+            parts = [_eval_sql_str(elt, env) for elt in seq.elts]
             return (
                 None
                 if any(part is None for part in parts)
@@ -496,9 +216,9 @@ def _eval_sql_call(node: ast.Call, env: dict[str, str]) -> str | None:
                 k.arg is None for k in node.keywords
             ):
                 return None
-            base = _eval_sql_expr(func.value, env)
-            pos = [_eval_sql_expr(a, env) for a in node.args]
-            kw = {k.arg: _eval_sql_expr(k.value, env) for k in node.keywords if k.arg}
+            base = _eval_sql_str(func.value, env)
+            pos = [_eval_sql_str(a, env) for a in node.args]
+            kw = {k.arg: _eval_sql_str(k.value, env) for k in node.keywords if k.arg}
             if (
                 base is None
                 or any(p is None for p in pos)
@@ -510,10 +230,10 @@ def _eval_sql_call(node: ast.Call, env: dict[str, str]) -> str | None:
             except (AttributeError, IndexError, KeyError, TypeError, ValueError):
                 return None
         if func.attr == "text":
-            return _eval_sql_expr(node.args[0], env) if node.args else None
+            return _eval_sql_str(node.args[0], env) if node.args else None
     if isinstance(func, ast.Name):
         if func.id == "text":
-            return _eval_sql_expr(node.args[0], env) if node.args else None
+            return _eval_sql_str(node.args[0], env) if node.args else None
         if not node.args and not node.keywords:
             return env.get(func.id)
     return None
@@ -610,12 +330,42 @@ def _collect_target_names(target: ast.AST, out: set[str]) -> None:
             _collect_target_names(elt, out)
 
 
-def _invalidate_sql_target(target: ast.AST, env: dict[str, str]) -> None:
+def _invalidate_sql_target(target: ast.AST, env: SqlEnv) -> None:
     """Drop stale SQL bindings for variables written by `target`."""
     names: set[str] = set()
     _collect_target_names(target, names)
     for name in names:
         env.pop(name, None)
+
+
+def _pattern_bound_names(pattern: ast.pattern) -> set[str]:
+    """Return variable names bound by a structural `match` pattern."""
+    names: set[str] = set()
+    for node in ast.walk(pattern):
+        if isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            names.add(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            names.add(node.rest)
+    return names
+
+
+def _imported_local_names(stmt: ast.Import | ast.ImportFrom) -> list[str]:
+    """Return local names bound by an `import` or `from ... import ...` statement."""
+    if isinstance(stmt, ast.Import):
+        return [alias.asname or alias.name.split(".")[0] for alias in stmt.names]
+    return [alias.asname or alias.name for alias in stmt.names if alias.name != "*"]
+
+
+def _import_from_aliases(stmt: ast.ImportFrom) -> dict[str, str]:
+    """Return `{local_name: method}` for checked DB functions imported from `op`."""
+    mod = stmt.module or ""
+    if mod not in {"alembic.op", "sqlalchemy"} and not mod.endswith(".op"):
+        return {}
+    return {
+        alias.asname or alias.name: alias.name
+        for alias in stmt.names
+        if alias.name in _CHECKED_METHODS
+    }
 
 
 def _mutated_names(nodes: list[ast.stmt]) -> set[str]:
@@ -641,12 +391,16 @@ def _mutated_names(nodes: list[ast.stmt]) -> set[str]:
             for item in cur.items:
                 if item.optional_vars is not None:
                     _collect_target_names(item.optional_vars, mutated)
+        elif isinstance(cur, (ast.Import, ast.ImportFrom)):
+            mutated.update(_imported_local_names(cur))
         elif isinstance(cur, ast.ExceptHandler) and cur.name:
             mutated.add(cur.name)
         elif isinstance(cur, ast.NamedExpr):
             mutated.add(cur.target.id)
-        elif isinstance(cur, ast.MatchAs) and cur.name:
+        elif isinstance(cur, (ast.MatchAs, ast.MatchStar)) and cur.name:
             mutated.add(cur.name)
+        elif isinstance(cur, ast.MatchMapping) and cur.rest:
+            mutated.add(cur.rest)
         elif (
             isinstance(cur, ast.Call)
             and isinstance(cur.func, ast.Attribute)
@@ -664,6 +418,12 @@ def _exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
         return node.attr
     if isinstance(node, ast.Name) and node.id in aliases:
         return aliases[node.id]
+    if isinstance(node, ast.IfExp):
+        left = _exec_alias_method(node.body, aliases)
+        right = _exec_alias_method(node.orelse, aliases)
+        if left is None and right is None:
+            return None
+        return left if left == right else "execute"
     if (
         isinstance(node, ast.Call)
         and isinstance(node.func, ast.Name)
@@ -694,42 +454,39 @@ def _merge_aliases(dst: dict[str, str], src: dict[str, str]) -> None:
             dst[name] = "execute"
 
 
-def _bind_assignment(
-    stmt: ast.stmt, env: dict[str, str], aliases: dict[str, str]
+def _assign_targets(
+    targets: list[ast.expr],
+    value: ast.AST | None,
+    env: SqlEnv,
+    aliases: dict[str, str],
 ) -> None:
+    """Bind or invalidate target names from an assignment RHS expression."""
+    sql = None if value is None else _eval_sql_expr(value, env)
+    alias = None if value is None else _exec_alias_method(value, aliases)
+    for target in targets:
+        _invalidate_sql_target(target, env)
+        if isinstance(target, ast.Name):
+            if sql is not None:
+                env[target.id] = sql
+            if alias is not None:
+                aliases[target.id] = alias
+            elif value is not None:
+                aliases.pop(target.id, None)
+
+
+def _bind_assignment(stmt: ast.stmt, env: SqlEnv, aliases: dict[str, str]) -> None:
     """Update or invalidate SQL bindings, preserving sink alias tracking."""
     if isinstance(stmt, ast.Assign):
-        sql = _eval_sql_expr(stmt.value, env)
-        alias = _exec_alias_method(stmt.value, aliases)
-        for target in stmt.targets:
-            _invalidate_sql_target(target, env)
-            if isinstance(target, ast.Name):
-                name = target.id
-                if sql is not None:
-                    env[name] = sql
-                if alias is not None:
-                    aliases[name] = alias
-                else:
-                    aliases.pop(name, None)
+        _assign_targets(stmt.targets, stmt.value, env, aliases)
     elif isinstance(stmt, ast.AnnAssign):
-        sql = None if stmt.value is None else _eval_sql_expr(stmt.value, env)
-        alias = None if stmt.value is None else _exec_alias_method(stmt.value, aliases)
-        _invalidate_sql_target(stmt.target, env)
-        if isinstance(stmt.target, ast.Name):
-            name = stmt.target.id
-            if sql is not None:
-                env[name] = sql
-            if alias is not None:
-                aliases[name] = alias
-            elif stmt.value is not None:
-                aliases.pop(name, None)
+        _assign_targets([stmt.target], stmt.value, env, aliases)
     elif isinstance(stmt, ast.AugAssign):
         prev = env.get(stmt.target.id) if isinstance(stmt.target, ast.Name) else None
         rhs = _eval_sql_expr(stmt.value, env) if isinstance(stmt.op, ast.Add) else None
         _invalidate_sql_target(stmt.target, env)
         if isinstance(stmt.target, ast.Name):
-            if prev is not None and rhs is not None:
-                env[stmt.target.id] = prev + rhs
+            if (combined := _add_sql_vals(prev, rhs)) is not None:
+                env[stmt.target.id] = combined
             aliases.pop(stmt.target.id, None)
     elif isinstance(stmt, ast.Delete):
         for target in stmt.targets:
@@ -738,11 +495,15 @@ def _bind_assignment(
             _collect_target_names(target, names)
             for name in names:
                 aliases.pop(name, None)
+    elif isinstance(stmt, (ast.Import, ast.ImportFrom)):
+        for name in _imported_local_names(stmt):
+            env.pop(name, None)
+            aliases.pop(name, None)
+        if isinstance(stmt, ast.ImportFrom):
+            aliases.update(_import_from_aliases(stmt))
 
 
-def _apply_named_exprs(
-    stmt: ast.stmt, env: dict[str, str], aliases: dict[str, str]
-) -> None:
+def _apply_named_exprs(stmt: ast.stmt, env: SqlEnv, aliases: dict[str, str]) -> None:
     """Invalidate `:=` and collection-mutating calls before checking statement calls."""
     for node in _stmt_nodes(stmt):
         if isinstance(node, ast.NamedExpr):
@@ -758,8 +519,8 @@ def _apply_named_exprs(
             env.pop(node.func.value.id, None)
 
 
-def _bind_target_names(target: ast.AST, sql: str, env: dict[str, str]) -> None:
-    """Bind a variable or unpacked tuple of loop variables to resolved SQL text."""
+def _bind_target_names(target: ast.AST, sql: SqlVal, env: SqlEnv) -> None:
+    """Bind a variable or unpacked tuple of loop variables to resolved SQL value."""
     if isinstance(target, ast.Name):
         env[target.id] = sql
     elif isinstance(target, (ast.Tuple, ast.List)):
@@ -783,11 +544,9 @@ def _helper_direct_returns(
     return returns
 
 
-def _collect_helper_returns(
-    tree: ast.Module, base_env: dict[str, str]
-) -> dict[str, str]:
+def _collect_helper_returns(tree: ast.Module, base_env: SqlEnv) -> SqlEnv:
     """Collect helper functions whose every `return` expression resolves statically."""
-    out: dict[str, str] = {}
+    out: SqlEnv = {}
     for stmt in tree.body:
         if isinstance(
             stmt, (ast.FunctionDef, ast.AsyncFunctionDef)
@@ -805,9 +564,10 @@ def _collect_helper_returns(
                 None if ret.value is None else _eval_sql_expr(ret.value, fn_env)
                 for ret in returns
             ]
-            if any(val is None for val in evals):
-                continue
-            out[stmt.name] = "\n;\n".join(val for val in evals if val is not None)
+            if len(evals) == 1 and evals[0] is not None:
+                out[stmt.name] = evals[0]
+            elif (flat := _flatten_sql_vals(evals)) is not None:
+                out[stmt.name] = flat
     return out
 
 
@@ -848,33 +608,47 @@ def _param_default_pairs(args: ast.arguments) -> Iterator[tuple[str, ast.AST]]:
 
 def _file_checked_call_line_counts(tree: ast.AST) -> dict[int, int]:
     """Count checked DB and alias calls touching each 1-based line in the file."""
-    candidate_aliases: set[str] = set()
-    for node in ast.walk(tree):
-        if (
-            isinstance(node, (ast.Assign, ast.AnnAssign))
-            and getattr(node, "value", None) is not None
-        ):
-            val = node.value
-            if val is not None and (
-                _exec_alias_method(val, {}) is not None or isinstance(val, ast.Name)
-            ):
-                targets = (
-                    node.targets if isinstance(node, ast.Assign) else [node.target]
-                )
-                for target in targets:
-                    _collect_target_names(target, candidate_aliases)
+    candidate_aliases: dict[str, str] = {}
+    nodes = list(ast.walk(tree))
+    for node in nodes:
+        if isinstance(node, ast.ImportFrom):
+            candidate_aliases.update(_import_from_aliases(node))
         elif isinstance(node, ast.NamedExpr):
-            candidate_aliases.add(node.target.id)
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            for name, default in _param_default_pairs(node.args):
-                if _exec_alias_method(default, {}) is not None or isinstance(
-                    default, ast.Name
+            candidate_aliases[node.target.id] = "execute"
+    changed = True
+    while changed:
+        changed = False
+        for node in nodes:
+            if (
+                isinstance(node, (ast.Assign, ast.AnnAssign))
+                and getattr(node, "value", None) is not None
+            ):
+                val = node.value
+                if val is not None and (
+                    _exec_alias_method(val, candidate_aliases) is not None
+                    or isinstance(val, ast.Name)
                 ):
-                    candidate_aliases.add(name)
-    dummy_aliases = {name: "execute" for name in candidate_aliases}
+                    targets = (
+                        node.targets if isinstance(node, ast.Assign) else [node.target]
+                    )
+                    names: set[str] = set()
+                    for target in targets:
+                        _collect_target_names(target, names)
+                    for name in names:
+                        if name not in candidate_aliases:
+                            candidate_aliases[name] = "execute"
+                            changed = True
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for name, default in _param_default_pairs(node.args):
+                    if (
+                        _exec_alias_method(default, candidate_aliases) is not None
+                        or isinstance(default, ast.Name)
+                    ) and name not in candidate_aliases:
+                        candidate_aliases[name] = "execute"
+                        changed = True
     counts: dict[int, int] = {}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and _checked_call_method(node, dummy_aliases):
+    for node in nodes:
+        if isinstance(node, ast.Call) and _checked_call_method(node, candidate_aliases):
             end_line = node.end_lineno or node.lineno
             for line in range(node.lineno, end_line + 1):
                 counts[line] = counts.get(line, 0) + 1
@@ -898,17 +672,17 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
     line_counts = _file_checked_call_line_counts(tree)
     violations: list[str] = []
 
-    def check_stmt_calls(
-        stmt: ast.stmt, env: dict[str, str], aliases: dict[str, str]
+    def check_expr_calls(
+        roots: list[ast.AST],
+        stmt_line: int,
+        env: SqlEnv,
+        aliases: dict[str, str],
     ) -> None:
-        """Flag forbidden while loops and unmarked or dynamic DB execution calls."""
-        if isinstance(stmt, ast.While):
-            violations.append(
-                f"{filename}:{stmt.lineno}: while loop is forbidden in migrations"
-            )
+        """Flag unmarked or dynamic DB execution calls within expression subtrees."""
         checked = [
             (node, method, shadows)
-            for node, shadows in _stmt_nodes_scoped(stmt)
+            for root in roots
+            for node, shadows in _stmt_nodes_scoped(root)
             if isinstance(node, ast.Call)
             and (method := _checked_call_method(node, aliases)) is not None
         ]
@@ -923,10 +697,10 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 )
                 arg = _execute_sql_arg(call)
                 sql = None if arg is None else _eval_sql_expr(arg, call_env)
-                needs_marker = sql is None or _has_top_level_dml(sql)
+                needs_marker = sql is None or has_val_top_level_dml(sql)
             if needs_marker and not _call_has_bounded_marker(
                 call,
-                stmt.lineno,
+                stmt_line,
                 len(checked),
                 line_counts,
                 bounded_lines,
@@ -937,8 +711,16 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                     f"{method}() needs `# bounded: <why>`"
                 )
 
+    def check_stmt_calls(stmt: ast.stmt, env: SqlEnv, aliases: dict[str, str]) -> None:
+        """Flag forbidden while loops and unmarked or dynamic DB execution calls."""
+        if isinstance(stmt, ast.While):
+            violations.append(
+                f"{filename}:{stmt.lineno}: while loop is forbidden in migrations"
+            )
+        check_expr_calls([stmt], stmt.lineno, env, aliases)
+
     def walk_stmts(
-        stmts: list[ast.stmt], env: dict[str, str], aliases: dict[str, str]
+        stmts: list[ast.stmt], env: SqlEnv, aliases: dict[str, str]
     ) -> dict[str, str]:
         """Walk statements sequentially; return union of DB aliases seen in blocks."""
         local_env = dict(env)
@@ -946,6 +728,9 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         seen_aliases = dict(aliases)
         for idx, stmt in enumerate(stmts):
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                _apply_named_exprs(stmt, local_env, local_aliases)
+                _merge_aliases(seen_aliases, local_aliases)
+                check_stmt_calls(stmt, local_env, local_aliases)
                 fn_env, fn_aliases = dict(local_env), dict(local_aliases)
                 nonlocals: set[str] = {
                     name
@@ -965,6 +750,9 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 walk_stmts(stmt.body, fn_env, fn_aliases)
                 continue
             if isinstance(stmt, ast.ClassDef):
+                _apply_named_exprs(stmt, local_env, local_aliases)
+                _merge_aliases(seen_aliases, local_aliases)
+                check_stmt_calls(stmt, local_env, local_aliases)
                 cls_env, cls_aliases = dict(local_env), dict(local_aliases)
                 for name in _mutated_names(stmts[idx + 1 :]):
                     cls_env.pop(name, None)
@@ -976,7 +764,10 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
             _bind_assignment(stmt, local_env, local_aliases)
             _apply_named_exprs(stmt, local_env, local_aliases)
             _merge_aliases(seen_aliases, local_aliases)
-            check_stmt_calls(stmt, local_env, local_aliases)
+            if isinstance(stmt, ast.Match):
+                check_expr_calls([stmt.subject], stmt.lineno, local_env, local_aliases)
+            else:
+                check_stmt_calls(stmt, local_env, local_aliases)
             if isinstance(stmt, (ast.For, ast.AsyncFor)):
                 iter_sql = _eval_sql_expr(stmt.iter, local_env)
                 target_names: set[str] = set()
@@ -989,6 +780,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                     _bind_target_names(stmt.target, iter_sql, for_env)
                 branch_aliases = walk_stmts(stmt.body, for_env, for_aliases)
                 orelse_env = dict(local_env)
+                _invalidate_sql_target(stmt.target, orelse_env)
                 for name in _mutated_names(stmt.body):
                     orelse_env.pop(name, None)
                 orelse_aliases = walk_stmts(
@@ -998,6 +790,25 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                     local_env.pop(name, None)
                 _merge_aliases(local_aliases, branch_aliases)
                 _merge_aliases(local_aliases, orelse_aliases)
+                _merge_aliases(seen_aliases, local_aliases)
+            elif isinstance(stmt, ast.Match):
+                for case in stmt.cases:
+                    case_env = dict(local_env)
+                    for name in _pattern_bound_names(case.pattern):
+                        case_env.pop(name, None)
+                    if case.guard is not None:
+                        check_expr_calls(
+                            [case.guard],
+                            getattr(case.guard, "lineno", stmt.lineno),
+                            case_env,
+                            local_aliases,
+                        )
+                    _merge_aliases(
+                        local_aliases,
+                        walk_stmts(case.body, case_env, dict(local_aliases)),
+                    )
+                for name in _mutated_names([stmt]):
+                    local_env.pop(name, None)
                 _merge_aliases(seen_aliases, local_aliases)
             elif isinstance(stmt, (ast.Try, ast.TryStar)):
                 _merge_aliases(
@@ -1053,7 +864,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         return seen_aliases
 
     # Pass 1: finalize module globals across top-level statements before functions.
-    mod_env: dict[str, str] = {}
+    mod_env: SqlEnv = {}
     mod_aliases: dict[str, str] = {}
     top_defs: list[ast.stmt] = [
         s

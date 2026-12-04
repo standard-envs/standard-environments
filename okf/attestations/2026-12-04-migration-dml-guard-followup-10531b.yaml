@@ -1,0 +1,7 @@
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "antigravity/migration-dml-guard-followup"
+  at: "2026-12-04T22:17:37.940489Z"
+  kind: reread
+  status: pass
+  method: "Re-read services/api/tests/test_migration_dml_guard.py, migration_dml_guard_support.py, migration_dml_guard_sql.py, and migration_dml_guard_allowlist.py; added covers entries and ran ruff, mypy, and pytest (--durations=0, 7 passed)."
+  details: "Document split migration_dml_guard_sql.py and migration_dml_guard_allowlist.py in approved-database-migrations.md"

@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from datetime import date
 
-from migration_dml_guard_support import (
+from migration_dml_guard_allowlist import (
     _DATED_MIGRATION_DML_ALLOWLIST,
     ALLOWLIST_CUTOFF,
     API_ROOT,
-    migration_dml_violations,
 )
+from migration_dml_guard_support import migration_dml_violations
 
 
 def test_migration_dml_allowlist_is_dated() -> None:
@@ -382,6 +382,87 @@ def test_dml_guard_rejects_unbounded_dml_and_while_loops() -> None:
         '    execute = getattr(op, "execute")\n'
         '    execute("DELETE FROM t")\n'
     )
+    unclosed_comment = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute("SELECT 1 /* unclosed")\n'
+    )
+    unclosed_quote = (
+        'from alembic import op\ndef upgrade():\n    op.execute("SELECT \'unclosed")\n'
+    )
+    unclosed_dollar = (
+        'from alembic import op\ndef upgrade():\n    op.execute("SELECT $$unclosed")\n'
+    )
+    doubled_single_quote_dml = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    op.execute(\"SELECT 'it''s'; DELETE FROM t\")\n"
+    )
+    doubled_double_quote_dml = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    op.execute('''SELECT \"a\"\"b\"; DELETE FROM t''')\n"
+    )
+    tuple_concat_dml = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    stmts = ("SELECT 1",) + ("DELETE FROM tasks",)\n'
+        "    for sql in stmts:\n"
+        "        op.execute(sql)\n"
+    )
+    default_arg_exec = (
+        "from alembic import op\n"
+        'def upgrade(res=op.execute("DELETE FROM tasks")):\n'
+        "    pass\n"
+    )
+    nested_default_exec = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    def _h(res=op.execute("DELETE FROM t")):\n'
+        "        pass\n"
+    )
+    decorator_exec = (
+        "from alembic import op\n"
+        '@dec(op.execute("DELETE FROM t"))\n'
+        "def upgrade():\n"
+        "    pass\n"
+    )
+    scalars_dml = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    op.get_bind().scalars("UPDATE t SET x=1 RETURNING id")\n'
+    )
+    e_string_escape = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    op.execute(r\"SELECT E'foo\\'; --bar'; DELETE FROM t\")\n"
+    )
+    ifexp_alias = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    run = op.execute if enabled else op.execute\n"
+        '    run("DELETE FROM t")\n'
+    )
+    direct_import_op = (
+        'from alembic.op import execute\ndef upgrade():\n    execute("DELETE FROM t")\n'
+    )
+    match_pattern_shadow = (
+        "from alembic import op\n"
+        "def upgrade(x):\n"
+        '    sql = "SELECT 1"\n'
+        "    match x:\n"
+        "        case sql:\n"
+        "            op.execute(sql)\n"
+    )
+    for_else_shadow = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    sql = "SELECT 1"\n'
+        "    for sql in items():\n"
+        "        pass\n"
+        "    else:\n"
+        "        op.execute(sql)\n"
+    )
     for bad in (
         unmarked,
         const_dml,
@@ -441,6 +522,21 @@ def test_dml_guard_rejects_unbounded_dml_and_while_loops() -> None:
         prepare_execute,
         quoted_fn_call,
         getattr_alias,
+        unclosed_comment,
+        unclosed_quote,
+        unclosed_dollar,
+        doubled_single_quote_dml,
+        doubled_double_quote_dml,
+        tuple_concat_dml,
+        default_arg_exec,
+        nested_default_exec,
+        decorator_exec,
+        scalars_dml,
+        e_string_escape,
+        ifexp_alias,
+        direct_import_op,
+        match_pattern_shadow,
+        for_else_shadow,
     ):
         assert len(migration_dml_violations(bad, "m.py")) == 1
     assert len(migration_dml_violations(shared_line, "m.py")) == 2
@@ -484,8 +580,11 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         '    sql = "{stmt}".format(stmt="SELECT %s" % "1")\n'
         "    op.execute(sql)\n"
         '    n = op.get_bind().execute(sa.text("SELECT 1")).scalar()\n'
+        '    _ = op.get_bind().execute(sa.text("SELECT 1")).scalars().all()\n'
         '    _ = op.get_bind().execute(sa.text("UPDATE seed SET ok=1")).scalar()'
         "  # bounded: 1 row\n"
+        "    op.execute(\"SELECT 'it''s; DELETE FROM t'\")\n"
+        "    op.execute('''SELECT \"a\"\"b\"; SELECT 1''')\n"
     )
     assert migration_dml_violations(trigger_fn, "m.py") == []
     assert migration_dml_violations(inline_marked, "m.py") == []
