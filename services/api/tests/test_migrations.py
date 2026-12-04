@@ -16,29 +16,12 @@ that will be deployed.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
 
-import pytest
-import sqlalchemy as sa
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 
-from ge_api import testing
 from ge_api.db.schema_revision import alembic_head
 from ge_api.testing import API_ROOT
-
-
-def _restore_autovacuum(database_url: str) -> None:
-    """Restore autovacuum-off and clear stale stats on *database_url* after rebuilds."""
-    testing._disable_autovacuum(sa.engine.make_url(database_url))
-
-
-@pytest.fixture(autouse=True)
-def _restore_suite_autovacuum(request: pytest.FixtureRequest) -> Iterator[None]:
-    """Leave `migrated_database` with autovacuum disabled after round trips."""
-    yield
-    if "migrated_database" in request.fixturenames:
-        _restore_autovacuum(request.getfixturevalue("migrated_database"))
 
 
 def test_exactly_one_alembic_head() -> None:
