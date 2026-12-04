@@ -329,3 +329,26 @@ def test_codex_group_bounds_thread_id_and_aggregate_metadata_bytes(
                     ],
                 }.__getitem__,
             )
+
+
+def test_codex_group_rejects_lone_surrogate_thread_ids() -> None:
+    """JSON-escaped lone surrogates in Codex IDs raise `TraceLayoutError`, not 500."""
+    paths = [
+        "sessions/2026/12/04/rollout-lead.jsonl",
+        "sessions/2026/12/04/rollout-child.jsonl",
+    ]
+    layout = validate_trace_group_paths(paths)
+    bad_lead = '{"type":"session_meta","payload":{"id":"\\ud800"}}'
+    good_lead = '{"type":"session_meta","payload":{"id":"t-lead"}}'
+    bad_child = (
+        '{"type":"session_meta","payload":'
+        '{"id":"t-child","parent_thread_id":"\\udc00"}}'
+    )
+    with pytest.raises(TraceLayoutError, match="UTF-8"):
+        validate_trace_group_links(
+            layout, {paths[0]: [bad_lead], paths[1]: [bad_child]}.__getitem__
+        )
+    with pytest.raises(TraceLayoutError, match="UTF-8"):
+        validate_trace_group_links(
+            layout, {paths[0]: [good_lead], paths[1]: [bad_child]}.__getitem__
+        )

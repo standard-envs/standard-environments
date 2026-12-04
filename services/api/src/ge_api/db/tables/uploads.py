@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, created_at, digest_check
@@ -19,6 +20,27 @@ class UploadSessionKind(StrEnum):
 
     TASK = "task"
     TRACE_GROUP = "trace_group"
+
+
+class _UploadSessionKindText(sa.TypeDecorator[UploadSessionKind]):
+    """Load and validate `UploadSessionKind` from its checked TEXT column."""
+
+    impl = sa.Text
+    cache_ok = True
+
+    def process_bind_param(
+        self, value: UploadSessionKind | str | None, dialect: Dialect
+    ) -> str | None:
+        """Validate enum membership before writing the text discriminator."""
+        del dialect
+        return None if value is None else UploadSessionKind(value).value
+
+    def process_result_value(
+        self, value: str | None, dialect: Dialect
+    ) -> UploadSessionKind | None:
+        """Decode stored text into its `UploadSessionKind` member."""
+        del dialect
+        return None if value is None else UploadSessionKind(value)
 
 
 class UploadSession(Base):
@@ -48,10 +70,10 @@ class UploadSession(Base):
         sa.Text, sa.ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False
     )
     #: `task` (default) or `trace_group` (STA-281).
-    kind: Mapped[str] = mapped_column(
-        sa.Text,
+    kind: Mapped[UploadSessionKind] = mapped_column(
+        _UploadSessionKindText(),
         nullable=False,
-        default=UploadSessionKind.TASK.value,
+        default=UploadSessionKind.TASK,
         server_default=sa.text("'task'"),
     )
     #: The `org/name` the client says it pushes; it only narrows the skipped files.

@@ -36,7 +36,7 @@ from ge_core.layer_manifest import (
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage, StoredObject
 from ge_core.storage_stream import CorruptObject
-from ge_core.trace_layout import MAX_CODEX_META_LINE_BYTES
+from ge_core.trace_layout import MAX_CODEX_META_LINE_BYTES, TraceLayoutError
 
 OWNER = Principal(user_id="owner", role=Role.CONTRIBUTOR)
 SHAREE = Principal(user_id="sharee", role=Role.CONTRIBUTOR)
@@ -286,7 +286,8 @@ async def test_finalize_repeat_returns_200_trace_group_without_digests() -> None
         owner=OWNER, finalized_at=NOW, trace_group_id=GROUP_ID
     )
     session.get.return_value = existing_group
-    response = Response()
+    # Start at the route's declared 201 so the test proves the router sets 200.
+    response = Response(status_code=201)
     services = SimpleNamespace(
         settings=SimpleNamespace(identity=SimpleNamespace(api_key_prefix="ge-sk-"))
     )
@@ -680,3 +681,130 @@ async def test_finalize_tracks_earlier_batch_digests_on_later_failure() -> None:
     assert len(storage.published) == 8
     assert remembered == [set(storage.published.keys())]
     assert storage.cleared == [f"{SESSION_ID.hex}-"]
+
+
+async def test_finalize_trace_group_runs_storage_io_before_locking_folder() -> None:
+    """Trace storage I/O finishes before acquiring `trace_folders FOR UPDATE`."""
+    lead = b'{"type":"user","message":{"role":"user","content":"hi"}}\n'
+    files = [
+        UploadSessionFile(
+            session_id=SESSION_ID,
+            ordinal=0,
+            path="lead.jsonl",
+            digest=digest_bytes(lead),
+            size=len(lead),
+            executable=False,
+            needed=True,
+        )
+    ]
+    folder = TraceFolder(
+        folder_id=FOLDER_ID, owner_id=OWNER.user_id, name="Unlocked IO", created_at=NOW
+    )
+    row = _trace_session_row(owner=OWNER, folder_name=None, folder_id=FOLDER_ID)
+    events: list[str] = []
+
+    class _TrackingStorage(_MemoryStorage):
+        """Record storage publication order relative to database row locks."""
+
+        async def publish_staged(
+            self, name: str, *, version: str, digest: str, size: int, md5: str
+        ) -> None:
+            """Record staged publish before delegating to `_MemoryStorage`."""
+            events.append("storage:publish")
+            await super().publish_staged(
+                name, version=version, digest=digest, size=size, md5=md5
+            )
+
+        async def put_bytes(
+            self, data: bytes, *, content_type: str = ""
+        ) -> StoredObject:
+            """Record manifest put before delegating to `_MemoryStorage`."""
+            events.append("storage:manifest")
+            return await super().put_bytes(data, content_type=content_type)
+
+    storage = _TrackingStorage({upload_sessions.staged_name(SESSION_ID, 0): lead})
+    responses = iter([row, FOLDER_ID, folder, row])
+
+    async def tracked_scalar(stmt: sa.ClauseElement) -> object:
+        """Record `FOR UPDATE` locks and return scripted scalar results."""
+        sql = _sql(stmt)
+        if "FOR UPDATE" in sql:
+            if "FROM trace_folders" in sql:
+                events.append("lock:trace_folders")
+            elif "FROM upload_sessions" in sql:
+                events.append("lock:upload_sessions")
+        return next(responses)
+
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.side_effect = tracked_scalar
+    session.scalars.return_value = files
+
+    result = await finalize(
+        session, cast(ObjectStorage, storage), OWNER, SESSION_ID, key_prefix="ge-sk-"
+    )
+    assert isinstance(result, upload_sessions.TraceUploadResult)
+    assert events == [
+        "storage:publish",
+        "storage:manifest",
+        "lock:trace_folders",
+        "lock:upload_sessions",
+    ]
+
+    # If the folder is deleted during storage I/O, Phase 2 raises 404 and remembers
+    # both the published file digest and the manifest digest for CAS reclamation.
+    deleted_row = _trace_session_row(owner=OWNER, folder_name=None, folder_id=FOLDER_ID)
+    deleted_storage = _MemoryStorage({upload_sessions.staged_name(SESSION_ID, 0): lead})
+    deleted_session = AsyncMock(spec=AsyncSession)
+    deleted_session.scalar.side_effect = [deleted_row, FOLDER_ID, None]
+    deleted_session.scalars.return_value = files
+    remembered: list[set[str]] = []
+
+    async def capture_deleted(_db: AsyncSession, digests: set[str]) -> None:
+        """Capture CAS roots handed to `remember_deleted_cas_roots`."""
+        remembered.append(set(digests))
+
+    with (
+        patch.object(
+            upload_sessions, "remember_deleted_cas_roots", side_effect=capture_deleted
+        ),
+        pytest.raises(upload_sessions.trace_service.TraceNotFound),
+    ):
+        await finalize(
+            deleted_session,
+            cast(ObjectStorage, deleted_storage),
+            OWNER,
+            SESSION_ID,
+            key_prefix="ge-sk-",
+        )
+    assert len(deleted_storage.published) == 2
+    assert remembered == [set(deleted_storage.published.keys())]
+    assert deleted_storage.cleared == [f"{SESSION_ID.hex}-"]
+
+
+def test_iter_bounded_utf8_lines_enforces_exact_max_byte_limit() -> None:
+    """`_iter_bounded_utf8_lines` accepts an exact MAX line and rejects MAX+1 bytes."""
+    requested_limits: list[int] = []
+
+    class _BoundedReader(io.BytesIO):
+        """Record `readline` byte limits requested by `_iter_bounded_utf8_lines`."""
+
+        def readline(self, size: int | None = -1) -> bytes:
+            """Record *size* before delegating to `io.BytesIO.readline`."""
+            requested_limits.append(-1 if size is None else size)
+            return super().readline(size)
+
+    exact_line = b"a" * (MAX_CODEX_META_LINE_BYTES - 1) + b"\n"
+    assert len(exact_line) == MAX_CODEX_META_LINE_BYTES
+    lines = list(upload_sessions._iter_bounded_utf8_lines(_BoundedReader(exact_line)))
+    assert lines == [exact_line.decode("utf-8")]
+    assert requested_limits
+    assert all(0 < size <= MAX_CODEX_META_LINE_BYTES + 1 for size in requested_limits)
+
+    over_ascii = b"a" * (MAX_CODEX_META_LINE_BYTES + 1)
+    with pytest.raises(TraceLayoutError, match="limit"):
+        list(upload_sessions._iter_bounded_utf8_lines(io.BytesIO(over_ascii)))
+
+    over_multibyte = ("🚀" * (MAX_CODEX_META_LINE_BYTES // 4 + 1)).encode("utf-8")
+    assert len(over_multibyte) > MAX_CODEX_META_LINE_BYTES
+    with pytest.raises(TraceLayoutError, match="limit"):
+        list(upload_sessions._iter_bounded_utf8_lines(io.BytesIO(over_multibyte)))

@@ -184,6 +184,13 @@ async def open_session(
     _require_kind_access(principal, body.kind)
     _check_files(body)
     is_trace = body.kind == UploadSessionKind.TRACE_GROUP
+    if is_trace:
+        try:
+            await asyncio.to_thread(
+                validate_trace_group_paths, [ref.path for ref in body.files]
+            )
+        except TraceLayoutError as exc:
+            raise UploadRefused(str(exc)) from exc
     if is_trace and body.folder_id is not None:
         await trace_service.require_owned_folder(session, principal, body.folder_id)
     now = datetime.now(UTC)
@@ -241,7 +248,7 @@ async def open_session(
         )
     row = UploadSession(
         owner_id=principal.user_id,
-        kind=body.kind,
+        kind=UploadSessionKind(body.kind),
         task_name=body.task,
         folder_name=body.folder,
         folder_id=body.folder_id,
@@ -315,10 +322,6 @@ def _check_files(body: UploadSessionCreate) -> None:
             f"bundle lists more than {MAX_TREE_ENTRIES} entries with its folders"
         )
     if body.kind == UploadSessionKind.TRACE_GROUP:
-        try:
-            validate_trace_group_paths([ref.path for ref in body.files])
-        except TraceLayoutError as exc:
-            raise UploadRefused(str(exc)) from exc
         return
     toml = next((ref for ref in body.files if ref.path == "task.toml"), None)
     if toml is None:
@@ -488,7 +491,7 @@ async def _lock_trace_folder_for_finalize(
         return await trace_service.get_or_create_trace_folder(
             session, principal, peek.folder_name
         )
-    raise trace_service.TraceNotFound("trace folder not found")
+    raise trace_service.TraceNotFound("Trace folder not found")
 
 
 async def finalize(
@@ -520,25 +523,17 @@ async def finalize(
         return await _indexed(session, row)
     published_for_cleanup: set[str] = set()
     try:
-        folder: TraceFolder | None = None
         if is_trace:
-            # Lock trace_folders before upload_sessions so delete_trace_folder
-            # (folder lock -> FK SET NULL on upload_sessions) cannot deadlock.
-            folder = await _lock_trace_folder_for_finalize(session, principal, peek)
-        row = await _owned_session(session, principal, session_id)
-        if row.finalized_at is not None:
-            if is_trace:
-                return await _finalized_trace_group(session, row)
-            return await _indexed(session, row)
-        if is_trace:
-            assert folder is not None
             return await _finalize_trace_group(
                 session,
                 storage,
-                row,
-                folder=folder,
+                principal,
+                peek,
                 published_digests=published_for_cleanup,
             )
+        row = await _owned_session(session, principal, session_id)
+        if row.finalized_at is not None:
+            return await _indexed(session, row)
         return await _finalize(session, storage, principal, row, key_prefix)
     except (
         UploadRefused,
@@ -546,6 +541,7 @@ async def finalize(
         LegacyTarballBundle,
         TooLarge,
         trace_service.TraceNotFound,
+        UploadSessionNotFound,
     ):
         # Reviewed: every refusal ends the session, also one a later change could clear
         # (an org not yet joined, an open draft). A session is one push: `se push`
@@ -671,21 +667,34 @@ def _iter_bounded_utf8_lines(raw: IO[bytes]) -> Iterator[str]:
 async def _finalize_trace_group(
     session: AsyncSession,
     storage: ObjectStorage,
-    row: UploadSession,
+    principal: Principal,
+    peek: UploadSession,
     *,
-    folder: TraceFolder,
     published_digests: set[str] | None = None,
 ) -> TraceUploadResult:
-    """Verify and publish a trace_group upload to CAS and create its uploaded row."""
+    """Verify and publish trace files unlocked, then lock folder and session."""
+    if peek.folder_id is not None:
+        owned_id = await session.scalar(
+            sa.select(TraceFolder.folder_id).where(
+                TraceFolder.folder_id == peek.folder_id,
+                TraceFolder.owner_id == principal.user_id,
+            )
+        )
+        if owned_id is None:
+            raise trace_service.TraceNotFound("Trace folder not found")
+    elif peek.folder_name is None:
+        raise trace_service.TraceNotFound("Trace folder not found")
     files = list(
         await session.scalars(
             sa.select(UploadSessionFile)
-            .where(UploadSessionFile.session_id == row.session_id)
+            .where(UploadSessionFile.session_id == peek.session_id)
             .order_by(UploadSessionFile.ordinal)
         )
     )
     try:
-        layout = validate_trace_group_paths([file.path for file in files])
+        layout = await asyncio.to_thread(
+            validate_trace_group_paths, [file.path for file in files]
+        )
     except TraceLayoutError as exc:
         raise UploadRefused(str(exc)) from exc
     is_multi_codex = layout.source == TraceSource.CODEX.value and layout.lane_count > 1
@@ -696,7 +705,7 @@ async def _finalize_trace_group(
             """Stream byte-bounded UTF-8 lines from a staged Codex rollout."""
             file = by_path[path]
             try:
-                opened = storage.open_staged(staged_name(row.session_id, file.ordinal))
+                opened = storage.open_staged(staged_name(peek.session_id, file.ordinal))
             except FileNotFoundError as exc:
                 raise _gone(file) from exc
             return _iter_bounded_utf8_lines(opened.stream)
@@ -714,7 +723,7 @@ async def _finalize_trace_group(
     # and STA-280/283 store pending uploads in shared CAS then retire the root.
     staged, _flagged = await _read_and_publish_files(
         storage,
-        row,
+        peek,
         files,
         lambda _path, _size: _NoOpScan(),
         published_digests=published_digests,
@@ -739,6 +748,14 @@ async def _finalize_trace_group(
     manifest = await storage.put_bytes(
         encode_layer_manifest(entries), content_type=CONTENT_TYPE
     )
+    if published_digests is not None:
+        published_digests.add(manifest.digest)
+    # Lock trace_folders before upload_sessions only for the short commit step,
+    # keeping storage I/O outside the folder lock and matching delete_trace_folder.
+    folder = await _lock_trace_folder_for_finalize(session, principal, peek)
+    row = await _owned_session(session, principal, peek.session_id)
+    if row.finalized_at is not None:
+        return await _finalized_trace_group(session, row)
     now = datetime.now(UTC)
     group = TraceGroup(
         group_id=uuid4(),

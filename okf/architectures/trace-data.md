@@ -96,16 +96,20 @@ uploads also verify at finalize that every child rollout's `parent_thread_id`
 chains to one lead rollout.
 
 At `POST /uploads/{id}/finalize`, `kind: "trace_group"` verifies exact byte
-sizes and SHA-256 digests and publishes the files and layer manifest to CAS,
-skipping credential-shape refusal per D4 (conversion masks before storage and
-display), whereas `kind: "task"` keeps `member_scan` and
-`check_upload_secrets`. Finalize inserts a `trace_groups` row with
-`status='uploaded'`, `upload_manifest_digest`, and `lead_path` (neither field
-is returned on `TraceGroupRead`; `lead_path` preserves uploader lead order for
-multi-file Antigravity groups across sorted CAS manifests), and registers the
-single wake path in `dispatch_wakes()` (`TraceGroup: frozenset({"status"})` in
-`db/session.py`) with no duplicate `pg_notify` trigger so the conversion worker
-(STA-283, step 5 of STA-172) consumes uploaded groups without polling. Repeat
+sizes and SHA-256 digests and publishes the files and layer manifest to CAS
+without holding row locks (with path and Codex link validation offloaded to
+worker threads), skipping credential-shape refusal per D4 (conversion masks
+before storage and display), whereas `kind: "task"` keeps `member_scan` and
+`check_upload_secrets`. Once storage I/O finishes, finalize locks
+`trace_folders` then `upload_sessions` (matching folder deletion order),
+inserts a `trace_groups` row with `status='uploaded'`, `upload_manifest_digest`,
+and `lead_path` (neither field is returned on `TraceGroupRead`; `lead_path`
+preserves uploader lead order for multi-file Antigravity groups across sorted
+CAS manifests), and registers the single wake path in `dispatch_wakes()`
+(`TraceGroup: frozenset({"status"})` in `db/session.py`) with no duplicate
+`pg_notify` trigger so the conversion worker (STA-283, step 5 of STA-172)
+consumes uploaded groups without polling. `UploadSession.kind` loads and binds
+through an `UploadSessionKind` `TypeDecorator` over the text column. Repeat
 finalize returns HTTP 200 with the same `TraceGroupRead`.
 
 ## Trace conversion

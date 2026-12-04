@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import io
+import threading
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -452,6 +453,15 @@ def test_upload_session_ddl_and_migration_chain_on_sta_280() -> None:
         "fk_upload_sessions_folder_id",
         "fk_upload_sessions_trace_group_id",
     }
+    dropped_columns = [args for kind, args in actions if kind == "drop_column"]
+    assert dropped_columns == [
+        ("upload_sessions", "trace_group_id"),
+        ("upload_sessions", "trace_label"),
+        ("upload_sessions", "folder_id"),
+        ("upload_sessions", "folder_name"),
+        ("upload_sessions", "kind"),
+        ("trace_groups", "lead_path"),
+    ]
 
 
 async def test_router_maps_role_and_trace_errors_for_all_upload_endpoints() -> None:
@@ -684,7 +694,7 @@ async def test_owned_folder_id_open_and_finalize_succeeds() -> None:
     file_rows = [r for r in added_rows if isinstance(r, UploadSessionFile)]
     storage.staged[upload_sessions.staged_name(SESSION_ID, 0)] = lead
     fin_db = AsyncMock(spec=AsyncSession)
-    fin_db.scalar.side_effect = [session_row, folder, session_row]
+    fin_db.scalar.side_effect = [session_row, FOLDER_ID, folder, session_row]
     fin_db.scalars.return_value = file_rows
     result = await finalize(
         fin_db, cast(ObjectStorage, storage), OWNER, SESSION_ID, key_prefix="ge-sk-"
@@ -716,3 +726,70 @@ async def test_get_or_create_trace_folder_upserts_and_reuses_owner_name() -> Non
     lock_stmt = session.scalar.await_args_list[0].args[0]
     assert "FOR UPDATE" in _sql(lock_stmt)
     assert lock_stmt.get_execution_options().get("populate_existing") is True
+
+
+def test_upload_session_kind_column_is_enum_typed() -> None:
+    """`UploadSession.kind` decodes and validates `UploadSessionKind` enum values."""
+    from ge_api.db.tables.uploads import UploadSessionKind
+
+    col_type = UploadSession.__table__.c.kind.type
+    assert isinstance(col_type, sa.TypeDecorator)
+    dialect = postgresql.dialect()
+    assert col_type.process_result_value("trace_group", dialect) is (
+        UploadSessionKind.TRACE_GROUP
+    )
+    assert col_type.process_bind_param(UploadSessionKind.TASK, dialect) == "task"
+    assert col_type.process_bind_param("trace_group", dialect) == "trace_group"
+    with pytest.raises(ValueError):
+        col_type.process_bind_param("unknown_kind", dialect)
+
+
+async def test_trace_layout_validation_runs_off_event_loop() -> None:
+    """`validate_trace_group_paths` runs in a worker thread on open and finalize."""
+    lead = b'{"type":"user","message":{"role":"user","content":"hi"}}\n'
+    body = UploadSessionCreate(
+        kind="trace_group",
+        folder="Offloop",
+        files=[_file_ref("lead.jsonl", lead)],
+    )
+    on_main_thread: list[bool] = []
+    real_validate = upload_sessions.validate_trace_group_paths
+
+    def spy_validate(paths: list[str]) -> object:
+        """Record whether path validation ran on the event-loop thread."""
+        on_main_thread.append(threading.current_thread() is threading.main_thread())
+        return real_validate(paths)
+
+    open_db = AsyncMock(spec=AsyncSession)
+    open_db.scalar.return_value = 0
+    open_db.scalars.return_value = []
+    added: list[object] = []
+
+    def record(obj: object) -> None:
+        """Assign synthetic ID and keep added rows."""
+        if isinstance(obj, UploadSession) and obj.session_id is None:
+            obj.session_id = SESSION_ID
+        added.append(obj)
+
+    open_db.add.side_effect = record
+    open_db.add_all.side_effect = added.extend
+    storage = _MemoryStorage()
+
+    with patch.object(
+        upload_sessions, "validate_trace_group_paths", side_effect=spy_validate
+    ):
+        await open_session(open_db, cast(ObjectStorage, storage), OWNER, body)
+        session_row = next(r for r in added if isinstance(r, UploadSession))
+        file_rows = [r for r in added if isinstance(r, UploadSessionFile)]
+        storage.staged[upload_sessions.staged_name(SESSION_ID, 0)] = lead
+        folder = TraceFolder(
+            folder_id=FOLDER_ID, owner_id=OWNER.user_id, name="Offloop", created_at=NOW
+        )
+        fin_db = AsyncMock(spec=AsyncSession)
+        fin_db.scalar.side_effect = [session_row, folder, session_row]
+        fin_db.scalars.return_value = file_rows
+        await finalize(
+            fin_db, cast(ObjectStorage, storage), OWNER, SESSION_ID, key_prefix="ge-sk-"
+        )
+
+    assert on_main_thread == [False, False]
