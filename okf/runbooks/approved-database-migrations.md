@@ -270,9 +270,14 @@ holding the migration runner indefinitely (on `2026-12-04`, revision `e3b7a9d41c
 ran in Migrate `47280581305` from `06:21` to `08:00` UTC).
 `services/api/tests/test_migration_dml_guard.py` (`test_migrations_require_bounded_dml`
 and `test_migration_dml_allowlist_is_dated`) enforces this statically on every file
-under `services/api/migrations/versions/`: `while` loops are banned, any top-level
-DML (`INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE`, `COPY`, `DO`, or
-`op.bulk_insert`) or unresolvable dynamic SQL in `.execute(...)` or
+under `services/api/migrations/versions/`: `while` loops are banned, and outside the
+pre-existing allowlist any top-level DML or table-rewriting statement (`INSERT`, `UPDATE`,
+`DELETE`, `MERGE`, `TRUNCATE`, `COPY`, `DO`, `CALL`, `REFRESH MATERIALIZED`,
+`CREATE TABLE ... AS SELECT/WITH/VALUES/TABLE`, `SELECT ... INTO`, `ALTER TABLE ... USING`,
+or `op.bulk_insert`) or unresolvable dynamic SQL in `.execute(...)` or
 `.exec_driver_sql(...)` outside trigger/function/view DDL requires an unambiguous
-inline or immediately preceding `# bounded: <why>` Python comment, and pre-existing
-revisions from on or before `2026-12-04` are pinned by exact count in a dated allowlist.
+inline or immediately preceding `# bounded: <why>` Python comment. Read-only `SELECT`
+statements/functions without `INTO` and `CREATE INDEX` DDL inside `.execute(...)` are not
+flagged statically. The test enforces only marker presence rather than verifying the
+stated bound, and pre-existing revisions dated on or before `2026-12-04` are pinned by
+total violation count per file rather than per-statement checks.

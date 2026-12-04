@@ -13,16 +13,19 @@ from pathlib import Path
 API_ROOT = Path(__file__).resolve().parents[1]
 
 
-_SQL_NON_TOP_LEVEL = re.compile(
-    r"--[^\n]*|/\*.*?\*/|'(?:''|[^'])*'|(\$[A-Za-z_0-9]*\$).*?\1",
-    re.DOTALL,
-)
 _TOP_LEVEL_DML = re.compile(
-    r"^\s*(?:(?:INSERT|UPDATE|DELETE|MERGE|TRUNCATE|COPY|DO)\b"
-    r"|WITH\b.*\b(?:INSERT|UPDATE|DELETE|MERGE)\b)",
+    r"^\s*(?:(?:INSERT|UPDATE|DELETE|MERGE|TRUNCATE|COPY|DO|CALL"
+    r"|REFRESH\s+MATERIALIZED)\b"
+    r"|CREATE\s+(?:TEMP(?:ORARY)?\s+|UNLOGGED\s+)?TABLE\b.*\bAS\s+"
+    r"(?:SELECT|WITH|VALUES|TABLE)\b"
+    r"|ALTER\s+TABLE\b.*\bUSING\b"
+    r"|SELECT\b.*\bINTO\b"
+    r"|WITH\b.*\b(?:INSERT|UPDATE|DELETE|MERGE|SELECT\b.*\bINTO)\b)",
     re.IGNORECASE | re.DOTALL,
 )
 _BOUNDED_COMMENT = re.compile(r"^#\s*bounded:\s*\S", re.IGNORECASE)
+_ALLOWLIST_CUTOFF = date(2026, 12, 4)
+_DOLLAR_TAG = re.compile(r"\$[A-Za-z_0-9]*\$")
 
 # Pre-existing applied migrations from on/before 2026-12-04 (recorded after STA-307
 # e3b7a9d41c20 ran 99 min in Migrate 47280581305 on 2026-12-04 06:21-08:00 UTC).
@@ -30,7 +33,7 @@ _DATED_MIGRATION_DML_ALLOWLIST: dict[str, tuple[str, int]] = {
     "20260817_2200_007_task_visibility_and_lineage.py": ("2026-12-04", 1),
     "20260818_0130_017_image_origin.py": ("2026-12-04", 3),
     "20260818_1000_101_job_credential_roles.py": ("2026-12-04", 2),
-    "20260818_1100_022_job_env_security_sweep.py": ("2026-12-04", 3),
+    "20260818_1100_022_job_env_security_sweep.py": ("2026-12-04", 4),
     "20260818_1230_016_reward_errors.py": ("2026-12-04", 1),
     "20260818_1400_021_gate_batch.py": ("2026-12-04", 1),
     "20260819_1200_110_diagnostics_store.py": ("2026-12-04", 2),
@@ -126,7 +129,7 @@ _DATED_MIGRATION_DML_ALLOWLIST: dict[str, tuple[str, int]] = {
     "20261101_review_across_groups.py": ("2026-12-04", 5),
     "20261102_model_boards_compared_cohort.py": ("2026-12-04", 3),
     "20261102_model_setup_boards.py": ("2026-12-04", 7),
-    "20261102_review_across_versions.py": ("2026-12-04", 4),
+    "20261102_review_across_versions.py": ("2026-12-04", 5),
     "20261102_site_counts.py": ("2026-12-04", 2),
     "20261103_cancelled_trial_retry.py": ("2026-12-04", 2),
     "20261103_catalog_source_dates.py": ("2026-12-04", 2),
@@ -163,7 +166,7 @@ _DATED_MIGRATION_DML_ALLOWLIST: dict[str, tuple[str, int]] = {
     "20261113_trial_evaluation_config_unrecorded.py": ("2026-12-04", 1),
     "20261114_campaign_newer_version_asks.py": ("2026-12-04", 7),
     "20261114_compute_usage_stored_reads.py": ("2026-12-04", 6),
-    "20261114_live_run_group_retry.py": ("2026-12-04", 2),
+    "20261114_live_run_group_retry.py": ("2026-12-04", 6),
     "20261114_run_list_rows.py": ("2026-12-04", 2),
     "20261114_serving_provider_calls_only.py": ("2026-12-04", 1),
     "20261114_summary_ask_provider_phases.py": ("2026-12-04", 6),
@@ -186,7 +189,7 @@ _DATED_MIGRATION_DML_ALLOWLIST: dict[str, tuple[str, int]] = {
     "20261126_benchmark_share_marks_boards.py": ("2026-12-04", 3),
     "20261126_heal_holed_group_boards.py": ("2026-12-04", 1),
     "20261126_task_share_marks_boards.py": ("2026-12-04", 3),
-    "20261127_live_rounds_header_built.py": ("2026-12-04", 2),
+    "20261127_live_rounds_header_built.py": ("2026-12-04", 4),
     "20261127_pg_stat_statements.py": ("2026-12-04", 2),
     "20261127_round_registry_marks.py": ("2026-12-04", 1),
     "20261127_run_group_trial_visibility.py": ("2026-12-04", 6),
@@ -203,7 +206,7 @@ _DATED_MIGRATION_DML_ALLOWLIST: dict[str, tuple[str, int]] = {
     "20261129_watch_unrecognized_quantization.py": ("2026-12-04", 1),
     "20261130_analyze_board_keys.py": ("2026-12-04", 2),
     "20261130_analyze_page_keys.py": ("2026-12-04", 2),
-    "20261130_campaign_keys.py": ("2026-12-04", 7),
+    "20261130_campaign_keys.py": ("2026-12-04", 9),
     "20261130_confirmed_server_kind.py": ("2026-12-04", 1),
     "20261130_custom_benchmark_header_zero.py": ("2026-12-04", 16),
     "20261130_keep_display_transcripts.py": ("2026-12-04", 1),
@@ -239,9 +242,60 @@ _DATED_MIGRATION_DML_ALLOWLIST: dict[str, tuple[str, int]] = {
 }
 
 
+def _strip_sql_non_top_level(sql: str) -> str | None:
+    """Strip SQL comments, literals, and dollar quotes; return None if unclosed."""
+    out: list[str] = []
+    idx, length = 0, len(sql)
+    while idx < length:
+        if sql.startswith("--", idx):
+            end = sql.find("\n", idx)
+            idx = length if end == -1 else end
+            continue
+        if sql.startswith("/*", idx):
+            depth, idx = 1, idx + 2
+            while idx < length and depth > 0:
+                if sql.startswith("/*", idx):
+                    depth, idx = depth + 1, idx + 2
+                elif sql.startswith("*/", idx):
+                    depth, idx = depth - 1, idx + 2
+                else:
+                    idx += 1
+            if depth != 0:
+                return None
+            out.append(" ")
+            continue
+        if sql[idx] == "'":
+            idx += 1
+            while idx < length:
+                if sql[idx] == "'" and idx + 1 < length and sql[idx + 1] == "'":
+                    idx += 2
+                elif sql[idx] == "'":
+                    idx += 1
+                    break
+                else:
+                    idx += 1
+            else:
+                return None
+            out.append(" ")
+            continue
+        if sql[idx] == "$" and (tag_m := _DOLLAR_TAG.match(sql, idx)):
+            tag = tag_m.group(0)
+            close = sql.find(tag, tag_m.end())
+            if close == -1:
+                return None
+            idx = close + len(tag)
+            out.append(" ")
+            continue
+        out.append(sql[idx])
+        idx += 1
+    return "".join(out)
+
+
 def _has_top_level_dml(sql: str) -> bool:
-    """Return True when SQL executes top-level DML or a `DO` block outside DDL."""
-    cleaned = _SQL_NON_TOP_LEVEL.sub(" ", sql)
+    """Return True when SQL executes top-level DML, calls, or unclosed syntax."""
+    cleaned = _strip_sql_non_top_level(sql)
+    if cleaned is None:
+        return True
     return any(_TOP_LEVEL_DML.match(stmt) for stmt in cleaned.split(";"))
 
 
@@ -274,19 +328,62 @@ def _call_has_bounded_marker(
     call: ast.Call,
     stmt_line: int,
     stmt_calls_count: int,
-    shared_line_calls: int,
+    line_counts: dict[int, int],
     comment_lines: set[int],
     source_lines: list[str],
 ) -> bool:
     """True when a single DB call unambiguously owns an inline or preceding marker."""
-    if shared_line_calls > 1:
-        return False
     end_line = call.end_lineno or call.lineno
-    if any(line in comment_lines for line in range(call.lineno, end_line + 1)):
+    if any(
+        line in comment_lines and line_counts[line] == 1
+        for line in range(call.lineno, end_line + 1)
+    ):
         return True
-    return stmt_calls_count == 1 and _above_bounded_line(
-        stmt_line, comment_lines, source_lines
+    return (
+        stmt_calls_count == 1
+        and line_counts[call.lineno] == 1
+        and _above_bounded_line(stmt_line, comment_lines, source_lines)
     )
+
+
+def _eval_str_dict(node: ast.Dict, env: dict[str, str]) -> dict[str, str] | None:
+    """Evaluate a literal string-keyed dict or fail closed with None."""
+    mapping: dict[str, str] = {}
+    for key_node, val_node in zip(node.keys, node.values, strict=True):
+        if key_node is None:
+            return None
+        key = _eval_sql_expr(key_node, env)
+        val = _eval_sql_expr(val_node, env)
+        if key is None or val is None:
+            return None
+        mapping[key] = val
+    return mapping
+
+
+def _eval_percent_format(
+    left_node: ast.AST, right_node: ast.AST, env: dict[str, str]
+) -> str | None:
+    """Resolve `%` SQL formatting only when template and arguments are static."""
+    template = _eval_sql_expr(left_node, env)
+    if template is None:
+        return None
+    if isinstance(right_node, ast.Tuple):
+        parts = [_eval_sql_expr(elt, env) for elt in right_node.elts]
+        rhs: str | tuple[str, ...] | dict[str, str] | None = (
+            None
+            if any(p is None for p in parts)
+            else tuple(p for p in parts if p is not None)
+        )
+    elif isinstance(right_node, ast.Dict):
+        rhs = _eval_str_dict(right_node, env)
+    else:
+        rhs = _eval_sql_expr(right_node, env)
+    if rhs is None:
+        return None
+    try:
+        return template % rhs
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def _eval_sql_expr(node: ast.AST, env: dict[str, str]) -> str | None:
@@ -295,8 +392,8 @@ def _eval_sql_expr(node: ast.AST, env: dict[str, str]) -> str | None:
         return node.value
     if isinstance(node, ast.Name):
         return env.get(node.id)
-    if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name):
-        return env.get(node.value.id)
+    if isinstance(node, ast.Subscript):
+        return None
     if isinstance(node, ast.JoinedStr):
         parts = [_eval_sql_expr(part, env) for part in node.values]
         if any(part is None for part in parts):
@@ -312,7 +409,7 @@ def _eval_sql_expr(node: ast.AST, env: dict[str, str]) -> str | None:
             )
             return None if left is None or right is None else left + right
         if isinstance(node.op, ast.Mod):
-            return _eval_sql_expr(node.left, env)
+            return _eval_percent_format(node.left, node.right, env)
         return None
     if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
         items = [_eval_sql_expr(elt, env) for elt in node.elts]
@@ -324,10 +421,6 @@ def _eval_sql_expr(node: ast.AST, env: dict[str, str]) -> str | None:
         if any(val is None for val in vals):
             return None
         return "\n;\n".join(val for val in vals if val is not None)
-    if isinstance(node, ast.DictComp):
-        return _eval_sql_expr(node.value, env)
-    if isinstance(node, ast.ListComp):
-        return _eval_sql_expr(node.elt, env)
     if isinstance(node, ast.Call):
         return _eval_sql_call(node, env)
     return None
@@ -347,24 +440,42 @@ def _eval_sql_call(node: ast.Call, env: dict[str, str]) -> str | None:
             "params",
         }:
             return _eval_sql_expr(func.value, env)
-        if func.attr == "join" and node.args:
+        if func.attr == "join" and len(node.args) == 1 and not node.keywords:
             sep = _eval_sql_expr(func.value, env)
-            items = _eval_sql_expr(node.args[0], env)
-            return None if sep is None or items is None else f"{sep}".join([items])
-        if func.attr == "format":
-            base = _eval_sql_expr(func.value, env)
-            if base is None:
+            seq = node.args[0]
+            if sep is None or not isinstance(seq, (ast.List, ast.Tuple, ast.Set)):
                 return None
-            for kw in node.keywords:
-                if kw.arg and (val := _eval_sql_expr(kw.value, env)) is not None:
-                    base = base.replace("{" + kw.arg + "}", val)
-            return base
+            parts = [_eval_sql_expr(elt, env) for elt in seq.elts]
+            return (
+                None
+                if any(part is None for part in parts)
+                else sep.join(part for part in parts if part is not None)
+            )
+        if func.attr == "format":
+            if any(isinstance(a, ast.Starred) for a in node.args) or any(
+                k.arg is None for k in node.keywords
+            ):
+                return None
+            base = _eval_sql_expr(func.value, env)
+            pos = [_eval_sql_expr(a, env) for a in node.args]
+            kw = {k.arg: _eval_sql_expr(k.value, env) for k in node.keywords if k.arg}
+            if (
+                base is None
+                or any(p is None for p in pos)
+                or any(v is None for v in kw.values())
+            ):
+                return None
+            try:
+                return base.format(*pos, **kw)
+            except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+                return None
         if func.attr == "text":
             return _eval_sql_expr(node.args[0], env) if node.args else None
     if isinstance(func, ast.Name):
         if func.id == "text":
             return _eval_sql_expr(node.args[0], env) if node.args else None
-        return env.get(func.id)
+        if not node.args and not node.keywords:
+            return env.get(func.id)
     return None
 
 
@@ -390,28 +501,116 @@ def _bind_target_names(target: ast.AST, sql: str, env: dict[str, str]) -> None:
             _bind_target_names(elt, sql, env)
 
 
+def _arg_names(args: ast.arguments) -> set[str]:
+    """Return every parameter name declared on a function signature."""
+    positional = [*args.posonlyargs, *args.args, *args.kwonlyargs]
+    names = {arg.arg for arg in positional}
+    for star in (args.vararg, args.kwarg):
+        if star is not None:
+            names.add(star.arg)
+    return names
+
+
+def _collect_target_names(target: ast.AST, out: set[str]) -> None:
+    """Collect variable names written by an assignment, loop, or with target."""
+    if isinstance(target, ast.Name):
+        out.add(target.id)
+    elif isinstance(target, ast.Starred):
+        _collect_target_names(target.value, out)
+    elif isinstance(target, (ast.Tuple, ast.List)):
+        for elt in target.elts:
+            _collect_target_names(elt, out)
+
+
+def _invalidate_target(target: ast.AST, env: dict[str, str]) -> None:
+    """Drop stale SQL bindings for every variable written by `target`."""
+    names: set[str] = set()
+    _collect_target_names(target, names)
+    for name in names:
+        env.pop(name, None)
+
+
+def _mutated_names(nodes: list[ast.stmt]) -> set[str]:
+    """Collect variable names rebound anywhere inside `nodes` in current scope."""
+    mutated: set[str] = set()
+    stack: list[ast.AST] = list(nodes)
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            mutated.add(cur.name)
+            continue
+        if isinstance(cur, ast.Assign):
+            for target in cur.targets:
+                _collect_target_names(target, mutated)
+        elif isinstance(cur, (ast.AnnAssign, ast.AugAssign)):
+            _collect_target_names(cur.target, mutated)
+        elif isinstance(cur, ast.Delete):
+            for target in cur.targets:
+                _collect_target_names(target, mutated)
+        elif isinstance(cur, (ast.For, ast.AsyncFor)):
+            _collect_target_names(cur.target, mutated)
+        elif isinstance(cur, (ast.With, ast.AsyncWith)):
+            for item in cur.items:
+                if item.optional_vars is not None:
+                    _collect_target_names(item.optional_vars, mutated)
+        elif isinstance(cur, ast.ExceptHandler) and cur.name:
+            mutated.add(cur.name)
+        elif isinstance(cur, ast.NamedExpr):
+            mutated.add(cur.target.id)
+        elif isinstance(cur, ast.MatchAs) and cur.name:
+            mutated.add(cur.name)
+        stack.extend(ast.iter_child_nodes(cur))
+    return mutated
+
+
 def _bind_assignment(stmt: ast.stmt, env: dict[str, str]) -> None:
-    """Record single-target SQL expressions or constant helper assignments in `env`."""
-    if (
-        isinstance(stmt, ast.Assign)
-        and len(stmt.targets) == 1
-        and isinstance(stmt.targets[0], ast.Name)
-        and (sql := _eval_sql_expr(stmt.value, env)) is not None
-    ):
-        env[stmt.targets[0].id] = sql
-    elif (
-        isinstance(stmt, ast.AnnAssign)
-        and isinstance(stmt.target, ast.Name)
-        and stmt.value is not None
-        and (sql := _eval_sql_expr(stmt.value, env)) is not None
-    ):
-        env[stmt.target.id] = sql
+    """Update or invalidate SQL bindings on Assign, AnnAssign, AugAssign, or Delete."""
+    if isinstance(stmt, ast.Assign):
+        sql = _eval_sql_expr(stmt.value, env)
+        for target in stmt.targets:
+            _invalidate_target(target, env)
+        if (
+            len(stmt.targets) == 1
+            and isinstance(stmt.targets[0], ast.Name)
+            and sql is not None
+        ):
+            env[stmt.targets[0].id] = sql
+    elif isinstance(stmt, ast.AnnAssign):
+        sql = None if stmt.value is None else _eval_sql_expr(stmt.value, env)
+        _invalidate_target(stmt.target, env)
+        if isinstance(stmt.target, ast.Name) and sql is not None:
+            env[stmt.target.id] = sql
+    elif isinstance(stmt, ast.AugAssign):
+        prev = env.get(stmt.target.id) if isinstance(stmt.target, ast.Name) else None
+        rhs = _eval_sql_expr(stmt.value, env) if isinstance(stmt.op, ast.Add) else None
+        _invalidate_target(stmt.target, env)
+        if isinstance(stmt.target, ast.Name) and prev is not None and rhs is not None:
+            env[stmt.target.id] = prev + rhs
+    elif isinstance(stmt, ast.Delete):
+        for target in stmt.targets:
+            _invalidate_target(target, env)
+
+
+def _helper_direct_returns(
+    fn: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> list[ast.Return]:
+    """Return `Return` nodes owned directly by `fn`, skipping nested definitions."""
+    returns: list[ast.Return] = []
+    stack: list[ast.AST] = list(fn.body)
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        if isinstance(cur, ast.Return):
+            returns.append(cur)
+        stack.extend(ast.iter_child_nodes(cur))
+    return returns
 
 
 def _collect_helper_returns(
     tree: ast.Module, base_env: dict[str, str]
 ) -> dict[str, str]:
-    """Collect helper functions whose `return` strings resolve statically."""
+    """Collect helper functions whose every `return` expression resolves statically."""
     out: dict[str, str] = {}
     for stmt in tree.body:
         if isinstance(
@@ -420,15 +619,19 @@ def _collect_helper_returns(
             "upgrade",
             "downgrade",
         }:
-            rets = [
-                val
-                for sub in ast.walk(stmt)
-                if isinstance(sub, ast.Return)
-                and sub.value is not None
-                and (val := _eval_sql_expr(sub.value, base_env)) is not None
+            fn_env = dict(base_env)
+            for name in _arg_names(stmt.args) | _mutated_names(stmt.body):
+                fn_env.pop(name, None)
+            returns = _helper_direct_returns(stmt)
+            if not returns:
+                continue
+            evals = [
+                None if ret.value is None else _eval_sql_expr(ret.value, fn_env)
+                for ret in returns
             ]
-            if rets:
-                out[stmt.name] = "\n;\n".join(rets)
+            if any(val is None for val in evals):
+                continue
+            out[stmt.name] = "\n;\n".join(val for val in evals if val is not None)
     return out
 
 
@@ -457,7 +660,7 @@ def _child_stmt_blocks(stmt: ast.stmt) -> Iterator[list[ast.stmt]]:
 
 
 def _file_checked_call_line_counts(tree: ast.AST) -> dict[int, int]:
-    """Count checked DB calls per 1-based start line across the whole migration."""
+    """Count checked DB calls touching each 1-based line across the migration."""
     counts: dict[int, int] = {}
     for node in ast.walk(tree):
         if (
@@ -465,7 +668,9 @@ def _file_checked_call_line_counts(tree: ast.AST) -> dict[int, int]:
             and isinstance(node.func, ast.Attribute)
             and node.func.attr in {"execute", "exec_driver_sql", "bulk_insert"}
         ):
-            counts[node.lineno] = counts.get(node.lineno, 0) + 1
+            end_line = node.end_lineno or node.lineno
+            for line in range(node.lineno, end_line + 1):
+                counts[line] = counts.get(line, 0) + 1
     return counts
 
 
@@ -477,7 +682,12 @@ def _migration_dml_violations(source: str, filename: str) -> list[str]:
     line_counts = _file_checked_call_line_counts(tree)
     mod_env: dict[str, str] = {}
     for top in tree.body:
-        _bind_assignment(top, mod_env)
+        if not isinstance(top, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if list(_child_stmt_blocks(top)):
+                for name in _mutated_names([top]):
+                    mod_env.pop(name, None)
+            else:
+                _bind_assignment(top, mod_env)
     mod_env.update(_collect_helper_returns(tree, mod_env))
     violations: list[str] = []
 
@@ -486,7 +696,10 @@ def _migration_dml_violations(source: str, filename: str) -> list[str]:
         local_env = dict(env)
         for stmt in stmts:
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                walk_stmts(stmt.body, local_env)
+                fn_env = dict(local_env)
+                for name in _arg_names(stmt.args):
+                    fn_env.pop(name, None)
+                walk_stmts(stmt.body, fn_env)
                 continue
             _bind_assignment(stmt, local_env)
             if isinstance(stmt, ast.While):
@@ -511,7 +724,7 @@ def _migration_dml_violations(source: str, filename: str) -> list[str]:
                     call,
                     stmt.lineno,
                     len(checked),
-                    line_counts[call.lineno],
+                    line_counts,
                     bounded_lines,
                     source_lines,
                 ):
@@ -520,21 +733,35 @@ def _migration_dml_violations(source: str, filename: str) -> list[str]:
                         f"{call.func.attr}() needs `# bounded: <why>`"
                     )
             if isinstance(stmt, (ast.For, ast.AsyncFor)):
+                iter_sql = _eval_sql_expr(stmt.iter, local_env)
                 for_env = dict(local_env)
-                if (sql := _eval_sql_expr(stmt.iter, local_env)) is not None:
-                    _bind_target_names(stmt.target, sql, for_env)
+                _invalidate_target(stmt.target, for_env)
+                if iter_sql is not None:
+                    _bind_target_names(stmt.target, iter_sql, for_env)
                 walk_stmts(stmt.body, for_env)
                 walk_stmts(stmt.orelse, local_env)
-            else:
-                for block in _child_stmt_blocks(stmt):
-                    walk_stmts(block, local_env)
+                for name in _mutated_names([stmt]):
+                    local_env.pop(name, None)
+            elif child_blocks := list(_child_stmt_blocks(stmt)):
+                for block in child_blocks:
+                    child_env = dict(local_env)
+                    if isinstance(stmt, (ast.With, ast.AsyncWith)):
+                        for item in stmt.items:
+                            if item.optional_vars is not None:
+                                _invalidate_target(item.optional_vars, child_env)
+                    for handler in getattr(stmt, "handlers", ()):
+                        if handler.name:
+                            child_env.pop(handler.name, None)
+                    walk_stmts(block, child_env)
+                for name in _mutated_names([stmt]):
+                    local_env.pop(name, None)
 
     walk_stmts(tree.body, mod_env)
     return violations
 
 
 def test_migration_dml_allowlist_is_dated() -> None:
-    """Each dated allowlist entry must exist and match its recorded count."""
+    """Each dated allowlist entry must exist, stay on/before cutoff, and match count."""
     versions = {
         path.name: path for path in (API_ROOT / "migrations" / "versions").glob("*.py")
     }
@@ -543,7 +770,9 @@ def test_migration_dml_allowlist_is_dated() -> None:
         expected_count,
     ) in _DATED_MIGRATION_DML_ALLOWLIST.items():
         assert filename in versions, f"stale allowlist entry: {filename}"
-        date.fromisoformat(recorded_at)
+        assert date.fromisoformat(recorded_at) <= _ALLOWLIST_CUTOFF, (
+            f"{filename}: allowlist entries may not be dated after {_ALLOWLIST_CUTOFF}"
+        )
         actual = len(
             _migration_dml_violations(versions[filename].read_text(), filename)
         )
@@ -625,6 +854,98 @@ def test_dml_guard_rejects_unbounded_dml_and_while_loops() -> None:
         "    while True:\n"
         '        op.execute("SELECT 1")\n'
     )
+    call_stmt = (
+        'from alembic import op\ndef upgrade():\n    op.execute("CALL backfill()")\n'
+    )
+    ctas_stmt = (
+        "from alembic import op\n"
+        'def upgrade():\n    op.execute("CREATE TABLE copy_t AS SELECT * FROM src")\n'
+    )
+    select_into = (
+        "from alembic import op\n"
+        'def upgrade():\n    op.execute("SELECT * INTO copy_t FROM src")\n'
+    )
+    alter_using = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute("ALTER TABLE t ALTER COLUMN c TYPE int USING c::int")\n'
+    )
+    refresh_mv = (
+        "from alembic import op\n"
+        'def upgrade():\n    op.execute("REFRESH MATERIALIZED VIEW mv_stats")\n'
+    )
+    nested_comment = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute("/* outer /* inner */ rest */ DELETE FROM t")\n'
+    )
+    multiline_shared = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    op.execute(\n"
+        '        "DELETE FROM t"\n'
+        '    ); op.execute("UPDATE b SET x=1")  # bounded: seed row\n'
+    )
+    slice_bypass = (
+        "from alembic import op\n"
+        'SQL = "xDELETE FROM t"\n'
+        "def upgrade():\n"
+        "    op.execute(SQL[1:])\n"
+    )
+    pct_format = (
+        "from alembic import op\n"
+        'def upgrade():\n    op.execute("%s" % "DELETE FROM t")\n'
+    )
+    dot_format = (
+        "from alembic import op\n"
+        'def upgrade():\n    op.execute("{} t SET x=1".format("UPDATE"))\n'
+    )
+    join_fragments = (
+        "from alembic import op\n"
+        'def upgrade():\n    op.execute("".join(["DEL", "ETE FROM t"]))\n'
+    )
+    reassigned_dyn = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    sql = "SELECT 1"\n'
+        "    sql = load_sql()\n"
+        "    op.execute(sql)\n"
+    )
+    aug_assign_dml = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    sql = "SELECT 1"\n'
+        '    sql += "; DELETE FROM t"\n'
+        "    op.execute(sql)\n"
+    )
+    partial_helper = (
+        "from alembic import op\n"
+        "def _sql(flag):\n"
+        '    if flag:\n        return "SELECT 1"\n'
+        "    return load_sql()\n"
+        "def upgrade():\n    op.execute(_sql(False))\n"
+    )
+    shadowed_param = (
+        "from alembic import op\n"
+        'sql = "SELECT 1"\n'
+        "def _run(sql):\n    op.execute(sql)\n"
+        'def upgrade():\n    _run("DELETE FROM t")\n'
+    )
+    dynamic_loop_shadow = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    sql = "SELECT 1"\n'
+        "    for sql in statements():\n"
+        "        op.execute(sql)\n"
+    )
+    branch_reassigned = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    sql = "SELECT 1"\n'
+        "    if enabled:\n"
+        '        sql = "DELETE FROM t"\n'
+        "    op.execute(sql)\n"
+    )
     for bad in (
         unmarked,
         const_dml,
@@ -637,13 +958,30 @@ def test_dml_guard_rejects_unbounded_dml_and_while_loops() -> None:
         fake_string,
         empty_marker,
         while_loop,
+        call_stmt,
+        ctas_stmt,
+        select_into,
+        alter_using,
+        refresh_mv,
+        nested_comment,
+        slice_bypass,
+        pct_format,
+        dot_format,
+        join_fragments,
+        reassigned_dyn,
+        aug_assign_dml,
+        partial_helper,
+        shadowed_param,
+        dynamic_loop_shadow,
+        branch_reassigned,
     ):
         assert len(_migration_dml_violations(bad, "m.py")) == 1
     assert len(_migration_dml_violations(shared_line, "m.py")) == 2
+    assert len(_migration_dml_violations(multiline_shared, "m.py")) == 2
 
 
 def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
-    """Triggers, PL/pgSQL functions, and `# bounded: <why>` DML are accepted."""
+    """Triggers, PL/pgSQL functions, safe SQL formatting, and `# bounded:` DML pass."""
     trigger_fn = (
         "from alembic import op\n"
         '_SQL = """\n'
@@ -670,6 +1008,15 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         "    # bounded: updates 4 static seed rows\n"
         '    op.execute("UPDATE seed SET ok = true")\n'
     )
+    safe_generated = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute("CREATE TABLE t (c int GENERATED ALWAYS AS (1) STORED)")\n'
+        '    sql = "DELETE FROM old"\n'
+        '    sql = "{stmt}".format(stmt="SELECT %s" % "1")\n'
+        "    op.execute(sql)\n"
+    )
     assert _migration_dml_violations(trigger_fn, "m.py") == []
     assert _migration_dml_violations(inline_marked, "m.py") == []
     assert _migration_dml_violations(above_marked, "m.py") == []
+    assert _migration_dml_violations(safe_generated, "m.py") == []

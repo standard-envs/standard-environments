@@ -1374,6 +1374,12 @@ def test_a_new_migration_selects_the_check_of_the_head_file() -> None:
     assert "services/api/tests/test_schema_revision.py" in roots
 
 
+def test_a_new_migration_selects_the_dml_guard() -> None:
+    """Any migration edit selects the static DML/while-loop guard."""
+    roots, _, _ = gate.touched_surfaces(["services/api/migrations/versions/new.py"])
+    assert "services/api/tests/test_migration_dml_guard.py" in roots
+
+
 def test_a_fixture_file_selects_the_tests_in_its_root_that_name_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

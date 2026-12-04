@@ -1,7 +1,14 @@
 - note: "okf/runbooks/approved-database-migrations.md"
   by: "agent7/migration-dml-guard"
-  at: "2026-12-04T17:40:33.409541Z"
+  at: "2026-12-04T18:07:16.266014Z"
   kind: reread
   status: pass
-  method: "Re-read the added backfill-guard paragraph and covers entry against services/api/tests/test_migration_dml_guard.py (_DATED_MIGRATION_DML_ALLOWLIST, _migration_dml_violations, test_migrations_require_bounded_dml, test_migration_dml_allowlist_is_dated, plus unit tests failing before and passing after on execute, exec_driver_sql, bulk_insert, DO blocks, unresolvable args, and while loops). The rest of the runbook was not re-read."
-  details: "Document and cover the standalone fail-closed migration DML/while-loop guard preventing unbounded backfills after the 2026-12-04 e3b7a9d41c20 incident."
+  method: "Re-read the added backfill-guard paragraph and covers entry against services/api/tests/test_migration_dml_guard.py (CALL/REFRESH MATERIALIZED/CTAS/SELECT INTO/ALTER USING/DO/DML checks, fail-closed AST SQL evaluation, cutoff-enforced _DATED_MIGRATION_DML_ALLOWLIST, and synthetic guard unit tests). The rest of the runbook was not re-read."
+  details: "Document the standalone guard flagging while loops, unmarked top-level DML/CTAS/CALL/ALTER..USING/REFRESH MATERIALIZED, and dynamic SQL outside the dated allowlist, noting read-only SELECT/CREATE INDEX exclusions, count-only allowlist checks, and marker-presence semantics."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "agent7/migration-dml-guard"
+  at: "2026-12-04T18:07:17.538597Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 395-401 of okf/runbooks/pre-push-reviews.md against SHARED_GUARD_INPUTS in scripts/run_touched_tests.py and test_a_new_migration_selects_the_dml_guard in cli/tests/test_prepush_scope.py. The rest of the runbook was not re-read."
+  details: "Document that migration changes under services/api/migrations/versions/* also select services/api/tests/test_migration_dml_guard.py via SHARED_GUARD_INPUTS."
