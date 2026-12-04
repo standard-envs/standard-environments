@@ -327,7 +327,10 @@ def codex_thread_links(
     """Return validated `{path: (thread_id, parent_thread_id)}` links for Codex."""
     all_paths = [layout.lead_path, *layout.lane_paths]
     if len(all_paths) == 1:
-        tid, _parent = _codex_thread_meta(open_lines(all_paths[0]))
+        try:
+            tid, _parent = _codex_thread_meta(open_lines(all_paths[0]))
+        except TraceLayoutError:
+            tid = None
         return {all_paths[0]: (tid or PurePosixPath(all_paths[0]).stem, None)}
     meta: dict[str, tuple[str, str | None]] = {}
     by_thread: dict[str, str] = {}

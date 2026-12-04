@@ -27,7 +27,6 @@ from ge_core.file_scrub import READ_BYTES, scrubbed_text_chunks
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.layer_manifest import LayerEntry, decode_layer_manifest
 from ge_core.pinned_clis import PluginRun
-from ge_core.plugin_atif import AtifLimitExceeded
 from ge_core.plugin_exec import (
     SANDBOX_PATH,
     Launcher,
@@ -55,7 +54,7 @@ WORK_DIR = Path("/work/trace-convert")
 
 def trace_conversion_workflow_id(group_id: UUID | str) -> str:
     """Deterministic Temporal workflow ID for one trace group's conversion."""
-    return f"trace-conversion-{group_id}"
+    return f"trace-conversion/{group_id}"
 
 
 def result_name(group_id: UUID | str) -> str:
@@ -101,6 +100,7 @@ class TraceConvertResult(BaseModel):
     ok: bool
     lanes: list[ConvertedLane] = Field(default_factory=list)
     error: str | None = None
+    published_digests: list[str] = Field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -291,7 +291,7 @@ def _convert_one_lane(
             "started_at": started_at,
             "ended_at": ended_at,
         }
-    except (AtifLimitExceeded, ValueError, OSError, RuntimeError) as exc:
+    except Exception as exc:
         logger.warning(
             "lane %s ATIF conversion skipped: %s", agent_id, type(exc).__name__
         )
@@ -475,6 +475,7 @@ async def run_conversion(
     """Trusted parent: stage CAS inputs, run offline sandbox, publish masked outputs."""
     work.mkdir(parents=True, exist_ok=True)
     run_dir = Path(tempfile.mkdtemp(prefix=f"trace-{order.group_id}-", dir=work))
+    published: list[str] = []
     try:
         manifest_size = await storage.stat(order.upload_manifest_digest)
         manifest_bytes = await asyncio.to_thread(
@@ -552,6 +553,7 @@ async def run_conversion(
             native_obj = await storage.put_bytes(
                 native_bytes, content_type="application/octet-stream"
             )
+            published.append(native_obj.digest)
             atif_digest: str | None = None
             if info.get("has_atif"):
                 atif_bytes = await asyncio.to_thread(
@@ -560,6 +562,7 @@ async def run_conversion(
                 atif_obj = await storage.put_bytes(
                     atif_bytes, content_type="application/json"
                 )
+                published.append(atif_obj.digest)
                 atif_digest = atif_obj.digest
             converted_lanes.append(
                 ConvertedLane(
@@ -579,7 +582,9 @@ async def run_conversion(
     except Exception as exc:
         logger.warning("trace conversion %s failed: %s", order.group_id, exc)
         result = TraceConvertResult(
-            ok=False, error=scrub(str(exc) or type(exc).__name__)
+            ok=False,
+            error=scrub(str(exc) or type(exc).__name__),
+            published_digests=published,
         )
     finally:
         shutil.rmtree(run_dir, ignore_errors=True)

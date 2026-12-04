@@ -34,6 +34,7 @@ class TraceConversionWorkflow:
     async def run(self, group_id: str) -> None:
         """Launch once, wait without timers until woken, and always file or clean up."""
         execution = ""
+        should_finish = False
         seen = Seen(
             state=ExecutionState.FAILED,
             message="trace conversion did not start",
@@ -47,8 +48,8 @@ class TraceConversionWorkflow:
                 result_type=str,
             )
             if not execution:
-                seen = Seen(state=ExecutionState.CANCELLED)
                 return
+            should_finish = True
             while True:
                 self._woken = False
                 seen = await workflow.execute_activity(
@@ -63,6 +64,7 @@ class TraceConversionWorkflow:
                     return
                 await workflow.wait_condition(lambda: self._woken)
         except ActivityError as exc:
+            should_finish = True
             if isinstance(exc.cause, CancelledError):
                 seen = Seen(state=ExecutionState.CANCELLED)
                 raise
@@ -72,14 +74,16 @@ class TraceConversionWorkflow:
                 message=str(getattr(cause, "message", None) or cause or exc),
             )
         except asyncio.CancelledError:
+            should_finish = bool(execution)
             seen = Seen(state=ExecutionState.CANCELLED)
             raise
         finally:
-            await workflow.execute_activity(
-                "trace_conversion_finish",
-                args=[group_id, seen, execution],
-                start_to_close_timeout=_STEP_TIMEOUT,
-            )
+            if should_finish:
+                await workflow.execute_activity(
+                    "trace_conversion_finish",
+                    args=[group_id, seen, execution],
+                    start_to_close_timeout=_STEP_TIMEOUT,
+                )
 
 
 __all__ = ["TraceConversionWorkflow"]

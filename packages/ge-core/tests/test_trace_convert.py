@@ -638,3 +638,48 @@ async def test_antigravity_preserves_order_lead_path_across_sorted_manifest(
     ]
     assert result.lanes[0].parent_lane_id is None
     assert result.lanes[1].parent_lane_id == result.lanes[0].lane_id
+
+
+async def test_unexpected_harbor_error_keeps_masked_native_without_failing_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unexpected Harbor parser `KeyError` skips ATIF and keeps masked native."""
+    lead_bytes = f'{{"type":"user","text":"{RAW_SECRET}"}}\n'.encode()
+    cas = _MemoryCas()
+    manifest_digest = _upload_manifest(cas, {"lead.jsonl": lead_bytes})
+    named = _MemoryNamedStore()
+
+    def broken_harbor(agent_name: str, source_dir: Path, **kwargs: Any) -> Any:
+        """Raise an unexpected `KeyError` during Harbor conversion."""
+        del agent_name, source_dir, kwargs
+        raise KeyError("unexpected_field")
+
+    async def run_local(
+        argv: list[str], *, home: Path, env: dict[str, str], launcher: Any, egress: bool
+    ) -> int:
+        """Run sandbox conversion inline."""
+        del home, env, launcher, egress
+        convert_sandbox_dir(Path(argv[argv.index("--sandbox-convert") + 1]))
+        return 0
+
+    monkeypatch.setattr("ge_core.trace_convert.harbor_conversion", broken_harbor)
+    monkeypatch.setattr("ge_core.trace_convert._run_sandboxed", run_local)
+
+    order = TraceConvertOrder(
+        group_id=GROUP_ID,
+        source="claude-code",
+        upload_manifest_digest=manifest_digest,
+        cas_bucket="test-bucket",
+        cas_project="test-project",
+    )
+    result = await run_conversion(
+        order,
+        storage=cast(ObjectStorage, cas),
+        named=named,
+        work=tmp_path / "work",
+        launcher=Path("/bin/true"),
+    )
+    assert result.ok is True
+    assert len(result.lanes) == 1
+    assert result.lanes[0].atif_digest is None
+    assert RAW_SECRET.encode() not in cas.objects[result.lanes[0].native_digest]

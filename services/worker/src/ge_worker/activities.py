@@ -860,12 +860,12 @@ class JobActivities:
             return woken + await self._wake(heads)
 
     async def wake_deleted_rows(self) -> int:
-        """Recover open plugin and Task QA workflows whose deleted row left no \
-tombstone."""
+        """Recover open plugin, Task QA, and trace conversion runs without rows."""
         query = (
             f"TaskQueue = '{self._temporal.control_task_queue}'"
             " AND ExecutionStatus = 'Running'"
-            " AND WorkflowType IN ('PluginRunWorkflow', 'TaskQaWorkflow')"
+            " AND WorkflowType IN "
+            "('PluginRunWorkflow', 'TaskQaWorkflow', 'TraceConversionWorkflow')"
         )
         try:
             listed = [run.id async for run in self._client.list_workflows(query)]
@@ -874,7 +874,7 @@ tombstone."""
             return 0
         if not listed:
             return 0
-        # Both ids carry the row's key second: `plugin-run/<id>`, `task-qa/<id>/<n>`.
+        # All three ids carry the row's key second: `<kind>/<id>[/<n>]`.
         keys = {workflow_id: UUID(workflow_id.split("/")[1]) for workflow_id in listed}
         ids = list(keys.values())
         async with self._service.sessionmaker() as session:
@@ -885,7 +885,10 @@ tombstone."""
                     .union_all(
                         sa.select(TaskQaSession.session_id).where(
                             TaskQaSession.session_id.in_(ids)
-                        )
+                        ),
+                        sa.select(TraceGroup.group_id).where(
+                            TraceGroup.group_id.in_(ids)
+                        ),
                     )
                 )
             )

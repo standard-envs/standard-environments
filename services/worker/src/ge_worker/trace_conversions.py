@@ -40,19 +40,20 @@ logger = logging.getLogger(__name__)
 
 _NO_JOB = "this deployment has no plugin run job (GE_WORKER_PLUGIN_RUN_PROJECT)"
 _CONVERSION_TIMEOUT_SECONDS = 1800
-_PASS_LIMIT = 100
 
 
 def _lane_digests(result: TraceConvertResult | None) -> set[str]:
     """Collect every CAS digest published by a conversion result."""
     if result is None:
         return set()
-    return {
+    digests = set(result.published_digests)
+    digests.update(
         digest
         for lane in result.lanes
         for digest in (lane.native_digest, lane.atif_digest)
         if digest
-    }
+    )
+    return digests
 
 
 def _topological_lanes(lanes: list[ConvertedLane]) -> list[tuple[ConvertedLane, int]]:
@@ -147,7 +148,6 @@ class TraceConversionActivities:
                         ),
                     )
                     .with_for_update(skip_locked=True)
-                    .limit(_PASS_LIMIT)
                 )
             )
             for row in rows:
@@ -166,6 +166,7 @@ class TraceConversionActivities:
                     row.status = TraceGroupStatus.CONVERTING
                     row.execution = None
                     row.look_at = None
+                    await notify_trace_folder(db, row.folder_id)
                 pending.append(str(row.group_id))
         for group_id in pending:
             activity.heartbeat()
@@ -264,11 +265,14 @@ class TraceConversionActivities:
         except ValueError as exc:
             read_error = f"invalid trace conversion result: {exc}"
 
+        if execution and seen.state is ExecutionState.CANCELLED:
+            await deps.jobs.cancel(execution)
+
         async with deps.sessions() as db, db.begin():
             row = await db.get(TraceGroup, gid, with_for_update=True)
-            if row is None:
+            if row is None or row.status != TraceGroupStatus.CONVERTING:
                 published = _lane_digests(result)
-                if published:
+                if published and (row is None or row.status != TraceGroupStatus.READY):
                     await remember_deleted_cas_roots(db, published)
             else:
                 old_manifest = row.upload_manifest_digest

@@ -518,3 +518,67 @@ def test_trace_group_ddl_and_conversion_migration_on_sta_281() -> None:
     assert not fake_op.execute.called
     # Verify async event loop sanity without real DB.
     assert asyncio.get_event_loop_policy() is not None
+
+
+async def test_finish_ignores_already_ready_row_and_retires_partial_digests() -> None:
+    """`finish` leaves a READY row untouched and retires partial digests on error."""
+    ready_group = _group(status=TraceGroupStatus.READY, execution=None)
+    session = AsyncMock(spec=AsyncSession)
+    session.begin = MagicMock(return_value=_session_factory(session)())
+    session.get.return_value = ready_group
+    named = _FakeNamed()
+    jobs = AsyncMock()
+    deps = SimpleNamespace(
+        sessions=_session_factory(session),
+        jobs=jobs,
+        named=named,
+        cas_bucket="test-bucket",
+        cas_project="test-project",
+    )
+    activities = TraceConversionActivities(
+        deps, AsyncMock(), "ge-control", "dev", _session_factory(session)
+    )
+    with (
+        patch(
+            "ge_worker.trace_conversions.remember_deleted_cas_roots",
+            new=AsyncMock(),
+        ) as remember_roots,
+        patch("ge_worker.trace_conversions.close_cloud_run", new=AsyncMock()),
+    ):
+        await activities.finish(str(GROUP_ID), Seen(state=ExecutionState.CANCELLED), "")
+    assert ready_group.status == TraceGroupStatus.READY
+    assert ready_group.failure is None
+    remember_roots.assert_not_awaited()
+
+    partial_digest = "sha256:" + "9" * 64
+    failed_result = TraceConvertResult(
+        ok=False, error="put failed", published_digests=[partial_digest]
+    )
+    named.files[result_name(GROUP_ID)] = failed_result.model_dump_json().encode()
+    converting = _group(status=TraceGroupStatus.CONVERTING, execution=EXECUTION)
+    session2 = AsyncMock(spec=AsyncSession)
+    session2.begin = MagicMock(return_value=_session_factory(session2)())
+    session2.get.return_value = converting
+    deps2 = SimpleNamespace(
+        sessions=_session_factory(session2),
+        jobs=jobs,
+        named=named,
+        cas_bucket="test-bucket",
+        cas_project="test-project",
+    )
+    activities2 = TraceConversionActivities(
+        deps2, AsyncMock(), "ge-control", "dev", _session_factory(session2)
+    )
+    with (
+        patch(
+            "ge_worker.trace_conversions.remember_deleted_cas_roots",
+            new=AsyncMock(),
+        ) as remember_roots2,
+        patch("ge_worker.trace_conversions.close_cloud_run", new=AsyncMock()),
+    ):
+        await activities2.finish(
+            str(GROUP_ID), Seen(state=ExecutionState.SUCCEEDED), EXECUTION
+        )
+    assert converting.status == TraceGroupStatus.FAILED
+    assert remember_roots2.await_args is not None
+    assert remember_roots2.await_args.args[1] == {MANIFEST_DIGEST, partial_digest}
