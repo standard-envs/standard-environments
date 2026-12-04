@@ -153,7 +153,13 @@ async def test_the_roster_builds_from_the_credentials_it_is_handed(monkeypatch) 
         credentials=[key],
     )
 
-    assert {row.context for row in rows} == {"trial", "plugin"}
+    offered = {
+        row.context
+        for row in rows
+        for choice in row.verdict["credential_choices"]
+        if choice["credential_id"] == str(key.credential_id)
+    }
+    assert offered == {"trial", "plugin"}
 
 
 async def test_both_contexts_read_the_roster_as_the_router_does(monkeypatch) -> None:
