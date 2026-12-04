@@ -4,40 +4,6 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from test_run_groups_custom_source import OWNER, _request
-
-from ge_api.testing import as_user
-
-ADMIN = "dev-admin"
-LAB = "dev-lab"
-
-
-async def _launch(
-    client, benchmark_id: UUID, selection: dict, key: str, **run: object
-) -> dict:
-    """POST a nop run group over the benchmark as its owner, *run* overriding fields."""
-    body = _request(benchmark_id, selection, key)
-    body["run"] = {**body["run"], **run}
-    response = await client.post("/run-groups", json=body, headers=as_user(OWNER))
-    assert response.status_code == 202, response.text
-    return response.json()
-
-
-async def _rerun(client, group: dict, key: str, user: str = OWNER):
-    """POST Run again for *group* under *key* as *user*."""
-    return await client.post(
-        f"/run-groups/{group['group_id']}/rerun",
-        json={"idempotency_key": key},
-        headers=as_user(user),
-    )
-
-
-async def _jobs(group: dict) -> dict[UUID, UUID]:
-    """Each task's child job in a launched group."""
-    return {
-        UUID(child["task_id"]): UUID(child["job_id"]) for child in group["children"]
-    }
-
 
 def test_a_run_again_key_is_stored_as_before_and_use_latest_apart() -> None:
     """Keys stored before Use latest version still replay, so Run again binds a key
