@@ -49,7 +49,8 @@ from ge_api.services.agent_verdict_rows import (
     verdict_trigger_sql,
     viewer_verdicts,
 )
-from ge_api.services.endpoints import reprobe_candidate
+from ge_api.services.endpoints import effective_status, reprobe_candidate
+from ge_api.services.relay_slots import RELAY_LIVE
 from ge_core.config import IdentityBackend
 from ge_core.harbor.harness_registry import (
     HarnessRegistryView,
@@ -427,6 +428,27 @@ def test_a_heartbeat_marks_only_when_it_revives_a_lapsed_relay() -> None:
     ]
 
 
+def test_reads_and_the_revival_mark_share_the_liveness_cutoff() -> None:
+    """At exactly RELAY_LIVE of silence reads still count a relay live and the revival
+    mark stays quiet; one microsecond later both count it lapsed."""
+    now = datetime.now(UTC)
+
+    def relay(silent: timedelta) -> Any:
+        """A connected relay whose last heartbeat was *silent* ago."""
+        return _endpoint(
+            EndpointAccess.RELAY, timedelta(0), at=now, last_seen_at=now - silent
+        )
+
+    assert effective_status(relay(RELAY_LIVE), now) is EndpointStatus.CONNECTED
+    past = relay(RELAY_LIVE + timedelta(microseconds=1))
+    assert effective_status(past, now) is EndpointStatus.DISCONNECTED
+    (revival,) = [s for s in verdict_trigger_sql() if "UPDATE OF last_seen_at" in s]
+    assert (
+        "(NEW.last_seen_at > COALESCE(OLD.last_seen_at, '-infinity') + interval "
+        f"'{int(RELAY_LIVE.total_seconds())} seconds')"
+    ) in revival
+
+
 def _fingerprint(**changes: Any) -> str | None:
     """The deployment digest over one set of read inputs, with *changes* applied."""
     facts: dict[str, Any] = {
@@ -473,6 +495,18 @@ def test_the_deployment_fingerprint_moves_with_each_input_a_verdict_reads(
 
     assert base is not None and base == _fingerprint()
     assert _fingerprint(**change) != base
+
+
+def test_a_local_deployment_leaving_the_dev_header_backend_moves_the_digest(
+    monkeypatch,
+) -> None:
+    """A local deployment lets every viewer spend owner keys only on the dev-header
+    backend, so another identity backend there builds other verdicts."""
+    monkeypatch.setattr(rows_service, "worker_source_commit", lambda: "commit-1")
+
+    assert _fingerprint(local=True, backend=IdentityBackend.OIDC) != _fingerprint(
+        local=True
+    )
 
 
 def test_the_deployment_fingerprint_needs_a_commit_and_a_registry_key(
