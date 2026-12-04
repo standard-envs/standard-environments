@@ -29,10 +29,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import tomllib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 import httpx
 from build_batch_runner_image import (
@@ -42,10 +41,10 @@ from build_batch_runner_image import (
     harbor_fork_pin,
     stage_harbor_wheels,
 )
+from hosted_image_plugins import plugin_paths
 from zero_runtime_inputs import normalize_zero_input
 
 from ge_core.baked_clis import baked_rows, render_rows
-from ge_core.run_plugins import MANIFEST_NAME, SHARED_FOLDER
 from ge_core.runner_code import build_wheels, workspace_members, write_manifest
 from ge_core.runner_contract import runner_contract_digest
 
@@ -133,50 +132,6 @@ def _stage_clis(context: Path) -> None:
     (context / "clis" / "baked_clis.toml").write_text(_baked_clis_toml())
 
 
-def _manifest_at_head(manifest: PurePosixPath) -> dict:
-    """The plugin manifest *manifest* as committed at HEAD."""
-    text = subprocess.run(
-        ["git", "-C", str(REPO_ROOT), "show", f"HEAD:{manifest}"],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
-    return tomllib.loads(text)
-
-
-def _plugin_paths() -> list[str]:
-    """Each plugin's manifest at HEAD, plus the `src/` and `[skill] shared` components
-    of each plugin the app runs (an external one is just a card), and nothing else."""
-    listed = subprocess.run(
-        ["git", "-C", str(REPO_ROOT), "ls-tree", "-r", "--name-only", "HEAD"]
-        + ["packages/plugins"],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.split()
-    manifests = [
-        PurePosixPath(path)
-        for path in listed
-        if PurePosixPath(path).name == MANIFEST_NAME
-        and len(PurePosixPath(path).parts) == 4
-    ]
-    read = {item: _manifest_at_head(item) for item in manifests}
-    running = [item for item in manifests if not read[item].get("external")]
-    baked = sorted(
-        {
-            name
-            for item in running
-            for name in read[item].get("skill", {}).get("shared", [])
-        }
-    )
-    shared = PurePosixPath("packages/plugins", SHARED_FOLDER)
-    return (
-        [str(item) for item in manifests if item not in running]
-        + [str(path) for item in running for path in (item, item.parent / "src")]
-        + [str(shared / name) for name in baked]
-    )
-
-
 def _stage_app(context: Path) -> None:
     """WORKDIR: the committed smoke ledger, `packages/plugins` (plugins the worker
     publishes and runs) and the migrations naming the schema head it expects."""
@@ -188,7 +143,7 @@ def _stage_app(context: Path) -> None:
         "services/api/scripts",
         "services/api/migrations",
         "okf/research/gateway-smokes.json",
-        *_plugin_paths(),
+        *plugin_paths(),
     )
 
 

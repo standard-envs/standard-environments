@@ -1223,60 +1223,6 @@ def test_the_zero_image_stages_the_files_its_dockerfile_copies(
     assert command[-1] == str(tmp_path) and tag in command
 
 
-def test_every_file_a_plugin_manifest_names_ships_in_the_image() -> None:
-    """A role's `claude_settings` is copied from the plugin folder in the image, so it
-    must sit under a path `_plugin_paths` ships (PR 1773: alert triage's did not)."""
-    from ge_core.run_plugins import load_plugins
-
-    module = _load()
-    shipped = [PurePosixPath(path) for path in module._plugin_paths()]
-    root = SCRIPTS.parent / "packages" / "plugins"
-    named = [
-        PurePosixPath("packages/plugins") / found.folder.name / role.claude_settings
-        for found in load_plugins(root)
-        for role in found.manifest.roles
-        if role.claude_settings is not None
-    ]
-    assert named, "no manifest names a claude_settings file to check"
-    unshipped = [
-        str(path)
-        for path in named
-        if not any(path == item or item in path.parents for item in shipped)
-    ]
-    assert unshipped == []
-
-
-def test_the_image_ships_only_the_shared_components_a_plugin_bakes(monkeypatch) -> None:
-    """A component under `packages/plugins/shared/` no running plugin's `[skill] shared`
-    names stays out of the image; the one a plugin bakes ships."""
-    module = _load()
-    files = {
-        "packages/plugins/run-analysis/plugin.toml": (
-            '[skill]\nshared = ["failure-analysis"]\n'
-        ),
-        "packages/plugins/shared/failure-analysis/METHOD.md": "",
-        "packages/plugins/shared/unused/NOTES.md": "",
-    }
-
-    def run(command, **_kwargs):
-        """`git ls-tree` lists the fake HEAD; `git show HEAD:<path>` reads a file."""
-        text = (
-            "\n".join(files)
-            if "ls-tree" in command
-            else files[command[-1].removeprefix("HEAD:")]
-        )
-        return subprocess.CompletedProcess(command, 0, stdout=text)
-
-    monkeypatch.setattr(module.subprocess, "run", run)
-    shipped = module._plugin_paths()
-    assert "packages/plugins/shared/failure-analysis" in shipped
-    assert not [
-        path
-        for path in shipped
-        if path in {"packages/plugins/shared", "packages/plugins/shared/unused"}
-    ]
-
-
 # Review note (PR 2081): the Zero tests stay beside the `_load` and `_registry` helpers
 # they share, since a split module would have to copy them. ge-core's test modules
 # already run to 8,662 lines (test_gcp_batch_runner.py).
