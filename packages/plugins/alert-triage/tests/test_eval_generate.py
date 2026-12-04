@@ -138,14 +138,7 @@ def test_main_runs_under_docker_init_exactly_when_the_lane_runs_a_role_under_it(
 ) -> None:
     """`main` asks Compose for Docker's init exactly when the Batch lane's `docker run` of a role passes `--init`,
     so an orphan the gate kills is reaped as it is on the lane."""
-
-    def launch(argv: list[str], **_: Any) -> list[str]:
-        """A stand-in for the lane's `docker run` of *argv*, with or without `--init`."""
-        return ["docker", "run", "--rm", *(["--init"] if init else []), "image", *argv[1:]]
-
-    # Review (2026-12-04): the hook's test map links only direct imports, so this patches the imported module and the
-    # hook runs this file on any `_docker` change; its fresh-generation test fails for both tasks without `--init`.
-    monkeypatch.setattr(plugin_exec, "_docker", launch)
+    monkeypatch.setattr(plugin_exec, "DOCKER_ROLE_INIT", init)
     main = yaml.safe_load(generate.compose(tomllib.loads(generate.BUNDLE.read_text())))["services"]["main"]
     assert main.get("init", False) is init
 

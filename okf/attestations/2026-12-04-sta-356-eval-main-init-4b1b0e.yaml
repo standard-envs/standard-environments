@@ -1,8 +1,0 @@
-- note: "okf/architectures/alert-triage.md"
-  by: "claude/sta-356-eval-main-init"
-  # Review (headless, 2026-12-04), not changed: `at` is UTC; the session's local date was still 2026-12-03 (EST).
-  at: "2026-12-04T01:34:48.774643Z"
-  kind: reread
-  status: pass
-  method: "Re-read the generator/generate.py bullet against compose(), start_sh() and main_dockerfile() in evals/generator/generate.py, plugin_exec._docker and sandboxed() in packages/ge-core/src/ge_core/plugin_exec.py, Harbor's docker-compose-build.yaml (main: command sh -c sleep infinity, no init) and the regenerated docker-compose.yaml of both tasks; the note's other bullets were not re-read."
-  details: "The generator bullet now says main runs under Docker's init exactly when the Batch lane's docker run of a role passes --init, read by compose() from plugin_exec._docker (STA-356), and why: the STA-303 zombie probe."

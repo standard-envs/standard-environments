@@ -92,6 +92,9 @@ ORDER_ENV = "GE_PLUGIN_ORDER"
 ERROR_TAIL_BYTES = 4096
 #: Cloud Run's sandbox launcher (gen2, `--sandbox-launcher`); egress needs it as root.
 SANDBOX = Path("/usr/local/gcp/bin/sandbox")
+#: Whether the Batch lane's `docker run` of a role makes Docker's init PID 1, which
+#: reaps orphans; the alert-triage eval's `main` follows it (STA-356).
+DOCKER_ROLE_INIT = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -1311,7 +1314,7 @@ def _docker(
         "docker",
         "run",
         "--rm",
-        "--init",
+        *(["--init"] if DOCKER_ROLE_INIT else []),
         "--name",
         f"ge-role-{uuid.uuid4().hex[:12]}",
         "--network",

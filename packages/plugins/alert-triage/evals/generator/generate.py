@@ -339,10 +339,7 @@ def compose(b: dict[str, Any]) -> str:
     `main` runs under Docker's init, which reaps orphans, exactly when the Batch lane's `docker run` of a role does."""
     aliases = "\n".join(f"          - {host}" for host in world.hosts())
     trust, keys = sidecar.TRUST, sidecar.KEYS
-    # Reads the argv the lane runs, since a separate init setting could drift from it; a dropped `--init` or new
-    # signature fails the generator tests, which the pre-push hook runs on any `_docker` change.
-    lane = plugin_exec._docker(["true"], home=Path("/"), env={}, image="", egress=False)
-    init = "    init: true\n" if "--init" in lane else ""
+    init = "    init: true\n" if plugin_exec.DOCKER_ROLE_INIT else ""
     return f"""# harbor-canary GUID {b["canary"]}
 # `main` mounts the world's authority and the job's key read-only, and waits for the certificate in start.sh.
 # Named volumes have no options, as the platform requires; each trial is its own Compose project.
