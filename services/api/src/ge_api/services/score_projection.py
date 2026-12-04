@@ -1586,16 +1586,10 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
         settled_runs,
     )
 
-    asked_and_own = set(session.info.get(SETTLED_KEY) or ()) | {
-        row.job_id for row in queued if row.job_id
-    }
-    member_families = {(row.task_org, row.task_name) for row in queued}
-    if asked_and_own:
-        member_families |= await run_families(
-            session, await settled_runs(session, asked_and_own)
+    if queued:
+        await lock_canonical_members(
+            session, families={(row.task_org, row.task_name) for row in queued}
         )
-    if member_families:
-        await lock_canonical_members(session, families=member_families)
 
     # A commit that projects here (a removal, or no drain) skips its unscored families
     # too; the drain's own sweep has already dropped them, so this query finds none.

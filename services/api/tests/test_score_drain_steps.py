@@ -17,6 +17,7 @@ from sqlalchemy.sql.dml import Delete
 from ge_api.services import (
     analyze_rebuild,
     analyze_stats,
+    canonical_task_counts,
     completed_rounds,
     leaderboard_totals,
     publication_ranking,
@@ -374,6 +375,7 @@ def _boards(monkeypatch, owners=()) -> SimpleNamespace:
         mark_round_registry=AsyncMock(),
         store_task_totals=AsyncMock(),
         refresh_publication_run_counts=AsyncMock(),
+        refresh_canonical_task_counts=AsyncMock(),
         request_rebuilds=Mock(),
     )
     for module, name in (
@@ -381,6 +383,7 @@ def _boards(monkeypatch, owners=()) -> SimpleNamespace:
         (completed_rounds, "mark_round_registry"),
         (leaderboard_totals, "store_task_totals"),
         (publication_ranking, "refresh_publication_run_counts"),
+        (canonical_task_counts, "refresh_canonical_task_counts"),
         (analyze_rebuild, "request_rebuilds"),
     ):
         monkeypatch.setattr(module, name, getattr(patched, name))
@@ -409,6 +412,9 @@ async def test_skipped_families_are_dequeued_and_their_boards_marked_once(
     )
     patched.store_task_totals.assert_awaited_once_with(session, owners, families)
     patched.refresh_publication_run_counts.assert_awaited_once_with(
+        session, families=families
+    )
+    patched.refresh_canonical_task_counts.assert_awaited_once_with(
         session, families=families
     )
     assert [1, 2, 3] in _params(session)
