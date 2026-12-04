@@ -205,8 +205,9 @@ $$;
 """
 
 _TRIGGERS = """
--- Prefix a_ sorts before benchmark_facets_ and canonical_member_ so tasks lock first.
-CREATE TRIGGER a_custom_benchmark_member_statement_task AFTER UPDATE ON tasks
+-- Prefix a_ runs taxonomy triggers before facets/canonical so tasks lock first;
+-- prefix z_ runs task/membership triggers after custom_benchmark_keys and task_keys.
+CREATE TRIGGER z_custom_benchmark_member_statement_task AFTER UPDATE ON tasks
     REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
     FOR EACH STATEMENT EXECUTE FUNCTION refresh_custom_benchmark_members_task_update();
 CREATE TRIGGER a_custom_benchmark_member_statement_taxonomy_insert AFTER INSERT
@@ -219,14 +220,14 @@ CREATE TRIGGER a_custom_benchmark_member_statement_taxonomy_update AFTER UPDATE
 CREATE TRIGGER a_custom_benchmark_member_statement_taxonomy_delete AFTER DELETE
     ON task_taxonomy_assignments REFERENCING OLD TABLE AS old_rows
     FOR EACH STATEMENT EXECUTE FUNCTION refresh_custom_benchmark_members_taxonomy_old();
-CREATE TRIGGER custom_benchmark_member_statement_membership_insert AFTER INSERT
+CREATE TRIGGER z_custom_benchmark_member_statement_membership_insert AFTER INSERT
     ON custom_benchmark_tasks REFERENCING NEW TABLE AS new_rows
     FOR EACH STATEMENT EXECUTE FUNCTION refresh_custom_benchmark_members_new();
-CREATE TRIGGER custom_benchmark_member_statement_membership_update AFTER UPDATE
+CREATE TRIGGER z_custom_benchmark_member_statement_membership_update AFTER UPDATE
     ON custom_benchmark_tasks REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
     FOR EACH STATEMENT
     EXECUTE FUNCTION refresh_custom_benchmark_members_membership_changed();
-CREATE TRIGGER custom_benchmark_member_statement_membership_delete AFTER DELETE
+CREATE TRIGGER z_custom_benchmark_member_statement_membership_delete AFTER DELETE
     ON custom_benchmark_tasks REFERENCING OLD TABLE AS old_rows
     FOR EACH STATEMENT
     EXECUTE FUNCTION refresh_custom_benchmark_members_membership_delete();
@@ -280,15 +281,15 @@ def upgrade() -> None:
 def downgrade() -> None:
     """Drop the custom benchmark member triggers, functions, index, and table."""
     op.execute(
-        "DROP TRIGGER IF EXISTS custom_benchmark_member_statement_membership_delete "
+        "DROP TRIGGER IF EXISTS z_custom_benchmark_member_statement_membership_delete "
         "ON custom_benchmark_tasks"
     )
     op.execute(
-        "DROP TRIGGER IF EXISTS custom_benchmark_member_statement_membership_update "
+        "DROP TRIGGER IF EXISTS z_custom_benchmark_member_statement_membership_update "
         "ON custom_benchmark_tasks"
     )
     op.execute(
-        "DROP TRIGGER IF EXISTS custom_benchmark_member_statement_membership_insert "
+        "DROP TRIGGER IF EXISTS z_custom_benchmark_member_statement_membership_insert "
         "ON custom_benchmark_tasks"
     )
     op.execute(
@@ -304,7 +305,7 @@ def downgrade() -> None:
         "ON task_taxonomy_assignments"
     )
     op.execute(
-        "DROP TRIGGER IF EXISTS a_custom_benchmark_member_statement_task ON tasks"
+        "DROP TRIGGER IF EXISTS z_custom_benchmark_member_statement_task ON tasks"
     )
     op.execute("DROP FUNCTION IF EXISTS refresh_custom_benchmark_members_task_update()")
     op.execute(

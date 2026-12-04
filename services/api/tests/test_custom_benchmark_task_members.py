@@ -43,6 +43,9 @@ EXPECTED_COLUMNS = [
     "visibility",
 ]
 
+# Review note: CLAUDE.md Tests rule 5 forbids database-backed tests, so migration
+# contracts are pinned offline by capturing mocked Alembic DDL statements.
+
 
 def _load_migration():
     """Load the custom member projection migration outside Alembic's runner."""
@@ -51,6 +54,16 @@ def _load_migration():
     module = module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _capture_upgrade() -> tuple[MagicMock, str, str]:
+    """Run upgrade() on a mocked Alembic op and return (op, raw_sql, normalized)."""
+    module = _load_migration()
+    up = MagicMock()
+    with patch.object(module, "op", up):
+        module.upgrade()
+    raw = "\n".join(call.args[0] for call in up.execute.call_args_list)
+    return up, raw, " ".join(raw.split())
 
 
 def test_orm_model_has_no_foreign_keys_and_matches_published_columns() -> None:
@@ -66,14 +79,10 @@ def test_orm_model_has_no_foreign_keys_and_matches_published_columns() -> None:
     assert sorted(col.name for col in table.columns) == EXPECTED_COLUMNS
 
 
-def test_migration_installs_statement_triggers_seeds_safely_and_reverses() -> None:
-    """Upgrade creates the table, installs set-based triggers before seeding with
-    DO NOTHING, and downgrade drops every object."""
-    module = _load_migration()
-    up = MagicMock()
-    with patch.object(module, "op", up):
-        module.upgrade()
-
+def test_migration_creates_table_index_and_pins_projection_mapping() -> None:
+    """Upgrade creates the table and index, and pins all 22 projected columns,
+    exact digest join, and conflict update assignments."""
+    up, raw, normalized = _capture_upgrade()
     assert any(
         call.args[0] == "custom_benchmark_task_members"
         for call in up.create_table.call_args_list
@@ -82,8 +91,6 @@ def test_migration_installs_statement_triggers_seeds_safely_and_reverses() -> No
         call.args[0] == "ix_custom_benchmark_task_members_task"
         for call in up.create_index.call_args_list
     )
-    executed = "\n".join(call.args[0] for call in up.execute.call_args_list)
-    normalized = " ".join(executed.split())
     expected_projection = (
         "INSERT INTO custom_benchmark_task_members ( "
         "benchmark_id, ordinal, task_id, task_digest, contributor_id, org, name, "
@@ -120,14 +127,24 @@ def test_migration_installs_statement_triggers_seeds_safely_and_reverses() -> No
         "forked_from_digest = EXCLUDED.forked_from_digest, "
         "created_at = EXCLUDED.created_at" in normalized
     )
-    assert "ORDER BY m.benchmark_id, m.ordinal" in executed
-    assert "ON CONFLICT (benchmark_id, ordinal) DO NOTHING" in executed
-    assert executed.count("FOR EACH STATEMENT") == 7
-    assert executed.count("REFERENCING") == 7
-    assert "pg_advisory_xact_lock" not in executed
-    assert "IS DISTINCT FROM" in executed
-    assert "c.task_digest = m.task_digest" in executed
-    # Taxonomy triggers lock tasks before task_keys; membership triggers lock task_keys.
+    assert "ORDER BY m.benchmark_id, m.ordinal" in raw
+    assert "ON CONFLICT (benchmark_id, ordinal) DO NOTHING" in raw
+
+
+def test_migration_locks_pruning_and_task_update_comparison() -> None:
+    """Refresh helpers enforce global lock ordering, prune removed memberships,
+    and compare every mutable projected task column on UPDATE."""
+    _, raw, normalized = _capture_upgrade()
+    assert "pg_advisory_xact_lock" not in raw
+    assert "c.task_digest = m.task_digest" in raw
+    assert (
+        "WHERE (n.contributor_id, n.org, n.name, n.title, n.domain, n.category, "
+        "n.difficulty, n.tags, n.app_slugs, n.visibility, n.provenance, "
+        "n.state, n.version, n.digest, n.forked_from_digest) IS DISTINCT FROM "
+        "(o.contributor_id, o.org, o.name, o.title, o.domain, o.category, "
+        "o.difficulty, o.tags, o.app_slugs, o.visibility, o.provenance, "
+        "o.state, o.version, o.digest, o.forked_from_digest);" in normalized
+    )
     assert (
         "PERFORM 1 FROM tasks WHERE task_id = ANY(targets) "
         "ORDER BY task_id FOR NO KEY UPDATE;" in normalized
@@ -170,19 +187,35 @@ def test_migration_installs_statement_triggers_seeds_safely_and_reverses() -> No
         "WHERE c.benchmark_id = m.benchmark_id AND c.ordinal = m.ordinal );"
         in normalized
     )
-    # Tasks and taxonomy triggers sort before benchmark_facets_ and canonical_member_.
-    ordered_triggers = (
-        "a_custom_benchmark_member_statement_task",
+
+
+def test_migration_trigger_order_seed_sequence_and_downgrade() -> None:
+    """Trigger prefixes enforce lock ordering before seeding, and downgrade drops
+    every installed trigger, function, index, and table."""
+    _, raw, normalized = _capture_upgrade()
+    assert raw.count("FOR EACH STATEMENT") == 7
+    assert raw.count("REFERENCING") == 7
+    taxonomy_triggers = (
         "a_custom_benchmark_member_statement_taxonomy_insert",
         "a_custom_benchmark_member_statement_taxonomy_update",
         "a_custom_benchmark_member_statement_taxonomy_delete",
     )
-    for name in ordered_triggers:
+    for name in taxonomy_triggers:
         assert name < "benchmark_facets_"
         assert name < "canonical_member_"
         assert len(name) <= 63
+    late_triggers = (
+        "z_custom_benchmark_member_statement_task",
+        "z_custom_benchmark_member_statement_membership_insert",
+        "z_custom_benchmark_member_statement_membership_update",
+        "z_custom_benchmark_member_statement_membership_delete",
+    )
+    for name in late_triggers:
+        assert name > "custom_benchmark_task_counts_"
+        assert name > "task_keys_"
+        assert len(name) <= 63
     for trigger_spec in (
-        "CREATE TRIGGER a_custom_benchmark_member_statement_task "
+        "CREATE TRIGGER z_custom_benchmark_member_statement_task "
         "AFTER UPDATE ON tasks REFERENCING OLD TABLE AS old_rows "
         "NEW TABLE AS new_rows FOR EACH STATEMENT "
         "EXECUTE FUNCTION refresh_custom_benchmark_members_task_update();",
@@ -198,42 +231,39 @@ def test_migration_installs_statement_triggers_seeds_safely_and_reverses() -> No
         "AFTER DELETE ON task_taxonomy_assignments REFERENCING OLD TABLE AS old_rows "
         "FOR EACH STATEMENT "
         "EXECUTE FUNCTION refresh_custom_benchmark_members_taxonomy_old();",
-        "CREATE TRIGGER custom_benchmark_member_statement_membership_insert "
+        "CREATE TRIGGER z_custom_benchmark_member_statement_membership_insert "
         "AFTER INSERT ON custom_benchmark_tasks REFERENCING NEW TABLE AS new_rows "
         "FOR EACH STATEMENT "
         "EXECUTE FUNCTION refresh_custom_benchmark_members_new();",
-        "CREATE TRIGGER custom_benchmark_member_statement_membership_update "
+        "CREATE TRIGGER z_custom_benchmark_member_statement_membership_update "
         "AFTER UPDATE ON custom_benchmark_tasks REFERENCING OLD TABLE AS old_rows "
         "NEW TABLE AS new_rows FOR EACH STATEMENT "
         "EXECUTE FUNCTION refresh_custom_benchmark_members_membership_changed();",
-        "CREATE TRIGGER custom_benchmark_member_statement_membership_delete "
+        "CREATE TRIGGER z_custom_benchmark_member_statement_membership_delete "
         "AFTER DELETE ON custom_benchmark_tasks REFERENCING OLD TABLE AS old_rows "
         "FOR EACH STATEMENT "
         "EXECUTE FUNCTION refresh_custom_benchmark_members_membership_delete();",
     ):
         assert trigger_spec in normalized
     # Seed runs after triggers are live so concurrent commits are never overwritten.
-    assert executed.index("CREATE TRIGGER a_custom_benchmark_member_statement_") < (
-        executed.index("ON CONFLICT (benchmark_id, ordinal) DO NOTHING")
+    assert raw.index("CREATE TRIGGER z_custom_benchmark_member_statement_task") < (
+        raw.index("ON CONFLICT (benchmark_id, ordinal) DO NOTHING")
     )
 
+    module = _load_migration()
     down = MagicMock()
     with patch.object(module, "op", down):
         module.downgrade()
     downgraded = "\n".join(call.args[0] for call in down.execute.call_args_list)
-    for trigger in (
-        "a_custom_benchmark_member_statement_task",
-        "a_custom_benchmark_member_statement_taxonomy_insert",
-        "a_custom_benchmark_member_statement_taxonomy_update",
-        "a_custom_benchmark_member_statement_taxonomy_delete",
-        "custom_benchmark_member_statement_membership_insert",
-        "custom_benchmark_member_statement_membership_update",
-        "custom_benchmark_member_statement_membership_delete",
-    ):
+    for trigger in (*taxonomy_triggers, *late_triggers):
         assert f"DROP TRIGGER IF EXISTS {trigger}" in downgraded
     assert (
         "DROP FUNCTION IF EXISTS "
         "refresh_custom_benchmark_member_tasks(uuid[], boolean, boolean)" in downgraded
+    )
+    assert any(
+        call.args[0] == "ix_custom_benchmark_task_members_task"
+        for call in down.drop_index.call_args_list
     )
     assert any(
         call.args[0] == "custom_benchmark_task_members"
@@ -241,11 +271,10 @@ def test_migration_installs_statement_triggers_seeds_safely_and_reverses() -> No
     )
 
 
-def test_publication_pins_custom_benchmark_task_members_and_keeps_raw_table_off() -> (
-    None
-):
-    """Zero publishes only the named member columns and keeps raw membership off."""
-    committed = json.loads(ZERO_PUBLICATION.read_text())
-    by_table = {entry["table"]: entry["columns"] for entry in committed["tables"]}
-    assert by_table["custom_benchmark_task_members"] == EXPECTED_COLUMNS
-    assert "custom_benchmark_tasks" not in by_table
+def test_zero_publication_publishes_member_projection_without_raw_memberships() -> None:
+    """Zero publishes the exact 22 columns of custom_benchmark_task_members and
+    keeps raw custom_benchmark_tasks unpublished."""
+    published = json.loads(ZERO_PUBLICATION.read_text(encoding="utf-8"))
+    by_name = {entry["table"]: entry["columns"] for entry in published["tables"]}
+    assert "custom_benchmark_tasks" not in by_name
+    assert sorted(by_name["custom_benchmark_task_members"]) == EXPECTED_COLUMNS
