@@ -131,9 +131,10 @@ SHARED_SOURCES: tuple[
     # Review (#3419, "bound catalog rebuild fan-out"), shown invalid: `GET /agents`
     # reads this same stored list per request; a changed list rebuilds every viewer
     # once, as the PR body measures, and Code rule 12 bars a budget with no incident.
-    # Review (#3419, "watch provider_id"), shown invalid: `provider_id` is the primary
-    # key and `store_platform_catalog`'s conflict target, which its upsert never sets,
-    # so no row changes it in place; another provider's row is an INSERT or DELETE.
+    # Review (#3419, "watch provider_id", "watch observed_at"), shown invalid: the key
+    # `store_platform_catalog` upserts on is `provider_id`, which it never sets, and
+    # `list_agent_roster(include_models=False)` replaces every catalog, so no stored
+    # verdict holds the list's `observed_at` or a price's.
     (
         "platform_catalogs",
         ("provider_id", "openrouter"),

@@ -390,19 +390,18 @@ a codex pick now reads the stored list from `user_cli_models`.
 
 Every account's deferred roster is also stored, one `agent_verdicts` row per harness and
 context: `trial` is the `defer_models=true` read, and `plugin` is the same read with
-`plugin_picks=true`. Each row holds the REST row as it is sent
-(`model_dump(mode="json", exclude_unset=True)`) and its place in the roster, less every
-catalog's `observed_at`, `fresh_until` and `stale_until` and each price's `observed_at`
-(`CATALOG_TIMES`). A refresh of an unchanged OpenRouter list moves only those times and
-marks no viewer, so the row's reader takes them from the row each catalog is read from
-(STA-383). `services/agent_verdict_rows.py` builds the rows with `list_agent_roster`, using
+`plugin_picks=true`. Each row holds the REST row exactly as it is sent
+(`model_dump(mode="json", exclude_unset=True)`) and its place in the roster. A deferred
+read replaces every catalog with an empty one (`include_models=False`), so a row holds no
+catalog or price time, and a refresh that moves only the OpenRouter list's `observed_at`
+changes no row. `services/agent_verdict_rows.py` builds the rows with `list_agent_roster`, using
 the caller's owner-key flag as `may_spend_owner_keys` computes it from `users.role`. A
 rebuild reads the viewer's credentials once and hands them to both contexts and to
 `next_at` (`list_agent_roster(credentials=...)`; `GET /agents` passes none, so the roster
 reads them itself). It reads the OpenRouter list from its stored `platform_catalogs` row.
 It reads the registry through `admitted_registry` (`services/harness_registry_rows.py`),
 the read `GET /agents` uses too, so a row past its 24 hours is rebuilt and saved before
-any verdict reads it. That read serves the stored row while it is current, or while a
+a verdict reads it, except in the two cases below. That read serves the stored row while it is current, or while a
 failed build is inside its 30-second retry wait. A row that is due while another rebuild
 in the same process holds the lock is served as it stands (`retained_view`), with no
 wait. A build that fails saves a stale view, the last snapshot marked stale with the error,

@@ -100,15 +100,10 @@ async def test_every_column_a_deferred_verdict_reads_is_watched(monkeypatch) -> 
         _endpoint(EndpointAccess.RELAY, timedelta(hours=2), at=now),
     ]
 
-    async def held_credentials(_session, *, user_id, include_revoked=False):
-        """The viewer's live credentials."""
-        return credentials
-
     async def held_endpoints(_session, *, user_id):
         """The viewer's endpoints."""
         return endpoints
 
-    monkeypatch.setattr(agents_service, "list_credentials", held_credentials)
     monkeypatch.setattr(endpoints_service, "list_endpoints", held_endpoints)
     # Definitions and launch options come from Harbor's classes and read no row.
     monkeypatch.setattr(agents_service, "native_agent_definitions", _native_definitions)
@@ -120,7 +115,7 @@ async def test_every_column_a_deferred_verdict_reads_is_watched(monkeypatch) -> 
         "viewer",
         Role.CONTRIBUTOR,
         endpoints=endpoints,
-        credentials=await held_credentials(None, user_id="viewer"),
+        credentials=credentials,
     )
 
     # Keys never change in place; insert and delete cover them. A relay's heartbeat
