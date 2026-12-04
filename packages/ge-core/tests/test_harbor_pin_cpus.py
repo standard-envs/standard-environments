@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import asyncio
 import fcntl
-import importlib
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -17,29 +16,34 @@ from harbor.environments.docker import docker as docker_module
 from harbor.models.task.config import EnvironmentConfig
 from harbor.models.trial.paths import TrialPaths
 
-from ge_core.harbor.guarded_environment import CONTAINER_CPUS_ENV
+from ge_core.harbor.guarded_environment import (
+    CONTAINER_CPUS_ENV,
+    GuardedDockerEnvironment,
+)
+from ge_core.harbor.pinned_environment import PinnedDockerEnvironment
+from ge_core.harbor.source_environment import SourceDockerEnvironment
 
 ENVIRONMENTS = [
-    "guarded_environment.GuardedDockerEnvironment",
-    "pinned_environment.PinnedDockerEnvironment",
-    "source_environment.SourceDockerEnvironment",
+    pytest.param(environment, id=environment.__name__)
+    for environment in (
+        GuardedDockerEnvironment,
+        PinnedDockerEnvironment,
+        SourceDockerEnvironment,
+    )
 ]
 
 
-def _environment_class(environment: str) -> Any:
-    """The GE environment class a `module.Class` name points at."""
-    module, name = environment.split(".")
-    return getattr(importlib.import_module(f"ge_core.harbor.{module}"), name)
-
-
 def _faked_environment(
-    environment: str, tmp_path: Path, session: str, config: dict[str, Any]
+    environment: type[docker_module.DockerEnvironment],
+    tmp_path: Path,
+    session: str,
+    config: dict[str, Any],
 ) -> Any:
     """A GE environment on a faked 12-CPU engine, with every start step stubbed except
     the core pick and Compose, which each test fakes itself."""
     paths = TrialPaths(tmp_path / session)
     paths.mkdir()
-    env = _environment_class(environment)(
+    env = environment(
         environment_dir=tmp_path,
         environment_name="pin",
         session_id=session,
@@ -66,7 +70,7 @@ def _faked_environment(
     ids=["task", "vm"],
 )
 async def test_the_pin_pins_main_to_the_cpus_ge_gives_it(
-    environment: str,
+    environment: type[docker_module.DockerEnvironment],
     vm_cpus: str | None,
     pinned: tuple[float, str],
     tmp_path: Path,
@@ -79,16 +83,8 @@ async def test_the_pin_pins_main_to_the_cpus_ge_gives_it(
         monkeypatch.delenv(CONTAINER_CPUS_ENV, raising=False)
     else:
         monkeypatch.setenv(CONTAINER_CPUS_ENV, vm_cpus)
-    paths = TrialPaths(tmp_path / "trial")
-    paths.mkdir()
     config = {"docker_image": "ubuntu:24.04", "cpus": 4, "pin_cpus": True}
-    started = _environment_class(environment)(
-        environment_dir=tmp_path,
-        environment_name="pin",
-        session_id="pin",
-        trial_paths=paths,
-        task_env_config=EnvironmentConfig.model_validate(config),
-    )
+    started = _faked_environment(environment, tmp_path, "pin", config)
     # An 8-CPU engine with one container already on cores 0-1.
     started._engine_output = AsyncMock(return_value="8")
     started._pinned_cpusets = AsyncMock(return_value=["0-1"])
@@ -104,7 +100,9 @@ async def test_the_pin_pins_main_to_the_cpus_ge_gives_it(
 
 @pytest.mark.parametrize("environment", ENVIRONMENTS)
 async def test_the_pick_skips_the_cores_the_engine_reports_held(
-    environment: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    environment: type[docker_module.DockerEnvironment],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Harbor asks the engine for each running container's cpuset, an unpinned one
     holding none, and pins main around the cores they hold."""
@@ -132,7 +130,9 @@ async def test_the_pick_skips_the_cores_the_engine_reports_held(
 
 @pytest.mark.parametrize("environment", ENVIRONMENTS)
 async def test_two_starts_take_the_host_lock_in_turn_and_disjoint_cores(
-    environment: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    environment: type[docker_module.DockerEnvironment],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Two GE starts on one host each pick cores and run `up` under the host lock, so
     the second picks once the first's main exists and their cores do not overlap."""
@@ -191,7 +191,9 @@ async def test_two_starts_take_the_host_lock_in_turn_and_disjoint_cores(
 
 @pytest.mark.parametrize("environment", ENVIRONMENTS)
 async def test_a_task_that_leaves_pin_cpus_unset_starts_main_unpinned(
-    environment: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    environment: type[docker_module.DockerEnvironment],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """With `pin_cpus` unset, main keeps its CPU quota with no `cpuset` and the start
     reads no other container's cores, so a task without the field runs as before."""
@@ -218,7 +220,9 @@ async def test_a_task_that_leaves_pin_cpus_unset_starts_main_unpinned(
 
 @pytest.mark.parametrize("environment", ENVIRONMENTS)
 async def test_pin_cpus_without_cpus_warns_and_starts_main_unpinned(
-    environment: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    environment: type[docker_module.DockerEnvironment],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """`pin_cpus` on a task with no `cpus` logs a warning and starts main with no
     `cpuset`, reading no other container's cores."""
@@ -257,7 +261,7 @@ async def test_pin_cpus_without_cpus_warns_and_starts_main_unpinned(
     ids=["fractional", "windows", "above-host"],
 )
 async def test_the_pin_refuses_cores_it_cannot_give_before_main_starts(
-    environment: str,
+    environment: type[docker_module.DockerEnvironment],
     cpus: float,
     platform: str,
     error: type[Exception],
