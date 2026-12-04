@@ -262,7 +262,7 @@ async def test_people_can_move_a_contributor_to_dev(
 async def test_crossing_the_admin_line_refreshes_canonical_counts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """An admin-line change refreshes that account; a same-side change does not."""
+    """Crossing either way refreshes that account; a same-side change does not."""
     _quiet(monkeypatch)
     refreshed: list[str] = []
 
@@ -283,3 +283,7 @@ async def test_crossing_the_admin_line_refreshes_canonical_counts(
     await set_role(_Session(staying), staying.user_id, Role.DEV)
     assert refreshed == [crossing.user_id]
     assert staying.role is Role.DEV
+    demoted = _user(Role.ADMIN)
+    await set_role(_Session(demoted), "account-2", Role.LAB)
+    assert refreshed == [crossing.user_id, "account-2"]
+    assert demoted.role is Role.LAB
