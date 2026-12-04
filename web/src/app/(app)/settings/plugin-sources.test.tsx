@@ -132,12 +132,17 @@ it("drops an edited row's draft if another save moves that row", async () => {
   expect(screen.queryByRole("form", { name: "Edit source" })).not.toBeInTheDocument();
 });
 
-it.each([undefined, ZERO_PENDING, { zeroReadRevokedAt: 4 }])("makes no GET while the authorized snapshot is unavailable (%s)", async (answer) => {
+it.each([
+  [undefined, "Saved sources are unavailable. Wait for the sync connection to return."],
+  [ZERO_PENDING, "Reading the sources…"],
+  [{ zeroReadRevokedAt: 4 }, "Access to the saved sources was withdrawn."],
+] as const)("explains the missing snapshot and makes no GET (%s)", async (answer, message) => {
   const request = vi.fn();
   vi.stubGlobal("fetch", request);
   show();
   await userEvent.click(screen.getByRole("button", { name: "Edit" }));
   act(() => replica.commit(answer));
+  expect(screen.getByText(message)).toBeInTheDocument();
   expect(screen.queryByText("hello@aikido.dev")).not.toBeInTheDocument();
   expect(screen.queryByRole("form")).not.toBeInTheDocument();
   expect(request).not.toHaveBeenCalled();
@@ -231,7 +236,7 @@ it("drops the private editor and suggestions when the viewer loses the admin rol
   expect(screen.queryByText("hello@aikido.dev")).not.toBeInTheDocument();
   expect(screen.queryByText("new@example.com")).not.toBeInTheDocument();
   expect(screen.queryByRole("form")).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Recheck" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Recheck" })).not.toBeInTheDocument();
 });
 
 it("stops offering a sender after the saved source reaches Zero", async () => {

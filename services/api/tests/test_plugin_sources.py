@@ -409,6 +409,10 @@ async def test_consent_refresh_requires_verified_provider_success(
     else:
         result = await sign_in_router._finish(*args)
         assert result.status_code == (502 if case == "failed" else 200)
+        if case == "observation-failed":
+            assert b"finished." in result.body
+            assert b"Select Recheck in Settings" in result.body
+            assert b"credential-canary" not in result.body
         finish.assert_called_once()
     assert observe.await_count == (
         1 if case in {"success", "observation-failed"} else 0

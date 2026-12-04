@@ -160,6 +160,7 @@ async def _finish(
         return HTMLResponse(
             f"<p>The sign-in did not finish: {why}</p>", status_code=502
         )
+    message = f"<p>{escape(found.manifest.title)}: {escape(spec.title)} finished.</p>"
     if spec.renews:
         try:
             functions = load_sources(found)
@@ -171,6 +172,8 @@ async def _finish(
                 name,
                 type(error).__name__,
             )
-    return HTMLResponse(
-        f"<p>{escape(found.manifest.title)}: {escape(spec.title)} finished.</p>"
-    )
+            message += (
+                "<p>The saved source checks could not be refreshed. "
+                "Select Recheck in Settings → Plugins to refresh them.</p>"
+            )
+    return HTMLResponse(message)

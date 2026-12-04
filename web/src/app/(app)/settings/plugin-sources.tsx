@@ -46,16 +46,24 @@ function blank(fields: readonly PluginSourceField[], values: SourceValues = {}):
 export function PluginSourcesSection({ plugin, spec }: { plugin: string; spec: PluginSources }) {
   const { identity, capabilities } = useIdentity();
   const snapshot = useZeroPluginSources(plugin, capabilities.isAdmin);
-  const authorized = capabilities.isAdmin && snapshot && snapshot !== ZERO_PENDING && "view" in snapshot;
-  if (!authorized) return (
-    <section aria-label={spec.title} className="space-y-2 border-t border-border pt-3">
-      <h3 className="font-mono text-[10.5px] text-faint">{spec.title.toLowerCase()}</h3>
-      <Button type="button" variant="ghost" disabled>Add a source</Button>
-      <Button type="button" variant="ghost" disabled>Find senders</Button>
-      <Button type="button" variant="ghost" disabled>Recheck</Button>
-      <p className="text-[12px] text-muted">Reading the sources…</p>
-    </section>
-  );
+  if (!capabilities.isAdmin) return null;
+  if (!snapshot || snapshot === ZERO_PENDING || !("view" in snapshot)) {
+    const pending = snapshot === ZERO_PENDING;
+    let message = "Saved sources are unavailable. Wait for the sync connection to return.";
+    if (pending) message = "Reading the sources…";
+    else if (snapshot) message = "Access to the saved sources was withdrawn.";
+    return (
+      <section aria-label={spec.title} className="space-y-2 border-t border-border pt-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <h3 className="font-mono text-[10.5px] text-faint">{spec.title.toLowerCase()}</h3>
+          <Button type="button" variant="ghost" disabled>Add a source</Button>
+          <Button type="button" variant="ghost" disabled>Find senders</Button>
+          <Button type="button" variant="ghost" disabled>Recheck</Button>
+        </div>
+        <p role={pending ? "status" : "alert"} className="text-[12px] text-muted">{message}</p>
+      </section>
+    );
+  }
   return <SourcesEditor key={JSON.stringify([identity.userId, identity.role, plugin])} plugin={plugin} spec={spec} snapshot={snapshot} />;
 }
 
