@@ -398,6 +398,7 @@ async def _exchange(
         await asyncio.gather(output, commands, return_exceptions=True)
 
 
+# polling-allowed: retry run_launcher backs off only on transport failure
 async def run_launcher(config: LauncherConfig, terminal: PtySession) -> None:
     """Start once, reconnect on transport failure, and tear down on revoke or exit."""
     pending: list[str] = []
