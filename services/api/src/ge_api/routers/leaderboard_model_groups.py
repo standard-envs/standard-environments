@@ -392,7 +392,7 @@ async def _round_gap_read(
     """One model group's round as the completion panel lists it."""
 
     async def gap() -> DatasetLeaderboardProgressRead:
-        """Read the group's round from its stored page while settled, else live."""
+        """Read the group's round from its stored page while settled, else score it."""
         owner = await _owner(session, principal, owner_id, dataset=dataset, kind=kind)
         found = await model_group_round_gap(
             session,

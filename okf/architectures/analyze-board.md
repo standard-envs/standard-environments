@@ -633,10 +633,11 @@ stores viewer rows, sized from those logs.
 Since STA-156b (2026-12-04) the round-gap helpers, serving the Standard round-gap and
 completion GETs and the model-group ones on benchmarks and datasets, score the fold when the
 stored page does not answer, for a benchmark's owner and for dataset reads. A page that says
-updating or stale, or a queued or failed score on the board's tasks
-(`round_completion._fold_answers`; for Standard, every slot a run launched, since a saved group
-keeps a task the benchmark dropped), reads live instead, logged `round_gap`, since a fold taken
-while a run's totals land could offer an already-covered task. Converting a round into a
+updating or stale, or a queued or failed score it counts (`round_completion._fold_answers`: on
+a benchmark, every slot a run launched, since a saved group keeps a task the benchmark dropped;
+on a dataset, every member family and returned fork, which queues under its own family), reads
+live instead, logged `round_gap`, since a fold taken while a run's totals land could offer an
+already-covered task. Converting a round into a
 campaign always reads live. The `reason=preview` log that preceded a 409 for an unsaved
 group is gone too, and the groups summary's fallback, which scores nothing, logs nothing.
 

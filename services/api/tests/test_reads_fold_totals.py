@@ -438,7 +438,10 @@ def _gap(monkeypatch, model, stored_page, reader=OWNER):
     from ge_api.services import round_completion
 
     benchmark = SimpleNamespace(benchmark_id=uuid4(), owner_id=OWNER.user_id)
-    session = SimpleNamespace(scalars=AsyncMock(return_value=iter([uuid4()])))
+    session = SimpleNamespace(
+        scalars=AsyncMock(return_value=iter([uuid4()])),
+        scalar=AsyncMock(return_value=False),
+    )
     fold = _live()
     scorer = AsyncMock(return_value=object())
     own = reader is OWNER
@@ -507,7 +510,7 @@ async def test_a_round_gap_the_store_does_not_answer_scores_the_fold(
     assert await gap.read() is gap.scorer.return_value
 
     assert _scored(gap, model) is gap.fold
-    state.assert_awaited_once()
+    (gap.session.scalar if model else state).assert_awaited_once()
     assert caplog.messages == []
 
 
@@ -529,6 +532,62 @@ async def test_a_standard_round_gap_asks_about_every_slot_a_run_launched(monkeyp
     assert "custom_benchmark_tasks" not in sql
 
 
+@pytest.mark.parametrize("queued", [True, False])
+async def test_a_dataset_round_gap_asks_its_queue_forks_included(monkeypatch, queued):
+    """A returned fork's score queues under the fork's own family, which no setup task
+    names, so a dataset gap asks about every member family and returned fork."""
+    from ge_api.services import round_completion
+
+    gap = _gap(monkeypatch, True, None)
+    monkeypatch.setattr(
+        round_completion, "scores_state", AsyncMock(return_value=(False, False))
+    )
+    gap.session.scalar = AsyncMock(return_value=queued)
+
+    await gap.read()
+
+    asked = gap.session.scalar.await_args.args[0]
+    sql = " ".join(str(asked.compile(dialect=postgresql.dialect())).split())
+    assert "JOIN task_run_returns" in sql and "score_refresh_queue" in sql
+    assert (_scored(gap, True) is gap.fold) is not queued
+
+
+@pytest.mark.parametrize("model", [False, True])
+async def test_a_gap_read_passes_live_to_its_page_read(monkeypatch, model):
+    """`live=True` reaches the page helper, so a conversion cannot score the fold."""
+    from ge_api.services import round_completion
+
+    asked = AsyncMock(side_effect=_Stop)
+    monkeypatch.setattr(
+        round_completion, "_model_gap_page" if model else "_gap_page", asked
+    )
+    group = SimpleNamespace(group_id=uuid4())
+    monkeypatch.setattr(
+        round_completion,
+        "model_group_context",
+        AsyncMock(return_value=SimpleNamespace(groups=[group])),
+    )
+    gap = dict(round_number=1, missing_limit=1, missing_offset=0, live=True)
+
+    with pytest.raises(_Stop):
+        if model:
+            await round_completion.model_group_round_gap(
+                SimpleNamespace(), None, model_group_id=group.group_id, **gap
+            )
+        else:
+            await round_completion.private_round_gap(
+                SimpleNamespace(),
+                OWNER,
+                SimpleNamespace(),
+                configuration_id="c",
+                group_id=None,
+                partition_id=None,
+                **gap,
+            )
+
+    assert asked.await_args.kwargs["live"] is True
+
+
 @pytest.mark.parametrize("model", [False, True])
 @pytest.mark.parametrize(
     ("page", "queued", "live"),
@@ -548,6 +607,7 @@ async def test_a_round_gap_that_may_lag_or_converts_reads_live(
     from ge_api.services import round_completion
 
     gap = _gap(monkeypatch, model, page)
+    gap.session.scalar = AsyncMock(return_value=any(queued))
     monkeypatch.setattr(
         round_completion,
         "scores_state",

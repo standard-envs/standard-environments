@@ -19,3 +19,10 @@
   status: pass
   method: "Read the edited passages only (analyze-board.md's STA-156 fold, round-gap and 'Reading a board' passages, custom-benchmarks.md's four read-fallback sentences, campaigns.md's 'Converting a round') against round_completion.py (_another_reader, _fold_answers, _gap_page, _model_gap_page, convertible_round) and stored_leaderboard.py (benchmark_read_evidence, dataset_read_evidence); the rest of each note was not re-read."
   details: "STA-156b: round-gap reads score the folded totals for a benchmark's owner and for dataset reads once the board and its scores are settled; other benchmark readers stay live logged viewer; campaign conversion stays live."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-156-viewer-folds"
+  at: "2026-12-04T17:08:27.752626Z"
+  kind: reread
+  status: pass
+  method: "Read the edited round-gap passage only, against round_completion._fold_answers and leaderboard_totals._dataset_queued; the rest of the note was not re-read."
+  details: "STA-156b review fix: a dataset round gap reads live while any member family or returned fork is queued or failed."

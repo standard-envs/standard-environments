@@ -104,6 +104,7 @@ from ge_api.services.leaderboard_model_groups import (
     model_group_page,
     setup_families,
 )
+from ge_api.services.leaderboard_totals import _dataset_queued
 from ge_api.services.regrade import (
     latest_task_versions,
     provenance_failure,
@@ -907,18 +908,28 @@ def _another_reader(
 ) -> bool:
     """Whether *principal* is not *benchmark*'s owner: their gaps are never folded, and
     `benchmark_read_evidence` logs each `viewer`, which sizes STA-363."""
+    # Review (a conversion reads live for anyone, so logging it `viewer` inflates those
+    # counts) shown invalid: STA-363's ruling (2026-12-04) is that every live read by a
+    # viewer logs `viewer`, conversions included.
     return benchmark is not None and getattr(principal, "user_id", None) != (
         benchmark.owner_id
     )
 
 
 async def _fold_answers(
-    session: AsyncSession, stored: Any, task_ids: Sequence[UUID]
+    session: AsyncSession,
+    stored: Any,
+    task_ids: Sequence[UUID],
+    dataset_id: UUID | None = None,
 ) -> bool:
     """Whether folded totals may answer a gap the store did not: its page says neither
-    updating nor stale, and no score on its tasks is queued or failed."""
+    updating nor stale, and no score it counts is queued or failed."""
     if stored is not None and (stored.scores_updating or stored.scores_stale):
         return False
+    if dataset_id is not None:
+        # A dataset counts returned forks, which queue under their own families.
+        queued = _dataset_queued(sa.literal(dataset_id, sa.Uuid))
+        return not await session.scalar(sa.select(queued))
     return not any(await scores_state(session, task_ids))
 
 
@@ -1066,7 +1077,7 @@ async def _model_gap_page(
     # Review finding (a concurrent task-list edit can match the old page's task count)
     # shown invalid: a definition edit marks the setup, `answer_from_store` returns
     # Building for a definition mark and sets `scores_updating` for any other mark, so
-    # this guard sends marked setups live until the rebuild commits.
+    # this guard never answers a marked setup from its stored page.
     if (
         stored is not None
         and not (stored.building or stored.scores_updating or stored.scores_stale)
@@ -1083,7 +1094,10 @@ async def _model_gap_page(
     if _another_reader(context.owner.benchmark, context.owner.principal) or (
         not live
         and await _fold_answers(
-            session, stored, [UUID(task_id) for task_id in task_keys]
+            session,
+            stored,
+            [UUID(task_id) for task_id in task_keys],
+            context.owner.owner_id if context.owner.benchmark is None else None,
         )
     ):
         if (folded := await _read_evidence(session, context.owner)) is not None:
