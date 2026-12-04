@@ -269,9 +269,10 @@ as resumable application jobs before or after the schema migration rather than
 holding the migration runner indefinitely (on `2026-12-04`, revision `e3b7a9d41c20`
 ran in Migrate `47280581305` from `06:21` to `08:00` UTC).
 `services/api/tests/test_migrations.py` (`test_migrations_require_bounded_dml` and
-`test_migration_dml_allowlist_is_dated`) enforces this check on every file under
-`services/api/migrations/versions/`: `while` loops are banned, any top-level DML
-(`INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE`, `COPY`, or `op.bulk_insert`)
-outside trigger/function/view DDL requires an inline or immediately preceding
-`# bounded: <why>` Python comment on the `execute(...)` call, and pre-existing
-migrations applied on or before `2026-12-04` are recorded in a dated allowlist.
+`test_migration_dml_allowlist_is_dated`) enforces this statically on every file
+under `services/api/migrations/versions/`: `while` loops are banned, any top-level
+DML (`INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE`, `COPY`, `DO`, or
+`op.bulk_insert`) or unresolvable dynamic SQL in `.execute(...)` or
+`.exec_driver_sql(...)` outside trigger/function/view DDL requires an unambiguous
+inline or immediately preceding `# bounded: <why>` Python comment, and pre-existing
+revisions from on or before `2026-12-04` are pinned by exact count in a dated allowlist.
