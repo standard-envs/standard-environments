@@ -599,7 +599,10 @@ def egress_controlled_phases(root: TaskPath) -> set[str]:
             ("environment", agent if separate else [*agent, plan.verifier_phase]),
             (tests, verifier if separate else []),
         ):
-            if any(p and p.network_mode != NetworkMode.PUBLIC for p in policies):
+            if any(
+                p and (p.network_mode != NetworkMode.PUBLIC or bool(p.blocked_hosts))
+                for p in policies
+            ):
                 phases.add(phase)
     return phases
 

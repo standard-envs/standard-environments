@@ -497,6 +497,16 @@ def test_an_exposed_service_the_egress_sidecar_joins_is_refused(tmp_path):
         ("[environment]\nnetwork_mode='no-network'\n"
          "[verifier]\nenvironment_mode='separate'\n"
          "[verifier.environment]\nnetwork_mode='public'\n", {"environment"}),
+        ("[environment]\nnetwork_mode='public'\n"
+         "[agent]\nnetwork_mode='public'\nblocked_hosts=['huggingface.co']\n",
+         {"environment"}),
+        ("[environment]\nnetwork_mode='public'\nblocked_hosts=[]\n"
+         "[agent]\nnetwork_mode='public'\nblocked_hosts=[]\n",
+         set()),
+        ("[environment]\nnetwork_mode='public'\n"
+         "[verifier]\nenvironment_mode='separate'\n"
+         "[verifier.environment]\nnetwork_mode='public'\nblocked_hosts=['huggingface.co']\n",
+         {"tests"}),
     ],
 )  # fmt: skip
 def test_egress_controlled_phases_follow_harbors_network_plan(tmp_path, toml, phases):
