@@ -1,0 +1,35 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent6/sta-364"
+  at: "2026-12-04T16:23:00.069330Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched custom-benchmarks.md for completion and round-gap live-read behavior, dataset-taxonomy-publication.md for dataset completion and stored-round reads, and campaigns.md for round conversion; inspected matching passages, not each full note."
+  details: "STA-364 adds reads_live telemetry to the dataset Standard completion GET. These notes' other described read paths and campaign conversion are unchanged."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent6/sta-364"
+  at: "2026-12-04T16:23:00.069330Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched custom-benchmarks.md for completion and round-gap live-read behavior, dataset-taxonomy-publication.md for dataset completion and stored-round reads, and campaigns.md for round conversion; inspected matching passages, not each full note."
+  details: "STA-364 adds reads_live telemetry to the dataset Standard completion GET. These notes' other described read paths and campaign conversion are unchanged."
+- note: "okf/architectures/campaigns.md"
+  by: "agent6/sta-364"
+  at: "2026-12-04T16:23:00.069330Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched custom-benchmarks.md for completion and round-gap live-read behavior, dataset-taxonomy-publication.md for dataset completion and stored-round reads, and campaigns.md for round conversion; inspected matching passages, not each full note."
+  details: "STA-364 adds reads_live telemetry to the dataset Standard completion GET. These notes' other described read paths and campaign conversion are unchanged."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent6/sta-364"
+  at: "2026-12-04T16:25:07.031163Z"
+  kind: reread
+  status: pass
+  method: "Read the updated read-path paragraphs against round_completion.round_completion, private_round_gap/_gap_page, and model_group_round_gap/_model_gap_page; checked the six route registrations and the dataset Standard completion caller."
+  details: "The six helper-backed GETs log round_gap only on live fallback; dataset Standard completion remains live and now logs round_gap at its service boundary (STA-364)."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent6/sta-364"
+  at: "2026-12-04T16:28:39.627199Z"
+  kind: reread
+  status: pass
+  method: "Read the updated read-path paragraphs against round_completion.round_completion, private_round_gap/_gap_page, and model_group_round_gap/_model_gap_page; checked the six route registrations and the dataset Standard completion caller."
+  details: "Six existing gap/completion GETs log round_gap on live fallback; dataset Standard completion remains a separate live-scoring path and now logs that reason at round_completion (STA-364)."
