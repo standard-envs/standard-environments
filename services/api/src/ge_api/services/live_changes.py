@@ -23,6 +23,8 @@ from ge_api.db.tables import (
     CustomBenchmark,
     StoredDatasetRoundRow,
     StoredDatasetRounds,
+    TraceFolder,
+    TraceFolderShare,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services.analyses import analysis_facts
@@ -70,6 +72,7 @@ LIVE_KINDS: dict[
     "analysis": "rest",
     "benchmark_analyses": "rest",
     "harbor_checks": "rest",
+    "trace_folder": "rest",
     "user": "self",
     "user_runs": "self",
     "credentials": "self",
@@ -77,6 +80,7 @@ LIVE_KINDS: dict[
     "listings": "self",
     "repo_imports": "self",
     "skill2env": "self",
+    "trace_folders": "self",
     "scores": "open",
     LANE_READINESS_SUBJECT: "open",
     # Review (PR 1597), declined: any viewer may hear a Building page's wake. It names
@@ -270,6 +274,26 @@ async def notify_benchmark_analyses(
     await session.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, changes.c.subject)))
 
 
+async def notify_trace_folder(session: AsyncSession, folder_id: UUID) -> None:
+    """Queue `trace_folder:<id>` and `trace_folders:<user>` for the owner and each
+    sharee read when this statement runs; the notices go out on commit."""
+    readers = sa.union(
+        sa.select(TraceFolder.owner_id.label("user_id")).where(
+            TraceFolder.folder_id == folder_id
+        ),
+        sa.select(TraceFolderShare.user_id).where(
+            TraceFolderShare.folder_id == folder_id
+        ),
+    ).subquery()
+    subjects = sa.union_all(
+        sa.select(sa.literal(f"trace_folder:{folder_id}").label("subject")),
+        sa.select((sa.literal("trace_folders:") + readers.c.user_id).label("subject")),
+    ).subquery()
+    await session.execute(
+        sa.select(sa.func.pg_notify(LIVE_CHANNEL, subjects.c.subject))
+    )
+
+
 async def _rest_readable_analyses(
     session: AsyncSession, principal: Principal, ids: set[UUID]
 ) -> set[UUID]:
@@ -322,6 +346,16 @@ async def _rest_readable_harbor_checks(
     return tasks | await authoring.readable_drafts(session, principal, ids - tasks)
 
 
+async def _rest_readable_trace_folders(
+    session: AsyncSession, principal: Principal, ids: set[UUID]
+) -> set[UUID]:
+    """The trace folders the viewer owns or that were shared with them, by the trace
+    routes' rule."""
+    from ge_api.services.traces import readable_trace_folders
+
+    return await readable_trace_folders(session, principal, ids)
+
+
 #: Kinds a page reads over REST (an analysis in any status, an issues list), so their
 #: subjects follow the REST read. The next such kind is one row here.
 REST_READS: dict[
@@ -330,6 +364,7 @@ REST_READS: dict[
     "analysis": _rest_readable_analyses,
     "benchmark_analyses": _rest_readable_benchmarks,
     "harbor_checks": _rest_readable_harbor_checks,
+    "trace_folder": _rest_readable_trace_folders,
 }
 
 

@@ -10,6 +10,7 @@ import type { CorpusTaskPage } from "@/data/dataset-client";
 import * as orgsApi from "@/data/orgs-client";
 import * as personNamesApi from "@/data/person-names-client";
 import * as repoSourcesApi from "@/data/repo-sources-client";
+import * as tracesApi from "@/data/traces-client";
 import { customBenchmark } from "@/data/custom-benchmarks.test-support";
 import * as identityStore from "@/lib/identity-store";
 
@@ -107,6 +108,19 @@ describe("TasksPage", () => {
       "data-docs-target",
       "tasks-create-benchmark",
     );
+  });
+
+  it("shows the Agent traces section with the caller's folders on My tasks", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    builderAccess.shown = true;
+    const folder = { folder_id: "f-1", owner_id: identityStore.PRESETS.contributor.userId, name: "Refactors", created_at: "2026-12-04T10:00:00Z" };
+    vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([folder]);
+    vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({ ...folder, groups: [] });
+
+    renderPage();
+
+    const section = await screen.findByRole("region", { name: "Agent traces" });
+    expect(await within(section).findByRole("listitem", { name: "Refactors" })).toBeInTheDocument();
   });
 
   it("keeps Build with agent from a caller the builder's launch switch keeps out", async () => {

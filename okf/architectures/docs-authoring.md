@@ -90,6 +90,9 @@ says what the builder's `task_times` reports and lists every run it leaves out o
 Its opening sentence (STA-89) says opening the chat starts the agent, and that the agent
 does not start when the builder is off, when its credential is no longer available, or
 when the conversation owner or credential owner is inactive, which the page shows.
+Its Agent traces section (`tasks-agent-traces`, STA-284) says the trace-to-skill switch decides
+who sees it and that admins and devs never do. It also says what a group row and each status
+show, and how the group page plays the lead lane or a picked lane.
 Getting started defines Round in its Core concepts table and has a Roles section (contributor, dev, admin and
 lab) with a "Who can read a run" table, both written from `ADMIN_ROLES`, `job_visible_to` and `can_read_run_group`;
 a run carrying a private skill's instructions is owner-only even for an admin. Getting started's "Signing in" section (STA-122) says access is by invitation and that signing in agrees to the Terms, which the sign-in page links to `TERMS_URL` in `web/src/lib/site.ts`; `site.test.ts` pins that origin to `landing/wrangler.jsonc`. Run setup's Run on row names both

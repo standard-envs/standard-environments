@@ -23,6 +23,7 @@ import {
   fetchRunGroups,
 } from "./run-groups-client";
 import { qaRequest } from "./task-qa-client";
+import { fetchTraceFolder, fetchTraceFolders, fetchTraceGroup, fetchTraceLaneTrajectory } from "./traces-client";
 import {
   fetchTrialAnalysis,
   fetchTrialAnalysisAttempt,
@@ -66,6 +67,11 @@ const reads: [string, number, () => Promise<unknown>][] = [
   ["trace download", 403, () => fetchTrialTraceDownload("trial-1", "agent/trajectory.json")],
   // This route answers 404 for a display the API does not serve.
   ["prepared display", 404, () => new QueryClient().fetchQuery(preparedDisplayQuery("trial-1", "dev-contributor"))],
+  // The trace routes answer 404 for a resource the caller may not read.
+  ["trace folders", 404, () => fetchTraceFolders()],
+  ["trace folder", 404, () => fetchTraceFolder("folder-1")],
+  ["trace group", 404, () => fetchTraceGroup("group-1")],
+  ["trace lane display", 404, () => fetchTraceLaneTrajectory("lane-1")],
 ];
 
 /** One read mounted as a page mounts it: a query a live subject re-reads. */

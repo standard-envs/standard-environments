@@ -3,6 +3,8 @@ import { render } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { vi } from "vitest";
 
+import { TRACE_TO_SKILL } from "@/components/agent-traces";
+import * as analysesApi from "@/data/analyses-client";
 import * as authoringApi from "@/data/authoring-client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import { TEST_TAXONOMY } from "@/data/custom-benchmarks.test-support";
@@ -10,6 +12,7 @@ import * as datasetApi from "@/data/dataset-client";
 import type { CorpusTask, CorpusTaskPage } from "@/data/dataset-client";
 import * as orgsApi from "@/data/orgs-client";
 import * as personNamesApi from "@/data/person-names-client";
+import * as tracesApi from "@/data/traces-client";
 import * as identityStore from "@/lib/identity-store";
 
 import TasksPage from "./page";
@@ -77,4 +80,10 @@ export function mockPageDefaults() {
   vi.spyOn(customBenchmarksApi, "fetchSharedCustomBenchmarks").mockResolvedValue([]);
   vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(TEST_TAXONOMY);
   vi.spyOn(orgsApi, "fetchOrgs").mockResolvedValue({ orgs: [], githubOrganizations: [] });
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([]);
+  // Production ships no trace-to-skill plugin, so launch-options answers it 404 `unknown_plugin`.
+  const launchOptions = analysesApi.fetchAnalysisLaunchOptions;
+  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockImplementation((signal, plugin) =>
+    plugin === TRACE_TO_SKILL ? Promise.reject(new datasetApi.DatasetRequestError("unknown_plugin", 404)) : launchOptions(signal, plugin),
+  );
 }

@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { fetchAnalysisLaunchOptions, pluginLaunchOptionsKey } from "@/data/analyses-client";
+import { DatasetRequestError } from "@/data/dataset-client";
 import { hasSavedConversations } from "@/data/task-qa-client";
 import { useIdentity } from "@/lib/identity";
 
@@ -37,11 +38,13 @@ export function useChatAccess(plugin: string, benchmarkId?: string): ChatAccess 
     staleTime: 60_000,
   });
   const closed = keptOut && saved.data === true;
+  // A 404 is the API's `unknown_plugin`: no such plugin ships here, an answer that hides the entry point.
+  const absent = options.error instanceof DatasetRequestError && options.error.status === 404;
   return {
-    known: options.isSuccess && (!keptOut || saved.isSuccess),
+    known: absent || (options.isSuccess && (!keptOut || saved.isSuccess)),
     shown: options.isSuccess && (!keptOut || closed),
     needsPick: refusal === "not_picked",
     closed,
-    failed: options.isError || (keptOut && saved.isError),
+    failed: (options.isError && !absent) || (keptOut && saved.isError),
   };
 }

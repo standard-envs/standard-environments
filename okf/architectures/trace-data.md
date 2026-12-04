@@ -5,6 +5,7 @@ description: "Private trace folders, inherited reader grants, agent lane trees a
 status: draft
 tags: [architecture, traces, privacy, retention]
 related:
+  - "okf/architectures/live-events.md"
   - "okf/architectures/run-submission.md"
   - "okf/architectures/task-qa.md"
   - "okf/architectures/prepared-display-reads.md"
@@ -15,10 +16,16 @@ sources:
   - resource: "services/api/src/ge_api/services/traces.py"
   - resource: "services/api/src/ge_api/services/transcript_projection.py"
   - resource: "services/api/src/ge_api/services/deleted_analysis_trees.py"
+  - resource: "web/src/components/agent-traces.tsx"
+  - resource: "web/src/data/traces-client.ts"
+  - resource: "web/src/app/(app)/tasks/traces/[groupId]/trace-group.tsx"
 covers:
   - "services/api/tests/test_traces.py"
   - "services/api/tests/test_trace_display_projection.py"
   - "services/api/tests/test_trace_lane_tree.py"
+  - "web/src/components/agent-traces.test.tsx"
+  - "web/src/data/traces-client.test.ts"
+  - "web/src/app/(app)/tasks/traces/[groupId]/trace-group.test.tsx"
 ---
 
 # Uploaded trace data
@@ -65,3 +72,76 @@ same transaction that deletes the rows. The route locks the folder, groups and
 lanes before collecting their addresses. The existing stopped-writers
 content-store sweep reclaims eligible objects from the shared CAS while
 preserving objects that another live record or its manifest still references.
+
+## Agent traces on My tasks
+
+`/tasks` shows the Agent traces section (`web/src/components/agent-traces.tsx`)
+only when `traceAccessOpen` holds: `useChatAccess("trace-to-skill")` is `shown`
+and not `closed`, so only the plugin's launch switch admits a caller. Saved
+trace-to-skill conversations keep a chat readable for a caller the switch keeps
+out, but they open no trace section or group page. While no plugin has that name,
+`/analyses/launch-options` answers 404 `unknown_plugin`, which `useChatAccess`
+reads as an answer rather than a failure, so the section is hidden from everyone
+without an error. Any other failed read of the switch shows the section with an
+alert saying the check failed, and the group page says the same.
+The section also hides itself when `GET /trace-folders` answers 404, which is how
+the API refuses admins and devs. An operator the switch admits therefore sees no
+section instead of an error, and the operator rule stays in `_require_reader`.
+Neither rule reads a run lane, so both apply alike on every lane.
+
+The section lists the caller's own and shared folders. Under each folder, each
+group shows its label, source, lane count, upload time and status chip: grey for
+`uploaded`, blue for `converting`, green for `ready`, red for `failed`. A failed
+group also shows its `failure` text. A folder row whose detail answers 404, because
+the folder was deleted or unshared after the list was read, renders nothing until
+the list's re-read drops it. Open goes to `/tasks/traces/<group_id>`,
+which is behind the same switch. That page shows the lane tree from
+`GET /trace-groups/{id}` as one flat list in reading order, the lead first and
+each subagent after the lane that started it, one indent level (`aria-level`)
+deeper. The client validates the tree and builds that list from a queue and a
+stack, never by recursion, because the API serves chains of any depth: a recursive
+schema overflowed the stack near 1,000 levels and nested lists near 2,000. It plays
+the lead lane in the trajectory viewer (`diagnosticsLayout`'s `trajectory` slot),
+or the lane the reader picks. The page body is keyed by group id, because Next keys
+a dynamic segment without its value, and moving to another group would otherwise
+keep the last group's picked lane. While the group is `uploaded` or `converting`
+the viewer pane says its lanes play once it is ready, and while a lane's display
+loads it says so. The client decodes the lane display with the trial display's
+`createDisplayAssembler` as one finished page. A display holding fewer steps
+than its `step_count` is refused instead of played cut short. A 404 shows as not
+found. A lane read the route refuses (404, or 413 over the playback limit) shows
+its message; any other failed group or lane read offers Retry.
+
+## Live updates
+
+`services/live_changes.py` registers two kinds:
+
+- `trace_folder:<folder_id>` is a `rest` kind admitted by `readable_trace_folders`.
+  That is the routes' owner-or-sharee rule, with operators refused.
+- `trace_folders:<user_id>` is a `self` kind for the folder list.
+
+`notify_trace_folder(session, folder_id)` queues `trace_folder:<id>` and one
+`trace_folders:<user>` for the owner and each sharee. Its SQL reads those
+readers when the statement runs, and the notices go out at commit. The order
+decides who hears a write:
+
+- Create, rename and share call it after their write, so a new sharee hears the
+  share.
+- Folder delete, group delete and unshare call it before their delete, so the
+  removed reader still hears the removal.
+
+A write that adds a group or moves its status (upload finalize, the conversion
+worker) must queue `trace_folder:<folder_id>`, through this helper or the bare
+key.
+
+What re-reads on each notice:
+
+- The section re-reads the folder list on `trace_folders:<viewer>`.
+- It re-reads each folder on that folder's `trace_folder:<id>`.
+- The group page re-reads on its folder's subject.
+
+Like every `rest` kind, `trace_folder` is checked only when a tab subscribes
+(`live-events.md`). A sharee whose share is withdrawn while the page is open keeps
+hearing the subject name, never data, until the page drops it. The unshare
+notice on `trace_folders:<sharee>` makes the list re-read without that folder,
+so the page stops subscribing.

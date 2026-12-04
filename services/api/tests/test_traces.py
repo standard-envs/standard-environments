@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import cast
 from unittest.mock import AsyncMock
@@ -29,6 +31,7 @@ from ge_api.db.tables import (
 from ge_api.routers import traces
 from ge_api.services import traces as trace_service
 from ge_api.services.content_store_sweep import digest_check_columns
+from ge_api.services.live_changes import readable_subjects
 from ge_api.services.trial_display import MAX_PLAYBACK_BYTES
 from ge_core.layer_manifest import digest_bytes
 from ge_core.ports.identity import Principal, Role
@@ -98,6 +101,16 @@ def _sql(statement: sa.ClauseElement) -> str:
         dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
     )
     return " ".join(str(compiled).split())
+
+
+def _executed(session: AsyncMock) -> list[str]:
+    """Every statement the mocked session executed, compiled, in order."""
+    return [_sql(call.args[0]) for call in session.execute.await_args_list]
+
+
+def _writes(session: AsyncMock) -> list[str]:
+    """The executed statements other than queued live notices."""
+    return [sql for sql in _executed(session) if "pg_notify" not in sql]
 
 
 def _assert_folder_visibility(statement: sa.Select, principal: Principal) -> None:
@@ -331,7 +344,7 @@ async def test_delete_records_cas_roots_before_the_database_cascade(
         await trace_service.delete_trace_group(session, OWNER, GROUP_ID)
         table, key, row_id = "trace_groups", "group_id", GROUP_ID
 
-    (record, delete) = (_sql(call.args[0]) for call in session.execute.await_args_list)
+    (record, delete) = _writes(session)
     assert record.startswith("INSERT INTO deleted_analysis_trees ")
     for digest in (MANIFEST_DIGEST, NATIVE_DIGEST, ATIF_DIGEST):
         assert record.count(f"'{digest}'") == 1
@@ -359,7 +372,7 @@ async def test_share_and_unshare_target_the_exact_folder_and_user() -> None:
         assert f"trace_folders.owner_id = '{OWNER.user_id}'" in lookup
         assert f"trace_folders.folder_id = '{FOLDER_ID}'" in lookup
         assert "FOR UPDATE" in lookup
-    (grant, revoke) = (_sql(call.args[0]) for call in session.execute.await_args_list)
+    (grant, revoke) = _writes(session)
     assert f"VALUES ('{FOLDER_ID}', '{SHAREE.user_id}')" in grant
     assert "ON CONFLICT (folder_id, user_id) DO NOTHING" in grant
     assert f"trace_folder_shares.folder_id = '{FOLDER_ID}'" in revoke
@@ -402,8 +415,7 @@ async def test_share_known_reader_and_unknown_recipient_have_empty_204(
         session.execute.assert_not_awaited()
         session.flush.assert_not_awaited()
     else:
-        session.execute.assert_awaited_once()
-        grant = _sql(session.execute.await_args.args[0])
+        (grant,) = _writes(session)
         assert f"VALUES ('{FOLDER_ID}', '{SHAREE.user_id}')" in grant
         assert "ON CONFLICT (folder_id, user_id) DO NOTHING" in grant
         session.flush.assert_awaited_once_with()
@@ -601,3 +613,130 @@ def test_trace_digests_are_live_content_store_roots() -> None:
         ("trace_lanes", "native_digest"),
         ("trace_lanes", "atif_digest"),
     }
+
+
+OUTSIDER = Principal(user_id="outsider", role=Role.CONTRIBUTOR)
+
+
+@pytest.mark.parametrize(
+    ("principal", "granted"), [(OWNER, True), (SHAREE, True), (OUTSIDER, False)]
+)
+async def test_folder_notices_reach_only_its_readers(
+    principal: Principal, granted: bool
+) -> None:
+    """The folder subject passes the routes' read rule; a list subject is self-only."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalars.return_value = [FOLDER_ID] if granted else []
+    others = {OWNER.user_id, SHAREE.user_id, OUTSIDER.user_id} - {principal.user_id}
+    asked = [
+        f"trace_folder:{FOLDER_ID}",
+        f"trace_folders:{principal.user_id}",
+        *(f"trace_folders:{user_id}" for user_id in sorted(others)),
+    ]
+
+    heard = await readable_subjects(session, principal, asked)
+
+    expected = {f"trace_folders:{principal.user_id}"}
+    if granted:
+        expected.add(f"trace_folder:{FOLDER_ID}")
+    assert heard == expected
+    lookup = session.scalars.await_args.args[0]
+    _assert_folder_visibility(lookup, principal)
+    assert f"trace_folders.folder_id IN ('{FOLDER_ID}')" in _sql(lookup)
+
+
+@pytest.mark.parametrize("role", [Role.ADMIN, Role.DEV])
+async def test_operators_hear_no_trace_folder_even_with_a_share(role: Role) -> None:
+    """The operator refusal holds for live notices before any folder lookup."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalars.return_value = [FOLDER_ID]
+
+    heard = await readable_subjects(
+        session, Principal(user_id="sharee", role=role), [f"trace_folder:{FOLDER_ID}"]
+    )
+
+    assert heard == frozenset()
+    session.scalars.assert_not_awaited()
+
+
+async def _create(session: AsyncMock) -> None:
+    """Create a folder whose insert assigns its id, as the flush does."""
+
+    def assign_id() -> None:
+        """Give the added folder the id its INSERT would have written."""
+        session.add.call_args.args[0].folder_id = FOLDER_ID
+
+    session.flush.side_effect = assign_id
+    await trace_service.create_trace_folder(session, OWNER, "Workflow")
+
+
+async def _rename(session: AsyncMock) -> None:
+    """Rename the owner's folder."""
+    session.scalar.return_value = _folder()
+    await trace_service.rename_trace_folder(session, OWNER, FOLDER_ID, "Renamed")
+
+
+async def _delete_folder(session: AsyncMock) -> None:
+    """Delete the owner's folder with one group and its lane."""
+    session.scalar.return_value = _folder()
+    session.scalars.side_effect = [[_group()], [_lane()]]
+    await trace_service.delete_trace_folder(session, OWNER, FOLDER_ID)
+
+
+async def _delete_group(session: AsyncMock) -> None:
+    """Delete one group from the owner's folder."""
+    session.scalar.side_effect = [FOLDER_ID, _folder(), _group()]
+    session.scalars.return_value = [_lane()]
+    await trace_service.delete_trace_group(session, OWNER, GROUP_ID)
+
+
+async def _share(session: AsyncMock) -> None:
+    """Grant the sharee read access."""
+    session.scalar.return_value = _folder()
+    await trace_service.share_trace_folder(session, OWNER, FOLDER_ID, SHAREE.user_id)
+
+
+async def _unshare(session: AsyncMock) -> None:
+    """Withdraw the sharee's read access."""
+    session.scalar.return_value = _folder()
+    await trace_service.unshare_trace_folder(session, OWNER, FOLDER_ID, SHAREE.user_id)
+
+
+@pytest.mark.parametrize(
+    ("write", "changed", "notice_first"),
+    [
+        (_create, None, None),
+        (_rename, None, None),
+        (_delete_folder, "DELETE FROM trace_folders ", True),
+        (_delete_group, "DELETE FROM trace_groups ", True),
+        (_share, "INSERT INTO trace_folder_shares ", False),
+        (_unshare, "DELETE FROM trace_folder_shares ", True),
+    ],
+)
+async def test_each_owner_write_notifies_the_folder_and_every_reader(
+    write: Callable[[AsyncMock], Awaitable[None]],
+    changed: str | None,
+    notice_first: bool | None,
+) -> None:
+    """The notice reads the readers while the changed row still names them: a removal
+    notifies before its delete, a new share after its insert."""
+    session = AsyncMock(spec=AsyncSession)
+
+    await write(session)
+
+    executed = _executed(session)
+    (notice,) = [sql for sql in executed if "pg_notify" in sql]
+    assert f"'trace_folder:{FOLDER_ID}'" in notice
+    readers = (
+        "SELECT trace_folders.owner_id AS user_id FROM trace_folders "
+        f"WHERE trace_folders.folder_id = '{FOLDER_ID}' UNION "
+        "SELECT trace_folder_shares.user_id AS user_id FROM trace_folder_shares "
+        f"WHERE trace_folder_shares.folder_id = '{FOLDER_ID}'"
+    )
+    viewers = r"'trace_folders:' \|\| (\w+)\.user_id AS subject FROM \({}\) AS \1\)"
+    assert re.search(viewers.format(re.escape(readers)), notice)
+    if changed is not None:
+        (row_change,) = [sql for sql in executed if sql.startswith(changed)]
+        before = executed.index(notice) < executed.index(row_change)
+        assert before is notice_first
+    session.commit.assert_not_awaited()

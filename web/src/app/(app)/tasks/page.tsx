@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 
+import { AgentTraces } from "@/components/agent-traces";
 import { CustomBenchmarkCards } from "@/components/custom-benchmark-cards";
 import { DraftCard } from "@/components/draft-delete";
 import { FourRowScroll } from "@/components/four-row-scroll";
@@ -646,6 +647,8 @@ function IdentityTasksPage({
           </div>
         </section>
       ) : null}
+
+      <AgentTraces />
 
       {picked.size > 0 ? (
         <SelectionRun
