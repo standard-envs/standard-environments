@@ -145,6 +145,8 @@ function selectorList(head) {
 
 /** Rewrites a selector's link states as `:is(*)`, or as `:not(*)` under an odd number of `:not(`, so it matches a link whenever
  * some state would, as `.footer a:not(:hover)` does a resting link; ::before, ::after and ::marker, which add content, become `:is(*)`. */
+// Review finding shown invalid: a `:` quoted as in `[title^=":hover"]` or escaped as in `.x\:hover` is part of a string or name token,
+// never a colon token, so neither is rewritten; the state-name test checks both cases.
 function inSomeState(selector) {
   const list = tokens(selector);
   const negated = [];
@@ -306,12 +308,11 @@ function withAttributes(value, element) {
   // Review finding shown invalid: a typed call such as `attr(n type(<number>), "x")` shows its fallback only when its attribute fails
   // the type, but this function checks no types, so it reads both. A fallback that never shows can then fail the build, which a
   // person fixes; reading only the attribute would pass a footer whose attribute fails the type and shows Harbor.
-  const shown =
-    attribute === null
-      ? withAttributes(found.fallback, element)
-      : type.length === 0 || (type.length === 1 && /^(raw-string|string)$/.test(nameOf(type[0])))
-        ? [`"${attribute.replace(/["\\\n\r\f]/g, /** Escapes one character a string cannot hold as is. */ (char) => `\\${char.charCodeAt(0).toString(16)} `)}"`]
-        : [valueOf(tokens(attribute)), ...withAttributes(found.fallback, element)];
+  let shown;
+  if (attribute === null) shown = withAttributes(found.fallback, element);
+  else if (type.length === 0 || (type.length === 1 && /^(raw-string|string)$/.test(nameOf(type[0])))) {
+    shown = [`"${attribute.replace(/["\\\n\r\f]/g, /** Escapes one character a string cannot hold as is. */ (char) => `\\${char.charCodeAt(0).toString(16)} `)}"`];
+  } else shown = [valueOf(tokens(attribute)), ...withAttributes(found.fallback, element)];
   return withAttributes(value.slice(found.end), element).flatMap(/** Joins each reading of the call to one reading of the rest. */ (rest) =>
     shown.map(/** Joins one reading of the call. */ (part) => `${value.slice(0, found.start)}${part}${rest}`));
 }

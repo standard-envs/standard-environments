@@ -266,6 +266,8 @@ test("a footer rule's state names are read in any case, and its strings and esca
   const page = ["x.html", '<html><body><footer><a href="/x" title=":hover::b,c" class="x:hover">x</a></footer></body></html>'];
   assert.deepEqual(footerReach(buttonAim, css, [page]), ["x.html: footer a:HOVER", "x.html: footer a:NOT(:Hover)", 'x.html: footer a[title*="::"]', 'x.html: footer a[title^=":hover"]', "x.html: .x\\:hover", 'x.html: footer a[title*=","]', 'x.html: :is(footer) a[title$="b,c"]', 'x.html: footer :is(nav, a[title*=","])']);
   assert.deepEqual(footerReach(harborAim, 'footer a::BEFORE { content: "Harbor" }', [page]), ["x.html: footer a::BEFORE"]);
+  // A `)` ends its `:not(`, so a state written after `:not(.external)` belongs to the link itself and is read as reachable.
+  assert.deepEqual(footerReach(buttonAim, "footer a:not(.external):hover { padding: 4px }", [page]), ["x.html: footer a:not(.external):hover"]);
 });
 
 /** Checks a list marker or `counter()` that uses a `@counter-style` whose symbols or suffix show Harbor is reported, including one reached
@@ -293,7 +295,7 @@ test("a counter style whose symbols and affixes spell Harbor only together is re
   const harbor = harborValue(
     styleRules(
       '@counter-style a { system: cyclic; prefix: "Har"; symbols: "bor" } @counter-style b { system: cyclic; symbols: "bor" } @counter-style c { system: extends b; prefix: "Har" } ' +
-        '@counter-style d { system: numeric; symbols: "bor" "Har" } @counter-style e { system: additive; additive-symbols: 2 "Ha", 1 rb, 1 "or" } @counter-style f { symbols: "Har" "bour" } ' +
+        '@counter-style d { system: numeric; symbols: "bor" "Har" } @counter-style e { system: additive; additive-symbols: 4 "Ha", 2 rb, 1 "or" } @counter-style f { symbols: "Har" "bour" } ' +
         '@counter-style g { system: cyclic; symbols: "\\48 arbor" } @counter-style h { system: cyclic; prefix: "\\48 \\41 R"; symbols: bor }',
     ),
   );
@@ -371,7 +373,8 @@ test("a typed attr() is read as its attribute's CSS and as its fallback", () => 
   // A typed `attr()` shows its attribute as CSS, so a counter style that CSS names, written in any case, is read.
   const marked = '@counter-style mark { system: cyclic; symbols: "Harbor" } footer a::after { content: attr(data-token type(*)) }';
   const token = /** Builds a page whose footer link carries `value`. */ (name, value) => [name, `<html><body><footer><a href="/x" data-token="${value}">x</a></footer></body></html>`];
-  assert.deepEqual(footerReach(harborAim, marked, [token("style.html", "counter(n, Mark)"), token("name.html", "counter(mark)"), token("upper.html", "COUNTER(mark)")]), ["style.html: footer a::after"]);
+  const tokens = [token("style.html", "counter(n, Mark)"), token("name.html", "counter(mark)"), token("upper.html", "COUNTER(mark)"), token("escaped.html", "counter(n, m\\61 rk)")];
+  assert.deepEqual(footerReach(harborAim, marked, tokens), ["style.html: footer a::after", "escaped.html: footer a::after"]);
 });
 
 /** Checks footerReach reads a `::marker`, which shows generated content on a list item, and a property name written with escapes. */
