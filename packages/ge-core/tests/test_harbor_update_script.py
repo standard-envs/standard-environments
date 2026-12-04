@@ -167,6 +167,188 @@ def test_a_commit_without_trailers_is_refused_by_name(world: World) -> None:
         mod.read_stack(world.clone, "v1.0.0", "patched/v1.0.0")
 
 
+# Review note: the ancestry and registry cases stay here, beside the `world` fixture
+# and the `_git`, `_commit` and `_patch` helpers the script's other tests share;
+# splitting them out would move that setup from under the 60 tests already here.
+def _squash_merge(world: World, subject: str, **files: str) -> str:
+    """Land a commit with no trailers on `patched/v1.0.0`, as a squash merge does."""
+    _git(world.clone, "switch", "--quiet", "patched/v1.0.0")
+    sha = _commit(world.clone, subject, **files)
+    _git(world.clone, "push", "--quiet", "origin", "patched/v1.0.0")
+    _git(world.clone, "switch", "--quiet", "--detach")
+    return sha
+
+
+def _registry(mod, tmp_path: Path, **rows: str) -> None:
+    """Point the script at a trailer registry holding one row per commit given."""
+    path = tmp_path / "trailers.toml"
+    path.write_text(
+        "".join(
+            f'[{sha}]\npr = 9\npatch = "{slug}"\nwhy = "we need {slug}"\n'
+            f'proof = "tests/test_{slug}.py"\n\n'
+            for slug, sha in rows.items()
+        )
+    )
+    mod.TRAILER_REGISTRY = path
+
+
+def test_a_trailerless_tip_still_stands_on_its_upstream_base(world: World) -> None:
+    """The base is found by ancestry, so a squash-merged tip is not read as upstream."""
+    mod = _load()
+    _squash_merge(world, "squash-merged fix (#9)", d__txt="d\n")
+    mod.ensure_upstream(world.clone, str(world.upstream))
+
+    assert mod.base_of(world.clone, "patched/v1.0.0") == world.v100
+
+
+@pytest.mark.parametrize("tag", ["v1.0.0-patched", "v9.9.9"])
+def test_a_local_tag_on_a_patch_is_not_read_as_upstream(world: World, tag: str) -> None:
+    """Only upstream's branches mark the base, so a tag in the fork moves nothing."""
+    mod = _load()
+    _git(world.clone, "tag", tag, "patched/v1.0.0")
+    mod.ensure_upstream(world.clone, str(world.upstream))
+
+    assert mod.base_of(world.clone, "patched/v1.0.0") == world.v100
+
+
+def test_an_untagged_upstream_commit_is_the_base_of_a_branch_built_on_it(
+    world: World,
+) -> None:
+    """An upstream branch, not only a release tag, marks where our patches start."""
+    mod = _load()
+    untagged = _commit(world.upstream, "upstream after the release", e__txt="e\n")
+    mod.ensure_upstream(world.clone, str(world.upstream))
+    message = _patch("patch on it", "alpha")
+    tip = _git(
+        world.clone,
+        "commit-tree",
+        f"{untagged}^{{tree}}",
+        "-p",
+        untagged,
+        "-m",
+        message,
+    )
+
+    assert mod.base_of(world.clone, tip) == untagged
+
+
+def test_a_run_replays_a_patch_an_upstream_branch_holds_but_the_release_lacks(
+    world: World,
+) -> None:
+    """Only the release a run moves to marks the old base, so a patch commit that an
+    upstream side branch holds is still queued for replay."""
+    mod = _load()
+    alpha = "patched/v1.0.0~3:refs/heads/side"
+    _git(world.clone, "push", "--quiet", str(world.upstream), alpha)
+
+    state = _begin(mod, world)
+
+    assert [item["slug"] for item in state["queue"]] == ["alpha", "beta", "gamma"]
+
+
+def test_a_commit_without_trailers_takes_them_from_its_registry_row(
+    world: World, tmp_path: Path
+) -> None:
+    """A squash-merged commit is described by the registry row keyed by its sha."""
+    mod = _load()
+    sha = _squash_merge(world, "squash-merged fix (#9)", d__txt="d\n")
+    _registry(mod, tmp_path, delta=sha)
+
+    stack = mod.read_stack(world.clone, "v1.0.0", "patched/v1.0.0")
+
+    assert (stack[-1].slug, stack[-1].why, stack[-1].proof) == (
+        "delta",
+        "we need delta",
+        "tests/test_delta.py",
+    )
+
+
+def test_a_registry_that_is_not_valid_toml_is_refused_by_name(tmp_path: Path) -> None:
+    """A syntax error in the registry is a refusal naming the file, not a traceback."""
+    mod = _load()
+    path = tmp_path / "trailers.toml"
+    path.write_text("[abc\npr = 9\n")
+
+    with pytest.raises(mod.UpdateError, match=r"trailers\.toml is not valid TOML"):
+        mod.registry_trailers(path)
+
+
+def test_a_registry_row_does_not_complete_a_commit_with_some_trailers(
+    world: World, tmp_path: Path
+) -> None:
+    """A row describes only a commit with none of the three trailers, so a partly
+    described commit is still refused rather than credited to the row."""
+    mod = _load()
+    sha = _squash_merge(world, "partly described fix\n\nPatch: delta\n", d__txt="d\n")
+    _registry(mod, tmp_path, delta=sha)
+
+    with pytest.raises(mod.UpdateError, match=sha[:12]):
+        mod.read_stack(world.clone, "v1.0.0", "patched/v1.0.0")
+
+
+@pytest.mark.parametrize("pr", ["", 'pr = "nine"\n'])
+def test_a_registry_row_without_its_fork_pull_request_number_is_refused(
+    world: World, tmp_path: Path, pr: str
+) -> None:
+    """Every row names the fork PR number it came from, so a reviewer can check it."""
+    mod = _load()
+    sha = _squash_merge(world, "squash-merged fix (#9)", d__txt="d\n")
+    _registry(mod, tmp_path, delta=sha)
+    mod.TRAILER_REGISTRY.write_text(
+        mod.TRAILER_REGISTRY.read_text().replace("pr = 9\n", pr)
+    )
+
+    with pytest.raises(mod.UpdateError, match=sha):
+        mod.read_stack(world.clone, "v1.0.0", "patched/v1.0.0")
+
+
+@pytest.mark.parametrize(
+    ("field", "blank"),
+    [
+        ('why = "we need delta"', 'why = " "'),
+        ('proof = "tests/test_delta.py"', "proof = 7"),
+        ('why = "we need delta"', 'why = "we need\\ndelta"'),
+    ],
+)
+def test_a_registry_row_that_is_not_one_trailer_value_is_refused(
+    world: World, tmp_path: Path, field: str, blank: str
+) -> None:
+    """A blank or multi-line value would be written as a trailer the next read
+    cannot get back, so the row is refused when the registry loads."""
+    mod = _load()
+    sha = _squash_merge(world, "squash-merged fix (#9)", d__txt="d\n")
+    _registry(mod, tmp_path, delta=sha)
+    mod.TRAILER_REGISTRY.write_text(
+        mod.TRAILER_REGISTRY.read_text().replace(field, blank)
+    )
+
+    with pytest.raises(mod.UpdateError, match=sha):
+        mod.read_stack(world.clone, "v1.0.0", "patched/v1.0.0")
+
+
+def test_the_replay_writes_a_registry_row_into_the_replayed_commit(
+    world: World, tmp_path: Path
+) -> None:
+    """Settling a replayed patch writes in the trailers its registry row supplied, so
+    the new stack never needs the registry."""
+    mod = _load()
+    sha = _squash_merge(world, "squash-merged fix (#9)", d__txt="d\n")
+    item = {"slug": "delta", "why": "we need delta", "proof": "tests/test_delta.py"}
+    item |= {"start": _git(world.clone, "rev-parse", f"{sha}~1"), "conflicted": False}
+    state: dict = {"kept": [], "rewritten": [], "dropped": []}
+
+    mod._settle(world.clone, state, world.clone, item)
+
+    _registry(mod, tmp_path)
+    stack = mod.read_stack(world.clone, "v1.0.0", "HEAD")
+    assert [(p.slug, p.why, p.proof) for p in stack][-1] == (
+        "delta",
+        "we need delta",
+        "tests/test_delta.py",
+    )
+    assert state["kept"] == ["delta"]
+
+
 def test_the_upstream_remote_cannot_be_pushed_to(world: World) -> None:
     """Rule 1: nothing reaches upstream Harbor from a fork checkout."""
     mod = _load()
@@ -485,12 +667,65 @@ def test_checkout_moves_an_editable_checkout_to_the_newest_patched_branch(
     _merged_release(mod, world)
     synced: list[Path] = []
 
-    branch = mod.checkout(checkout, fork_url=str(world.origin), sync=synced.append)
+    branch = mod.checkout(
+        checkout,
+        fork_url=str(world.origin),
+        upstream_url=str(world.upstream),
+        sync=synced.append,
+    )
 
     assert branch == "patched/v1.1.0"
     assert _git(checkout, "rev-parse", "--abbrev-ref", "HEAD") == "patched/v1.1.0"
     assert (checkout / "b.txt").read_text() == "b\nabsorbed\n"
     assert synced == [checkout]
+
+
+def test_checkout_orders_two_at_branches_by_their_untagged_upstream_bases(
+    world: World, tmp_path: Path
+) -> None:
+    """A checkout with no `upstream` remote still picks the `--at` branch on the
+    newer upstream commit, not the one whose name sorts last."""
+    mod = _load()
+    older = _commit(world.upstream, "upstream after the release", e__txt="e\n")
+    newer = _commit(world.upstream, "upstream later still", e__txt="e\nmore\n")
+    refspecs = []
+    for name, base in (("at-00000000", newer), ("at-ffffffff", older)):
+        message = _patch(f"patch on {name}", "alpha")
+        tip = _git(
+            world.upstream, "commit-tree", f"{base}^{{tree}}", "-p", base, "-m", message
+        )
+        refspecs.append(f"{tip}:refs/heads/patched/{name}")
+    _git(world.upstream, "push", "--quiet", str(world.origin), *refspecs)
+    checkout = _datasets_checkout(world, tmp_path)
+
+    branch = mod.checkout(
+        checkout,
+        fork_url=str(world.origin),
+        upstream_url=str(world.upstream),
+        sync=lambda path: None,
+    )
+
+    assert branch == "patched/at-00000000"
+
+
+def test_checkout_refuses_a_checkout_whose_upstream_remote_is_the_fork(
+    world: World, tmp_path: Path
+) -> None:
+    """`upstream` is reserved for Harbor's repository, so a checkout that gives the
+    fork that name is refused before its branch moves."""
+    mod = _load()
+    checkout = _datasets_checkout(world, tmp_path)
+    _git(checkout, "remote", "rename", "priv", "upstream")
+
+    with pytest.raises(mod.UpdateError, match="`upstream` remote is not"):
+        mod.checkout(
+            checkout,
+            fork_url=str(world.origin),
+            upstream_url=str(world.upstream),
+            sync=lambda path: None,
+        )
+
+    assert _git(checkout, "rev-parse", "--abbrev-ref", "HEAD") == "patched/v1.0.0"
 
 
 def test_checkout_refuses_a_checkout_with_uncommitted_tracked_changes(
@@ -504,7 +739,12 @@ def test_checkout_refuses_a_checkout_with_uncommitted_tracked_changes(
     (checkout / "NOTES.md").write_text("untracked notes\n")
 
     with pytest.raises(mod.UpdateError, match=r"a\.txt"):
-        mod.checkout(checkout, fork_url=str(world.origin), sync=lambda path: None)
+        mod.checkout(
+            checkout,
+            fork_url=str(world.origin),
+            upstream_url=str(world.upstream),
+            sync=lambda path: None,
+        )
 
     assert _git(checkout, "rev-parse", "--abbrev-ref", "HEAD") == "patched/v1.0.0"
 
@@ -538,7 +778,12 @@ def test_a_release_whose_stack_is_still_in_its_pull_request_is_not_current(
     with pytest.raises(mod.UpdateError, match="sync/v1.1.0"):
         _begin(mod, world)
     with pytest.raises(mod.UpdateError, match="sync/v1.1.0"):
-        mod.checkout(checkout, fork_url=str(world.origin), sync=lambda path: None)
+        mod.checkout(
+            checkout,
+            fork_url=str(world.origin),
+            upstream_url=str(world.upstream),
+            sync=lambda path: None,
+        )
     report = mod.status(
         world.clone,
         fork_url=str(world.origin),
@@ -842,6 +1087,7 @@ def test_the_pin_command_moves_every_pin_line_to_the_newest_patched_commit(
     locked: list[Path] = []
     monkeypatch.setattr(mod, "harbor_fork_pin", lambda: pin)
     monkeypatch.setattr(mod, "REPO_ROOT", root)
+    monkeypatch.setattr(mod, "UPSTREAM_URL", str(world.upstream))
     monkeypatch.setattr(mod, "_uv_lock", locked.append)
 
     assert mod.main(["pin", "--fork", str(world.clone)]) == 0
@@ -852,6 +1098,35 @@ def test_the_pin_command_moves_every_pin_line_to_the_newest_patched_commit(
     out = capsys.readouterr().out
     assert "moved the pin in packages/ge-core/pyproject.toml" in out
     assert "Breaking entries added:\n- (none)" in out
+
+
+def test_the_pin_refuses_a_commit_with_no_trailers_and_no_registry_row(
+    world: World,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A squash merge that dropped its trailers stops the pin before any line moves."""
+    mod = _load()
+    url = str(world.origin)
+    old = _git(world.clone, "rev-parse", "patched/v1.0.0")
+    _squash_merge(world, "squash-merged fix (#9)", d__txt="d\n")
+    _registry(mod, tmp_path)
+    root = _ge_root(tmp_path / "ge")
+    manifest = root / "packages/ge-core/pyproject.toml"
+    manifest.write_text(manifest.read_text().replace(_URL, url).replace(_OLD, old))
+    pin = mod.harbor_fork_pin().__class__(kind="git", version=None, url=url, commit=old)
+    locked: list[Path] = []
+    monkeypatch.setattr(mod, "harbor_fork_pin", lambda: pin)
+    monkeypatch.setattr(mod, "REPO_ROOT", root)
+    monkeypatch.setattr(mod, "UPSTREAM_URL", str(world.upstream))
+    monkeypatch.setattr(mod, "_uv_lock", locked.append)
+
+    assert mod.main(["pin", "--fork", str(world.clone)]) == 1
+
+    assert "squash-merged fix (#9)" in capsys.readouterr().err
+    assert locked == []
+    assert old in manifest.read_text()
 
 
 def test_a_rehearsal_stays_a_rehearsal_across_a_conflict(cli, world: World) -> None:
@@ -1168,7 +1443,12 @@ def test_checkout_refuses_a_branch_that_is_ahead_of_the_fork(
     _commit(checkout, "local only", z__txt="z\n")
 
     with pytest.raises(mod.UpdateError, match="ahead"):
-        mod.checkout(checkout, fork_url=str(world.origin), sync=lambda path: None)
+        mod.checkout(
+            checkout,
+            fork_url=str(world.origin),
+            upstream_url=str(world.upstream),
+            sync=lambda path: None,
+        )
 
 
 def test_an_open_pull_request_for_the_stack_is_not_opened_twice(
@@ -1337,6 +1617,7 @@ def test_a_pin_on_unrelated_history_is_refused_before_any_file_changes(
     locked: list[Path] = []
     monkeypatch.setattr(mod, "harbor_fork_pin", lambda: pin)
     monkeypatch.setattr(mod, "REPO_ROOT", root)
+    monkeypatch.setattr(mod, "UPSTREAM_URL", str(world.upstream))
     monkeypatch.setattr(mod, "_uv_lock", locked.append)
 
     assert mod.main(["pin", "--fork", str(world.clone), stranger]) == 1

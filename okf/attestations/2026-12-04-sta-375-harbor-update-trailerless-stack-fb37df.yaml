@@ -1,0 +1,49 @@
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-375-harbor-update-trailerless-stack"
+  at: "2026-12-04T19:58:08.902403Z"
+  kind: reread
+  status: pass
+  method: "Read the whole runbook against scripts/harbor_update.py on this branch: base_of, registry_trailers, read_stack, begin, advance, resume, _settle, _pin and checkout; did not re-read the fork's own code"
+  details: "Adds the trailer registry and its four fields, merging fork pull requests by rebase, the upstream base found by ancestry, the replay writing a row's trailers into the new commit, and pin fetching upstream and refusing a commit with neither trailers nor a row"
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-375-harbor-update-trailerless-stack"
+  at: "2026-12-04T20:02:01.627676Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed paragraphs against scripts/harbor_update.py after the review fixes: base_of release tags, registry_trailers pr number check, _pin upstream fetch"
+  details: "The base counts only upstream branches and vX.Y.Z release tags, and a registry row needs an integer pr"
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-375-harbor-update-trailerless-stack"
+  at: "2026-12-04T20:24:26.621136Z"
+  kind: reread
+  status: pass
+  method: "Re-read the registry paragraph and Moving an editable checkout against scripts/harbor_update.py after review round 1: registry_trailers, checkout, ensure_upstream; did not re-read the rest of the runbook"
+  details: "A registry row's patch, why and proof must be non-blank text, and checkout adds and fetches the upstream remote so patched/at-* branches order by their untagged base"
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-375-harbor-update-trailerless-stack"
+  at: "2026-12-04T20:55:33.570059Z"
+  kind: reread
+  status: pass
+  method: "Re-read the base rule, the new reserved-upstream paragraph and Moving an editable checkout against scripts/harbor_update.py after review round 2: base_of, ensure_upstream, checkout; checked that upstream's v0.24.0 to v0.26.0 tags sit on its main in a local upstream clone; did not re-read the rest of the runbook"
+  details: "base_of counts only upstream's branches, so no fork tag moves the base, and the upstream remote name is reserved for Harbor's repository"
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-375-harbor-update-trailerless-stack"
+  at: "2026-12-04T21:10:57.076596Z"
+  kind: reread
+  status: pass
+  method: "Re-read the registry paragraph against registry_trailers in scripts/harbor_update.py after review round 3; did not re-read the rest of the runbook"
+  details: "A registry row's patch, why and proof must each be one line, because each becomes a trailer"
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-375-harbor-update-trailerless-stack"
+  at: "2026-12-04T21:30:27.234623Z"
+  kind: reread
+  status: pass
+  method: "Re-read the base rule paragraphs against base_of and begin in scripts/harbor_update.py after review round 4, and against test_a_run_replays_a_patch_an_upstream_branch_holds_but_the_release_lacks; did not re-read the rest of the runbook"
+  details: "An update reads the old branch's base against its target only, so a patch commit an upstream side branch holds is still replayed"
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-375-harbor-update-trailerless-stack"
+  at: "2026-12-04T21:38:29.063506Z"
+  kind: reread
+  status: pass
+  method: "Re-read the registry paragraph against registry_trailers in scripts/harbor_update.py after the late round 4 review findings; did not re-read the rest of the runbook"
+  details: "A registry that is not valid TOML is refused by name instead of escaping as a traceback"

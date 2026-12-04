@@ -52,6 +52,38 @@ it into that patch's commit, under the first commit's message. A fix that
 edits a file some patch in between also edits stays a separate commit in its
 original place, so the stack replays in the order it was written.
 
+Merge every fork pull request by rebase. A squash merge writes GitHub's own
+message and drops the trailers. A commit that landed without them gets a row in
+`scripts/harbor_patch_trailers.toml`, keyed by its full commit. The row gives the
+fork pull request the commit came from, plus `patch`, `why` and `proof`. The tool
+reads a row only for a commit that carries none of the three trailers. The next
+update writes the row's trailers into the replayed commit, so the new stack needs
+no row. The file holds the 15 squash merges on `patched/v0.25.0`,
+harbor-patches#95 to #123. A row is refused by name when it has no full commit,
+when `pr` is not a number, or when `patch`, `why` or `proof` is missing, not text,
+blank, or longer than one line. Each value becomes a trailer, and a trailer holds
+one line. A registry that is not valid TOML is refused, naming the file and where
+its syntax breaks.
+
+A branch's upstream base is the newest commit on its first-parent line that an
+upstream branch holds. Every commit after it is ours. A tag does not count, even
+a `vX.Y.Z` one, so a tag made in the fork on a patch commit does not move the
+base. Upstream's release tags already sit on its `main`. Every command fetches
+upstream before it reads a base.
+
+When an update builds its replay queue, it reads the old branch's base against
+the release or `--at` commit it moves to, not every upstream branch. A patch
+commit that an upstream side branch holds, or that upstream merged after that
+release, is still replayed. Only a target that holds the exact commit skips
+it. If the target does not hold the old base, for example a move from an `--at`
+commit on a side branch that upstream then squash-merged, the update stops and
+names the upstream commits it cannot read as patches.
+
+The name `upstream` is reserved for Harbor's own repository. In a checkout where
+`upstream` names another remote, such as the fork, every command stops with
+"`upstream` remote is not https://github.com/harbor-framework/harbor.git"
+before it changes anything. Rename that remote, then run the command again.
+
 ## Commands
 
 All four run from this repo and work in a fork checkout, `~/Projects/harbor-patches`
@@ -74,7 +106,9 @@ unless `--fork <dir>` is given.
    beside the checkout, in `harbor-patches-worktrees/`. It refuses to start
    when a local `sync/<tag>` already exists, and leaves that branch alone.
 3. Replays the previous stack with `git cherry-pick`, patch by patch. A patch
-   whose every commit replays empty is dropped as already in upstream.
+   whose every commit replays empty is dropped as already in upstream. A patch
+   whose replayed commit has no `Patch:` trailer, because the registry described
+   it, gets that patch's three trailers added to its message.
 4. Refuses a worktree with uncommitted changes, untracked files included: the gate
    would test them but the push would leave them out. Then runs the fork gate in
    the worktree: `uv sync --locked` (a patch that changes
@@ -125,11 +159,13 @@ After the fork pull request merges, in a worktree of this repo:
 mise run harbor:pin
 ```
 
-It rewrites every `pyproject.toml` line that pins the fork at the old commit,
-runs `uv lock`, and prints the breaking entries upstream's `CHANGELOG.md` gained
-between the two bases. Put those entries in the pull request's "Rules this sets
-for users" box. A commit that shares no history with the current pin is refused
-before any file changes. The rest is "Changing the pin" in the
+It fetches upstream's branches and tags as `update` does, rewrites every
+`pyproject.toml` line that pins the fork at the old commit, runs `uv lock`, and
+prints the breaking entries upstream's `CHANGELOG.md` gained between the two
+bases. Put those entries in the pull request's "Rules this sets for users" box.
+A commit that shares no history with the current pin is refused before any file
+changes. So is a stack holding a commit with neither trailers nor a registry row,
+and the refusal names that commit. The rest is "Changing the pin" in the
 [Harbor fork chain](../architectures/harbor-fork-chain.md): the images rebuild
 their wheels from the new pin, and no image is published by hand.
 
@@ -233,8 +269,12 @@ request body carries the trial table: harness, old pin, new pin.
 mise run harbor:checkout /mnt/HDD14TB/datasets/harbor
 ```
 
-The command finds the fork by URL, so it does not matter what the checkout
-calls the remote. It refuses a checkout with uncommitted changes to tracked
+The command finds the fork by URL, so the fork's remote can have any name
+except `upstream`, which is reserved (see above). It also adds the fetch-only
+`upstream` remote if the checkout
+lacks it, and fetches it. Upstream's branches hold the base of an `--at` branch,
+which has no tag, so `patched/at-*` branches are ordered by the upstream commit
+they stand on. It refuses a checkout with uncommitted changes to tracked
 files and leaves it where it is.
 
 ## The first stack
