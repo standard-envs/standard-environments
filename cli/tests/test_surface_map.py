@@ -74,6 +74,23 @@ def test_new_code_is_selected_for_a_test_whose_computed_import_is_unknown() -> N
     assert _chosen(current, change) == {"services/api/tests/test_a.py"}
 
 
+def test_a_scripts_change_selects_its_unknown_importer_test() -> None:
+    """A test importing one scripts file is an unknown importer of another."""
+    current = _map(
+        {
+            "scripts/first.py": "VALUE = 1\n",
+            "scripts/second.py": "OTHER = 2\n",
+            "cli/tests/test_a.py": (
+                "from scripts import second\n"
+                "import importlib\nimportlib.import_module(resolve_target())\n"
+            ),
+        },
+        {},
+    )
+    change = sm.change_in("scripts/first.py", "VALUE = 1\n", "VALUE = 2\n")
+    assert _chosen(current, change) == {"cli/tests/test_a.py"}
+
+
 def test_a_changed_field_names_itself_and_its_class() -> None:
     """A route is matched by the class, since field names repeat across schemas."""
     change = sm.change_in(
