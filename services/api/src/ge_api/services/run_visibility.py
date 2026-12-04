@@ -704,11 +704,17 @@ async def audience_graded_counts(
 
 
 class _TaskFamily(Protocol):
-    @property
-    def org(self) -> str: ...
+    """Task family fields used by graded-count queries."""
 
     @property
-    def name(self) -> str: ...
+    def org(self) -> str:
+        """Return the task family's organization."""
+        ...
+
+    @property
+    def name(self) -> str:
+        """Return the task family's name."""
+        ...
 
 
 async def task_graded_counts(

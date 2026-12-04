@@ -255,22 +255,11 @@ async def _candidate_user_ids(
     benchmark_owners = sa.select(CustomBenchmark.owner_id.label("user_id")).where(
         CustomBenchmark.benchmark_id.in_(
             sa.select(family_benchmarks.c.custom_benchmark_id)
-        ),
-        CustomBenchmark.archived_at.is_(None),
-        CustomBenchmark.deletion_started_at.is_(None),
-    )
-    benchmark_sharees = (
-        sa.select(CustomBenchmarkShare.user_id.label("user_id"))
-        .join(
-            CustomBenchmark,
-            CustomBenchmark.benchmark_id == CustomBenchmarkShare.benchmark_id,
         )
-        .where(
-            CustomBenchmarkShare.benchmark_id.in_(
-                sa.select(family_benchmarks.c.custom_benchmark_id)
-            ),
-            CustomBenchmark.archived_at.is_(None),
-            CustomBenchmark.deletion_started_at.is_(None),
+    )
+    benchmark_sharees = sa.select(CustomBenchmarkShare.user_id.label("user_id")).where(
+        CustomBenchmarkShare.benchmark_id.in_(
+            sa.select(family_benchmarks.c.custom_benchmark_id)
         )
     )
     existing_overrides = sa.select(

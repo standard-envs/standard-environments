@@ -1124,6 +1124,8 @@ async def test_candidate_user_ids_avoids_triple_outer_join() -> None:
     assert "LEFT OUTER JOIN run_group_attempt_executions" not in stmt_sql
     assert "tasks.contributor_id" in stmt_sql
     assert "custom_benchmark_tasks" in stmt_sql
+    assert "archived_at" not in stmt_sql
+    assert "deletion_started_at" not in stmt_sql
 
 
 @pytest.mark.asyncio
