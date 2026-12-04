@@ -5,7 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from gateway_route_stubs import GatewayRouteLifecycleStubs
 
@@ -124,5 +124,6 @@ def _launchable(job: SimpleNamespace) -> SimpleNamespace:
     job.gateway_launch_retries = 0
     job.harbor_job_config = {}
     job.litellm_key = None
+    job.organization_id = uuid4()
     job.workflow_run_id = "run-owner"
     return job
