@@ -247,8 +247,8 @@ GRADE = {column.name: column.element for column in CARRIED_GRADE_COLUMNS}
 
 
 def inline(clause: Any) -> str:
-    """*clause* as Postgres SQL with its values written in, so one predicate reads the
-    same in every statement that uses it."""
+    """*clause* as Postgres SQL with its values written in, so its text does not depend
+    on how the statement around it numbers bind names."""
     return str(clause.compile(dialect=postgresql.dialect(), compile_kwargs=INLINE))
 
 
@@ -266,8 +266,8 @@ def inline(clause: Any) -> str:
     ],
 )
 def test_each_carry_read_weighs_its_trial_by_the_carried_trial_rule(where: Any) -> None:
-    """Each other carry read, an outside score, a lost-carry check and a follow's grade,
-    weighs its trial by `carried_trial_clause` on the campaign's own benchmark."""
+    """Outside-score reads, the lost-carry check and a follow's grade each weigh their
+    trial by `carried_trial_clause` on the campaign's own benchmark."""
     assert inline(carried_trial_clause(Campaign.custom_benchmark_id)) in inline(where())
 
 
