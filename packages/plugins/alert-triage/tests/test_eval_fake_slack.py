@@ -240,6 +240,15 @@ def test_a_form_bodys_token_stands_in_for_the_header_and_a_json_bodys_does_not(w
     assert len(wired.messages()) == 1
 
 
+def test_a_token_in_the_query_string_is_not_read(wired):
+    """Slack takes no token "as part of the query string", so the call is `not_authed` as if none were sent."""
+    body = urlencode({"channel": CHANNEL, "text": "x"}).encode()
+    call = Call("POST", "slack.com", "/api/chat.postMessage", FORM, body, query=f"token={TOKEN}")
+
+    assert wired.fake.answer(call).body["error"] == "not_authed"
+    assert wired.messages() == []
+
+
 def test_the_header_wins_when_a_form_body_carries_a_token_too(wired):
     """A header that is sent, even empty, is the credential read, so a body token never rescues it."""
     body = urlencode({"token": TOKEN, "channel": CHANNEL, "text": "x"}).encode()
