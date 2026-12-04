@@ -6,6 +6,7 @@ import asyncio
 import importlib.util
 import json
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,6 +27,7 @@ from ge_api.services.agent_verdict_rows import (
     CREDENTIAL_COLUMNS,
     ENDPOINT_COLUMNS,
     MODEL_COLUMNS,
+    SHARED_SOURCES,
     VerdictReads,
     VerdictRow,
     mark_new_deployment,
@@ -40,7 +42,11 @@ from ge_api.services.harness_registry_rows import StoredRegistry, admitted_regis
 from ge_api.testing import InertOpenRouterGateway
 from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.config import IdentityBackend
-from ge_core.harbor.harness_registry import HarnessRegistryView
+from ge_core.harbor.harness_registry import (
+    HarnessRegistryView,
+    _snapshot_digest,
+    stale_harness_registry,
+)
 from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
@@ -324,22 +330,55 @@ def test_a_fresh_registry_ends_its_verdicts_when_its_evidence_expires() -> None:
     assert verdict_deadline([], [], registry("fresh", timedelta(hours=25)), NOW) is None
 
 
+def _registry_snapshot(at: datetime) -> dict[str, Any]:
+    """A registry snapshot as `build_harness_registry` writes it at *at*."""
+    snapshot: dict[str, Any] = {
+        "schema_version": 1,
+        "generated_at": at.isoformat().replace("+00:00", "Z"),
+        "freshness": "fresh",
+        "source": {"harbor": "pinned"},
+        "harnesses": [{"name": "aider", "classification": "shared"}],
+        "smoke_proofs_digest": None,
+    }
+    snapshot["digest"] = _snapshot_digest(snapshot)
+    return snapshot
+
+
+def _compared(snapshot: dict[str, Any]) -> dict[str, Any]:
+    """*snapshot* without the keys the registry update trigger drops."""
+    dropped = next(
+        source[4]
+        for source in SHARED_SOURCES
+        if source[0] == "harness_registry_snapshots"
+    )["snapshot"]
+    return {key: value for key, value in snapshot.items() if key not in dropped}
+
+
 def test_a_registry_rebuild_of_the_same_harnesses_marks_no_viewer() -> None:
-    """Its daily rebuild moves only `generated_at`, and its row's delete drops
-    another image's row, so neither re-marks every viewer."""
+    """A daily rebuild or a repeated failed refresh moves only stamps and the
+    digest; the refresh that turns the row stale changes what the roster shows."""
+    fresh = _registry_snapshot(NOW)
+    stale = stale_harness_registry(fresh, "OSError: gone", now=NOW + timedelta(days=1))
+    retried = stale_harness_registry(
+        stale, "OSError: gone", now=NOW + timedelta(days=1, seconds=30)
+    )
     registry = [
         statement
         for statement in verdict_trigger_sql()
         if " ON harness_registry_snapshots " in statement
     ]
 
+    assert _compared(_registry_snapshot(NOW + timedelta(days=1))) == _compared(fresh)
+    assert _compared(retried) == _compared(stale)
+    assert _compared(stale) != _compared(fresh)
     assert [statement.split()[2] for statement in registry] == [
         "agent_verdict_harness_registry_snapshots_insert",
         "agent_verdict_harness_registry_snapshots_update",
     ]
     assert (
-        "WHEN (ROW(OLD.snapshot - 'generated_at', OLD.error) IS DISTINCT FROM "
-        "ROW(NEW.snapshot - 'generated_at', NEW.error))"
+        "WHEN (ROW(OLD.snapshot - ARRAY['generated_at', 'refresh_attempted_at', "
+        "'digest'], OLD.error) IS DISTINCT FROM ROW(NEW.snapshot - "
+        "ARRAY['generated_at', 'refresh_attempted_at', 'digest'], NEW.error))"
     ) in registry[1]
 
 
@@ -372,10 +411,20 @@ async def test_an_expired_registry_row_is_rebuilt_before_a_verdict_reads_it(
     assert view.freshness == "fresh"
 
 
-async def test_the_registry_is_read_before_the_marked_viewers_are() -> None:
-    """A registry rebuild that changes its row marks every viewer, so the pass
-    reads the registry before choosing whom to rebuild."""
+def _complete_discovery(monkeypatch) -> None:
+    """Serve Harbor discovery as complete, with no Harbor import."""
+    monkeypatch.setattr(rows_service, "native_agent_definitions", _native_definitions)
+
+
+async def test_each_marked_version_is_built_from_a_registry_read_after_it(
+    monkeypatch,
+) -> None:
+    """A registry saved after the pass's first read marks viewers its select then
+    takes, so the build uses the read made after the select."""
+    _complete_discovery(monkeypatch)
     ran: list[str] = []
+    built_from: list[VerdictReads] = []
+    first, second = _reads(), _reads()
 
     @asynccontextmanager
     async def factory():
@@ -383,10 +432,10 @@ async def test_the_registry_is_read_before_the_marked_viewers_are() -> None:
         session = MagicMock()
 
         async def execute(statement):
-            """Note the statement and answer no marked viewer."""
+            """Note the statement and answer one marked viewer."""
             ran.append(statement.__visit_name__)
             result = MagicMock()
-            result.all.return_value = []
+            result.all.return_value = [("viewer", uuid4())]
             return result
 
         session.execute = execute
@@ -395,13 +444,44 @@ async def test_the_registry_is_read_before_the_marked_viewers_are() -> None:
         yield session
 
     async def reads():
-        """This pass's deployment reads."""
+        """The registry as saved before, then after, the select."""
         ran.append("reads")
-        return _reads()
+        return first if ran.count("reads") == 1 else second
+
+    async def rebuild(_session, deployment, _user_id, _version, *, now):
+        """Note which read the viewer was built from."""
+        built_from.append(deployment)
+        return True
+
+    monkeypatch.setattr(rows_service, "rebuild_viewer", rebuild)
 
     await rebuild_agent_verdicts(factory, reads)
 
-    assert ran == ["update", "reads", "select"]
+    assert ran == ["update", "reads", "select", "reads"]
+    assert len(built_from) == 1 and built_from[0] is second
+
+
+@pytest.mark.parametrize(
+    "degraded",
+    [{"error": "ImportError: litellm"}, {"discovery_fallback": True}],
+)
+async def test_a_degraded_harbor_discovery_reads_no_row(monkeypatch, degraded) -> None:
+    """Harbor retries a failed agent import, so the pass fails before any read and
+    its backoff retries discovery instead of storing the degraded rows."""
+    definitions = _native_definitions()
+    monkeypatch.setattr(
+        rows_service,
+        "native_agent_definitions",
+        lambda: (*definitions[1:], replace(definitions[0], **degraded)),
+    )
+    factory = MagicMock()
+    reads = AsyncMock()
+
+    with pytest.raises(RuntimeError, match="discovery is degraded"):
+        await rebuild_agent_verdicts(factory, reads)
+
+    factory.assert_not_called()
+    reads.assert_not_awaited()
 
 
 def _statements(session: Any) -> list[Any]:
@@ -580,6 +660,7 @@ async def test_one_failing_viewer_does_not_hold_back_the_others(monkeypatch) -> 
         return _reads()
 
     monkeypatch.setattr(rows_service, "rebuild_viewer", rebuild)
+    _complete_discovery(monkeypatch)
 
     with pytest.raises(RuntimeError, match="1 of 2"):
         await rebuild_agent_verdicts(factory, reads)

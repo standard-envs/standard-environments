@@ -18,6 +18,10 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ge_api.adapters.harbor_roster import (
+    discovery_degraded,
+    native_agent_definitions,
+)
 from ge_api.db.tables import AgentVerdict, AgentVerdictInputs, AgentVerdictViewer, User
 from ge_api.services.agents import list_agent_roster
 from ge_api.services.ask_consumer import (
@@ -103,14 +107,14 @@ OWNER_SOURCES = (
     ("users", ("role",)),
 )
 #: Deployment-wide rows: row filter, watched columns, events that re-mark every
-#: viewer, and a JSON key a compared column drops; deferred reads keep only OpenRouter.
+#: viewer, and JSON keys a compared column drops; deferred reads keep only OpenRouter.
 SHARED_SOURCES: tuple[
     tuple[
         str,
         tuple[str, str] | None,
         tuple[str, ...],
         tuple[str, ...],
-        Mapping[str, str],
+        Mapping[str, tuple[str, ...]],
     ],
     ...,
 ] = (
@@ -121,14 +125,14 @@ SHARED_SOURCES: tuple[
         ("INSERT", "DELETE", "UPDATE"),
         {},
     ),
-    # A registry DELETE drops another image's row a day after its use, and a rebuild
-    # of unchanged harnesses moves only `generated_at`.
+    # A registry DELETE drops another image's row a day after its use; a rebuild of
+    # unchanged harnesses or a repeated failure moves only these stamps and the digest.
     (
         "harness_registry_snapshots",
         None,
         ("snapshot", "error"),
         ("INSERT", "UPDATE"),
-        {"snapshot": "generated_at"},
+        {"snapshot": ("generated_at", "refresh_attempted_at", "digest")},
     ),
 )
 _NOTIFY = f"PERFORM pg_notify('ge_worker_queues', '{AGENT_VERDICT_SUBJECT}');"
@@ -172,17 +176,21 @@ END;
 $$"""
 
 
-def _changed(columns: Sequence[str], dropped: Mapping[str, str] | None = None) -> str:
+def _changed(
+    columns: Sequence[str], dropped: Mapping[str, tuple[str, ...]] | None = None
+) -> str:
     """Compare watched columns while preserving SQL null semantics; a JSON column
-    in *dropped* is compared without its named key."""
+    in *dropped* is compared without its named keys."""
+
+    removed = {
+        column: f" - ARRAY[{', '.join(f"'{key}'" for key in keys)}]"
+        for column, keys in (dropped or {}).items()
+    }
 
     def side(record: str) -> str:
         """The watched values of *record*, `OLD` or `NEW`."""
         return ", ".join(
-            f"{record}.{column} - '{dropped[column]}'"
-            if dropped and column in dropped
-            else f"{record}.{column}"
-            for column in columns
+            f"{record}.{column}{removed.get(column, '')}" for column in columns
         )
 
     return f"ROW({side('OLD')}) IS DISTINCT FROM ROW({side('NEW')})"
@@ -205,7 +213,7 @@ def _shared_triggers(
     row: tuple[str, str] | None,
     columns: Sequence[str],
     events: Sequence[str],
-    dropped: Mapping[str, str],
+    dropped: Mapping[str, tuple[str, ...]],
 ) -> tuple[str, ...]:
     """One trigger per event on a deployment-wide table, limited to its *row*."""
     statements = []
@@ -450,7 +458,10 @@ async def rebuild_agent_verdicts(
     factory: SessionFactory, reads: Callable[[], Awaitable[VerdictReads]]
 ) -> float | None:
     """Mark viewers past their deadline, rebuild every marked viewer, and return
-    the wait until the next deadline."""
+    the wait until the next deadline; a degraded Harbor discovery fails the pass."""
+    if discovery_degraded(native_agent_definitions()):
+        # Harbor retries a failed agent import, so the backoff retries discovery alone.
+        raise RuntimeError("Harbor agent discovery is degraded; marked viewers wait")
     # The deadline is read on this process's clock, the one `endpoint_is_live` uses.
     now = datetime.now(UTC)
     async with factory() as session:
@@ -460,8 +471,9 @@ async def rebuild_agent_verdicts(
             .values(dirty_version=sa.func.gen_random_uuid(), next_at=None)
         )
         await session.commit()
-    # Read first: a registry rebuild that changes the row marks every viewer.
-    deployment = await reads()
+    # The first read absorbs a registry rebuild, which marks every viewer; the read
+    # after the select is no older than any version it took.
+    await reads()
     async with factory() as session:
         pending = (
             await session.execute(
@@ -471,7 +483,11 @@ async def rebuild_agent_verdicts(
             )
         ).all()
         await session.commit()
+    deployment = await reads()
     failed = 0
+    # Stop is checked between passes, as in the other row consumers: a kill mid-pass
+    # loses nothing, since each viewer's write is one transaction and an unwritten
+    # viewer keeps its marker for the next process.
     for user_id, version in pending:
         # A session per viewer, so no row a previous viewer loaded is reused.
         try:

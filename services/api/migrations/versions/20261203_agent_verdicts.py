@@ -66,14 +66,14 @@ OWNER_SOURCES = (
     ("users", ("role",)),
 )
 #: Deployment-wide rows: row filter, watched columns, events that re-mark every
-#: viewer, and a JSON key a compared column drops; deferred reads keep only OpenRouter.
+#: viewer, and JSON keys a compared column drops; deferred reads keep only OpenRouter.
 SHARED_SOURCES: tuple[
     tuple[
         str,
         tuple[str, str] | None,
         tuple[str, ...],
         tuple[str, ...],
-        Mapping[str, str],
+        Mapping[str, tuple[str, ...]],
     ],
     ...,
 ] = (
@@ -84,14 +84,14 @@ SHARED_SOURCES: tuple[
         ("INSERT", "DELETE", "UPDATE"),
         {},
     ),
-    # A registry DELETE drops another image's row a day after its use, and a rebuild
-    # of unchanged harnesses moves only `generated_at`.
+    # A registry DELETE drops another image's row a day after its use; a rebuild of
+    # unchanged harnesses or a repeated failure moves only these stamps and the digest.
     (
         "harness_registry_snapshots",
         None,
         ("snapshot", "error"),
         ("INSERT", "UPDATE"),
-        {"snapshot": "generated_at"},
+        {"snapshot": ("generated_at", "refresh_attempted_at", "digest")},
     ),
 )
 _NOTIFY = f"PERFORM pg_notify('ge_worker_queues', '{AGENT_VERDICT_SUBJECT}');"
@@ -135,17 +135,21 @@ END;
 $$"""
 
 
-def _changed(columns: Sequence[str], dropped: Mapping[str, str] | None = None) -> str:
+def _changed(
+    columns: Sequence[str], dropped: Mapping[str, tuple[str, ...]] | None = None
+) -> str:
     """Compare watched columns while preserving SQL null semantics; a JSON column
-    in *dropped* is compared without its named key."""
+    in *dropped* is compared without its named keys."""
+
+    removed = {
+        column: f" - ARRAY[{', '.join(f"'{key}'" for key in keys)}]"
+        for column, keys in (dropped or {}).items()
+    }
 
     def side(record: str) -> str:
         """The watched values of *record*, `OLD` or `NEW`."""
         return ", ".join(
-            f"{record}.{column} - '{dropped[column]}'"
-            if dropped and column in dropped
-            else f"{record}.{column}"
-            for column in columns
+            f"{record}.{column}{removed.get(column, '')}" for column in columns
         )
 
     return f"ROW({side('OLD')}) IS DISTINCT FROM ROW({side('NEW')})"
@@ -168,7 +172,7 @@ def _shared_triggers(
     row: tuple[str, str] | None,
     columns: Sequence[str],
     events: Sequence[str],
-    dropped: Mapping[str, str],
+    dropped: Mapping[str, tuple[str, ...]],
 ) -> tuple[str, ...]:
     """One trigger per event on a deployment-wide table, limited to its *row*."""
     statements = []

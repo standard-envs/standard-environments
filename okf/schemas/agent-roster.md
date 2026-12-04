@@ -407,15 +407,17 @@ from migration `df449a680077`:
 - through the endpoint's owner: `endpoint_models`;
 - for every viewer: OpenRouter's `platform_catalogs` row on insert, delete or a change of
   `endpoint` or `models`, and a `harness_registry_snapshots` insert or a change of `error`
-  or of `snapshot` outside its `generated_at`.
+  or of `snapshot` outside its `generated_at`, `refresh_attempted_at` and `digest`.
 
 The OpenRouter row is written at each worker start, on the admin Refresh, and by a launch
 once the stored list is past `PRICE_MAX_AGE` (24 hours). A refresh of an unchanged list
 stores equal JSON, because each price's time is dropped when it is the row's time, so it
 marks no one. The API's next read after `MAX_SNAPSHOT_AGE_SECONDS` (24 hours) rewrites the
-registry row, and so does the worker's next pass. When the harnesses are the same, the rewrite moves
-only `generated_at`, so it marks no one. Deleting a registry row marks no one either: `save`
-deletes only another image's row, a day after that row's last use.
+registry row, and so does the worker's next pass. When the harnesses are the same, the
+rewrite moves only `generated_at` and the `digest` that hashes it, so it marks no one. A
+failed build marks every viewer once, when it turns the row stale; a retry that fails the
+same way moves only `refresh_attempted_at` and the digest. Deleting a registry row marks no
+one either: `save` deletes only another image's row, a day after that row's last use.
 
 Only the columns the deferred read uses are watched: a test records every column the read
 touches and fails when one is left out. `last_seen_at` is not watched, because a relay's
@@ -428,9 +430,13 @@ rows, deletes rows for harnesses that are gone, clears the marker, and sets `nex
 ageing out (`live_until`: 30 minutes for a public URL, a day for a relay), a key reaching
 `expires_at`, or a fresh registry reaching `generated_at` plus 24 hours, when the roster
 refuses its routing evidence (`retained_platform_litellm_model`). At `next_at` the viewer
-is marked again. Each pass reads the registry before choosing which viewers to rebuild, so
-a rebuild that changes the row marks every viewer before the pass begins. A failed registry
-build is retried by the next pass, not on a timer of its own.
+is marked again. Each pass reads the registry once before choosing which viewers to
+rebuild, so a rebuild that changes the row marks every viewer before the pass begins, and
+again after, so a registry saved in between is no older than any marker the pass took. A
+failed registry build is retried by the next pass, not on a timer of its own. While Harbor
+discovery is degraded (an agent's class failed to import, or the pinned fallback list
+served), a pass reads no row and fails, and the worker's backoff retries discovery until it
+is complete; stored verdicts are never built from degraded rows.
 
 The migration marks every existing account. At its first pass, each worker process also
 compares a fingerprint of its commit, registry key and the settings the verdicts read with

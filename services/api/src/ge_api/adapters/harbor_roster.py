@@ -7,7 +7,7 @@ the one registry that actually launches agents rather than a copied list.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from functools import lru_cache
 from time import monotonic as _monotonic
 
@@ -37,6 +37,7 @@ __all__ = [
     "AgentCredentialMappingUnavailable",
     "clear_native_agent_cache",
     "credential_requirement_for_agent",
+    "discovery_degraded",
     "load_native_agent_definitions",
     "native_agent_definitions",
     "provider_for_agent",
@@ -208,10 +209,17 @@ def _load_native_agent_definitions() -> tuple[NativeAgentDefinition, ...]:
     return tuple(definitions)
 
 
+def discovery_degraded(definitions: Iterable[NativeAgentDefinition]) -> bool:
+    """Whether an agent's class failed to import or came from the pinned fallback."""
+    return any(
+        item.error is not None or item.discovery_fallback for item in definitions
+    )
+
+
 @lru_cache(maxsize=1)
 def _complete_native_agent_definitions() -> tuple[NativeAgentDefinition, ...]:
     definitions = load_native_agent_definitions()
-    if any(item.error is not None or item.discovery_fallback for item in definitions):
+    if discovery_degraded(definitions):
         raise _DegradedDiscovery(definitions)
     return definitions
 

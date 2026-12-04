@@ -31,6 +31,8 @@ class AgentVerdict(Base):
     position: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     verdict: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     #: Set at a stale public endpoint's deadline; a reader then asks for one reprobe.
+    #: That write lands with the reprobe POST (STA-224 PR B), and nothing reads the
+    #: column before the publication (STA-228), so it stays false until then.
     reprobe_due: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, server_default=sa.false()
     )
