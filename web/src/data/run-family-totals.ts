@@ -62,8 +62,9 @@ function outcomesOf(row: ZeroRunRow): Map<string, Collected> {
   const add = (trialId: string, raw: unknown) => {
     // A row's outcome always names one of these; a grades-only part names grades. An empty or
     // renamed body is a schema drift, so it fails the fold and the caller reads REST.
+    const fields = Object.keys(outcomeSchema.shape);
     const named = typeof raw === "object" && raw !== null
-      && ["configuration", "eligible", "graded", "solved", "reward", "grades"].some((key) => key in raw);
+      && fields.some((key) => key in raw);
     if (!named) throw new Error("unparseable family outcome");
     const parsed = outcomeSchema.safeParse(raw);
     const seen = merged.get(trialId);
