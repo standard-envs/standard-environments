@@ -316,6 +316,7 @@ re-mints every client.
   rounds" and "Comments" in `landing/README.md`). The evaluation/refinement loops article is
   published at `/blog/evaluation-refinement-loops/`; its draft route no longer serves the post. The
   article dates its 258-benchmark figure (Oct 30, 2026) and links the homepage for the current count.
+  Post-body links stay inline even if given the button class; actions outside the body keep their button styling.
   Article and chart-data edits reach the public page or live draft, according to the post's
   status, in the next landing deploy. When a draft is shared, the Worker sends that
   build to the app, which stores it as a numbered version in the database. A reviewer's page and

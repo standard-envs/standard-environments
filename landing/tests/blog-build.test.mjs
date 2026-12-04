@@ -6,6 +6,7 @@ import { describe, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { parseHTML } from "linkedom";
 import { buildSite, readAssets, readBuilt } from "./build-fixture.mjs";
+import { styleRules } from "./footer-style.mjs";
 
 /** Counts non-overlapping matches of a pattern in text. */
 const count = (text, pattern) => (text.match(new RegExp(pattern, "g")) ?? []).length;
@@ -343,11 +344,34 @@ describe("the first article", () => {
     assert.match(readBuilt(site.out, "index.html"), /href="\/blog\/"/);
   });
 
-  /** Checks the article dates its benchmark figure and points to the homepage count with a text link. */
-  test("dates its benchmark figure and sends the reader to the homepage count through a text link", () => {
+  /** Checks the article dates its benchmark figure and links the homepage count inline. */
+  test("dates its benchmark figure and links the homepage count inline", () => {
     const page = readBuilt(site.out, "blog/evaluation-refinement-loops/index.html");
     assert.match(page, /258 open-source benchmarks as of Oct 30, 2026[^<]*The <a href="\/">homepage<\/a> shows the current benchmark count\./);
     assert.doesNotMatch(page, /<a class="button" href="\/">homepage<\/a>/);
+  });
+
+  /** Checks that button rules exclude post-body links but still apply to site actions. */
+  test("button styles do not apply to post prose links", () => {
+    assert.equal(site.status, 0, site.log);
+    const { document } = parseHTML(readBuilt(site.out, "blog/evaluation-refinement-loops/index.html"));
+    const link = [...document.querySelectorAll('.post .prose a[href="/"]')].find(/** Finds the homepage link in the post body. */ (a) => a.textContent === "homepage");
+    assert.ok(link);
+    link.classList.add("button");
+    const action = document.querySelector(".header a.button");
+    assert.ok(action);
+    const policy = parseHTML(readBuilt(site.out, "security-policy/index.html")).document.querySelector(".post .prose a");
+    assert.ok(policy);
+    policy.classList.add("button");
+    const selectors = styleRules(readAssets(site.out, ".css"))
+      .filter(/** Keeps rules that paint a button color or background. */ ({ body }) => /(?:background|color)\s*:\s*var\(--button(?:-fg|-hover)?\)/.test(body))
+      .flatMap(/** Expands each rule into its selectors. */ ({ selectors: list }) => list)
+      .filter(/** Keeps selectors that name the button class. */ (selector) => selector.includes(".button"))
+      .map(/** Drops hover and focus states so the base selector can match. */ (selector) => selector.replace(/:hover|:focus-visible/g, ""));
+    assert.ok(selectors.length, "the built CSS has button rules");
+    assert.equal(selectors.some(/** Checks whether a button rule matches the post link. */ (selector) => link.matches(selector)), false, "post prose link receives button styles");
+    assert.equal(selectors.some(/** Checks whether a button rule matches the header action. */ (selector) => action.matches(selector)), true, "header action lost button styles");
+    assert.equal(selectors.some(/** Checks whether a button rule matches the policy page prose link. */ (selector) => policy.matches(selector)), true, "a prose link outside blog posts lost button styles");
   });
 
   test("lists every built /_astro/ file under the drafts gate, for the Worker to keep when the draft is shared", () => {

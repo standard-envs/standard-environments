@@ -902,7 +902,7 @@ function builtPages() {
 /** Checks no built style reaches a footer link, in any state or theme, with a button's box or colors, by matching each selector on every page. */
 test("no built style gives a footer link the button styling", () => {
   const css = readAssets(site.out, ".css");
-  assert.ok(styleRules(css).some(/** Finds the site's button rule. */ ({ selectors }) => selectors.includes(".button")), "the built styles have no button rule");
+  assert.ok(styleRules(css).some(/** Finds the site's button rule, which may carry a `:not()` that keeps post prose links plain. */ ({ selectors }) => selectors.some(/** Matches the bare button class, not a longer class name. */ (selector) => /^\.button(?![\w-])/.test(selector))), "the built styles have no button rule");
   assert.deepEqual(footerReach(buttonAim, css, builtPages()), [], "these rules give footer links the button styling");
 });
 
@@ -925,7 +925,7 @@ test("every link in the terms page body is a text link", () => {
 
 /** Checks the shared stylesheet holds the one body button-link rule. */
 test("the body button-link rule lives once, in the shared stylesheet", () => {
-  assert.match(readAssets(site.out, ".css"), /\.prose a\.button\{color:var\(--button-fg\);text-decoration:none\}/, "the shared stylesheet has no body button-link rule");
+  assert.match(readAssets(site.out, ".css"), /\.prose a\.button:not\(:where\(\.blogPost\s+\.prose\s+a\)\)\{color:var\(--button-fg\);text-decoration:none\}/, "the shared stylesheet has no body button-link rule");
 });
 
 /** Checks every internal link on the terms page points at a built page. */
