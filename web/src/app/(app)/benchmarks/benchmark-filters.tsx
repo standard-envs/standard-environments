@@ -15,15 +15,16 @@ function subscribe(listener: () => void) {
 }
 
 function filtersFromParams(params: URLSearchParams): DatasetFilters {
+  const q = params.get("q")?.trim() || "";
   const capabilities = [
     ...params.getAll("capability"),
     ...params.getAll("category"),
   ].filter(Boolean);
   return {
-    q: params.get("q")?.trim() || "",
+    q,
     domain: params.getAll("domain").filter(Boolean),
     capability: [...new Set(capabilities)],
-    searchTasks: params.get("search_tasks") === "true",
+    searchTasks: Boolean(q),
   };
 }
 
@@ -34,7 +35,9 @@ export function useBenchmarkFilters() {
     const url = new URL(window.location.href);
     const current = filtersFromParams(url.searchParams);
     for (const key of ["q", "domain", "capability", "category", "search_tasks"]) url.searchParams.delete(key);
-    for (const [key, value] of datasetFilterParams(clear ? {} : { ...current, ...patch })) {
+    const next = clear ? {} : { ...current, ...patch };
+    const filters = { ...next, searchTasks: Boolean(next.q?.trim()) };
+    for (const [key, value] of datasetFilterParams(filters)) {
       url.searchParams.append(key, value);
     }
     if (url.href !== window.location.href) {
@@ -149,7 +152,7 @@ export function BenchmarkFilters({ filters, update, facets, facetsLoading }: {
   const capabilities = typeof filters.capability === "string"
     ? [filters.capability].filter(Boolean)
     : filters.capability ?? (filters.category ? [filters.category] : []);
-  const active = Boolean(filters.q || domains.length || capabilities.length || filters.searchTasks);
+  const active = Boolean(filters.q || domains.length || capabilities.length);
   const labelFor = (key: string, options: DatasetFacets["domains"]) => options.find((option) => option.key === key)?.label ?? key;
   return (
     <section aria-label="Filter benchmarks" className="mt-5 space-y-3">
@@ -160,11 +163,6 @@ export function BenchmarkFilters({ filters, update, facets, facetsLoading }: {
         <FacetPicker label="Capability" values={capabilities} options={facets?.capabilities ?? facets?.categories ?? []}
           disabled={facetsLoading} onChange={(capability) => update({ capability })} />
       </div>
-      <label className="flex items-center gap-2 text-xs text-muted">
-        <input type="checkbox" checked={filters.searchTasks ?? false} onChange={(event) => update({ searchTasks: event.target.checked })} />
-        Search within tasks
-        <span className="text-faint">Include task titles, summaries, and tags</span>
-      </label>
       {active ? <div className="flex flex-wrap items-center gap-2 text-xs">
         {filters.q ? <button type="button" className="rounded-full border border-border px-3 py-1 text-muted"
           aria-label="Remove keyword filter" onClick={() => update({ q: "" })}>Keyword: {filters.q} ×</button> : null}

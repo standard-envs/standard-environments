@@ -66,6 +66,10 @@ found in at least one of them, and every word must be found.
 | Benchmarks page and its facets | `names`, `body`, `bench` |
 | Builder `search_benchmarks` | all four |
 
+The Benchmarks page uses `BENCHMARKS_PAGE` for every nonblank query and ignores
+`search_tasks=false` in legacy URLs. The builder's `search_tasks` keeps its separate
+`BUILDER_BENCHMARKS` scope.
+
 Filters live in the index too, so a common word needs no 100,000-row join in Postgres. A raw `facet`
 field holds taxonomy, benchmark and flag terms, and each `LIMIT_COLUMNS` row gets a numeric field. The
 builder takes their values from the same SQL the unindexed path uses (`admitted_by_columns`,

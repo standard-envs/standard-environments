@@ -532,16 +532,19 @@ that compatibility scalar receives the primary controlled capability label when
 classification is applied.
 
 `GET /datasets` accepts `q`, repeated `domain`, repeated `capability`, the
-deprecated `category` alias, and `search_tasks=false`.
+deprecated `category` alias, and `search_tasks` (false by default for API callers).
 Each word of a keyword search must be a case-insensitive literal substring of the
-benchmark name, organization, or description. Opting into task search additionally examines
-member-task name, title, summary, domain, category, and tags. It never fetches
+benchmark name, organization, or description. With task search, it also examines
+member-task name, title, summary, domain, category, tags, and taxonomy labels. The
+Benchmarks page always uses task search for a nonblank keyword, even when a legacy page
+URL has `search_tasks=false`. The page has no task-search toggle. Search never fetches
 bundle contents or instructions. Domain and category are exact matches and must
 hold on the same visible, publication-pinned task. A task keyword match must
 hold on that same task; a benchmark metadata match qualifies its taxonomy-matching
 tasks without requiring them to repeat the keyword. A keyword search reads the catalog search
-index (`okf/architectures/catalog-search-index.md`), where several words must all appear and each may
-sit in a different field. The builder's benchmark search also sets `search_metadata`, which adds a
+index (`okf/architectures/catalog-search-index.md`) when task search is enabled; each word must
+appear, and different words may match different fields. Without task search, API requests match
+benchmark metadata only. The builder's benchmark search also sets `search_metadata`, which adds a
 match in a generated metadata value (`okf/architectures/benchmark-builder.md`). `GET /datasets` never
 sets it, so listing results do not include those matches.
 
@@ -552,7 +555,7 @@ It does not scan the dataset, mutate a draft, or materialize the full bundle.
 
 Filters apply before pagination and ordering-digest calculation. Scored-run
 counts retain their existing visibility and grade eligibility rules. The response
-adds nullable `matching_task_count`: populated for taxonomy or opted-in task
+adds nullable `matching_task_count`: populated for taxonomy or task
 search, otherwise null. `task_count` remains the full publication inventory.
 
 `GET /datasets/facets` takes the same filters and returns `domains`,
@@ -1061,6 +1064,9 @@ and `datasets.get` over Zero with REST fallback. Multi-select taxonomy card filt
 members (`viewerOnlyMemberCount > 0`), task-text searches (`q` with `search_tasks=true`,
 served by Tantivy REST), stale/unbuilt/version-skewed facet snapshots, and signed-out
 visitors read REST directly.
+
+The Benchmarks page sends `search_tasks=true` for every nonblank keyword and reads the
+listing and facet results from REST.
 
 The browser reads completed rounds from `GET /datasets/{id}/leaderboard/snapshot`,
 which returns at most 1,000 rows and a generation timestamp. Progress is a separate

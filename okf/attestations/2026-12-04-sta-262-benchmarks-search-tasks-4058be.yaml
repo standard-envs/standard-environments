@@ -1,0 +1,28 @@
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/agent6"
+  at: "2026-12-04T18:13:21.281633Z"
+  kind: reread
+  status: pass
+  method: "Re-read the search path table and GET /datasets and Zero search sections against benchmark-filters.tsx, hooks.ts, routers/datasets.py, dataset_filters.py and catalog_search.py. The Benchmarks page forces task search for keywords; the builder keeps its separate search_tasks and search_metadata path. Other sections of both notes were not re-read."
+  details: "Documented always-on task search on the Benchmarks page and retained the builder path."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/agent6"
+  at: "2026-12-04T18:13:21.281633Z"
+  kind: reread
+  status: pass
+  method: "Re-read the search path table and GET /datasets and Zero search sections against benchmark-filters.tsx, hooks.ts, routers/datasets.py, dataset_filters.py and catalog_search.py. The Benchmarks page forces task search for keywords; the builder keeps its separate search_tasks and search_metadata path. Other sections of both notes were not re-read."
+  details: "Documented always-on task search on the Benchmarks page and retained the builder path."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent6"
+  at: "2026-12-04T18:15:01.915793Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Initial guides and seed-content-test sections against docs_seed/benchmarks.json and the passing test_docs_seed_content.py run. The guide seed remains manually maintained, and no docs authoring routes or target bindings changed; other sections of this note were not re-read."
+  details: "Updated Benchmarks guide copy only; seed structure and target bindings are unchanged."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/agent6"
+  at: "2026-12-04T18:15:03.200344Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency-only check: searched this note for search_tasks and search_metadata, then compared those rows to benchmark_builder_tools.py and dataset_filters.py. The builder keeps its own search_tasks behavior and its existing search_metadata flag. The rest of this note was not read."
+  details: "No builder behavior changed in this page-only search change."
