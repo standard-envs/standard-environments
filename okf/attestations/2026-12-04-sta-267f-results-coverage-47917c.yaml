@@ -1,0 +1,6 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent10/sta-267f-results-coverage"
+  at: "2026-12-04T17:11:10.075440Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only (tests-only plus one category-set line): searched the note for invalid-evidence-authority, quarantine categories and unsupported attested evidence; its quarantine sentences describe savepoint behavior and the completeness inventory, neither of which names the categories. Not otherwise re-read."
