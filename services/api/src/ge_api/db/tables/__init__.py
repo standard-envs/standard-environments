@@ -341,6 +341,14 @@ from ge_api.db.tables.tasks import (
     ValidityGateResult,
     ValidityGateRun,
 )
+from ge_api.db.tables.traces import (
+    TraceFolder,
+    TraceFolderShare,
+    TraceGroup,
+    TraceGroupStatus,
+    TraceLane,
+    TraceSource,
+)
 from ge_api.db.tables.trial_records import (
     TrialRecord,
     TrialRecordFile,
@@ -649,6 +657,12 @@ __all__ = [
     "TaskTaxonomyRegistryTerm",
     "TaskTaxonomySuggestion",
     "TaskTaxonomyTerm",
+    "TraceFolder",
+    "TraceFolderShare",
+    "TraceGroup",
+    "TraceGroupStatus",
+    "TraceLane",
+    "TraceSource",
     "Trial",
     "TrialAnalysis",
     "TrialCriterionResult",

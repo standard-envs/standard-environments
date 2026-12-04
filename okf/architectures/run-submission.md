@@ -1953,7 +1953,10 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
   sample), never deleted by this command. A deleted analysis's report root is
   reclaimed the same way: the analysis delete records it in `deleted_analysis_trees`
   (no `digest_check`, so it never counts as live), and the default-store pass traces its
-  leaves. A separate `deleted_analysis_runs` record retains the deleting actor,
+  leaves. Trace folder and group deletes use the same ledger for their upload
+  manifests and lane digests. The sweep protects any address still reached by a
+  live row before reclaiming it (see [Uploaded trace data](trace-data.md)).
+  A separate `deleted_analysis_runs` record retains the deleting actor,
   launcher, credential UUID, agent, status and known token counts, independently of content
   reclamation. It retains deployment and execution for worker shutdown recovery;
   audit fields cannot be updated or deleted, while a late launch may fill an absent

@@ -1,0 +1,584 @@
+"""Authorization, playback and retention for uploaded trace groups."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from typing import cast
+from unittest.mock import AsyncMock
+from uuid import UUID
+
+import httpx
+import pytest
+import sqlalchemy as sa
+from fastapi import FastAPI, HTTPException
+from pydantic import ValidationError
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.schema import CreateIndex, CreateTable
+
+from ge_api import deps
+from ge_api.db.tables import (
+    TraceFolder,
+    TraceGroup,
+    TraceGroupStatus,
+    TraceLane,
+    TraceSource,
+)
+from ge_api.routers import traces
+from ge_api.services import traces as trace_service
+from ge_api.services.content_store_sweep import digest_check_columns
+from ge_api.services.trial_display import MAX_PLAYBACK_BYTES
+from ge_core.layer_manifest import digest_bytes
+from ge_core.ports.identity import Principal, Role
+from ge_core.ports.storage import ObjectStorage
+
+FOLDER_ID = UUID(int=1)
+GROUP_ID = UUID(int=2)
+LEAD_ID = UUID(int=3)
+CHILD_ID = UUID(int=4)
+LEAF_ID = UUID(int=5)
+NOW = datetime(2026, 12, 3, tzinfo=UTC)
+OWNER = Principal(user_id="owner", role=Role.CONTRIBUTOR)
+SHAREE = Principal(user_id="sharee", role=Role.CONTRIBUTOR)
+NATIVE_DIGEST = "sha256:" + "a" * 64
+ATIF_DIGEST = "sha256:" + "b" * 64
+MANIFEST_DIGEST = "sha256:" + "c" * 64
+
+
+def _folder() -> TraceFolder:
+    """Build a stored trace folder without a database."""
+    return TraceFolder(
+        folder_id=FOLDER_ID, owner_id=OWNER.user_id, name="Workflow", created_at=NOW
+    )
+
+
+def _group() -> TraceGroup:
+    """Build an already converted group with a pending manifest for retention tests."""
+    return TraceGroup(
+        group_id=GROUP_ID,
+        folder_id=FOLDER_ID,
+        label="Agent team",
+        source=TraceSource.CODEX,
+        status=TraceGroupStatus.READY,
+        failure=None,
+        upload_manifest_digest=MANIFEST_DIGEST,
+        uploaded_at=NOW,
+        byte_count=180,
+        lane_count=3,
+    )
+
+
+def _lane(
+    lane_id: UUID = LEAD_ID,
+    parent_lane_id: UUID | None = None,
+    depth: int = 0,
+    atif_digest: str | None = ATIF_DIGEST,
+) -> TraceLane:
+    """Build one stored lane with a masked native and optionally converted log."""
+    return TraceLane(
+        lane_id=lane_id,
+        group_id=GROUP_ID,
+        parent_lane_id=parent_lane_id,
+        agent_id=str(lane_id),
+        harness="codex",
+        native_digest=NATIVE_DIGEST,
+        atif_digest=atif_digest,
+        event_count=1,
+        started_at=NOW,
+        ended_at=NOW,
+        depth=depth,
+    )
+
+
+def _sql(statement: sa.ClauseElement) -> str:
+    """Compile the actual query with a visible principal and folder identity."""
+    compiled = statement.compile(
+        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+    )
+    return " ".join(str(compiled).split())
+
+
+def _assert_folder_visibility(statement: sa.Select, principal: Principal) -> None:
+    """Pin both grant arms, including the share's correlation to this folder."""
+    sql = _sql(statement)
+    assert f"trace_folders.owner_id = '{principal.user_id}' OR (EXISTS (" in sql
+    assert "FROM trace_folder_shares WHERE" in sql
+    assert "trace_folder_shares.folder_id = trace_folders.folder_id" in sql
+    assert f"trace_folder_shares.user_id = '{principal.user_id}'" in sql
+
+
+@pytest.mark.parametrize("role", [Role.ADMIN, Role.DEV])
+async def test_operator_cannot_read_a_trace_group_even_with_a_share(role: Role) -> None:
+    """A share cannot override the operator refusal or cause a lane lookup."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = _group()
+    session.scalars.return_value = [_lane()]
+    principal = Principal(user_id="sharee", role=role)
+
+    with pytest.raises(HTTPException) as refused:
+        await traces.get_trace_group(
+            principal=principal, session=session, group_id=GROUP_ID
+        )
+
+    assert refused.value.status_code == 404
+    session.scalar.assert_not_awaited()
+    session.scalars.assert_not_awaited()
+
+
+async def test_folder_list_is_scoped_to_owner_or_share() -> None:
+    """The list query includes both ways the principal can read a folder."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalars.return_value = [_folder()]
+
+    await trace_service.list_trace_folders(session, OWNER)
+
+    _assert_folder_visibility(session.scalars.await_args.args[0], OWNER)
+
+
+async def test_folder_detail_withholds_group_manifest() -> None:
+    """Folder detail can show the group's summary without exposing the CAS root."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = _folder()
+    session.scalars.return_value = [_group()]
+
+    folder = await traces.get_trace_folder(
+        principal=SHAREE, session=session, folder_id=FOLDER_ID
+    )
+
+    _assert_folder_visibility(session.scalar.await_args.args[0], SHAREE)
+    group_query = session.scalars.await_args.args[0]
+    assert f"trace_groups.folder_id = '{FOLDER_ID}'" in _sql(group_query)
+    (group,) = folder.model_dump()["groups"]
+    assert group["group_id"] == GROUP_ID
+    assert "upload_manifest_digest" not in group
+
+
+async def test_sharee_reads_nested_lane_tree_without_storage_digests() -> None:
+    """Out-of-order lanes nest by parent, and metadata withholds CAS addresses."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = _group()
+    session.scalars.return_value = [
+        _lane(LEAF_ID, CHILD_ID, 2),
+        _lane(CHILD_ID, LEAD_ID, 1),
+        _lane(),
+    ]
+
+    group = await traces.get_trace_group(
+        principal=SHAREE, session=session, group_id=GROUP_ID
+    )
+
+    group_query = session.scalar.await_args.args[0]
+    _assert_folder_visibility(group_query, SHAREE)
+    assert f"trace_groups.group_id = '{GROUP_ID}'" in _sql(group_query.whereclause)
+    lane_query = session.scalars.await_args.args[0]
+    assert f"trace_lanes.group_id = '{GROUP_ID}'" in _sql(lane_query.whereclause)
+    data = group.model_dump()
+    (lead,) = data["lanes"]
+    (child,) = lead["children"]
+    (leaf,) = child["children"]
+    assert (lead["lane_id"], child["lane_id"], leaf["lane_id"]) == (
+        LEAD_ID,
+        CHILD_ID,
+        LEAF_ID,
+    )
+    assert leaf["children"] == []
+    assert "upload_manifest_digest" not in data
+    for lane in (lead, child, leaf):
+        assert {"native_digest", "atif_digest"}.isdisjoint(lane)
+
+
+async def test_a_revoked_share_is_rechecked_before_reading_lanes() -> None:
+    """An unchanged principal must pass the current folder grant on every read."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.side_effect = [_group(), None]
+    session.scalars.return_value = [_lane()]
+
+    await traces.get_trace_group(principal=SHAREE, session=session, group_id=GROUP_ID)
+    with pytest.raises(HTTPException) as refused:
+        await traces.get_trace_group(
+            principal=SHAREE, session=session, group_id=GROUP_ID
+        )
+
+    assert refused.value.status_code == 404
+    for lookup in session.scalar.await_args_list:
+        _assert_folder_visibility(lookup.args[0], SHAREE)
+    assert session.scalar.await_count == 2
+    assert session.scalars.await_count == 1
+
+
+async def test_sharee_cannot_delete_a_group() -> None:
+    """The write lookup needs folder ownership, even for an existing sharee."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = None
+
+    with pytest.raises(trace_service.TraceNotFound):
+        await trace_service.delete_trace_group(session, SHAREE, GROUP_ID)
+
+    lookup = session.scalar.await_args.args[0]
+    assert lookup.whereclause is not None
+    where = _sql(lookup.whereclause)
+    assert f"trace_folders.owner_id = '{SHAREE.user_id}'" in where
+    assert "trace_folder_shares" not in where
+    session.delete.assert_not_awaited()
+    session.execute.assert_not_awaited()
+
+
+@pytest.mark.parametrize("rename", [False, True])
+async def test_duplicate_folder_name_is_a_conflict(rename: bool) -> None:
+    """The database's uniqueness check decides both create and rename races."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = _folder()
+    session.flush.side_effect = IntegrityError(
+        "insert/update folder",
+        {},
+        RuntimeError('violates unique constraint "uq_trace_folders_owner_id_name"'),
+    )
+    body = traces.TraceFolderNameWrite(name="Workflow")
+
+    with pytest.raises(HTTPException) as refused:
+        if rename:
+            await traces.rename_trace_folder(OWNER, session, FOLDER_ID, body)
+        else:
+            await traces.create_trace_folder(OWNER, session, body)
+
+    assert refused.value.status_code == 409
+    assert "uq_trace_folders_owner_id_name" not in refused.value.detail
+
+
+@pytest.mark.parametrize("rename", [False, True])
+async def test_trace_folder_name_writes_trim_whitespace(
+    rename: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Creation and rename pass the shared model's trimmed name to persistence."""
+    session = AsyncMock(spec=AsyncSession)
+    mutation = AsyncMock(return_value=_folder())
+    method = "rename_trace_folder" if rename else "create_trace_folder"
+    monkeypatch.setattr(trace_service, method, mutation)
+    body = traces.TraceFolderNameWrite(name=" \tWorkflow\n ")
+
+    if rename:
+        await traces.rename_trace_folder(OWNER, session, FOLDER_ID, body)
+        mutation.assert_awaited_once_with(session, OWNER, FOLDER_ID, "Workflow")
+    else:
+        await traces.create_trace_folder(OWNER, session, body)
+        mutation.assert_awaited_once_with(session, OWNER, "Workflow")
+
+
+@pytest.mark.parametrize("name", ["", " ", "\t\r\n", "\u2003"])
+def test_trace_folder_name_writes_refuse_empty_after_trimming(name: str) -> None:
+    """Blank folder names fail the shared create and rename request model."""
+    with pytest.raises(ValidationError) as refused:
+        traces.TraceFolderNameWrite(name=name)
+
+    assert refused.value.errors()[0]["loc"] == ("name",)
+
+
+def test_trace_folder_name_validation_preserves_the_request_schema() -> None:
+    """Whitespace validation does not add folder-specific admission limits."""
+    schema = traces.TraceFolderNameWrite.model_json_schema()
+
+    assert schema["properties"] == {"name": {"title": "Name", "type": "string"}}
+    assert schema["required"] == ["name"]
+    assert schema["additionalProperties"] is False
+
+
+async def test_create_folder_sets_owner_and_name_before_flushing() -> None:
+    """A successful create persists the caller's private folder through flush."""
+    session = AsyncMock(spec=AsyncSession)
+
+    folder = await trace_service.create_trace_folder(session, SHAREE, "New folder")
+
+    session.add.assert_called_once_with(folder)
+    assert (folder.owner_id, folder.name) == (SHAREE.user_id, "New folder")
+    session.flush.assert_awaited_once_with()
+
+
+async def test_rename_folder_updates_the_owned_row_and_flushes() -> None:
+    """A successful rename changes the owner's row and flushes its new name."""
+    session = AsyncMock(spec=AsyncSession)
+    folder = _folder()
+    session.scalar.return_value = folder
+
+    renamed = await trace_service.rename_trace_folder(
+        session, OWNER, FOLDER_ID, "Renamed folder"
+    )
+
+    assert renamed is folder
+    assert (folder.owner_id, folder.name) == (OWNER.user_id, "Renamed folder")
+    lookup = session.scalar.await_args.args[0]
+    assert f"trace_folders.folder_id = '{FOLDER_ID}'" in _sql(lookup)
+    assert f"trace_folders.owner_id = '{OWNER.user_id}'" in _sql(lookup)
+    session.flush.assert_awaited_once_with()
+
+
+@pytest.mark.parametrize("delete_folder", [False, True])
+async def test_delete_records_cas_roots_before_the_database_cascade(
+    delete_folder: bool,
+) -> None:
+    """Both delete paths atomically retain the one manifest and each lane format."""
+    session = AsyncMock(spec=AsyncSession)
+    lane_rows = [_lane(), _lane(CHILD_ID, LEAD_ID, 1, atif_digest=None)]
+    if delete_folder:
+        session.scalar.return_value = _folder()
+        session.scalars.side_effect = [[_group()], lane_rows]
+        await trace_service.delete_trace_folder(session, OWNER, FOLDER_ID)
+        table, key, row_id = "trace_folders", "folder_id", FOLDER_ID
+    else:
+        session.scalar.side_effect = [FOLDER_ID, _folder(), _group()]
+        session.scalars.return_value = lane_rows
+        await trace_service.delete_trace_group(session, OWNER, GROUP_ID)
+        table, key, row_id = "trace_groups", "group_id", GROUP_ID
+
+    (record, delete) = (_sql(call.args[0]) for call in session.execute.await_args_list)
+    assert record.startswith("INSERT INTO deleted_analysis_trees ")
+    for digest in (MANIFEST_DIGEST, NATIVE_DIGEST, ATIF_DIGEST):
+        assert record.count(f"'{digest}'") == 1
+    assert "ON CONFLICT (manifest_digest) DO UPDATE SET deleted_at" in record
+    assert delete == f"DELETE FROM {table} WHERE {table}.{key} = '{row_id}'"
+    assert "FOR UPDATE" in _sql(session.scalars.await_args.args[0])
+    session.commit.assert_not_awaited()
+
+
+async def test_share_and_unshare_target_the_exact_folder_and_user() -> None:
+    """Grant and revoke a reader independently from other folders and users."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.side_effect = [_folder(), Role.CONTRIBUTOR, _folder()]
+
+    await trace_service.share_trace_folder(session, OWNER, FOLDER_ID, SHAREE.user_id)
+    await trace_service.unshare_trace_folder(session, OWNER, FOLDER_ID, SHAREE.user_id)
+
+    owner_lookup, recipient_lookup, revoke_lookup = session.scalar.await_args_list
+    assert _sql(recipient_lookup.args[0]) == (
+        "SELECT users.role FROM users "
+        f"WHERE users.user_id = '{SHAREE.user_id}' FOR SHARE"
+    )
+    for call in (owner_lookup, revoke_lookup):
+        lookup = _sql(call.args[0])
+        assert f"trace_folders.owner_id = '{OWNER.user_id}'" in lookup
+        assert f"trace_folders.folder_id = '{FOLDER_ID}'" in lookup
+        assert "FOR UPDATE" in lookup
+    (grant, revoke) = (_sql(call.args[0]) for call in session.execute.await_args_list)
+    assert f"VALUES ('{FOLDER_ID}', '{SHAREE.user_id}')" in grant
+    assert "ON CONFLICT (folder_id, user_id) DO NOTHING" in grant
+    assert f"trace_folder_shares.folder_id = '{FOLDER_ID}'" in revoke
+    assert f"trace_folder_shares.user_id = '{SHAREE.user_id}'" in revoke
+
+
+@pytest.mark.parametrize("recipient_role", [Role.CONTRIBUTOR, Role.LAB, None])
+async def test_share_known_reader_and_unknown_recipient_have_empty_204(
+    recipient_role: Role | None,
+) -> None:
+    """An unknown recipient has the reader response without inserting a grant."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.side_effect = [_folder(), recipient_role]
+    app = FastAPI()
+    app.include_router(traces.router)
+    app.dependency_overrides[deps.get_current_user] = lambda: OWNER
+    app.dependency_overrides[deps.get_session] = lambda: session
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            f"/trace-folders/{FOLDER_ID}/shares", json={"user_id": SHAREE.user_id}
+        )
+
+    assert response.status_code == 204
+    assert response.content == b""
+    assert session.scalar.await_count == 2
+    owner_lookup, recipient_lookup = (
+        _sql(call.args[0]) for call in session.scalar.await_args_list
+    )
+    assert f"trace_folders.owner_id = '{OWNER.user_id}'" in owner_lookup
+    assert f"trace_folders.folder_id = '{FOLDER_ID}'" in owner_lookup
+    assert "FOR UPDATE" in owner_lookup
+    assert recipient_lookup == (
+        "SELECT users.role FROM users "
+        f"WHERE users.user_id = '{SHAREE.user_id}' FOR SHARE"
+    )
+    if recipient_role is None:
+        session.execute.assert_not_awaited()
+        session.flush.assert_not_awaited()
+    else:
+        session.execute.assert_awaited_once()
+        grant = _sql(session.execute.await_args.args[0])
+        assert f"VALUES ('{FOLDER_ID}', '{SHAREE.user_id}')" in grant
+        assert "ON CONFLICT (folder_id, user_id) DO NOTHING" in grant
+        session.flush.assert_awaited_once_with()
+    session.commit.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "recipient",
+    [
+        OWNER,
+        Principal(user_id="admin", role=Role.ADMIN),
+        Principal(user_id="dev", role=Role.DEV),
+    ],
+)
+async def test_share_refuses_owner_and_operators_with_a_stable_conflict(
+    recipient: Principal,
+) -> None:
+    """Owners and operators cannot receive a useless or prohibited reader grant."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.side_effect = [_folder(), recipient.role]
+
+    with pytest.raises(HTTPException) as refused:
+        await traces.share_trace_folder(
+            OWNER,
+            session,
+            FOLDER_ID,
+            traces.TraceFolderShareWrite(user_id=recipient.user_id),
+        )
+
+    assert refused.value.status_code == 409
+    assert refused.value.detail == (
+        "trace folders cannot be shared with their owner or operators"
+    )
+    lookup = _sql(session.scalar.await_args_list[0].args[0])
+    assert f"trace_folders.owner_id = '{OWNER.user_id}'" in lookup
+    session.execute.assert_not_awaited()
+    session.flush.assert_not_awaited()
+
+
+@pytest.mark.parametrize("user_id", [OWNER.user_id, SHAREE.user_id, "unknown"])
+async def test_share_checks_folder_ownership_before_the_recipient(user_id: str) -> None:
+    """A missing owned folder never queries or distinguishes a recipient."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = None
+
+    with pytest.raises(HTTPException) as refused:
+        await traces.share_trace_folder(
+            OWNER, session, FOLDER_ID, traces.TraceFolderShareWrite(user_id=user_id)
+        )
+
+    assert refused.value.status_code == 404
+    session.scalar.assert_awaited_once()
+    lookup = _sql(session.scalar.await_args.args[0])
+    assert f"trace_folders.owner_id = '{OWNER.user_id}'" in lookup
+    assert f"trace_folders.folder_id = '{FOLDER_ID}'" in lookup
+    session.execute.assert_not_awaited()
+    session.flush.assert_not_awaited()
+
+
+async def test_stranger_cannot_open_lane_storage() -> None:
+    """A lane UUID alone grants no access to the content store."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = None
+    storage = AsyncMock(spec=ObjectStorage)
+    stranger = Principal(user_id="stranger", role=Role.CONTRIBUTOR)
+
+    with pytest.raises(trace_service.TraceNotFound):
+        await trace_service.read_trace_lane_display(session, stranger, storage, LEAD_ID)
+
+    _assert_folder_visibility(session.scalar.await_args.args[0], stranger)
+    storage.stat.assert_not_awaited()
+    storage.get_prefix.assert_not_awaited()
+
+
+async def test_display_downloads_and_masks_only_the_verified_atif() -> None:
+    """Playback checks the ATIF hash and masks credential shapes before chunking."""
+    secret = "sk-proj-" + "A7b8C9d0E1f2G3h4" * 4
+    content = json.dumps({"steps": [{"message": f"ready {secret}"}]}).encode()
+    digest = digest_bytes(content)
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = _lane(atif_digest=digest)
+    storage = AsyncMock(spec=ObjectStorage)
+    storage.stat.return_value = len(content)
+    storage.get_prefix.return_value = content
+
+    display = await traces.get_trace_lane_display(OWNER, session, storage, LEAD_ID)
+
+    storage.stat.assert_awaited_once_with(digest)
+    storage.get_prefix.assert_awaited_once_with(digest, len(content) + 1)
+    assert display.metadata["step_count"] == 1
+    (chunk,) = display.chunks
+    assert json.loads(chunk.content)["message"].startswith("ready [redacted:")
+    assert secret not in chunk.content
+
+
+async def test_display_refuses_a_corrupt_atif() -> None:
+    """An object at the requested address must still match its stored hash."""
+    content = b'{"steps":[]}'
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = _lane()
+    storage = AsyncMock(spec=ObjectStorage)
+    storage.stat.return_value = len(content)
+    storage.get_prefix.return_value = content
+
+    with pytest.raises(trace_service.TraceNotFound):
+        await trace_service.read_trace_lane_display(session, OWNER, storage, LEAD_ID)
+
+
+async def test_display_refuses_oversized_atif_before_transfer() -> None:
+    """The existing playback limit bounds the read before any blob transfer."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = _lane()
+    storage = AsyncMock(spec=ObjectStorage)
+    storage.stat.return_value = MAX_PLAYBACK_BYTES + 1
+
+    with pytest.raises(trace_service.TraceDisplayTooLarge):
+        await trace_service.read_trace_lane_display(session, OWNER, storage, LEAD_ID)
+
+    storage.get_prefix.assert_not_awaited()
+
+
+async def test_display_maps_oversized_atif_to_413() -> None:
+    """The display endpoint exposes the playback limit as an HTTP 413."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = _lane()
+    storage = AsyncMock(spec=ObjectStorage)
+    storage.stat.return_value = MAX_PLAYBACK_BYTES + 1
+
+    with pytest.raises(HTTPException) as refused:
+        await traces.get_trace_lane_display(OWNER, session, storage, LEAD_ID)
+
+    assert refused.value.status_code == 413
+    storage.get_prefix.assert_not_awaited()
+
+
+def test_folder_name_is_unique_per_owner_under_the_conflict_constraint() -> None:
+    """The DDL preserves per-owner names and the constraint translated to 409."""
+    ddl = _sql(CreateTable(cast(sa.Table, TraceFolder.__table__)))
+    assert "CONSTRAINT uq_trace_folders_owner_id_name UNIQUE (owner_id, name)" in ddl
+
+
+def test_lane_parent_foreign_key_rejects_other_groups() -> None:
+    """A parent lane must exist under the very same trace group."""
+    ddl = _sql(CreateTable(cast(sa.Table, TraceLane.__table__)))
+    assert (
+        "FOREIGN KEY(group_id, parent_lane_id) "
+        "REFERENCES trace_lanes (group_id, lane_id)" in ddl
+    )
+
+
+def test_only_one_parentless_lane_is_allowed_per_group() -> None:
+    """The actual model index is unique only for lanes without a parent."""
+    index = next(
+        index
+        for index in TraceLane.__table__.indexes
+        if index.name == "uq_trace_lanes_group_lead"
+    )
+
+    ddl = _sql(CreateIndex(index))
+    assert index.unique is True
+    assert (
+        ddl == "CREATE UNIQUE INDEX uq_trace_lanes_group_lead "
+        "ON trace_lanes (group_id) WHERE parent_lane_id IS NULL"
+    )
+
+
+def test_trace_digests_are_live_content_store_roots() -> None:
+    """The existing sweep discovers pending manifests and both stored lane formats."""
+    trace_roots = {
+        (column.table.name, column.name)
+        for column in digest_check_columns()
+        if column.table.name in {"trace_groups", "trace_lanes"}
+    }
+    assert trace_roots == {
+        ("trace_groups", "upload_manifest_digest"),
+        ("trace_lanes", "native_digest"),
+        ("trace_lanes", "atif_digest"),
+    }

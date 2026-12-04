@@ -46,6 +46,8 @@ A literal ending in a glued `${...}` (`/settings${path}`) reaches every operatio
 
 `GET /settings/endpoints/{endpoint_id}` includes `web/src/data/client.ts` because saving a Studio model can look up its owner endpoint after the load returns. A page with a ready Zero feed makes no endpoint GET on open.
 
+STA-280 adds ten operations tagged `traces`. The four GET operations are `api-read` and the six mutations are `write`. Their call-site lists are empty until the web data layer uses them. [Trace data model](trace-data.md)
+
 ## Drift
 
 `--check` fails when the committed file differs from a fresh run, and stops with an error before comparing when a mark names an unknown kind. A new route fails nothing by itself. Regenerating writes its row, `unreviewed` when no rule covers it.
