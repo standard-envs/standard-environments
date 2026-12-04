@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import * as analysesApi from "@/data/analyses-client";
+import { DatasetRequestError } from "@/data/dataset-client";
 import * as qaApi from "@/data/task-qa-client";
 import { useChatAccess } from "./chat-access";
 
@@ -41,6 +42,14 @@ it("says the answer failed instead of staying unknown", async () => {
   const { result } = renderHook(() => useChatAccess("benchmark-builder"), { wrapper });
 
   await waitFor(() => expect(result.current).toEqual({ known: false, shown: false, needsPick: false, closed: false, failed: true }));
+});
+
+it("reads a plugin this deployment does not ship (404) as a known answer that hides the entry point", async () => {
+  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockRejectedValue(new DatasetRequestError("unknown_plugin", 404));
+
+  const { result } = renderHook(() => useChatAccess("trace-to-skill"), { wrapper });
+
+  await waitFor(() => expect(result.current).toEqual({ known: true, shown: false, needsPick: false, closed: false, failed: false }));
 });
 
 it("keeps a caller the switch shuts out in, closed, while they have conversations to read", async () => {

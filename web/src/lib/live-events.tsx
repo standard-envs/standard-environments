@@ -560,9 +560,8 @@ export const liveSubject = {
   endpoints: (id: string | null | undefined) => (id ? `endpoints:${id}` : null),
   listings: (id: string | null | undefined) => (id ? `listings:${id}` : null),
   repoImports: (id: string | null | undefined) => (id ? `repo_imports:${id}` : null),
-  // Review note: group adds and status changes come only from the upload route (STA-281) and the
-  // conversion worker (STA-283), which send this key; no code writes either before they land.
-  /** A trace folder renamed, shared, unshared or deleted, or a group in it added, deleted or changing status. */
+  /** A trace folder renamed, shared, unshared or deleted, or a group in it deleted; a writer that adds
+   *  a group or moves its status must send it too. */
   traceFolder: (id: string | null | undefined) => (id ? `trace_folder:${id}` : null),
   /** The viewer's trace folder list: a folder created, renamed, deleted, shared or unshared. */
   traceFolders: (id: string | null | undefined) => (id ? `trace_folders:${id}` : null),

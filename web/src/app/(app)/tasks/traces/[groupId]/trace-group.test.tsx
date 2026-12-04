@@ -58,10 +58,10 @@ function serve(routes: Record<string, () => unknown>) {
   return request;
 }
 
-/** Answer the trace-to-skill switch with *refusal*; a kept-out caller has no saved conversations. */
-function launchSwitch(refusal: analysesApi.AnalysisLaunchOptions["refusal"]) {
+/** Answer the trace-to-skill switch with *refusal*, and whether a kept-out caller has *saved* conversations. */
+function launchSwitch(refusal: analysesApi.AnalysisLaunchOptions["refusal"], saved = false) {
   vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({ plugin: "trace-to-skill", version: "0.1.0", targets: [], refusal });
-  vi.spyOn(qaApi, "hasSavedConversations").mockResolvedValue(false);
+  vi.spyOn(qaApi, "hasSavedConversations").mockResolvedValue(saved);
 }
 
 /** Mount the group page with the tab's live stream. */
@@ -146,12 +146,26 @@ it("says a group is missing when the API answers 404, as it does for a group the
   expect(await screen.findByRole("alert")).toHaveTextContent("This trace group was not found.");
 });
 
-it("refuses the page, without reading the group, to a caller the switch keeps out", async () => {
-  launchSwitch("off");
+it.each([
+  ["saved nothing", false],
+  ["saved a trace-to-skill conversation", true],
+])("refuses the page, without reading the group, to a caller the switch keeps out who %s", async (_case, saved) => {
+  launchSwitch("off", saved);
   const request = serve({ "/trace-groups/g-1": () => group("ready", []) });
 
   renderGroup();
 
   expect(await screen.findByRole("alert")).toHaveTextContent("Agent traces are not open to your account.");
   expect(request).not.toHaveBeenCalled();
+});
+
+it("offers a retry styled as a button when the group fails for a reason other than 404", async () => {
+  launchSwitch(null);
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ detail: "upstream down" }), { status: 503 })));
+
+  renderGroup();
+
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Could not load this trace group.");
+  expect(within(alert).getByRole("button", { name: "Retry" })).toHaveClass("button-secondary");
 });

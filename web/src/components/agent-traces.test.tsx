@@ -27,10 +27,10 @@ function detail(groups: TraceGroup[]): TraceFolderDetail {
   return { ...FOLDER, groups };
 }
 
-/** Answer the launch switch with *refusal*, and the kept-out caller's saved conversations as none. */
-function launchSwitch(refusal: analysesApi.AnalysisLaunchOptions["refusal"]) {
+/** Answer the launch switch with *refusal*, and whether a kept-out caller has *saved* conversations. */
+function launchSwitch(refusal: analysesApi.AnalysisLaunchOptions["refusal"], saved = false) {
   vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({ plugin: "trace-to-skill", version: "0.1.0", targets: [], refusal });
-  vi.spyOn(qaApi, "hasSavedConversations").mockResolvedValue(false);
+  vi.spyOn(qaApi, "hasSavedConversations").mockResolvedValue(saved);
 }
 
 /** Mount the section with the tab's live stream, as My tasks mounts it. */
@@ -74,7 +74,8 @@ it("lists each folder's groups with a colored status, the failure reason and a b
 it.each([
   ["the switch is off and the caller saved nothing", () => launchSwitch("off")],
   ["the switch is admins only", () => launchSwitch("admins_only")],
-  ["the plugin is not installed", () => vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockRejectedValue(new DatasetRequestError("unknown_plugin", 400))],
+  ["the switch is off though the caller saved a trace-to-skill conversation", () => launchSwitch("off", true)],
+  ["the plugin is not installed", () => vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockRejectedValue(new DatasetRequestError("unknown_plugin", 404))],
 ])("shows nothing and reads no traces when %s", async (_case, arrange) => {
   arrange();
   const folders = vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
@@ -84,6 +85,17 @@ it.each([
   await waitFor(() => expect(analysesApi.fetchAnalysisLaunchOptions).toHaveBeenCalled());
   await act(async () => { await new Promise((resolve) => setTimeout(resolve)); });
   expect(screen.queryByRole("region", { name: "Agent traces" })).toBeNull();
+  expect(folders).not.toHaveBeenCalled();
+});
+
+it("says in the section that the switch could not be checked, without reading traces", async () => {
+  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockRejectedValue(new DatasetRequestError("upstream down", 503));
+  const folders = vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+
+  renderSection();
+
+  const section = await screen.findByRole("region", { name: "Agent traces" });
+  expect(within(section).getByRole("alert")).toHaveTextContent("Could not check whether agent traces are open to your account.");
   expect(folders).not.toHaveBeenCalled();
 });
 
@@ -106,7 +118,44 @@ it("keeps the section and offers a retry when the folder list fails for another 
   renderSection();
 
   const section = await screen.findByRole("region", { name: "Agent traces" });
-  expect(await within(section).findByRole("alert")).toHaveTextContent("Could not load your trace folders.");
+  const alert = await within(section).findByRole("alert");
+  expect(alert).toHaveTextContent("Could not load your trace folders.");
+  expect(within(alert).getByRole("button", { name: "Retry" })).toHaveClass("button-secondary");
+});
+
+it("keeps a folder whose detail fails for another reason, with a retry styled as a button", async () => {
+  launchSwitch(null);
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockRejectedValue(new DatasetRequestError("upstream down", 503));
+
+  renderSection();
+
+  const alert = await within(await screen.findByRole("listitem", { name: "Refactors" })).findByRole("alert");
+  expect(alert).toHaveTextContent("Could not load this folder.");
+  expect(within(alert).getByRole("button", { name: "Retry" })).toHaveClass("button-secondary");
+});
+
+it("re-reads the folder list when the viewer's trace_folders subject changes, so a shared folder appears", async () => {
+  launchSwitch(null);
+  const shared = { ...FOLDER, folder_id: "f0000000-0000-4000-8000-000000000003", owner_id: "someone-else", name: "Shared with me" };
+  let stored = [FOLDER];
+  const list = vi.spyOn(tracesApi, "fetchTraceFolders").mockImplementation(async () => stored);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockImplementation(async (id) => ({ ...(id === shared.folder_id ? shared : FOLDER), groups: [] }));
+
+  renderSection();
+  expect(await screen.findByRole("listitem", { name: "Refactors" })).toBeInTheDocument();
+  await waitFor(() => expect(streamSubjects()).toContain(`trace_folders:${USER}`));
+  await act(async () => {
+    FakeSource.instances.at(-1)!.emit("ready");
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+  const before = list.mock.calls.length;
+
+  stored = [FOLDER, shared];
+  act(() => FakeSource.instances.at(-1)!.changed([`trace_folders:${USER}`]));
+
+  expect(await screen.findByRole("listitem", { name: "Shared with me" })).toBeInTheDocument();
+  expect(list.mock.calls.length).toBe(before + 1);
 });
 
 it("drops a folder row whose detail answers 404, as it does once the folder is deleted or unshared", async () => {

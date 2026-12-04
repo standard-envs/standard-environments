@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
 
-import { TRACE_TO_SKILL, TraceStatusChip } from "@/components/agent-traces";
+import { TRACE_TO_SKILL, TraceStatusChip, traceAccessOpen } from "@/components/agent-traces";
 import { useChatAccess } from "@/data/chat-access";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { diagnosticsLayout } from "@/data/layouts";
@@ -16,9 +16,10 @@ import { ModuleHost } from "@/modules/host";
 /** One trace group's page, behind the same launch switch as My tasks' Agent traces section. */
 export function TraceGroupView({ groupId }: { groupId: string }) {
   const access = useChatAccess(TRACE_TO_SKILL);
+  const open = traceAccessOpen(access);
   if (access.failed) return <p role="alert" className="p-6 text-sm text-err">Could not check whether agent traces are open to your account.</p>;
-  if (access.known && !access.shown) return <p role="alert" className="p-6 text-sm text-warn">Agent traces are not open to your account.</p>;
-  return access.shown ? <TraceGroupBody groupId={groupId} /> : null;
+  if (access.known && !open) return <p role="alert" className="p-6 text-sm text-warn">Agent traces are not open to your account.</p>;
+  return open ? <TraceGroupBody groupId={groupId} /> : null;
 }
 
 /** The group's status and lane tree, re-read on its folder's subject, with the chosen lane in the viewer. */
@@ -34,9 +35,9 @@ function TraceGroupBody({ groupId }: { groupId: string }) {
   if (group.isError) {
     const missing = group.error instanceof DatasetRequestError && group.error.status === 404;
     return (
-      <p role="alert" className="p-6 text-sm text-err">
-        {missing ? "This trace group was not found." : "Could not load this trace group."}{" "}
-        {missing ? null : <button type="button" className="underline" onClick={() => void group.refetch()}>Retry</button>}
+      <p role="alert" className="flex flex-wrap items-center gap-2 p-6 text-sm text-err">
+        {missing ? "This trace group was not found." : "Could not load this trace group."}
+        {missing ? null : <button type="button" className="button-secondary" onClick={() => void group.refetch()}>Retry</button>}
       </p>
     );
   }

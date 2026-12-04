@@ -16,3 +16,21 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because task-qa.md changed (its useChatAccess entry-point list now names the Agent traces section and trace group page). Searched both notes for trace, launch-options, useChatAccess and entry point: benchmark-builder.md matches only ATIF trace files a chat keeps; task-qa-comparisons.md has no match. Did not reread either note against code."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-284-agent-traces-section"
+  at: "2026-12-04T19:11:18.225736Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because task-qa.md changed (its useChatAccess entry-point list names the Agent traces section and trace group page, and a new sentence says a 404 unknown_plugin from launch-options hides every entry point without an error while any other failed read sets failed). Searched both notes for trace, launch-options, useChatAccess, unknown_plugin, could not check, failed read and entry point: benchmark-builder.md matches only ATIF trace files a chat keeps; task-qa-comparisons.md has no match. Did not reread either note against code."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/sta-284-agent-traces-section"
+  at: "2026-12-04T19:11:18.225736Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because task-qa.md changed (its useChatAccess entry-point list names the Agent traces section and trace group page, and a new sentence says a 404 unknown_plugin from launch-options hides every entry point without an error while any other failed read sets failed). Searched both notes for trace, launch-options, useChatAccess, unknown_plugin, could not check, failed read and entry point: benchmark-builder.md matches only ATIF trace files a chat keeps; task-qa-comparisons.md has no match. Did not reread either note against code."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-284-agent-traces-section"
+  at: "2026-12-04T19:11:20.629868Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because live-events.md changed (kinds-table rows trace_folder and trace_folders; the trace_folder row now says no code adds a group or moves its status yet and that the upload finalize route and conversion worker must send it). Searched in-app-docs.md for trace, launch-options, useChatAccess, REST_READS, kinds table and self kind: only memory-measurement 'traced' figures match. Did not reread the note against code."
