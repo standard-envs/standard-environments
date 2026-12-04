@@ -20,7 +20,8 @@ _TOP_LEVEL_DML = re.compile(
     r"|ALTER\s+TABLE\b.*\bUSING\b"
     r"|SELECT\b.*(?:\bINTO\b|\b[A-Za-z_]\w*\s*\()"
     r"|EXPLAIN\b.*\bANALYZE\b"
-    r"|WITH\b.*\b(?:INSERT|UPDATE|DELETE|MERGE|SELECT\b.*\bINTO)\b)",
+    r"|WITH\b.*\b(?:INSERT|UPDATE|DELETE|MERGE|"
+    r"SELECT\b.*(?:\bINTO\b|\b[A-Za-z_]\w*\s*\()))",
     re.IGNORECASE | re.DOTALL,
 )
 _BOUNDED_COMMENT = re.compile(r"^#\s*bounded:\s*\S", re.IGNORECASE)
@@ -433,7 +434,9 @@ def _eval_sql_expr(node: ast.AST, env: dict[str, str]) -> str | None:
         if isinstance(node.op, ast.Mod):
             return _eval_percent_format(node.left, node.right, env)
         return None
-    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+    if isinstance(node, (ast.List, ast.Set)):
+        return None
+    if isinstance(node, ast.Tuple):
         items = [_eval_sql_expr(elt, env) for elt in node.elts]
         if any(item is None for item in items):
             return None
@@ -530,10 +533,39 @@ def _arg_names(args: ast.arguments) -> set[str]:
     return names
 
 
+_MUTATING_METHODS = frozenset(
+    {
+        "append",
+        "extend",
+        "insert",
+        "pop",
+        "clear",
+        "update",
+        "setdefault",
+        "remove",
+        "sort",
+        "reverse",
+        "add",
+        "discard",
+    }
+)
+
+
+def _subscript_root_name(node: ast.AST) -> str | None:
+    """Return base variable name for nested `obj[k]` subscript targets."""
+    cur = node
+    while isinstance(cur, ast.Subscript):
+        cur = cur.value
+    return cur.id if isinstance(cur, ast.Name) else None
+
+
 def _collect_target_names(target: ast.AST, out: set[str]) -> None:
-    """Collect variable names written by an assignment, loop, or with target."""
+    """Collect variable names written directly or via subscript by `target`."""
     if isinstance(target, ast.Name):
         out.add(target.id)
+    elif isinstance(target, ast.Subscript):
+        if root := _subscript_root_name(target):
+            out.add(root)
     elif isinstance(target, ast.Starred):
         _collect_target_names(target.value, out)
     elif isinstance(target, (ast.Tuple, ast.List)):
@@ -578,6 +610,13 @@ def _mutated_names(nodes: list[ast.stmt]) -> set[str]:
             mutated.add(cur.target.id)
         elif isinstance(cur, ast.MatchAs) and cur.name:
             mutated.add(cur.name)
+        elif (
+            isinstance(cur, ast.Call)
+            and isinstance(cur.func, ast.Attribute)
+            and cur.func.attr in _MUTATING_METHODS
+            and isinstance(cur.func.value, ast.Name)
+        ):
+            mutated.add(cur.func.value.id)
         stack.extend(ast.iter_child_nodes(cur))
     return mutated
 
@@ -614,14 +653,14 @@ def _bind_assignment(
         alias = _exec_alias_method(stmt.value, aliases)
         for target in stmt.targets:
             _invalidate_sql_target(target, env)
-        if len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
-            name = stmt.targets[0].id
-            if sql is not None:
-                env[name] = sql
-            if alias is not None:
-                aliases[name] = alias
-            else:
-                aliases.pop(name, None)
+            if isinstance(target, ast.Name):
+                name = target.id
+                if sql is not None:
+                    env[name] = sql
+                if alias is not None:
+                    aliases[name] = alias
+                else:
+                    aliases.pop(name, None)
     elif isinstance(stmt, ast.AnnAssign):
         sql = None if stmt.value is None else _eval_sql_expr(stmt.value, env)
         alias = None if stmt.value is None else _exec_alias_method(stmt.value, aliases)
@@ -654,12 +693,19 @@ def _bind_assignment(
 def _apply_named_exprs(
     stmt: ast.stmt, env: dict[str, str], aliases: dict[str, str]
 ) -> None:
-    """Invalidate SQL variables rebound via `:=` (`NamedExpr`) before checking calls."""
+    """Invalidate `:=` and collection-mutating calls before checking statement calls."""
     for node in _stmt_nodes(stmt):
         if isinstance(node, ast.NamedExpr):
             env.pop(node.target.id, None)
             if alias := _exec_alias_method(node.value, aliases):
                 aliases[node.target.id] = alias
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in _MUTATING_METHODS
+            and isinstance(node.func.value, ast.Name)
+        ):
+            env.pop(node.func.value.id, None)
 
 
 def _bind_target_names(target: ast.AST, sql: str, env: dict[str, str]) -> None:
@@ -844,16 +890,34 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         local_env = dict(env)
         local_aliases = dict(aliases)
         seen_aliases = dict(aliases)
-        for stmt in stmts:
+        for idx, stmt in enumerate(stmts):
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 fn_env, fn_aliases = dict(local_env), dict(local_aliases)
-                for name in _arg_names(stmt.args):
+                nonlocals: set[str] = {
+                    name
+                    for node in ast.walk(stmt)
+                    if isinstance(node, ast.Nonlocal)
+                    for name in node.names
+                }
+                for name in (
+                    _arg_names(stmt.args) | nonlocals | _mutated_names(stmts[idx + 1 :])
+                ):
                     fn_env.pop(name, None)
+                for name in _arg_names(stmt.args):
                     fn_aliases.pop(name, None)
                 for name, default in _param_default_pairs(stmt.args):
                     if method := _exec_alias_method(default, local_aliases):
                         fn_aliases[name] = method
                 walk_stmts(stmt.body, fn_env, fn_aliases)
+                continue
+            if isinstance(stmt, ast.ClassDef):
+                cls_env, cls_aliases = dict(local_env), dict(local_aliases)
+                for name in _mutated_names(stmts[idx + 1 :]):
+                    cls_env.pop(name, None)
+                _merge_aliases(
+                    local_aliases, walk_stmts(stmt.body, cls_env, cls_aliases)
+                )
+                _merge_aliases(seen_aliases, local_aliases)
                 continue
             _bind_assignment(stmt, local_env, local_aliases)
             _apply_named_exprs(stmt, local_env, local_aliases)
@@ -938,7 +1002,9 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
     mod_env: dict[str, str] = {}
     mod_aliases: dict[str, str] = {}
     top_defs: list[ast.stmt] = [
-        s for s in tree.body if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef))
+        s
+        for s in tree.body
+        if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
     ]
     top_stmts = [
         s

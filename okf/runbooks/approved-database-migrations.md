@@ -276,8 +276,8 @@ under `services/api/migrations/versions/`: `while` loops are banned, and outside
 dated allowlist (`_DATED_MIGRATION_DML_ALLOWLIST`) any top-level DML or executing
 statement (`INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE`, `COPY`, `DO`, `CALL`,
 `REFRESH MATERIALIZED`, `CREATE TABLE ... AS SELECT/WITH/VALUES/TABLE`,
-`SELECT ... INTO`, `SELECT <fn>(...)`, `ALTER TABLE ... USING`, `EXPLAIN ... ANALYZE`,
-or `op.bulk_insert`) or unresolvable dynamic SQL in `.execute(...)`,
+`SELECT ... INTO`, `SELECT <fn>(...)` (including behind `WITH` CTEs), `ALTER TABLE ... USING`,
+`EXPLAIN ... ANALYZE`, or `op.bulk_insert`) or unresolvable dynamic SQL in `.execute(...)`,
 `.exec_driver_sql(...)`, `.scalar(...)`, `.scalars(...)`, or aliases thereof outside
 trigger/function/view DDL requires an unambiguous inline or immediately preceding
 `# bounded: <why>` Python comment. Pure constant `SELECT` statements without `INTO` or

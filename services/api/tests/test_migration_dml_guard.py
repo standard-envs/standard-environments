@@ -301,6 +301,44 @@ def test_dml_guard_rejects_unbounded_dml_and_while_loops() -> None:
         '    op.execute("WITH dead AS (SELECT id FROM t) "'
         ' "DELETE FROM t WHERE id IN (SELECT id FROM dead)")\n'
     )
+    with_select_fn = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute("WITH ids AS (SELECT id FROM tasks) "'
+        ' "SELECT backfill_task(id) FROM ids")\n'
+    )
+    chained_exec_alias = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    run = execute = op.execute\n"
+        '    run("DELETE FROM t")\n'
+    )
+    late_closure_global = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    sql = "SELECT 1"\n'
+        "    def run_sql():\n"
+        "        op.execute(sql)\n"
+        '    sql = "DELETE FROM t"\n'
+        "    run_sql()\n"
+    )
+    class_helper_dml = (
+        "from alembic import op\n"
+        "class Helper:\n"
+        "    @staticmethod\n"
+        "    def run():\n"
+        '        op.execute("DELETE FROM t")\n'
+        "def upgrade():\n"
+        "    Helper.run()\n"
+    )
+    mutated_list_collection = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    statements = ["SELECT 1"]\n'
+        '    statements.append("DELETE FROM t")\n'
+        "    for sql in statements:\n"
+        "        op.execute(sql)\n"
+    )
     for bad in (
         unmarked,
         const_dml,
@@ -347,6 +385,11 @@ def test_dml_guard_rejects_unbounded_dml_and_while_loops() -> None:
         truncate_stmt,
         copy_stmt,
         with_dml,
+        with_select_fn,
+        chained_exec_alias,
+        late_closure_global,
+        class_helper_dml,
+        mutated_list_collection,
     ):
         assert len(migration_dml_violations(bad, "m.py")) == 1
     assert len(migration_dml_violations(shared_line, "m.py")) == 2
