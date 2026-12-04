@@ -1,17 +1,4 @@
-"""Migrations apply cleanly -- and reverse cleanly.
-
-`alembic upgrade head` working is the easy half. The half that actually breaks
-is the *round trip*, and it breaks for a specific reason worth encoding in a
-test: Postgres does not drop a native enum type when the table that caused its
-creation is dropped. A downgrade that only drops tables therefore leaves fifteen
-types behind, and the next upgrade fails with "type already exists" -- on a
-developer's machine, days later, with no obvious cause.
-
-The drift check is the other guard. `alembic check` compares the models against
-the migrated database; if it reports work to do, someone edited a table and did
-not generate a migration, and the schema the tests run against is not the schema
-that will be deployed.
-"""
+"""Alembic revision graph: one head, the recorded parents, and downgrade shape."""
 
 from __future__ import annotations
 

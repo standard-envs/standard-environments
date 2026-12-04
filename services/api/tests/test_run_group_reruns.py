@@ -39,11 +39,6 @@ async def _jobs(group: dict) -> dict[UUID, UUID]:
     }
 
 
-# Review finding shown invalid: the Use latest version tests below stay in this file as
-# they share its launch helpers with the Run again tests; the repo sets no file-length
-# limit, and 89 test files under services/api/tests run past 1,000 lines (2026-11-13).
-
-
 def test_a_run_again_key_is_stored_as_before_and_use_latest_apart() -> None:
     """Keys stored before Use latest version still replay, so Run again binds a key
     exactly as it did (pinned from origin/main); Use latest binds it elsewhere."""
