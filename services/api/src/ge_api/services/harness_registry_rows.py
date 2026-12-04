@@ -68,18 +68,55 @@ class PostgresRegistrySnapshots:
         statement = pg_insert(HarnessRegistrySnapshot).values(
             source_key=source_key, **values
         )
-        statement = statement.on_conflict_do_update(
-            index_elements=[HarnessRegistrySnapshot.source_key], set_=values
+        await self._write(
+            statement.on_conflict_do_update(
+                index_elements=[HarnessRegistrySnapshot.source_key], set_=values
+            ),
+            source_key,
+            attempted_at,
         )
-        expired = attempted_at - timedelta(seconds=MAX_SNAPSHOT_AGE_SECONDS)
+
+    async def save_failure(
+        self,
+        source_key: str,
+        snapshot: dict[str, Any] | None,
+        error: str | None,
+        *,
+        attempted_at: datetime,
+        loaded: StoredRegistry | None,
+    ) -> bool:
+        """Write a failed build's row only while the key still holds *loaded*;
+        False when another process wrote it first."""
+        values = {"snapshot": snapshot, "error": error, "attempted_at": attempted_at}
+        statement = pg_insert(HarnessRegistrySnapshot).values(
+            source_key=source_key, **values
+        )
+        key = [HarnessRegistrySnapshot.source_key]
+        if loaded is None:
+            statement = statement.on_conflict_do_nothing(index_elements=key)
+        else:
+            statement = statement.on_conflict_do_update(
+                index_elements=key,
+                set_=values,
+                where=HarnessRegistrySnapshot.attempted_at == loaded.attempted_at,
+            )
+        return await self._write(statement, source_key, attempted_at)
+
+    async def _write(self, statement: Any, source_key: str, at: datetime) -> bool:
+        """Run one upsert of *source_key*, drop other images' rows a day past use,
+        and say whether the upsert wrote."""
+        expired = at - timedelta(seconds=MAX_SNAPSHOT_AGE_SECONDS)
         async with self._sessions() as session, session.begin():
-            await session.execute(statement)
+            written = await session.execute(
+                statement.returning(HarnessRegistrySnapshot.source_key)
+            )
             await session.execute(
                 sa.delete(HarnessRegistrySnapshot).where(
                     HarnessRegistrySnapshot.source_key != source_key,
                     HarnessRegistrySnapshot.attempted_at < expired,
                 )
             )
+            return written.scalar_one_or_none() is not None
 
 
 @functools.cache
@@ -155,10 +192,22 @@ async def admitted_registry(
             logger.exception("harness registry unavailable")
             error = f"{type(exc).__name__}: {exc}"
             if stored is None or stored.snapshot is None:
-                await store.save(key, None, error, attempted_at=now)
-                return HarnessRegistryView.unavailable(error)
-            stale = stale_harness_registry(stored.snapshot, error, now=now)
-            await store.save(key, stale, None, attempted_at=now)
-            return HarnessRegistryView.from_snapshot(stale, error=error)
+                saved_snapshot, saved_error = None, error
+                view = HarnessRegistryView.unavailable(error)
+            else:
+                saved_snapshot = stale_harness_registry(stored.snapshot, error, now=now)
+                saved_error = None
+                view = HarnessRegistryView.from_snapshot(saved_snapshot, error=error)
+            if await store.save_failure(
+                key, saved_snapshot, saved_error, attempted_at=now, loaded=stored
+            ):
+                return view
+            # Another process wrote the row during this build, so its result stands.
+            # Review note (PR 3465): `_admissible(winner)` adds nothing. It returns a
+            # current snapshot unchanged, and an inadmissible winner (a failure past its
+            # retry wait, a build stamped ahead of this clock) is still the row every
+            # replica now serves.
+            winner = await store.load(key)
+            return view if winner is None else retained_view(winner)
         await store.save(key, snapshot, None, attempted_at=now)
         return HarnessRegistryView.from_snapshot(snapshot)

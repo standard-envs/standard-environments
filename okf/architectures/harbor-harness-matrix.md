@@ -137,7 +137,10 @@ never overwrite each other's row and a row a day past use is dropped on the next
 (`build_harness_registry`, off the event loop) per process, and readers during a
 rebuild get the stored rows, which cannot route once expired. A failed first build
 stores its error and a failed refresh stores the snapshot marked stale; either waits
-`HARNESS_REGISTRY_RETRY_SECONDS` (30 s) before any replica tries again. An unreadable
+`HARNESS_REGISTRY_RETRY_SECONDS` (30 s) before any replica tries again. The lock is per
+process, so a failed build's save (`save_failure`) writes only while the row still holds
+what that process loaded, or when no row exists. A good row another replica saved during
+the failed build stands, and the failed process serves it (STA-383). An unreadable
 Harbor pin leaves no key to store a row under, so it answers an unavailable view and
 nothing is saved. The API reads proofs only from
 the seed ledger shipped in its image. The operator CLI (`se registry

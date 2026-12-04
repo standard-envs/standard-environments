@@ -447,6 +447,16 @@ async def rebuild_viewer(
         reads.registry,
         now,
     )
+    # Lock the account before its marker, the order an account deletion takes, so
+    # the two never deadlock; an account deleted during the build writes nothing.
+    account = await session.scalar(
+        sa.select(User.user_id)
+        .where(User.user_id == user_id)
+        .with_for_update(read=True, key_share=True)
+    )
+    if account is None:
+        await session.rollback()
+        return False
     held = await session.scalar(
         sa.select(AgentVerdictViewer.dirty_version)
         .where(AgentVerdictViewer.user_id == user_id)
@@ -514,6 +524,22 @@ async def rebuild_viewer(
     return True
 
 
+def _mark_in_user_order(*conditions: sa.ColumnElement[bool]) -> sa.Update:
+    """Re-mark the viewers *conditions* select, locked in `user_id` order as the
+    deployment-wide trigger locks them, so two marks queue instead of deadlocking."""
+    locked = (
+        sa.select(AgentVerdictViewer.user_id)
+        .where(*conditions)
+        .order_by(AgentVerdictViewer.user_id)
+        .with_for_update()
+    )
+    return (
+        sa.update(AgentVerdictViewer)
+        .where(AgentVerdictViewer.user_id.in_(locked))
+        .values(dirty_version=sa.func.gen_random_uuid())
+    )
+
+
 SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
 
@@ -529,9 +555,7 @@ async def rebuild_agent_verdicts(
     now = datetime.now(UTC)
     async with factory() as session:
         await session.execute(
-            sa.update(AgentVerdictViewer)
-            .where(AgentVerdictViewer.next_at <= now)
-            .values(dirty_version=sa.func.gen_random_uuid(), next_at=None)
+            _mark_in_user_order(AgentVerdictViewer.next_at <= now).values(next_at=None)
         )
         await session.commit()
     # The first read absorbs a registry rebuild, which marks every viewer; the read
@@ -553,16 +577,16 @@ async def rebuild_agent_verdicts(
     # nothing: each viewer's write is one transaction, and an unwritten viewer keeps
     # its marker.
     for user_id, version in pending:
+        # One instant per viewer: the deadline counts from the expiry check's instant.
+        now = datetime.now(UTC)
         expiry = registry_expiry(deployment.registry)
-        if expiry is not None and expiry <= datetime.now(UTC):
+        if expiry is not None and expiry <= now:
             # Past its day the roster refuses its routing proof, so read it again.
             deployment = await reads()
         # A session per viewer, so no row a previous viewer loaded is reused.
         try:
             async with factory() as session:
-                await rebuild_viewer(
-                    session, deployment, user_id, version, now=datetime.now(UTC)
-                )
+                await rebuild_viewer(session, deployment, user_id, version, now=now)
         except Exception:  # noqa: BLE001 -- its marker stays set for the retry
             logger.exception("agent verdict rebuild failed for %s", user_id)
             failed += 1
@@ -639,12 +663,15 @@ async def mark_new_deployment(session: AsyncSession, fingerprint: str | None) ->
         )
     )
     if fingerprint is None or stored != fingerprint:
+        await session.execute(_mark_in_user_order())
+    if fingerprint is None:
+        # These rows are built under unknown inputs, so no later build may match.
         await session.execute(
-            sa.update(AgentVerdictViewer).values(
-                dirty_version=sa.func.gen_random_uuid()
+            sa.delete(AgentVerdictInputs).where(
+                AgentVerdictInputs.scope == "deployment"
             )
         )
-    if fingerprint is not None and stored != fingerprint:
+    elif stored != fingerprint:
         upsert = pg_insert(AgentVerdictInputs).values(
             scope="deployment", fingerprint=fingerprint
         )
