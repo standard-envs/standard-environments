@@ -11,7 +11,7 @@
           "landing/src/styles/blog.css"
         ],
         "createdAt": "2026-12-02T13:17:37.057Z",
-        "reason": "STA-124 orchestrator ruling in plans/agent6-STA-124-diff.md: existing blog side-tab border is out of scope for this one-purpose privacy-policy PR."
+        "reason": "Agent: The only current match is .postAside in Aside.astro; its lime left rule marks an editorial callout. This privacy PR does not change blog.css. side-tab has no value selector, so the supported exception is limited to this file; recheck it when blog.css changes."
       }
     ]
   }
