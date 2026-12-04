@@ -415,7 +415,8 @@ mark runs at the writing transaction's commit. A write that holds its transactio
 across network calls, such as `refresh_endpoint` flushing `last_probe_at` before it asks
 the gateway for models, holds no marker lock meanwhile, and a mark for every viewer never
 waits on it. The mark for every viewer locks the markers in `user_id` order, so two such
-marks committing at once queue rather than deadlock.
+marks committing at once queue rather than deadlock. The worker's own marks of many viewers
+(every viewer at a new deployment, and those past `next_at`) lock in the same order (STA-383).
 
 The OpenRouter row is written at each worker start, on the admin Refresh, and by a launch
 once the stored list is past `PRICE_MAX_AGE` (24 hours). A refresh of an unchanged list
@@ -448,8 +449,9 @@ is marked again. Each pass reads the registry once before choosing which viewers
 rebuild, so a rebuild that changes the row marks every viewer before the pass begins, and
 again after, so a registry saved in between is no older than any marker the pass took. A
 registry that reaches its expiry during a pass is read again before the next viewer is
-built. Each viewer's expiry check and its build use one clock instant, so no viewer is built
-past the expiry it was checked against. A pass that read a failed registry (stale or unavailable) stores the verdicts it
+built. Each viewer's deadline is measured from the instant its expiry check used. A registry
+expiry that the build crosses is therefore still stored as `next_at`, and the viewer is marked
+again then. A pass that read a failed registry (stale or unavailable) stores the verdicts it
 shows, as `GET /agents` does, then fails, so the worker's failure backoff (1 s doubling to
 30 s) reads the registry again; that read rebuilds it once its 30-second retry wait ends.
 While Harbor discovery is degraded (an agent's class failed to import, or the pinned

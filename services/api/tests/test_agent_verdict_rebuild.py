@@ -158,10 +158,13 @@ def _registry_read(age: timedelta) -> VerdictReads:
 
 
 def _pass_factory(
-    pending: list[tuple[str, Any]], ran: list[str], next_at: datetime | None = None
+    pending: list[tuple[str, Any]],
+    ran: list[str],
+    next_at: datetime | None = None,
+    seen: list[Any] | None = None,
 ) -> Any:
-    """Fake sessions noting each statement's kind, answering *pending* viewers and
-    *next_at* as the earliest stored deadline."""
+    """Fake sessions noting each statement's kind (and into *seen* the statement),
+    answering *pending* viewers and *next_at* as the earliest stored deadline."""
 
     @asynccontextmanager
     async def factory():
@@ -171,6 +174,8 @@ def _pass_factory(
         async def execute(statement):
             """Note the statement and answer the marked viewers."""
             ran.append(statement.__visit_name__)
+            if seen is not None:
+                seen.append(statement)
             result = MagicMock()
             result.all.return_value = pending
             return result
@@ -227,8 +232,8 @@ def _clock(monkeypatch, *instants: datetime) -> None:
 async def test_each_viewer_is_built_at_the_instant_its_registry_was_checked(
     monkeypatch,
 ) -> None:
-    """The expiry check and the build read one clock instant, so a viewer is never
-    built past the expiry of the registry the check just admitted."""
+    """The deadline is measured from the instant the expiry check used, so an expiry
+    the build crosses is still stored in `next_at` and re-marks the viewer."""
     _complete_discovery(monkeypatch)
     deployment = replace(
         _reads(),
@@ -672,14 +677,24 @@ def _start_session(stored: str | None) -> Any:
     return session
 
 
-def _marks_every_viewer(session: Any) -> bool:
-    """Whether a statement re-marked every viewer row."""
-    return any(
-        isinstance(statement, sa.Update)
+def _marker_updates(statements: list[Any]) -> list[str]:
+    """The SQL of each statement that re-marks viewer rows."""
+    return [
+        _sql(statement)
+        for statement in statements
+        if isinstance(statement, sa.Update)
         and statement.table.name == "agent_verdict_viewers"
-        and statement.whereclause is None
-        for statement in _statements(session)
-    )
+    ]
+
+
+def _marks_every_viewer(session: Any) -> bool:
+    """Whether a statement re-marked every viewer row: its only condition, if any,
+    is the ordered lock over all of them."""
+    return any(sql.count("WHERE") <= 1 for sql in _marker_updates(_statements(session)))
+
+
+#: How the deployment-wide trigger locks the markers, which every mark repeats.
+IN_USER_ORDER = "ORDER BY agent_verdict_viewers.user_id FOR UPDATE"
 
 
 async def test_a_new_deployment_marks_every_viewer() -> None:
@@ -740,6 +755,34 @@ class _StoredInputs:
         session.scalar = AsyncMock(side_effect=scalar)
         session.execute = AsyncMock(side_effect=execute)
         return session
+
+
+async def test_a_new_deployment_locks_the_markers_in_user_id_order() -> None:
+    """The start pass marks every viewer while a catalog or registry write may be
+    marking them too; both lock in `user_id` order, so they queue, not deadlock."""
+    session = _start_session("sha256:old")
+
+    await mark_new_deployment(session, "sha256:new")
+
+    updates = _marker_updates(_statements(session))
+    assert updates and all(IN_USER_ORDER in sql for sql in updates)
+
+
+async def test_the_deadline_mark_locks_the_markers_in_user_id_order(
+    monkeypatch,
+) -> None:
+    """Viewers past their deadline are marked in the trigger's lock order too."""
+    _complete_discovery(monkeypatch)
+    seen: list[Any] = []
+
+    async def reads():
+        """A fresh registry, so the pass ends normally."""
+        return _registry_read(timedelta(0))
+
+    await rebuild_agent_verdicts(_pass_factory([], [], seen=seen), reads)
+
+    updates = _marker_updates(seen)
+    assert updates and all(IN_USER_ORDER in sql for sql in updates)
 
 
 async def test_a_build_back_after_an_unknown_one_marks_every_viewer() -> None:
