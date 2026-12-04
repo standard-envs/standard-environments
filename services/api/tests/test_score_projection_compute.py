@@ -257,13 +257,14 @@ async def test_a_family_wide_read_turns_nested_loops_off_around_the_read():
     assert "enable_nestloop" in _params(session.scalar.await_args.args[0]).values()
 
 
-async def test_a_family_wide_read_restores_whatever_value_it_found():
+@pytest.mark.parametrize("setting", ["on", "off"])
+async def test_a_family_wide_read_restores_whatever_value_it_found(setting: str):
     """The value found before the read is the one put back, not a fixed default."""
-    session = _reading([A], setting="off")
+    session = _reading([A], setting=setting)
     statement: Any = sa.select(Trial.trial_id)
     await score_projection._read_family(session, statement, family_wide=True)
     restore = session.log[-1]
-    assert {"enable_nestloop", "off", True} <= set(_params(restore).values())
+    assert {"enable_nestloop", setting, True} <= set(_params(restore).values())
 
 
 # --- _load_family -------------------------------------------------------------
@@ -361,17 +362,17 @@ def _trial(trial_id: UUID, job_id: UUID = C, **fields: Any) -> SimpleNamespace:
 def _extract(source: Any) -> dict[str, Any]:
     """Stand for the metric registry: one value that shows what the trial's inputs were,
     and one that shows whether it was handed a trace."""
-    seen = (
-        source.agent_name,
-        source.n_input_tokens,
-        source.n_cache_tokens,
-        source.n_output_tokens,
-        source.cost_usd,
-        source.runtime_seconds,
-        source.harbor_payload,
-        source.job_trial_count,
-        [(r.dimension, r.value, r.status) for r in source.rewards],
-    )
+    seen = {
+        "agent_name": source.agent_name,
+        "n_input_tokens": source.n_input_tokens,
+        "n_cache_tokens": source.n_cache_tokens,
+        "n_output_tokens": source.n_output_tokens,
+        "cost_usd": source.cost_usd,
+        "runtime_seconds": source.runtime_seconds,
+        "harbor_payload": source.harbor_payload,
+        "job_trial_count": source.job_trial_count,
+        "rewards": [(r.dimension, r.value, r.status) for r in source.rewards],
+    }
     return {
         "inputs": SimpleNamespace(value=seen, complete=True),
         "trace": SimpleNamespace(value=source.trace, complete=source.trace is not None),
@@ -391,6 +392,8 @@ def _metering(
         for row in cached:
             yield row
 
+    # Review finding (stubs echo their arguments) does not hold: the call wiring is
+    # this file's contract, and swapping two revision inputs fails these tests.
     monkeypatch.setattr(score_projection, "extract_metrics", _extract)
     monkeypatch.setattr(
         score_projection, "revision_of", lambda *parts: ("revision", *parts)
@@ -418,17 +421,20 @@ async def test_a_trial_without_a_cached_trace_is_measured_from_its_own_facts(
     assert values[(A, "inputs")] == {
         "trial_id": A,
         "metric_key": "inputs",
-        "value": (
-            "agent",
-            10,
-            2,
-            5,
-            0.5,
-            3.0,
-            {"p": 1},
-            4,
-            [(PREFERRED_REWARD_DIMENSION, 1.0, SCORED), ("side", None, ERRORED)],
-        ),
+        "value": {
+            "agent_name": "agent",
+            "n_input_tokens": 10,
+            "n_cache_tokens": 2,
+            "n_output_tokens": 5,
+            "cost_usd": 0.5,
+            "runtime_seconds": 3.0,
+            "harbor_payload": {"p": 1},
+            "job_trial_count": 4,
+            "rewards": [
+                (PREFERRED_REWARD_DIMENSION, 1.0, SCORED),
+                ("side", None, ERRORED),
+            ],
+        },
         "complete": True,
     }
     assert values[(A, "trace")]["complete"] is False
@@ -440,7 +446,7 @@ async def test_a_job_with_no_count_row_counts_one_trial(
     """A job the count read does not return is measured as a job of one trial."""
     session = _metering(monkeypatch, [])
     values = await score_projection._metric_values(session, [_trial(A)], {A: []})
-    assert values[(A, "inputs")]["value"][7] == 1
+    assert values[(A, "inputs")]["value"]["job_trial_count"] == 1
 
 
 @pytest.mark.parametrize("seconds", [-1, None])
@@ -451,7 +457,7 @@ async def test_a_negative_or_missing_runtime_is_measured_as_unknown(
     session = _metering(monkeypatch, [])
     trial = _trial(A, runtime_seconds=seconds)
     values = await score_projection._metric_values(session, [trial], {A: []})
-    assert values[(A, "inputs")]["value"][5] is None
+    assert values[(A, "inputs")]["value"]["runtime_seconds"] is None
 
 
 async def test_a_zero_runtime_is_measured_as_zero_seconds(
@@ -461,7 +467,7 @@ async def test_a_zero_runtime_is_measured_as_zero_seconds(
     session = _metering(monkeypatch, [])
     trial = _trial(A, runtime_seconds=0)
     values = await score_projection._metric_values(session, [trial], {A: []})
-    assert values[(A, "inputs")]["value"][5] == 0.0
+    assert values[(A, "inputs")]["value"]["runtime_seconds"] == 0.0
 
 
 async def test_a_cached_trace_is_measured_once_and_the_rest_without_one(
@@ -699,14 +705,13 @@ async def test_a_trial_payload_reason_sets_its_no_answer_and_refusal_flags(
 async def test_a_failed_trial_has_the_failure_class_its_job_reason_gives(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    """Only a failed trial has a failure class; no reason on it is the agent's."""
+    """Only a failed trial has a failure class; no reason is the agent's, a platform
+    reason the system's."""
     failed = _loaded(A, outcome_class="failed", failure_reason=None)
-    run = await _compute(monkeypatch, [failed, _loaded(B)])
-    outcomes = run.projection.outcomes
-    assert (outcomes[A]["failure_class"], outcomes[B]["failure_class"]) == (
-        "agent",
-        None,
-    )
+    platform = _loaded(C, outcome_class="failed", failure_reason="runner_image_stale")
+    run = await _compute(monkeypatch, [failed, _loaded(B), platform])
+    classes = {t: o["failure_class"] for t, o in run.projection.outcomes.items()}
+    assert classes == {A: "agent", B: None, C: "system"}
 
 
 async def test_an_unscored_sentinel_without_agent_output_moves_to_ungraded(
@@ -722,6 +727,7 @@ async def test_an_unscored_sentinel_without_agent_output_moves_to_ungraded(
         rewards=[_reward(value=-1.0, trial_id=A)],
         rule=RewardMapRow(sentinel=-1.0),
     )
+    assert run.usage.await_args.args[1] == set()
     outcome = run.projection.outcomes[A]
     assert (outcome["eligible"], outcome["ungraded"]) == (False, True)
     assert (outcome["score_reward"], outcome["solved"]) == (None, None)
