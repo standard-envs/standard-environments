@@ -1158,7 +1158,8 @@ async def test_queue_benchmark_families_coalesces_same_xact_and_sets_drain_only(
     assert count == 2
     stmt_sql = str(session.execute.await_args.args[0])
     assert (
-        "INSERT INTO score_refresh_queue (task_org, task_name, drain_only)" in stmt_sql
+        "INSERT INTO score_refresh_queue "
+        "(task_org, task_name, queued_by_insert, drain_only)" in stmt_sql
     )
     assert "txid_current()" in stmt_sql
 

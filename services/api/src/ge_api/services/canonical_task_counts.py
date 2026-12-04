@@ -640,8 +640,8 @@ async def queue_benchmark_families(session: AsyncSession, benchmark_id: UUID) ->
         ScoreRefreshQueue.xact_id == sa.func.txid_current(),
     )
     stmt = sa.insert(ScoreRefreshQueue).from_select(
-        ("task_org", "task_name", "drain_only"),
-        sa.select(fams.c.org, fams.c.name, sa.literal(True)).where(
+        ("task_org", "task_name", "queued_by_insert", "drain_only"),
+        sa.select(fams.c.org, fams.c.name, sa.literal(True), sa.literal(True)).where(
             ~already_queued_in_tx
         ),
     )
