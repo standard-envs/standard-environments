@@ -137,8 +137,16 @@ async function connect() {
     }
 
     /** Clear the connected UI when the current socket closes. */
-    function handleClose() {
-      if (current === attempt) disconnected("Disconnected");
+    function handleClose(event) {
+      if (current !== attempt) return;
+      if (event.code === 4409) {
+        disconnected(
+          "This session is already open in another tab. Close that tab and reconnect.",
+          "fail",
+        );
+        return;
+      }
+      disconnected("Disconnected");
     }
 
     connection.onopen = handleOpen;

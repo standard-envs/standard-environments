@@ -96,6 +96,8 @@ def _install_fakes(
 
     process = _Process(tmux_status, events)
     create_process = AsyncMock(return_value=process)
+    trusted_path = Mock(side_effect=lambda path, _root: Path("/trusted") / path.name)
+    monkeypatch.setattr(local, "_trusted_path", trusted_path)
     monkeypatch.setattr(local.shutil, "which", Mock(return_value="/mock/tmux"))
     monkeypatch.setattr(local, "_loopback_socket", bind)
     monkeypatch.setattr(local, "_serve", serve)
@@ -115,6 +117,7 @@ def _install_fakes(
         server_exits=server_exits,
         socket_checks=socket_checks,
         socket_exits=socket_exits,
+        trusted_path=trusted_path,
     )
 
 
@@ -168,6 +171,13 @@ async def test_local_studio_wires_one_site_to_browser_and_numeric_launcher(
             assert configs[0].token == relay_args["launcher_token"]
             assert local.create_relay.call_args.args == (harness.relay,)
             assert local.create_page_app.call_args.args == (harness.relay,)
+            assert local.create_page_app.call_args.kwargs["xterm_js"] == Path(
+                "/trusted/xterm.js"
+            )
+            assert local.create_page_app.call_args.kwargs["xterm_css"] == Path(
+                "/trusted/xterm.css"
+            )
+            assert harness.trusted_path.call_count == 2
 
     _assert_owned_contexts_closed(harness)
 
@@ -307,3 +317,140 @@ async def test_failed_tmux_kill_signals_terminal_stopped_and_preserves_error(
     harness.create_process.assert_awaited_once()
     assert harness.create_process.await_args.args[3] == "kill-server"
     _assert_owned_contexts_closed(harness)
+
+
+async def test_external_revoke_joins_inflight_terminal_cleanup(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Owner exit must join cleanup after revocation clears the pairing event."""
+    harness = _install_fakes(monkeypatch, socket_exists=True, tmux_status=0)
+    cleaning = asyncio.Event()
+    release = asyncio.Event()
+    cancelled = asyncio.Event()
+    original_revoke = harness.relay.revoke
+
+    async def revoke() -> None:
+        """Match the real relay's clearing of the live pairing event."""
+        harness.relay.launcher_connected.clear()
+        await original_revoke()
+
+    async def run_launcher(_config, _pty) -> None:
+        """Pause terminal cleanup until the owner has started its exit."""
+        harness.relay.launcher_connected.set()
+        try:
+            await harness.relay.revoked.wait()
+        finally:
+            cleaning.set()
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+            harness.events.append("pty-cleaned")
+
+    monkeypatch.setattr(harness.relay, "revoke", revoke)
+    monkeypatch.setattr(local, "run_launcher", run_launcher)
+    context = local.local_studio(
+        tmp_path, xterm_js=tmp_path / "xterm.js", xterm_css=tmp_path / "xterm.css"
+    )
+    async with asyncio.timeout(0.2):
+        studio = await context.__aenter__()
+        await studio.relay.revoke()
+        await cleaning.wait()
+        exit_task = asyncio.create_task(context.__aexit__(None, None, None))
+        try:
+            await asyncio.sleep(0)
+            assert not exit_task.done()
+            release.set()
+            await exit_task
+        finally:
+            release.set()
+            await asyncio.gather(exit_task, return_exceptions=True)
+
+    assert not cancelled.is_set()
+    assert studio.terminal_stopped.is_set()
+    assert harness.events.index("pty-cleaned") < harness.events.index("tmux-wait:0")
+    _assert_owned_contexts_closed(harness)
+
+
+async def test_owner_cancel_before_pairing_cancels_launcher(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Cancel an unpaired launcher instead of waiting for a never-completed pair."""
+    harness = _install_fakes(monkeypatch, socket_exists=False, tmux_status=0)
+    starting = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def run_launcher(_config, _pty) -> None:
+        """Wait before pairing and record the owner's cancellation."""
+        starting.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    monkeypatch.setattr(local, "run_launcher", run_launcher)
+    context = local.local_studio(
+        tmp_path, xterm_js=tmp_path / "xterm.js", xterm_css=tmp_path / "xterm.css"
+    )
+    async with asyncio.timeout(0.2):
+        owner = asyncio.create_task(context.__aenter__())
+        await starting.wait()
+        owner.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await owner
+
+    assert cancelled.is_set()
+    _assert_owned_contexts_closed(harness)
+
+
+async def test_owner_shutdown_cancels_incomplete_request_before_lifespan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Use Uvicorn's shutdown seam to cancel a request waiting for body bytes."""
+    server = local.LocalServer(local.FastAPI())
+    entered = asyncio.Event()
+    finished = asyncio.Event()
+    events: list[str] = []
+
+    async def incomplete_request() -> None:
+        """Model an owned HTTP request whose body never completes."""
+        entered.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            events.append("request-cancelled")
+            finished.set()
+
+    async def lifespan_shutdown() -> None:
+        """Require request cancellation before application lifespan teardown."""
+        await finished.wait()
+        events.append("lifespan-stopped")
+
+    async def no_delay(_delay: float) -> None:
+        """Avoid Uvicorn's fixed connection-close delay in this unit test."""
+        return None
+
+    connection = Mock()
+    listener = Mock(wait_closed=AsyncMock())
+    server.servers = [listener]
+    server.lifespan = SimpleNamespace(shutdown=lifespan_shutdown)
+    request = asyncio.create_task(incomplete_request())
+    server.server_state.connections.add(connection)
+    server.server_state.tasks.add(request)
+    log_error = Mock()
+    monkeypatch.setattr(local.uvicorn.server.logger, "error", log_error)
+    monkeypatch.setattr(local.uvicorn.server.asyncio, "sleep", no_delay)
+    await entered.wait()
+    try:
+        async with asyncio.timeout(0.2):
+            await server.shutdown()
+        assert request.cancelled()
+        assert events == ["request-cancelled", "lifespan-stopped"]
+        log_error.assert_not_called()
+        listener.close.assert_called_once_with()
+        listener.wait_closed.assert_awaited_once_with()
+        connection.shutdown.assert_called_once_with()
+    finally:
+        request.cancel()
+        await asyncio.gather(request, return_exceptions=True)

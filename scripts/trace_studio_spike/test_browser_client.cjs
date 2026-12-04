@@ -167,12 +167,12 @@ function createHarness(fetchImpl) {
     /** Close the socket and fire its close event. */
     close() {
       this.readyState = 3;
-      this.fireClose();
+      this.fireClose({code: 1000});
     }
 
     /** Fire a close event without changing the socket state. */
-    fireClose() {
-      this.onclose();
+    fireClose(event = {}) {
+      this.onclose(event);
     }
   }
 
@@ -347,6 +347,29 @@ async function testDisconnectReconnect() {
   assert.equal(elements.get("disconnect").disabled, false);
 }
 
+/** Show an actionable status when another tab owns the terminal. */
+async function testOccupiedTabClose() {
+  const requests = [];
+  const {elements, sockets} = createHarness(
+    createFetch([initialDetails], requests),
+  );
+
+  await elements.get("connect").click();
+  sockets[0].open();
+  sockets[0].fireClose({code: 4409});
+
+  assert.equal(
+    elements.get("connection-status").textContent,
+    "This session is already open in another tab. Close that tab and reconnect.",
+  );
+  assert.equal(elements.get("connection-status").dataset.state, "fail");
+  assert.equal(elements.get("dashboard").hidden, true);
+  assert.equal(elements.get("dashboard").src, undefined);
+  assert.equal(elements.get("connect").disabled, false);
+  assert.equal(elements.get("disconnect").disabled, true);
+  assert.equal(elements.get("refresh-dashboard").disabled, true);
+}
+
 /** Verify a late ticket response cannot create a socket after disconnect. */
 async function testStaleTicketResponse() {
   const pending = new Deferred();
@@ -473,6 +496,7 @@ async function testRefreshRejectionAfterSocketClose() {
 test("connect authenticates and handles terminal readiness", testConnectFlow);
 test("dashboard refresh preserves the live terminal socket", testRefreshPreservesSocket);
 test("disconnect and reconnect use a fresh socket", testDisconnectReconnect);
+test("occupied terminal shows an actionable status", testOccupiedTabClose);
 test("stale ticket response cannot reconnect after disconnect", testStaleTicketResponse);
 test(
   "ticket refusal on connect resets controls and allows retry",

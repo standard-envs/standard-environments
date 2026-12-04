@@ -1,0 +1,14 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/agent4"
+  at: "2026-12-04T22:55:34.117128Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against the staged-input policy, relay admission and teardown. Ran the mocked spike suite and walked the isolated Chromium dashboard."
+  details: "Trusted installed assets survive restarts outside runtime scratch. Exact launcher authority, dispatch deadline, write outcome, and owned cleanup checked."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/agent4"
+  at: "2026-12-04T22:55:35.632825Z"
+  kind: reread
+  status: pass
+  method: "Read the bounded-runner contract against Makefile and ran the new local target on a single lane."
+  details: "The isolated fixture has a supported mocked Python and Node target separate from manual browser verification."

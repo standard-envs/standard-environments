@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import json
 import os
 import secrets
 import shutil
@@ -33,6 +34,38 @@ from scripts.trace_studio_spike.relay import (
 LOCAL_TOOL_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 
 
+def _trusted_path(path: Path, writable_root: Path, *, package: bool = False) -> Path:
+    """Resolve trusted startup inputs outside every PTY-writable run directory."""
+    try:
+        canonical = path.resolve(strict=True)
+    except OSError as error:
+        raise ValueError("Choose an installed trusted startup input.") from error
+    if canonical.is_relative_to(writable_root):
+        raise ValueError(
+            "Trusted startup inputs must stay outside the writable run tree."
+        )
+    if package:
+        source = canonical / "trace_to_skill"
+        if not source.is_dir():
+            raise ValueError(
+                "Choose a root containing the installed trace_to_skill package."
+            )
+        if source.is_symlink() or any(path.is_symlink() for path in source.rglob("*")):
+            raise ValueError("The installed TTS package must not contain a symlink.")
+    elif not canonical.is_file():
+        raise ValueError("Choose an installed regular asset file.")
+    return canonical
+
+
+def _sandbox_metadata(paths: tuple[Path, ...]) -> str:
+    """Encode literal ancestor metadata rules without expanding file-content reads."""
+    parents = sorted({str(parent) for path in paths for parent in path.parents})
+    literals = " ".join(
+        "(literal " + json.dumps(parent, ensure_ascii=False) + ")" for parent in parents
+    )
+    return f"(allow file-read-metadata {literals})"
+
+
 class LocalServer(uvicorn.Server):
     """Expose Uvicorn startup as an event and leave signals to the fixture."""
 
@@ -40,6 +73,15 @@ class LocalServer(uvicorn.Server):
         """Serve the app without request or terminal logging."""
         super().__init__(uvicorn.Config(app, access_log=False, log_level="warning"))
         self.ready = asyncio.Event()
+
+    async def _wait_tasks_to_complete(self) -> None:
+        """Cancel and join owned requests before Uvicorn shuts down the lifespan."""
+        tasks = tuple(self.server_state.tasks)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        for server in self.servers:
+            await server.wait_closed()
 
     @contextmanager
     def capture_signals(self) -> Iterator[None]:
@@ -119,6 +161,11 @@ async def local_studio(
     scratch: Path, *, xterm_js: Path, xterm_css: Path
 ) -> AsyncIterator[LocalStudio]:
     """Start the local dashboard, relay, browser page and one synthetic shell."""
+    writable_root = Path(
+        os.environ.get("TRACE_SPIKE_SCRATCH_ROOT", str(scratch.parent.resolve()))
+    )
+    xterm_js = _trusted_path(xterm_js, writable_root)
+    xterm_css = _trusted_path(xterm_css, writable_root)
     tmux = shutil.which("tmux", path=LOCAL_TOOL_PATH)
     if tmux is None:
         raise RuntimeError("Install tmux in a standard Homebrew or system directory.")
@@ -226,11 +273,13 @@ async def local_studio(
 
         launcher = asyncio.create_task(launch_terminal())
         ready = asyncio.create_task(relay.launcher_connected.wait())
+        paired = False
         try:
             await asyncio.wait({ready, launcher}, return_when=asyncio.FIRST_COMPLETED)
             if launcher.done():
                 await launcher
                 raise RuntimeError("The local launcher stopped before pairing.")
+            paired = True
             yield LocalStudio(
                 app_origin=app_origin,
                 browser_url=f"{app_origin}/#bootstrap={bootstrap_token}",
@@ -239,12 +288,11 @@ async def local_studio(
                 terminal_stopped=terminal_stopped,
             )
         finally:
-            launcher_attached = relay.launcher_connected.is_set()
             ready.cancel()
             try:
                 await relay.revoke()
             finally:
-                if not launcher_attached:
+                if not paired:
                     launcher.cancel()
                 await asyncio.gather(ready, return_exceptions=True)
                 with contextlib.suppress(asyncio.CancelledError):

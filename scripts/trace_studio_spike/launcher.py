@@ -22,7 +22,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from websockets.asyncio.client import ClientConnection, connect
-from websockets.exceptions import ConnectionClosed
+from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 from scripts.trace_studio_spike.browser_origins import validate_browser_origin
 
@@ -295,10 +295,9 @@ class LauncherConfig:
 def _dashboard_path(value: str) -> str:
     """Accept a root-relative request target without ambiguous path traversal."""
     parsed = urlsplit(value)
-    decoded = value
+    decoded = parsed.path
     while (next_value := unquote(decoded)) != decoded:
         decoded = next_value
-    decoded_path = urlsplit(decoded).path
     if (
         not value.startswith("/")
         or value.startswith("//")
@@ -307,8 +306,9 @@ def _dashboard_path(value: str) -> str:
         or parsed.fragment
         or decoded.startswith("//")
         or "\\" in decoded
+        or any(ord(character) < 32 or ord(character) == 127 for character in value)
         or any(ord(character) < 32 or ord(character) == 127 for character in decoded)
-        or any(part in {".", ".."} for part in decoded_path.split("/"))
+        or any(part in {".", ".."} for part in decoded.split("/"))
     ):
         raise ValueError("invalid dashboard path")
     return value
@@ -317,6 +317,7 @@ def _dashboard_path(value: str) -> str:
 def _dashboard_request(config: LauncherConfig, message: dict) -> dict:
     """Forward a request to one fixed upstream while retaining its review token."""
     request_id = message.get("id")
+    write_started = False
     try:
         method = message["method"]
         if method not in {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}:
@@ -344,6 +345,7 @@ def _dashboard_request(config: LauncherConfig, message: dict) -> dict:
             timeout=10,
         )
         try:
+            write_started = method not in {"GET", "HEAD", "OPTIONS"}
             connection.request(method, path, body=body, headers=headers)
             response = connection.getresponse()
             result = {
@@ -361,6 +363,8 @@ def _dashboard_request(config: LauncherConfig, message: dict) -> dict:
         result = {"status": 400, "headers": {}, "body": ""}
     except (OSError, http.client.HTTPException):
         result = {"status": 502, "headers": {}, "body": ""}
+        if write_started:
+            result["error"] = "write_outcome_unknown"
     return {"type": "dashboard_response", "id": request_id, **result}
 
 
@@ -471,6 +475,10 @@ async def run_launcher(config: LauncherConfig, terminal: PtySession) -> None:
                     await websocket.send(config.token)
                     if await _exchange(websocket, terminal, config, pending):
                         return
+            except InvalidStatus as error:
+                if error.response.status_code == 403:
+                    return
+                raise
             except (OSError, ConnectionClosed):
                 if websocket is not None and websocket.close_code == 4403:
                     return
