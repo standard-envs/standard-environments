@@ -14,11 +14,11 @@
   details: "STA-281 trace upload API: added paragraph documenting kind=trace_group on /uploads, per-kind role checks moved into services/upload_sessions.py, and D4 secret-refusal skip scoped to trace_group only."
 - note: "okf/architectures/rest-inventory.md"
   by: "agent9"
-  at: "2026-12-04T16:28:37.202804Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: searched the note for POST /uploads, upload_sessions, UploadSession, dispatch_wakes, trace_group, and /uploads; any hits (custom-benchmarks.md line 905, workos-auth-foundation.md lines 285-295) still hold unchanged, and no other passages were read."
-  details: "Dependency-only (STA-281): openapi.json, schemas.py, db/session.py, and db/tables/__init__.py changed only for trace_group upload sessions and TraceGroup wake registration; this note's own text was unchanged."
+  at: "2026-12-04T18:48:30.000000Z"
+  kind: reread
+  status: pass
+  method: "Read the entire note (lines 1-57) against services/api/openapi.json and regenerated web/rest-inventory.json via pnpm --dir web rest-inventory; verified pnpm --dir web rest-inventory:check passes."
+  details: "STA-281 updated /uploads OpenAPI summaries and regenerated web/rest-inventory.json; all inventory rules and the STA-280 traces note remain accurate."
 - note: "okf/architectures/run-outcome-classification.md"
   by: "agent9"
   at: "2026-12-04T16:28:40.629918Z"
@@ -75,3 +75,38 @@
   status: unknown
   method: "Dependency-only: searched the note for POST /uploads, upload_sessions, UploadSession, dispatch_wakes, trace_group, and /uploads; any hits (custom-benchmarks.md line 905, workos-auth-foundation.md lines 285-295) still hold unchanged, and no other passages were read."
   details: "Dependency-only (STA-281): openapi.json, schemas.py, db/session.py, and db/tables/__init__.py changed only for trace_group upload sessions and TraceGroup wake registration; this note's own text was unchanged."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "agent9"
+  at: "2026-12-04T18:36:30.000000Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for principal_has_any_role, people_owner, require_roles, and ports/identity; Principal, Role, people_owner, and invite rules are unchanged, and no other passages were read."
+  details: "Dependency-only (STA-281): packages/ge-core/src/ge_core/ports/identity.py only added the pure helper principal_has_any_role moved out of ge_api.deps; this note's own text was unchanged."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "agent9"
+  at: "2026-12-04T18:36:30.000000Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for principal_has_any_role, people_owner, require_roles, and ports/identity; Principal, Role, and capability rules are unchanged, and no other passages were read."
+  details: "Dependency-only (STA-281): packages/ge-core/src/ge_core/ports/identity.py only added the pure helper principal_has_any_role moved out of ge_api.deps; this note's own text was unchanged."
+- note: "okf/architectures/live-events.md"
+  by: "agent9"
+  at: "2026-12-04T18:36:30.000000Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for principal_has_any_role, people_owner, require_roles, and ports/identity; live-event authorization and channels are unchanged, and no other passages were read."
+  details: "Dependency-only (STA-281): packages/ge-core/src/ge_core/ports/identity.py only added the pure helper principal_has_any_role moved out of ge_api.deps; this note's own text was unchanged."
+- note: "okf/architectures/organizations.md"
+  by: "agent9"
+  at: "2026-12-04T18:36:30.000000Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for principal_has_any_role, people_owner, require_roles, and ports/identity; organization roles and membership rules are unchanged, and no other passages were read."
+  details: "Dependency-only (STA-281): packages/ge-core/src/ge_core/ports/identity.py only added the pure helper principal_has_any_role moved out of ge_api.deps; this note's own text was unchanged."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent9"
+  at: "2026-12-04T18:36:30.000000Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for principal_has_any_role, people_owner, require_roles, and ports/identity; Principal, roles, capabilities, and people_owner are unchanged, and no other passages were read."
+  details: "Dependency-only (STA-281): packages/ge-core/src/ge_core/ports/identity.py only added the pure helper principal_has_any_role moved out of ge_api.deps; this note's own text was unchanged."
