@@ -976,7 +976,7 @@ function MemberTable({
         <TaskSetTable
           rows={pageRows}
           people={people.data}
-          expansion={({ task }) => graded.renderExpansion(task.id)}
+          expansion={({ task }) => graded.renderExpansion(task.id, `${task.org}/${task.name}`)}
           selection={
             canLaunch
               ? {

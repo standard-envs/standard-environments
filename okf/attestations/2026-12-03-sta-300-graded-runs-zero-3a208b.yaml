@@ -1,0 +1,90 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent10/sta-300-graded-runs-zero"
+  at: "2026-12-03T19:36:36.624435Z"
+  kind: reread
+  status: pass
+  method: "Reread the runs.byFamily paragraph against queries.ts (withRunOutcomes), schema.ts (outcomeParts), run_list_rows._outcome_body, and the new web/src/data/run-family-totals.ts and task-graded-runs.tsx; reread the Tasks-view and stored-outcome paragraphs and the custom-benchmarks totals paragraph against the same code and the REST fallback path. The rest of each note was not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent10/sta-300-graded-runs-zero"
+  at: "2026-12-03T19:36:36.624435Z"
+  kind: reread
+  status: pass
+  method: "Reread the runs.byFamily paragraph against queries.ts (withRunOutcomes), schema.ts (outcomeParts), run_list_rows._outcome_body, and the new web/src/data/run-family-totals.ts and task-graded-runs.tsx; reread the Tasks-view and stored-outcome paragraphs and the custom-benchmarks totals paragraph against the same code and the REST fallback path. The rest of each note was not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent10/sta-300-graded-runs-zero"
+  at: "2026-12-03T19:36:36.624435Z"
+  kind: reread
+  status: pass
+  method: "Reread the runs.byFamily paragraph against queries.ts (withRunOutcomes), schema.ts (outcomeParts), run_list_rows._outcome_body, and the new web/src/data/run-family-totals.ts and task-graded-runs.tsx; reread the Tasks-view and stored-outcome paragraphs and the custom-benchmarks totals paragraph against the same code and the REST fallback path. The rest of each note was not re-read."
+- note: "okf/architectures/live-events.md"
+  by: "agent10/sta-300-graded-runs-zero"
+  at: "2026-12-03T19:36:42.161824Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only: zero-reads.tsx gained the runs.byFamily opener, the graded/outcomeParts fields on pickRunRow and useZeroRunsByFamily. Searched live-events for the graded expansion, user_runs and scores subjects (its Runs-page subject rules are unchanged; a Zero-fed expansion holds no REST subjects), searched prepared-display-reads for runs queries and outcome parts (none named), and searched dataset-taxonomy-publication for runs.byFamily (none named). Nothing these notes describe changed; the notes were not otherwise re-read."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "agent10/sta-300-graded-runs-zero"
+  at: "2026-12-03T19:36:42.161824Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only: zero-reads.tsx gained the runs.byFamily opener, the graded/outcomeParts fields on pickRunRow and useZeroRunsByFamily. Searched live-events for the graded expansion, user_runs and scores subjects (its Runs-page subject rules are unchanged; a Zero-fed expansion holds no REST subjects), searched prepared-display-reads for runs queries and outcome parts (none named), and searched dataset-taxonomy-publication for runs.byFamily (none named). Nothing these notes describe changed; the notes were not otherwise re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent10/sta-300-graded-runs-zero"
+  at: "2026-12-03T19:36:42.161824Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only: zero-reads.tsx gained the runs.byFamily opener, the graded/outcomeParts fields on pickRunRow and useZeroRunsByFamily. Searched live-events for the graded expansion, user_runs and scores subjects (its Runs-page subject rules are unchanged; a Zero-fed expansion holds no REST subjects), searched prepared-display-reads for runs queries and outcome parts (none named), and searched dataset-taxonomy-publication for runs.byFamily (none named). Nothing these notes describe changed; the notes were not otherwise re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "agent10/sta-300-graded-runs-zero"
+  at: "2026-12-03T19:38:07.847343Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only: named through the edited notes' dependencies, not re-read. Searched each for runs.byFamily, POST /runs/by-tasks, graded-run expansions and pass@k totals; the change moves the Tasks-tab graded-runs read from the batch route to Zero and none of these notes describes that read. The notes were not otherwise read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent10/sta-300-graded-runs-zero"
+  at: "2026-12-03T19:38:07.847343Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only: named through the edited notes' dependencies, not re-read. Searched each for runs.byFamily, POST /runs/by-tasks, graded-run expansions and pass@k totals; the change moves the Tasks-tab graded-runs read from the batch route to Zero and none of these notes describes that read. The notes were not otherwise read."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent10/sta-300-graded-runs-zero"
+  at: "2026-12-03T19:38:07.847343Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only: named through the edited notes' dependencies, not re-read. Searched each for runs.byFamily, POST /runs/by-tasks, graded-run expansions and pass@k totals; the change moves the Tasks-tab graded-runs read from the batch route to Zero and none of these notes describes that read. The notes were not otherwise read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agent10/sta-300-graded-runs-zero"
+  at: "2026-12-03T19:38:07.847343Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only: named through the edited notes' dependencies, not re-read. Searched each for runs.byFamily, POST /runs/by-tasks, graded-run expansions and pass@k totals; the change moves the Tasks-tab graded-runs read from the batch route to Zero and none of these notes describes that read. The notes were not otherwise read."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "agent10/sta-300-graded-runs-zero"
+  at: "2026-12-03T19:38:07.847343Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only: named through the edited notes' dependencies, not re-read. Searched each for runs.byFamily, POST /runs/by-tasks, graded-run expansions and pass@k totals; the change moves the Tasks-tab graded-runs read from the batch route to Zero and none of these notes describes that read. The notes were not otherwise read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent10/sta-300-graded-runs-zero"
+  at: "2026-12-03T20:16:25.572437Z"
+  kind: reread
+  status: pass
+  method: "Reread the Tasks-view paragraph after the review: the revoked-grant sentence was corrected to say the expansion shows unavailable and reads no REST there, matching the component branch and the Runs list's revoked window; read that branch in task-graded-runs.tsx and the fallback list again. The rest of the note was not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent10/sta-300-graded-runs-zero"
+  at: "2026-12-03T21:17:15.353912Z"
+  kind: reread
+  status: pass
+  method: "Reread the graded-runs totals and status sentences after the PR review: the stale/updating banner is now described as the REST fallback's, with the Zero-fed expansion showing none because its rows arrive live; read that branch in task-graded-runs.tsx. The rest of each note was not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent10/sta-300-graded-runs-zero"
+  at: "2026-12-03T21:17:15.353912Z"
+  kind: reread
+  status: pass
+  method: "Reread the graded-runs totals and status sentences after the PR review: the stale/updating banner is now described as the REST fallback's, with the Zero-fed expansion showing none because its rows arrive live; read that branch in task-graded-runs.tsx. The rest of each note was not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent10/sta-300-graded-runs-zero"
+  at: "2026-12-03T22:20:31.972719Z"
+  kind: reread
+  status: pass
+  method: "Reread the Tasks-view paragraph after the PR review: added the sentence that a run whose stored row has not landed joins the family when it does, as every Zero run list waits for its row, and the expansion reads no REST for it; read the runs.byFamily path and the component's branches. The rest of the note was not re-read."

@@ -1577,28 +1577,37 @@ The launcher mounts on the first task selection and then stays mounted, hidden
 while no task is selected, so unselecting every task keeps its harness, credential
 and model picks (keyed by benchmark and user). Since 2026-11-11 a reload in the same
 browser tab reopens those picks too (`web/src/lib/launch-draft.ts`).
-All expanded tasks on the visible page share one bounded `POST /runs/by-tasks`
-read and refresh, whether opened individually or through Show all. An expanded
-visible task remains in the batch if its graded count drops to zero. The server
-applies the same visibility and completed-grade predicate per requested task,
-reading the runs of every version sharing its `org/name` (2026-10-12),
-fetches one look-ahead row to report `has_more`, and caps both task count and
-total requested rows. The UI requests up to 20 rows per task initially, reducing
-that size when necessary to keep the batch within 2,500 rows. Completion eligibility is materialized once across the
-requested tasks before their per-task limits are applied. Since 2026-11-30 (STA-94)
-the route holds no per-principal or process-wide slot and no deadline: they carried
-no dated incident (Code rule 12), and the ten-second deadline returned `503` for
-reads that complete. Each expanded task has its own keyboard-accessible scroll
-region, sized to its header and first four measured rows, with sticky column headers. Scrolling near the
-bottom automatically appends older runs through `POST /runs/by-tasks` with an
-`offset` within PostgreSQL bigint range; there are no Previous/Next controls. The query limits run IDs before
-hydrating rows and restricts dataset membership to task versions on that page.
-Continuation uses `has_more`, without an exact total-count query. A live re-read does not
-cancel a continuation already in flight. Continuation refreshes at matching offsets
-share requests of at most 125 tasks, drained serially within the expanded view. Loaded rows
-remain available when scrolling upward, and a failed continuation keeps those
-rows visible with a retry action. Refreshes retain the scroll viewport. Expansion changes presentation only; it does not select tasks, create
-runs, or combine grades across tasks. Each row renders its persisted evaluation
+Since 2026-11-30 (STA-300) each expanded task reads its own task family from the
+replica through Zero's `runs.byFamily`, whether opened individually or through
+Show all, one query per expanded family. The family's whole unpurged history
+syncs (at most 64 runs on production that day), so an expansion pages nothing,
+has no Next/Previous controls and no loaded-rows label, and the browser folds
+every row's eligible outcome parts into the per-configuration totals and grade
+counts the batch route computed, pass@k from Harbor's ladder included
+(`web/src/data/run-family-totals.ts`). An expanded visible task stays open if
+its graded count drops to zero: the read no longer depends on that count. Where
+no replica will answer (signed out, or absent or silent past its deadline), the
+expansion falls back to `POST /runs/by-tasks` for that task and keeps the
+route's shape there: the same visibility and completed-grade
+predicate over every version sharing its `org/name` (2026-10-12), one look-ahead
+`has_more` row, up to 20 rows per task reduced to keep a shared read within
+2,500 rows, completion eligibility materialized once across the requested tasks
+before their per-task limits, and an `offset` within PostgreSQL bigint range
+with no exact total count. Since 2026-11-30 (STA-94) the route holds no
+per-principal or process-wide slot and no deadline: they carried no dated
+incident (Code rule 12), and the ten-second deadline returned `503` for reads
+that complete. Each expanded task has its own keyboard-accessible scroll
+region, sized to its header and first four measured rows, with sticky column
+headers. A revoked grant shows `Graded runs unavailable.` and reads no REST, as
+the Runs list's revoked window does. A run whose stored row has not landed yet joins
+the family when it does, as every Zero run list waits for its row, and the expansion
+reads no REST for it. A fallback continuation shares requests of at most 125 tasks at
+matching offsets, drained serially within the expanded view; loaded rows remain
+available when scrolling upward, and a failed continuation keeps those rows
+visible with a retry action. Refreshes retain the scroll viewport, and a
+Zero-fed expansion re-reads nothing, since its rows arrive live. Expansion
+changes presentation only; it does not select tasks, create runs, or combine
+grades across tasks. Each row renders its persisted evaluation
 configuration, including reasoning effort, and labels unresolved historical
 identity rather than inferring it from the current catalog. Run and leaderboard
 responses derive their configuration digests from only the fields each response
@@ -2573,7 +2582,8 @@ families through its trials), and every grade a row in `trial_grades`. Since 202
 rows are rebuilt inside the transaction that changes their sources, for the changed jobs' lineages
 only, so a commit and its scores land together (`okf/runbooks/worker-loop.md`, Stored score
 projection). Readers:
-`POST /runs/by-tasks` sums per-configuration totals and grade counts from these rows
+`POST /runs/by-tasks` sums per-configuration totals and grade counts from these rows on its fallback path, while
+the Tasks tab folds the same numbers from the outcome parts `runs.byFamily` publishes (STA-300)
 (`run-submission.md`, Read-only bulk task results). The public listing's graded-runs read
 shares its job and gateway-route column sets with the run-row ask registry
 (`run-submission.md`, Stored run rows). Since 2026-10-21 every leaderboard
@@ -2660,11 +2670,13 @@ literal `reward` key. An agent rerun is a new run
 with its own root. The evaluation configuration and judge stay on `trials` and are read
 from there by trial id.
 
-The completed-runs table reads them through `POST /runs/by-tasks` totals (2026-10-20, PR
-1137), and leaderboards, comparison groups and rounds since 2026-10-21; catalog counters
+The completed-runs table reads them through the outcome parts `runs.byFamily` publishes
+(2026-11-30, STA-300) and, where no replica answers, through `POST /runs/by-tasks` totals
+(2026-10-20, PR 1137); leaderboards, comparison groups and rounds since 2026-10-21; catalog counters
 move in a later layer, after `ge-ingest score-projection-check` reports no differences.
 Each leaderboard response carries `scores_updating` and `scores_stale` for its tasks'
-families, and the page says so, as the runs table does. A family is updating while rows another
+families, and the page says so, as the runs table's REST fallback does; a Zero-fed expansion
+shows no such banner, since its rows arrive live. A family is updating while rows another
 transaction left wait for the score drain or the score worker's start-up pass, and stale while a failed
 projection's rows wait for the family's next change or the next start; its writes still commit
 either way. Every reader (`score_state.py`'s

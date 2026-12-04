@@ -5,7 +5,7 @@ import { emitChange, liveWrapper, streamSubjects } from "@/lib/live-events.test-
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import * as api from "./runs-client";
 import { cursorAfter, listed, moving, page, readPreference, replica, rowId, RUNS, settle, settled, stored, VIEWER, wirePreference, wireRun } from "./tests/runs-hooks.test-support";
-import { useActiveRuns, useRuns, useTaskRunBatch } from "./runs-hooks";
+import { useActiveRuns, useRuns } from "./runs-hooks";
 
 describe("run lists wait on runs appearing, finishing or going", () => {
   it.each([
@@ -15,8 +15,6 @@ describe("run lists wait on runs appearing, finishing or going", () => {
       () => useRuns(VIEWER), ["job:job-moving", "job_stage:job-moving", RUNS]],
     ["an empty active list, which a new run interrupts", () => vi.spyOn(api, "fetchActiveRuns").mockResolvedValue(page([])),
       () => useActiveRuns(VIEWER), [RUNS]],
-    ["a task's graded runs", () => vi.spyOn(api, "fetchTaskRunBatch").mockResolvedValue(new Map() as Awaited<ReturnType<typeof api.fetchTaskRunBatch>>),
-      () => useTaskRunBatch(VIEWER, ["task-a"], 10, { live: true }), [RUNS]],
   ] as const)("re-reads %s once per change, and never on a job's other moves", async (_name, spy, hook, subjects) => {
     const read = spy();
     const { Wrapper } = liveWrapper();

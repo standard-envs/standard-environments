@@ -18,7 +18,6 @@ import type { ZeroRunCursor, ZeroRunRow } from "@/lib/zero-run-types";
 import { cancelRun, retryAgentRun } from "./client";
 import {
   fetchActiveRuns,
-  fetchTaskRunBatch,
   fetchRuns,
   isActiveRunStatus,
   RUN_PAGE_SIZE,
@@ -46,8 +45,6 @@ export const runKeys = {
     ["runs", "list", devUserId, query] as const,
   active: (devUserId: string, query: RunQuery) =>
     ["runs", "active", devUserId, query] as const,
-  taskBatch: (devUserId: string, taskIds: readonly string[], limit: number) =>
-    ["runs", "task-batch", devUserId, taskIds, limit] as const,
   trialSummary: (userId: string, trialId: string) => ["runs", "trial-summary", userId, trialId] as const,
   trialSummaries: (userId: string, trialIds: readonly string[]) => ["runs", "trial-summaries", userId, trialIds] as const,
 };
@@ -312,28 +309,6 @@ export function useRuns(
   if (refusal) return { ...runs, data: undefined, error: refusal } as typeof runs;
   if (windowData) return { ...runs, data: windowData, error: null } as typeof runs;
   return { ...runs, data: restData } as typeof runs;
-}
-
-/** Fetch expanded tasks together while their view is active; `live` re-reads them as the
- *  viewer's runs finish or go and, while scores are being stored, when that drain lands. */
-export function useTaskRunBatch(
-  devUserId: string,
-  taskIds: readonly string[],
-  limit: number,
-  options: { live?: boolean; enabled?: boolean } = {},
-) {
-  const queryKey = runKeys.taskBatch(devUserId, taskIds, limit);
-  const enabled = taskIds.length > 0 && (options.enabled ?? true);
-  const batch = useQuery({
-    queryKey,
-    queryFn: async ({ signal }) =>
-      (await fetchTaskRunBatch(taskIds, limit, signal)) ?? null,
-    enabled,
-  });
-  const updating = [...(batch.data?.values() ?? [])].some((page) => page.scoresUpdating);
-  useLiveSubjects([enabled && options.live && liveSubject.userRuns(devUserId),
-    enabled && options.live && updating && liveSubject.scores], queryKey);
-  return batch;
 }
 
 /** The page held while the next loads, unless it was read for another submitter: Only mine moves between the viewer's runs and everyone's. */

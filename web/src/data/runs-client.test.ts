@@ -234,6 +234,7 @@ describe("fetchRuns", () => {
       statusRank: 3,
       hasReward: false,
       bestReward: null,
+      graded: true,
       row: wire,
     });
     expect(zeroRun.failureTrialId).toBe(failedTrialId);
@@ -244,6 +245,7 @@ describe("fetchRuns", () => {
       statusRank: 3,
       hasReward: false,
       bestReward: null,
+      graded: true,
       row: runWire({ failure_trial_id: null }),
     });
     expect(nullZero.failureTrialId).toBeNull();
@@ -254,6 +256,7 @@ describe("fetchRuns", () => {
       statusRank: 3,
       hasReward: false,
       bestReward: null,
+      graded: true,
       row: runWire(),
     });
     expect(omittedZero.failureTrialId).toBeUndefined();
@@ -873,7 +876,7 @@ describe("runActiveRefusal", () => {
 
 describe("runFromZeroRow", () => {
   /** A stored run row holding the public run json REST would serve. */
-  const stored = (overrides: Record<string, unknown> = {}) => ({ jobId: JOB_ID, row: runWire(overrides), submittedAt: Date.parse("2026-08-27T02:15:00Z"), statusRank: 4, hasReward: true, bestReward: 1 });
+  const stored = (overrides: Record<string, unknown> = {}) => ({ jobId: JOB_ID, row: runWire(overrides), submittedAt: Date.parse("2026-08-27T02:15:00Z"), statusRank: 4, hasReward: true, bestReward: 1, graded: true });
 
   it("reads the stored row as the run REST returns for the same wire row", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([runWire()])));

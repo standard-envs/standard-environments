@@ -1166,8 +1166,10 @@ const openRunList = (zero: Zero<Schema>, key: string) => zero.materialize(querie
 const openRunActive = (zero: Zero<Schema>, key: string) => zero.materialize(queries.runs.active(JSON.parse(key) as ZeroRunActiveArgs), { ttl: 60 }) as FileView;
 /** The replica view of the runs a search named, keyed by their joined ids. */
 const openRunsByIds = (zero: Zero<Schema>, key: string) => zero.materialize(queries.runs.byIds({ jobIds: key.split(",") }), { ttl: 60 }) as FileView;
-/** A stored run row copied off the live row. */
-const pickRunRow = ({ jobId, row, submittedAt, statusRank, hasReward, bestReward, preferenceParts }: ZeroRunRow): ZeroRunRow => ({ jobId, row, submittedAt, statusRank, hasReward, bestReward: bestReward ?? null, preferenceParts: preferenceParts?.map(({ preference }) => ({ preference })) });
+/** The replica view of one task family's runs, keyed by its `org/name`. */
+const openRunsByFamily = (zero: Zero<Schema>, family: string) => zero.materialize(queries.runs.byFamily({ family }), { ttl: 60 }) as FileView;
+/** A stored run row copied off the live row, with the parts whose key this reader holds. */
+const pickRunRow = ({ jobId, row, submittedAt, statusRank, hasReward, bestReward, graded, preferenceParts, outcomeParts }: ZeroRunRow): ZeroRunRow => ({ jobId, row, submittedAt, statusRank, hasReward, bestReward: bestReward ?? null, graded, preferenceParts: preferenceParts?.map(({ preference }) => ({ preference })), outcomeParts: outcomeParts?.map(({ outcomes }) => ({ outcomes })) });
 
 /** Whether two serialised run-read args name the same submitter; Only mine switches between the viewer's runs and everyone's. */
 const sameSubmitter = (from: string, to: string) => (JSON.parse(from) as { submittedBy?: string }).submittedBy === (JSON.parse(to) as { submittedBy?: string }).submittedBy;
@@ -1180,6 +1182,11 @@ export function useZeroRunList(args: ZeroRunListArgs | undefined, enabled: boole
 /** Every run in flight within a scope, newest first, the last answer held while the next is on its way unless the submitter changes; undefined (REST answers) when given no args. */
 export function useZeroActiveRuns(args: ZeroRunActiveArgs | undefined, enabled: boolean): ZeroRunRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   return useZeroRows(args && JSON.stringify(args), openRunActive, pickRunRow, enabled, { emptyIsAnswer: true, keepWhilePending: sameSubmitter, read: "runs.active" });
+}
+
+/** One task family's unpurged runs, newest first, with the outcomes its totals fold; undefined (REST answers) when no replica will. */
+export function useZeroRunsByFamily(family: string | undefined, enabled: boolean): ZeroRunRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroRowsHeld(family, openRunsByFamily, pickRunRow, enabled, { emptyIsAnswer: true, keepWhilePending: true, read: "runs.byFamily" }).rows;
 }
 
 /** The listed runs a search named, so their rows stay live, and whether they are the ids before's, held while these wait; undefined (REST answers) when it named none. */
