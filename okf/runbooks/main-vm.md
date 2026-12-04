@@ -774,11 +774,9 @@ When `main` moves mid-chain:
   admission job uses each Build's titled commit to find strict ancestors and checks
   their jobs before requesting cancellation. Only runs with a queued or absent
   Beast `build` job are eligible. A jobs read that fails prints its stderr; a failed
-  cancel, or a list that cannot be read, names the run or status in a notice. Either
-  way that older run is left uncancelled, and it cannot release an older image over a
-  newer one: Deploy skips a commit the last release or newest attempt already contains
-  (`superseded()` in `scripts/deploy_decide.py`, gated by `deploy.yml`'s
-  `SUPERSEDED`). Beast builds an admitted commit even while newer
+  cancel, or a list that cannot be read, names the run or status in a notice, and that
+  older run is left uncancelled. Deploy's skip rule below still refuses an older
+  release. Beast builds an admitted commit even while newer
   CI is pending. A job that starts between the job lookup and cancellation request
   may be cancelled after it starts.
 - A Build that hosted admission finds stale records both SHAs and requests its own

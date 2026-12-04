@@ -268,3 +268,38 @@ def test_a_null_run_entry_is_skipped(
     summary = tmp_path / "summary.md"
     summary.write_text("")
     deploy_decide._cancel_older_builds("a" * 40, "o/r", summary, cwd=tmp_path)
+
+
+def test_a_run_missing_its_id_or_title_is_skipped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A dict without id, or with a non-string title, is skipped instead of crashing."""
+    pages = json.dumps(
+        [
+            {
+                "workflow_runs": [
+                    {
+                        "display_title": f"Build images {'a' * 40}",
+                        "head_branch": "main",
+                        "event": "workflow_run",
+                        "status": "in_progress",
+                    },
+                    {
+                        "id": 4,
+                        "display_title": None,
+                        "head_branch": "main",
+                        "event": "workflow_run",
+                        "status": "in_progress",
+                    },
+                ]
+            }
+        ]
+    )
+    monkeypatch.setattr(
+        deploy_decide,
+        "_gh",
+        lambda *args, **kwargs: subprocess.CompletedProcess([], 0, pages, ""),
+    )
+    summary = tmp_path / "summary.md"
+    summary.write_text("")
+    deploy_decide._cancel_older_builds("a" * 40, "o/r", summary, cwd=tmp_path)

@@ -212,15 +212,20 @@ def _cancel_older_builds(
         for run in runs:
             if not isinstance(run, dict):
                 continue
-            run_id = run["id"]
-            title = BUILD_RUN_TITLE.fullmatch(run["display_title"])
+            run_id = run.get("id")
+            display_title = run.get("display_title")
+            title = (
+                BUILD_RUN_TITLE.fullmatch(display_title)
+                if isinstance(display_title, str)
+                else None
+            )
             if (
                 not isinstance(run_id, int)
                 or run_id < 1
                 or run_id in seen
-                or run["head_branch"] != "main"
-                or run["event"] != "workflow_run"
-                or run["status"] not in BUILD_ACTIVE_STATES
+                or run.get("head_branch") != "main"
+                or run.get("event") != "workflow_run"
+                or run.get("status") not in BUILD_ACTIVE_STATES
                 or not title
                 or not superseded(title[1], head, cwd=cwd)
             ):

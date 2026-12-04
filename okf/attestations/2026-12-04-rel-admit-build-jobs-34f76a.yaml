@@ -16,3 +16,9 @@
   kind: reread
   status: pass
   method: "Reread the Build checks bullet after the second review: a failed jobs read prints its stderr, while a failed cancel or unreadable list names the run/status in a notice; the superseded() gate keeps an older release from winning. Read the three branches in _cancel_older_builds and _build_job_waiting. The rest of the note was not re-read."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent10/rel-admit-build-jobs"
+  at: "2026-12-04T04:18:30.494906Z"
+  kind: reread
+  status: pass
+  method: "Reread the Build checks bullet after the review: it no longer repeats Deploy's skip rule, pointing at the bullet below; the failed-read and failed-cancel notices stay. The rest of the note was not re-read."
