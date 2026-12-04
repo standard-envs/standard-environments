@@ -25,12 +25,17 @@ def _signature(secret: str, body: bytes) -> str:
 
 
 def _client(
-    secret: str | None, mark, start, *, raise_app_exceptions: bool = True
+    secret: str | None,
+    mark,
+    start,
+    *,
+    raise_app_exceptions: bool = True,
+    session=None,
 ) -> AsyncClient:
     """A FastAPI client whose route dependencies are fakes."""
     app = FastAPI()
     app.include_router(github_repo_webhook.router)
-    session = SimpleNamespace(commit=AsyncMock())
+    session = session or SimpleNamespace(commit=AsyncMock())
     app.dependency_overrides[get_api_config] = lambda: SimpleNamespace(
         repo_sources_webhook_secret=SecretStr(secret) if secret else None
     )
@@ -75,8 +80,13 @@ async def test_bad_signature_is_refused_before_any_read(monkeypatch) -> None:
 
 @pytest.mark.anyio
 async def test_verified_push_marks_and_starts_the_refresh(monkeypatch) -> None:
-    """A signed default-branch push marks its row and starts one refresh."""
+    """A signed default-branch push commits its marks before starting a refresh."""
+    order: list[str] = []
+    session = SimpleNamespace(
+        commit=AsyncMock(side_effect=lambda: order.append("commit"))
+    )
     mark, start = AsyncMock(), AsyncMock()
+    start.side_effect = lambda _source_id: order.append("start")
     monkeypatch.setattr(github_repo_webhook, "mark_snapshot_stale", mark)
     source_id = uuid4()
     mark.return_value = [source_id]
@@ -86,7 +96,7 @@ async def test_verified_push_marks_and_starts_the_refresh(monkeypatch) -> None:
             "ref": "refs/heads/main",
         }
     ).encode()
-    async with _client("secret", mark, start) as client:
+    async with _client("secret", mark, start, session=session) as client:
         response = await client.post(
             "/repo-sources/github/webhook",
             content=body,
@@ -98,6 +108,7 @@ async def test_verified_push_marks_and_starts_the_refresh(monkeypatch) -> None:
     assert response.status_code == 202
     mark.assert_awaited_once()
     start.assert_awaited_once_with(source_id)
+    assert order == ["commit", "start"]
 
 
 def test_event_ids_cover_push_repository_and_installation() -> None:

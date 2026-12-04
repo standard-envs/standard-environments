@@ -39,3 +39,19 @@ async def test_a_refresh_without_an_event_runs_one_pass(monkeypatch) -> None:
     await RepoSnapshotWorkflow().run("source-1")
 
     assert len(calls) == 1
+
+
+async def test_the_workflow_asks_for_the_registered_activity(monkeypatch) -> None:
+    """The activity name the workflow asks for is the one the worker registers."""
+    names: list[str] = []
+
+    async def record(name, *_args, **_kwargs):
+        """Record the activity name the workflow asks for."""
+        names.append(name)
+        return None
+
+    monkeypatch.setattr(repo_snapshot.workflow, "execute_activity", record)
+
+    await RepoSnapshotWorkflow().run("source-1")
+
+    assert names == ["repo_snapshot_refresh"]

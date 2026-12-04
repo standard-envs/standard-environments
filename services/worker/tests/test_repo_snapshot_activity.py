@@ -1,4 +1,4 @@
-"""A snapshot refresh for a source that is gone stops instead of retrying."""
+"""A snapshot refresh reads and commits a source, and stops when it is gone."""
 
 from __future__ import annotations
 
@@ -13,26 +13,65 @@ from ge_worker.repo_imports import RepoImportActivities
 
 
 @asynccontextmanager
-async def _sessions():
-    """A sessionmaker whose one session commits nothing this test asserts."""
+async def _github_app():
+    """The App the activity would open; no GitHub call happens."""
+    yield object()
+
+
+def test_the_import_activities_register_the_snapshot_refresh() -> None:
+    """The worker serves the activity name the workflow asks for."""
+    activities = RepoImportActivities(lambda: None, object(), None)  # type: ignore[arg-type]
+
+    names = [fn.__temporal_activity_definition.name for fn in activities.all()]
+
+    assert "repo_snapshot_refresh" in names
+
+
+async def test_a_configured_refresh_reads_and_commits_the_source(monkeypatch) -> None:
+    """The activity loads the source, stores its sets and commits."""
+    source = SimpleNamespace(source_id="source-1")
     session = SimpleNamespace(commit=AsyncMock())
-    yield session
+
+    @asynccontextmanager
+    async def sessions():
+        """The activity's one session."""
+        yield session
+
+    load = AsyncMock(return_value=source)
+    read = AsyncMock()
+    monkeypatch.setattr(
+        RepoImportActivities, "_github_app", lambda _self: _github_app()
+    )
+    monkeypatch.setattr(repo_imports, "load_repo_source_by_id", load)
+    monkeypatch.setattr(repo_imports, "read_sets", read)
+    activities = RepoImportActivities(sessions, object(), object())  # type: ignore[arg-type]
+
+    await activities.snapshot(str(uuid4()))
+
+    load.assert_awaited_once()
+    read.assert_awaited_once()
+    session.commit.assert_awaited_once()
 
 
 async def test_a_refresh_for_a_disconnected_source_returns_quietly(monkeypatch) -> None:
     """A deletion between the event and the read is nothing to refresh, not a retry."""
+    session = SimpleNamespace(commit=AsyncMock())
 
     @asynccontextmanager
-    async def github_app():
-        """The App the activity would open; no GitHub call happens."""
-        yield object()
+    async def sessions():
+        """The activity's one session."""
+        yield session
 
-    monkeypatch.setattr(RepoImportActivities, "_github_app", lambda _self: github_app())
+    monkeypatch.setattr(
+        RepoImportActivities, "_github_app", lambda _self: _github_app()
+    )
     monkeypatch.setattr(
         repo_imports,
         "load_repo_source_by_id",
         AsyncMock(side_effect=RepoSourceNotFound("gone")),
     )
-    activities = RepoImportActivities(_sessions, object(), object())  # type: ignore[arg-type]
+    activities = RepoImportActivities(sessions, object(), object())  # type: ignore[arg-type]
 
     await activities.snapshot(str(uuid4()))
+
+    session.commit.assert_not_awaited()

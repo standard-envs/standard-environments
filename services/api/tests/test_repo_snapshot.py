@@ -27,9 +27,13 @@ def _source() -> SimpleNamespace:
     )
 
 
+#: A commit as `GithubApp.head_commit` returns it, the shape production stores.
+COMMIT = "a" * 40
+
+
 def _reports() -> list[ManifestReport]:
     """One found eval set at a commit."""
-    return [ManifestReport("found", "abc123", path="evals/one/se.toml")]
+    return [ManifestReport("found", COMMIT, path="evals/one/se.toml")]
 
 
 def _session(rowcount: int = 1) -> SimpleNamespace:
@@ -38,6 +42,25 @@ def _session(rowcount: int = 1) -> SimpleNamespace:
         flush=AsyncMock(),
         execute=AsyncMock(return_value=SimpleNamespace(rowcount=rowcount)),
     )
+
+
+class _RaceSession:
+    """A session whose update lands only while the row's marker still matches."""
+
+    def __init__(self, stale_at: datetime | None) -> None:
+        """Start with *stale_at* as the row's persisted marker."""
+        self.persisted_stale_at = stale_at
+        self.flush = AsyncMock()
+        self.executed = 0
+
+    async def execute(self, statement) -> SimpleNamespace:  # noqa: ANN001
+        """Compare the update's marker with the row's, as the database would."""
+        self.executed += 1
+        marker = statement.compile().params["snapshot_stale_at_1"]
+        if marker != self.persisted_stale_at:
+            return SimpleNamespace(rowcount=0)
+        self.persisted_stale_at = None
+        return SimpleNamespace(rowcount=1)
 
 
 @pytest.mark.anyio
@@ -51,7 +74,7 @@ async def test_default_branch_read_stores_the_snapshot(monkeypatch) -> None:
 
     assert source.snapshot == {
         "status": "found",
-        "commit": "abc123",
+        "commit": COMMIT,
         "reason": None,
         "sets": [
             {
@@ -84,7 +107,8 @@ async def test_explicit_ref_read_stores_nothing(monkeypatch) -> None:
 @pytest.mark.anyio
 async def test_a_superseded_read_keeps_the_newer_snapshot(monkeypatch) -> None:
     """A conditional write that lost the marker race publishes nothing."""
-    source, session = _source(), _session(rowcount=0)
+    source = _source()
+    session = _RaceSession(source.snapshot_stale_at)
     newer = datetime(2026, 12, 4, 12, 5, tzinfo=UTC)
     newer_snapshot = {"status": "found", "commit": "newer", "sets": []}
     source.snapshot = newer_snapshot
@@ -92,6 +116,7 @@ async def test_a_superseded_read_keeps_the_newer_snapshot(monkeypatch) -> None:
     async def read(*_args, **_kwargs):
         """Mark the row stale, as a webhook committing mid-read would."""
         source.snapshot_stale_at = newer
+        session.persisted_stale_at = newer
         return _reports()
 
     monkeypatch.setattr(repo_sources, "authorize_source", AsyncMock(return_value="t"))
@@ -101,15 +126,15 @@ async def test_a_superseded_read_keeps_the_newer_snapshot(monkeypatch) -> None:
 
     assert source.snapshot is newer_snapshot
     assert source.snapshot_stale_at == newer
-    session.execute.assert_awaited_once()
+    assert session.executed == 1
     session.flush.assert_awaited_once()
 
 
 def test_one_rule_decides_the_headline_and_the_reason() -> None:
     """One set keeps its reason; several keep the first found set's or the first's."""
-    missing = ManifestReport("missing", "abc", reason="no se.toml", path="a/se.toml")
-    found = ManifestReport("found", "abc", path="b/se.toml")
-    invalid = ManifestReport("invalid", "abc", reason="bad toml", path="c/se.toml")
+    missing = ManifestReport("missing", COMMIT, reason="no se.toml", path="a/se.toml")
+    found = ManifestReport("found", COMMIT, path="b/se.toml")
+    invalid = ManifestReport("invalid", COMMIT, reason="bad toml", path="c/se.toml")
 
     assert headline_of([missing]) == Headline(missing, "no se.toml")
     assert headline_of([missing, found]) == Headline(found, None)
