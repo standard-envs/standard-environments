@@ -1136,7 +1136,6 @@ def test_an_interrupt_kills_the_probe_the_terminal_cannot_reach(
         "    time.sleep(60)\n"
         "    os._exit(0)\n"
         "os.write(fd, f'{os.getpid()}\\n'.encode())\n"
-        "os.close(fd)\n"
         "time.sleep(60)\n",
     )
     env = {
@@ -1186,10 +1185,10 @@ def test_an_interrupt_kills_the_probe_the_terminal_cannot_reach(
         proc.wait(timeout=5)
         if target == "supervisor":
             assert proc.returncode > 128
+        # At EOF every pipe holder has exited (the shell, perl, the leader, its child).
+        # Whether PID 1 has reaped the orphaned leader yet is not checked (STA-366).
         readable, _, _ = select.select([read_fd], [], [], 5)
         assert readable and os.read(read_fd, 1) == b""
-        with pytest.raises(ProcessLookupError):
-            os.kill(leader, 0)
     finally:
         if write_fd >= 0:
             os.close(write_fd)
