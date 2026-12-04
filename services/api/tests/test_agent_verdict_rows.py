@@ -211,7 +211,9 @@ async def test_every_column_a_deferred_verdict_reads_is_watched(monkeypatch) -> 
     monkeypatch.setattr(agents_service, "native_agent_definitions", _native_definitions)
     monkeypatch.setattr(agents_service, "user_facing_launch_options", lambda _name: ())
 
-    await viewer_verdicts(_ReadsOnly(), _reads(), "viewer", Role.CONTRIBUTOR)
+    await viewer_verdicts(
+        _ReadsOnly(), _reads(), "viewer", Role.CONTRIBUTOR, endpoints=endpoints
+    )
 
     # Keys never change in place; insert and delete cover them. A relay's heartbeat
     # marks only through the revival trigger.
@@ -240,7 +242,7 @@ async def test_both_contexts_read_the_roster_as_the_router_does(monkeypatch) -> 
             for name in ("aider", "codex")
         ]
 
-    async def catalog(_session, *, user_id):
+    async def catalog(_session, *, user_id, endpoints):
         """The viewer's self-hosted models."""
         return self_hosted
 
@@ -248,8 +250,10 @@ async def test_both_contexts_read_the_roster_as_the_router_does(monkeypatch) -> 
     monkeypatch.setattr(rows_service, "endpoint_catalog", catalog)
     reads = _reads()
 
-    built = await viewer_verdicts(object(), reads, "viewer", Role.CONTRIBUTOR)
-    await viewer_verdicts(object(), reads, "owner", Role.ADMIN)
+    built = await viewer_verdicts(
+        object(), reads, "viewer", Role.CONTRIBUTOR, endpoints=[]
+    )
+    await viewer_verdicts(object(), reads, "owner", Role.ADMIN, endpoints=[])
 
     assert [(call["plugin_picks"], call["user_id"]) for call in calls] == [
         (False, "viewer"),
@@ -354,7 +358,7 @@ async def test_only_self_hosted_trial_rows_ask_for_a_reprobe(monkeypatch) -> Non
             for name, proven in (("aider", True), ("codex", False))
         ]
 
-    async def catalog(_session, *, user_id):
+    async def catalog(_session, *, user_id, endpoints):
         """No self-hosted models: the stale endpoint dropped out."""
         return None
 
@@ -363,11 +367,13 @@ async def test_only_self_hosted_trial_rows_ask_for_a_reprobe(monkeypatch) -> Non
     gateway_down = replace(_reads(), gateway_available=False)
 
     due = await viewer_verdicts(
-        object(), _reads(), "viewer", Role.CONTRIBUTOR, reprobe=True
+        object(), _reads(), "viewer", Role.CONTRIBUTOR, endpoints=[], reprobe=True
     )
-    quiet = await viewer_verdicts(object(), _reads(), "viewer", Role.CONTRIBUTOR)
+    quiet = await viewer_verdicts(
+        object(), _reads(), "viewer", Role.CONTRIBUTOR, endpoints=[]
+    )
     unrouted = await viewer_verdicts(
-        object(), gateway_down, "viewer", Role.CONTRIBUTOR, reprobe=True
+        object(), gateway_down, "viewer", Role.CONTRIBUTOR, endpoints=[], reprobe=True
     )
 
     assert [(row.context, row.harness) for row in due if row.reprobe_due] == [
@@ -843,7 +849,7 @@ async def test_a_stale_public_endpoint_stores_the_reprobe_flag(
     now = datetime.now(UTC)
     asked: list[bool] = []
 
-    async def built(_session, _reads, _user_id, _role, *, reprobe=False):
+    async def built(_session, _reads, _user_id, _role, *, endpoints, reprobe=False):
         """One self-hosted trial row carrying the flag it was asked to build with."""
         asked.append(reprobe)
         return [VerdictRow("trial", "aider", 0, {"state": "unavailable"}, reprobe)]
@@ -877,6 +883,33 @@ async def test_a_stale_public_endpoint_stores_the_reprobe_flag(
     for insert in inserts:
         sql = str(insert.compile(dialect=postgresql.dialect()))
         assert "reprobe_due = excluded.reprobe_due" in sql
+
+
+async def test_a_rebuild_reads_the_viewers_endpoints_once(monkeypatch) -> None:
+    """The self-hosted catalog, the re-probe flag and the deadline share one read of
+    the viewer's endpoints and their models."""
+    now = datetime.now(UTC)
+    listed: list[str] = []
+
+    async def endpoints(_session, *, user_id):
+        """One live public endpoint, counting each read."""
+        listed.append(user_id)
+        return [_endpoint(EndpointAccess.PUBLIC_URL, timedelta(minutes=5), at=now)]
+
+    async def nothing(_session, **_kwargs):
+        """No credentials and no roster rows."""
+        return []
+
+    monkeypatch.setattr(rows_service, "list_endpoints", endpoints)
+    monkeypatch.setattr(endpoints_service, "list_endpoints", endpoints)
+    monkeypatch.setattr(rows_service, "list_credentials", nothing)
+    monkeypatch.setattr(rows_service, "list_agent_roster", nothing)
+    version = uuid4()
+    session = _rebuild_session("contributor", version, [])
+
+    assert await rebuild_viewer(session, _reads(), "viewer", version, now=now) is True
+
+    assert listed == ["viewer"]
 
 
 async def test_a_deleted_account_writes_nothing(monkeypatch) -> None:

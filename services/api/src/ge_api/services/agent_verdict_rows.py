@@ -328,6 +328,7 @@ async def viewer_verdicts(
     user_id: str,
     role: Role,
     *,
+    endpoints: Sequence[Any],
     reprobe: bool = False,
 ) -> list[VerdictRow]:
     """Both contexts' rows as `GET /agents?defer_models=true` serialises them; with
@@ -335,7 +336,7 @@ async def viewer_verdicts(
     owner_keys = may_spend_owner_keys(
         Principal(user_id=user_id, role=role), reads.settings
     )
-    self_hosted = await endpoint_catalog(session, user_id=user_id)
+    self_hosted = await endpoint_catalog(session, user_id=user_id, endpoints=endpoints)
     built: list[VerdictRow] = []
     for context, plugin_picks in CONTEXTS:
         # Review (#3419, "bound credential fan-out"), shown invalid: Code rule 12 bars
@@ -438,6 +439,7 @@ async def rebuild_viewer(
         reads,
         user_id,
         Role(role),
+        endpoints=endpoints,
         reprobe=any(reprobe_candidate(endpoint) for endpoint in endpoints),
     )
     deadline = verdict_deadline(

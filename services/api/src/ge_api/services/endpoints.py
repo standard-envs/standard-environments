@@ -9,7 +9,7 @@ import logging
 import secrets as _secrets
 import socket
 import weakref
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -2295,10 +2295,16 @@ def judge_sampling(
 
 
 async def endpoint_catalog(
-    session: AsyncSession, *, user_id: str, judge_only: bool = False
+    session: AsyncSession,
+    *,
+    user_id: str,
+    judge_only: bool = False,
+    endpoints: Sequence[ModelEndpoint] | None = None,
 ) -> ModelCatalog:
-    """The user's connected self-hosted models as one provider catalog."""
-    endpoints = await list_endpoints(session, user_id=user_id)
+    """The user's connected self-hosted models as one provider catalog, from
+    *endpoints* when the caller has already listed them."""
+    if endpoints is None:
+        endpoints = await list_endpoints(session, user_id=user_id)
     models: list[CatalogModel] = []
     # The aggregate is only as fresh as the oldest probe that contributed.
     oldest: datetime | None = None
