@@ -147,6 +147,8 @@ export const pipelineRunsArgs = z.strictObject({limit: z.int().positive(), start
 // applies whole commits in order and a campaign's key is rewritten in the commit that changes its rule, so a trailing replica gives a
 // campaign with the key it held at that commit, never later rows under an earlier key. The endpoint's ids filtered rows of this same
 // replica, and an open view was asked again only every 5 s.
+/** Page-size maximum matching `ApiSettings.max_page_size` (2026-08-26, `settings.py`). */
+const MAX_MEMBER_PAGE_SIZE = 500;
 /** One canonical benchmark's members: keyset by ordinal, REST's filters in the query. */
 const canonicalTaskArgs = z.object({
   datasetId: lowerUuid,
@@ -155,7 +157,7 @@ const canonicalTaskArgs = z.object({
   // (settings.py), the recorded page, not a new cap. Zero refuses past it
   // and REST clamps. Zero does not load ApiSettings, so a GE_API_* override
   // stays on the API process and the literal stays here.
-  limit: z.number().int().min(1).max(500).default(50),
+  limit: z.number().int().min(1).max(MAX_MEMBER_PAGE_SIZE).default(50),
   q: z.string().trim().min(1).optional(),
   domain: z.string().trim().min(1).optional(),
   category: z.string().trim().min(1).optional(),
@@ -171,16 +173,16 @@ const canonicalTaskRows = (args: z.output<typeof canonicalTaskArgs>, keys: strin
   if (args.category) rows = rows.where('category', args.category);
   return keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows;
 };
-/** One custom benchmark's members: keyset by ordinal, bounded by `max_page_size` (500). */
+/** One custom benchmark's members: keyset by ordinal, sharing `MAX_MEMBER_PAGE_SIZE`. */
 const customMemberArgs = z.object({
   benchmarkId: lowerUuid,
   after: z.number().int().nonnegative().optional(),
-  limit: z.number().int().min(1).max(500).default(50),
+  limit: z.number().int().min(1).max(MAX_MEMBER_PAGE_SIZE).default(50),
 }).strict();
-/** Visible-page member task documents: only the requested task ids on one benchmark. */
+/** Visible-page member task documents: requested task ids on one benchmark, no extra cap. */
 const customMemberDocumentsArgs = z.object({
   benchmarkId: lowerUuid,
-  taskIds: z.array(lowerUuid).min(1).max(500),
+  taskIds: z.array(lowerUuid).min(1),
 }).strict();
 /** Custom benchmark member rows gated by both benchmark read keys and task visibility keys. */
 const customMemberRows = (args: z.output<typeof customMemberArgs>, keys: string[] | undefined) => {
