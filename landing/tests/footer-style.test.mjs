@@ -185,6 +185,14 @@ test("a nested rule and a statement at-rule leave each rule's selector and decla
   assert.deepEqual(footerReach(buttonAim, nested, [page]), ["x.html: footer a", "x.html: :is(footer nav) a:hover", 'x.html: :is(footer nav) a[title="&"]']);
 });
 
+/** Checks a keyframe stop is never reported: footerReach skips a percentage stop, which linkedom cannot match, and a `from` or `to`
+ * stop matches no footer element, since linkedom reads it as an element name. */
+test("a keyframe stop styles no footer element and is not reported", () => {
+  const page = ["x.html", '<html><body><footer><nav><a href="/x">x</a></nav></footer></body></html>'];
+  const css = "@keyframes pulse { 0% { padding: 4px } 50%, to { background: var(--button) } from { padding: 2px } }";
+  assert.deepEqual(footerReach(buttonAim, css, [page]), []);
+});
+
 /** Checks harborValue on values the built styles may not contain: each way a value can show Harbor and each it does not. */
 test("a style value names Harbor only when the text it shows does", () => {
   // `--label` reaches `--brand` through a `var()`; `--front` and `--end` each hold half the name; `--plain` shows other text; `--loop` reads itself.

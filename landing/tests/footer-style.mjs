@@ -174,11 +174,11 @@ function inSomeState(selector) {
   return out;
 }
 
-/** Tells whether a selector, its link states already rewritten, adds no text and draws no box: a keyframe stop, or a selector naming a
- * pseudo-element left after `inSomeState` (::selection, ::backdrop) or `:first-line`; a `::` inside its strings is text. */
+/** Tells whether a selector, its link states already rewritten, adds no text and draws no box: a percentage keyframe stop, or a
+ * selector naming a pseudo-element left after `inSomeState` (::selection, ::backdrop) or `:first-line`; a `::` inside its strings is text. */
 function skipped(selector) {
   const words = tokens(selector).filter(meaningful);
-  if (words.length === 1 && (words[0][0] === TokenType.Percentage || /^(from|to)$/.test(nameOf(words[0])))) return true;
+  if (words.length === 1 && words[0][0] === TokenType.Percentage) return true;
   return words.some(/** Finds a pseudo-element or `:first-line`. */ ([type], i) => type === TokenType.Colon && (words[i + 1]?.[0] === TokenType.Colon || /^first-(line|letter)$/.test(nameOf(words[i + 1]))));
 }
 
