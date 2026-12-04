@@ -83,6 +83,23 @@ def test_a_malformed_jobs_response_is_unknown_too(
 
 
 @pytest.mark.parametrize(
+    "body",
+    ["[{}]", '[{"jobs": [null]}]', '[{"jobs": [{"name": "build"}]}]'],
+    ids=["missing jobs", "null job", "job without status"],
+)
+def test_valid_json_of_the_wrong_shape_is_unknown(
+    body: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Valid JSON missing keys or holding null items is unknown, not a crash."""
+    monkeypatch.setattr(
+        deploy_decide,
+        "_gh",
+        lambda *args, **kwargs: subprocess.CompletedProcess([], 0, body, ""),
+    )
+    assert deploy_decide._build_job_waiting("repos/o/r/actions/runs/1") is None
+
+
+@pytest.mark.parametrize(
     ("jobs", "waiting"),
     [
         ([{"name": "build", "status": "queued"}], True),
