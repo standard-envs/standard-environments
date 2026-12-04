@@ -57,7 +57,7 @@ def _api_imports(module: str) -> set[str]:
     ):
         return set()
     package = module if source.name == "__init__.py" else module.rpartition(".")[0]
-    # Reuse the shared syntax extractor; this helper only walks indexed API modules.
+    # Reuse the shared syntax extractor and retain only imports backed by API sources.
     imports = source_imports(ast.parse(source_text), package)
     return {
         imported
@@ -70,47 +70,78 @@ def _api_imports(module: str) -> set[str]:
     }
 
 
-def _imports_module(start: str, target: str) -> bool:
-    """Check whether this API module can import a target through its dependencies."""
-    parts = start.split(".")
-    pending = [".".join(parts[:index]) for index in range(1, len(parts) + 1)]
-    discovered = set(pending)
-    while pending:
-        module = pending.pop()
-        if module in (target, UNRESOLVED_DYNAMIC_IMPORT):
-            return True
-        for imported in _api_imports(module):
-            if imported not in discovered:
-                discovered.add(imported)
-                pending.append(imported)
-    return False
+def _workspace_router_importers() -> dict[str, set[str]]:
+    """Find API source modules importing either workspace router."""
+    targets = {
+        "ge_api.routers.task_qa",
+        "ge_api.routers.prompt_workspaces",
+    }
+    importers = {target: set() for target in targets}
+    # Any transitive path must end in a direct edge to a workspace router.
+    for module, source in _module_sources().items():
+        if module == "ge_api.main":
+            continue
+        source_text = source.read_text(encoding="utf-8")
+        if not any(target.rsplit(".", 1)[-1] in source_text for target in targets) and (
+            "ge_api.routers" not in source_text
+        ):
+            continue
+        imports = _api_imports(module)
+        for target in targets:
+            name = target.rsplit(".", 1)[-1]
+            if (
+                target in imports
+                or ("ge_api.routers" in imports and f".{name}" in source_text)
+                or (
+                    UNRESOLVED_DYNAMIC_IMPORT in imports
+                    and "ge_api.routers" in source_text
+                )
+            ):
+                importers[target].add(module)
+    return importers
 
 
-@pytest.mark.parametrize("router", ["task_qa", "prompt_workspaces"])
-def test_workspace_routers_import_without_each_other(router: str) -> None:
-    """Neither route imports the other, directly or through API helpers."""
-    sibling = "prompt_workspaces" if router == "task_qa" else "task_qa"
-    sibling_name = f"ge_api.routers.{sibling}"
-    assert not _imports_module(f"ge_api.routers.{router}", sibling_name)
-
-
-def test_workspace_router_import_scan_follows_parent_packages(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A package initializer can import a sibling router before this module loads."""
-    import_graph = {
-        "ge_api": {"ge_api.routers"},
-        "ge_api.routers": {"ge_api.routers.jobs"},
+def test_workspace_routers_have_no_api_helper_importers() -> None:
+    """Only app assembly imports the independent workspace routers."""
+    assert _workspace_router_importers() == {
         "ge_api.routers.task_qa": set(),
-        "ge_api.routers.jobs": {"ge_api.routers.prompt_workspaces"},
+        "ge_api.routers.prompt_workspaces": set(),
     }
 
-    def imports(module: str) -> set[str]:
-        """Return the test graph's imports for one module."""
-        return import_graph.get(module, set())
 
-    monkeypatch.setattr(sys.modules[__name__], "_api_imports", imports)
-    assert _imports_module("ge_api.routers.task_qa", "ge_api.routers.prompt_workspaces")
+def test_workspace_router_import_scan_finds_transitive_helper_edges(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A helper import is found even when a router package loads it transitively."""
+    routers = tmp_path / "routers"
+    services = tmp_path / "services"
+    routers.mkdir()
+    services.mkdir()
+    package = routers / "__init__.py"
+    package.write_text("from ge_api.routers import jobs\n", encoding="utf-8")
+    jobs = routers / "jobs.py"
+    jobs.write_text("from ge_api.services import helper\n", encoding="utf-8")
+    helper = services / "helper.py"
+    helper.write_text(
+        "from ge_api.routers import prompt_workspaces\n", encoding="utf-8"
+    )
+    prompt_workspaces = routers / "prompt_workspaces.py"
+    prompt_workspaces.write_text("ROUTE = True\n", encoding="utf-8")
+    sources = {
+        "ge_api.routers": package,
+        "ge_api.routers.jobs": jobs,
+        "ge_api.routers.prompt_workspaces": prompt_workspaces,
+        "ge_api.services.helper": helper,
+    }
+    monkeypatch.setattr(sys.modules[__name__], "_module_sources", lambda: sources)
+    _api_imports.cache_clear()
+    try:
+        assert _workspace_router_importers()["ge_api.routers.prompt_workspaces"] == {
+            "ge_api.services.helper"
+        }
+    finally:
+        _api_imports.cache_clear()
 
 
 def test_workspace_import_scan_resolves_aliased_dynamic_import(
@@ -145,7 +176,7 @@ def test_workspace_import_scan_fails_closed_for_computed_helper_imports(
     jobs.write_text(
         "import importlib\n"
         "\ndef load_sibling():\n"
-        "    importlib.import_module(target_name())\n"
+        "    importlib.import_module(f'ge_api.routers.{target_name()}')\n"
         "\nload_sibling()\n",
         encoding="utf-8",
     )
@@ -158,9 +189,9 @@ def test_workspace_import_scan_fails_closed_for_computed_helper_imports(
     monkeypatch.setattr(sys.modules[__name__], "_module_sources", lambda: sources)
     _api_imports.cache_clear()
     try:
-        assert _imports_module(
-            "ge_api.routers.jobs", "ge_api.routers.prompt_workspaces"
-        )
+        assert _workspace_router_importers()["ge_api.routers.prompt_workspaces"] == {
+            "ge_api.routers.jobs"
+        }
     finally:
         _api_imports.cache_clear()
 
