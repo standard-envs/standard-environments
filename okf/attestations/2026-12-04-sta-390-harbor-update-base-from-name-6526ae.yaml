@@ -26,3 +26,10 @@
   status: pass
   method: "Re-read the base-rule paragraph, the update <tag> paragraph, the update table row and the sources list against scripts/harbor_branches.py (declared_base, _AT_COMMIT) and begin in scripts/harbor_update.py after review round 2; did not re-read the rest of the runbook"
   details: "The base rule now requires an upstream branch to hold the base, at- names carry the full commit, update <tag> is release-only in the table, and scripts/harbor_branches.py is a source"
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-390-harbor-update-base-from-name"
+  at: "2026-12-04T23:06:25.097457Z"
+  kind: reread
+  status: pass
+  method: "Re-read the base-rule and fetch paragraph against ensure_upstream and declared_base in scripts/harbor_branches.py after the withdrawn-tag fix; did not re-read the rest of the runbook"
+  details: "The fetch now drops branches upstream deleted, and the runbook says a withdrawn tag stays in the checkout and its base is trusted only while an upstream branch holds it"
