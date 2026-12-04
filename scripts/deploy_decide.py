@@ -150,23 +150,30 @@ def _build_notice(message: str, summary: Path) -> None:
 
 
 def _gh(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-    """Run `gh` through the retry helper, replaying its retry notices on stderr."""
+    """Run `gh` through the retry helper; on failure, print its stderr too."""
     done = subprocess.run(
         [str(RETRY_NETWORK), "gh", *args], check=False, capture_output=True, text=True
     )
     for line in done.stderr.splitlines():
-        if line.startswith(RETRY_NOTICE):
+        if done.returncode or line.startswith(RETRY_NOTICE):
             print(line, file=sys.stderr)
     if check:
         done.check_returncode()
     return done
 
 
-def _build_job_waiting(run_endpoint: str) -> bool:
-    """Whether the latest attempt's Beast job is queued or has no job record yet."""
-    pages = json.loads(
-        _gh("api", f"{run_endpoint}/jobs?filter=latest", "--paginate", "--slurp").stdout
-    )
+def _build_job_waiting(run_endpoint: str) -> bool | None:
+    """Whether the latest attempt's Beast job is queued or absent; None when its jobs
+    could not be read, leaving that run uncancelled rather than failing admission."""
+    try:
+        done = _gh("api", f"{run_endpoint}/jobs?filter=latest", "--paginate", "--slurp")
+    except subprocess.CalledProcessError:
+        print(
+            f"Could not read the jobs of {run_endpoint}; leaving it running.",
+            file=sys.stderr,
+        )
+        return None
+    pages = json.loads(done.stdout)
     return all(
         job["name"] != "build" or job["status"] == "queued"
         for page in pages
@@ -207,7 +214,17 @@ def _cancel_older_builds(
                     continue
                 seen.add(run_id)
                 run_endpoint = f"repos/{repository}/actions/runs/{run_id}"
-                if not _build_job_waiting(run_endpoint):
+                waiting = _build_job_waiting(run_endpoint)
+                if waiting is None:
+                    _build_notice(
+                        f"Could not read the jobs of Build images {title[1]} "
+                        f"https://github.com/{repository}/actions/runs/{run_id}; "
+                        "left running; Deploy still refuses a commit a newer release "
+                        "contains.",
+                        summary,
+                    )
+                    continue
+                if not waiting:
                     continue
                 result = _request_build_cancel(run_endpoint)
                 if result.returncode and "(HTTP 409)" not in result.stderr:
