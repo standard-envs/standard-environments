@@ -4,6 +4,13 @@ import { before, test } from "node:test";
 import { buildSite, readBuilt } from "./build-fixture.mjs";
 
 let site;
+
+/** Whether *anchor* carries *token* in its class attribute. */
+function hasClass(anchor, token) {
+  const found = anchor.match(/\bclass="([^"]*)"/);
+  return found !== null && found[1].split(/\s+/).includes(token);
+}
+
 before(/** Builds the public site once for the policy checks. */ () => {
   site = buildSite("security-policy");
   assert.equal(site.status, 0, site.log);
@@ -17,14 +24,14 @@ test("the security policy is built at /security-policy/ with its sections and re
   const toc = html.match(/<nav\b[^>]*aria-labelledby="policy-toc-heading"[^>]*>[\s\S]*?<\/nav>/)?.[0] ?? "";
   assert.ok(toc, "security policy table of contents was not built");
   for (const [anchor] of toc.matchAll(/<a\b[^>]*>/g)) {
-    assert.ok(/class="button"/.test(anchor), "table of contents links are not visibly styled as buttons");
+    assert.ok(hasClass(anchor, "button"), "table of contents links are not visibly styled as buttons");
   }
   const prose = html.match(/<div class="prose"[^>]*>[\s\S]*?<\/div>/)?.[0] ?? "";
   assert.ok(prose, "security policy body was not built");
   let hasReportLink = false;
   let hasContactLink = false;
   for (const [anchor] of prose.matchAll(/<a\b[^>]*>/g)) {
-    assert.ok(/class="button"/.test(anchor), "policy body links are not visibly styled as buttons");
+    assert.equal(hasClass(anchor, "button"), false, "a policy paragraph styles a link as a button");
     hasReportLink ||= /href="mailto:info@standardenvs\.com"/.test(anchor);
     hasContactLink ||= /href="\/contact\/"/.test(anchor);
   }

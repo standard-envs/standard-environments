@@ -1,0 +1,18 @@
+- note: "okf/runbooks/agent-and-review.md"
+  by: "agent8/sta-354-inline-links"
+  at: "2026-12-03T23:44:26.228607Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched agent-and-review.md, pre-push-reviews.md, and main-vm.md for UI rule 1, text link, and button styling. The first two had no match and were not read. main-vm.md's footer sentence still calls the footer the one exception; that file was not edited because the approved plan leaves it to #3170, and the rest of the note was not read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "agent8/sta-354-inline-links"
+  at: "2026-12-03T23:44:26.228607Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched agent-and-review.md, pre-push-reviews.md, and main-vm.md for UI rule 1, text link, and button styling. The first two had no match and were not read. main-vm.md's footer sentence still calls the footer the one exception; that file was not edited because the approved plan leaves it to #3170, and the rest of the note was not read."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent8/sta-354-inline-links"
+  at: "2026-12-03T23:44:26.228607Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched agent-and-review.md, pre-push-reviews.md, and main-vm.md for UI rule 1, text link, and button styling. The first two had no match and were not read. main-vm.md's footer sentence still calls the footer the one exception; that file was not edited because the approved plan leaves it to #3170, and the rest of the note was not read."
