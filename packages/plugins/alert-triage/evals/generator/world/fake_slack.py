@@ -23,6 +23,8 @@ FORM = "application/x-www-form-urlencoded"
 JSON_ARGUMENTS = ("blocks", "attachments")
 
 
+# Each task's copy of this file is checked byte for byte against a fresh `generate.py` run (`test_eval_generate`),
+# so the tests of this source cover the copies too.
 def _arguments(call: Call) -> tuple[dict[str, Any], str]:
     """A call's arguments without `token`, and a form body's `token`; a JSON body's `token` is never read."""
     if call.headers.get("content-type", "").partition(";")[0].strip().lower() != FORM:
