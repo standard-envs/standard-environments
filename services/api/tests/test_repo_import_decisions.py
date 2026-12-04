@@ -195,17 +195,22 @@ class _Store:
         return digest in self.present
 
 
+def _pointed(path: str, digest: str) -> TreeEntry:
+    """A file a pointer expanded, whose sha is its content-store digest."""
+    return TreeEntry(path, "100644", "blob", digest, 4)
+
+
 async def test_a_missing_pointed_archive_is_refused() -> None:
     """An archive the store lost is refused by path and sha."""
-    entry = _file("bundle.tar", 4)
+    entry = _pointed("bundle.tar", "sha256:" + "ab" * 32)
     with pytest.raises(ValueError, match="bundle.tar"):
         await _archives_exist(_Store(set()), {entry.path: entry})
 
 
 async def test_a_present_archive_and_a_regular_file_are_kept() -> None:
     """A regular file is not an archive check, and a stored archive passes."""
-    archive = _file("bundle.tar", 4)
-    regular = TreeEntry("readme.txt", "100644", "blob", "c" * 40, 4)
+    archive = _pointed("bundle.tar", "sha256:" + "ab" * 32)
+    regular = _pointed("readme.txt", "sha256:" + "cd" * 32)
     await _archives_exist(
         _Store({archive.sha}), {archive.path: archive, regular.path: regular}
     )
@@ -315,7 +320,11 @@ async def test_a_pending_folder_is_failed_with_the_reason() -> None:
 async def test_a_finished_folder_is_not_failed_again() -> None:
     """A task that is not pending keeps its state."""
     row = RepoImportTask(
-        import_id=uuid4(), path="evals/one", tree_sha=COMMIT, state="done"
+        import_id=uuid4(),
+        path="evals/one",
+        tree_sha=COMMIT,
+        state="done",
+        task_id=uuid4(),
     )
     await fail_task(_Task(row), row.import_id, row.path, "late")
     assert row.state == "done"

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
+from typing import IO
 from uuid import uuid4
 
 import pytest
@@ -60,6 +62,12 @@ class _Store:
 
     async def put_bytes(self, data: bytes) -> StoredObject:
         """Keep *data* and name it with a fixed digest."""
+        self.data = data
+        return StoredObject(digest=DIGEST, size_bytes=len(data))
+
+    async def put_stream(self, reader: IO[bytes], *, size: int) -> StoredObject:
+        """Read a streamed body off the loop and keep those bytes."""
+        data = await asyncio.to_thread(reader.read, size)
         self.data = data
         return StoredObject(digest=DIGEST, size_bytes=len(data))
 
@@ -144,9 +152,24 @@ async def test_a_blob_is_verified_only_when_its_hash_matches() -> None:
     copied = await copy_blob(match, _Git((data,)), "token", "example/repo", matched)
     assert copied.verified is True
     assert match.data == data
-    # Review note (github-actions, PR 3453): a blob over the small-object size is
-    # handed to `stream_into`, which has its own tests. This test owns the bytes
-    # `copy_blob` stores on the small path, and whether their hash matches.
+
+
+async def test_a_blob_over_the_small_object_size_is_streamed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A larger blob is stored from the stream, and its hash still decides."""
+    monkeypatch.setattr("ge_api.services.repo_blobs.SMALL_OBJECT_BYTES", 4)
+    data = b"12345"
+    store = _Store()
+    copied = await copy_blob(
+        store,
+        _Git((data,)),
+        "token",
+        "example/repo",
+        _entry("readme.txt", len(data), git_blob(data)),
+    )
+    assert copied.verified is True
+    assert store.data == data
 
 
 async def test_a_credential_scan_flags_the_copy() -> None:

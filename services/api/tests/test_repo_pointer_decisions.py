@@ -63,12 +63,13 @@ async def test_no_digests_allow_nothing() -> None:
 async def test_a_kept_pointer_of_no_bytes_is_not_a_pointer() -> None:
     """Size 0 is empty bytes, so a store that holds a real pointer is not read."""
     body = b'manifest = "sha256:' + b"ab" * 32 + b'"\n'
+    git_sha = "ab" * 20
     digest = "sha256:" + "ef" * 32
     storage = _Bytes({digest: body})
-    entry = TreeEntry(f"vendor{POINTER_SUFFIX}", "100644", "blob", digest, 1)
+    entry = TreeEntry(f"vendor{POINTER_SUFFIX}", "100644", "blob", git_sha, 0)
     stored = StoredObject(digest=digest, size_bytes=0)
     with pytest.raises(ValueError, match="not a content-store pointer"):
-        await parse_kept_pointers(storage, [entry], {digest: stored})
+        await parse_kept_pointers(storage, [entry], {git_sha: stored})
 
 
 async def test_an_unallowed_manifest_and_a_missing_one_refuse_alike() -> None:
