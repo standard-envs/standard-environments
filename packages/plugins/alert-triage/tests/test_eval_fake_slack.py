@@ -211,6 +211,17 @@ def test_a_form_body_is_refused_for_the_same_reasons_a_json_body_is(wired):
     assert wired.messages() == []
 
 
+def test_a_form_logs_an_empty_argument_as_a_json_body_does(wired):
+    """`text=` in a form is an empty argument, not an omitted one, so the log shows `""` as a JSON body's does."""
+    blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": "x"}}]
+    form = urlencode({"channel": CHANNEL, "text": "", "blocks": json.dumps(blocks)}).encode()
+    post(wired, {**BEARER, **FORM}, form)
+    post(wired, BEARER, json.dumps({"channel": CHANNEL, "text": "", "blocks": blocks}).encode())
+
+    from_form, from_json = (line["body"] for line in wired.logged())
+    assert from_form == from_json and from_form["text"] == ""
+
+
 def form_with_token(token: str) -> bytes:
     """A form-encoded post of one message that carries `token` as a parameter."""
     return urlencode({"token": token, "channel": CHANNEL, "text": "x"}).encode()

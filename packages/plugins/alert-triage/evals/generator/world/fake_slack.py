@@ -32,7 +32,8 @@ def _arguments(call: Call) -> tuple[dict[str, Any], str]:
         fields = body if isinstance(body, dict) else {}
         fields.pop("token", None)
         return fields, ""
-    form: dict[str, Any] = {key: values[-1] for key, values in parse_qs(call.body.decode("utf-8", "replace")).items()}
+    pairs = parse_qs(call.body.decode("utf-8", "replace"), keep_blank_values=True)
+    form: dict[str, Any] = {key: values[-1] for key, values in pairs.items()}
     for key in JSON_ARGUMENTS:
         if key in form:
             # Review finding shown invalid: text that is not JSON stays as sent, as a JSON body's `blocks` string
