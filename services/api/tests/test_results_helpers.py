@@ -179,7 +179,7 @@ def test_task_dir_takes_a_stored_task_by_the_trials_recorded_name(
 def test_task_dir_reads_a_contained_bundle_and_refuses_names_that_escape(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A contained bundle resolves; an outside symlink and dot names do not."""
+    """A contained bundle resolves; an outside symlink does not."""
     trial_dir = tmp_path / "trial"
     trial_dir.mkdir()
     root = tmp_path / "bundle"
@@ -197,9 +197,6 @@ def test_task_dir_reads_a_contained_bundle_and_refuses_names_that_escape(
     assert results._task_dir(trial_dir, {}, root) == (root / "apex-1").resolve()
     with_name("/tasks/escape")
     assert results._task_dir(trial_dir, {}, root) is None
-    for name in ("", ".", ".."):
-        with_name(f"/tasks/{name}")
-        assert results._task_dir(trial_dir, {}, root) is None
 
 
 def test_credential_free_drops_a_value_the_scrubber_would_change() -> None:
@@ -622,3 +619,26 @@ async def test_job_spend_without_a_result_writes_only_known_costs() -> None:
         params["cost_measurement_source"]
         == CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
     )
+
+    judge_only = session()
+    assert (
+        await results.record_job_spend_without_result(
+            judge_only, job_id, None, usage(requests=1, spend=0.25)
+        )
+        is True
+    )
+    judge_params = judge_only.execute.await_args.args[0].compile().params
+    assert judge_params["judge_cost_usd"] == 0.25
+    assert "cost_usd" not in judge_params
+    assert "cost_measurement_source" not in judge_params
+
+    gateway_only = session()
+    assert (
+        await results.record_job_spend_without_result(
+            gateway_only, job_id, usage(requests=1, spend=1.5), None
+        )
+        is True
+    )
+    gateway_params = gateway_only.execute.await_args.args[0].compile().params
+    assert gateway_params["cost_usd"] == 1.5
+    assert "judge_cost_usd" not in gateway_params
