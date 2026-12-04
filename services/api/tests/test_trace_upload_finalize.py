@@ -392,7 +392,7 @@ async def test_finalize_codex_group_checks_parent_thread_id_and_cleanup() -> Non
     )
     orphan_row = _trace_session_row(owner=OWNER, folder_name="Codex")
     orphan_session = AsyncMock(spec=AsyncSession)
-    orphan_session.scalar.side_effect = [orphan_row, folder, orphan_row]
+    orphan_session.scalar.side_effect = [orphan_row, None]
     orphan_session.scalars.return_value = orphan_files
     with pytest.raises(UploadRefused, match="parent_thread_id"):
         await finalize(
@@ -498,12 +498,9 @@ async def test_finalize_codex_maps_storage_and_line_errors_to_refusal(
             return_value=SimpleNamespace(stream=_FailingReadStream(), version="v1")
         )
 
-    folder = TraceFolder(
-        folder_id=FOLDER_ID, owner_id=OWNER.user_id, name="Codex", created_at=NOW
-    )
     row = _trace_session_row(owner=OWNER, folder_name="Codex")
     session = AsyncMock(spec=AsyncSession)
-    session.scalar.side_effect = [row, folder, row]
+    session.scalar.side_effect = [row, None]
     session.scalars.return_value = files
 
     remembered: list[set[str]] = []
@@ -651,12 +648,9 @@ async def test_finalize_tracks_earlier_batch_digests_on_later_failure() -> None:
     storage = _MemoryStorage(
         {upload_sessions.staged_name(SESSION_ID, i): payloads[i] for i in range(8)}
     )
-    folder = TraceFolder(
-        folder_id=FOLDER_ID, owner_id=OWNER.user_id, name="Partial", created_at=NOW
-    )
     row = _trace_session_row(owner=OWNER, folder_name="Partial")
     session = AsyncMock(spec=AsyncSession)
-    session.scalar.side_effect = [row, folder, row]
+    session.scalar.side_effect = [row, None]
     session.scalars.return_value = files
 
     remembered: list[set[str]] = []
@@ -851,7 +845,7 @@ async def test_finalize_trace_group_notifies_live_folder_before_commit() -> None
     await finalize(
         session, cast(ObjectStorage, storage), OWNER, SESSION_ID, key_prefix="ge-sk-"
     )
-    assert order == ["notify", "commit"]
+    assert order[-2:] == ["notify", "commit"]
 
 
 async def test_finalize_codex_prescan_caps_staged_reads_to_declared_size() -> None:
@@ -911,7 +905,7 @@ async def test_finalize_codex_prescan_caps_staged_reads_to_declared_size() -> No
     )
     row = _trace_session_row(owner=OWNER, folder_name="Codex")
     session = AsyncMock(spec=AsyncSession)
-    session.scalar.side_effect = [row]
+    session.scalar.side_effect = [row, None]
     session.scalars.return_value = files
 
     with pytest.raises(UploadRefused, match="size"):
@@ -925,3 +919,121 @@ async def test_finalize_codex_prescan_caps_staged_reads_to_declared_size() -> No
     assert bytes_read <= len(declared_lane) + 1
     assert storage.published == {}
     assert storage.cleared == [f"{SESSION_ID.hex}-"]
+
+
+async def test_finalize_trace_group_refreshes_last_active_at_before_storage_io() -> (
+    None
+):
+    """Trace finalize commits a `last_active_at` touch before unlocked storage I/O."""
+    lead = b'{"type":"user","message":{"role":"user","content":"touch"}}\n'
+    files = [
+        UploadSessionFile(
+            session_id=SESSION_ID,
+            ordinal=0,
+            path="lead.jsonl",
+            digest=digest_bytes(lead),
+            size=len(lead),
+            executable=False,
+            needed=True,
+        )
+    ]
+    folder = TraceFolder(
+        folder_id=FOLDER_ID, owner_id=OWNER.user_id, name="Touch", created_at=NOW
+    )
+    row = _trace_session_row(owner=OWNER, folder_name="Touch")
+    events: list[str] = []
+
+    class _TouchTrackingStorage(_MemoryStorage):
+        """Record when storage publish begins relative to the activity touch."""
+
+        async def publish_staged(
+            self, name: str, *, version: str, digest: str, size: int, md5: str
+        ) -> None:
+            """Record storage publish start before delegating."""
+            events.append("storage:publish")
+            await super().publish_staged(
+                name, version=version, digest=digest, size=size, md5=md5
+            )
+
+    storage = _TouchTrackingStorage({upload_sessions.staged_name(SESSION_ID, 0): lead})
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.side_effect = [row, folder, row]
+    session.scalars.return_value = files
+
+    async def record_execute(stmt: sa.ClauseElement) -> object:
+        """Record `UPDATE upload_sessions` touching `last_active_at`."""
+        sql = _sql(stmt)
+        if "UPDATE upload_sessions" in sql and "last_active_at" in sql:
+            events.append("touch:last_active_at")
+        return MagicMock()
+
+    async def record_commit() -> None:
+        """Record commits relative to the activity touch and storage I/O."""
+        events.append("commit")
+
+    session.execute.side_effect = record_execute
+    session.commit.side_effect = record_commit
+
+    await finalize(
+        session, cast(ObjectStorage, storage), OWNER, SESSION_ID, key_prefix="ge-sk-"
+    )
+    assert events == ["touch:last_active_at", "commit", "storage:publish", "commit"]
+
+
+async def test_finalize_trace_group_retry_returns_200_after_drop() -> None:
+    """A retry whose staged file was dropped by a winner returns the finalized group."""
+    lead = b'{"type":"user","message":{"role":"user","content":"race"}}\n'
+    files = [
+        UploadSessionFile(
+            session_id=SESSION_ID,
+            ordinal=0,
+            path="lead.jsonl",
+            digest=digest_bytes(lead),
+            size=len(lead),
+            executable=False,
+            needed=True,
+        )
+    ]
+    existing_group = TraceGroup(
+        group_id=GROUP_ID,
+        folder_id=FOLDER_ID,
+        label="Sprint run",
+        source=TraceSource.CLAUDE_CODE,
+        status=TraceGroupStatus.UPLOADED,
+        failure=None,
+        upload_manifest_digest="sha256:" + "e" * 64,
+        uploaded_at=NOW,
+        byte_count=len(lead),
+        lane_count=1,
+    )
+    open_row = _trace_session_row(owner=OWNER, folder_name="Race")
+    finalized_row = _trace_session_row(
+        owner=OWNER, folder_name="Race", finalized_at=NOW, trace_group_id=GROUP_ID
+    )
+    # Staged storage is already empty because the winning finalize dropped it.
+    storage = _MemoryStorage({})
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.side_effect = [open_row, finalized_row]
+    session.scalars.return_value = files
+    session.get.return_value = existing_group
+    remembered: list[set[str]] = []
+
+    async def capture_deleted(_db: AsyncSession, digests: set[str]) -> None:
+        """Fail if a winning retry triggers CAS cleanup."""
+        remembered.append(set(digests))
+
+    with patch.object(
+        upload_sessions, "remember_deleted_cas_roots", side_effect=capture_deleted
+    ):
+        result = await finalize(
+            session,
+            cast(ObjectStorage, storage),
+            OWNER,
+            SESSION_ID,
+            key_prefix="ge-sk-",
+        )
+    assert isinstance(result, upload_sessions.TraceUploadResult)
+    assert result.created is False
+    assert result.group is existing_group
+    assert remembered == []
+    assert storage.cleared == []

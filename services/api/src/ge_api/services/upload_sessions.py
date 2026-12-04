@@ -543,11 +543,24 @@ async def finalize(
         TooLarge,
         trace_service.TraceNotFound,
         UploadSessionNotFound,
-    ):
+    ) as exc:
         # Reviewed: every refusal ends the session, also one a later change could clear
         # (an org not yet joined, an open draft). A session is one push: `se push`
         # cancels on any failure, and its next push skips what an indexed version holds.
         await session.rollback()
+        if is_trace and isinstance(exc, UploadRefused):
+            # A concurrent trace finalize may have committed and dropped staged files.
+            current = await session.scalar(
+                sa.select(UploadSession)
+                .where(
+                    UploadSession.session_id == session_id,
+                    UploadSession.owner_id == principal.user_id,
+                    UploadSession.finalized_at.is_not(None),
+                )
+                .execution_options(populate_existing=True)
+            )
+            if current is not None:
+                return await _finalized_trace_group(session, current)
         if published_for_cleanup:
             await remember_deleted_cas_roots(session, published_for_cleanup)
         await session.execute(
@@ -707,6 +720,17 @@ async def _finalize_trace_group(
             .order_by(UploadSessionFile.ordinal)
         )
     )
+    # Refresh activity and close the read transaction before unlocked storage I/O
+    # so `open_session`'s idle eviction does not reap a finalizing trace upload.
+    await session.execute(
+        sa.update(UploadSession)
+        .where(
+            UploadSession.session_id == peek.session_id,
+            UploadSession.finalized_at.is_(None),
+        )
+        .values(last_active_at=sa.func.now())
+    )
+    await session.commit()
     try:
         layout = await asyncio.to_thread(
             validate_trace_group_paths, [file.path for file in files]
