@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent10/sta-300-graded-runs-zero"
+  at: "2026-12-04T00:47:32.379139Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only: the diff edits two seeded guide texts (runs.json and custom-benchmarks.json) and names the note only through them; searched docs-authoring for runs, task expansions, graded runs and by-tasks and read no claim it makes. The note was not re-read."

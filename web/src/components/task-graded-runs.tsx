@@ -127,7 +127,12 @@ export function TaskRunExpansion({
   // A row this bundle cannot parse leaves the family to REST, as the Runs list's window does.
   const folded = useMemo(() => {
     if (!Array.isArray(replica)) return undefined;
-    try { return familyTotals(replica); } catch { return null; }
+    try {
+      return familyTotals(replica);
+    } catch (error) {
+      console.warn("A task family's rows could not be folded; reading REST.", error);
+      return null;
+    }
   }, [replica]);
   const reading = replica === undefined || folded === null;
   const runs = useInfiniteQuery({
