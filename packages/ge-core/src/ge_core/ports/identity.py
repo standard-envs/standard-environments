@@ -19,6 +19,7 @@ providers must not touch a single route (SPEC 7).
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import datetime
 from enum import StrEnum
 from typing import Protocol, runtime_checkable
 
@@ -99,6 +100,8 @@ class Principal(BaseModel):
     capabilities: frozenset[Capability] = Field(default_factory=frozenset)
     display_name: str | None = None
     profile_complete: bool = True
+    #: Interactive sign-in time from the verified token (`auth_time`); never serialized.
+    authenticated_at: datetime | None = Field(default=None, exclude=True)
 
     @property
     def is_admin(self) -> bool:

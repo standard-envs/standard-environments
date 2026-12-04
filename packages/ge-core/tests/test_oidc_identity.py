@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import time
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
 import httpx
@@ -504,3 +505,45 @@ async def test_failed_key_refresh_reports_waiters_without_duplicate_logs(
     assert len(requests) == 1
     repository.resolve.assert_not_awaited()
     repository.principal_for_identity.assert_not_awaited()
+
+
+async def test_auth_time_claim_is_attached_to_principal_without_iat_fallback(
+    signing_key,
+):
+    """Signed `auth_time` sets UTC `authenticated_at`; absent `auth_time` stays None."""
+    identity, _, _ = setup_identity(signing_key)
+    auth_ts = int(time.time()) - 120
+
+    fresh = await identity.authenticate(
+        {"Authorization": f"Bearer {token(signing_key, auth_time=auth_ts)}"}
+    )
+    assert fresh is not None
+    assert fresh.authenticated_at == datetime.fromtimestamp(auth_ts, tz=UTC)
+    assert "authenticated_at" not in fresh.model_dump()
+
+    stream = await identity.authenticate_for_stream(
+        {"Authorization": f"Bearer {token(signing_key, auth_time=auth_ts)}"}
+    )
+    assert stream is not None
+    assert stream.authenticated_at == datetime.fromtimestamp(auth_ts, tz=UTC)
+
+    without_auth_time = await identity.authenticate(
+        {"Authorization": f"Bearer {token(signing_key)}"}
+    )
+    assert without_auth_time is not None
+    assert without_auth_time.authenticated_at is None
+
+
+@pytest.mark.parametrize(
+    "bad_auth_time", [True, False, "1733328000", 0, -5, 10**20, 10**400]
+)
+async def test_malformed_auth_time_is_ignored_and_fails_closed(
+    signing_key, bad_auth_time
+):
+    """Unusable `auth_time` values never synthesize a fresh timestamp."""
+    identity, _, _ = setup_identity(signing_key)
+    principal = await identity.authenticate(
+        {"Authorization": f"Bearer {token(signing_key, auth_time=bad_auth_time)}"}
+    )
+    assert principal is not None
+    assert principal.authenticated_at is None

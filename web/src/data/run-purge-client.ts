@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { API_BASE_URL } from "@/lib/api-base";
+import { redirectOnReauthRequired } from "@/lib/reauth";
 
 /** 455: the statuses an admin may purge; the API refuses any other. */
 export const PURGEABLE_STATUSES = ["failed", "cancelled"] as const;
@@ -40,7 +41,10 @@ const purgeWireSchema = z.object({
 });
 
 const errorWireSchema = z.object({
-  detail: z.union([z.string(), z.object({ code: z.string() })]),
+  detail: z.union([
+    z.string(),
+    z.object({ code: z.string(), message: z.string().optional() }),
+  ]),
 });
 
 export interface RunPurgeFilter {
@@ -93,6 +97,7 @@ export class RunPurgeRequestError extends Error {
   }
 }
 
+/** Convert a run-purge refusal payload and HTTP status into a `RunPurgeRequestError`. */
 function requestError(payload: unknown, status: number): RunPurgeRequestError {
   const parsed = errorWireSchema.safeParse(payload);
   if (!parsed.success) {
@@ -105,12 +110,13 @@ function requestError(payload: unknown, status: number): RunPurgeRequestError {
   return typeof detail === "string"
     ? new RunPurgeRequestError(detail, status)
     : new RunPurgeRequestError(
-        detail.code.replaceAll("_", " "),
+        detail.message ?? detail.code.replaceAll("_", " "),
         status,
         detail.code,
       );
 }
 
+/** POST a run-purge endpoint as JSON, redirecting on fresh-auth refusal or throwing. */
 async function purgeJson(path: string, body: unknown): Promise<unknown> {
   const result = await fetch(`${API_BASE_URL}${path}`, {
     method: "POST",
@@ -118,7 +124,10 @@ async function purgeJson(path: string, body: unknown): Promise<unknown> {
     body: JSON.stringify(body),
   });
   const payload: unknown = await result.json().catch(() => null);
-  if (!result.ok) throw requestError(payload, result.status);
+  if (!result.ok) {
+    redirectOnReauthRequired(result.status, payload);
+    throw requestError(payload, result.status);
+  }
   return payload;
 }
 

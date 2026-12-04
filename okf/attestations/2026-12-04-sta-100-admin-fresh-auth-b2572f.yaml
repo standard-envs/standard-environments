@@ -1,0 +1,154 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "gemini/sta-100-admin-fresh-auth"
+  at: "2026-12-04T16:48:39.618172Z"
+  kind: reread
+  status: pass
+  method: "Read the edited TM-31/TM-35, fresh-authentication, sign-in handoff, run-purge, month-close, fork-return undo and People role passages against oidc_identity.py (_auth_time_claim, _with_authenticated_at), ports/identity.py (Principal.authenticated_at), config.py (admin_fresh_auth_seconds), deps.py (require_fresh_auth/FreshAdmin/FreshOwner), routers/run_purge.py, forks.py, people.py, compute_usage.py, web/src/app/auth/start/route.ts, sign-in/page.tsx, web/src/lib/reauth.ts and their passing unit tests; unrelated passages and live WorkOS production settings were not re-read."
+  details: "STA-100: parse WorkOS AuthKit auth_time onto Principal.authenticated_at (no iat fallback), enforce a single configurable 15-minute window (GE_IDENTITY__ADMIN_FRESH_AUTH_SECONDS) via deps.require_fresh_auth (FreshAdmin/FreshOwner) on destructive admin routes with 403 reauthentication_required, redirect web callers through /auth/sign-in?reauth=1 -> /auth/start (maxAge: 0), and record Dave's 2026-12-04 WorkOS MFA Required approval."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "gemini/sta-100-admin-fresh-auth"
+  at: "2026-12-04T16:48:39.618172Z"
+  kind: reread
+  status: pass
+  method: "Read the edited TM-31/TM-35, fresh-authentication, sign-in handoff, run-purge, month-close, fork-return undo and People role passages against oidc_identity.py (_auth_time_claim, _with_authenticated_at), ports/identity.py (Principal.authenticated_at), config.py (admin_fresh_auth_seconds), deps.py (require_fresh_auth/FreshAdmin/FreshOwner), routers/run_purge.py, forks.py, people.py, compute_usage.py, web/src/app/auth/start/route.ts, sign-in/page.tsx, web/src/lib/reauth.ts and their passing unit tests; unrelated passages and live WorkOS production settings were not re-read."
+  details: "STA-100: parse WorkOS AuthKit auth_time onto Principal.authenticated_at (no iat fallback), enforce a single configurable 15-minute window (GE_IDENTITY__ADMIN_FRESH_AUTH_SECONDS) via deps.require_fresh_auth (FreshAdmin/FreshOwner) on destructive admin routes with 403 reauthentication_required, redirect web callers through /auth/sign-in?reauth=1 -> /auth/start (maxAge: 0), and record Dave's 2026-12-04 WorkOS MFA Required approval."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "gemini/sta-100-admin-fresh-auth"
+  at: "2026-12-04T16:48:39.618172Z"
+  kind: reread
+  status: pass
+  method: "Read the edited TM-31/TM-35, fresh-authentication, sign-in handoff, run-purge, month-close, fork-return undo and People role passages against oidc_identity.py (_auth_time_claim, _with_authenticated_at), ports/identity.py (Principal.authenticated_at), config.py (admin_fresh_auth_seconds), deps.py (require_fresh_auth/FreshAdmin/FreshOwner), routers/run_purge.py, forks.py, people.py, compute_usage.py, web/src/app/auth/start/route.ts, sign-in/page.tsx, web/src/lib/reauth.ts and their passing unit tests; unrelated passages and live WorkOS production settings were not re-read."
+  details: "STA-100: parse WorkOS AuthKit auth_time onto Principal.authenticated_at (no iat fallback), enforce a single configurable 15-minute window (GE_IDENTITY__ADMIN_FRESH_AUTH_SECONDS) via deps.require_fresh_auth (FreshAdmin/FreshOwner) on destructive admin routes with 403 reauthentication_required, redirect web callers through /auth/sign-in?reauth=1 -> /auth/start (maxAge: 0), and record Dave's 2026-12-04 WorkOS MFA Required approval."
+- note: "okf/architectures/run-submission.md"
+  by: "gemini/sta-100-admin-fresh-auth"
+  at: "2026-12-04T16:48:39.618172Z"
+  kind: reread
+  status: pass
+  method: "Read the edited TM-31/TM-35, fresh-authentication, sign-in handoff, run-purge, month-close, fork-return undo and People role passages against oidc_identity.py (_auth_time_claim, _with_authenticated_at), ports/identity.py (Principal.authenticated_at), config.py (admin_fresh_auth_seconds), deps.py (require_fresh_auth/FreshAdmin/FreshOwner), routers/run_purge.py, forks.py, people.py, compute_usage.py, web/src/app/auth/start/route.ts, sign-in/page.tsx, web/src/lib/reauth.ts and their passing unit tests; unrelated passages and live WorkOS production settings were not re-read."
+  details: "STA-100: parse WorkOS AuthKit auth_time onto Principal.authenticated_at (no iat fallback), enforce a single configurable 15-minute window (GE_IDENTITY__ADMIN_FRESH_AUTH_SECONDS) via deps.require_fresh_auth (FreshAdmin/FreshOwner) on destructive admin routes with 403 reauthentication_required, redirect web callers through /auth/sign-in?reauth=1 -> /auth/start (maxAge: 0), and record Dave's 2026-12-04 WorkOS MFA Required approval."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "gemini/sta-100-admin-fresh-auth"
+  at: "2026-12-04T16:48:39.618172Z"
+  kind: reread
+  status: pass
+  method: "Read the edited TM-31/TM-35, fresh-authentication, sign-in handoff, run-purge, month-close, fork-return undo and People role passages against oidc_identity.py (_auth_time_claim, _with_authenticated_at), ports/identity.py (Principal.authenticated_at), config.py (admin_fresh_auth_seconds), deps.py (require_fresh_auth/FreshAdmin/FreshOwner), routers/run_purge.py, forks.py, people.py, compute_usage.py, web/src/app/auth/start/route.ts, sign-in/page.tsx, web/src/lib/reauth.ts and their passing unit tests; unrelated passages and live WorkOS production settings were not re-read."
+  details: "STA-100: parse WorkOS AuthKit auth_time onto Principal.authenticated_at (no iat fallback), enforce a single configurable 15-minute window (GE_IDENTITY__ADMIN_FRESH_AUTH_SECONDS) via deps.require_fresh_auth (FreshAdmin/FreshOwner) on destructive admin routes with 403 reauthentication_required, redirect web callers through /auth/sign-in?reauth=1 -> /auth/start (maxAge: 0), and record Dave's 2026-12-04 WorkOS MFA Required approval."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "gemini/sta-100-admin-fresh-auth"
+  at: "2026-12-04T16:48:39.618172Z"
+  kind: reread
+  status: pass
+  method: "Read the edited TM-31/TM-35, fresh-authentication, sign-in handoff, run-purge, month-close, fork-return undo and People role passages against oidc_identity.py (_auth_time_claim, _with_authenticated_at), ports/identity.py (Principal.authenticated_at), config.py (admin_fresh_auth_seconds), deps.py (require_fresh_auth/FreshAdmin/FreshOwner), routers/run_purge.py, forks.py, people.py, compute_usage.py, web/src/app/auth/start/route.ts, sign-in/page.tsx, web/src/lib/reauth.ts and their passing unit tests; unrelated passages and live WorkOS production settings were not re-read."
+  details: "STA-100: parse WorkOS AuthKit auth_time onto Principal.authenticated_at (no iat fallback), enforce a single configurable 15-minute window (GE_IDENTITY__ADMIN_FRESH_AUTH_SECONDS) via deps.require_fresh_auth (FreshAdmin/FreshOwner) on destructive admin routes with 403 reauthentication_required, redirect web callers through /auth/sign-in?reauth=1 -> /auth/start (maxAge: 0), and record Dave's 2026-12-04 WorkOS MFA Required approval."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "gemini/sta-100-admin-fresh-auth"
+  at: "2026-12-04T16:48:39.618172Z"
+  kind: reread
+  status: pass
+  method: "Read the edited TM-31/TM-35, fresh-authentication, sign-in handoff, run-purge, month-close, fork-return undo and People role passages against oidc_identity.py (_auth_time_claim, _with_authenticated_at), ports/identity.py (Principal.authenticated_at), config.py (admin_fresh_auth_seconds), deps.py (require_fresh_auth/FreshAdmin/FreshOwner), routers/run_purge.py, forks.py, people.py, compute_usage.py, web/src/app/auth/start/route.ts, sign-in/page.tsx, web/src/lib/reauth.ts and their passing unit tests; unrelated passages and live WorkOS production settings were not re-read."
+  details: "STA-100: parse WorkOS AuthKit auth_time onto Principal.authenticated_at (no iat fallback), enforce a single configurable 15-minute window (GE_IDENTITY__ADMIN_FRESH_AUTH_SECONDS) via deps.require_fresh_auth (FreshAdmin/FreshOwner) on destructive admin routes with 403 reauthentication_required, redirect web callers through /auth/sign-in?reauth=1 -> /auth/start (maxAge: 0), and record Dave's 2026-12-04 WorkOS MFA Required approval."
+- note: "okf/architectures/campaigns.md"
+  by: "gemini/sta-100-admin-fresh-auth"
+  at: "2026-12-04T16:48:41.152995Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for auth_time, FreshAdmin, FreshOwner, reauthentication_required, admin_fresh_auth_seconds, run_purge, update_person_role, undo_fork_run_return and return-runs; adr-0013 notes API-key step-up stays deferred (unchanged here), benchmark-builder mentions POST return-runs (unchanged here), and none of the other notes make claims altered by STA-100. Not re-read otherwise."
+  details: "Dependency-only attestation for STA-100 admin fresh-auth guard and OKF note updates; none of these notes' described behavior changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "gemini/sta-100-admin-fresh-auth"
+  at: "2026-12-04T16:48:41.152995Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for auth_time, FreshAdmin, FreshOwner, reauthentication_required, admin_fresh_auth_seconds, run_purge, update_person_role, undo_fork_run_return and return-runs; adr-0013 notes API-key step-up stays deferred (unchanged here), benchmark-builder mentions POST return-runs (unchanged here), and none of the other notes make claims altered by STA-100. Not re-read otherwise."
+  details: "Dependency-only attestation for STA-100 admin fresh-auth guard and OKF note updates; none of these notes' described behavior changed."
+- note: "okf/architectures/task-qa.md"
+  by: "gemini/sta-100-admin-fresh-auth"
+  at: "2026-12-04T16:48:41.152995Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for auth_time, FreshAdmin, FreshOwner, reauthentication_required, admin_fresh_auth_seconds, run_purge, update_person_role, undo_fork_run_return and return-runs; adr-0013 notes API-key step-up stays deferred (unchanged here), benchmark-builder mentions POST return-runs (unchanged here), and none of the other notes make claims altered by STA-100. Not re-read otherwise."
+  details: "Dependency-only attestation for STA-100 admin fresh-auth guard and OKF note updates; none of these notes' described behavior changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "gemini/sta-100-admin-fresh-auth"
+  at: "2026-12-04T16:48:41.152995Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for auth_time, FreshAdmin, FreshOwner, reauthentication_required, admin_fresh_auth_seconds, run_purge, update_person_role, undo_fork_run_return and return-runs; adr-0013 notes API-key step-up stays deferred (unchanged here), benchmark-builder mentions POST return-runs (unchanged here), and none of the other notes make claims altered by STA-100. Not re-read otherwise."
+  details: "Dependency-only attestation for STA-100 admin fresh-auth guard and OKF note updates; none of these notes' described behavior changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "gemini/sta-100-admin-fresh-auth"
+  at: "2026-12-04T16:48:41.152995Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for auth_time, FreshAdmin, FreshOwner, reauthentication_required, admin_fresh_auth_seconds, run_purge, update_person_role, undo_fork_run_return and return-runs; adr-0013 notes API-key step-up stays deferred (unchanged here), benchmark-builder mentions POST return-runs (unchanged here), and none of the other notes make claims altered by STA-100. Not re-read otherwise."
+  details: "Dependency-only attestation for STA-100 admin fresh-auth guard and OKF note updates; none of these notes' described behavior changed."
+- note: "okf/architectures/analyze-board.md"
+  by: "gemini/sta-100-admin-fresh-auth"
+  at: "2026-12-04T16:48:41.152995Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for auth_time, FreshAdmin, FreshOwner, reauthentication_required, admin_fresh_auth_seconds, run_purge, update_person_role, undo_fork_run_return and return-runs; adr-0013 notes API-key step-up stays deferred (unchanged here), benchmark-builder mentions POST return-runs (unchanged here), and none of the other notes make claims altered by STA-100. Not re-read otherwise."
+  details: "Dependency-only attestation for STA-100 admin fresh-auth guard and OKF note updates; none of these notes' described behavior changed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "gemini/sta-100-admin-fresh-auth"
+  at: "2026-12-04T16:48:41.152995Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for auth_time, FreshAdmin, FreshOwner, reauthentication_required, admin_fresh_auth_seconds, run_purge, update_person_role, undo_fork_run_return and return-runs; adr-0013 notes API-key step-up stays deferred (unchanged here), benchmark-builder mentions POST return-runs (unchanged here), and none of the other notes make claims altered by STA-100. Not re-read otherwise."
+  details: "Dependency-only attestation for STA-100 admin fresh-auth guard and OKF note updates; none of these notes' described behavior changed."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "gemini/sta-100-admin-fresh-auth"
+  at: "2026-12-04T16:48:41.152995Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for auth_time, FreshAdmin, FreshOwner, reauthentication_required, admin_fresh_auth_seconds, run_purge, update_person_role, undo_fork_run_return and return-runs; adr-0013 notes API-key step-up stays deferred (unchanged here), benchmark-builder mentions POST return-runs (unchanged here), and none of the other notes make claims altered by STA-100. Not re-read otherwise."
+  details: "Dependency-only attestation for STA-100 admin fresh-auth guard and OKF note updates; none of these notes' described behavior changed."
+- note: "okf/architectures/live-events.md"
+  by: "gemini/sta-100-admin-fresh-auth"
+  at: "2026-12-04T16:48:41.152995Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for auth_time, FreshAdmin, FreshOwner, reauthentication_required, admin_fresh_auth_seconds, run_purge, update_person_role, undo_fork_run_return and return-runs; adr-0013 notes API-key step-up stays deferred (unchanged here), benchmark-builder mentions POST return-runs (unchanged here), and none of the other notes make claims altered by STA-100. Not re-read otherwise."
+  details: "Dependency-only attestation for STA-100 admin fresh-auth guard and OKF note updates; none of these notes' described behavior changed."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "gemini/sta-100-admin-fresh-auth"
+  at: "2026-12-04T16:48:41.152995Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for auth_time, FreshAdmin, FreshOwner, reauthentication_required, admin_fresh_auth_seconds, run_purge, update_person_role, undo_fork_run_return and return-runs; adr-0013 notes API-key step-up stays deferred (unchanged here), benchmark-builder mentions POST return-runs (unchanged here), and none of the other notes make claims altered by STA-100. Not re-read otherwise."
+  details: "Dependency-only attestation for STA-100 admin fresh-auth guard and OKF note updates; none of these notes' described behavior changed."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "gemini/sta-100-admin-fresh-auth"
+  at: "2026-12-04T16:48:41.152995Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for auth_time, FreshAdmin, FreshOwner, reauthentication_required, admin_fresh_auth_seconds, run_purge, update_person_role, undo_fork_run_return and return-runs; adr-0013 notes API-key step-up stays deferred (unchanged here), benchmark-builder mentions POST return-runs (unchanged here), and none of the other notes make claims altered by STA-100. Not re-read otherwise."
+  details: "Dependency-only attestation for STA-100 admin fresh-auth guard and OKF note updates; none of these notes' described behavior changed."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "gemini/sta-100-admin-fresh-auth"
+  at: "2026-12-04T16:48:41.152995Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for auth_time, FreshAdmin, FreshOwner, reauthentication_required, admin_fresh_auth_seconds, run_purge, update_person_role, undo_fork_run_return and return-runs; adr-0013 notes API-key step-up stays deferred (unchanged here), benchmark-builder mentions POST return-runs (unchanged here), and none of the other notes make claims altered by STA-100. Not re-read otherwise."
+  details: "Dependency-only attestation for STA-100 admin fresh-auth guard and OKF note updates; none of these notes' described behavior changed."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "gemini/sta-100-admin-fresh-auth"
+  at: "2026-12-04T16:48:41.152995Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for auth_time, FreshAdmin, FreshOwner, reauthentication_required, admin_fresh_auth_seconds, run_purge, update_person_role, undo_fork_run_return and return-runs; adr-0013 notes API-key step-up stays deferred (unchanged here), benchmark-builder mentions POST return-runs (unchanged here), and none of the other notes make claims altered by STA-100. Not re-read otherwise."
+  details: "Dependency-only attestation for STA-100 admin fresh-auth guard and OKF note updates; none of these notes' described behavior changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "gemini/sta-100-admin-fresh-auth"
+  at: "2026-12-04T16:48:41.152995Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for auth_time, FreshAdmin, FreshOwner, reauthentication_required, admin_fresh_auth_seconds, run_purge, update_person_role, undo_fork_run_return and return-runs; adr-0013 notes API-key step-up stays deferred (unchanged here), benchmark-builder mentions POST return-runs (unchanged here), and none of the other notes make claims altered by STA-100. Not re-read otherwise."
+  details: "Dependency-only attestation for STA-100 admin fresh-auth guard and OKF note updates; none of these notes' described behavior changed."
+- note: "okf/runbooks/main-vm.md"
+  by: "gemini/sta-100-admin-fresh-auth"
+  at: "2026-12-04T16:48:41.152995Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for auth_time, FreshAdmin, FreshOwner, reauthentication_required, admin_fresh_auth_seconds, run_purge, update_person_role, undo_fork_run_return and return-runs; adr-0013 notes API-key step-up stays deferred (unchanged here), benchmark-builder mentions POST return-runs (unchanged here), and none of the other notes make claims altered by STA-100. Not re-read otherwise."
+  details: "Dependency-only attestation for STA-100 admin fresh-auth guard and OKF note updates; none of these notes' described behavior changed."

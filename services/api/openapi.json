@@ -35908,6 +35908,7 @@
     },
     "/admin/runs/purge": {
       "post": {
+        "description": "Execute a previewed run purge for an admin with a fresh OIDC sign-in.",
         "operationId": "runPurgeRoute",
         "requestBody": {
           "content": {

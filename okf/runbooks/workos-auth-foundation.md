@@ -239,7 +239,11 @@ and preserves saved names (see Profiles and names below). Every app page needs a
 (since 2026-09-30; visitors
 no longer browse benchmarks): a missing session redirects to GE's sign-in page
 (`/auth/sign-in`), which says access is by invitation and continues to `/auth/start`,
-the route handler that starts PKCE. The root redirects to `/benchmarks`, whose
+the route handler that starts PKCE. When an admin destructive route returns `403`
+`reauthentication_required` (STA-100), the web client sends the browser to
+`/auth/sign-in?returnTo=...&reauth=1`, which forwards `reauth=1` to `/auth/start` so
+`getSignInUrl` sets OIDC `maxAge: 0` (`max_age=0`) and WorkOS forces a fresh sign-in.
+The root redirects to `/benchmarks`, whose
 layout requires the same sign-in.
 The coming-soon page links to `/auth/sign-in` without a return path. The sign-in
 default, callback fallback, verified-account recovery and app logo all use

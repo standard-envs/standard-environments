@@ -190,16 +190,23 @@ Do not infer approval from a dry-run success. No real mapping was supplied or ex
 
 ## Fresh authentication and remaining gates
 
-Official WorkOS reauthentication documentation inspected on 2026-09-05 specifies
-`auth_time` in access tokens, updated by active authentication rather than token refresh,
-and authorization `max_age`. Therefore `iat` is not a valid freshness substitute. This
-slice does not expose or enforce a fresh-authentication contract; the configured test
-application must prove its actual signed claims and pinned SDK redirect behavior first.
-The five-minute window remains proposed, and MFA/recovery policy remains undecided.
-Urgent owner-authorized disable/cancel must remain available without a new challenge.
+Official WorkOS reauthentication documentation specifies `auth_time` in access tokens,
+updated by active authentication rather than token refresh, and authorization `max_age`.
+Therefore `iat` is not a valid freshness substitute. Since 2026-12-04 (STA-100),
+`OidcIdentity._authenticate` parses signed `auth_time` onto `Principal.authenticated_at`
+(without falling back to `iat`), and `deps.require_fresh_auth` (`FreshAdmin` /
+`FreshOwner`) enforces `GE_IDENTITY__ADMIN_FRESH_AUTH_SECONDS` (default 900 s, 15 minutes)
+on OIDC destructive admin actions (`POST /admin/runs/purge`,
+`DELETE /forks/{fork_task_id}/return-runs`, `PUT /admin/people/{user_id}/role`,
+`POST /admin/compute-usage/months/{month}/close`). Missing or stale `auth_time` and API
+keys are refused with `403 {"detail": {"code": "reauthentication_required", ...}}`, which
+sends the web client through `/auth/sign-in?...&reauth=1` and `/auth/start` (`maxAge: 0`).
+Urgent owner-authorized disable/cancel (`operator-cancel`, invitation `revoke`) and reads
+or previews stay ungated. On 2026-12-04 the principal approved WorkOS MFA Required for all
+non-SSO users (configured in the WorkOS dashboard by Dave; SSO MFA stays at the IdP).
 
-Recovery assurance, fresh authentication for sensitive actions, credential revocation
-for running compute and full state reconciliation remain follow-up work.
+Recovery assurance, fresh authentication for credential/API-key actions, credential
+revocation for running compute and full state reconciliation remain follow-up work.
 
 ## Review and proof
 

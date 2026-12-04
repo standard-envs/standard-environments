@@ -2,6 +2,8 @@ import { z } from "zod";
 
 import { ROLES, type Role } from "@/contracts";
 import { API_BASE_URL } from "@/lib/api-base";
+import { redirectOnReauthRequired } from "@/lib/reauth";
+import { detailMessage } from "./request-detail";
 
 /** `PeopleRead` as `routers/people.py` returns it. */
 const personWireSchema = z.object({
@@ -55,8 +57,6 @@ export interface People {
   readonly deletionSync: DeletionSync | null;
 }
 
-const errorWireSchema = z.object({ detail: z.unknown() });
-
 export class PeopleRequestError extends Error {
   constructor(
     message: string,
@@ -67,14 +67,14 @@ export class PeopleRequestError extends Error {
   }
 }
 
+/** Fetch a People admin route as JSON, redirecting on fresh-auth refusal or throwing. */
 async function peopleJson(path: string, init?: RequestInit): Promise<unknown> {
   const result = await fetch(`${API_BASE_URL}/admin/people${path}`, init);
   const payload: unknown = await result.json().catch(() => null);
   if (!result.ok) {
-    const parsed = errorWireSchema.safeParse(payload);
-    const detail = parsed.success ? parsed.data.detail : null;
+    redirectOnReauthRequired(result.status, payload);
     throw new PeopleRequestError(
-      typeof detail === "string" ? detail : `People request failed with HTTP ${result.status}`,
+      detailMessage(payload) ?? `People request failed with HTTP ${result.status}`,
       result.status,
     );
   }

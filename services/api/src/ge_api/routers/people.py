@@ -8,7 +8,14 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, status
 
-from ge_api.deps import ApiConfig, CoreServices, DbSession, Invitations, Owner
+from ge_api.deps import (
+    ApiConfig,
+    CoreServices,
+    DbSession,
+    FreshOwner,
+    Invitations,
+    Owner,
+)
 from ge_api.schemas import (
     InvitationCreate,
     InvitationRead,
@@ -57,7 +64,7 @@ async def read_people(
     },
 )
 async def update_person_role(
-    user_id: str, body: PersonRoleUpdate, principal: Owner, session: DbSession
+    user_id: str, body: PersonRoleUpdate, principal: FreshOwner, session: DbSession
 ) -> PersonRead:
     """Move one account between contributor and dev; return its People row."""
     del principal

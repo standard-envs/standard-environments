@@ -28,6 +28,21 @@ it("starts sign-in through the configured callback and preserves a local return 
   expect(response.headers.get("cache-control")).toBe("no-store");
 });
 
+it("forwards maxAge 0 when reauth=1 so WorkOS forces a fresh sign-in", async () => {
+  vi.mocked(getSignInUrl).mockResolvedValue("https://api.workos.com/user_management/authorize?max_age=0");
+  const response = await signIn(
+    new NextRequest("https://ge.test/auth/start?returnTo=%2Fsettings%3Fsection%3Dfailed-runs&reauth=1"),
+  );
+
+  expect(getSignInUrl).toHaveBeenCalledWith({
+    redirectUri: "https://ge.test/auth/callback",
+    returnTo: "/settings?section=failed-runs",
+    maxAge: 0,
+  });
+  expect(response.status).toBe(307);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+});
+
 it("starts sign-in without a return path at benchmarks", async () => {
   vi.mocked(getSignInUrl).mockResolvedValue("https://api.workos.com/user_management/authorize");
   await signIn(new NextRequest("https://ge.test/auth/start"));

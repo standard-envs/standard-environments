@@ -76,8 +76,10 @@ an operator-level friend must not be able to spend them.
    true for `admin` only. Launching or retrying a run on the owner's keys needs
    `is_owner`, except for local `dev_header` fixtures; local OIDC has no exemption
    (`services/owner_key_spend.py`, `may_spend_owner_keys`; renamed from
-   `platform_spend.py` and `may_spend_platform` in #1581). Invitations and role changes always need
-   `is_owner` (`deps.Owner`).
+   `platform_spend.py` and `may_spend_platform` in #1581). Invitations always need
+   `is_owner` (`deps.Owner`), and role changes (`PUT /admin/people/{user_id}/role`)
+   require `deps.FreshOwner` (OIDC `auth_time` within `GE_IDENTITY__ADMIN_FRESH_AUTH_SECONDS`,
+   900 s default, else `403 reauthentication_required`).
    People in Settings sends, resends and revokes WorkOS invitations and moves
    accounts only between `contributor` and `dev`. Since 2026-10-07 People lists each
    account by its saved name ("Unnamed" when it has none), its WorkOS email ("no

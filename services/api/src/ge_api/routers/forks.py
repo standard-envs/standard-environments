@@ -9,7 +9,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Response, status
 from fastapi.responses import JSONResponse
 
-from ge_api.deps import Admin, Contributor, CurrentUser, DbSession, Storage
+from ge_api.deps import Admin, Contributor, CurrentUser, DbSession, FreshAdmin, Storage
 
 # Reviewed (2026-09-30): routers share HTTP helpers directly, as studio_control
 # imports from endpoints and tasks from authoring; both routes answer a benchmark
@@ -228,6 +228,8 @@ async def update_fork(
     },
     summary="Count an unedited fork's runs on its source benchmark (admins)",
 )
+# Review note (STA-100): POST is additive and reversible attribution, so only the
+# destructive DELETE below takes `FreshAdmin` (approved STA-100 destructive scope).
 async def return_fork_runs(
     fork_task_id: UUID, principal: Admin, session: DbSession, storage: Storage
 ) -> ForkRunReturnRead:
@@ -251,7 +253,7 @@ async def return_fork_runs(
     summary="Stop counting a fork's runs on its source benchmark (admins)",
 )
 async def undo_fork_run_return(
-    fork_task_id: UUID, _principal: Admin, session: DbSession
+    fork_task_id: UUID, _principal: FreshAdmin, session: DbSession
 ) -> None:
     """Undoes a return; a fork that was never returned changes nothing."""
     await undo_return(session, fork_task_id)

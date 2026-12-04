@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 
 from ge_api.db.tables import ComputeUsageAttempt, ComputeUsageClose
-from ge_api.deps import ApiConfig, DbSession, Owner
+from ge_api.deps import ApiConfig, DbSession, FreshOwner, Owner
 from ge_api.schemas import (
     ComputeAccuracyRead,
     ComputeAttemptRead,
@@ -317,7 +317,11 @@ def _attempt(
     },
 )
 async def close(
-    month: Month, principal: Owner, session: DbSession, invoices: Invoices, now: Now
+    month: Month,
+    principal: FreshOwner,
+    session: DbSession,
+    invoices: Invoices,
+    now: Now,
 ) -> ComputeMonthCloseRead:
     """Lock an ended month against Google's invoice; later restatements book later."""
     if not month_ended(month, now):

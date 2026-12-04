@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, status
 
-from ge_api.deps import Admin, CoreServices, DbSession, LiveRelays
+from ge_api.deps import Admin, CoreServices, DbSession, FreshAdmin, LiveRelays
 from ge_api.schemas import (
     RunPurgeCountRead,
     RunPurgePreviewRead,
@@ -52,12 +52,13 @@ async def preview_run_purge(
     responses={409: {"description": "`purge_preview_expired`: no live preview"}},
 )
 async def run_purge_route(
-    principal: Admin,
+    principal: FreshAdmin,
     session: DbSession,
     services: CoreServices,
     live_relay_store: LiveRelays,
     body: RunPurgeRequest,
 ) -> RunPurgeRead:
+    """Execute a previewed run purge for an admin with a fresh OIDC sign-in."""
     try:
         purge = await execute_purge(
             session,

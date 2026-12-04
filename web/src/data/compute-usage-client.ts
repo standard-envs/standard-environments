@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 import { API_BASE_URL } from "@/lib/api-base";
+import { redirectOnReauthRequired } from "@/lib/reauth";
+import { detailMessage } from "./request-detail";
 
 /** Why a number has no value yet; `value` when it has one (`ComputeNumberRead.state`). */
 export const NUMBER_STATES = [
@@ -321,8 +323,6 @@ export interface UsageAttempts {
   readonly total: number;
 }
 
-const errorWireSchema = z.object({ detail: z.unknown() });
-
 /** A compute usage request the API refused, with its status and detail. */
 export class ComputeUsageRequestError extends Error {
   /** Keep the API's *message* and the HTTP *status* it answered with. */
@@ -340,10 +340,9 @@ async function usageJson(path: string, init?: RequestInit): Promise<unknown> {
   const result = await fetch(`${API_BASE_URL}/admin/compute-usage${path}`, init);
   const payload: unknown = await result.json().catch(() => null);
   if (!result.ok) {
-    const parsed = errorWireSchema.safeParse(payload);
-    const detail = parsed.success ? parsed.data.detail : null;
+    redirectOnReauthRequired(result.status, payload);
     throw new ComputeUsageRequestError(
-      typeof detail === "string" ? detail : `Compute usage request failed with HTTP ${result.status}`,
+      detailMessage(payload) ?? `Compute usage request failed with HTTP ${result.status}`,
       result.status,
     );
   }
