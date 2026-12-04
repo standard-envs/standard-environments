@@ -81,19 +81,21 @@ async def _serve(app: FastAPI, listener: socket.socket) -> AsyncIterator[None]:
         await task
 
 
-async def _stop_tmux(tmux: str, address: Path, env: dict[str, str]) -> None:
-    """Stop only the private tmux server created in the fixture's scratch directory."""
-    shutdown = await asyncio.create_subprocess_exec(
+async def _tmux_command(
+    tmux: str, address: Path, env: dict[str, str], command: str
+) -> None:
+    """Run a fixed control command against the fixture's private tmux server."""
+    process = await asyncio.create_subprocess_exec(
         tmux,
         "-S",
         str(address),
-        "kill-server",
+        command,
         env=env,
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.DEVNULL,
     )
-    await shutdown.wait()
+    await process.wait()
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +103,7 @@ class LocalStudio:
     """The browser URL and trusted revocation handle of one local fixture."""
 
     app_origin: str
+    browser_url: str
     relay_origin: str
     relay: LocalRelay
     terminal_stopped: asyncio.Event
@@ -133,6 +136,7 @@ async def local_studio(
             user_id="local-owner", session_id="local-session", generation=1
         )
         token = secrets.token_urlsafe()
+        bootstrap_token = secrets.token_urlsafe()
         relay = LocalRelay(
             binding=binding,
             app_origin=app_origin,
@@ -143,7 +147,12 @@ async def local_studio(
         await stack.enter_async_context(_serve(create_relay(relay), relay_socket))
         await stack.enter_async_context(
             _serve(
-                create_page_app(relay, xterm_js=xterm_js, xterm_css=xterm_css),
+                create_page_app(
+                    relay,
+                    bootstrap_token=bootstrap_token,
+                    xterm_js=xterm_js,
+                    xterm_css=xterm_css,
+                ),
                 app_socket,
             )
         )
@@ -163,12 +172,18 @@ async def local_studio(
             home=home,
             env=child_env,
         )
+
+        async def refresh_terminal() -> None:
+            """Ask this fixture's tmux client to redraw its current screen."""
+            await _tmux_command(tmux, tmux_socket, child_env, "refresh-client")
+
         config = LauncherConfig(
             relay_url=relay_origin.replace("http://", "ws://")
             + f"/launcher/{binding.session_id}/{binding.generation}",
             relay_origin=relay_origin,
             dashboard_origin=dashboard_origin,
             token=token,
+            refresh_terminal=refresh_terminal,
         )
 
         terminal_stopped = asyncio.Event()
@@ -178,7 +193,7 @@ async def local_studio(
             try:
                 await run_launcher(config, pty)
             finally:
-                await _stop_tmux(tmux, tmux_socket, child_env)
+                await _tmux_command(tmux, tmux_socket, child_env, "kill-server")
                 terminal_stopped.set()
 
         launcher = asyncio.create_task(launch_terminal())
@@ -188,7 +203,13 @@ async def local_studio(
             if launcher.done():
                 await launcher
                 raise RuntimeError("The local launcher stopped before pairing.")
-            yield LocalStudio(app_origin, relay_origin, relay, terminal_stopped)
+            yield LocalStudio(
+                app_origin=app_origin,
+                browser_url=f"{app_origin}/#bootstrap={bootstrap_token}",
+                relay_origin=relay_origin,
+                relay=relay,
+                terminal_stopped=terminal_stopped,
+            )
         finally:
             launcher_attached = relay.launcher_connected.is_set()
             ready.cancel()
@@ -213,7 +234,7 @@ async def _run(args: argparse.Namespace) -> None:
         async with local_studio(
             args.scratch, xterm_js=args.xterm_js, xterm_css=args.xterm_css
         ) as fixture:
-            print(f"Trace studio fixture: {fixture.app_origin}", flush=True)
+            print(f"Trace studio fixture: {fixture.browser_url}", flush=True)
             await stop.wait()
     finally:
         for shutdown_signal in signals:

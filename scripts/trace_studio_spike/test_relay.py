@@ -1,5 +1,7 @@
 """Local trace relay authorization and generation lifetime checks."""
 
+import asyncio
+import json
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -7,6 +9,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.routing import WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from scripts.trace_studio_spike import relay as relay_module
@@ -28,7 +31,9 @@ TERMINAL = f"/terminal{SESSION_PATH}"
 LAUNCHER = f"/launcher{SESSION_PATH}"
 COOKIE = f"/dashboard-cookie{SESSION_PATH}"
 LAUNCHER_TOKEN = "synthetic-launcher-token"
+BOOTSTRAP_TOKEN = "synthetic-bootstrap-token"
 APP_HEADERS = {"origin": APP_ORIGIN}
+BOOTSTRAP_HEADERS = {**APP_HEADERS, "X-Trace-Studio-Bootstrap": BOOTSTRAP_TOKEN}
 
 
 def test_relay_rejects_a_hosted_origin() -> None:
@@ -57,7 +62,10 @@ def studio() -> Iterator[tuple[LocalRelay, TestClient, TestClient]]:
         launcher_token=LAUNCHER_TOKEN,
     )
     with (
-        TestClient(create_page_app(relay), base_url=APP_ORIGIN) as page,
+        TestClient(
+            create_page_app(relay, bootstrap_token=BOOTSTRAP_TOKEN),
+            base_url=APP_ORIGIN,
+        ) as page,
         TestClient(create_relay(relay), base_url=RELAY_ORIGIN) as client,
     ):
         yield relay, page, client
@@ -65,9 +73,86 @@ def studio() -> Iterator[tuple[LocalRelay, TestClient, TestClient]]:
 
 def _tickets(page: TestClient) -> dict[str, str]:
     """Get fresh, purpose-specific tickets from the disposable browser app."""
-    issued = page.post("/tickets", headers=APP_HEADERS)
+    issued = page.post("/tickets", headers=BOOTSTRAP_HEADERS)
     assert issued.is_success
     return issued.json()
+
+
+@pytest.mark.parametrize("bootstrap", [None, "incorrect-bootstrap-token"])
+def test_ticket_mint_requires_the_trusted_bootstrap_header(
+    studio, monkeypatch, bootstrap: str | None
+) -> None:
+    """An exact Origin alone cannot mint any browser authority."""
+    relay, page, _client = studio
+    mint = Mock(return_value="unused-ticket")
+    monkeypatch.setattr(relay, "issue_ticket", mint)
+    headers = dict(APP_HEADERS)
+    if bootstrap is not None:
+        headers["X-Trace-Studio-Bootstrap"] = bootstrap
+
+    response = page.post("/tickets", headers=headers)
+
+    assert response.status_code == 403
+    mint.assert_not_called()
+
+
+def test_dashboard_ticket_refresh_does_not_mint_terminal_authority(
+    studio, monkeypatch
+) -> None:
+    """A dashboard refresh returns only the requested purpose's authority."""
+    relay, page, _client = studio
+    mint = Mock(return_value="synthetic-dashboard-ticket")
+    monkeypatch.setattr(relay, "issue_ticket", mint)
+
+    response = page.post("/tickets?purpose=dashboard", headers=BOOTSTRAP_HEADERS)
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "dashboard_ticket": "synthetic-dashboard-ticket",
+        "relay_origin": RELAY_ORIGIN,
+        "session_id": SESSION_ID,
+        "generation": GENERATION,
+    }
+    mint.assert_called_once_with("dashboard")
+
+
+def test_terminal_forwards_only_the_fixed_refresh_command(monkeypatch) -> None:
+    """A validated browser refresh forwards no caller-controlled command fields."""
+    relay = LocalRelay(
+        Binding("synthetic-owner", SESSION_ID, GENERATION),
+        APP_ORIGIN,
+        RELAY_ORIGIN,
+        LAUNCHER_TOKEN,
+    )
+    socket = Mock(spec=WebSocket)
+    socket.headers = APP_HEADERS
+    socket.accept = AsyncMock()
+    socket.close = AsyncMock()
+    socket.receive = AsyncMock(
+        side_effect=[
+            {"type": "websocket.receive", "text": relay.issue_ticket("terminal")},
+            {
+                "type": "websocket.receive",
+                "text": json.dumps({"type": "refresh", "data": "discarded"}),
+            },
+            {"type": "websocket.disconnect", "code": 1000},
+        ]
+    )
+    forward = AsyncMock()
+    monkeypatch.setattr(relay, "_send", forward)
+    app = create_relay(relay)
+    handler = next(
+        route.endpoint
+        for route in app.routes
+        if isinstance(route, WebSocketRoute)
+        and route.path == "/terminal/{session_id}/{generation}"
+    )
+
+    asyncio.run(handler(socket, SESSION_ID, GENERATION))
+
+    forward.assert_awaited_once_with({"type": "refresh"})
+    socket.accept.assert_awaited_once()
+    socket.close.assert_not_awaited()
 
 
 def test_wrong_origin_is_refused_before_the_ticket_is_consumed(studio) -> None:

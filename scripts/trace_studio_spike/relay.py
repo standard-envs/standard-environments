@@ -268,6 +268,8 @@ def create_relay(relay: LocalRelay) -> FastAPI:
                         "cols": message["cols"],
                         "rows": message["rows"],
                     }
+                elif message.get("type") == "refresh":
+                    command = {"type": "refresh"}
                 else:
                     raise ValueError("Invalid terminal command")
                 await relay._send(command)
@@ -463,9 +465,15 @@ def create_relay(relay: LocalRelay) -> FastAPI:
 
 
 def create_page_app(
-    relay: LocalRelay, *, xterm_js: Path | None = None, xterm_css: Path | None = None
+    relay: LocalRelay,
+    *,
+    bootstrap_token: str,
+    xterm_js: Path | None = None,
+    xterm_css: Path | None = None,
 ) -> FastAPI:
     """Serve a local page and trusted installed assets without fetching dependencies."""
+    if not bootstrap_token:
+        raise ValueError("A browser bootstrap credential is required.")
     app = _app()
     directory = Path(__file__).parent
 
@@ -511,17 +519,26 @@ def create_page_app(
         return FileResponse(xterm_css, media_type="text/css")
 
     @app.post("/tickets")
-    async def tickets(request: Request) -> dict:
-        """Mint separate purpose-bound tickets only for the exact local page origin."""
+    async def tickets(request: Request, purpose: str | None = None) -> dict:
+        """Require trusted bootstrap authority before minting browser tickets."""
         if request.headers.get("origin") != relay.app_origin:
             raise HTTPException(403, "Origin refused")
+        if not secrets.compare_digest(
+            request.headers.get("x-trace-studio-bootstrap", "").encode(),
+            bootstrap_token.encode(),
+        ):
+            raise HTTPException(403, "Bootstrap refused")
+        if purpose not in {None, "dashboard"}:
+            raise HTTPException(400, "Invalid ticket purpose")
         binding = relay.binding
-        return {
-            "terminal_ticket": relay.issue_ticket("terminal"),
+        issued = {
             "dashboard_ticket": relay.issue_ticket("dashboard"),
             "relay_origin": relay.relay_origin,
             "session_id": binding.session_id,
             "generation": binding.generation,
         }
+        if purpose is None:
+            issued["terminal_ticket"] = relay.issue_ticket("terminal")
+        return issued
 
     return app

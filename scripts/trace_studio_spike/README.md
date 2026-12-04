@@ -20,9 +20,12 @@ scripts/trace_studio_spike/run-isolated.sh "$SCRATCH" "$VENV" "$PYTHON_RUNTIME" 
 ```
 
 Open the printed loopback URL in a disposable local browser profile and use
-**Connect**. **Disconnect** followed by **Connect** requests fresh tickets and
-reattaches to the same tmux session. Ctrl-C stops the three servers and the
-private tmux server. The fixture binds only loopback. The sandbox grants its
+**Connect**. The page reads the bootstrap credential from the URL fragment and
+removes it from the address bar. Use the printed URL again after reloading the page.
+**Refresh dashboard** replaces expired dashboard access while the terminal stays
+connected. **Disconnect** followed by **Connect** reattaches and redraws the same
+tmux session. Ctrl-C stops the three servers and the private tmux server.
+The fixture binds only loopback. The sandbox grants its
 three configured TCP ports and Unix sockets inside scratch. Use
 `TRACE_SPIKE_APP_PORT`, `TRACE_SPIKE_RELAY_PORT`, and
 `TRACE_SPIKE_DASHBOARD_PORT` to select unused ports when the defaults are busy.
@@ -36,5 +39,5 @@ Run the transport authorization tests under the same profile.
 scripts/trace_studio_spike/run-isolated.sh "$SCRATCH" "$VENV" "$PYTHON_RUNTIME" \
   "$SCRATCH/tts" "$VENV/bin/python" \
   -m pytest --noconftest --confcutdir "$PWD" -p no:cacheprovider -q \
-  scripts/trace_studio_spike/test_relay.py
+  scripts/trace_studio_spike/test_relay.py scripts/trace_studio_spike/test_launcher_transport.py
 ```

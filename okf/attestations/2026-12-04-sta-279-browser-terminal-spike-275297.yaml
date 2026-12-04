@@ -12,3 +12,10 @@
   status: pass
   method: "Reread TM-39 against the reviewed relay and macOS profile. Ran mocked terminal resize tests and the staged Chromium fixture."
   details: "Record PTY dimension validation before forwarding and remove the separate browser-cache grant."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/agent4"
+  at: "2026-12-04T01:33:03.720960Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against ticket minting, PTY demand and transport-close cancellation. Reviewed the mocked regressions and repeated the loopback browser proof."
+  details: "Record local bootstrap authority and transport lifecycle after PR review."

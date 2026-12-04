@@ -16,7 +16,7 @@ import pty
 import signal
 import struct
 import termios
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -102,7 +102,6 @@ class PtySession:
         self.pid, self.master_fd = pid, master
         os.set_blocking(master, False)
         await self.resize(self.cols, self.rows)
-        asyncio.get_running_loop().add_reader(master, self._read_ready)
         self._waiter = asyncio.create_task(self._wait_child())
 
     def _finish_output(self) -> None:
@@ -132,6 +131,7 @@ class PtySession:
         if not data:
             self._finish_output()
         elif output := self._decoder.decode(data):
+            asyncio.get_running_loop().remove_reader(self.master_fd)
             self._output.put_nowait(output)
 
     async def _wait_child(self) -> None:
@@ -144,7 +144,17 @@ class PtySession:
         """Return the next output chunk, or an empty string at EOF."""
         if self._eof and self._output.empty():
             return ""
-        return await self._output.get()
+        if not self._output.empty():
+            return self._output.get_nowait()
+        master = self.master_fd
+        loop = asyncio.get_running_loop()
+        if master is not None:
+            loop.add_reader(master, self._read_ready)
+        try:
+            return await self._output.get()
+        finally:
+            if master is not None and self.master_fd == master:
+                loop.remove_reader(master)
 
     async def write(self, data: str) -> None:
         """Write all UTF-8 input, waiting for kernel writable events as needed."""
@@ -242,6 +252,7 @@ class LauncherConfig:
     dashboard_origin: str
     relay_origin: str
     reconnect_delay: float = 0.1
+    refresh_terminal: Callable[[], Awaitable[None]] | None = None
 
     def __post_init__(self) -> None:
         """Reject non-loopback endpoints before creating a child or connection."""
@@ -364,6 +375,9 @@ async def _receive_commands(
                     await terminal.write(message["data"])
                 case "resize":
                     await terminal.resize(message["cols"], message["rows"])
+                case "refresh":
+                    if config.refresh_terminal is not None:
+                        await config.refresh_terminal()
                 case "dashboard_request":
                     task = asyncio.create_task(respond(message))
                     tasks.add(task)
@@ -385,9 +399,10 @@ async def _exchange(
     """Run both directions until disconnection or terminal EOF."""
     output = asyncio.create_task(_send_output(websocket, terminal, pending))
     commands = asyncio.create_task(_receive_commands(websocket, terminal, config))
+    closed = asyncio.create_task(websocket.wait_closed())
     try:
         done, _ = await asyncio.wait(
-            {output, commands}, return_when=asyncio.FIRST_COMPLETED
+            {output, commands, closed}, return_when=asyncio.FIRST_COMPLETED
         )
         for task in done:
             task.result()
@@ -395,7 +410,8 @@ async def _exchange(
     finally:
         output.cancel()
         commands.cancel()
-        await asyncio.gather(output, commands, return_exceptions=True)
+        closed.cancel()
+        await asyncio.gather(output, commands, closed, return_exceptions=True)
 
 
 # polling-allowed: retry run_launcher backs off only on transport failure
