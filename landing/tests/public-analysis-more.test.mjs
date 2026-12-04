@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { analysisLayout, barOption, tokens } from "../src/lib/public-benchmark/analysis.ts";
 import { costText } from "../src/lib/public-benchmark/leaderboard.ts";
 import { usageCells } from "../src/lib/public-benchmark/render.ts";
-import { BY_TASK, RANKED_KEYS, TITLES, analysisContent, barsOf, fixture, listing, measure, moreButton, opened, page, perRound, resizeAll, scoreBars, section, settle, storedMedian, tile, tileBars, values, watches } from "./see-more-page.mjs";
+import { BY_TASK, RANKED_KEYS, TITLES, analysisContent, barsOf, byTaskPart, fixture, listing, measure, moreButton, opened, page, perRound, resizeAll, scoreBars, section, settle, storedMedian, tile, tileBars, values, watches } from "./see-more-page.mjs";
 
 test("one See more button sits under the tile, closed, with no further chart and none of their code loaded", /** Fails if the charts' code loads with the page instead of on the first opening. */ async () => {
   const { root, view, more } = page();
@@ -646,19 +646,6 @@ test("See more under a hidden section draws nothing, and draws the latest figure
   assert.deepEqual(values(chart.last.series[0].data).slice(0, 2), [300, 301]);
 });
 
-/** The measures rows' group keys, last row first, as a `bytask` part may order them. */
-const GROUPS = Array.from({ length: 10 }, /** The key of row 9 - *index*. */ (_, index) => `g${9 - index}`);
-/** A `bytask` part as the build writes it, tasks in org-then-name order; each task's *mean*(row) and *n*(row) give the
- *  measures row's figures, laid out in the part's own group order. */
-function byTaskPart(tasks) {
-  const row = /** The measures row *key* names. */ key => Number(key.slice(1));
-  return {
-    groups: GROUPS,
-    tasks: tasks.map(/** *task* in the part's shape. */ ({ org, name, mean, n = () => 3 }) => ({
-      org, name, means: GROUPS.map(/** Row *key*'s mean. */ key => mean(row(key))), n: GROUPS.map(/** Row *key*'s count. */ key => n(row(key))),
-    })),
-  };
-}
 /** Three tasks: acme/wide spreads its groups 900 apart and leaves row 3 untried, acme/narrow 9 apart, zeta/narrow not at all. */
 const TASKS = [
   { org: "acme", name: "narrow", mean: /** 100 up by one. */ index => 100 + index },

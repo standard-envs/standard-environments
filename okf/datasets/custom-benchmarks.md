@@ -689,10 +689,24 @@ first: the first five read the `leaderboard` part's `cost_per_round`, `tokens_pe
 `cached_tokens_per_round` and `output_tokens_per_round`, and Reasoning tokens reads the `measures` part's
 `reasoning_tokens` round total. Ranked's five buttons, in the app card's order (Input, Output, Cached and Reasoning tokens, and Cost), and Wall time per trial each draw the `measures`
 part's stored `median` for that key (the median of the group's task means, not of its trials), and wall time as the app prints a duration. The cache-write, uncached-input, thinking-share and cache-hit-rate measures are not offered in Ranked or By task.
-Score per $100 is a group's `mean_score` over its `cost_per_round`, times 100. By task has Ranked's five buttons and
-reads one measure's `bytask:<key>` part or its `bytask:<key>:<n>` chunks, joined into one part, through the `publicBenchmark.bytask` query (`client.ts` keeps one view, drops
-the last measure's on a switch, and never asks twice for the same measure; the `page` query skips `bytask:%`). It asks
-when the tile first draws or its switch moves. Where it reads from follows the `page` result, so the page, Zero and the API
+Score per $100 is a group's `mean_score` over its `cost_per_round`, times 100. Under a term picked in the Analysis tile every
+tile reads that term's tasks instead (STA-334): `mountAnalysis` hands `mountMore` `{ tasks: task_keys, means }` for the pick,
+and none for All or for an `analysis` part stored before `task_keys` (every tile then keeps the stored figures above, on every
+lane and both axes). The tiles take each group's task means on the term's tasks from the `bytask` part of the measures they
+show, asked when the pick or a switch needs them, and repeat the worker's arithmetic: Per round's Cost, Input, Cached, Output and
+Reasoning tokens sum the means, as `usage_totals` sums them over all tasks; Total tokens sums input plus output on each task
+the group has both; Ranked and Wall time take their median (`percentile_cont(0.5)`, the two middle ones averaged for an even
+count), as the stored `median` does; Score per $100 divides the tile's mean on the term, which the Analysis bars draw, by
+the summed cost, times 100. A group counts only the term's tasks it has a mean on, as `covered_tasks` does, and one with
+none has no bar. The task means are the parts' (rounded to four decimals), so a term's figure can differ from a stored one
+by that rounding. A tile whose parts have not arrived keeps the bars it drew, and shows the term's figures once they do; a
+switch to another measure whose part is pending empties the tile, so no bar sits under the wrong button. A listing with no
+`bytask` parts (one written before they existed) hides Per round, Ranked, Wall time per trial and Score per $100 under a
+picked term, since there is nothing to read the term from, and All shows them again; the first part to arrive empty hides them,
+because the worker writes a chunk for every measure, so the tiles' other measures need not be asked. By task lists only the term's tasks. No caption on the page says so; the in-app guide does. By task has Ranked's five buttons and
+reads one measure's `bytask:<key>` part or its `bytask:<key>:<n>` chunks, joined into one part, through the `publicBenchmark.bytask` query (`client.ts` keeps one view per measure asked and never asks twice for the same
+measure; the `page` query skips `bytask:%`). It asks when the tile first draws or its switch moves, and every tile asks for
+the measures it reads under a picked term (below). Where it reads from follows the `page` result, so the page, Zero and the API
 need no release order: a page holding any `bytask:` row (an old Zero's `page` query returns them) hands the measure's part or chunks, joined,
 or none once complete; a complete page with no `bytask:` row but a `measures` part asks the `bytask` query; a partial
 page, or one with no `measures` part (an old API), decides nothing, and each page result asks again for the measure wanted. Its `taskPicker` lists the tasks with a mean on some group (n above 0),

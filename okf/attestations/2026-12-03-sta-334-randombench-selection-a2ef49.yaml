@@ -1,0 +1,57 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-334-randombench-selection"
+  at: "2026-12-03T23:58:02.709445Z"
+  kind: reread
+  status: pass
+  method: "Read each edited See more passage against landing/src/lib/public-benchmark/analysis.ts, analysis-more.ts and client.ts as changed in this PR, and the worker's usage_totals and _figure in services/api/src/ge_api/services/public_benchmarks.py for the sum, median and rounding it states"
+  details: "See more follows the picked Analysis term; one bytask view per measure"
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-334-randombench-selection"
+  at: "2026-12-03T23:58:02.709445Z"
+  kind: reread
+  status: pass
+  method: "Read each edited See more passage against landing/src/lib/public-benchmark/analysis.ts, analysis-more.ts and client.ts as changed in this PR, and the worker's usage_totals and _figure in services/api/src/ge_api/services/public_benchmarks.py for the sum, median and rounding it states"
+  details: "See more follows the picked Analysis term; one bytask view per measure"
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-334-randombench-selection"
+  at: "2026-12-03T23:58:02.709445Z"
+  kind: reread
+  status: pass
+  method: "Read each edited See more passage against landing/src/lib/public-benchmark/analysis.ts, analysis-more.ts and client.ts as changed in this PR, and the worker's usage_totals and _figure in services/api/src/ge_api/services/public_benchmarks.py for the sum, median and rounding it states"
+  details: "See more follows the picked Analysis term; one bytask view per measure"
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-334-randombench-selection"
+  at: "2026-12-03T23:58:05.849075Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for bytask, See more, By task, one measure at a time and custom-benchmarks.json; none states the changed behavior (analyze-board's By task is the app's Analyze board). The rest of each note was not read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-334-randombench-selection"
+  at: "2026-12-03T23:58:05.849075Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for bytask, See more, By task, one measure at a time and custom-benchmarks.json; none states the changed behavior (analyze-board's By task is the app's Analyze board). The rest of each note was not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-334-randombench-selection"
+  at: "2026-12-03T23:58:05.849075Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for bytask, See more, By task, one measure at a time and custom-benchmarks.json; none states the changed behavior (analyze-board's By task is the app's Analyze board). The rest of each note was not read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-334-randombench-selection"
+  at: "2026-12-03T23:58:05.849075Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for bytask, See more, By task, one measure at a time and custom-benchmarks.json; none states the changed behavior (analyze-board's By task is the app's Analyze board). The rest of each note was not read."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/sta-334-randombench-selection"
+  at: "2026-12-03T23:58:05.849075Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for bytask, See more, By task, one measure at a time and custom-benchmarks.json; none states the changed behavior (analyze-board's By task is the app's Analyze board). The rest of each note was not read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-334-randombench-selection"
+  at: "2026-12-03T23:58:05.849075Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for bytask, See more, By task, one measure at a time and custom-benchmarks.json; none states the changed behavior (analyze-board's By task is the app's Analyze board). The rest of each note was not read."

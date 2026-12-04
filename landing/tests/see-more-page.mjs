@@ -137,3 +137,17 @@ export const RANKED_KEYS = [
 ];
 /** The stored measures row's median of *key*. */
 export const storedMedian = key => fixture("public-measures-row.json").measures.find(/** Whether *each* is *key*. */ each => each.key === key).median;
+
+/** The measures rows' group keys, last row first, as a `bytask` part may order them. */
+export const GROUPS = Array.from({ length: 10 }, /** The key of row 9 - *index*. */ (_, index) => `g${9 - index}`);
+/** A `bytask` part as the build writes it, tasks in org-then-name order; each task's *mean*(row) and *n*(row) give the
+ *  measures row's figures, laid out in the part's own group order. */
+export function byTaskPart(tasks) {
+  const row = /** The measures row *key* names. */ key => Number(key.slice(1));
+  return {
+    groups: GROUPS,
+    tasks: tasks.map(/** *task* in the part's shape. */ ({ org, name, mean, n = () => 3 }) => ({
+      org, name, means: GROUPS.map(/** Row *key*'s mean. */ key => mean(row(key))), n: GROUPS.map(/** Row *key*'s count. */ key => n(row(key))),
+    })),
+  };
+}
