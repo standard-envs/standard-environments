@@ -24,11 +24,11 @@ const UsageClockContext = createContext<UsageClock | null>(null);
 /** One clock with one timer at the next bill-month or known markup boundary. */
 function useLocalUsageClock(markups: readonly StoredMarkup[] | undefined, enabled: boolean): UsageClock {
   const [clock, setClock] = useState(/** Start at the mount time. */ () => ({ now: Date.now(), crossed: 0 }));
+  const schedule = markups === undefined ? "" : markups.map(/** Encode a row's identity and start. */ (row) => `${row.markupId}:${row.effectiveFrom}`).join("|");
   // eslint-disable-next-line react-hooks/purity -- a newly answered markups read can be older than the mount time.
-  const resumedAt = useMemo(/** Capture the time the markup schedule changes. */ () => { void markups; return Date.now(); }, [markups]);
+  const resumedAt = useMemo(/** Capture the time the markup schedule changes. */ () => { void schedule; return Date.now(); }, [schedule]);
   const now = Math.max(clock.now, resumedAt);
   const next = nextUsageBoundary(markups ?? [], now);
-  const schedule = markups === undefined ? "" : markups.map(/** Encode a row's identity and start. */ (row) => `${row.markupId}:${row.effectiveFrom}`).join("|");
   const [scheduleState, setScheduleState] = useState({ signature: schedule, at: 0 });
   if (schedule !== scheduleState.signature) setScheduleState({ signature: schedule, at: resumedAt });
   const knownAt = scheduleState.at;

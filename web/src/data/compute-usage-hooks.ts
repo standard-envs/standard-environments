@@ -117,8 +117,11 @@ function useBoundaryRefresh(queryKey: QueryKey, source: Source, clock: UsageCloc
   const client = useQueryClient();
   const key = JSON.stringify(queryKey);
   const boundary = useRef({ last: clock.last, crossed: clock.crossed });
-  const initialFetching = useRef(client.getQueryState(JSON.parse(key) as QueryKey)?.fetchStatus === "fetching");
+  const initialFetching = useRef(false);
   const fetchStartedAt = useRef(0);
+  useEffect(/** Reset the mount-time in-flight flag for a new query key. */ () => {
+    initialFetching.current = client.getQueryState(JSON.parse(key) as QueryKey)?.fetchStatus === "fetching";
+  }, [client, key]);
   useEffect(/** Record when this query starts reading. */ () => {
     const parsed = JSON.parse(key) as QueryKey;
     if (client.getQueryState(parsed)?.fetchStatus === "fetching") fetchStartedAt.current = Date.now();
@@ -169,6 +172,7 @@ interface BooksQuery<T> {
 function useBooksQuery<T>({ queryKey, fetch, enabled, source, stored, clock, resetPrefix, refetchOnMount, boundaryRefresh = true }: BooksQuery<T>) {
   const answered = source === "zero";
   const fromZero = answered && stored !== undefined;
+  useBoundaryRefresh(queryKey, source, clock, boundaryRefresh);
   const rest = useQuery({
     queryKey,
     queryFn: /** Read this page's REST body. */ ({ signal }) => fetch(signal),
@@ -178,7 +182,6 @@ function useBooksQuery<T>({ queryKey, fetch, enabled, source, stored, clock, res
   const client = useQueryClient();
   const reset = JSON.stringify(resetPrefix ?? queryKey);
   const exact = resetPrefix === undefined;
-  useBoundaryRefresh(queryKey, source, clock, boundaryRefresh);
   useEffect(() => {
     if (answered) void client.resetQueries({ queryKey: JSON.parse(reset) as QueryKey, exact });
   }, [client, reset, exact, answered]);

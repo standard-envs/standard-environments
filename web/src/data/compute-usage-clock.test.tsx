@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 
 import * as api from "./compute-usage-client";
-import type { UsageMonths } from "./compute-usage-client";
+import type { UsageMonth, UsageMonths } from "./compute-usage-client";
 import { computeUsageKeys, useCloudRunDays, useUsageAccuracy, useUsageAttempts, useUsageFeatures, useUsageMonth, useUsageMonths } from "./compute-usage-hooks";
 import { UsageClockProvider } from "./usage-clock";
 
@@ -302,6 +302,7 @@ it("rereads a GET that started before a bill boundary when markups re-answer", /
   vi.setSystemTime(new Date("2026-12-01T08:00:01Z"));
   replica.markups = [];
   hook.rerender();
+  act(/** Let the due boundary timer run. */ () => vi.advanceTimersByTime(10_000));
   await act(/** Settle the held read. */ async () => { answer({ months: [{ month: "2026-11", closed: false, ended: false, latestUsageDate: "2026-11-16" }], markup: null }); });
 
   expect(months).toHaveBeenCalledTimes(2);
@@ -422,4 +423,54 @@ it("rereads a settled REST response when late markup rows reveal its boundary", 
   await act(/** Flush the reread. */ async () => undefined);
 
   expect(months).toHaveBeenCalledTimes(2);
+});
+
+
+it("keeps an unchanged markup answer from cancelling a due boundary timer", /** A same-schedule re-answer must not erase the crossing. */ async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-01T07:59:50Z"));
+  replica.state = undefined as never;
+  replica.markups = stored.markups;
+  let answer!: (value: UsageMonths) => void;
+  const held = new Promise<UsageMonths>(/** Retain the pre-boundary read. */ (resolve) => { answer = resolve; });
+  const months = vi.spyOn(api, "fetchUsageMonths").mockImplementationOnce(/** Hold the first read open. */ () => held).mockResolvedValue({
+    months: [{ month: "2026-11", closed: false, ended: false, latestUsageDate: "2026-11-16" }],
+    markup: null,
+  });
+  const hook = renderHook(/** Mount the usage hooks. */ () => useUsageMonths(), { wrapper: wrapper() });
+  await act(/** Flush the pending work. */ async () => undefined);
+
+  vi.setSystemTime(new Date("2026-12-01T08:00:00.500Z"));
+  await act(/** Settle the held read after the boundary. */ async () => { answer({ months: [{ month: "2026-11", closed: false, ended: false, latestUsageDate: "2026-11-16" }], markup: null }); });
+  replica.markups = [...stored.markups];
+  hook.rerender();
+  await act(/** Flush the unchanged-schedule render. */ async () => undefined);
+  act(/** Let the due timer run. */ () => vi.advanceTimersByTime(10_000));
+  await act(/** Flush the reread. */ async () => undefined);
+
+  expect(months).toHaveBeenCalledTimes(2);
+  hook.unmount();
+});
+
+it("resets the in-flight flag when the query key changes", /** A new key already fetching must still queue its post-boundary read. */ async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-01T07:59:50Z"));
+  replica.state = undefined as never;
+  replica.markups = undefined as never;
+  let answer!: (value: UsageMonth) => void;
+  const held = new Promise<UsageMonth>(/** Retain the pre-boundary read. */ (resolve) => { answer = resolve; });
+  const month = vi.spyOn(api, "fetchUsageMonth").mockResolvedValue({} as UsageMonth);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  /** The retained client around the hooks. */
+  function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
+  void client.prefetchQuery({ queryKey: computeUsageKeys.month("2026-12"), queryFn: /** Start the pre-boundary read. */ () => held });
+  const hook = renderHook(/** Mount the usage hooks. */ ({ month: selected }) => useUsageMonth(selected), { wrapper: Wrapper, initialProps: { month: "2026-11" } });
+  await act(/** Flush the pending work. */ async () => undefined);
+
+  vi.setSystemTime(new Date("2026-12-01T08:00:01Z"));
+  hook.rerender({ month: "2026-12" });
+  await act(/** Settle the old key's read. */ async () => { answer({} as UsageMonth); });
+  await act(/** Flush the reread. */ async () => undefined);
+
+  expect(month.mock.calls.filter(([selected]) => selected === "2026-12")).toHaveLength(1);
 });
