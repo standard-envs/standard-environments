@@ -18,7 +18,6 @@ p { text-wrap: pretty; }
 .brand { display: inline-flex; align-items: center; gap: 9px; font-size: 16px; font-weight: 700; letter-spacing: -.025em; }
 .brandMark { flex: none; width: 26px; height: 26px; }
 .header nav { margin-left: auto; display: flex; align-items: center; gap: 28px; }
-.signIn { padding-left: 28px; border-left: 1px solid var(--rule); }
 .header nav a[aria-current="page"] { color: var(--button-fg); }
 /* STA-311 directs post prose links to stay inline; actions outside the body keep button styling. */
 .button:not(:where(.blogPost .prose a)) { display: inline-block; padding: 8px 14px; border-radius: 8px; background: var(--button); color: var(--button-fg); font-weight: 650; text-decoration: none; }
@@ -97,8 +96,7 @@ h3 { font-size: 18px; font-weight: 600; line-height: 1.35; letter-spacing: -.015
 .footer nav { display: flex; flex-wrap: wrap; gap: 18px; }
 
 @media (max-width: 1150px) {
-  .header nav { gap: 18px; }
-  .signIn { padding-left: 18px; }
+  .header nav { gap: 18px; flex-wrap: wrap; row-gap: 10px; }
 }
 
 @media (max-width: 1000px) {
@@ -121,7 +119,6 @@ h3 { font-size: 18px; font-weight: 600; line-height: 1.35; letter-spacing: -.015
 
 @media (max-width: 520px) {
   .header nav { font-size: 12px; gap: 10px; flex-wrap: wrap; }
-  .signIn { border-left: 0; padding-left: 0; }
   .brand { font-size: 14px; }
   .intro p, .hero p { font-size: 16px; }
   .counts strong { font-size: 24px; }

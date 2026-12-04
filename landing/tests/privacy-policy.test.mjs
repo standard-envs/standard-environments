@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 const privacyPath = new URL("../src/pages/privacy.astro", import.meta.url);
@@ -9,10 +9,12 @@ const siteFooter = readFileSync(new URL("../src/components/SiteFooter.astro", im
 const brand = readFileSync(new URL("../src/lib/brand.ts", import.meta.url), "utf8");
 
 test("privacy policy states how the service handles information", /** Checks the agreed privacy disclosures and public navigation. */ () => {
-  assert.ok(existsSync(privacyPath), "privacy page route is missing");
   assert.match(privacy, /<h1>Privacy policy<\/h1>/);
-  assert.match(privacy, /The service is built to record what you send through it/);
-  assert.match(privacy, /requests and prompts, model responses, evaluation runs and their outputs/);
+  assert.match(privacy, /The service records evaluation runs and their outputs/);
+  assert.match(privacy, /when account recording is enabled we also record requests and prompts sent through the gateway and the model responses it returns; when disabled, we write no new gateway call records/);
+  assert.match(privacy, /the service receives an account identifier from your identity provider and stores it to recognize your account/);
+  assert.match(privacy, /It also stores your email address when provided for account display/);
+  assert.match(privacy, /Your profile can store your name, GitHub username, LinkedIn URL and website address when you provide them/);
   assert.match(privacy, /By using Standard Environments, you agree to this data handling/);
   assert.match(privacy, /If you are not comfortable with this data handling, please do not use the service/);
   assert.match(privacy, /Standard Environments LLC is a Florida limited liability company/);

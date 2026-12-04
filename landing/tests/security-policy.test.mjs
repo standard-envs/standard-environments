@@ -21,14 +21,18 @@ test("the privacy policy renders its disclosures at /privacy/", /** Checks polic
   assert.ok(html, "privacy/index.html was not built");
   const mainNavigation = html.match(/<nav\b(?=[^>]*aria-label="Main navigation")[^>]*>[\s\S]*?<\/nav>/)?.[0] ?? "";
   assert.ok(mainNavigation, "main navigation was not built");
-  for (const [anchor] of mainNavigation.matchAll(/<a\b[^>]*>/g)) {
+  const anchors = [...mainNavigation.matchAll(/<a\b[^>]*>/g)];
+  assert.ok(anchors.length > 0, "main navigation has no links");
+  for (const [anchor] of anchors) {
     assert.ok(/class="button"/.test(anchor), "main navigation links are not visibly styled as buttons");
   }
   assert.match(html, /<h1[^>]*>Privacy policy<\/h1>/);
   for (const detail of [
-    "The service is built to record what you send through it and what it returns",
-    "requests and prompts, model responses, evaluation runs and their outputs",
-    "We record this information so the service can analyze your evaluations and show you their results",
+    "The service records evaluation runs and their outputs so it can analyze your evaluations and show you their results",
+    "when account recording is enabled we also record requests and prompts sent through the gateway and the model responses it returns; when disabled, we write no new gateway call records",
+    "the service receives an account identifier from your identity provider and stores it to recognize your account",
+    "It also stores your email address when provided for account display",
+    "Your profile can store your name, GitHub username, LinkedIn URL and website address when you provide them",
     "By using Standard Environments, you agree to this data handling",
     "If you are not comfortable with this data handling, please do not use the service",
     "Cloudflare Turnstile",
@@ -53,6 +57,18 @@ test("the active main-navigation button keeps its contrast-safe foreground", /**
   const css = readAssets(site.out, ".css");
   const activeRule = css.match(/\.header nav a\[aria-current=(?:"page"|page)\]\{([^}]*)\}/)?.[1] ?? "";
   assert.match(activeRule, /color:var\(--button-fg\)/, "the active link does not use its button's foreground token");
+});
+
+test("the header has no styles for its removed sign-in variant", /** Checks the old divider variant is gone from the public stylesheet. */ () => {
+  const css = readAssets(site.out, ".css");
+  const staleSelectors = css.match(/\.signIn\b/g) ?? [];
+  assert.equal(staleSelectors.length, 0, "the public stylesheet still contains unused sign-in selectors");
+});
+
+test("the main navigation can wrap before its button labels are compressed", /** Checks the public stylesheet lets the header wrap before buttons crowd each other. */ () => {
+  const css = readAssets(site.out, ".css");
+  const navRule = css.match(/@media \(width<=1150px\)\{[^{}]*\.header nav\{([^}]*)\}/)?.[1] ?? "";
+  assert.match(navRule, /flex-wrap:wrap/, "the tablet header lets button labels crowd instead of wrapping");
 });
 
 test("the security policy is built at /security-policy/ with its sections and report address", /** Checks the public policy route and its navigation targets. */ () => {
