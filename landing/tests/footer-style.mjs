@@ -149,7 +149,15 @@ function identName(text) {
  * first argument of `counter()`, `counters()` or `attr()`, which names a counter or attribute, so `attr(title)` uses no style. */
 function styleNames(value) {
   const bare = unquoted(value).replace(new RegExp(String.raw`((?:counters?|attr)\(\s*)${IDENT}`, "g"), "$1");
-  return [...bare.matchAll(new RegExp(String.raw`(${IDENT})(\()?`, "g"))].filter(/** Drops a function's name. */ ([, , call]) => !call).map(/** Reads the name. */ ([, name]) => name);
+  return [...bare.matchAll(new RegExp(String.raw`(${IDENT})(\()?`, "g"))].filter(/** Drops a function's name. */ ([, , call]) => !call).map(/** Reads the name in lowercase, as every style is named. */ ([, name]) => name.toLowerCase());
+}
+
+/** Lists the symbol texts of each anonymous `symbols()` style a value uses outside its strings, one list per style. */
+function anonymousStyles(value) {
+  const at = callAt(value, "symbols");
+  if (at < 0) return [];
+  const end = callEnd(value, at + 8);
+  return [symbolTexts(value.slice(at + 8, end - 1)), ...anonymousStyles(value.slice(end))];
 }
 
 /** A symbol in a counter-style descriptor: a string, or a run of other text up to a space or comma. */
@@ -327,8 +335,9 @@ function withAttributes(value, element) {
   const end = callEnd(value, at + 5);
   const [, name = "", type = "", fallback = ""] = /^attr\(\s*([^\s,()"']+)([^,"']*)(?:,([\s\S]*))?\)$/.exec(value.slice(at, end)) ?? [];
   const found = name && element.hasAttribute(name) ? element.getAttribute(name) : null;
-  // A typed call such as `attr(n type(<number>), "x")` parses its attribute as CSS and shows its fallback when that fails the type;
-  // this function does not check the type, so it reads both the attribute and the fallback.
+  // Review finding shown invalid: a typed call such as `attr(n type(<number>), "x")` shows its fallback only when its attribute fails
+  // the type, but this function checks no types, so it reads both. A fallback that never shows can then fail the build, which a
+  // person fixes; reading only the attribute would pass a footer whose attribute fails the type and shows Harbor.
   const shown =
     found === null
       ? withAttributes(fallback, element)
@@ -365,7 +374,8 @@ export function harborValue(rules) {
   };
   return /** Tells whether some text the value can show names Harbor, each `attr()` read from `element` when one is given. */ (value, element) =>
     texts(value, new Set()).some(/** Searches one text and each counter style it names. */ (text) =>
-      (element ? withAttributes(text, element) : [text]).some(/** Searches one reading of the text. */ (shown) => /harbor/i.test(shownText(shown))) || styleNames(text).some(/** Reads one counter style the text uses. */ (name) => joins(drawn(name, new Set()), "harbor")));
+      (element ? withAttributes(text, element) : [text]).some(/** Searches one reading of the text and each counter style it uses. */ (shown) =>
+        /harbor/i.test(shownText(shown)) || [...styleNames(shown).map(/** Lists what one named style draws. */ (name) => drawn(name, new Set())), ...anonymousStyles(shown)].some(/** Joins one style's texts. */ (style) => joins(style, "harbor"))));
 }
 
 /** A property that renders its value as text: `content`, `quotes` or a list marker. */

@@ -266,6 +266,11 @@ test("a counter style whose symbols and affixes spell Harbor only together is re
     ),
   );
   assert.deepEqual(["a", "b", "c", "d", "e", "f", "g", "h"].filter(/** Keeps a style that shows Harbor. */ (name) => harbor(name)), ["a", "c", "d", "e", "g", "h"]);
+  // An anonymous `symbols()` style joins its own symbols the same way, so `symbols(alphabetic "bor" "Har")` draws Harbor at 5.
+  const anonymous = ['counter(n, symbols(alphabetic "bor" "Har"))', 'counter(m, symbols(cyclic "*")) counters(n, ".", symbols(numeric "bor" "\\48 ar"))', 'counter(n, symbols(cyclic "*"))'];
+  assert.deepEqual(anonymous.map(/** Checks one value. */ (value) => harbor(value)), [true, true, false]);
+  const page = ["x.html", '<html><body><footer><a href="/x">x</a></footer></body></html>'];
+  assert.deepEqual(footerReach(harborAim, 'footer a::after { content: counter(n, symbols(alphabetic "bor" "Har")) }', [page]), ["x.html: footer a::after"]);
 });
 
 /** Checks a `@counter-style` name written with escapes, with or without the space that ends one, and in any case, is read as the name
@@ -324,6 +329,10 @@ test("a typed attr() is read as its attribute's CSS and as its fallback", () => 
   const footer = '<footer data-s="&quot;Har&quot; &quot;bor&quot;" data-a="Har" data-b="bor">';
   const page = ["x.html", `<html><body>${footer}<nav data-n="abc"><a href="/x" data-n="abc">x</a></nav></footer></body></html>`];
   assert.deepEqual(footerReach(harborAim, css, [page]), ["x.html: footer a::after", "x.html: footer a::before", "x.html: footer::after", "x.html: footer::before"]);
+  // A typed `attr()` shows its attribute as CSS, so a counter style that CSS names, written in any case, is read.
+  const marked = '@counter-style mark { system: cyclic; symbols: "Harbor" } footer a::after { content: attr(data-token type(*)) }';
+  const token = /** Builds a page whose footer link carries `value`. */ (name, value) => [name, `<html><body><footer><a href="/x" data-token="${value}">x</a></footer></body></html>`];
+  assert.deepEqual(footerReach(harborAim, marked, [token("style.html", "counter(n, Mark)"), token("name.html", "counter(mark)")]), ["style.html: footer a::after"]);
 });
 
 /** Checks footerReach reads a `::marker`, which shows generated content on a list item, and a property name written with escapes. */

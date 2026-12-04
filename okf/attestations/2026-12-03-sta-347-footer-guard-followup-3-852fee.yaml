@@ -40,3 +40,10 @@
   status: pass
   method: "Reread the public site footer paragraph's counter-style and custom-property sentences against landing/tests/footer-style.mjs after review round 2 on #3407 (styleNames, symbolTexts, joins, declarations' url() token skip) and ran footer-style.test.mjs (19 pass); the rest of main-vm.md was not reread."
   details: "The footer paragraph now says the Harbor check never reads a function's own name as a counter style, matches a counter style's joined text in any case, and that a bracket or brace inside an unquoted url() opens no block when a rule body splits into declarations."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-347-footer-guard-followup-3"
+  at: "2026-12-04T01:01:24.475671Z"
+  kind: reread
+  status: pass
+  method: "Read the public site footer paragraph against landing/tests/footer-style.mjs (styleNames, anonymousStyles, withAttributes, harborValue, harborAim, footerReach, declarations) and footer-style.test.mjs, and ran footer-style.test.mjs (19 pass); the rest of main-vm.md was not reread."
+  details: "The footer paragraph is back to main's guard guarantees plus this PR's sentence that no text property draws a box; the scanner details this PR had added are replaced by one sentence pointing to footer-style.test.mjs, which names counter styles (named or symbols()), attr() read from the element, nested rules and the braces rule."
