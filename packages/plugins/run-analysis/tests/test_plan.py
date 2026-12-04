@@ -479,6 +479,14 @@ def test_a_method_missing_a_kind_of_key_is_refused(monkeypatch):
         ra_common.diagnosis()
 
 
+@pytest.mark.parametrize("stated", ["10.0", "-0.60"])
+def test_a_pass_line_with_a_valid_number_inside_it_is_refused_not_read(monkeypatch, stated):
+    """`10.0` holds `0.0` and `-0.60` holds `0.60`; neither is read as that number, so the method is refused."""
+    edited_method(monkeypatch, "The pass line is 0.60", f"The pass line is {stated}")
+    with pytest.raises(ra_common.Fatal, match="states no pass_line line"):
+        ra_common.diagnosis()
+
+
 def test_a_reworded_key_line_is_refused_not_dropped(monkeypatch):
     """One rating row its pattern no longer reads is named, so `good` cannot vanish from ra_check."""
     edited_method(monkeypatch, "| Good (`good`) | 0.10 or less |", "| Good (`good`) | 0.10 or fewer |")

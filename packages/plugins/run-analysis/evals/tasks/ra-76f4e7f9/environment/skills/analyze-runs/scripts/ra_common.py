@@ -88,6 +88,8 @@ def shared_file(component: str, name: str) -> str:
 #: Each Task QA key's line in the shared METHOD.md and the heading or lead line of the section it must
 #: sit in (None: anywhere), so the method is their one source.
 METHOD_LINES = {
+    # Review note (#3302): `The pass line is 10.0` is not read as 0.0, nor `-0.60` as 0.60, because a digit and
+    # a point must follow the literal text at once; neither matches, so the method is refused for stating no pass line.
     "pass_line": (None, re.compile(r"The pass line is (\d\.\d+)")),
     "tiers": ("### Three tiers of failure", re.compile(r"^- \*\*Tier (\d+): ([^*]+)\*\* \(([^)]+)\)\.", re.M)),
     "ratings": (
