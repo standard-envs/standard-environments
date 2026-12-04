@@ -65,6 +65,7 @@ async def test_ingest_records_the_agent_scoring_outcome(
         ("batch_attested", None, True, None, 0.0),
         ("invalid", "batch_regrade_agent_elsewhere", True, None, 0.0),
         ("invalid", "batch_task_digest_mismatch", False, None, None),
+        ("invalid", "batch_output_digest_mismatch", False, None, None),
         ("invalid", "batch_phase_not_succeeded", False, None, None),
         ("invalid", "batch_source_trial_mismatch", False, None, None),
         ("invalid", "batch_task_digest_mismatch", False, 0.5, 0.5),
