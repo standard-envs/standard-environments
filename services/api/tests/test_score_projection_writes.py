@@ -403,8 +403,8 @@ async def test_a_conflicting_row_is_updated_only_when_one_of_its_fields_differs(
 
 @pytest.mark.parametrize("model", WRITTEN, ids=lambda model: model.__tablename__)
 async def test_a_changed_row_gets_a_fresh_stamp_only_where_the_table_has_one(model):
-    """A table with a `projected_at` column restamps a changed row from the clock, which
-    the listing fingerprints read; a table without one writes no such column."""
+    """A table with a `projected_at` column restamps a changed row from the clock, the
+    stamp the listing fingerprints read; a table without one writes no stamp."""
     sql = await _written_sql(model)
     if "projected_at" in model.__table__.c:
         assert " projected_at = clock_timestamp()" in sql
@@ -412,7 +412,8 @@ async def test_a_changed_row_gets_a_fresh_stamp_only_where_the_table_has_one(mod
         assert "projected_at" not in sql
 
 
-#: The job lineage links `_LINKS` unions, each as its query normalised to one line.
+#: The kinds of lineage link `_LINKS` unions, each as its query text with whitespace
+#: collapsed to single spaces.
 LINKS = {
     "a regrade's source": "SELECT j.retry_of_job_id FROM job_submissions j "
     "WHERE j.job_id = ANY(:jobs)",
@@ -461,8 +462,8 @@ async def test_a_lineage_read_unions_every_kind_of_link_once(link):
 
 
 async def test_a_lineage_read_joins_its_links_by_union_and_no_other_way():
-    """The links are joined by a plain `UNION`, one fewer than the links, so a link
-    cannot be added or joined by `UNION ALL` without a row in `LINKS`."""
+    """Each pair of links is joined by one plain `UNION`, so a link cannot be added or
+    joined by `UNION ALL` without a row in `LINKS`."""
     session = _linking([[]])
     await score_projection.lineage_jobs(session, [A])
     query = " ".join(session.scalars.await_args.args[0].text.split())
@@ -858,8 +859,8 @@ def _skip(
 
 
 async def test_a_skip_dequeues_and_marks_only_the_skipped_families(monkeypatch):
-    """Every queued family's canonical members are locked, then the skipped family's
-    rows are dequeued, boards marked, totals and counts refreshed; others come back."""
+    """Every queued family's canonical members are locked, then the skipped families'
+    rows are dequeued, marked, given totals and recounted, and the others returned."""
     log = _skip(monkeypatch, SKIPPED)
     session = _db()
     assert await score_projection.skip_unscored(session, ROWS) == [ROWS[2]]
