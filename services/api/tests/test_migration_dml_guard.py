@@ -16,13 +16,14 @@ API_ROOT = Path(__file__).resolve().parents[1]
 _TOP_LEVEL_DML = re.compile(
     r"^\s*(?:(?:INSERT|UPDATE|DELETE|MERGE|TRUNCATE|COPY|DO|CALL"
     r"|REFRESH\s+MATERIALIZED)\b"
-    r"|CREATE\s+(?:TEMP(?:ORARY)?\s+|UNLOGGED\s+)?TABLE\b.*\bAS\s+"
+    r"|CREATE\s+(?:TEMP(?:ORARY)?\s+|UNLOGGED\s+)?TABLE\b.*\bAS\s+\(*\s*"
     r"(?:SELECT|WITH|VALUES|TABLE)\b"
     r"|ALTER\s+TABLE\b.*\bUSING\b"
     r"|SELECT\b.*\bINTO\b"
     r"|WITH\b.*\b(?:INSERT|UPDATE|DELETE|MERGE|SELECT\b.*\bINTO)\b)",
     re.IGNORECASE | re.DOTALL,
 )
+_CHECKED_METHODS = frozenset({"execute", "exec_driver_sql", "bulk_insert"})
 _BOUNDED_COMMENT = re.compile(r"^#\s*bounded:\s*\S", re.IGNORECASE)
 _ALLOWLIST_CUTOFF = date(2026, 12, 4)
 _DOLLAR_TAG = re.compile(r"\$[A-Za-z_0-9]*\$")
@@ -522,12 +523,16 @@ def _collect_target_names(target: ast.AST, out: set[str]) -> None:
             _collect_target_names(elt, out)
 
 
-def _invalidate_target(target: ast.AST, env: dict[str, str]) -> None:
-    """Drop stale SQL bindings for every variable written by `target`."""
+def _invalidate_target(
+    target: ast.AST, env: dict[str, str], aliases: dict[str, str] | None = None
+) -> None:
+    """Drop stale SQL and alias bindings for every variable written by `target`."""
     names: set[str] = set()
     _collect_target_names(target, names)
     for name in names:
         env.pop(name, None)
+        if aliases is not None:
+            aliases.pop(name, None)
 
 
 def _mutated_names(nodes: list[ast.stmt]) -> set[str]:
@@ -563,32 +568,56 @@ def _mutated_names(nodes: list[ast.stmt]) -> set[str]:
     return mutated
 
 
-def _bind_assignment(stmt: ast.stmt, env: dict[str, str]) -> None:
-    """Update or invalidate SQL bindings on Assign, AnnAssign, AugAssign, or Delete."""
+def _exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
+    """Return checked DB method name when `node` references or aliases one."""
+    if isinstance(node, ast.Attribute) and node.attr in _CHECKED_METHODS:
+        return node.attr
+    if isinstance(node, ast.Name) and node.id in aliases:
+        return aliases[node.id]
+    return None
+
+
+def _checked_call_method(call: ast.Call, aliases: dict[str, str]) -> str | None:
+    """Return the checked DB method called directly or via alias, else None."""
+    return _exec_alias_method(call.func, aliases)
+
+
+def _bind_assignment(
+    stmt: ast.stmt, env: dict[str, str], aliases: dict[str, str] | None = None
+) -> None:
+    """Update or invalidate SQL and callable-alias bindings on assignment."""
     if isinstance(stmt, ast.Assign):
         sql = _eval_sql_expr(stmt.value, env)
+        alias = None if aliases is None else _exec_alias_method(stmt.value, aliases)
         for target in stmt.targets:
-            _invalidate_target(target, env)
-        if (
-            len(stmt.targets) == 1
-            and isinstance(stmt.targets[0], ast.Name)
-            and sql is not None
-        ):
-            env[stmt.targets[0].id] = sql
+            _invalidate_target(target, env, aliases)
+        if len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+            if sql is not None:
+                env[stmt.targets[0].id] = sql
+            if aliases is not None and alias is not None:
+                aliases[stmt.targets[0].id] = alias
     elif isinstance(stmt, ast.AnnAssign):
         sql = None if stmt.value is None else _eval_sql_expr(stmt.value, env)
-        _invalidate_target(stmt.target, env)
-        if isinstance(stmt.target, ast.Name) and sql is not None:
-            env[stmt.target.id] = sql
+        alias = (
+            None
+            if stmt.value is None or aliases is None
+            else _exec_alias_method(stmt.value, aliases)
+        )
+        _invalidate_target(stmt.target, env, aliases)
+        if isinstance(stmt.target, ast.Name):
+            if sql is not None:
+                env[stmt.target.id] = sql
+            if aliases is not None and alias is not None:
+                aliases[stmt.target.id] = alias
     elif isinstance(stmt, ast.AugAssign):
         prev = env.get(stmt.target.id) if isinstance(stmt.target, ast.Name) else None
         rhs = _eval_sql_expr(stmt.value, env) if isinstance(stmt.op, ast.Add) else None
-        _invalidate_target(stmt.target, env)
+        _invalidate_target(stmt.target, env, aliases)
         if isinstance(stmt.target, ast.Name) and prev is not None and rhs is not None:
             env[stmt.target.id] = prev + rhs
     elif isinstance(stmt, ast.Delete):
         for target in stmt.targets:
-            _invalidate_target(target, env)
+            _invalidate_target(target, env, aliases)
 
 
 def _helper_direct_returns(
@@ -660,18 +689,37 @@ def _child_stmt_blocks(stmt: ast.stmt) -> Iterator[list[ast.stmt]]:
 
 
 def _file_checked_call_line_counts(tree: ast.AST) -> dict[int, int]:
-    """Count checked DB calls touching each 1-based line across the migration."""
-    counts: dict[int, int] = {}
+    """Count checked DB and alias calls touching each 1-based line in the file."""
+    candidate_aliases: set[str] = set()
     for node in ast.walk(tree):
         if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr in {"execute", "exec_driver_sql", "bulk_insert"}
+            isinstance(node, (ast.Assign, ast.AnnAssign))
+            and getattr(node, "value", None) is not None
         ):
+            val = node.value
+            if (isinstance(val, ast.Attribute) and val.attr in _CHECKED_METHODS) or (
+                isinstance(val, ast.Name)
+            ):
+                targets = (
+                    node.targets if isinstance(node, ast.Assign) else [node.target]
+                )
+                for target in targets:
+                    _collect_target_names(target, candidate_aliases)
+    dummy_aliases = {name: "execute" for name in candidate_aliases}
+    counts: dict[int, int] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and _checked_call_method(node, dummy_aliases):
             end_line = node.end_lineno or node.lineno
             for line in range(node.lineno, end_line + 1):
                 counts[line] = counts.get(line, 0) + 1
     return counts
+
+
+def _drop_names(names: set[str], env: dict[str, str], aliases: dict[str, str]) -> None:
+    """Remove `names` from both SQL and callable-alias maps."""
+    for name in names:
+        env.pop(name, None)
+        aliases.pop(name, None)
 
 
 def _migration_dml_violations(source: str, filename: str) -> list[str]:
@@ -681,40 +729,39 @@ def _migration_dml_violations(source: str, filename: str) -> list[str]:
     bounded_lines = _bounded_comment_lines(source)
     line_counts = _file_checked_call_line_counts(tree)
     mod_env: dict[str, str] = {}
+    mod_aliases: dict[str, str] = {}
     for top in tree.body:
         if not isinstance(top, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             if list(_child_stmt_blocks(top)):
-                for name in _mutated_names([top]):
-                    mod_env.pop(name, None)
+                _drop_names(_mutated_names([top]), mod_env, mod_aliases)
             else:
-                _bind_assignment(top, mod_env)
+                _bind_assignment(top, mod_env, mod_aliases)
     mod_env.update(_collect_helper_returns(tree, mod_env))
     violations: list[str] = []
 
-    def walk_stmts(stmts: list[ast.stmt], env: dict[str, str]) -> None:
+    def walk_stmts(
+        stmts: list[ast.stmt], env: dict[str, str], aliases: dict[str, str]
+    ) -> None:
         """Walk every block in `stmts` sequentially while keeping scoped SQL values."""
         local_env = dict(env)
+        local_aliases = dict(aliases)
         for stmt in stmts:
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                fn_env = dict(local_env)
-                for name in _arg_names(stmt.args):
-                    fn_env.pop(name, None)
-                walk_stmts(stmt.body, fn_env)
+                fn_env, fn_aliases = dict(local_env), dict(local_aliases)
+                _drop_names(_arg_names(stmt.args), fn_env, fn_aliases)
+                walk_stmts(stmt.body, fn_env, fn_aliases)
                 continue
-            _bind_assignment(stmt, local_env)
+            _bind_assignment(stmt, local_env, local_aliases)
             if isinstance(stmt, ast.While):
                 violations.append(
                     f"{filename}:{stmt.lineno}: while loop is forbidden in migrations"
                 )
-            checked = [
-                call
-                for call in _stmt_calls(stmt)
-                if isinstance(call.func, ast.Attribute)
-                and call.func.attr in {"execute", "exec_driver_sql", "bulk_insert"}
-            ]
-            for call in checked:
-                assert isinstance(call.func, ast.Attribute)
-                if call.func.attr == "bulk_insert":
+            checked: list[tuple[ast.Call, str]] = []
+            for call in _stmt_calls(stmt):
+                if method := _checked_call_method(call, local_aliases):
+                    checked.append((call, method))
+            for call, method in checked:
+                if method == "bulk_insert":
                     needs_marker = True
                 else:
                     arg = _execute_sql_arg(call)
@@ -730,33 +777,57 @@ def _migration_dml_violations(source: str, filename: str) -> list[str]:
                 ):
                     violations.append(
                         f"{filename}:{call.lineno}: DML or dynamic SQL in "
-                        f"{call.func.attr}() needs `# bounded: <why>`"
+                        f"{method}() needs `# bounded: <why>`"
                     )
             if isinstance(stmt, (ast.For, ast.AsyncFor)):
                 iter_sql = _eval_sql_expr(stmt.iter, local_env)
-                for_env = dict(local_env)
-                _invalidate_target(stmt.target, for_env)
+                target_names: set[str] = set()
+                _collect_target_names(stmt.target, target_names)
+                for_env, for_aliases = dict(local_env), dict(local_aliases)
+                _drop_names(
+                    _mutated_names(stmt.body) - target_names, for_env, for_aliases
+                )
+                _invalidate_target(stmt.target, for_env, for_aliases)
                 if iter_sql is not None:
                     _bind_target_names(stmt.target, iter_sql, for_env)
-                walk_stmts(stmt.body, for_env)
-                walk_stmts(stmt.orelse, local_env)
-                for name in _mutated_names([stmt]):
-                    local_env.pop(name, None)
+                walk_stmts(stmt.body, for_env, for_aliases)
+                orelse_env, orelse_aliases = dict(local_env), dict(local_aliases)
+                _drop_names(_mutated_names(stmt.body), orelse_env, orelse_aliases)
+                walk_stmts(stmt.orelse, orelse_env, orelse_aliases)
+                _drop_names(_mutated_names([stmt]), local_env, local_aliases)
+            elif isinstance(stmt, (ast.Try, ast.TryStar)):
+                walk_stmts(stmt.body, local_env, local_aliases)
+                try_mutated = _mutated_names(stmt.body)
+                handler_stmts: list[ast.stmt] = []
+                for handler in stmt.handlers:
+                    h_env, h_aliases = dict(local_env), dict(local_aliases)
+                    drop = try_mutated | ({handler.name} if handler.name else set())
+                    _drop_names(drop, h_env, h_aliases)
+                    walk_stmts(handler.body, h_env, h_aliases)
+                    handler_stmts.extend(handler.body)
+                else_env, else_aliases = dict(local_env), dict(local_aliases)
+                _drop_names(try_mutated, else_env, else_aliases)
+                walk_stmts(stmt.orelse, else_env, else_aliases)
+                fin_env, fin_aliases = dict(local_env), dict(local_aliases)
+                prior = [*stmt.body, *handler_stmts, *stmt.orelse]
+                _drop_names(_mutated_names(prior), fin_env, fin_aliases)
+                walk_stmts(stmt.finalbody, fin_env, fin_aliases)
+                _drop_names(_mutated_names([stmt]), local_env, local_aliases)
             elif child_blocks := list(_child_stmt_blocks(stmt)):
                 for block in child_blocks:
-                    child_env = dict(local_env)
+                    child_env, child_aliases = dict(local_env), dict(local_aliases)
                     if isinstance(stmt, (ast.With, ast.AsyncWith)):
                         for item in stmt.items:
                             if item.optional_vars is not None:
-                                _invalidate_target(item.optional_vars, child_env)
-                    for handler in getattr(stmt, "handlers", ()):
-                        if handler.name:
-                            child_env.pop(handler.name, None)
-                    walk_stmts(block, child_env)
-                for name in _mutated_names([stmt]):
-                    local_env.pop(name, None)
+                                _invalidate_target(
+                                    item.optional_vars, child_env, child_aliases
+                                )
+                    if isinstance(stmt, ast.While):
+                        _drop_names(_mutated_names(stmt.body), child_env, child_aliases)
+                    walk_stmts(block, child_env, child_aliases)
+                _drop_names(_mutated_names([stmt]), local_env, local_aliases)
 
-    walk_stmts(tree.body, mod_env)
+    walk_stmts(tree.body, mod_env, mod_aliases)
     return violations
 
 
@@ -946,6 +1017,34 @@ def test_dml_guard_rejects_unbounded_dml_and_while_loops() -> None:
         '        sql = "DELETE FROM t"\n'
         "    op.execute(sql)\n"
     )
+    aliased_exec = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    run_sql = op.execute\n"
+        '    run_sql("UPDATE t SET x = 1")\n'
+    )
+    loop_carried_dml = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    sql = "SELECT 1"\n'
+        '    for item in ("a", "b"):\n'
+        "        op.execute(sql)\n"
+        '        sql = "DELETE FROM tasks"\n'
+    )
+    try_finally_dml = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    sql = "SELECT 1"\n'
+        "    try:\n"
+        '        sql = "DELETE FROM tasks"\n'
+        "    finally:\n"
+        "        op.execute(sql)\n"
+    )
+    ctas_paren = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute("CREATE TABLE snapshot AS (SELECT * FROM tasks)")\n'
+    )
     for bad in (
         unmarked,
         const_dml,
@@ -974,6 +1073,10 @@ def test_dml_guard_rejects_unbounded_dml_and_while_loops() -> None:
         shadowed_param,
         dynamic_loop_shadow,
         branch_reassigned,
+        aliased_exec,
+        loop_carried_dml,
+        try_finally_dml,
+        ctas_paren,
     ):
         assert len(_migration_dml_violations(bad, "m.py")) == 1
     assert len(_migration_dml_violations(shared_line, "m.py")) == 2
