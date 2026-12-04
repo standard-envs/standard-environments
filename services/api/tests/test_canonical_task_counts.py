@@ -580,26 +580,48 @@ async def test_audience_graded_counts_compiles_distinct_audience_predicates() ->
 
 
 @pytest.mark.asyncio
-async def test_invalidate_viewer_overrides_targets_benchmark_and_family_keys() -> None:
-    """invalidate_viewer_overrides removes only user:<id> overrides in revoked scope."""
+async def test_invalidate_viewer_overrides_targets_benchmark_and_family_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """invalidate_viewer_overrides locks canonical members before deleting rows."""
+    events: list[str] = []
+
+    async def fake_lock(_session, *, families=()):
+        """Record canonical-member lock stage before override deletion."""
+        events.append("lock_members")
+        return list(families)
+
+    monkeypatch.setattr(canonical_task_counts, "lock_canonical_members", fake_lock)
+
+    async def record_execute(stmt):
+        """Record SQL statements and return stub query/delete results."""
+        sql = str(stmt)
+        events.append("delete" if "DELETE" in sql else "select_fams")
+        res = MagicMock()
+        res.all.return_value = [("o", "t")]
+        res.rowcount = 2
+        return res
+
     session = AsyncMock()
-    session.execute.return_value = SimpleNamespace(rowcount=2)
+    session.execute.side_effect = record_execute
     bid = uuid4()
     removed = await canonical_task_counts.invalidate_viewer_overrides(
         session, "guest", benchmark_id=bid
     )
     assert removed == 2
-    sql_bm = str(session.execute.await_args.args[0])
+    assert events == ["select_fams", "lock_members", "delete"]
+    sql_bm = str(session.execute.await_args_list[-1].args[0])
     assert "DELETE FROM canonical_task_viewer_counts" in sql_bm
-    assert "custom_benchmark_tasks" in sql_bm
+    assert "unnest" in sql_bm.lower()
 
+    events.clear()
     session.execute.reset_mock()
-    session.execute.return_value = SimpleNamespace(rowcount=1)
     removed_fam = await canonical_task_counts.invalidate_viewer_overrides(
         session, "guest", families=[("o", "t")]
     )
-    assert removed_fam == 1
-    sql_fam = str(session.execute.await_args.args[0])
+    assert removed_fam == 2
+    assert events == ["lock_members", "delete"]
+    sql_fam = str(session.execute.await_args_list[-1].args[0])
     assert "DELETE FROM canonical_task_viewer_counts" in sql_fam
     assert "unnest" in sql_fam.lower()
 

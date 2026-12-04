@@ -646,7 +646,10 @@ async def test_task_share_grant_and_revoke_queue_score_refresh(
     session.add.reset_mock()
     session.execute.reset_mock()
     session.execute.return_value = SimpleNamespace(rowcount=1)
+    lock_members = AsyncMock(return_value=[("o", "t")])
+    monkeypatch.setattr(canonical_task_counts, "lock_canonical_members", lock_members)
     assert await visibility.revoke_share(session, task, owner, "guest") is True  # type: ignore[arg-type]
+    lock_members.assert_awaited_once_with(session, families=[("o", "t")])
     assert any(
         "canonical_task_viewer_counts" in str(c.args[0])
         for c in session.execute.await_args_list

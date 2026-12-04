@@ -262,6 +262,10 @@ class _RecordingResult:
 
     rowcount = 1
 
+    def all(self) -> list[object]:
+        """Return no rows for helper queries executed during revoke."""
+        return []
+
 
 class _TaskOnlyLockSession:
     """AsyncSession stub recording lock statements during visibility/share mutations."""
@@ -270,6 +274,15 @@ class _TaskOnlyLockSession:
         """Initialize the lock-event recorder for the target task."""
         self.task = task
         self.events: list[str] = []
+        self.info: dict[str, object] = {}
+
+    def get_nested_transaction(self):
+        """Return no nested savepoint for lock-order tracking."""
+        return None
+
+    def get_transaction(self):
+        """Return a root transaction marker for lock-order tracking."""
+        return None
 
     async def execute(self, statement):
         """Record SQL statements run during share updates."""

@@ -752,28 +752,26 @@ async def invalidate_viewer_overrides(
     benchmark_id: UUID | None = None,
     families: Sequence[Family] = (),
 ) -> int:
-    """Fail-closed delete of stored `user:<id>` overrides on revoked scope until
-    the queued refresh recomputes any remaining non-baseline access."""
-    fam_match: sa.ColumnElement[bool]
+    """Lock canonical members then delete `user:<id>` overrides on revoked scope."""
+    target_families: list[Family]
     if benchmark_id is not None:
-        fams = _benchmark_families_select(benchmark_id).subquery(
-            "revoked_benchmark_families"
-        )
-        fam_match = sa.tuple_(
-            CanonicalTaskViewerCount.task_org, CanonicalTaskViewerCount.task_name
-        ).in_(sa.select(fams.c.org, fams.c.name))
-    elif families:
-        fam_match = in_arrays(
-            (CanonicalTaskViewerCount.task_org, CanonicalTaskViewerCount.task_name),
-            text_array(org for org, _ in families),
-            text_array(name for _, name in families),
-        )
+        fam_rows = (
+            await session.execute(_benchmark_families_select(benchmark_id))
+        ).all()
+        target_families = [(org, name) for org, name in fam_rows]
     else:
+        target_families = list(families)
+    locked = await lock_canonical_members(session, families=target_families)
+    if not locked:
         return 0
     result = await session.execute(
         sa.delete(CanonicalTaskViewerCount).where(
             CanonicalTaskViewerCount.key == f"user:{user_id}",
-            fam_match,
+            in_arrays(
+                (CanonicalTaskViewerCount.task_org, CanonicalTaskViewerCount.task_name),
+                text_array(org for org, _ in locked),
+                text_array(name for _, name in locked),
+            ),
         )
     )
     return int(getattr(result, "rowcount", 0) or 0)
