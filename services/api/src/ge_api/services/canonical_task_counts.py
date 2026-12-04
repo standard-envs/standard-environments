@@ -631,14 +631,22 @@ def _benchmark_families_select(
 
 async def queue_benchmark_families(session: AsyncSession, benchmark_id: UUID) -> int:
     """Queue `(org, name)` families touched by runs or members of *benchmark_id*."""
-    rows = (await session.execute(_benchmark_families_select(benchmark_id))).all()
-    families = sorted({(org, name) for org, name in rows})
-    if not families:
-        return 0
-    session.add_all(
-        ScoreRefreshQueue(task_org=org, task_name=name) for org, name in families
+    fams = _benchmark_families_select(benchmark_id).subquery("benchmark_families")
+    already_queued_in_tx = sa.exists().where(
+        ScoreRefreshQueue.task_org == fams.c.org,
+        ScoreRefreshQueue.task_name == fams.c.name,
+        ScoreRefreshQueue.job_id.is_(None),
+        ScoreRefreshQueue.failed_at.is_(None),
+        ScoreRefreshQueue.xact_id == sa.func.txid_current(),
     )
-    return len(families)
+    stmt = sa.insert(ScoreRefreshQueue).from_select(
+        ("task_org", "task_name", "drain_only"),
+        sa.select(fams.c.org, fams.c.name, sa.literal(True)).where(
+            ~already_queued_in_tx
+        ),
+    )
+    result = await session.execute(stmt)
+    return int(getattr(result, "rowcount", 0) or 0)
 
 
 async def refresh_user_canonical_task_counts(

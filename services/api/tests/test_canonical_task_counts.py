@@ -1147,6 +1147,23 @@ async def test_startup_scan_covers_family_versions_and_returned_forks(
 
 
 @pytest.mark.asyncio
+async def test_queue_benchmark_families_coalesces_same_xact_and_sets_drain_only() -> (
+    None
+):
+    """queue_benchmark_families inserts drain_only=True once per tx per family."""
+    session = AsyncMock()
+    session.execute.return_value = SimpleNamespace(rowcount=2)
+    bid = uuid4()
+    count = await canonical_task_counts.queue_benchmark_families(session, bid)
+    assert count == 2
+    stmt_sql = str(session.execute.await_args.args[0])
+    assert (
+        "INSERT INTO score_refresh_queue (task_org, task_name, drain_only)" in stmt_sql
+    )
+    assert "txid_current()" in stmt_sql
+
+
+@pytest.mark.asyncio
 async def test_lock_canonical_members_enforces_rows_before_families(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
