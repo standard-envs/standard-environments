@@ -196,6 +196,8 @@ jobs:
             jq -n --arg head "$head" '{alembic_head: $head}' > "$RUNNER_TEMP/current.json"
             uv run --no-project python scripts/deploy_decide.py check-head \
               --target "$RUNNER_TEMP/payload.json" --current "$RUNNER_TEMP/current.json"
+            # The migrated commit this release was checked against; the billing step rereads it.
+            echo "MIGRATED_SHA=$applied" >> "$GITHUB_ENV"
           else
             result=$?
             if [ "$result" -ne 75 ] || [ -z "$older_commit" ]; then
@@ -291,9 +293,26 @@ jobs:
           gcloud beta run jobs update "$job" --region "$region" \
             --image "$image" --sandbox-launcher --quiet
 
+      # This step runs minutes after Resolve: a migration that landed since has had its own
+      # release move the job, and an older release must not move it back.
+      - &keep-newer-billing-job
+        name: Keep the billing job when a newer migration landed
+        if: env.SUPERSEDED != 'true'
+        run: |
+          set -euo pipefail
+          result=0
+          now="$(infra/main-vm/last-release.sh schema-sha "$COMMIT")" || result=$?
+          # Exit 75 means a newer migration is still running; its own Deploy moves the job.
+          if [ "$result" -eq 75 ] || { [ "$result" -eq 0 ] && [ "$now" != "$MIGRATED_SHA" ]; }; then
+            echo "a newer migration landed since Resolve, so its release moves the job"
+            echo "BILLING_JOB_KEPT=true" >> "$GITHUB_ENV"
+          elif [ "$result" -ne 0 ]; then
+            exit "$result"
+          fi
+
       - &point-billing-job
         name: Point the billing job at the release
-        if: env.SUPERSEDED != 'true'
+        if: env.SUPERSEDED != 'true' && env.BILLING_JOB_KEPT != 'true'
         run: |
           set -euo pipefail
           image="$(jq -r '.billing_job // ""' "$RUNNER_TEMP/payload.json")"
@@ -572,8 +591,8 @@ jobs:
   # unless Build succeeded; a rollback leaves the job to apply's own repoint.
   billing:
     needs: [pending, build]
-    # Its own group, so a release in apply never holds it; a waiting run is replaced by the
-    # next merge's, which carries a newer or equal schema.
+    # Its own group, so a release in apply never holds it. The group keeps one waiting run: an
+    # older merge arriving later replaces the newer merge's run and defers, so the newer apply moves the job.
     concurrency:
       group: billing-job-image
       cancel-in-progress: false
@@ -585,6 +604,7 @@ jobs:
       - *skip-superseded
       - *resolve-release
       - *deployer-auth
+      - *keep-newer-billing-job
       - *point-billing-job
 
   # The LiteLLM gateway's mounted files (config, header filter, callbacks) and the revision
