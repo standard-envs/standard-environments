@@ -319,8 +319,7 @@ function callAt(value, name) {
 
 /** Lists each text a value can show with every `attr()` outside strings read from `element`: an untyped or `raw-string` call shows
  * the attribute as a string, escaped so it shows as written, and any call shows its fallback when the element has no such attribute. */
-// Review note (#3407): `ATTR(title)` is not missed here, because `declarations()` lowercases each value before this reads it,
-// so the call arrives as `attr(title)`; "a footer rule's attr() is read from each element the rule reaches" checks that case.
+// `declarations()` lowercases each value before this reads it, so a call written `ATTR(title)` arrives here as `attr(title)`.
 function withAttributes(value, element) {
   const at = callAt(value, "attr");
   if (at < 0) return [value];
