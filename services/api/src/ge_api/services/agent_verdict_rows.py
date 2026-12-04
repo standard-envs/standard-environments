@@ -328,7 +328,7 @@ async def viewer_verdicts(
     user_id: str,
     role: Role,
     *,
-    endpoints: Sequence[Any],
+    endpoints: Sequence[ModelEndpoint],
     reprobe: bool = False,
 ) -> list[VerdictRow]:
     """Both contexts' rows as `GET /agents?defer_models=true` serialises them; with
