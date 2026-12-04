@@ -126,6 +126,7 @@ __all__ = [
     "read_endpoint",
     "reconcile_relay_lapses",
     "refresh_endpoint",
+    "reprobe_candidate",
     "reprobe_stale_endpoints",
     "revoke_endpoint",
     "routing_snapshot",
@@ -1096,6 +1097,14 @@ async def _leave_for_owner(
         if _reprobe_candidate(endpoint, CATALOG_FRESH):
             endpoint.probe_reason = REPROBE_FAILED_REASON
             await session.commit()
+
+
+def reprobe_candidate(endpoint: ModelEndpoint) -> bool:
+    """A public endpoint `reprobe_stale_endpoints` would re-probe now, claims aside;
+    a stored verdict asks its reader for that re-probe while the viewer holds one."""
+    return endpoint.access is EndpointAccess.PUBLIC_URL and _reprobe_candidate(
+        endpoint, CATALOG_FRESH
+    )
 
 
 def _reprobe_candidate(endpoint: ModelEndpoint, fresh: timedelta) -> bool:

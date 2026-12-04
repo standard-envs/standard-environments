@@ -52,6 +52,7 @@ from ge_api.services.agent_verdict_rows import (
     verdict_trigger_sql,
     viewer_verdicts,
 )
+from ge_api.services.endpoints import reprobe_candidate
 from ge_api.services.harness_registry_rows import StoredRegistry, admitted_registry
 from ge_api.testing import InertOpenRouterGateway
 from ge_core.adapters.model_catalogs import build_model_catalog_service
@@ -279,9 +280,9 @@ async def test_both_contexts_read_the_roster_as_the_router_does(monkeypatch) -> 
 def test_only_new_or_changed_rows_are_written_and_gone_harnesses_dropped() -> None:
     """An unchanged verdict is never rewritten, so a rebuild sends Zero no row."""
     stored = {
-        ("trial", "aider"): (0, {"state": "available"}),
-        ("trial", "codex"): (1, {"state": "available"}),
-        ("plugin", "gone"): (0, {"state": "unavailable"}),
+        ("trial", "aider"): (0, {"state": "available"}, False),
+        ("trial", "codex"): (1, {"state": "available"}, False),
+        ("plugin", "gone"): (0, {"state": "unavailable"}, False),
     }
     built = [
         VerdictRow("trial", "aider", 0, {"state": "available"}),
@@ -298,12 +299,81 @@ def test_only_new_or_changed_rows_are_written_and_gone_harnesses_dropped() -> No
 def test_a_moved_row_is_rewritten_even_with_the_same_verdict() -> None:
     """Roster order is part of what REST sends."""
     upserts, gone = verdict_changes(
-        {("trial", "aider"): (1, {"state": "available"})},
+        {("trial", "aider"): (1, {"state": "available"}, False)},
         [VerdictRow("trial", "aider", 0, {"state": "available"})],
     )
 
     assert [row.position for row in upserts] == [0]
     assert gone == []
+
+
+def test_a_reprobe_flag_change_alone_rewrites_the_row() -> None:
+    """The flag is what the reader acts on, so it is written with an unchanged body."""
+    upserts, gone = verdict_changes(
+        {("trial", "aider"): (0, {"state": "unavailable"}, False)},
+        [VerdictRow("trial", "aider", 0, {"state": "unavailable"}, True)],
+    )
+
+    assert [row.reprobe_due for row in upserts] == [True]
+    assert gone == []
+
+
+def test_only_a_stale_connected_reasonless_public_endpoint_asks_for_a_reprobe() -> None:
+    """The re-probe `reprobe_stale_endpoints` would start: never a relay, a revoked,
+    disconnected or failed endpoint, or one probed under 30 minutes ago."""
+    now = datetime.now(UTC)
+    stale = timedelta(minutes=31)
+
+    assert reprobe_candidate(_endpoint(EndpointAccess.PUBLIC_URL, stale, at=now))
+    assert not reprobe_candidate(
+        _endpoint(EndpointAccess.PUBLIC_URL, timedelta(minutes=29), at=now)
+    )
+    assert not reprobe_candidate(_endpoint(EndpointAccess.RELAY, stale, at=now))
+    for overrides in (
+        {"revoked_at": now},
+        {"status": EndpointStatus.DISCONNECTED},
+        {"probe_reason": "the background re-check failed; refresh models"},
+    ):
+        assert not reprobe_candidate(
+            _endpoint(EndpointAccess.PUBLIC_URL, stale, at=now, **overrides)
+        )
+
+
+async def test_only_self_hosted_trial_rows_ask_for_a_reprobe(monkeypatch) -> None:
+    """A re-probe changes only a verdict that reads the self-hosted catalog: a trial
+    row of a harness proven on self-hosted models, with the gateway up."""
+
+    async def roster(_session, **_kwargs):
+        """One harness proven on self-hosted models and one not."""
+        return [
+            SimpleNamespace(
+                name=name,
+                routing=SimpleNamespace(self_hosted_smoke_proven=proven),
+                model_dump=lambda **_dump: {},
+            )
+            for name, proven in (("aider", True), ("codex", False))
+        ]
+
+    async def catalog(_session, *, user_id):
+        """No self-hosted models: the stale endpoint dropped out."""
+        return None
+
+    monkeypatch.setattr(rows_service, "list_agent_roster", roster)
+    monkeypatch.setattr(rows_service, "endpoint_catalog", catalog)
+    gateway_down = replace(_reads(), gateway_available=False)
+
+    due = await viewer_verdicts(
+        object(), _reads(), "viewer", Role.CONTRIBUTOR, reprobe=True
+    )
+    quiet = await viewer_verdicts(object(), _reads(), "viewer", Role.CONTRIBUTOR)
+    unrouted = await viewer_verdicts(
+        object(), gateway_down, "viewer", Role.CONTRIBUTOR, reprobe=True
+    )
+
+    assert [(row.context, row.harness) for row in due if row.reprobe_due] == [
+        ("trial", "aider")
+    ]
+    assert not any(row.reprobe_due for row in (*quiet, *unrouted))
 
 
 def test_the_deadline_is_the_earliest_live_probe_or_key_expiry() -> None:
@@ -659,7 +729,7 @@ def _rebuild_session(role: str | None, held: object, stored: list[tuple]) -> Any
 def _built_rows(monkeypatch, rows: list[VerdictRow]) -> None:
     """Serve *rows* as the viewer's verdicts and an empty vault."""
 
-    async def built(_session, _reads, _user_id, _role):
+    async def built(_session, _reads, _user_id, _role, **_options):
         """The rows this rebuild built."""
         return rows
 
@@ -702,9 +772,9 @@ async def test_a_held_marker_writes_the_changes_and_clears_it(monkeypatch) -> No
         "contributor",
         version,
         [
-            ("trial", "aider", 0, {"state": "available"}),
-            ("trial", "codex", 1, {"state": "available"}),
-            ("plugin", "gone", 0, {"state": "available"}),
+            ("trial", "aider", 0, {"state": "available"}, False),
+            ("trial", "codex", 1, {"state": "available"}, False),
+            ("plugin", "gone", 0, {"state": "available"}, False),
         ],
     )
 
@@ -759,6 +829,48 @@ async def test_the_viewer_stores_its_first_live_probe_or_key_expiry(
 
     (marker,) = [s for s in _statements(session) if isinstance(s, sa.Update)]
     assert _params(marker)["next_at"] == NOW + deadline
+
+
+@pytest.mark.parametrize(("probed", "due"), [(31, True), (29, False)])
+async def test_a_stale_public_endpoint_stores_the_reprobe_flag(
+    monkeypatch, probed: int, due: bool
+) -> None:
+    """The rebuild at a public probe's deadline asks the rows' reader for a re-probe,
+    and stores that flag with the row; a fresh probe asks nothing."""
+    now = datetime.now(UTC)
+    asked: list[bool] = []
+
+    async def built(_session, _reads, _user_id, _role, *, reprobe=False):
+        """One self-hosted trial row carrying the flag it was asked to build with."""
+        asked.append(reprobe)
+        return [VerdictRow("trial", "aider", 0, {"state": "unavailable"}, reprobe)]
+
+    async def endpoints(_session, *, user_id):
+        """One public endpoint probed *probed* minutes ago."""
+        return [_endpoint(EndpointAccess.PUBLIC_URL, timedelta(minutes=probed), at=now)]
+
+    async def nothing(_session, *, user_id):
+        """No credentials."""
+        return []
+
+    monkeypatch.setattr(rows_service, "viewer_verdicts", built)
+    monkeypatch.setattr(rows_service, "list_credentials", nothing)
+    monkeypatch.setattr(rows_service, "list_endpoints", endpoints)
+    version = uuid4()
+    stored = [("trial", "aider", 0, {"state": "unavailable"}, False)]
+    session = _rebuild_session("contributor", version, stored)
+
+    assert await rebuild_viewer(session, _reads(), "viewer", version, now=now) is True
+
+    assert asked == [due]
+    inserts = [s for s in _statements(session) if isinstance(s, sa.Insert)]
+    flags = [
+        value
+        for insert in inserts
+        for key, value in _params(insert).items()
+        if key.startswith("reprobe_due")
+    ]
+    assert flags == ([True] if due else [])
 
 
 async def test_a_deleted_account_writes_nothing(monkeypatch) -> None:

@@ -408,6 +408,41 @@ async def test_list_agents_freeze_versions_and_errors(monkeypatch) -> None:
     assert listing_refused.value.detail == "pinned release refused"
 
 
+async def test_the_reprobe_post_queues_only_the_callers_endpoints(monkeypatch) -> None:
+    """`POST /agents/reprobe` hands the caller's id and the response's background tasks
+    to the shared re-probe, so it starts after a 204 and never for another account."""
+    recorded: dict[str, object] = {}
+    maker = object()
+
+    async def fake_reprobe(
+        sess, secrets, cfg, proxy, *, user_id, defer, sessions, transport, resolver
+    ):
+        """Record what the route forwarded."""
+        del secrets, cfg, proxy, transport, resolver
+        recorded.update(sess=sess, user_id=user_id, defer=defer, sessions=sessions)
+
+    monkeypatch.setattr(agents, "reprobe_stale_endpoints", fake_reprobe)
+    background = BackgroundTasks()
+
+    answered = await agents.reprobe_endpoints(
+        _agent_principal("owner-1"),
+        "db",
+        _agent_services(),
+        _agent_request(sessionmaker=maker),
+        background,
+    )
+
+    assert answered is None
+    assert recorded == {
+        "sess": "db",
+        "user_id": "owner-1",
+        "defer": background.add_task,
+        "sessions": maker,
+    }
+    (route,) = [r for r in agents.router.routes if r.path == "/agents/reprobe"]
+    assert (route.methods, route.status_code) == ({"POST"}, 204)
+
+
 async def test_list_agents_gateway_models_paging_compact_and_defer(
     monkeypatch,
 ) -> None:

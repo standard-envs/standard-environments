@@ -43,6 +43,7 @@ from ge_api.services.endpoints import (
     endpoint_is_live,
     list_endpoints,
     live_until,
+    reprobe_candidate,
 )
 from ge_api.services.harness_registry_rows import (
     PostgresRegistrySnapshots,
@@ -308,18 +309,26 @@ class VerdictReads:
 
 @dataclass(frozen=True)
 class VerdictRow:
-    """One stored verdict: its context, harness, roster position and REST body."""
+    """One stored verdict: its context, harness, roster position, REST body, and
+    whether its reader should ask for a stale endpoint's re-probe."""
 
     context: VerdictContext
     harness: str
     position: int
     verdict: dict[str, Any]
+    reprobe_due: bool = False
 
 
 async def viewer_verdicts(
-    session: AsyncSession, reads: VerdictReads, user_id: str, role: Role
+    session: AsyncSession,
+    reads: VerdictReads,
+    user_id: str,
+    role: Role,
+    *,
+    reprobe: bool = False,
 ) -> list[VerdictRow]:
-    """Both contexts' rows as `GET /agents?defer_models=true` serialises them."""
+    """Both contexts' rows as `GET /agents?defer_models=true` serialises them; with
+    *reprobe*, trial rows that read the self-hosted catalog ask for a re-probe."""
     owner_keys = may_spend_owner_keys(
         Principal(user_id=user_id, role=role), reads.settings
     )
@@ -349,6 +358,11 @@ async def viewer_verdicts(
                 row.name,
                 position,
                 row.model_dump(mode="json", exclude_unset=True),
+                # The roster's own condition for offering self-hosted models.
+                reprobe
+                and not plugin_picks
+                and reads.gateway_available
+                and row.routing.self_hosted_smoke_proven,
             )
             for position, row in enumerate(roster)
         )
@@ -356,14 +370,15 @@ async def viewer_verdicts(
 
 
 def verdict_changes(
-    stored: Mapping[tuple[str, str], tuple[int, dict[str, Any]]],
+    stored: Mapping[tuple[str, str], tuple[int, dict[str, Any], bool]],
     built: Sequence[VerdictRow],
 ) -> tuple[list[VerdictRow], list[tuple[str, str]]]:
     """The rows that are new or differ, and the stored keys no longer built."""
     upserts = [
         row
         for row in built
-        if stored.get((row.context, row.harness)) != (row.position, row.verdict)
+        if stored.get((row.context, row.harness))
+        != (row.position, row.verdict, row.reprobe_due)
     ]
     keys = {(row.context, row.harness) for row in built}
     return upserts, [key for key in stored if key not in keys]
@@ -414,10 +429,17 @@ async def rebuild_viewer(
     role = await session.scalar(sa.select(User.role).where(User.user_id == user_id))
     if role is None:
         return False
-    built = await viewer_verdicts(session, reads, user_id, Role(role))
+    endpoints = await list_endpoints(session, user_id=user_id)
+    built = await viewer_verdicts(
+        session,
+        reads,
+        user_id,
+        Role(role),
+        reprobe=any(reprobe_candidate(endpoint) for endpoint in endpoints),
+    )
     deadline = verdict_deadline(
         await list_credentials(session, user_id=user_id),
-        await list_endpoints(session, user_id=user_id),
+        endpoints,
         reads.registry,
         now,
     )
@@ -436,12 +458,13 @@ async def rebuild_viewer(
             AgentVerdict.harness,
             AgentVerdict.position,
             AgentVerdict.verdict,
+            AgentVerdict.reprobe_due,
         ).where(AgentVerdict.user_id == user_id)
     )
     upserts, gone = verdict_changes(
         {
-            (context, harness): (position, verdict)
-            for context, harness, position, verdict in stored.all()
+            (context, harness): (position, verdict, due)
+            for context, harness, position, verdict, due in stored.all()
         },
         built,
     )
@@ -454,6 +477,7 @@ async def rebuild_viewer(
                     "harness": row.harness,
                     "position": row.position,
                     "verdict": row.verdict,
+                    "reprobe_due": row.reprobe_due,
                     "updated_at": now,
                 }
                 for row in upserts
@@ -465,6 +489,7 @@ async def rebuild_viewer(
                 set_={
                     "position": insert.excluded.position,
                     "verdict": insert.excluded.verdict,
+                    "reprobe_due": insert.excluded.reprobe_due,
                     "updated_at": insert.excluded.updated_at,
                 },
             )

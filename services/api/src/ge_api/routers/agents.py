@@ -53,6 +53,47 @@ def agent_catalog(principal: CurrentUser) -> AgentCatalog:
     return list_agent_catalog()
 
 
+async def _reprobe_after_response(
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    request: Request,
+    background: BackgroundTasks,
+) -> None:
+    """Queue a re-probe of each of the caller's stale public endpoints to start after
+    the response, so the request never waits on a server."""
+    # The repo's one idiom for the app's maker (deps.get_session and eight routes).
+    sessions = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
+    await reprobe_stale_endpoints(
+        session,
+        services.secrets,
+        services.settings,
+        services.litellm_proxy,
+        user_id=principal.user_id,
+        defer=background.add_task,
+        sessions=sessions,
+        transport=getattr(request.app.state, "endpoint_transport", None),
+        resolver=getattr(request.app.state, "endpoint_resolver", None),
+    )
+
+
+@router.post(
+    "/reprobe",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Re-probe the caller's stale public endpoints after the response",
+)
+async def reprobe_endpoints(
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    request: Request,
+    background: BackgroundTasks,
+) -> None:
+    """Sent once by a reader holding a `reprobe_due` verdict; each re-probe's commit
+    re-marks the viewer, and the rebuild clears the flag."""
+    await _reprobe_after_response(principal, session, services, request, background)
+
+
 @router.get(
     "",
     response_model=AgentRosterPage,
@@ -108,20 +149,7 @@ async def list_agents(
                 status.HTTP_422_UNPROCESSABLE_ENTITY,
                 f"{agent} has no release {version!r}",
             ) from exc
-    # The repo's one idiom for the app's maker (deps.get_session and eight routes).
-    sessions = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
-    # A stale public endpoint is re-probed after this response; the read never waits.
-    await reprobe_stale_endpoints(
-        session,
-        services.secrets,
-        services.settings,
-        services.litellm_proxy,
-        user_id=principal.user_id,
-        defer=background.add_task,
-        sessions=sessions,
-        transport=getattr(request.app.state, "endpoint_transport", None),
-        resolver=getattr(request.app.state, "endpoint_resolver", None),
-    )
+    await _reprobe_after_response(principal, session, services, request, background)
     owner_keys_routes = may_spend_owner_keys(principal, services.settings)
     platform_gateway_models: list[CatalogModel] = []
     # Only the owner's platform route lists these rows; a plugin pick never does.

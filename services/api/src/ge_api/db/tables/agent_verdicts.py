@@ -33,8 +33,8 @@ class AgentVerdict(Base):
     #: The row's place in the roster REST returns.
     position: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     verdict: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
-    #: Asks the row's reader for one stale-endpoint reprobe; written by STA-224 PR B
-    #: and read once STA-228 publishes the rows, so it stays false until then.
+    #: Set on a self-hosted trial row while the viewer holds a public endpoint probed over
+    #: 30 min ago; its reader asks once for `POST /agents/reprobe`.
     reprobe_due: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, server_default=sa.false()
     )

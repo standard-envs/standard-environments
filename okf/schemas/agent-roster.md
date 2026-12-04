@@ -452,6 +452,20 @@ fallback list served), a pass reads no row and fails, and the backoff retries di
 run off the event loop, until it is complete; stored verdicts are never built from
 degraded rows.
 
+A stale public endpoint asks its reader for a re-probe instead of a timer. While the
+viewer holds a re-probe candidate, the rebuild sets `reprobe_due` on each `trial` row
+whose harness reads the self-hosted catalog (`self_hosted_smoke_proven`, with the platform
+gateway available). A candidate is an unrevoked, connected public endpoint with no
+`probe_reason`, probed more than 30 minutes ago: `reprobe_candidate` in
+`services/endpoints.py`, the rule each re-probe checks again under the endpoint's lock.
+The rebuild at that endpoint's `next_at` sets the flag once. A reader that opens such a
+row sends `POST /agents/reprobe` once (STA-228 adds that reader), and the route queues
+`reprobe_stale_endpoints` for the caller to start after its 204. The re-probe's commit
+writes `last_probe_at`, `status` or `probe_reason`, all watched, so the viewer is marked
+and its rebuild clears the flag. A re-probe that stands down without writing (its claim
+had no time left) leaves the flag, and the next open asks again. `plugin` rows never carry
+it, because a plugin pick reads no self-hosted catalog.
+
 The migration marks every existing account. At its first pass, each worker process also
 compares a fingerprint of its commit, registry key and the settings the verdicts read with
 `agent_verdict_inputs`, and marks every viewer when the fingerprint differs or cannot be
