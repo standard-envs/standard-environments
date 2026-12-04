@@ -301,7 +301,7 @@ against averages of $0.50 and $0.31, in the pass of 2026-11-13 00:30 UTC. Nothin
 
 ## The month close and the owner's page
 
-`POST /admin/compute-usage/months/{month}/close` (owner only) refuses a month that has
+`POST /admin/compute-usage/months/{month}/close` (owner only, `deps.FreshOwner`: requires fresh OIDC `auth_time` within `GE_IDENTITY__ADMIN_FRESH_AUTH_SECONDS`, 900 s default, else 403 `reauthentication_required`) refuses a month that has
 not ended on the bill day's calendar (the page offers no close until then; principal, Q13,
 2026-10-18) and a closed month before reading anything, reads Google's invoice total live (a failed read answers 502),
 then under the import lock, which every write of the pass also takes, reads that

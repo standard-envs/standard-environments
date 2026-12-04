@@ -1861,7 +1861,7 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
   rows, which cascade off `trials`. A row delete would fail for most jobs after
   their files were already gone, and would erase spend for the rest. Ten foreign
   keys restrict a delete of these tables. Stamping walks none of them.
-- **Two routes, admin-gated** (`deps.Admin`): `POST /admin/runs/purge/preview`
+- **Two routes, admin-gated** (`deps.Admin` for preview; `deps.FreshAdmin` for purge, requiring OIDC `auth_time` within `GE_IDENTITY__ADMIN_FRESH_AUTH_SECONDS`, 900 s default, else 403 `reauthentication_required`): `POST /admin/runs/purge/preview`
   (`preview_purge`) reads only, and `POST /admin/runs/purge` (`execute_purge`)
   acts on exactly the jobs a live preview showed: at most `_PREVIEW_JOB_IDS_SHOWN`
   (200) a purge, with `total` saying how many more are eligible. A purge without a

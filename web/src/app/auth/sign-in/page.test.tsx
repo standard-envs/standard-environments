@@ -47,3 +47,16 @@ it("is not a login step in development identity mode", async () => {
   vi.stubEnv("GE_IDENTITY__BACKEND", "dev_header");
   await expect(SignIn({ searchParams: Promise.resolve({}) })).rejects.toThrow("not-found");
 });
+
+it("explains step-up reauthentication and preserves reauth=1 on the handoff link", async () => {
+  render(
+    await SignIn({
+      searchParams: Promise.resolve({ returnTo: "/settings?section=failed-runs", reauth: "1" }),
+    }),
+  );
+  expect(screen.getByText(/Confirm your identity/)).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Continue" })).toHaveAttribute(
+    "href",
+    `/auth/start?returnTo=${encodeURIComponent("/settings?section=failed-runs")}&reauth=1`,
+  );
+});

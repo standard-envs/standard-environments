@@ -172,6 +172,8 @@ class IdentitySettings(BaseModel):
     oidc_issuer: str | None = None
     oidc_audience: str | None = None
     workos_client_id: str | None = None
+    #: Max sign-in age (`auth_time`) accepted for destructive admin actions (TM-31).
+    admin_fresh_auth_seconds: int = Field(default=900, gt=0)
     #: **The private-by-default switch** (D17, R1/R25). Read only by
     #: `ge_core.models.task.default_visibility_for_new_tasks`, which is the one
     #: place in the system that answers "what visibility does a newly created

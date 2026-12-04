@@ -43,3 +43,8 @@ export function safeReturnPath(value: string | null): string {
 export function signInHref(returnTo: string): string {
   return `/auth/sign-in?returnTo=${encodeURIComponent(returnTo)}`;
 }
+
+/** Sign-in path that forces WorkOS reauthentication (`max_age=0`) and returns safely. */
+export function reauthHref(returnTo: string): string {
+  return `/auth/sign-in?returnTo=${encodeURIComponent(safeReturnPath(returnTo))}&reauth=1`;
+}

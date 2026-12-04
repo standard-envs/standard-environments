@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 import { API_BASE_URL } from "@/lib/api-base";
+import { redirectOnReauthRequired } from "@/lib/reauth";
+import { detailMessage } from "./request-detail";
 
 /** Why a number has no value yet; `value` when it has one (`ComputeNumberRead.state`). */
 export const NUMBER_STATES = [
@@ -340,10 +342,12 @@ async function usageJson(path: string, init?: RequestInit): Promise<unknown> {
   const result = await fetch(`${API_BASE_URL}/admin/compute-usage${path}`, init);
   const payload: unknown = await result.json().catch(() => null);
   if (!result.ok) {
+    redirectOnReauthRequired(result.status, payload);
     const parsed = errorWireSchema.safeParse(payload);
     const detail = parsed.success ? parsed.data.detail : null;
     throw new ComputeUsageRequestError(
-      typeof detail === "string" ? detail : `Compute usage request failed with HTTP ${result.status}`,
+      detailMessage(payload) ??
+        (typeof detail === "string" ? detail : `Compute usage request failed with HTTP ${result.status}`),
       result.status,
     );
   }

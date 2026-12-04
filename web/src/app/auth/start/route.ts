@@ -5,9 +5,11 @@ import { authConfiguration, safeReturnPath, workosEnabled } from "@/lib/auth-con
 
 export async function GET(request: NextRequest) {
   if (!workosEnabled()) return new Response(null, { status: 404 });
+  const reauth = request.nextUrl.searchParams.get("reauth") === "1";
   const url = await getSignInUrl({
     redirectUri: `${authConfiguration().origin}/auth/callback`,
     returnTo: safeReturnPath(request.nextUrl.searchParams.get("returnTo")),
+    ...(reauth ? { maxAge: 0 } : {}),
   });
   const response = NextResponse.redirect(url);
   response.headers.set("Cache-Control", "no-store");

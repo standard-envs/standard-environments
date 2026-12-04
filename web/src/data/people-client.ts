@@ -2,6 +2,8 @@ import { z } from "zod";
 
 import { ROLES, type Role } from "@/contracts";
 import { API_BASE_URL } from "@/lib/api-base";
+import { redirectOnReauthRequired } from "@/lib/reauth";
+import { detailMessage } from "./request-detail";
 
 /** `PeopleRead` as `routers/people.py` returns it. */
 const personWireSchema = z.object({
@@ -71,10 +73,12 @@ async function peopleJson(path: string, init?: RequestInit): Promise<unknown> {
   const result = await fetch(`${API_BASE_URL}/admin/people${path}`, init);
   const payload: unknown = await result.json().catch(() => null);
   if (!result.ok) {
+    redirectOnReauthRequired(result.status, payload);
     const parsed = errorWireSchema.safeParse(payload);
     const detail = parsed.success ? parsed.data.detail : null;
     throw new PeopleRequestError(
-      typeof detail === "string" ? detail : `People request failed with HTTP ${result.status}`,
+      detailMessage(payload) ??
+        (typeof detail === "string" ? detail : `People request failed with HTTP ${result.status}`),
       result.status,
     );
   }

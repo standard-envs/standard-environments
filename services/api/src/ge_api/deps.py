@@ -576,6 +576,40 @@ def require_owner(principal: CurrentUser) -> Principal:
 Owner = Annotated[Principal, Depends(require_owner)]
 
 
+def require_fresh_auth(request: Request, principal: Principal) -> Principal:
+    """Refuse OIDC destructive admin actions when `auth_time` is absent or stale."""
+    identity = get_services(request).settings.identity
+    if identity.backend is not IdentityBackend.OIDC:
+        return principal
+    window = identity.admin_fresh_auth_seconds
+    if principal.authenticated_at is None or (
+        _utcnow() - principal.authenticated_at > timedelta(seconds=window)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "reauthentication_required",
+                "message": "Sign in again to complete this admin action.",
+                "max_age_seconds": window,
+            },
+        )
+    return principal
+
+
+def require_fresh_admin(request: Request, principal: Admin) -> Principal:
+    """An admin whose interactive sign-in is within the configured freshness window."""
+    return require_fresh_auth(request, principal)
+
+
+def require_fresh_owner(request: Request, principal: Owner) -> Principal:
+    """The owner whose interactive sign-in is within the configured freshness window."""
+    return require_fresh_auth(request, principal)
+
+
+FreshAdmin = Annotated[Principal, Depends(require_fresh_admin)]
+FreshOwner = Annotated[Principal, Depends(require_fresh_owner)]
+
+
 async def get_draft_author(request: Request) -> Principal:
     """An admin or dev, by session, API key, or the draft token the public site holds.
 

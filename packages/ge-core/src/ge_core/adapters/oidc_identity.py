@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import re
 import time
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
@@ -25,11 +27,12 @@ logger = logging.getLogger(__name__)
 
 
 class _VerifiedToken(NamedTuple):
-    """A verified token's subject, session, and optional signed email claim."""
+    """A verified token's subject, session, optional email, and active sign-in time."""
 
     subject: str
     session_id: str
     email: str | None
+    authenticated_at: datetime | None = None
 
 
 def workos_provider(settings: IdentitySettings) -> str:
@@ -56,6 +59,28 @@ def _email_claim(claims: Mapping[str, object]) -> str | None:
     if isinstance(email, str) and 0 < len(email) <= 320:
         return email
     return None
+
+
+def _auth_time_claim(claims: Mapping[str, object]) -> datetime | None:
+    """The signed `auth_time` Unix timestamp as UTC, or None when absent or unusable."""
+    raw = claims.get("auth_time")
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    if not math.isfinite(raw) or raw <= 0:
+        return None
+    try:
+        return datetime.fromtimestamp(raw, tz=UTC)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def _with_authenticated_at(
+    principal: Principal | None, authenticated_at: datetime | None
+) -> Principal | None:
+    """Attach the verified interactive sign-in timestamp to *principal* when present."""
+    if principal is None or authenticated_at is None:
+        return principal
+    return principal.model_copy(update={"authenticated_at": authenticated_at})
 
 
 class OidcIdentity:
@@ -187,12 +212,13 @@ class OidcIdentity:
             verified = await self._authenticate(headers)
             if verified is None:
                 return None
-            return await self._repository.resolve(
+            principal = await self._repository.resolve(
                 self._provider,
                 verified.subject,
                 email=verified.email,
                 session_id=verified.session_id,
             )
+            return _with_authenticated_at(principal, verified.authenticated_at)
         except IdentityUnavailable:
             return None
 
@@ -204,9 +230,10 @@ class OidcIdentity:
         verified = await self._authenticate(headers)
         if verified is None:
             return None
-        return await self._repository.principal_for_identity(
+        principal = await self._repository.principal_for_identity(
             self._provider, verified.subject, session_id=verified.session_id
         )
+        return _with_authenticated_at(principal, verified.authenticated_at)
 
     async def _authenticate(self, headers: Mapping[str, str]) -> _VerifiedToken | None:
         """Return the verified claims used for principal lookup."""
@@ -253,7 +280,9 @@ class OidcIdentity:
                 return None
         except (jwt.PyJWTError, ValueError, TypeError):
             return None
-        return _VerifiedToken(subject, session_id, _email_claim(claims))
+        return _VerifiedToken(
+            subject, session_id, _email_claim(claims), _auth_time_claim(claims)
+        )
 
     async def principal_for(self, user_id: str) -> Principal | None:
         return await self._repository.principal_for(user_id)
