@@ -1,0 +1,133 @@
+- note: "okf/architectures/repo-sources.md"
+  by: "pi/sta-216-repo-manifest-snapshot"
+  at: "2026-12-04T21:52:41.274634Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new Stored snapshot and events section and the edited intro against services/repo_sources.py, routers/github_repo_webhook.py, settings.py, migrations/20261204_repo_source_snapshot.py and the worker workflow; confirmed the store/ref rules, signature-first 404, event set and workflow coalescing. The rest of the note was not re-read."
+  details: "The App webhook marks snapshots stale and refreshes them; default-branch reads store the snapshot."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "pi/sta-216-repo-manifest-snapshot"
+  at: "2026-12-04T21:53:20.964463Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for repo snapshot, webhook, repo_sources, RepoSnapshotWorkflow and the changed symbols; none describes the new stored snapshot or App webhook, and the changed imports do not alter what they document. The rest of each note was not read."
+  details: "The repo-source snapshot store and signed App webhook are new; dependent notes are unaffected."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "pi/sta-216-repo-manifest-snapshot"
+  at: "2026-12-04T21:53:20.964463Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for repo snapshot, webhook, repo_sources, RepoSnapshotWorkflow and the changed symbols; none describes the new stored snapshot or App webhook, and the changed imports do not alter what they document. The rest of each note was not read."
+  details: "The repo-source snapshot store and signed App webhook are new; dependent notes are unaffected."
+- note: "okf/architectures/capacity-model.md"
+  by: "pi/sta-216-repo-manifest-snapshot"
+  at: "2026-12-04T21:53:20.964463Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for repo snapshot, webhook, repo_sources, RepoSnapshotWorkflow and the changed symbols; none describes the new stored snapshot or App webhook, and the changed imports do not alter what they document. The rest of each note was not read."
+  details: "The repo-source snapshot store and signed App webhook are new; dependent notes are unaffected."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "pi/sta-216-repo-manifest-snapshot"
+  at: "2026-12-04T21:53:20.964463Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for repo snapshot, webhook, repo_sources, RepoSnapshotWorkflow and the changed symbols; none describes the new stored snapshot or App webhook, and the changed imports do not alter what they document. The rest of each note was not read."
+  details: "The repo-source snapshot store and signed App webhook are new; dependent notes are unaffected."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "pi/sta-216-repo-manifest-snapshot"
+  at: "2026-12-04T21:53:20.964463Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for repo snapshot, webhook, repo_sources, RepoSnapshotWorkflow and the changed symbols; none describes the new stored snapshot or App webhook, and the changed imports do not alter what they document. The rest of each note was not read."
+  details: "The repo-source snapshot store and signed App webhook are new; dependent notes are unaffected."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "pi/sta-216-repo-manifest-snapshot"
+  at: "2026-12-04T21:53:20.964463Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for repo snapshot, webhook, repo_sources, RepoSnapshotWorkflow and the changed symbols; none describes the new stored snapshot or App webhook, and the changed imports do not alter what they document. The rest of each note was not read."
+  details: "The repo-source snapshot store and signed App webhook are new; dependent notes are unaffected."
+- note: "okf/architectures/live-events.md"
+  by: "pi/sta-216-repo-manifest-snapshot"
+  at: "2026-12-04T21:53:20.964463Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for repo snapshot, webhook, repo_sources, RepoSnapshotWorkflow and the changed symbols; none describes the new stored snapshot or App webhook, and the changed imports do not alter what they document. The rest of each note was not read."
+  details: "The repo-source snapshot store and signed App webhook are new; dependent notes are unaffected."
+- note: "okf/architectures/repo-imports.md"
+  by: "pi/sta-216-repo-manifest-snapshot"
+  at: "2026-12-04T21:53:20.964463Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for repo snapshot, webhook, repo_sources, RepoSnapshotWorkflow and the changed symbols; none describes the new stored snapshot or App webhook, and the changed imports do not alter what they document. The rest of each note was not read."
+  details: "The repo-source snapshot store and signed App webhook are new; dependent notes are unaffected."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "pi/sta-216-repo-manifest-snapshot"
+  at: "2026-12-04T21:53:20.964463Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for repo snapshot, webhook, repo_sources, RepoSnapshotWorkflow and the changed symbols; none describes the new stored snapshot or App webhook, and the changed imports do not alter what they document. The rest of each note was not read."
+  details: "The repo-source snapshot store and signed App webhook are new; dependent notes are unaffected."
+- note: "okf/architectures/security-threat-model.md"
+  by: "pi/sta-216-repo-manifest-snapshot"
+  at: "2026-12-04T21:53:20.964463Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for repo snapshot, webhook, repo_sources, RepoSnapshotWorkflow and the changed symbols; none describes the new stored snapshot or App webhook, and the changed imports do not alter what they document. The rest of each note was not read."
+  details: "The repo-source snapshot store and signed App webhook are new; dependent notes are unaffected."
+- note: "okf/architectures/task-qa.md"
+  by: "pi/sta-216-repo-manifest-snapshot"
+  at: "2026-12-04T21:53:20.964463Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for repo snapshot, webhook, repo_sources, RepoSnapshotWorkflow and the changed symbols; none describes the new stored snapshot or App webhook, and the changed imports do not alter what they document. The rest of each note was not read."
+  details: "The repo-source snapshot store and signed App webhook are new; dependent notes are unaffected."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "pi/sta-216-repo-manifest-snapshot"
+  at: "2026-12-04T21:53:20.964463Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for repo snapshot, webhook, repo_sources, RepoSnapshotWorkflow and the changed symbols; none describes the new stored snapshot or App webhook, and the changed imports do not alter what they document. The rest of each note was not read."
+  details: "The repo-source snapshot store and signed App webhook are new; dependent notes are unaffected."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "pi/sta-216-repo-manifest-snapshot"
+  at: "2026-12-04T21:53:20.964463Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for repo snapshot, webhook, repo_sources, RepoSnapshotWorkflow and the changed symbols; none describes the new stored snapshot or App webhook, and the changed imports do not alter what they document. The rest of each note was not read."
+  details: "The repo-source snapshot store and signed App webhook are new; dependent notes are unaffected."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "pi/sta-216-repo-manifest-snapshot"
+  at: "2026-12-04T21:53:20.964463Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for repo snapshot, webhook, repo_sources, RepoSnapshotWorkflow and the changed symbols; none describes the new stored snapshot or App webhook, and the changed imports do not alter what they document. The rest of each note was not read."
+  details: "The repo-source snapshot store and signed App webhook are new; dependent notes are unaffected."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "pi/sta-216-repo-manifest-snapshot"
+  at: "2026-12-04T21:53:20.964463Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for repo snapshot, webhook, repo_sources, RepoSnapshotWorkflow and the changed symbols; none describes the new stored snapshot or App webhook, and the changed imports do not alter what they document. The rest of each note was not read."
+  details: "The repo-source snapshot store and signed App webhook are new; dependent notes are unaffected."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "pi/sta-216-repo-manifest-snapshot"
+  at: "2026-12-04T21:53:20.964463Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for repo snapshot, webhook, repo_sources, RepoSnapshotWorkflow and the changed symbols; none describes the new stored snapshot or App webhook, and the changed imports do not alter what they document. The rest of each note was not read."
+  details: "The repo-source snapshot store and signed App webhook are new; dependent notes are unaffected."
+- note: "okf/runbooks/worker-loop.md"
+  by: "pi/sta-216-repo-manifest-snapshot"
+  at: "2026-12-04T21:53:20.964463Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for repo snapshot, webhook, repo_sources, RepoSnapshotWorkflow and the changed symbols; none describes the new stored snapshot or App webhook, and the changed imports do not alter what they document. The rest of each note was not read."
+  details: "The repo-source snapshot store and signed App webhook are new; dependent notes are unaffected."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "pi/sta-216-repo-manifest-snapshot"
+  at: "2026-12-04T21:53:20.964463Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for repo snapshot, webhook, repo_sources, RepoSnapshotWorkflow and the changed symbols; none describes the new stored snapshot or App webhook, and the changed imports do not alter what they document. The rest of each note was not read."
+  details: "The repo-source snapshot store and signed App webhook are new; dependent notes are unaffected."

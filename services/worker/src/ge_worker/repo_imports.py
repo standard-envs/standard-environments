@@ -24,6 +24,7 @@ from ge_api.services.repo_imports import (
     pending_paths,
     prefetch_blobs,
 )
+from ge_api.services.repo_sources import load_repo_source_by_id, read_sets
 from ge_core.github_app import GithubApp, GithubAppConfig
 from ge_core.ports.storage import ObjectStorage
 from ge_core.repo_tasks import GITHUB_READS_IN_FLIGHT
@@ -110,6 +111,16 @@ class RepoImportActivities:
             if wait is None:
                 raise
             raise ApplicationError(str(exc), next_retry_delay=wait) from exc
+
+    @activity.defn(name="repo_snapshot_refresh")
+    async def snapshot(self, source_id: str) -> None:
+        """Read and store one source's default-branch eval sets, then commit."""
+        if self._github is None:
+            return
+        async with self._github_app() as github, self._sessionmaker() as session:
+            source = await load_repo_source_by_id(session, UUID(source_id))
+            await read_sets(session, source, github)
+            await session.commit()
 
     @activity.defn(name="repo_import_finish")
     async def finish(self, import_id: str) -> None:

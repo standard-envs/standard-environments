@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from hashlib import sha256
 from pathlib import PurePosixPath
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -457,6 +457,97 @@ async def commit_tree(
     return await github.tree(token, full_name, report.commit)
 
 
+def snapshot_event_ids(
+    event: str, payload: dict[str, Any]
+) -> tuple[list[int], list[int]]:
+    """Repository ids and installation ids one GitHub delivery makes stale."""
+    repository = payload.get("repository") or {}
+    repo_id = repository.get("id")
+    if event == "push":
+        branch = repository.get("default_branch")
+        return (
+            [repo_id]
+            if isinstance(repo_id, int) and payload.get("ref") == f"refs/heads/{branch}"
+            else [],
+            [],
+        )
+    if event == "repository":
+        action = payload.get("action")
+        if action in {"edited", "renamed", "transferred", "privatized", "deleted"}:
+            return ([repo_id] if isinstance(repo_id, int) else []), []
+        return [], []
+    if event in {"installation", "installation_repositories"}:
+        installation = payload.get("installation") or {}
+        installation_id = installation.get("id")
+        return ([], [installation_id] if isinstance(installation_id, int) else [])
+    return [], []
+
+
+async def mark_snapshot_stale(
+    session: AsyncSession, event: str, payload: dict[str, Any]
+) -> list[UUID]:
+    """Stamp the matching rows stale and return their ids for a refresh start."""
+    repo_ids, installation_ids = snapshot_event_ids(event, payload)
+    if not repo_ids and not installation_ids:
+        return []
+    statement = (
+        sa.update(RepoSource)
+        .where(
+            sa.or_(
+                RepoSource.github_repo_id.in_(repo_ids) if repo_ids else sa.false(),
+                RepoSource.installation_id.in_(installation_ids)
+                if installation_ids
+                else sa.false(),
+            )
+        )
+        .values(snapshot_stale_at=sa.func.now())
+        .returning(RepoSource.source_id)
+    )
+    return list((await session.scalars(statement)).all())
+
+
+def snapshot_of(reports: list[ManifestReport]) -> dict[str, Any]:
+    """The default branch's sets as the response and stored snapshot show them."""
+    sets = [
+        {
+            "path": report.path,
+            "status": report.status,
+            "reason": report.reason,
+            "manifest": report.manifest.model_dump(by_alias=True)
+            if report.manifest
+            else None,
+        }
+        for report in reports
+        if report.path is not None
+    ]
+    only = reports[0] if len(reports) == 1 else None
+    found = next((report for report in reports if report.status == "found"), None)
+    headline = only or found or reports[0]
+    return {
+        "status": headline.status,
+        "commit": reports[0].commit,
+        "reason": headline.reason if only or found is None else None,
+        "sets": sets,
+    }
+
+
+def store_snapshot(
+    source: RepoSource, reports: list[ManifestReport], stale_at: object
+) -> None:
+    """Store the sets; clear the stale marker only when no event replaced it."""
+    source.snapshot = snapshot_of(reports)
+    if source.snapshot_stale_at == stale_at:
+        source.snapshot_stale_at = None
+
+
+async def load_repo_source_by_id(session: AsyncSession, source_id: UUID) -> RepoSource:
+    """Load a source by id for the worker's event-driven refresh."""
+    source = await session.get(RepoSource, source_id)
+    if source is None:
+        raise RepoSourceNotFound("no such repository source")
+    return source
+
+
 async def read_sets(
     session: AsyncSession,
     source: RepoSource,
@@ -466,11 +557,17 @@ async def read_sets(
 ) -> list[ManifestReport]:
     """The source's eval sets at *ref* (its default branch when None); a repository
     renamed or given a new default branch on GitHub is refreshed first."""
+    stale_at = source.snapshot_stale_at if ref is None else None
     try:
         token = await authorize_source(session, source, github)
     except SourceUnavailable as exc:
-        return [ManifestReport(exc.status, reason=str(exc))]
-    return await eval_sets(source, github, token, ref or source.default_branch)
+        reports = [ManifestReport(exc.status, reason=str(exc))]
+    else:
+        reports = await eval_sets(source, github, token, ref or source.default_branch)
+    if ref is None:
+        store_snapshot(source, reports, stale_at)
+        await session.flush()
+    return reports
 
 
 def github_app_config(settings: ApiSettings) -> GithubAppConfig | None:

@@ -211,6 +211,12 @@ class ApiSettings(BaseSettings):
     github_app_client_secret: SecretStr | None = Field(default=None, exclude=True)
     #: The App's PEM key; an env file holds it on one line with `\n` escapes.
     github_app_private_key: SecretStr | None = Field(default=None, exclude=True)
+    #: The repo-sources App's webhook secret; unset, its route answers 404.
+    repo_sources_webhook_secret: SecretStr | None = Field(
+        default=None,
+        validation_alias="GE_API_GITHUB_APP_WEBHOOK_SECRET",
+        exclude=True,
+    )
     #: The review runners' own GitHub App (`GE_API_REVIEW_RUNNERS_*`); with any of
     #: these five unset, `/github/review-runners` answers 404.
     review_runners_app_id: int | None = None

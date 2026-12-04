@@ -58,6 +58,7 @@ from ge_api.routers import (
     docs,
     draft_deletion,
     forks,
+    github_repo_webhook,
     harbor_checks,
     harnesses,
     health,
@@ -794,6 +795,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(skill_overlays.router)
     app.include_router(orgs.router)
     app.include_router(repo_sources.router)
+    app.include_router(github_repo_webhook.router)
     app.include_router(prompt_workspaces.router)
     app.include_router(rounds.router)
     app.include_router(task_qa.router)

@@ -80,6 +80,12 @@ class RepoSource(Base):
         default=DEFAULT_MANIFEST_PATH,
         server_default=DEFAULT_MANIFEST_PATH,
     )
+    #: The default branch's eval sets, written by its next read; None until then.
+    snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    #: The time an event made the snapshot stale; a read clears it only if unchanged.
+    snapshot_stale_at: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True), nullable=True, server_default=sa.text("now()")
+    )
     created_at: Mapped[datetime] = created_at()
 
 

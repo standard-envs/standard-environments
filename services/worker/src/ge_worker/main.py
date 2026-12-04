@@ -112,6 +112,7 @@ from ge_worker.workflows.plugin_run import PluginRunWorkflow
 from ge_worker.workflows.preparation_awaiter import PreparationAwaiterWorkflow
 from ge_worker.workflows.reconcile import ReconcileWorkflow
 from ge_worker.workflows.repo_import import RepoImportWorkflow
+from ge_worker.workflows.repo_snapshot import RepoSnapshotWorkflow
 from ge_worker.workflows.retry import STEP_RETRY
 from ge_worker.workflows.round_registry import RoundRegistryWorkflow
 from ge_worker.workflows.score_drain import ScoreDrainWorkflow
@@ -1138,7 +1139,7 @@ def _worker(
         return Worker(
             client,
             task_queue=queue,
-            workflows=[RepoImportWorkflow],
+            workflows=[RepoImportWorkflow, RepoSnapshotWorkflow],
             workflow_runner=WORKFLOW_RUNNER,
             activities=list(imports),
             max_concurrent_activities=settings.max_concurrent_imports,
