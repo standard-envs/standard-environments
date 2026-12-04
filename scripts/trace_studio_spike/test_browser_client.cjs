@@ -474,20 +474,28 @@ test("connect authenticates and handles terminal readiness", testConnectFlow);
 test("dashboard refresh preserves the live terminal socket", testRefreshPreservesSocket);
 test("disconnect and reconnect use a fresh socket", testDisconnectReconnect);
 test("stale ticket response cannot reconnect after disconnect", testStaleTicketResponse);
-test("ticket refusal on connect resets controls and allows retry", () =>
-  testConnectFailureRecovery("/tickets", "Ticket request refused"),
+test(
+  "ticket refusal on connect resets controls and allows retry",
+  /** Recover after the initial ticket request is refused. */
+  () => testConnectFailureRecovery("/tickets", "Ticket request refused"),
 );
-test("cookie refusal on connect resets controls and allows retry", () =>
-  testConnectFailureRecovery(
+test(
+  "cookie refusal on connect resets controls and allows retry",
+  /** Recover after the first dashboard ticket exchange is refused. */
+  () => testConnectFailureRecovery(
     "http://relay.test/dashboard-cookie/session%2Fone/generation%201",
     "Dashboard authorization refused",
   ),
 );
-test("ticket refusal on refresh preserves the live socket and allows retry", () =>
-  testRefreshFailureRecovery("/tickets?purpose=dashboard", "Ticket request refused"),
+test(
+  "ticket refusal on refresh preserves the live socket and allows retry",
+  /** Keep the terminal connected when refresh fails to obtain a ticket. */
+  () => testRefreshFailureRecovery("/tickets?purpose=dashboard", "Ticket request refused"),
 );
-test("cookie refusal on refresh preserves the live socket and allows retry", () =>
-  testRefreshFailureRecovery(
+test(
+  "cookie refusal on refresh preserves the live socket and allows retry",
+  /** Keep the terminal connected when the refresh exchange is refused. */
+  () => testRefreshFailureRecovery(
     "http://relay.test/dashboard-cookie/session%2Fone/generation%202",
     "Dashboard authorization refused",
   ),
