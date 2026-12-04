@@ -81,13 +81,28 @@ def _sql(statement: Any) -> str:
     )
 
 
+def _row(model: Any, **values: Any) -> dict[str, Any]:
+    """A row with every column the projection writes to *model*, the unset ones None."""
+    return {
+        column.name: values.get(column.name)
+        for column in model.__table__.columns
+        if column.name != "projected_at"
+    }
+
+
 def _projection(**fields: Any) -> score_projection.FamilyProjection:
     """A computed projection of two outcomes, a grade, a job and two metric values."""
     rows: dict[str, Any] = {
-        "outcomes": {A: {"evaluation_config_digest": "d1"}, B: {}},
-        "grades": {C: {}},
-        "jobs": {D: {}},
-        "metric_values": {(A, "cost"): {}, (A, "time"): {}},
+        "outcomes": {
+            A: _row(TrialOutcome, trial_id=A, evaluation_config_digest="d1"),
+            B: _row(TrialOutcome, trial_id=B),
+        },
+        "grades": {C: _row(TrialGrade, grade_trial_id=C)},
+        "jobs": {D: _row(JobOutcome, job_id=D)},
+        "metric_values": {
+            (A, key): _row(TrialMetricValue, trial_id=A, metric_key=key)
+            for key in ("cost", "time")
+        },
     }
     return score_projection.FamilyProjection(**{**rows, **fields})
 
@@ -184,6 +199,59 @@ async def test_stale_rows_are_deleted_by_the_values_the_projection_keeps(monkeyp
     }
     for model, clause in spared.items():
         assert clause in _sql(run.deletes[model.__tablename__]), model
+
+
+FAMILY = "trial_outcomes.task_org = 'acme' AND trial_outcomes.task_name = 'task'"
+
+
+@pytest.mark.parametrize("jobs", [None, [B]], ids=["whole family", "some jobs"])
+async def test_the_digest_read_and_each_delete_reach_only_the_family_and_its_jobs(
+    monkeypatch, jobs
+):
+    """The read and every delete are held to the family and, when jobs are named, to
+    those jobs: the stored-row subqueries, the outcomes and the job rows alike."""
+
+    def scoped(table: str) -> str:
+        """The job predicate on *table*, empty when no jobs are named."""
+        return "" if jobs is None else f" AND {table}.job_id = ANY ([B])"
+
+    run = await _project(monkeypatch, _projection(), jobs=jobs)
+    family = FAMILY + scoped("trial_outcomes")
+    stored = f"(SELECT trial_outcomes.trial_id FROM trial_outcomes WHERE {family})"
+    expected = {
+        TrialMetricValue: f"trial_metric_values.trial_id IN {stored}",
+        TrialGrade: f"trial_grades.grade_trial_id IN {stored}",
+        TrialOutcome: f"({family} OR trial_outcomes.trial_id = ANY ([A, B]))",
+        JobOutcome: (
+            "DELETE FROM job_outcomes WHERE job_outcomes.task_org = 'acme' "
+            "AND job_outcomes.task_name = 'task'" + scoped("job_outcomes")
+        ),
+    }
+    for model, clause in expected.items():
+        assert clause in _sql(run.deletes[model.__tablename__]), model
+    assert _sql(run.read) == (
+        "SELECT trial_outcomes.evaluation_config_digest FROM trial_outcomes "
+        f"WHERE {family} OR trial_outcomes.trial_id = ANY ([A, B])"
+    )
+
+
+async def test_the_projection_rows_carry_every_column_each_table_is_written_with():
+    """Each table's rows go through the real writer, so a row missing a column its
+    table writes fails here, and the writes run parent table before child."""
+    session = _db(scalars={DIGESTS: []})
+    session.execute = AsyncMock()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(score_projection, "lock_families", AsyncMock())
+        patch.setattr(
+            score_projection, "compute_family", AsyncMock(return_value=_projection())
+        )
+        await score_projection.project_family(session, "acme", "task")
+    writes = [call.args[0] for call in session.execute.await_args_list[4:]]
+    models = (TrialOutcome, TrialGrade, JobOutcome, TrialMetricValue)
+    assert [write.table.name for write in writes] == [m.__tablename__ for m in models]
+    for write, model in zip(writes, models, strict=True):
+        columns = [c.name for c in model.__table__.columns if c.name != "projected_at"]
+        assert list(_unnested(write)) == columns, model
 
 
 async def test_a_job_scoped_projection_binds_its_jobs_where_it_reads_and_deletes(
@@ -364,6 +432,25 @@ async def test_advancing_binds_each_job_beside_its_own_stamp_and_the_family():
         "org": "acme",
         "name": "t",
     }
+
+
+async def test_advancing_moves_the_newest_unmoved_outcome_of_each_job_in_the_family():
+    """The update picks each job's newest outcome in the family, only while its stamp
+    is not past the old one, and sets it one microsecond beyond that stamp."""
+    session = _db()
+    await score_projection._advance_projection_maxima(session, "acme", "t", {A: NOON})
+    sql = " ".join(str(session.execute.await_args.args[0]).split())
+    for clause in (
+        "unnest(CAST(:jobs AS uuid[])) AS job_id, "
+        "unnest(CAST(:maxima AS timestamptz[])) AS maximum",
+        "FROM trial_outcomes o JOIN previous p ON p.job_id = o.job_id "
+        "WHERE o.task_org = :org AND o.task_name = :name",
+        "ORDER BY o.job_id, o.projected_at DESC, o.trial_id",
+        "SET projected_at = greatest( clock_timestamp(), "
+        "c.maximum + interval '1 microsecond' )",
+        "WHERE o.trial_id = c.trial_id AND c.projected_at <= c.maximum",
+    ):
+        assert clause in sql, clause
 
 
 def _changes(monkeypatch: pytest.MonkeyPatch, projections: dict[Any, Any]) -> list[Any]:
