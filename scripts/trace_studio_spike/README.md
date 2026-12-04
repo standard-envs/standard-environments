@@ -52,7 +52,8 @@ scripts/trace_studio_spike/run-isolated.sh "$SCRATCH" "$VENV" "$PYTHON_RUNTIME" 
   -m pytest --noconftest --confcutdir "$PWD" -p no:cacheprovider -q \
   scripts/trace_studio_spike/test_relay.py \
   scripts/trace_studio_spike/test_launcher_transport.py \
-  scripts/trace_studio_spike/test_local_lifecycle.py
+  scripts/trace_studio_spike/test_local_lifecycle.py \
+  scripts/trace_studio_spike/test_dashboard_fixture.py
 ```
 
 Run the browser client regressions with mocked browser APIs.
