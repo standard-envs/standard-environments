@@ -97,7 +97,9 @@ def ensure_upstream(repo: Path, upstream_url: str) -> None:
     elif not _same_repo(_out(repo, "remote", "get-url", UPSTREAM), upstream_url):
         raise UpdateError(f"{repo}'s `{UPSTREAM}` remote is not {upstream_url}")
     _out(repo, "remote", "set-url", "--push", UPSTREAM, "DISABLED")
-    # Without --quiet, git names a local tag it refuses for differing from upstream's.
+    # Review note: without --quiet, git names a local tag it refuses for differing
+    # from upstream's, and _out raises that as an UpdateError. _run captures all
+    # output, so a clean fetch still prints nothing.
     _out(repo, "fetch", "--tags", UPSTREAM)
 
 
@@ -123,9 +125,13 @@ def declared_base(repo: Path, name: str, ref: str) -> str:
     elif at is not None:
         declared = at.group(1)
     else:
+        # Review note: a stray name stops every command on purpose. Skipping it could
+        # hide the newest stack, so `pin` or `update` would quietly take an older one.
         raise UpdateError(
             f"patched/{name} declares no base: name it after a vX.Y.Z tag or at-<sha>"
         )
+    # Review note: an at- commit is under its fetched branch, so it is always here. A
+    # second object sharing its 8 characters makes git refuse the name, not pick it.
     base = _run(repo, "rev-parse", "-q", "--verify", f"{declared}^{{commit}}")
     found = base.stdout.strip()
     if base.returncode != 0 or (
@@ -138,20 +144,27 @@ def declared_base(repo: Path, name: str, ref: str) -> str:
 
 def pinned_base(repo: Path, remote: str, commit: str) -> str:
     """The declared base of the `patched/<name>` branch holding `commit` above that
-    base; a commit on no such branch is refused, since its base would be a guess."""
-    bases = set()
+    base; a commit on no such branch, or on two with different bases, is refused."""
+    # Review note: declared_base runs again here for each branch. The fork holds two
+    # patched/ branches and `pin` runs once per release, so the repeated git calls
+    # have no measured cost worth a cache.
+    holders: dict[str, str] = {}
     for name, ref in patched_branches(repo, remote):
         base = declared_base(repo, name, ref)
         held = _run(repo, "merge-base", "--is-ancestor", commit, ref).returncode == 0
         above = _run(repo, "merge-base", "--is-ancestor", base, commit).returncode == 0
         if held and above:
-            bases.add(base)
-    if len(bases) != 1:
+            holders[f"patched/{name}"] = base
+    if not holders:
         raise UpdateError(
-            f"{commit} is on no patched/ branch, or on several with different bases; "
-            "pin a commit from one patched/ branch"
+            f"{commit} is on no patched/ branch; pin a commit from a patched/ branch"
         )
-    return bases.pop()
+    if len(set(holders.values())) > 1:
+        raise UpdateError(
+            f"{commit} is on {', '.join(holders)}, which stand on different bases; "
+            "pin a commit from one of them"
+        )
+    return next(iter(holders.values()))
 
 
 def registry_trailers(path: Path) -> dict[str, dict[str, str]]:

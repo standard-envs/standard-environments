@@ -1236,6 +1236,47 @@ def test_the_pin_refuses_a_commit_on_no_patched_branch(
     assert old in manifest.read_text()
 
 
+def test_the_pin_names_the_branches_that_give_a_commit_two_bases(
+    world: World,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A commit two `patched/*` branches hold above different bases is refused, and
+    the refusal names both branches so the right one can be pinned from."""
+    mod = _load()
+    old = _git(world.clone, "rev-parse", "patched/v1.0.0")
+    shared = _git(
+        world.upstream,
+        "commit-tree",
+        f"{world.v110}^{{tree}}",
+        "-p",
+        world.v110,
+        "-m",
+        _patch("patch on the release", "alpha"),
+    )
+    stacked = _git(
+        world.upstream,
+        "commit-tree",
+        f"{shared}^{{tree}}",
+        "-p",
+        shared,
+        "-m",
+        _patch("patch on that patch", "beta"),
+    )
+    at_old = f"patched/at-{world.v100[:8]}"
+    refspecs = [f"{shared}:refs/heads/patched/v1.1.0", f"{stacked}:refs/heads/{at_old}"]
+    _git(world.upstream, "push", "--quiet", str(world.origin), *refspecs)
+    manifest, locked = _pinned_at(mod, world, tmp_path, monkeypatch, old)
+
+    assert mod.main(["pin", "--fork", str(world.clone), shared]) == 1
+
+    err = capsys.readouterr().err
+    assert at_old in err and "patched/v1.1.0" in err
+    assert locked == []
+    assert old in manifest.read_text()
+
+
 def test_a_rehearsal_stays_a_rehearsal_across_a_conflict(cli, world: World) -> None:
     """`--no-push` is given once; a later `--drop` or `--continue` must not push."""
     fork = ["--fork", str(world.clone)]

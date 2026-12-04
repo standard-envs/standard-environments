@@ -72,7 +72,8 @@ branch is read, so an upstream side branch that holds one of our commits
 does not move a base or change which `patched/*` branch is newest. A branch whose
 name has neither form, or that does not hold the commit its name gives, is refused
 by name. `status`, `pin`, `checkout` and an `update` that starts a run fetch
-upstream's tags before they read a base. A local tag that differs from upstream's
+upstream's branches and tags before they read a base; `update --at` checks its
+commit against those branches. A local tag that differs from upstream's
 tag of the same name stops that fetch, and git's refusal names the tag.
 
 When an update builds its replay queue, it takes every commit after the old
@@ -170,7 +171,8 @@ The new commit must sit on a `patched/*` branch, above the base that branch's na
 gives. A commit below the tip, as this repo's pin often is, is read against that
 branch's base. A commit on no `patched/*` branch is refused before any file
 changes, and the refusal names the commit. Its base could only be guessed. Pin a
-commit from a `patched/*` branch instead. A commit that shares no history with the
+commit from a `patched/*` branch instead. A commit that two `patched/*` branches
+hold above different bases is refused too, and the refusal names both branches. A commit that shares no history with the
 current pin is also refused before any file changes. So is a stack holding a commit with neither
 trailers nor a registry row, and the refusal names that commit. The rest is "Changing the pin" in the
 [Harbor fork chain](../architectures/harbor-fork-chain.md): the images rebuild
@@ -279,7 +281,8 @@ mise run harbor:checkout /mnt/HDD14TB/datasets/harbor
 The command finds the fork by URL, so the fork's remote can have any name
 except `upstream`, which is reserved (see above). It also adds the fetch-only
 `upstream` remote if the checkout
-lacks it, and fetches its tags, which give each `patched/vX.Y.Z` branch its base.
+lacks it, and fetches its branches and tags; the tags give each `patched/vX.Y.Z`
+branch its base.
 Branches are ordered by the base their names give, so a `patched/at-*` branch is
 placed by the upstream commit in its name. It refuses a checkout with uncommitted changes to tracked
 files and leaves it where it is.
