@@ -38,10 +38,10 @@ function eligibleKValues(maxK: number): number[] {
 
 /** Harbor's ladder over one task's attempts with `successes` solved, pass@1 included. */
 function binaryPassAtK(successes: number, graded: number): Record<string, number> {
-  // The server builds its sample list as successes then failures, so a solved trial without a
-  // score still holds an attempt: n is the larger count, as `[True]*c + [False]*(g-c)` is.
+  // The server prints no ladder without a scored attempt. With one, its sample list is
+  // successes then failures, so n is the larger count, as `[True]*c + [False]*(g-c)` is.
+  if (graded === 0) return {};
   const attempts = Math.max(graded, successes);
-  if (attempts === 0) return {};
   const ks = [...new Set([1, ...eligibleKValues(attempts), ...(attempts >= 2 ? [attempts] : [])])].sort((left, right) => left - right);
   return Object.fromEntries(ks.map((k) => [String(k), passAtK(attempts, successes, k)]));
 }
