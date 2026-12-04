@@ -25,8 +25,8 @@ import { SITE_NAME } from "@/lib/site";
 
 /** Share documentation state across the header, reader and app routes. */
 export function AppShell({ children }: { children: ReactNode }) {
-  const cacheStatus = useBenchmarkSessionStatus();
-  if (cacheStatus === "identity-changed") return <AccountChangedShell />;
+  const sessionStatus = useBenchmarkSessionStatus();
+  if (sessionStatus === "identity-changed") return <AccountChangedShell />;
   return <DocsProvider><ShellContent>{children}</ShellContent></DocsProvider>;
 }
 

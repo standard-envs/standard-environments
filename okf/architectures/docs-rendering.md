@@ -81,8 +81,8 @@ invalid diagrams retain their source as a readable fallback.
 
 The app header opens a resizable documentation pane beside the mounted app.
 The dock's `aside`, workspace and wrapper use `overflow-clip`, not `overflow-hidden`, so a passage jump or an app reveal scrolls only the reader pane or the app's own pane, never the shell that holds the header.
-Initial benchmark-cache setup keeps the shell and documentation mounted while
-routed app content waits. A cross-tab account change removes the private reader,
+The authenticated shell and documentation render immediately; no benchmark
+cache opens before routed app content. A cross-tab account change removes the private reader,
 editor, recovery state and command palette, leaving role-neutral navigation and Reload.
 It also unmounts Zero and live-event providers so their old-account connections close.
 An in-tab identity change, dev switch or verified sign-in alike, unmounts account-scoped content, replaces the tab's query cache with an empty one and remounts before the new identity renders; a same-identity rerender or token refresh keeps it.

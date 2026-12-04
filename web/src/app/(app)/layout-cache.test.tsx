@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AccountScopedShell } from "@/components/account-scoped-shell";
 import { IdentityProvider } from "@/lib/identity";
 
-const fake = vi.hoisted(/** Hold the cache-open promise for the layout test. */ () => ({ zeroMount: vi.fn(), zeroClose: vi.fn(), liveMount: vi.fn(), liveClose: vi.fn() }));
+const fake = vi.hoisted(/** Hold the fixture spies for the layout test. */ () => ({ zeroMount: vi.fn(), zeroClose: vi.fn(), liveMount: vi.fn(), liveClose: vi.fn() }));
 vi.mock("@/lib/zero-reads", /** Observe the actual composition's Zero lifecycle. */ () => ({
   ZeroReadProvider: /** Track Zero provider mount and cleanup. */ ({ children }: { children: ReactNode }) => {
     useEffect(/** Connect until the account-scoped provider unmounts. */ () => { fake.zeroMount(); return /** Disconnect Zero. */ () => fake.zeroClose(); }, []);

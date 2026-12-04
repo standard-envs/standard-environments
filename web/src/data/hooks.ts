@@ -775,21 +775,21 @@ function firstLoadRetries(client: QueryClient, queryKey: readonly unknown[], fai
 }
 
 /** Combine the completed snapshot with progress metadata, propagating a current Building state. */
-function mergeLeaderboardSections(
+export function mergeLeaderboardSections(
   completed: datasetApi.DatasetLeaderboardPage | null | undefined,
   progress: Pick<UseQueryResult<datasetApi.DatasetLeaderboardPage | null>, "data" | "isError" | "isPlaceholderData" | "dataUpdatedAt">,
   allCompleted: boolean,
   completedUpdatedAt: number,
+  completedOrder: number,
+  progressOrder: number,
 ): datasetApi.DatasetLeaderboardPage | null | undefined {
   if (!allCompleted || !completed || completed.building || !progress.data) return completed;
   if (progress.data.building) {
-    // Review findings (concurrent snapshot/equal-ms timestamp) shown invalid: `benchmarkFetch`
-    // (`leaderboardRead`) serializes `/leaderboard` and `/leaderboard/snapshot` on one lock so
-    // real HTTP round-trips never overlap or share a ms tick, and `>=` is needed when `completed`
-    // then `progress` finish in the same tick.
-    if (progress.isError || progress.isPlaceholderData || progress.dataUpdatedAt < completedUpdatedAt) {
-      return completed;
-    }
+    // A progress read that started before the completed read cannot override it, even when it
+    // answers first; equal starts fall back to the completion order, where completed wins ties.
+    if (progress.isError || progress.isPlaceholderData) return completed;
+    if (progressOrder < completedOrder) return completed;
+    if (progressOrder === completedOrder && progress.dataUpdatedAt <= completedUpdatedAt) return completed;
     return {
       ...completed,
       items: [],
@@ -810,6 +810,10 @@ function mergeLeaderboardSections(
   };
 }
 
+/** Start order of each returned page, so a merge compares the order of the data it holds. */
+const readOrders = new WeakMap<object, number>();
+let readSequence = 0;
+
 /** Keep completed snapshots visible while independently loading, paging, and retrying round progress. */
 export function useDatasetLeaderboard(
   datasetId: string,
@@ -821,14 +825,20 @@ export function useDatasetLeaderboard(
   const queryClient = useQueryClient();
   const leaderboardKey = [...queryKeys.dataset(datasetId, devUserId), "leaderboard"];
   const completedKey = [...leaderboardKey, allCompleted ? "snapshot" : query];
-  // Each dataset wake runs the cache wrapper's invalidation (okf/architectures/live-events.md).
+  // Each dataset wake invalidates these reads through the shared query client (okf/architectures/live-events.md).
   const completed = useBenchmarkQuery({
     queryKey: completedKey,
-    queryFn: async ({ signal }) => (await (allCompleted
-      ? datasetApi.fetchAllDatasetLeaderboard(datasetId, signal)
-      : datasetApi.fetchDatasetLeaderboard(datasetId, signal, query))) ?? null,
+    queryFn: async ({ signal }) => {
+      const order = ++readSequence;
+      const page = (await (allCompleted
+        ? datasetApi.fetchAllDatasetLeaderboard(datasetId, signal)
+        : datasetApi.fetchDatasetLeaderboard(datasetId, signal, query))) ?? null;
+      if (page) readOrders.set(page, order);
+      return page;
+    },
     enabled,
     staleTime: 30_000,
+    structuralSharing: false,
     refetchOnWindowFocus: false,
   });
   const progressPage = [...leaderboardKey, "progress", query.incompleteOffset ?? 0, query.missingLimit ?? 20, query.missingOffset ?? 0];
@@ -842,20 +852,26 @@ export function useDatasetLeaderboard(
     placeholderData: (previous, previousQuery) =>
       JSON.stringify(previousQuery?.queryKey.slice(0, -1)) === JSON.stringify(progressPage) ? previous : undefined,
     queryFn: async ({ signal }) => {
-      const page = await datasetApi.fetchDatasetLeaderboard(datasetId, signal, { ...query, section: "progress" });
+      let order = ++readSequence;
+      let page: datasetApi.DatasetLeaderboardPage | null | undefined = await datasetApi.fetchDatasetLeaderboard(datasetId, signal, { ...query, section: "progress" });
       if (page && !page.building && !page.nearestIncompleteRound && (query.incompleteOffset ?? 0) > 0) {
         const offset = Math.max(0, page.incompleteRoundTotal - 1);
-        if (offset !== query.incompleteOffset) return (await datasetApi.fetchDatasetLeaderboard(datasetId, signal,
-          { ...query, section: "progress", incompleteOffset: offset, missingOffset: 0 })) ?? null;
+        if (offset !== query.incompleteOffset) {
+          order = ++readSequence;
+          page = (await datasetApi.fetchDatasetLeaderboard(datasetId, signal,
+            { ...query, section: "progress", incompleteOffset: offset, missingOffset: 0 })) ?? null;
+        }
       }
+      if (page) readOrders.set(page, order);
       return page ?? null;
     },
     enabled: enabled && allCompleted && !!completed.data && !completed.data.building,
+    structuralSharing: false,
     refetchOnWindowFocus: false,
     retry: (failures, error) => firstLoadRetries(queryClient, progressKey, failures, error),
   });
   // Both sections re-read on the dataset's wake and, while either says scores are updating, on the drain, which can complete a round.
-  // One subscription on their shared key: one per section would make the cache wrapper clear storage and notify other tabs twice.
+  // One subscription on their shared key: one per section would invalidate and notify other tabs twice.
   useLiveSubjects([enabled && liveSubject.leaderboard(datasetId), (progress.data?.scoresUpdating || completed.data?.scoresUpdating) && liveSubject.scores], leaderboardKey);
   /** Refresh both sections, retaining the completed query result and caller refetch options. */
   const refetch: typeof completed.refetch = async (options) => {
@@ -867,7 +883,9 @@ export function useDatasetLeaderboard(
     ...completed,
     refetch,
     isFetching: completed.isFetching || (allCompleted && progress.isFetching),
-    data: mergeLeaderboardSections(completed.data, progress, allCompleted, completed.dataUpdatedAt),
+    data: mergeLeaderboardSections(completed.data, progress, allCompleted, completed.dataUpdatedAt,
+      completed.data ? readOrders.get(completed.data) ?? 0 : 0,
+      progress.data ? readOrders.get(progress.data) ?? 0 : 0),
     progressError: allCompleted ? progress.error : null,
     progressPending: allCompleted && progress.isPending,
     // True while the progress read shows the page cached under the other `heldRound` key until its own read answers.

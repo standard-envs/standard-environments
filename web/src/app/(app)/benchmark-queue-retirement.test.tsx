@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -13,13 +13,15 @@ vi.mock("@/components/read-intent-prefetch", () => ({ ReadIntentPrefetch: () => 
 vi.mock("@/components/app-shell", () => ({ AppShell: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock("@/components/profile-gate", () => ({ ProfileGate: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock("@/lib/live-events", () => ({ LiveEventsProvider: ({ children }: { children: ReactNode }) => <>{children}</> }));
+vi.mock("@/lib/viewer-cache", () => ({ ViewerQueryClient: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock("@/lib/zero-reads", () => ({ ZeroReadProvider: ({ children }: { children: ReactNode }) => <>{children}</> }));
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); Object.defineProperty(navigator, "locks", { configurable: true, value: undefined }); });
 
 it("shows a cold authenticated page immediately without starting a benchmark worker", async () => {
   const workerStarts = vi.fn();
-  const deleteDatabase = vi.fn(() => ({}));
+  const requests: { onerror?: () => void; onblocked?: () => void }[] = [];
+  const deleteDatabase = vi.fn(() => { const request: { onerror?: () => void; onblocked?: () => void } = {}; requests.push(request); return request; });
   vi.stubGlobal("indexedDB", { deleteDatabase });
   vi.stubGlobal("Worker", class {});
   vi.stubGlobal("SharedWorker", class {
@@ -33,6 +35,15 @@ it("shows a cold authenticated page immediately without starting a benchmark wor
   expect(workerStarts).not.toHaveBeenCalled();
   expect(deleteDatabase).toHaveBeenCalledOnce();
   expect(deleteDatabase).toHaveBeenCalledWith("ge-benchmark-cache-v1");
+  cleanup();
+  render(<QueryClientProvider client={client}>{await AppLayout({ children: <p>Second load</p> })}</QueryClientProvider>);
+  expect(screen.getByText("Second load")).toBeVisible();
+  expect(deleteDatabase).toHaveBeenCalledOnce();
+  requests[0].onerror?.();
+  cleanup();
+  render(<QueryClientProvider client={client}>{await AppLayout({ children: <p>Third load</p> })}</QueryClientProvider>);
+  expect(screen.getByText("Third load")).toBeVisible();
+  expect(deleteDatabase, "RETRY_AFTER_DELETE_ERROR").toHaveBeenCalledTimes(2);
   client.clear();
 });
 
@@ -65,6 +76,7 @@ it("never renders prior benchmark data under a new viewer", () => {
   const client = new QueryClient();
   client.setQueryData(["datasets", "alice", "detail"], "private Alice");
   const seen: [string, unknown][] = [];
+  /** Record the identity and cached value this render sees. */
   function Page() {
     const { identity } = useIdentity();
     const query = useQueryClient();
@@ -99,7 +111,7 @@ it("clears benchmark results and announces sign-out without starting a worker", 
   client.clear();
 });
 
-it("purges every displayed benchmark when an authorized read is refused", async () => {
+it.each([401, 403])("purges every displayed benchmark when an authorized read is refused (%i)", async (status) => {
   const sent: unknown[] = [];
   vi.stubGlobal("BroadcastChannel", class {
     onmessage?: (event: { data: unknown }) => void;
@@ -110,7 +122,7 @@ it("purges every displayed benchmark when an authorized read is refused", async 
   client.setQueryData(["datasets", "alice", "detail"], "private Alice");
   client.setQueryData(["custom-benchmarks", "alice", "other"], "another private benchmark");
   render(<QueryClientProvider client={client}>{await AppLayout({ children: <p>Benchmark page</p> })}</QueryClientProvider>);
-  const error = Object.assign(new Error("forbidden"), { status: 403 });
+  const error = Object.assign(new Error("refused"), { status });
   await expect(client.fetchQuery({ queryKey: ["custom-benchmarks", "alice", "bench", "members"], queryFn: () => Promise.reject(error) })).rejects.toBe(error);
   expect(client.getQueryData(["datasets", "alice", "detail"])).toBeUndefined();
   expect(client.getQueryData(["custom-benchmarks", "alice", "other"])).toBeUndefined();
@@ -145,33 +157,19 @@ it("invalidates the matching benchmark read in another tab without clearing unre
   const key = ["datasets", "alice", "first"];
   b.setQueryData(key, "old");
   b.setQueryData(["datasets", "alice", "other"], "unrelated");
+  /** Observe the matching read in the second tab. */
+  function TabB() { const query = useQuery({ queryKey: key, queryFn: async () => "fresh" }); return <p>{String(query.data)}</p>; }
   const first = await AppLayout({ children: <p>First</p> });
-  const second = await AppLayout({ children: <p>Second</p> });
+  const second = await AppLayout({ children: <><p>Second</p><TabB /></> });
   render(<><QueryClientProvider client={a}>{first}</QueryClientProvider><QueryClientProvider client={b}>{second}</QueryClientProvider></>);
   const { act } = await import("@testing-library/react");
   await act(async () => { await a.invalidateQueries({ queryKey: key }); });
-  expect(b.getQueryState(key)?.isInvalidated).toBe(true);
+  await waitFor(() => expect(b.getQueryData(key)).toBe("fresh"));
   expect(b.getQueryState(["datasets", "alice", "other"])?.isInvalidated).toBe(false);
   a.clear(); b.clear();
 });
 
 
-it("deduplicates simultaneous invalidations of one active benchmark read", async () => {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  const key = ["datasets", "alice", "one"];
-  client.setQueryData(key, "old");
-  const read = vi.fn(async () => "fresh");
-  function Page() {
-    const query = useQuery({ queryKey: key, queryFn: read });
-    return <p>{query.data}</p>;
-  }
-  render(<QueryClientProvider client={client}>{await AppLayout({ children: <Page /> })}</QueryClientProvider>);
-  const { act } = await import("@testing-library/react");
-  await act(async () => { await Promise.all([client.invalidateQueries({ queryKey: key }), client.invalidateQueries({ queryKey: key })]); });
-  expect(read).toHaveBeenCalledOnce();
-  expect(await screen.findByText("fresh")).toBeVisible();
-  client.clear();
-});
 
 it("keeps the page usable when cross-tab messaging is unavailable", async () => {
   vi.stubGlobal("BroadcastChannel", class { constructor() { throw new Error("unavailable"); } });
@@ -204,22 +202,55 @@ it("withdraws a missing benchmark in another tab without rebroadcasting the refu
   a.clear(); b.clear();
 });
 
-it("replaces a benchmark read that began before an invalidation", async () => {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  const key = ["datasets", "alice", "one"];
-  client.setQueryData(key, "old");
-  const aborted = vi.fn();
-  let calls = 0;
-  const read = vi.fn(({ signal }: { signal: AbortSignal }) => ++calls === 1
-    ? new Promise<string>(() => signal.addEventListener("abort", aborted)) : Promise.resolve("fresh"));
-  function Page() { const query = useQuery({ queryKey: key, queryFn: read }); return <p>{query.data}</p>; }
-  render(<QueryClientProvider client={client}>{await AppLayout({ children: <Page /> })}</QueryClientProvider>);
+it("waits for cancellation before clearing a purged benchmark result", async () => {
+  let channel: { onmessage?: (event: { data: unknown }) => void } | undefined;
+  vi.stubGlobal("BroadcastChannel", class {
+    onmessage?: (event: { data: unknown }) => void;
+    constructor() { channel = { onmessage: (event) => this.onmessage?.(event) }; }
+    postMessage() {}
+    close() {}
+  });
+  const client = new QueryClient();
+  client.setQueryData(["datasets", "alice", "detail"], "private");
+  render(<QueryClientProvider client={client}>{await AppLayout({ children: <p>Benchmark page</p> })}</QueryClientProvider>);
+  const cancelled = Promise.withResolvers<void>();
+  vi.spyOn(client, "cancelQueries").mockReturnValue(cancelled.promise);
   const { act } = await import("@testing-library/react");
-  await act(async () => { void client.refetchQueries({ queryKey: key }); });
-  expect(read).toHaveBeenCalledOnce();
-  await act(async () => { await client.invalidateQueries({ queryKey: key }); });
-  expect(aborted).toHaveBeenCalledOnce();
-  expect(read).toHaveBeenCalledTimes(2);
+  await act(async () => { channel?.onmessage?.({ data: { scope: JSON.stringify(["alice", "admin", true]), purge: true } }); });
+  expect(client.getQueryData(["datasets", "alice", "detail"])).toBe("private");
+  await act(async () => { cancelled.resolve(); await Promise.resolve(); });
+  expect(client.getQueryData(["datasets", "alice", "detail"])).toBeUndefined();
+  client.clear();
+});
+
+it("restarts a member read that was in flight before a broad benchmark invalidation", async () => {
+  vi.stubGlobal("BroadcastChannel", undefined);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  const first = Promise.withResolvers<string>();
+  let calls = 0;
+  const read = vi.fn(() => ++calls === 1 ? first.promise : Promise.resolve("fresh"));
+  /** Show the member read under the session boundary. */
+  function Members() {
+    const query = useQuery({ queryKey: ["custom-benchmarks", "alice", "bench", "members"], queryFn: read });
+    return <p>{query.data ?? "loading"}</p>;
+  }
+  render(<QueryClientProvider client={client}>{await AppLayout({ children: <Members /> })}</QueryClientProvider>);
+  expect(await screen.findByText("loading")).toBeVisible();
+  const { act } = await import("@testing-library/react");
+  await act(async () => { void client.invalidateQueries({ queryKey: ["custom-benchmarks", "alice"] }); });
+  expect(read, "MEMBER_READ_RESTARTED").toHaveBeenCalledTimes(2);
   expect(await screen.findByText("fresh")).toBeVisible();
+  client.clear();
+});
+it("clears a deleted benchmark when its model-groups read is missing", async () => {
+  vi.stubGlobal("BroadcastChannel", undefined);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const groups = ["custom-benchmarks", "alice", "bench", "leaderboard", "model-groups", "custom"];
+  client.setQueryData(["custom-benchmarks", "alice", "bench"], "detail");
+  client.setQueryData(groups, "groups");
+  render(<QueryClientProvider client={client}>{await AppLayout({ children: <p>Benchmark page</p> })}</QueryClientProvider>);
+  const error = Object.assign(new Error("missing"), { status: 404 });
+  await expect(client.fetchQuery({ queryKey: groups, queryFn: () => Promise.reject(error) })).rejects.toBe(error);
+  expect(client.getQueryData(["custom-benchmarks", "alice", "bench"])).toBeUndefined();
   client.clear();
 });

@@ -349,7 +349,7 @@ A `task_score` launch, and a run no group launched, keep their reward everywhere
 Saving a decision invalidates the run lists, task trial and trial decision reads, so
 these counts refresh without polling; cached trial summaries count no decision and stay.
 Each invalidation names its key prefix (`invalidatePreferenceReads` in
-`web/src/data/runs-hooks.ts`), because a keyless one purges the persisted benchmark cache.
+`web/src/data/runs-hooks.ts`), because a keyless one purges benchmark query results.
 
 ## Reading documents
 

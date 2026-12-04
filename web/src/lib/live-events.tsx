@@ -18,11 +18,11 @@ export async function afterCurrentQueryReads(client: QueryClient, filters: Query
 }
 
 /** What one re-read covers: a changed key's queries, invalidated, or with `exact` one failed
- *  query alone, refetched so the benchmark cache keeps its saved results. */
+ *  query alone, refetched so a benchmark re-read neither purges results nor messages other tabs. */
 type Reread = { readonly queryKey: QueryKey; readonly exact?: boolean };
 
 /** Whether a read's error, from any API client, is a refusal that asking again cannot change.
- *  The benchmark cache's `purged` stand-in is not one: no request got that answer. */
+ *  The `purged` stand-in is not one: no request got that answer. */
 function refused(error: unknown): boolean {
   const { status, purged } = (error ?? {}) as { status?: unknown; purged?: unknown };
   return !purged && typeof status === "number" && status >= 400 && !retryableStatus(status);

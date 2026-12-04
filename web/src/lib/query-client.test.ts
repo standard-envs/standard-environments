@@ -26,7 +26,7 @@ describe("createQueryClient", () => {
     const state = await rereadFailing(createQueryClient(), ["runs", "a"], error);
     expect(state).toMatchObject({ status: "error", data: undefined, dataUpdatedAt: 0 });
     // Review note: RED-WITNESS is this repo's label for the assertion that fails without the fix,
-    // as in live-refused-reads.test.tsx and benchmark-cache/provider.test.tsx.
+    // as in live-refused-reads.test.tsx.
     expect(queryView(state, { keepsData: true }), "RED-WITNESS a refused re-read leaves no rows on screen").toBe("failed");
   });
 

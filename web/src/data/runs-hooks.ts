@@ -50,7 +50,7 @@ export const runKeys = {
 };
 
 /** Refetch every read that counts saved decisions: run lists, task trial lists, trial pages.
- *  Each call names its key prefix; a predicate-only invalidation purges the benchmark cache. */
+ *  Each call names its key prefix; a predicate-only invalidation invalidates benchmark query results. */
 export function invalidatePreferenceReads(client: QueryClient): Promise<void> {
   const runs = runKeys.list("", {})[0];
   // Trial summaries cache a run's evidence, which counts no decision.

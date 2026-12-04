@@ -188,7 +188,7 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
 - If a tab's live stream drops, the page re-reads once when it reconnects, then waits again.
   A failed re-read is tried again at the stream's next heartbeat, every 15 s, until it
   succeeds; the tab asks each failed query alone, by its exact key. A retry refetches without
-  invalidating, so asking again neither clears the benchmark cache's saved results nor
+  invalidating, so asking again neither purges benchmark query results nor
   messages the account's other tabs (`reread` in `live-events.tsx`); a 401, 403 or 404 answer
   still purges them and tells other tabs, as for any benchmark read. An API refusal is not
   retried: an error whose `status` is 400 to 499, other than 408 and 429, whichever web client
@@ -205,7 +205,7 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   (the list is read again). A later 502 cannot bring the senders back.
   A 401, a 5xx or a network
   failure keeps the rows, because a refreshed token or the next read brings them back. When
-  the benchmark cache clears results after a 401, 403 or 404, it gives a query with no error
+  a benchmark refusal clears results after a 401, 403 or 404, it gives a query with no error
   of its own a stand-in marked `purged`. The stand-in is not a refusal, so
   that query is asked again. Only a query a page has mounted is retried: an error left under a
   key the viewer paged away from is skipped, so it cannot keep the page's other reads repeating.
@@ -240,15 +240,16 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
 - The dataset leaderboard (`useDatasetLeaderboard`: its completed and progress sections)
   re-reads on `leaderboard:<dataset id>` and, while either read said scores were updating,
   on `scores`, which re-reads both because a drain can add a completed round. The two
-  sections share one subscription on the `leaderboard` key prefix, so one event runs the
-  benchmark cache wrapper once for both; a subscription per section would run it twice,
-  clearing the persistent cache and messaging the account's other tabs each time. They no
+  sections share one subscription on the `leaderboard` key prefix, so one event re-reads
+  both once; a subscription per section would purge and message the account's other tabs
+  twice. Each read records a start order, so a progress response that started before the
+  completed response cannot make a stale Building state win. They no
   longer re-read on window focus (2026-11-27). Only the progress section's first load keeps
   the client default of two tries (`firstLoadRetries` in `web/src/data/hooks.ts`). Every read
   after its first success or final failure tries once, so a failing refresh does not delay the
   completed section's next re-read with a second attempt. When a refresh over held figures
   fails, the page keeps them and shows "Could not refresh round progress" with a "Retry
-  progress" button until a progress read succeeds. On a 401, 403 or 404 the benchmark cache
+  progress" button until a progress read succeeds. On a 401, 403 or 404 the benchmark session
   clears the held figures instead. The page ranks the community pool only, so a
   viewer's own private run is never in it. Four
   things the page reads on each request mark no header, so their writers send
@@ -291,9 +292,9 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   a mid-run wake serves the stored rows with `scores_updating: true` until the run-end
   rebuild updates the stored rows and sends the next `leaderboard:<dataset id>` wake. A
   run only its runner counts marks no header and wakes no page. A projection savepoint that
-  rolls back drops the wake with its mark. Each event goes through the cache wrapper, which clears
-  the persistent benchmark cache, re-reads the active reads under that dataset's
-  `leaderboard` key and tells the account's other tabs to do the same.
+  rolls back drops the wake with its mark. Each event invalidates the active reads under that dataset's
+  `leaderboard` key through the shared query client and tells the account's other tabs
+  to do the same.
 - The Vault's REST fallback re-reads when an endpoint's stored status or probe changes. The control
   worker's deadline consumer (`relay_lapses` in `services/relay_lapses.py`) records silent
   relay lapses at the earliest connected relay's `last_seen_at + RELAY_LIVE`, so the status
@@ -605,8 +606,8 @@ Private definition saves send no open `comparison_definition` or `leaderboard` n
 from the save itself.
 When a completed page changes, its Standard or Model reader lets earlier metadata requests
 settle before reading that page's summary and any open Model editor's choices again.
-A stored page that arrives during cache restore marks just its pending summary stale,
-so enabling that read fetches once instead of restoring an older group list.
+A stored page that arrives before its summary has been read marks just that summary
+stale, so enabling the read fetches once instead of showing an older group list.
 Analyze's active Model rows query listens to the same definition subject as its summary
 and to the owner's leaderboard completion. Both can re-read the rows key, even if the
 last page was settled. A completion during the definition read is carried into its next read.

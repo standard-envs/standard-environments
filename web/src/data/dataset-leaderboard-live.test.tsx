@@ -1,38 +1,12 @@
 import { QueryClient, focusManager } from "@tanstack/react-query";
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { IdentityProvider } from "@/lib/identity";
-import { BenchmarkCacheProvider } from "@/lib/benchmark-cache/provider";
 import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
 
 import * as datasetApi from "./dataset-client";
 import { useDatasetLeaderboard } from "./hooks";
-
-/** Counts the saved-result cache's clears: the wrapper makes one per pass an event starts. */
-const cacheClear = vi.hoisted(() => vi.fn(async () => {}));
-
-vi.mock("@/lib/benchmark-cache/client", () => ({
-  setBenchmarkCache: vi.fn(),
-  /** Stand in for the saved-result cache, holding nothing between reads. */
-  BenchmarkCache: class {
-    epoch = 1;
-    /** Bind the fake cache to its verified identity scope. */
-    constructor(readonly scope: string) {}
-    /** Report no identity change. */
-    async open() { return false; }
-    /** Keep the one generation. */
-    async synchronize() {}
-    /** Hold no saved result. */
-    async get() { return undefined; }
-    /** Accept a saved result and drop it. */
-    async put() {}
-    /** Drop nothing, and count the call. */
-    clear = cacheClear;
-    /** Mirror the production port cleanup boundary. */
-    close() {}
-  },
-}));
 
 const page = {
   items: [],
@@ -61,7 +35,13 @@ function Leaderboard({ enabled = true }: { enabled?: boolean }) {
   return null;
 }
 
-/** Mount the hook under the app's cache wrapper and live stream, with the app's query defaults
+/** Show the merged page's Building state for the read-order test. */
+function VisibleLeaderboard() {
+  const data = useDatasetLeaderboard("dataset-1", "dev-contributor", true, {}, true).data;
+  return <p>{data?.building ? "building" : "ready"}</p>;
+}
+
+/** Mount the hook under the app's live stream, with the app's query defaults
  *  except `retry`, which a test passes when it counts attempts. */
 function mount(enabled = true, retries: { retry?: number; retryDelay?: number } = {}) {
   const client = new QueryClient({
@@ -70,7 +50,7 @@ function mount(enabled = true, retries: { retry?: number; retryDelay?: number } 
   const rendered = render(
     <LiveQueryProvider client={client}>
       <IdentityProvider initialIdentity={{ userId: "dev-contributor", role: "contributor", displayName: "Dev", canReview: false }}>
-        <BenchmarkCacheProvider><Leaderboard enabled={enabled} /></BenchmarkCacheProvider>
+        <Leaderboard enabled={enabled} />
       </IdentityProvider>
     </LiveQueryProvider>,
   );
@@ -112,7 +92,6 @@ it("reads both sections again when the dataset's rounds header is built", async 
   expect(completed).toHaveBeenCalledTimes(1);
   expect(progress).toHaveBeenCalledTimes(1);
 
-  cacheClear.mockClear();
   await act(async () => { emitChange(["leaderboard:dataset-1"]); });
 
   await waitFor(() => expect(completed).toHaveBeenCalledTimes(2));
@@ -121,7 +100,6 @@ it("reads both sections again when the dataset's rounds header is built", async 
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
   expect(completed).toHaveBeenCalledTimes(2);
   expect(progress).toHaveBeenCalledTimes(2);
-  expect(cacheClear, "RED-WITNESS one cache pass per event").toHaveBeenCalledTimes(1);
 });
 
 it("sends the completed re-read after one failed progress refresh, without waiting for a second attempt", async () => {
@@ -184,6 +162,22 @@ it("asks once on a re-read queued behind the first load, before the page renders
   await waitFor(() => expect(client.isFetching()).toBe(0));
 
   expect(progress, "RED-WITNESS a queued re-read tries once").toHaveBeenCalledTimes(2);
+});
+
+it("keeps a current Building progress answer while a completed refetch is pending", async () => {
+  const completed = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue({ ...page, building: false });
+  const progress = vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue({ ...page, building: true });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity, staleTime: 30_000, refetchOnWindowFocus: false } } });
+  render(<LiveQueryProvider client={client}><IdentityProvider initialIdentity={{ userId: "dev-contributor", role: "contributor", displayName: "Dev", canReview: false }}><VisibleLeaderboard /></IdentityProvider></LiveQueryProvider>);
+  await waitFor(() => expect(progress).toHaveBeenCalledTimes(1));
+  expect(await screen.findByText("building")).toBeVisible();
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof datasetApi.fetchAllDatasetLeaderboard>>>();
+  completed.mockReturnValueOnce(pending.promise);
+  await act(async () => { void client.refetchQueries({ queryKey: ["datasets", "dev-contributor", "dataset-1", "leaderboard", "snapshot"] }); });
+  await waitFor(() => expect(completed).toHaveBeenCalledTimes(2));
+  expect(screen.getByText("building"), "BUILDING_WHILE_COMPLETED_PENDING").toBeVisible();
+  await act(async () => { pending.resolve({ ...page, building: false, total: 1 }); });
+  await waitFor(() => expect(screen.getByText("ready")).toBeVisible());
 });
 
 it("hears no rounds header while the hook is disabled", async () => {

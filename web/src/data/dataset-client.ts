@@ -1399,7 +1399,7 @@ export async function fetchBenchmarkTaskCounts(
   taskIds: readonly string[],
   signal?: AbortSignal,
 ): Promise<readonly BenchmarkTaskCount[]> {
-  const response = await benchmarkFetch(`${API_BASE_URL}/datasets/${encodeURIComponent(datasetId)}/tasks/counts`, {
+  const response = await fetch(`${API_BASE_URL}/datasets/${encodeURIComponent(datasetId)}/tasks/counts`, {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ task_ids: [...taskIds] }), signal,
   });

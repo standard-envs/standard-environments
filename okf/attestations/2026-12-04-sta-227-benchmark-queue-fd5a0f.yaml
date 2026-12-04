@@ -1,0 +1,112 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "pi/sta-227-retire-benchmark-queue"
+  at: "2026-12-04T06:15:29.290345Z"
+  kind: reread
+  status: pass
+  method: "Read the changed browser benchmark paragraphs against web/src/lib/benchmark-session.tsx, benchmark-query.ts, app/(app)/layout.tsx, account-scoped-shell.tsx, app-shell.tsx, data/hooks.ts, dataset-client.ts, custom-benchmarks-client.ts and the new tests; confirmed no SharedWorker/IndexedDB cache remains, the legacy database is deleted once, identity changes purge benchmark queries, and the leaderboard merge compares start order. Ran 211 affected tests plus 338 benchmark tests; type-check and lint pass."
+  details: "Benchmark reads use the ordinary TanStack Query client; the cache worker, queue, locks and restore hold are removed."
+- note: "okf/architectures/live-events.md"
+  by: "pi/sta-227-retire-benchmark-queue"
+  at: "2026-12-04T06:15:29.290345Z"
+  kind: reread
+  status: pass
+  method: "Read the changed browser benchmark paragraphs against web/src/lib/benchmark-session.tsx, benchmark-query.ts, app/(app)/layout.tsx, account-scoped-shell.tsx, app-shell.tsx, data/hooks.ts, dataset-client.ts, custom-benchmarks-client.ts and the new tests; confirmed no SharedWorker/IndexedDB cache remains, the legacy database is deleted once, identity changes purge benchmark queries, and the leaderboard merge compares start order. Ran 211 affected tests plus 338 benchmark tests; type-check and lint pass."
+  details: "Benchmark reads use the ordinary TanStack Query client; the cache worker, queue, locks and restore hold are removed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "pi/sta-227-retire-benchmark-queue"
+  at: "2026-12-04T06:15:29.290345Z"
+  kind: reread
+  status: pass
+  method: "Read the changed browser benchmark paragraphs against web/src/lib/benchmark-session.tsx, benchmark-query.ts, app/(app)/layout.tsx, account-scoped-shell.tsx, app-shell.tsx, data/hooks.ts, dataset-client.ts, custom-benchmarks-client.ts and the new tests; confirmed no SharedWorker/IndexedDB cache remains, the legacy database is deleted once, identity changes purge benchmark queries, and the leaderboard merge compares start order. Ran 211 affected tests plus 338 benchmark tests; type-check and lint pass."
+  details: "Benchmark reads use the ordinary TanStack Query client; the cache worker, queue, locks and restore hold are removed."
+- note: "okf/architectures/docs-rendering.md"
+  by: "pi/sta-227-retire-benchmark-queue"
+  at: "2026-12-04T06:15:29.290345Z"
+  kind: reread
+  status: pass
+  method: "Read the changed browser benchmark paragraphs against web/src/lib/benchmark-session.tsx, benchmark-query.ts, app/(app)/layout.tsx, account-scoped-shell.tsx, app-shell.tsx, data/hooks.ts, dataset-client.ts, custom-benchmarks-client.ts and the new tests; confirmed no SharedWorker/IndexedDB cache remains, the legacy database is deleted once, identity changes purge benchmark queries, and the leaderboard merge compares start order. Ran 211 affected tests plus 338 benchmark tests; type-check and lint pass."
+  details: "Benchmark reads use the ordinary TanStack Query client; the cache worker, queue, locks and restore hold are removed."
+- note: "okf/architectures/repository-human-review.md"
+  by: "pi/sta-227-retire-benchmark-queue"
+  at: "2026-12-04T06:15:29.290345Z"
+  kind: reread
+  status: pass
+  method: "Read the changed browser benchmark paragraphs against web/src/lib/benchmark-session.tsx, benchmark-query.ts, app/(app)/layout.tsx, account-scoped-shell.tsx, app-shell.tsx, data/hooks.ts, dataset-client.ts, custom-benchmarks-client.ts and the new tests; confirmed no SharedWorker/IndexedDB cache remains, the legacy database is deleted once, identity changes purge benchmark queries, and the leaderboard merge compares start order. Ran 211 affected tests plus 338 benchmark tests; type-check and lint pass."
+  details: "Benchmark reads use the ordinary TanStack Query client; the cache worker, queue, locks and restore hold are removed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "pi/sta-227-retire-benchmark-queue"
+  at: "2026-12-04T06:15:29.290345Z"
+  kind: reread
+  status: pass
+  method: "Read the changed browser benchmark paragraphs against web/src/lib/benchmark-session.tsx, benchmark-query.ts, app/(app)/layout.tsx, account-scoped-shell.tsx, app-shell.tsx, data/hooks.ts, dataset-client.ts, custom-benchmarks-client.ts and the new tests; confirmed no SharedWorker/IndexedDB cache remains, the legacy database is deleted once, identity changes purge benchmark queries, and the leaderboard merge compares start order. Ran 211 affected tests plus 338 benchmark tests; type-check and lint pass."
+  details: "Benchmark reads use the ordinary TanStack Query client; the cache worker, queue, locks and restore hold are removed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "pi/sta-227-retire-benchmark-queue"
+  at: "2026-12-04T06:15:29.290345Z"
+  kind: reread
+  status: pass
+  method: "Read the changed browser benchmark paragraphs against web/src/lib/benchmark-session.tsx, benchmark-query.ts, app/(app)/layout.tsx, account-scoped-shell.tsx, app-shell.tsx, data/hooks.ts, dataset-client.ts, custom-benchmarks-client.ts and the new tests; confirmed no SharedWorker/IndexedDB cache remains, the legacy database is deleted once, identity changes purge benchmark queries, and the leaderboard merge compares start order. Ran 211 affected tests plus 338 benchmark tests; type-check and lint pass."
+  details: "Benchmark reads use the ordinary TanStack Query client; the cache worker, queue, locks and restore hold are removed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "pi/sta-227-retire-benchmark-queue"
+  at: "2026-12-04T06:15:35.893712Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for benchmark cache, cache worker, queue, SharedWorker, IndexedDB, useBenchmarkQuery and benchmark-session; none describes the removed cache. The changed import or consumer does not alter what these notes document. The rest of each note was not re-read."
+  details: "The browser benchmark cache is replaced by the ordinary query client and BenchmarkSession identity boundary."
+- note: "okf/architectures/in-app-docs.md"
+  by: "pi/sta-227-retire-benchmark-queue"
+  at: "2026-12-04T06:15:35.893712Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for benchmark cache, cache worker, queue, SharedWorker, IndexedDB, useBenchmarkQuery and benchmark-session; none describes the removed cache. The changed import or consumer does not alter what these notes document. The rest of each note was not re-read."
+  details: "The browser benchmark cache is replaced by the ordinary query client and BenchmarkSession identity boundary."
+- note: "okf/architectures/analyze-board.md"
+  by: "pi/sta-227-retire-benchmark-queue"
+  at: "2026-12-04T06:15:35.893712Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for benchmark cache, cache worker, queue, SharedWorker, IndexedDB, useBenchmarkQuery and benchmark-session; none describes the removed cache. The changed import or consumer does not alter what these notes document. The rest of each note was not re-read."
+  details: "The browser benchmark cache is replaced by the ordinary query client and BenchmarkSession identity boundary."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "pi/sta-227-retire-benchmark-queue"
+  at: "2026-12-04T06:15:35.893712Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for benchmark cache, cache worker, queue, SharedWorker, IndexedDB, useBenchmarkQuery and benchmark-session; none describes the removed cache. The changed import or consumer does not alter what these notes document. The rest of each note was not re-read."
+  details: "The browser benchmark cache is replaced by the ordinary query client and BenchmarkSession identity boundary."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "pi/sta-227-retire-benchmark-queue"
+  at: "2026-12-04T06:15:35.893712Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for benchmark cache, cache worker, queue, SharedWorker, IndexedDB, useBenchmarkQuery and benchmark-session; none describes the removed cache. The changed import or consumer does not alter what these notes document. The rest of each note was not re-read."
+  details: "The browser benchmark cache is replaced by the ordinary query client and BenchmarkSession identity boundary."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "pi/sta-227-retire-benchmark-queue"
+  at: "2026-12-04T06:15:35.893712Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for benchmark cache, cache worker, queue, SharedWorker, IndexedDB, useBenchmarkQuery and benchmark-session; none describes the removed cache. The changed import or consumer does not alter what these notes document. The rest of each note was not re-read."
+  details: "The browser benchmark cache is replaced by the ordinary query client and BenchmarkSession identity boundary."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "pi/sta-227-retire-benchmark-queue"
+  at: "2026-12-04T16:10:41.011104Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed browser benchmark paragraphs against benchmark-query.ts, benchmark-session.tsx, app-shell.tsx, zero-leaderboard-page.ts and the WorkOS runbook's bridge section; confirmed focus refetch defaults on, the legacy database is deleted once per page load, and a cross-tab identity change shows the account-changed notice. Other paragraphs not re-read."
+  details: "Benchmark reads use the shared query client; the cache worker, queue, locks and restore hold are removed."
+- note: "okf/architectures/live-events.md"
+  by: "pi/sta-227-retire-benchmark-queue"
+  at: "2026-12-04T16:10:41.011104Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed browser benchmark paragraphs against benchmark-query.ts, benchmark-session.tsx, app-shell.tsx, zero-leaderboard-page.ts and the WorkOS runbook's bridge section; confirmed focus refetch defaults on, the legacy database is deleted once per page load, and a cross-tab identity change shows the account-changed notice. Other paragraphs not re-read."
+  details: "Benchmark reads use the shared query client; the cache worker, queue, locks and restore hold are removed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "pi/sta-227-retire-benchmark-queue"
+  at: "2026-12-04T16:10:41.011104Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed browser benchmark paragraphs against benchmark-query.ts, benchmark-session.tsx, app-shell.tsx, zero-leaderboard-page.ts and the WorkOS runbook's bridge section; confirmed focus refetch defaults on, the legacy database is deleted once per page load, and a cross-tab identity change shows the account-changed notice. Other paragraphs not re-read."
+  details: "Benchmark reads use the shared query client; the cache worker, queue, locks and restore hold are removed."
