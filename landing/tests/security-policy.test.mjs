@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { before, test } from "node:test";
-import { buildSite, readBuilt } from "./build-fixture.mjs";
+import { buildSite, readAssets, readBuilt } from "./build-fixture.mjs";
 
 let site;
 
@@ -47,6 +47,12 @@ test("the privacy policy renders its disclosures at /privacy/", /** Checks polic
   ]) {
     assert.ok(html.includes(detail), `rendered privacy page is missing: ${detail}`);
   }
+});
+
+test("the active main-navigation button keeps its contrast-safe foreground", /** Checks the compiled active-link rule uses the foreground paired with button backgrounds in both themes. */ () => {
+  const css = readAssets(site.out, ".css");
+  const activeRule = css.match(/\.header nav a\[aria-current=(?:"page"|page)\]\{([^}]*)\}/)?.[1] ?? "";
+  assert.match(activeRule, /color:var\(--button-fg\)/, "the active link does not use its button's foreground token");
 });
 
 test("the security policy is built at /security-policy/ with its sections and report address", /** Checks the public policy route and its navigation targets. */ () => {
