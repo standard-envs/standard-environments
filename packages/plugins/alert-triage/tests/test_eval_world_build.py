@@ -580,6 +580,7 @@ def test_logging_holds_a_line_naming_the_cases_logger(tmp_path):
 def test_a_template_mail_is_delivered_with_the_cases_fields(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A template case delivers the recorded mail rewritten with the case's ref, package, policy and logger."""
     monkeypatch.setattr(world_builder, "shallow_copy", lambda *_: None)
+    monkeypatch.setattr(world_builder, "put_on_top", lambda *_: None)
     senders = step_module("intake.senders")
     gmail_mod = step_module("intake.gmail.client")
     rows = senders.load_senders(PLUGIN / "src" / "intake" / "senders.toml")
