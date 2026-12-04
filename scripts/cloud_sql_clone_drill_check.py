@@ -22,7 +22,7 @@ from google.cloud.sql.connector import create_async_connector
 from google.oauth2.credentials import Credentials
 
 #: A clone is <source instance>-drill-<mmdd> (okf/runbooks/cloud-sql-clone-drill.md).
-CLONE_NAME = re.compile(r"(?P<source>.+)-drill-(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])")
+CLONE_NAME = re.compile(r"(?P<source>.+)-drill-(?P<mmdd>[0-9]{4})")
 USERS_API = (
     "https://sqladmin.googleapis.com/v1/projects/{project}/instances/{instance}/users"
 )
@@ -82,10 +82,24 @@ def newest_report(newest: datetime | None, point: datetime) -> dict[str, Any]:
     }
 
 
+def is_month_day(mmdd: str) -> bool:
+    """Whether *mmdd* is a real month and day; 2024 is a leap year, so 0229 counts."""
+    try:
+        datetime.strptime(f"2024{mmdd}", "%Y%m%d")
+    except ValueError:
+        return False
+    return True
+
+
 def refusal(kind: str, clone: str, point: datetime) -> str | None:
     """Why the check must not run against *clone*, or None when it may."""
     match = CLONE_NAME.fullmatch(clone)
-    if kind not in KINDS or match is None or match["source"] != KINDS[kind].source:
+    if (
+        kind not in KINDS
+        or match is None
+        or match["source"] != KINDS[kind].source
+        or not is_month_day(match["mmdd"])
+    ):
         return f"refusing: {clone} is not a {kind} -drill-<mmdd> clone"
     if point.tzinfo is None:
         return "refusing: the restore point has no zone; end it in Z"
@@ -159,13 +173,8 @@ async def app(conn: Any, out: dict[str, Any]) -> None:
     """Schema head, databases, table sizes and newest created_at on the app clone."""
     out["database"] = await conn.fetchval("SELECT current_database()")
     out["search_path"] = await conn.fetchval("SELECT current_setting('search_path')")
-    found = await conn.fetch(
-        "SELECT n.nspname FROM pg_class c "
-        "JOIN pg_namespace n ON n.oid = c.relnamespace "
-        "WHERE c.relname = 'alembic_version'"
-    )
-    out["alembic_schema"] = [r[0] for r in found]
-    schema = out["alembic_schema"][0] if found else "public"
+    #: The app's Alembic env sets no version_table_schema, so its head lives in public.
+    schema = "public"
     out["schema_usage"] = await conn.fetchval(
         "SELECT has_schema_privilege($1, 'USAGE')", schema
     )
@@ -174,7 +183,9 @@ async def app(conn: Any, out: dict[str, Any]) -> None:
         out["alembic_version"] = await conn.fetchval(
             f'SELECT version_num FROM "{schema}".alembic_version'
         )
-    except (asyncpg.InsufficientPrivilegeError, asyncpg.UndefinedTableError):
+    except asyncpg.UndefinedTableError:
+        out["read_grant"] = "not tried: public has no alembic_version"
+    except asyncpg.InsufficientPrivilegeError:
         try:
             await conn.execute("GRANT pg_read_all_data TO CURRENT_USER")
             granted = True
@@ -247,6 +258,8 @@ def failure(kind: str, out: dict[str, Any]) -> str | None:
     """Why a finished run did not prove the restore, or None when it did."""
     if kind == "app" and "alembic_version" not in out:
         return "alembic_version unreadable: the app check did not finish"
+    if kind == "app" and not out["alembic_version"]:
+        return "alembic_version is empty: the clone names no revision"
     if kind == "gateway":
         tables = ("credentials", "models")
         checked = sum(out[t]["values"] for t in tables)
@@ -288,6 +301,9 @@ async def main(argv: list[str]) -> None:
         credentials=Credentials(token=token), refresh_strategy="lazy"
     )
     try:
+        # Review (#3397), shown invalid: two is not a cap (Code rule 12). The first
+        # connection reads alembic_version or grants pg_read_all_data and raises
+        # Reconnect; only the second has the grant, and a third would repeat it.
         for _attempt in range(2):
             conn = await connector.connect_async(
                 connection_name,

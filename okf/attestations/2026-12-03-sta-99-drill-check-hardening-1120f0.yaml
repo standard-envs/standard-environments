@@ -1,0 +1,49 @@
+- note: "okf/runbooks/cloud-sql-clone-drill.md"
+  by: "claude/sta-99-drill-check-hardening"
+  at: "2026-12-03T23:02:54.773017Z"
+  kind: reread
+  status: pass
+  method: "Reread sections 3, 4 and 6 and the changes-since list against scripts/cloud_sql_clone_drill_check.py, its tests, the root dev group and uv.lock on this branch; ran the locked environment's imports (pynacl 1.6.2, litellm 1.109.0). The 2026-12-03 results table was not re-checked: no drill ran."
+  details: "The check runs under uv run --locked with PyNaCl pinned in the root dev group, reads public.alembic_version only, fails on an empty version and refuses impossible -drill-<mmdd> dates."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/sta-99-drill-check-hardening"
+  at: "2026-12-03T23:02:56.326085Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because pyproject.toml and uv.lock changed. Searched each for pynacl, nacl, cffi, dependency-groups and dev group: only pants-pilot (uv_requirements ignores [dependency-groups]) and aikido-2026-10-25 (no brotli in the locks, still 0) match, and neither statement changes. The notes were not reread in full. The lock diff adds only pynacl 1.6.2 and its hashes."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/sta-99-drill-check-hardening"
+  at: "2026-12-03T23:02:56.326085Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because pyproject.toml and uv.lock changed. Searched each for pynacl, nacl, cffi, dependency-groups and dev group: only pants-pilot (uv_requirements ignores [dependency-groups]) and aikido-2026-10-25 (no brotli in the locks, still 0) match, and neither statement changes. The notes were not reread in full. The lock diff adds only pynacl 1.6.2 and its hashes."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/sta-99-drill-check-hardening"
+  at: "2026-12-03T23:02:56.326085Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because pyproject.toml and uv.lock changed. Searched each for pynacl, nacl, cffi, dependency-groups and dev group: only pants-pilot (uv_requirements ignores [dependency-groups]) and aikido-2026-10-25 (no brotli in the locks, still 0) match, and neither statement changes. The notes were not reread in full. The lock diff adds only pynacl 1.6.2 and its hashes."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/sta-99-drill-check-hardening"
+  at: "2026-12-03T23:02:56.326085Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because pyproject.toml and uv.lock changed. Searched each for pynacl, nacl, cffi, dependency-groups and dev group: only pants-pilot (uv_requirements ignores [dependency-groups]) and aikido-2026-10-25 (no brotli in the locks, still 0) match, and neither statement changes. The notes were not reread in full. The lock diff adds only pynacl 1.6.2 and its hashes."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/sta-99-drill-check-hardening"
+  at: "2026-12-03T23:02:56.326085Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because pyproject.toml and uv.lock changed. Searched each for pynacl, nacl, cffi, dependency-groups and dev group: only pants-pilot (uv_requirements ignores [dependency-groups]) and aikido-2026-10-25 (no brotli in the locks, still 0) match, and neither statement changes. The notes were not reread in full. The lock diff adds only pynacl 1.6.2 and its hashes."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/sta-99-drill-check-hardening"
+  at: "2026-12-03T23:02:56.326085Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because pyproject.toml and uv.lock changed. Searched each for pynacl, nacl, cffi, dependency-groups and dev group: only pants-pilot (uv_requirements ignores [dependency-groups]) and aikido-2026-10-25 (no brotli in the locks, still 0) match, and neither statement changes. The notes were not reread in full. The lock diff adds only pynacl 1.6.2 and its hashes."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/sta-99-drill-check-hardening"
+  at: "2026-12-03T23:02:56.326085Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because pyproject.toml and uv.lock changed. Searched each for pynacl, nacl, cffi, dependency-groups and dev group: only pants-pilot (uv_requirements ignores [dependency-groups]) and aikido-2026-10-25 (no brotli in the locks, still 0) match, and neither statement changes. The notes were not reread in full. The lock diff adds only pynacl 1.6.2 and its hashes."

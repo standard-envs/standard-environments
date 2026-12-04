@@ -114,10 +114,10 @@ pinned LiteLLM (1.109.0, `infra/litellm/pyproject.toml`) encrypts with the maste
 Every string value in `LiteLLM_CredentialsTable.credential_values` and
 `LiteLLM_ProxyModelTable.litellm_params` goes through LiteLLM's own
 `litellm.proxy.common_utils.encrypt_decrypt_utils.decrypt_if_encrypted_with(value, key)`,
-which returns nothing for a wrong key or a plaintext value. Run it with
-`uv run --with pynacl==1.6.2` (the gateway lock's version), because the legacy cipher
-needs `nacl`. The check also counts `_prisma_migrations`, the `ge-sk-cred-*` saved-key
-rows and `LiteLLM_VerificationToken`. It compares the newest of
+which returns nothing for a wrong key or a plaintext value. The legacy cipher needs
+`nacl`, so the root dev group pins `pynacl==1.6.2` (the gateway lock's version) and
+`uv.lock` holds its hashes. The check also counts `_prisma_migrations`, the
+`ge-sk-cred-*` saved-key rows and `LiteLLM_VerificationToken`. It compares the newest of
 `LiteLLM_SpendLogs."startTime"` and the credentials and verification-token tables'
 `updated_at` against the restore point.
 
@@ -144,21 +144,25 @@ gcloud sql instances list --project=$P --account=$A --filter="name~drill" --form
 ## 6. The check program
 
 `scripts/cloud_sql_clone_drill_check.py` sets the clone-only password and runs the checks.
-Run it from the repository root, whose environment has the Cloud SQL connector, `asyncpg`
-and LiteLLM 1.109.0:
+Run it from the repository root, whose locked environment has the Cloud SQL connector,
+`asyncpg`, LiteLLM 1.109.0 and PyNaCl 1.6.2. `--locked` refuses to run when `uv.lock` is
+out of date, so the process that holds the master key imports only hash-locked packages:
 
 ```sh
-uv run --with pynacl==1.6.2 python -I scripts/cloud_sql_clone_drill_check.py gateway $P $A ge-litellm-poc-pg-drill-<mmdd> "$T"
-uv run --with pynacl==1.6.2 python -I scripts/cloud_sql_clone_drill_check.py app $P $A ge-dev-pg-drill-<mmdd> "$T"
+uv run --locked python -I scripts/cloud_sql_clone_drill_check.py gateway $P $A ge-litellm-poc-pg-drill-<mmdd> "$T"
+uv run --locked python -I scripts/cloud_sql_clone_drill_check.py app $P $A ge-dev-pg-drill-<mmdd> "$T"
 ```
 
 Before it calls anything, it refuses a clone that is not its own check's live instance
 plus `-drill-<mmdd>` with a real month and day, so `gateway` never touches the app clone,
 and it refuses a restore point without a zone. It reads the clone's connection name from
 `gcloud sql instances describe` and prints one JSON object of counts and timestamps. It
-prints what it read and exits non-zero when the app check cannot read `alembic_version`
-(the read grant was refused, or a reconnect did not help), or when any stored gateway
-value fails to decrypt or there is none to decrypt.
+prints what it read. The app check then exits non-zero when it cannot read
+`"public".alembic_version` or finds no revision in it. It runs the read grant only on a
+permission error: a missing table exits without one, and a refused grant or a reconnect
+that did not help exits too. The gateway check exits non-zero when any stored value fails
+to decrypt or there is none to decrypt. The app's Alembic env sets no
+`version_table_schema`, so the check reads the version from `public` only.
 `cli/tests/test_cloud_sql_clone_drill_check.py` tests each refusal, the reconnect, the
 login's create-or-reset, the decrypt counts and every failure.
 
@@ -168,7 +172,13 @@ The 2026-12-03 run used an earlier copy of the program. These things have change
   check's own instance.
 - An unreadable `alembic_version`, or a gateway value that did not decrypt, printed JSON
   with exit code 0, and now exits non-zero.
+- An empty `alembic_version` passed, and now exits non-zero.
+- The app check read `alembic_version` from the first schema that had one, and now reads
+  `public` only. A missing table ran the read grant and reconnected, and now exits
+  without a grant.
 - The app check printed only the ten largest tables, and now prints every table.
+- PyNaCl came from `uv run --with`, outside the lock, and is now pinned and hash-locked
+  in the root environment.
 - A 30 s per-table statement timeout and a 600 s wait on the password change were removed.
   No table and no wait came near them.
 
