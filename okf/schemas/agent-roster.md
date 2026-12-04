@@ -433,7 +433,11 @@ is stored as a `status` write (`relay_lapses`). Reads count a relay lapsed as so
 heartbeat is older than `RELAY_LIVE`, before that write, so the heartbeat that ends such a
 gap marks its owner and an ordinary heartbeat marks no one. The control worker
 (`agent_verdict_rows` in `ge_worker/main.py`) wakes on `queue:agent-verdicts`. For each
-marked viewer it builds the rows, then locks the marker. When the marker changed during
+marked viewer it builds the rows, then takes `FOR KEY SHARE` on the account's `users` row
+and only then locks the marker (STA-383). That is the order an account deletion takes: the
+`users` row first, then its cascade to the marker and the verdict rows. So a rebuild and a
+deletion of the same account queue instead of deadlocking. An account deleted during the
+build is gone by the time of that lock, and nothing is written. When the marker changed during
 the build, the viewer is left marked. Otherwise the worker writes only new or changed
 rows, deletes rows for harnesses that are gone, clears the marker, and sets `next_at`.
 `next_at` is the earliest moment a verdict changes with no write: a live endpoint's probe
@@ -444,7 +448,8 @@ is marked again. Each pass reads the registry once before choosing which viewers
 rebuild, so a rebuild that changes the row marks every viewer before the pass begins, and
 again after, so a registry saved in between is no older than any marker the pass took. A
 registry that reaches its expiry during a pass is read again before the next viewer is
-built. A pass that read a failed registry (stale or unavailable) stores the verdicts it
+built. Each viewer's expiry check and its build use one clock instant, so no viewer is built
+past the expiry it was checked against. A pass that read a failed registry (stale or unavailable) stores the verdicts it
 shows, as `GET /agents` does, then fails, so the worker's failure backoff (1 s doubling to
 30 s) reads the registry again; that read rebuilds it once its 30-second retry wait ends.
 While Harbor discovery is degraded (an agent's class failed to import, or the pinned
@@ -470,7 +475,9 @@ again. `plugin` rows never carry it, because a plugin pick reads no self-hosted 
 The migration marks every existing account. At its first pass, each worker process also
 compares a fingerprint of its commit, registry key and the settings the verdicts read with
 `agent_verdict_inputs`, and marks every viewer when the fingerprint differs or cannot be
-named. Measured locally on 2026-12-04 against a seeded viewer (19 credentials, a public
+named. When it cannot be named, the stored fingerprint is deleted in the same transaction,
+so a later build of the old fingerprint marks every viewer again instead of keeping rows
+built under unknown inputs. Measured locally on 2026-12-04 against a seeded viewer (19 credentials, a public
 and a relay endpoint with ten models each, the real 58-harness registry): 116 rows, and
 one full rebuild took 0.14–0.28 s, one with nothing changed 0.15–0.22 s.
 
