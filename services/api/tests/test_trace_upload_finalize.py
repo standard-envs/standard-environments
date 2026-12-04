@@ -1078,3 +1078,67 @@ async def test_finalize_trace_group_refuses_size_or_digest_mismatch(
     session.add.assert_not_called()
     assert storage.published == {}
     assert storage.cleared == [f"{SESSION_ID.hex}-"]
+
+
+async def test_finalize_trace_group_refreshes_activity_between_slow_batches() -> None:
+    """Multi-batch trace finalizes refresh `last_active_at` past `ACTIVITY_REFRESH`."""
+    payloads = [f'{{"idx":{i}}}\n'.encode() for i in range(9)]
+    paths = ["lead.jsonl"] + [f"lead/subagents/agent-{i}.jsonl" for i in range(1, 9)]
+    files = [
+        UploadSessionFile(
+            session_id=SESSION_ID,
+            ordinal=i,
+            path=path,
+            digest=digest_bytes(data),
+            size=len(data),
+            executable=False,
+            needed=True,
+        )
+        for i, (path, data) in enumerate(zip(paths, payloads, strict=True))
+    ]
+    storage = _MemoryStorage(
+        {upload_sessions.staged_name(SESSION_ID, i): payloads[i] for i in range(9)}
+    )
+    folder = TraceFolder(
+        folder_id=FOLDER_ID, owner_id=OWNER.user_id, name="Slow", created_at=NOW
+    )
+    row = _trace_session_row(owner=OWNER, folder_name="Slow")
+    touches = 0
+    clock = [0.0]
+
+    class _SlowBatchStorage(_MemoryStorage):
+        """Advance synthetic monotonic clock once the first batch publishes."""
+
+        async def publish_staged(
+            self, name: str, *, version: str, digest: str, size: int, md5: str
+        ) -> None:
+            """Simulate slow storage I/O crossing `ACTIVITY_REFRESH`."""
+            clock[0] += upload_sessions.ACTIVITY_REFRESH.total_seconds()
+            await super().publish_staged(
+                name, version=version, digest=digest, size=size, md5=md5
+            )
+
+    slow_storage = _SlowBatchStorage(storage.staged)
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.side_effect = [row, folder, row]
+    session.scalars.return_value = files
+
+    async def count_touches(stmt: sa.ClauseElement) -> object:
+        """Count `UPDATE upload_sessions` activity touches."""
+        nonlocal touches
+        sql = _sql(stmt)
+        if "UPDATE upload_sessions" in sql and "last_active_at" in sql:
+            touches += 1
+        return MagicMock()
+
+    session.execute.side_effect = count_touches
+
+    with patch.object(upload_sessions.time, "monotonic", side_effect=lambda: clock[0]):
+        await finalize(
+            session,
+            cast(ObjectStorage, slow_storage),
+            OWNER,
+            SESSION_ID,
+            key_prefix="ge-sk-",
+        )
+    assert touches >= 2

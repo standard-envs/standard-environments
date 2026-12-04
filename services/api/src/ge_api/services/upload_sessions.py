@@ -7,7 +7,7 @@ import asyncio
 import io
 import logging
 import time
-from collections.abc import AsyncIterator, Callable, Iterator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
@@ -605,6 +605,19 @@ async def close_session(
     await _clear_staged(storage, [session_id])
 
 
+async def _touch_session_activity(session: AsyncSession, session_id: UUID) -> None:
+    """Refresh `last_active_at` and commit so idle eviction skips an active upload."""
+    await session.execute(
+        sa.update(UploadSession)
+        .where(
+            UploadSession.session_id == session_id,
+            UploadSession.finalized_at.is_(None),
+        )
+        .values(last_active_at=sa.func.now())
+    )
+    await session.commit()
+
+
 async def _read_and_publish_files(
     storage: ObjectStorage,
     row: UploadSession,
@@ -612,6 +625,7 @@ async def _read_and_publish_files(
     scans: Callable[[str, int], MemberScan],
     *,
     published_digests: set[str] | None = None,
+    on_batch: Callable[[], Awaitable[None]] | None = None,
 ) -> tuple[dict[str, str], set[str]]:
     """Read, verify, scan, and publish every session file, closing streams on error."""
     flagged: set[str] = set()
@@ -660,6 +674,8 @@ async def _read_and_publish_files(
             )
         )
         staged |= {name: read.version for _, name, read in sent if read.version}
+        if on_batch is not None:
+            await on_batch()
     return staged, flagged
 
 
@@ -722,15 +738,16 @@ async def _finalize_trace_group(
     )
     # Refresh activity and close the read transaction before unlocked storage I/O
     # so `open_session`'s idle eviction does not reap a finalizing trace upload.
-    await session.execute(
-        sa.update(UploadSession)
-        .where(
-            UploadSession.session_id == peek.session_id,
-            UploadSession.finalized_at.is_(None),
-        )
-        .values(last_active_at=sa.func.now())
-    )
-    await session.commit()
+    await _touch_session_activity(session, peek.session_id)
+    refreshed = time.monotonic()
+
+    async def _maybe_refresh_activity() -> None:
+        """Keep `last_active_at` fresh across slow multi-batch trace uploads."""
+        nonlocal refreshed
+        if time.monotonic() - refreshed >= ACTIVITY_REFRESH.total_seconds():
+            await _touch_session_activity(session, peek.session_id)
+            refreshed = time.monotonic()
+
     try:
         layout = await asyncio.to_thread(
             validate_trace_group_paths, [file.path for file in files]
@@ -767,6 +784,7 @@ async def _finalize_trace_group(
         files,
         lambda _path, _size: _NoOpScan(),
         published_digests=published_digests,
+        on_batch=_maybe_refresh_activity,
     )
     if is_multi_codex:
 
