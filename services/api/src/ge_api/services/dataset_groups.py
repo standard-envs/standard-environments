@@ -472,6 +472,10 @@ async def delete_dataset_group(
         raise DatasetGroupForbidden("only an admin can remove a public group")
     await session.delete(row)
     await session.flush()
+    if row.kind == "custom" and row.created_by is not None:
+        from ge_api.services.leaderboard_totals import unstore_gone_creator
+
+        await unstore_gone_creator(session, dataset_id, row.created_by)
     await _notify_definition(session, row)
 
 

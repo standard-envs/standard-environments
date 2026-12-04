@@ -144,8 +144,8 @@ async def test_a_drain_drops_creator_rows_only_in_each_datasets_asked_families(
 async def test_a_drain_syncs_an_unstored_creator_whole_and_records_their_state(
     monkeypatch,
 ):
-    """A creator without a state row in a drain is synced across all their private
-    families, dropping stale keys, and gets a state row written in the same commit."""
+    """An unstored creator in a drain has all prior rows deleted and every private
+    family rewritten (never skipped if a key existed), then gets a state row."""
     dataset = uuid4()
     unstored = ("dataset", dataset, "u1")
     monkeypatch.setattr(
@@ -153,8 +153,8 @@ async def test_a_drain_syncs_an_unstored_creator_whole_and_records_their_state(
     )
     monkeypatch.setattr(
         leaderboard_totals,
-        "_private_gaps",
-        AsyncMock(return_value={unstored: ({FAMILY, SIBLING}, {"org/gone"})}),
+        "private_families",
+        AsyncMock(return_value={unstored: {FAMILY, SIBLING}}),
     )
     stored = AsyncMock()
     monkeypatch.setattr(leaderboard_totals, "store_owner_totals", stored)
@@ -167,10 +167,51 @@ async def test_a_drain_syncs_an_unstored_creator_whole_and_records_their_state(
     ]
     dropped = _sql(session.execute.await_args_list[0].args[0])
     assert dropped.startswith("DELETE FROM leaderboard_task_totals")
-    assert "org/gone" in dropped
+    assert (
+        "(leaderboard_task_totals.owner_id, leaderboard_task_totals.creator) IN "
+        f"(SELECT unnest(ARRAY['{dataset}']) AS unnest_1, unnest(ARRAY['u1'])"
+    ) in dropped
     marked = _sql(session.execute.await_args_list[1].args[0])
     assert "INSERT INTO leaderboard_totals_creators" in marked
     assert f"ARRAY['{dataset}']" in marked and "ARRAY['u1']" in marked
+
+
+async def test_a_drain_handles_mixed_kept_and_unstored_creators_on_the_same_dataset(
+    monkeypatch,
+):
+    """On one dataset with a synced and an unstored creator, the synced creator rewrites
+    only asked families while the unstored creator replaces all private rows."""
+    dataset = uuid4()
+    kept = ("dataset", dataset, "u1")
+    unstored = ("dataset", dataset, "u2")
+    monkeypatch.setattr(
+        leaderboard_totals, "stored_creators", AsyncMock(return_value={kept})
+    )
+    private = AsyncMock(side_effect=[{kept: {FAMILY}}, {unstored: {FAMILY, SIBLING}}])
+    monkeypatch.setattr(leaderboard_totals, "private_families", private)
+    stored = AsyncMock()
+    monkeypatch.setattr(leaderboard_totals, "store_owner_totals", stored)
+    session = SimpleNamespace(execute=AsyncMock())
+
+    await leaderboard_totals._store_creators(
+        session, [kept, unstored], {dataset: {FAMILY}}
+    )
+
+    assert private.await_args_list[0].args[1:] == ([kept], {FAMILY})
+    assert private.await_args_list[1].args[1:] == ([unstored],)
+    assert [call.args[1:] for call in stored.await_args_list] == [
+        (kept, {FAMILY}),
+        (unstored, {FAMILY, SIBLING}),
+    ]
+    # Kept creator's state is refreshed and unstored creator's old rows are cleared +
+    # state row upserted, without wiping `kept`'s untouched sibling rows.
+    unstored_drop = _sql(session.execute.await_args_list[2].args[0])
+    assert unstored_drop.startswith("DELETE FROM leaderboard_task_totals")
+    assert "ARRAY['u2']" in unstored_drop and "'u1'" not in unstored_drop
+    for idx, who in ((1, "u1"), (3, "u2")):
+        marked = _sql(session.execute.await_args_list[idx].args[0])
+        assert "INSERT INTO leaderboard_totals_creators" in marked
+        assert f"ARRAY['{who}']" in marked
 
 
 async def test_stored_creators_reads_one_pk_row_or_batches_and_checks_queue():
@@ -193,13 +234,19 @@ async def test_stored_creators_reads_one_pk_row_or_batches_and_checks_queue():
     assert await leaderboard_totals.stored_creators(
         session, [one, two], require_drained=True
     ) == {one}
-    batched = _sql(session.execute.await_args.args[0])
+    batched = " ".join(_sql(session.execute.await_args.args[0]).split())
     assert (
         "(leaderboard_totals_creators.dataset_id, "
         "leaderboard_totals_creators.creator) IN" in batched
     )
-    assert "score_refresh_queue" in batched
-    assert "task_run_returns" in batched
+    assert "AND NOT ((EXISTS (SELECT 1 FROM score_refresh_queue" in batched
+    assert ") OR (EXISTS (SELECT 1 FROM score_refresh_queue" in batched
+    assert (
+        "canonical_dataset_tasks.dataset_id = leaderboard_totals_creators.dataset_id"
+        in batched
+    )
+    assert "task_run_returns.fork_task_id = queued_fork_task.task_id" in batched
+    assert "failed_at" not in batched
 
     empty = SimpleNamespace(execute=AsyncMock())
     assert await leaderboard_totals.stored_creators(empty, []) == set()

@@ -221,9 +221,17 @@ async def test_a_creator_fold_reads_one_state_row_instead_of_scanning_trials(
     assert f"leaderboard_totals_creators.dataset_id = '{owner[1]}'" in sql
     assert "leaderboard_totals_creators.creator = 'u1'" in sql
     assert "leaderboard_totals_creators.writer_version >=" in sql
-    assert "score_refresh_queue" in sql
-    assert "canonical_dataset_tasks" in sql
-    assert "task_run_returns" in sql
+    assert "AND NOT ((EXISTS (" in sql
+    assert ") OR (EXISTS (" in sql
+    assert (
+        "canonical_dataset_tasks.dataset_id = leaderboard_totals_creators.dataset_id"
+        in sql
+    )
+    assert (
+        "JOIN task_run_returns ON task_run_returns.fork_task_id"
+        " = queued_fork_task.task_id" in sql
+    )
+    assert "failed_at" not in sql
     assert "trial_outcomes" not in sql and "FROM trials" not in sql
 
 

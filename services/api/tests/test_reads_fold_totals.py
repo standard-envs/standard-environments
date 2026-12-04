@@ -503,10 +503,21 @@ async def test_a_new_private_trial_between_drains_never_yields_a_folded_page_mis
             )
         ).split()
     )
-    assert "FROM score_refresh_queue" in sql
+    assert "AND NOT ((EXISTS (SELECT 1 FROM score_refresh_queue" in sql
+    assert ") OR (EXISTS (SELECT 1 FROM score_refresh_queue" in sql
+    assert (
+        "canonical_dataset_tasks.dataset_id = leaderboard_totals_creators.dataset_id"
+        in sql
+    )
+    assert (
+        "JOIN task_run_returns ON task_run_returns.fork_task_id"
+        " = queued_fork_task.task_id" in sql
+    )
+    assert (
+        "queued_member_task.org = task_run_returns.parent_org"
+        " AND queued_member_task.name = task_run_returns.parent_name" in sql
+    )
     assert "failed_at" not in sql
-    assert "JOIN canonical_dataset_tasks" in sql
-    assert "JOIN task_run_returns" in sql
     assert caplog.messages == [
         f"leaderboard_live_read kind=dataset owner={dataset_id} reason=totals"
     ]

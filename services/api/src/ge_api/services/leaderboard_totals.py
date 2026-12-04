@@ -673,17 +673,11 @@ async def _store_creators(
         await _sync_unstored_creators(session, unstored)
 
 
-async def unstore_new_creator(
+async def _custom_creator_count(
     session: AsyncSession, dataset_id: UUID, creator: str
-) -> None:
-    """Delete *creator*'s totals and state row when the custom group or setup just
-    flushed is their only one, so the rebuild syncs their private families."""
-    # FOR KEY SHARE waits out another save's uncommitted delete of these rows, so a
-    # creator whose last group goes as their first setup lands counts 1 (#3247 review).
-    # Review finding (#3247, no PostgreSQL race test for this lock) does not hold: Tests
-    # rule 5 bars database tests; the test pins FOR KEY SHARE, and two connections
-    # showed Postgres wait out an uncommitted delete, skip the row and let the drain's
-    # non-key dirty mark through (PR body, round 3).
+) -> int:
+    """Count *creator*'s custom groups and setups on *dataset_id* `FOR KEY SHARE` so an
+    uncommitted concurrent delete is waited out."""
     counts = [
         sa.select(sa.func.count())
         .select_from(
@@ -699,10 +693,24 @@ async def unstore_new_creator(
         .scalar_subquery()
         for table in (LeaderboardGroup, LeaderboardModelSettings)
     ]
+    return int(await session.scalar(sa.select(counts[0] + counts[1])) or 0)
+
+
+async def unstore_new_creator(
+    session: AsyncSession, dataset_id: UUID, creator: str
+) -> None:
+    """Delete *creator*'s totals and state row when the custom group or setup just
+    flushed is their only one, so the rebuild syncs their private families."""
+    # FOR KEY SHARE waits out another save's uncommitted delete of these rows, so a
+    # creator whose last group goes as their first setup lands counts 1 (#3247 review).
+    # Review finding (#3247, no PostgreSQL race test for this lock) does not hold: Tests
+    # rule 5 bars database tests; the test pins FOR KEY SHARE, and two connections
+    # showed Postgres wait out an uncommitted delete, skip the row and let the drain's
+    # non-key dirty mark through (PR body, round 3).
     # Review finding (STA-255 pre-push, two overlapping first saves both delete) does
     # not hold: each save asks its own dataset rebuild after its commit, which stores
     # the rows again; locking before the count would hold each custom save on drains.
-    if await session.scalar(sa.select(counts[0] + counts[1])) != 1:
+    if await _custom_creator_count(session, dataset_id, creator) != 1:
         return
     await lock_owners(session, [dataset_id])
     await session.execute(
@@ -712,6 +720,22 @@ async def unstore_new_creator(
             LeaderboardTaskTotals.creator == creator,
         )
     )
+    await session.execute(
+        sa.delete(LeaderboardTotalsCreator).where(
+            LeaderboardTotalsCreator.dataset_id == dataset_id,
+            LeaderboardTotalsCreator.creator == creator,
+        )
+    )
+
+
+async def unstore_gone_creator(
+    session: AsyncSession, dataset_id: UUID, creator: str
+) -> None:
+    """Delete *creator*'s state row once their last custom group or setup on
+    *dataset_id* is flushed deleted, preventing a stale state row across rollouts."""
+    if await _custom_creator_count(session, dataset_id, creator) != 0:
+        return
+    await lock_owners(session, [dataset_id])
     await session.execute(
         sa.delete(LeaderboardTotalsCreator).where(
             LeaderboardTotalsCreator.dataset_id == dataset_id,
@@ -740,51 +764,66 @@ async def _private_gaps(
 async def _sync_unstored_creators(
     session: AsyncSession, creators: Collection[Owner]
 ) -> None:
-    """Under the caller's dataset locks, sync each unstored creator's private families
+    """Under the caller's dataset locks, replace each unstored creator's private totals
     whole and record their state rows."""
-    gaps = await _private_gaps(session, creators)
-    for owner, (missing, stale) in sorted(gaps.items()):
-        if stale:
-            await session.execute(
-                sa.delete(LeaderboardTaskTotals).where(
-                    LeaderboardTaskTotals.owner_kind == owner[0],
-                    LeaderboardTaskTotals.owner_id == owner[1],
-                    LeaderboardTaskTotals.creator == owner[2],
-                    LeaderboardTaskTotals.task_key
-                    == sa.any_(text_array(sorted(stale))),
-                )
-            )
-        if missing:
-            await store_owner_totals(session, owner, missing)
+    wanted = sorted(
+        {(owner_id, creator) for _, owner_id, creator in creators if creator}
+    )
+    if not wanted:
+        return
+    await session.execute(
+        sa.delete(LeaderboardTaskTotals).where(
+            LeaderboardTaskTotals.owner_kind == "dataset",
+            in_arrays(
+                (LeaderboardTaskTotals.owner_id, LeaderboardTaskTotals.creator),
+                uuid_array(dataset_id for dataset_id, _ in wanted),
+                text_array(creator for _, creator in wanted),
+            ),
+        )
+    )
+    private = await private_families(session, creators)
+    for owner, families in sorted(private.items()):
+        await store_owner_totals(session, owner, families)
     await _mark_creators_stored(session, creators)
 
 
-async def _store_gap(session: AsyncSession, owner: Owner) -> bool:
-    """Under the caller's owner lock, store *owner* whole if unstored, or sync an
-    unstored creator to their private families; returns whether anything was written."""
+async def _store_gap(
+    session: AsyncSession, owner: Owner, *, repair_synced: bool = False
+) -> bool:
+    """Under the caller's owner lock, store *owner* whole if unstored, or replace an
+    unstored (or drifted, when *repair_synced*) creator's private totals."""
     if not owner[2]:
         if await stored_owners(session, [owner]):
             return False
         await store_owner_totals(session, owner, None)
         return True
-    if await stored_creators(session, [owner]):
+    if await stored_creators(session, [owner]) and (
+        not repair_synced or not await _private_gaps(session, [owner])
+    ):
         return False
     await _sync_unstored_creators(session, [owner])
     return True
 
 
 async def _sync_pending(
-    sessions: async_sessionmaker[AsyncSession], pending: Iterable[Owner], caller: str
+    sessions: async_sessionmaker[AsyncSession],
+    pending: Iterable[Owner],
+    caller: str,
+    *,
+    repair_synced: Collection[Owner] = (),
 ) -> tuple[int, Exception | None]:
-    """Sync each of *pending* still unstored under its owner lock, each in its own
-    commit; returns the count and the first failure."""
+    """Sync each of *pending* still unstored (or drifted when in *repair_synced*) under
+    its owner lock, each in its own commit; returns the count and the first failure."""
     done = 0
     failed: Exception | None = None
+    repaired = set(repair_synced)
     for owner in pending:
         try:
             async with sessions() as session, session.begin():
                 await lock_owners(session, [owner[1]])
-                done += await _store_gap(session, owner)
+                done += await _store_gap(
+                    session, owner, repair_synced=owner in repaired
+                )
         except Exception as exc:
             failed = failed or exc
             logger.warning(
@@ -813,8 +852,8 @@ async def store_new_creators(
 
 
 async def backfill_task_totals(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Store each unstored board owner whole and each unstored creator's private
-    families, each in its own commit under the drain's owner lock."""
+    """Store each unstored board owner whole, sync each unstored creator, and repair any
+    synced creator whose rows drifted across a rollout, each under its owner lock."""
     started = time.monotonic()
     # Review finding (#3118, catch a failed owner read) does not hold: `project_queued`
     # retries the whole start pass when a step raises, as for `backfill_stored_pages`'
@@ -833,9 +872,15 @@ async def backfill_task_totals(sessions: async_sessionmaker[AsyncSession]) -> in
         creators = [owner for owner in owners if owner[2]]
         stored = await stored_owners(session, own)
         synced = await stored_creators(session, creators)
+        drifted = await _private_gaps(
+            session, [owner for owner in creators if owner in synced]
+        )
         pending = [owner for owner in own if owner not in stored]
         pending += [owner for owner in creators if owner not in synced]
-    done, failed = await _sync_pending(sessions, pending, "backfill")
+        pending += sorted(drifted)
+    done, failed = await _sync_pending(
+        sessions, pending, "backfill", repair_synced=drifted
+    )
     logger.info(
         "leaderboard totals backfill owners=%d stored=%d ms=%d",
         len(pending),
