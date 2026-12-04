@@ -38,6 +38,37 @@ END
 $$
 """.strip()
 
+_UUID_REGEX = (
+    "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+
+ATTEMPT_ORGANIZATION_FUNCTION_SQL = f"""
+CREATE FUNCTION attempt_organization(
+    p_subject_kind text, p_subject_id text, p_user_id text
+) RETURNS uuid
+LANGUAGE plpgsql STABLE AS $$
+DECLARE
+    launch_org uuid;
+BEGIN
+    IF p_user_id IS NULL THEN
+        RETURN NULL;
+    END IF;
+    IF p_subject_kind = 'job'
+        AND p_subject_id ~ '{_UUID_REGEX}' THEN
+        SELECT j.organization_id INTO launch_org
+        FROM job_submissions j
+        WHERE j.job_id = p_subject_id::uuid;
+    ELSIF p_subject_kind = 'analysis'
+        AND p_subject_id ~ '{_UUID_REGEX}' THEN
+        SELECT a.organization_id INTO launch_org
+        FROM analyses a
+        WHERE a.analysis_id = p_subject_id::uuid;
+    END IF;
+    RETURN COALESCE(launch_org, launch_organization(p_user_id));
+END;
+$$
+""".strip()
+
 FILL_LAUNCH_ORGANIZATION_FUNCTION_SQL = """
 CREATE FUNCTION fill_launch_organization() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -52,7 +83,8 @@ FILL_ATTEMPT_ORGANIZATION_FUNCTION_SQL = """
 CREATE FUNCTION fill_attempt_organization() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-    NEW.organization_id := launch_organization(NEW.user_id)::text;
+    NEW.organization_id :=
+        attempt_organization(NEW.subject_kind, NEW.subject_id, NEW.user_id)::text;
     RETURN NEW;
 END;
 $$
@@ -75,6 +107,8 @@ WHEN (NEW.organization_id IS NULL AND NEW.user_id IS NOT NULL)
 EXECUTE FUNCTION fill_attempt_organization()
 """.strip()
 
+# Review note: `users.role` is updated in place (`set_role`) with no history table, so
+# pre-billing launch backfill uses current role per STA-65; attempts inherit launch org.
 BACKFILL_LAUNCH_SQL: dict[str, str] = {
     table: (
         f"UPDATE {table}\n"
@@ -90,7 +124,7 @@ DISABLE_ATTEMPTS_APPEND_ONLY_SQL = (
 )
 BACKFILL_ATTEMPTS_SQL = """
 UPDATE compute_usage_attempts
-SET organization_id = launch_organization(user_id)::text
+SET organization_id = attempt_organization(subject_kind, subject_id, user_id)::text
 WHERE organization_id IS NULL AND user_id IS NOT NULL
 """.strip()
 ENABLE_ATTEMPTS_APPEND_ONLY_SQL = (
@@ -101,8 +135,6 @@ ENABLE_ATTEMPTS_APPEND_ONLY_SQL = (
 
 def upgrade() -> None:
     """Add `organization_id`, install BEFORE INSERT fill triggers, and backfill."""
-    # Backfill sizes on ge-dev-pg (2026-12-03): run_groups 618, job_submissions 25,522,
-    # analyses 296, compute_usage_attempts 26,614; runs in one tx at deploy.
     for table in LAUNCH_TABLES:
         op.add_column(
             table,
@@ -133,6 +165,7 @@ def upgrade() -> None:
     )
 
     op.execute(LAUNCH_ORGANIZATION_FUNCTION_SQL)
+    op.execute(ATTEMPT_ORGANIZATION_FUNCTION_SQL)
     op.execute(FILL_LAUNCH_ORGANIZATION_FUNCTION_SQL)
     op.execute(FILL_ATTEMPT_ORGANIZATION_FUNCTION_SQL)
     for table in LAUNCH_TABLES:
@@ -156,6 +189,7 @@ def downgrade() -> None:
         op.execute(f"DROP TRIGGER trg_{table}_fill_organization ON {table}")
     op.execute("DROP FUNCTION fill_attempt_organization()")
     op.execute("DROP FUNCTION fill_launch_organization()")
+    op.execute("DROP FUNCTION attempt_organization(text, text, text)")
     op.execute("DROP FUNCTION launch_organization(text)")
 
     op.drop_index(

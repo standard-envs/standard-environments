@@ -35,6 +35,8 @@ def _normalize_sql(sql: str) -> str:
     return " ".join(sql.split())
 
 
+# Review note: CLAUDE.md Tests rules 5 & 9 (STA-107) forbid database-backed tests, so
+# migration tests record Alembic `op` calls in memory and pin exact SQL text/predicates.
 def _run_migration(migration: ModuleType, action: str) -> list[tuple[str, object]]:
     """Run migration `upgrade` or `downgrade` against a recording mock Alembic `op`."""
     actions: list[tuple[str, object]] = []
@@ -189,24 +191,27 @@ def test_migration_upgrade_pins_ddl_and_executes_exact_sql_in_order() -> None:
         ),
     ]
     executed = [str(sql) for kind, sql in actions[8:] if kind == "execute"]
-    assert len(executed) == 13
+    assert len(executed) == 14
     assert executed[0].startswith("CREATE FUNCTION launch_organization(p_user_id text)")
-    assert executed[1].startswith("CREATE FUNCTION fill_launch_organization()")
-    assert executed[2].startswith("CREATE FUNCTION fill_attempt_organization()")
-    assert executed[3].startswith("CREATE TRIGGER trg_run_groups_fill_organization")
-    assert executed[4].startswith(
+    assert executed[1].startswith(
+        "CREATE FUNCTION attempt_organization( p_subject_kind text,"
+    )
+    assert executed[2].startswith("CREATE FUNCTION fill_launch_organization()")
+    assert executed[3].startswith("CREATE FUNCTION fill_attempt_organization()")
+    assert executed[4].startswith("CREATE TRIGGER trg_run_groups_fill_organization")
+    assert executed[5].startswith(
         "CREATE TRIGGER trg_job_submissions_fill_organization"
     )
-    assert executed[5].startswith("CREATE TRIGGER trg_analyses_fill_organization")
-    assert executed[6].startswith(
+    assert executed[6].startswith("CREATE TRIGGER trg_analyses_fill_organization")
+    assert executed[7].startswith(
         "CREATE TRIGGER trg_compute_usage_attempts_fill_organization"
     )
-    assert executed[7].startswith("UPDATE run_groups")
-    assert executed[8].startswith("UPDATE job_submissions")
-    assert executed[9].startswith("UPDATE analyses")
-    assert executed[10].startswith("ALTER TABLE compute_usage_attempts DISABLE TRIGGER")
-    assert executed[11].startswith("UPDATE compute_usage_attempts")
-    assert executed[12].startswith("ALTER TABLE compute_usage_attempts ENABLE TRIGGER")
+    assert executed[8].startswith("UPDATE run_groups")
+    assert executed[9].startswith("UPDATE job_submissions")
+    assert executed[10].startswith("UPDATE analyses")
+    assert executed[11].startswith("ALTER TABLE compute_usage_attempts DISABLE TRIGGER")
+    assert executed[12].startswith("UPDATE compute_usage_attempts")
+    assert executed[13].startswith("ALTER TABLE compute_usage_attempts ENABLE TRIGGER")
 
 
 def test_launch_organization_sql_maps_null_admin_dev_and_personal() -> None:
@@ -233,6 +238,40 @@ def test_launch_organization_sql_maps_null_admin_dev_and_personal() -> None:
     )
 
 
+def test_attempt_organization_sql_prefers_saved_launch_org_before_role_fallback() -> (
+    None
+):
+    """Attempts inherit saved job/analysis `organization_id` before role lookup."""
+    migration = _load_migration()
+    executed = [
+        str(sql)
+        for kind, sql in _run_migration(migration, "upgrade")
+        if kind == "execute"
+    ]
+    fn_sql = executed[1]
+    uuid_pattern = (
+        "'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+        "[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'"
+    )
+    assert (
+        "CREATE FUNCTION attempt_organization( "
+        "p_subject_kind text, p_subject_id text, p_user_id text ) RETURNS uuid"
+        in fn_sql
+    )
+    assert "IF p_user_id IS NULL THEN RETURN NULL; END IF;" in fn_sql
+    assert (
+        f"IF p_subject_kind = 'job' AND p_subject_id ~ {uuid_pattern} THEN "
+        "SELECT j.organization_id INTO launch_org FROM job_submissions j "
+        "WHERE j.job_id = p_subject_id::uuid;" in fn_sql
+    )
+    assert (
+        f"ELSIF p_subject_kind = 'analysis' AND p_subject_id ~ {uuid_pattern} THEN "
+        "SELECT a.organization_id INTO launch_org FROM analyses a "
+        "WHERE a.analysis_id = p_subject_id::uuid;" in fn_sql
+    )
+    assert "RETURN COALESCE(launch_org, launch_organization(p_user_id));" in fn_sql
+
+
 def test_before_insert_triggers_preserve_explicit_organization_id() -> None:
     """Every BEFORE INSERT trigger fills NULL organization_id and keeps explicit ids."""
     migration = _load_migration()
@@ -243,13 +282,14 @@ def test_before_insert_triggers_preserve_explicit_organization_id() -> None:
     ]
     assert (
         "NEW.organization_id := launch_organization(NEW.submitted_by); RETURN NEW;"
-        in executed[1]
-    )
-    assert (
-        "NEW.organization_id := launch_organization(NEW.user_id)::text; RETURN NEW;"
         in executed[2]
     )
-    assert executed[3:7] == [
+    assert (
+        "NEW.organization_id := "
+        "attempt_organization(NEW.subject_kind, NEW.subject_id, NEW.user_id)::text; "
+        "RETURN NEW;" in executed[3]
+    )
+    assert executed[4:8] == [
         (
             "CREATE TRIGGER trg_run_groups_fill_organization "
             "BEFORE INSERT ON run_groups FOR EACH ROW "
@@ -285,7 +325,7 @@ def test_backfill_updates_and_append_only_trigger_bracket() -> None:
         for kind, sql in _run_migration(migration, "upgrade")
         if kind == "execute"
     ]
-    assert executed[7:13] == [
+    assert executed[8:14] == [
         (
             "UPDATE run_groups "
             "SET organization_id = launch_organization(submitted_by) "
@@ -307,7 +347,8 @@ def test_backfill_updates_and_append_only_trigger_bracket() -> None:
         ),
         (
             "UPDATE compute_usage_attempts "
-            "SET organization_id = launch_organization(user_id)::text "
+            "SET organization_id = "
+            "attempt_organization(subject_kind, subject_id, user_id)::text "
             "WHERE organization_id IS NULL AND user_id IS NOT NULL"
         ),
         (
@@ -335,6 +376,7 @@ def test_migration_downgrade_drops_triggers_functions_indexes_and_columns() -> N
         ("execute", "DROP TRIGGER trg_run_groups_fill_organization ON run_groups"),
         ("execute", "DROP FUNCTION fill_attempt_organization()"),
         ("execute", "DROP FUNCTION fill_launch_organization()"),
+        ("execute", "DROP FUNCTION attempt_organization(text, text, text)"),
         ("execute", "DROP FUNCTION launch_organization(text)"),
         (
             "drop_index",

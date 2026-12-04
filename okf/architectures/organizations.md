@@ -94,10 +94,17 @@ via `ix_compute_usage_attempts_org_started`) to `compute_usage_attempts`,
 keeping `user_id` beside `organization_id` so multi-user organization invoices
 can itemize by user name.
 
-- **Single SQL resolution (`launch_organization(p_user_id text)`):** returns
-  `NULL` for platform launches (`p_user_id IS NULL`), the singleton `internal`
-  organization (`Standard Environments`) for `users.role IN ('admin', 'dev')`,
-  and the user's `personal` organization (`created_by = p_user_id`) otherwise.
+- **Single SQL resolution (`launch_organization(p_user_id text)` and `attempt_organization(p_subject_kind text, p_subject_id text, p_user_id text)`):**
+  `launch_organization` returns `NULL` for platform launches (`p_user_id IS NULL`),
+  the singleton `internal` organization (`Standard Environments`) for
+  `users.role IN ('admin', 'dev')`, and the user's `personal` organization
+  (`created_by = p_user_id`) otherwise. `attempt_organization` first copies the
+  saved `organization_id` from the parent `job_submissions` (`subject_kind = 'job'`)
+  or `analyses` (`subject_kind = 'analysis'`) row when `subject_id` is a valid
+  UUID, falling back to `launch_organization(p_user_id)` only when no saved
+  launch organization applies (e.g. `task_qa_session` or a deleted launch), so a
+  post-submission role change never splits a job and its attempts across
+  different organizations.
 - **Fill-on-insert triggers:** `BEFORE INSERT` triggers on all four tables
   (`trg_run_groups_fill_organization`, `trg_job_submissions_fill_organization`,
   `trg_analyses_fill_organization`, `trg_compute_usage_attempts_fill_organization`)

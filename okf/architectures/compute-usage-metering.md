@@ -99,7 +99,10 @@ references only, so a deleted job, analysis or user keeps its usage (R20):
   (`20261203_organizations_launch_cols.py`, STA-65 PR B), each attempt also carries a
   soft-referenced `organization_id` (`TEXT`, indexed with `started_at`, no FK) beside
   `user_id`, populated on insert by `trg_compute_usage_attempts_fill_organization`
-  (`launch_organization(NEW.user_id)::text` when `NEW.organization_id IS NULL AND NEW.user_id IS NOT NULL`);
+  (`attempt_organization(NEW.subject_kind, NEW.subject_id, NEW.user_id)::text` when
+  `NEW.organization_id IS NULL AND NEW.user_id IS NOT NULL`, copying the parent
+  `job_submissions` or `analyses` `organization_id` first and falling back to
+  `launch_organization(NEW.user_id)`);
   the migration backfilled historical attempts by disabling and re-enabling
   `trg_compute_usage_attempts_append_only` inside the same transaction.
 - `compute_usage_closes`, written once when the attempt stops, carrying the outcome,
