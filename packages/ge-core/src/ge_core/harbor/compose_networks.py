@@ -643,7 +643,8 @@ def _check_egress_sidecar(services: dict[str, Any]) -> None:
         forbidden = sorted(capabilities & {"NET_ADMIN", "NET_RAW", "ALL"})
         if name in protected and forbidden:
             raise _refuse(
-                f"{', '.join(forbidden)} on service {name!r} can control the egress sidecar firewall"
+                f"{', '.join(forbidden)} on service {name!r} can control "
+                "the egress sidecar firewall"
             )
         # Review (Codex, PR 659) asked for `!reset` networking to count as absent
         # here. Not done: Harbor picks these services with yaml.safe_load, which

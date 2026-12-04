@@ -937,3 +937,19 @@ did not move, and RewardKit is unchanged.
   The file is a `HARBOR_READERS` row, so a pin move runs it.
 - The alert-triage eval turns the field on, and its generator sizes `main` to the Batch lane's
   default machine type ([alert-triage.md](alert-triage.md)).
+
+### 2026-12-04: `38fc06e731c0572439afca6151f71e5c262e709b` (`harbor-patches#120`, `#122`, `#123`)
+
+- `harbor-patches#120` drops `NET_RAW` on every egress-controlled Docker/Podman service and refuses
+  `privileged`, forbidden or interpolated `cap_add` (`NET_RAW`/`NET_ADMIN`/`ALL`), `extends`, and
+  top-level `include` across all user Compose files (closing the `SO_MARK=114514` nftables bypass).
+- `harbor-patches#122` replaces `gost` in `harbor-docker-egress-control-sidecar` with stdlib
+  `asyncio` `bin/egress-proxy` and sidecar-private Unix control sockets; `images/egress-sidecar/Dockerfile`
+  adds `COPY --chmod=755 harbor-sidecar/bin/egress-proxy /usr/local/bin/egress-proxy` (verified by
+  `test_gcp_batch_egress.py`). Rebuild and publish `GE_GCPBATCH__EGRESS_SIDECAR_IMAGE` via
+  `scripts/build_egress_sidecar_image.py` before deploying this pin.
+- `harbor-patches#123` adds opt-in `blocked_hosts` on `public` `NetworkPolicy` (enforced fail-closed
+  on Docker/Podman/TensorLake; refused on the other 31 backends; disables provider web tools when
+  non-empty). `egress_controlled_phases()` in `compose_networks.py` now counts `public` with
+  non-empty `blocked_hosts` as egress-controlled, and `_check_egress_sidecar` refuses `NET_RAW` and
+  `ALL` alongside `NET_ADMIN`.

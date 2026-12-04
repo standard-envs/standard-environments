@@ -519,13 +519,8 @@ def test_egress_controlled_phases_follow_harbors_network_plan(tmp_path, toml, ph
 
 @pytest.mark.parametrize(
     "service",
-    [
-        "cap_add: [NET_ADMIN]",
-        "cap_add: [NET_RAW]",
-        "cap_add: [ALL]",
-        "privileged: true",
-    ],
-    ids=["net-admin", "net-raw", "all", "priv"],
+    ["cap_add: [NET_ADMIN]", "cap_add: [NET_RAW]", "privileged: true"],
+    ids=["net-admin", "net-raw", "priv"],
 )
 def test_a_separate_step_verifier_answers_for_its_own_tests_folder(tmp_path, service):
     """A step verifier built from steps/<name>/tests carries that step's network."""

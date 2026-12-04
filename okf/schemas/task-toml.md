@@ -159,8 +159,8 @@ network public, as above. The in-app guide's "Docker inside a task" section
 (`services/api/src/ge_api/docs_seed/task-format.json`) says the same for task authors. Only the boolean
 `privileged` key and `runtime: sysbox-runc` open, only in `environment/docker-compose.yaml`; cgroup, stack limits,
 devices, capabilities, host paths and the Docker socket stay refused, and a tests folder
-keeps its own policy. The opt-in needs a wholly public agent network: with any allowlist or
-no-network phase the task is refused, because a privileged service can change the egress
+keeps its own policy. The opt-in needs a wholly public agent network: with any allowlist, no-network, or
+non-empty `blocked_hosts` phase the task is refused, because a privileged service can change the egress
 firewall. Any value other than a boolean is refused. Import, run admission, sizing and
 environment start apply the same rule (`privileged_environment_unlocked` in
 `ge_core/harbor/compose_networks.py`). A `privileged: true` service holds host authority
