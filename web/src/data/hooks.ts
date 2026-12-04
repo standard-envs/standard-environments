@@ -780,16 +780,15 @@ export function mergeLeaderboardSections(
   progress: Pick<UseQueryResult<datasetApi.DatasetLeaderboardPage | null>, "data" | "isError" | "isPlaceholderData" | "dataUpdatedAt">,
   allCompleted: boolean,
   completedUpdatedAt: number,
-  completedOrder: number,
-  progressOrder: number,
+  orders: { completed: number; progress: number },
 ): datasetApi.DatasetLeaderboardPage | null | undefined {
   if (!allCompleted || !completed || completed.building || !progress.data) return completed;
   if (progress.data.building) {
     // A progress read that started before the completed read cannot override it, even when it
     // answers first; equal starts fall back to the completion order, where completed wins ties.
     if (progress.isError || progress.isPlaceholderData) return completed;
-    if (progressOrder < completedOrder) return completed;
-    if (progressOrder === completedOrder && progress.dataUpdatedAt <= completedUpdatedAt) return completed;
+    if (orders.progress < orders.completed) return completed;
+    if (orders.progress === orders.completed && progress.dataUpdatedAt <= completedUpdatedAt) return completed;
     return {
       ...completed,
       items: [],
@@ -883,9 +882,10 @@ export function useDatasetLeaderboard(
     ...completed,
     refetch,
     isFetching: completed.isFetching || (allCompleted && progress.isFetching),
-    data: mergeLeaderboardSections(completed.data, progress, allCompleted, completed.dataUpdatedAt,
-      completed.data ? readOrders.get(completed.data) ?? 0 : 0,
-      progress.data ? readOrders.get(progress.data) ?? 0 : 0),
+    data: mergeLeaderboardSections(completed.data, progress, allCompleted, completed.dataUpdatedAt, {
+      completed: completed.data ? readOrders.get(completed.data) ?? 0 : 0,
+      progress: progress.data ? readOrders.get(progress.data) ?? 0 : 0,
+    }),
     progressError: allCompleted ? progress.error : null,
     progressPending: allCompleted && progress.isPending,
     // True while the progress read shows the page cached under the other `heldRound` key until its own read answers.

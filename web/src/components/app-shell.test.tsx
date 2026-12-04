@@ -1,7 +1,7 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { compile } from "tailwindcss";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Identity } from "@/contracts";
 import { IdentityProvider } from "@/lib/identity";
@@ -13,6 +13,11 @@ import { AppShell } from "./app-shell";
 
 const navigation = vi.hoisted(() => ({ pathname: "/tasks" }));
 const pageViews = vi.hoisted(() => ({ sendPageView: vi.fn() }));
+const queryClient = vi.hoisted(() => ({ cancelQueries: vi.fn(async () => {}), removeQueries: vi.fn() }));
+const auth = vi.hoisted(() => {
+  const state: { resolve?: () => void; signOutAccount: ReturnType<typeof vi.fn> } = { signOutAccount: vi.fn(() => new Promise<void>((resolve) => { state.resolve = resolve; })) };
+  return state;
+});
 
 vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({
   useSearchParams: /** Return the mocked search params. */ () => new URLSearchParams(window.location.search),
@@ -20,10 +25,11 @@ vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({
   useRouter: () => ({ push: vi.fn() }),
 }));
 vi.mock("@/data/page-views-client", () => pageViews);
+vi.mock("@/app/auth/actions", () => ({ signOutAccount: auth.signOutAccount }));
 vi.mock("next/dynamic", /** Keep the shell test independent of reader data. */ () => ({ default: /** Supply a lightweight reader. */ () => /** Render the reader stub. */ function Reader() { return <p>Guide content</p>; } }));
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-query")>()),
-  useQueryClient: () => ({ cancelQueries: vi.fn(async () => {}), removeQueries: vi.fn() }),
+  useQueryClient: () => queryClient,
 }));
 
 const NO_NAME: Identity = { userId: "ge-alice", displayName: "", role: "contributor", canReview: false };
@@ -38,7 +44,12 @@ beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   navigation.pathname = "/tasks";
   pageViews.sendPageView.mockClear();
+  queryClient.cancelQueries.mockClear();
+  queryClient.removeQueries.mockClear();
+  auth.signOutAccount.mockClear();
 });
+
+afterEach(() => { vi.unstubAllGlobals(); });
 
 describe("AppShell page views", () => {
   it("sends one page view per pathname, on first load and on each navigation", () => {
@@ -237,4 +248,24 @@ it("keeps top nav full header height with vertical scroll suppressed so the acti
   } finally {
     sheet.remove();
   }
+});
+
+it("clears and announces the benchmark session before signing out", async () => {
+  const messages: unknown[] = [];
+  vi.stubGlobal("BroadcastChannel", class {
+    onmessage?: (event: { data: unknown }) => void;
+    /** Accept the sign-out announcement. */
+    constructor() {}
+    /** Record the announcement. */
+    postMessage(value: unknown) { messages.push(value); }
+    /** Leave the shared channel set. */
+    close() {}
+  });
+  const user = userEvent.setup();
+  renderShell({ userId: "ge-alice", displayName: "Alice", role: "admin", canReview: true });
+  await user.click(screen.getByRole("button", { name: "Sign out" }));
+  await waitFor(() => expect(queryClient.removeQueries).toHaveBeenCalled());
+  expect(messages).toContainEqual({ scope: "", identity: true, purge: true });
+  expect(auth.signOutAccount).toHaveBeenCalledOnce();
+  auth.resolve?.();
 });

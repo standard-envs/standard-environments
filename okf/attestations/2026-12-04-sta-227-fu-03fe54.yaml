@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "pi/sta-227-fu"
+  at: "2026-12-04T20:08:34.350267Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Browser benchmark reads section against benchmark-session.tsx, benchmark-query.ts and the new purge/Standard-group tests; confirmed the immediate mask, re-clear after cancellation, both 404 scopes and accessFailure's new home. Other paragraphs not re-read."
+  details: "The purge masks results synchronously and the pure accessFailure predicate sits beside useBenchmarkQuery."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "pi/sta-227-fu"
+  at: "2026-12-04T20:19:40.754494Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Browser benchmark reads section against benchmark-session.tsx, benchmark-query.ts and the purge/Standard-group tests; confirmed the immediate mask and post-cancellation re-clear, the Standard groups/groups-summary and Model-groups 404 scope, the 401/403 vs 404 purge wording and accessFailure's new home. Other paragraphs not re-read."
+  details: "The purge masks results synchronously, re-clears after cancellation, and the pure accessFailure predicate sits beside useBenchmarkQuery."

@@ -2695,7 +2695,7 @@ Benchmark pages read through the app's ordinary TanStack
 Query client. The shared IndexedDB cache, its SharedWorker and dedicated-worker
 fallback, Web Locks, restore hold and request queue are removed; `web/src/lib/benchmark-cache/`
 is deleted. `useBenchmarkQuery` in `web/src/lib/benchmark-query.ts` wraps `useQuery`,
-defaulting focus refetch on as the retired wrapper did, and `accessFailure` is the
+defaulting focus refetch on, and `accessFailure` in the same module is the
 401/403/404 rule they share. `dataset-client.ts` and `custom-benchmarks-client.ts` use direct abortable
 `fetch`; concurrent identical reads follow TanStack's own dedupe, and no worker or lock
 serializes them.
@@ -2705,9 +2705,11 @@ inside `ViewerQueryClient`. It deletes the legacy `ge-benchmark-cache-v1` databa
 per page load, cancels and removes benchmark queries (`datasets`/`custom-benchmarks`) on
 an identity change from another tab, shows the account-changed notice with Reload until
 the tab reloads, and broadcasts benchmark invalidations and purges across tabs. Sign-out clears the same
-queries and announces the purge. A 401, 403 or 404 on a benchmark read purges every
-benchmark query; a 404 on a detail or member read clears that benchmark's group and
-keeps unrelated results. There is no stored result to authorize a later call and no
+queries and announces the purge. A 401 or 403 on a benchmark read masks the affected
+displayed results immediately and clears them again after cancellation settles, then
+purges every benchmark query; a 404 clears that read's benchmark, keeping unrelated
+results. A 404 on a detail, member, Standard-group or Model-group read clears that
+benchmark's other reads. There is no stored result to authorize a later call and no
 restore hold: the authenticated shell renders immediately.
 
 The dataset leaderboard's completed and progress sections keep one shared subscription
