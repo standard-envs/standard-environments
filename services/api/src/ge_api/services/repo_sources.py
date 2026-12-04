@@ -524,16 +524,10 @@ def headline_of(reports: list[ManifestReport]) -> Headline:
 
 
 def snapshot_of(reports: list[ManifestReport]) -> dict[str, Any]:
-    """The default branch's sets as the response and stored snapshot show them."""
+    """The default branch's sets as the stored snapshot shows them: each set's path,
+    status and reason, never the parsed manifest, so a read stores no file's content."""
     sets = [
-        {
-            "path": report.path,
-            "status": report.status,
-            "reason": report.reason,
-            "manifest": report.manifest.model_dump(by_alias=True)
-            if report.manifest
-            else None,
-        }
+        {"path": report.path, "status": report.status, "reason": report.reason}
         for report in reports
         if report.path is not None
     ]

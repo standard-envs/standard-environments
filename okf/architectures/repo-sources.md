@@ -52,7 +52,7 @@ One GitHub App, shared by every deployment whose callback it registers, configur
 ## Stored snapshot and events
 
 `repo_sources.snapshot` holds the default branch's last eval-set read: its status, commit,
-headline reason and each set's path, status, reason and manifest. A read of the default
+headline reason and each set's path, status and reason. A read of the default
 branch writes it and clears `snapshot_stale_at` only when no event replaced that marker
 meanwhile; a write that lost that race publishes nothing, and an explicit `?ref=` read never
 writes either column. The manifest route remains for explicit refs and API reads.

@@ -82,7 +82,6 @@ async def test_default_branch_read_stores_the_snapshot(monkeypatch) -> None:
                 "path": "evals/one/se.toml",
                 "status": "found",
                 "reason": None,
-                "manifest": None,
             }
         ],
     }

@@ -138,3 +138,10 @@
   status: pass
   method: "Re-read the Stored snapshot and events section against services/repo_sources.py (read_sets, headline_of), routers/github_repo_webhook.py, services/temporal_control.py and workflows/repo_snapshot.py after the review fixes: the lost-race write publishes nothing, a signal asks for one more pass, a missing source is skipped and every start is attempted. The rest of the note was not re-read."
   details: "Snapshot review fixes: superseded reads publish nothing, newer events signal another pass, and starts survive one failure."
+- note: "okf/architectures/repo-sources.md"
+  by: "pi/sta-216-repo-manifest-snapshot"
+  at: "2026-12-04T23:19:46.269481Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Stored snapshot and events section against services/repo_sources.py (snapshot_of, read_sets) after the security review: the stored sets carry path, status and reason only, never the parsed manifest, so no file content lands in JSONB. The rest of the note was not re-read."
+  details: "Stored snapshots no longer retain parsed manifest content."
