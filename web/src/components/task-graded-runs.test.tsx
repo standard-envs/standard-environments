@@ -195,6 +195,32 @@ it("re-reads the REST fallback on a run change and while scores are stored", asy
   await waitFor(() => expect(load.mock.calls.length).toBeGreaterThan(before));
 });
 
+it("warns once for a family whose rows it cannot fold, even when it fails again", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  vi.spyOn(api, "fetchTaskRunBatch").mockResolvedValue(new Map([["task", page(0, 1, 1)]]));
+  const bad = [{ ...zeroRow(1), row: { job_id: "not-a-run" } }];
+  vi.mocked(useZeroRunsByFamily).mockReturnValue(bad);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(<QueryClientProvider client={client}>
+    <TaskRunExpansion taskId="task" family="apex-agents/apex-1" devUserId="viewer" />
+  </QueryClientProvider>);
+  await screen.findByRole("table", { name: "Graded runs" });
+  const warnings = () => warn.mock.calls.filter(([line]) => String(line).includes("could not be folded"));
+  await waitFor(() => expect(warnings()).toHaveLength(1));
+  vi.mocked(useZeroRunsByFamily).mockReturnValue([zeroRow(2, { outcomes: { [TRIALS[0]]: outcome(true) } })]);
+  view.rerender(<QueryClientProvider client={client}>
+    <TaskRunExpansion taskId="task" family="apex-agents/apex-1" devUserId="viewer" />
+  </QueryClientProvider>);
+  await screen.findByText("100.00%");
+  vi.mocked(useZeroRunsByFamily).mockReturnValue([...bad]);
+  view.rerender(<QueryClientProvider client={client}>
+    <TaskRunExpansion taskId="task" family="apex-agents/apex-1" devUserId="viewer" />
+  </QueryClientProvider>);
+  await waitFor(() => expect(screen.getByRole("table", { name: "Graded runs" })).toBeInTheDocument());
+  expect(warnings()).toHaveLength(1);
+  warn.mockRestore();
+});
+
 it("falls back to REST for a family whose rows this bundle cannot parse", async () => {
   const load = vi.spyOn(api, "fetchTaskRunBatch").mockResolvedValue(new Map([["task", page(0, 1, 1)]]));
   vi.mocked(useZeroRunsByFamily).mockReturnValue([{ ...zeroRow(1), row: { job_id: "not-a-run" } }]);

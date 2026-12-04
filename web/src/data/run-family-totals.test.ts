@@ -142,7 +142,9 @@ describe("familyTotals", () => {
     const { totals } = familyTotals([row(1, { outcomes: {
       [TRIALS[0]]: { configuration: DIGEST, eligible: true, graded: false, solved: null, reward: null, grades: [] },
     } })]);
-    expect(totals.get(`${TASK} ${DIGEST}`)).toMatchObject({ trialCount: 1, gradedCount: 0, successCount: 0, passAtK: {} });
+    const total = totals.get(`${TASK} ${DIGEST}`);
+    expect(total).toMatchObject({ trialCount: 1, gradedCount: 0, successCount: 0 });
+    expect(total?.passAtK).toEqual({});
   });
 
   it("refuses an outcome body this bundle cannot parse instead of counting it partially", () => {
@@ -154,7 +156,9 @@ describe("familyTotals", () => {
     const { totals } = familyTotals([row(1, { outcomes: {
       [TRIALS[0]]: { configuration: DIGEST, eligible: true, graded: false, solved: true, reward: null, grades: [] },
     } })]);
-    expect(totals.get(`${TASK} ${DIGEST}`)).toMatchObject({ gradedCount: 0, successCount: 1, passAtK: {} });
+    const total = totals.get(`${TASK} ${DIGEST}`);
+    expect(total).toMatchObject({ gradedCount: 0, successCount: 1 });
+    expect(total?.passAtK).toEqual({});
   });
 
   it("counts a solved attempt beyond the scored ones in the ladder", () => {
