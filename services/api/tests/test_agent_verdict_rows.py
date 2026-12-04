@@ -489,6 +489,15 @@ def test_the_deployment_fingerprint_needs_a_commit_and_a_registry_key(
     assert _fingerprint() is None
 
 
+def test_a_role_change_marks_its_account() -> None:
+    """The owner-key flag reads `users.role`, so a change of role marks the account."""
+    assert (
+        "CREATE CONSTRAINT TRIGGER agent_verdict_users_update AFTER UPDATE OF role ON"
+        " users DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (ROW(OLD.role) IS"
+        " DISTINCT FROM ROW(NEW.role)) EXECUTE FUNCTION agent_verdict_owner_changed()"
+    ) in verdict_trigger_sql()
+
+
 def test_the_migration_installs_the_triggers_this_module_states() -> None:
     """Migration 20261203_agent_verdicts.py runs these statements, then seeds every
     account; a later migration replacing them moves this comparison to that one."""
