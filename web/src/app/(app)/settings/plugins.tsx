@@ -677,7 +677,7 @@ function PluginRunHistory({ plugin }: { plugin: string }) {
   const rows = useInfiniteQuery({
     queryKey: [...PLUGINS_KEY, plugin, noun],
     initialPageParam: undefined as string | undefined,
-    queryFn: async ({ pageParam, signal }) => (await fetchPluginRuns(plugin, { limit: PLUGIN_HISTORY_PAGE_SIZE + 1, cursor: pageParam }, signal)).map(runRow),
+    queryFn: /** Read one page of one-shot plugin runs. */ async ({ pageParam, signal }) => (await fetchPluginRuns(plugin, { limit: PLUGIN_HISTORY_PAGE_SIZE + 1, cursor: pageParam }, signal)).map(runRow),
     /** Request 51 rows and page on the 50th when a 51st confirms another page exists. */
     getNextPageParam: (lastPage) =>
       lastPage.length > PLUGIN_HISTORY_PAGE_SIZE

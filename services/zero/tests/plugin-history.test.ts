@@ -25,7 +25,7 @@ class MockDelegate extends QueryDelegateBase {
   readonly defaultQueryComplete = true;
   private readonly sources = new Map<string, MemorySource>();
   /** Seed both history tables with identical times and ids, plus another plugin. */
-  constructor(count = 3) {
+  constructor(count = 3, early = 1) {
     super();
     for (const name of ['pluginHistoryRuns', 'pluginHistoryConversations'] as const) {
       const table = schema.tables[name];
@@ -33,7 +33,7 @@ class MockDelegate extends QueryDelegateBase {
       const source = new MemorySource(name, table.columns, table.primaryKey);
       const rows: HistoryRow[] = [];
       for (let n = 1; n <= count + 1; n++) {
-        const shared = {plugin: n > count ? 'other-plugin' : PLUGIN, createdAt: n === 1 ? EARLY : LATE, status: 'succeeded', model: 'model'};
+        const shared = {plugin: n > count ? 'other-plugin' : PLUGIN, createdAt: n === early ? EARLY : LATE, status: 'succeeded', model: 'model'};
         rows.push(name === 'pluginHistoryRuns' ? {...shared, analysisId: id(n), targetKind: 'task', producer: `${PLUGIN}@1`}
           : {...shared, sessionId: id(n), ownerId: 'other-owner', agent: 'codex', files: FILES});
       }
@@ -97,12 +97,12 @@ test('cursor args accept only canonical UTC microseconds and UUID ids', /** Reje
 });
 
 test('both histories page exclusively by exact microseconds then descending UUID', /** Same-millisecond rows and identical timestamps keep their REST order. */ async () => {
-  const delegate = new MockDelegate();
+  const delegate = new MockDelegate(3, 3);
   for (const name of NAMES) {
-    assert.deepEqual((await answer(delegate, name, {plugin: PLUGIN}, 'admin')).map(rowId), [id(3), id(2), id(1)]);
-    assert.deepEqual((await answer(delegate, name, {plugin: PLUGIN, after: {createdAt: LATE, id: id(3).toUpperCase()}}, 'admin')).map(rowId), [id(2), id(1)]);
-    assert.deepEqual((await answer(delegate, name, {plugin: PLUGIN, after: {createdAt: LATE, id: id(2)}}, 'admin')).map(rowId), [id(1)]);
-    assert.deepEqual(await answer(delegate, name, {plugin: PLUGIN, after: {createdAt: EARLY, id: id(1)}}, 'admin'), []);
+    assert.deepEqual((await answer(delegate, name, {plugin: PLUGIN}, 'admin')).map(rowId), [id(2), id(1), id(3)]);
+    assert.deepEqual((await answer(delegate, name, {plugin: PLUGIN, after: {createdAt: LATE, id: id(2).toUpperCase()}}, 'admin')).map(rowId), [id(1), id(3)]);
+    assert.deepEqual((await answer(delegate, name, {plugin: PLUGIN, after: {createdAt: LATE, id: id(1)}}, 'admin')).map(rowId), [id(3)]);
+    assert.deepEqual(await answer(delegate, name, {plugin: PLUGIN, after: {createdAt: EARLY, id: id(3)}}, 'admin'), []);
     assert.deepEqual(await answer(delegate, name, {plugin: 'run'}, 'admin'), []);
   }
   const conversations = await answer(delegate, 'plugins.conversations', {plugin: PLUGIN}, 'admin');
