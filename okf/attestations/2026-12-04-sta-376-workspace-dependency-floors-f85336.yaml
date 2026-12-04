@@ -124,3 +124,17 @@
   status: unknown
   method: "Dependency-only: Dependency-only (STA-376): searched each body for TypeAdapter, _MODEL_ROUTE, _RESPONSE, _MODELS, _CRITERIA, ClassifierResponse, CriteriaProjection and the five changed module names; only module-path resource lines and unrelated table names hit, none describes the adapters. The edit adds a TypeAdapter[X] annotation to five module-level adapters (mypy with pydantic 2.14); the rest of each note was not read."
   details: "STA-376: typing-only TypeAdapter[X] annotations on five module-level adapters so mypy 1.17.1 infers them under pydantic 2.14.0; no behavior change; attestation only, no text changes."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-376-workspace-dependency-floors"
+  at: "2026-12-04T23:25:42.933936Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because infra/litellm/gcp/variables.tf changed. This commit changes only runtime_proxy_image's default digest and the facade source sha256 on its comment line. Searched both notes for runtime_proxy_image, gateway-runtime, the old digest 170994f4, the old source sha cf13bab7, build_gateway_runtime_image and test_gateway_runtime_pin: neither states the facade image digest or source hash, so no text changed (platform-gateway.md line 1516 names the pin test and variables.tf without a digest). The notes' other claims were not re-read."
+  details: "The facade image pin moves to gateway-runtime@sha256:1669bda8, built on beast from c0521af2d2, whose facade source is sha256:879db883 after STA-376's fastapi 0.162.0 and pydantic 2.14.0 pins."
+- note: "okf/research/litellm-runtime-route-inventory.md"
+  by: "claude/sta-376-workspace-dependency-floors"
+  at: "2026-12-04T23:25:42.933936Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because infra/litellm/gcp/variables.tf changed. This commit changes only runtime_proxy_image's default digest and the facade source sha256 on its comment line. Searched both notes for runtime_proxy_image, gateway-runtime, the old digest 170994f4, the old source sha cf13bab7, build_gateway_runtime_image and test_gateway_runtime_pin: neither states the facade image digest or source hash, so no text changed (platform-gateway.md line 1516 names the pin test and variables.tf without a digest). The notes' other claims were not re-read."
+  details: "The facade image pin moves to gateway-runtime@sha256:1669bda8, built on beast from c0521af2d2, whose facade source is sha256:879db883 after STA-376's fastapi 0.162.0 and pydantic 2.14.0 pins."
