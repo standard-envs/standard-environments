@@ -283,12 +283,14 @@ def test_a_registry_row_without_its_fork_pull_request_number_is_refused(
     [
         ('why = "we need delta"', 'why = " "'),
         ('proof = "tests/test_delta.py"', "proof = 7"),
+        ('why = "we need delta"', 'why = "we need\\ndelta"'),
     ],
 )
-def test_a_registry_row_with_a_blank_or_non_text_field_is_refused(
+def test_a_registry_row_that_is_not_one_trailer_value_is_refused(
     world: World, tmp_path: Path, field: str, blank: str
 ) -> None:
-    """A blank value would be written as a trailer the next read refuses as empty."""
+    """A blank or multi-line value would be written as a trailer the next read
+    cannot get back, so the row is refused when the registry loads."""
     mod = _load()
     sha = _squash_merge(world, "squash-merged fix (#9)", d__txt="d\n")
     _registry(mod, tmp_path, delta=sha)

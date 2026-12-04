@@ -139,13 +139,15 @@ def registry_trailers(path: Path) -> dict[str, dict[str, str]]:
             and isinstance(row, dict)
             and type(row.get("pr")) is int
             and all(
-                isinstance(row.get(name), str) and row[name].strip()
+                isinstance(row.get(name), str)
+                and row[name].strip()
+                and "\n" not in row[name]
                 for name in _TEXT_FIELDS
             )
         ):
             raise UpdateError(
                 f"{path.name} row {commit} needs a full commit, a pr number, "
-                "and patch, why and proof"
+                "and patch, why and proof, each on one line"
             )
         rows[commit] = {key: str(row[key.lower()]) for key in TRAILERS}
     return rows
