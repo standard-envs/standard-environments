@@ -20,6 +20,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from pydantic import SecretStr
 
+from ge_api.services.github_webhooks import signature_matches
 from ge_api.services.review_runners import (
     CONTAINER_OPTIONS,
     GithubRunners,
@@ -29,7 +30,6 @@ from ge_api.services.review_runners import (
     RunnerWithoutVm,
     launch,
     retire,
-    signature_matches,
 )
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.gcp_batch.client import (

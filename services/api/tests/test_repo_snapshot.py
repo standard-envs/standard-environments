@@ -46,21 +46,37 @@ def _session(rowcount: int = 1) -> SimpleNamespace:
 
 
 class _RaceSession:
-    """A session whose update lands only while the row's marker still matches."""
+    """A session whose update lands only while the row still matches what was read."""
 
-    def __init__(self, stale_at: datetime | None) -> None:
-        """Start with *stale_at* as the row's persisted marker."""
+    def __init__(self, stale_at: datetime | None, snapshot=None) -> None:  # noqa: ANN001
+        """Start with *stale_at* and *snapshot* as the row's persisted values."""
         self.persisted_stale_at = stale_at
+        self.persisted_snapshot = snapshot
         self.flush = AsyncMock()
         self.executed = 0
 
     async def execute(self, statement) -> SimpleNamespace:  # noqa: ANN001
-        """Compare the update's marker with the row's, as the database would."""
+        """Compare the update's seen values with the row's, as the database would."""
         self.executed += 1
-        marker = statement.compile().params["snapshot_stale_at_1"]
-        if marker != self.persisted_stale_at:
+        params = statement.compile().params
+        where = str(statement.whereclause)
+        seen_stale = (
+            None
+            if "repo_sources.snapshot_stale_at IS NOT DISTINCT FROM NULL" in where
+            else params["snapshot_stale_at_1"]
+        )
+        seen_snapshot = (
+            None
+            if "repo_sources.snapshot IS NOT DISTINCT FROM NULL" in where
+            else params["snapshot_1"]
+        )
+        if (
+            seen_stale != self.persisted_stale_at
+            or seen_snapshot != self.persisted_snapshot
+        ):
             return SimpleNamespace(rowcount=0)
         self.persisted_stale_at = None
+        self.persisted_snapshot = params["snapshot"]
         return SimpleNamespace(rowcount=1)
 
 
@@ -151,6 +167,31 @@ async def test_an_unavailable_source_stores_its_status_and_reason(monkeypatch) -
         "sets": [],
     }
     assert source.snapshot_stale_at is None
+
+
+@pytest.mark.anyio
+async def test_a_read_from_clean_state_cannot_overwrite_a_newer_snapshot(
+    monkeypatch,
+) -> None:
+    """A worker that stores B while clean-state read A runs makes A ineligible."""
+    source = _source()
+    source.snapshot_stale_at = None
+    session = _RaceSession(None)
+    newer_snapshot = {"status": "found", "commit": "newer", "sets": []}
+
+    async def read(*_args, **_kwargs):
+        """Store B and clear the marker, as the webhook worker would."""
+        session.persisted_snapshot = newer_snapshot
+        return _reports()
+
+    monkeypatch.setattr(repo_sources, "authorize_source", AsyncMock(return_value="t"))
+    monkeypatch.setattr(repo_sources, "eval_sets", read)
+
+    await repo_sources.read_sets(session, source, object())
+
+    assert source.snapshot is None
+    assert session.persisted_snapshot is newer_snapshot
+    assert session.executed == 1
 
 
 def test_one_rule_decides_the_headline_and_the_reason() -> None:

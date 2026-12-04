@@ -53,9 +53,9 @@ One GitHub App, shared by every deployment whose callback it registers, configur
 
 `repo_sources.snapshot` holds the default branch's last eval-set read: its status, commit,
 headline reason and each set's path, status and reason. A read of the default
-branch writes it and clears `snapshot_stale_at` only when no event replaced that marker
-meanwhile; a write that lost that race publishes nothing, and an explicit `?ref=` read never
-writes either column. The manifest route remains for explicit refs and API reads.
+branch writes it and clears `snapshot_stale_at` only when neither that marker nor the stored
+snapshot moved meanwhile; a write that lost that race publishes nothing, and an explicit
+`?ref=` read never writes either column. The manifest route remains for explicit refs and API reads.
 
 `POST /repo-sources/github/webhook` verifies `x-hub-signature-256` with
 `GE_API_GITHUB_APP_WEBHOOK_SECRET` before any database read; with the unset secret it answers

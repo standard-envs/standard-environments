@@ -145,3 +145,10 @@
   status: pass
   method: "Re-read the Stored snapshot and events section against services/repo_sources.py (snapshot_of, read_sets) after the security review: the stored sets carry path, status and reason only, never the parsed manifest, so no file content lands in JSONB. The rest of the note was not re-read."
   details: "Stored snapshots no longer retain parsed manifest content."
+- note: "okf/architectures/repo-sources.md"
+  by: "pi/sta-216-repo-manifest-snapshot"
+  at: "2026-12-04T23:29:12.970743Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Stored snapshot and events section against services/repo_sources.py after the clean-state race fix: the conditional write now compares both the marker and the previously stored snapshot, so a read from clean state cannot overwrite a worker's newer store. The rest of the note was not re-read."
+  details: "Snapshot writes also verify the stored snapshot they began from."

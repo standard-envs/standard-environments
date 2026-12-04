@@ -9,8 +9,8 @@ import json
 from fastapi import APIRouter, HTTPException, Request, Response, status
 
 from ge_api.deps import ApiConfig, DbSession, SnapshotStarter
+from ge_api.services.github_webhooks import signature_matches
 from ge_api.services.repo_sources import mark_snapshot_stale
-from ge_api.services.review_runners import signature_matches
 
 router = APIRouter(
     prefix="/repo-sources/github", tags=["repo-sources"], include_in_schema=False

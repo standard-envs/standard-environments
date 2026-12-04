@@ -120,3 +120,17 @@ def test_the_engine_refuses_to_start_without_a_database(monkeypatch) -> None:
     with pytest.raises(DatabaseNotConfigured):
         db_session.get_engine(ApiSettings(_env_file=None))
     assert db_session._engine is None
+
+
+def test_the_repo_webhook_secret_loads_from_its_documented_variable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The route's 404 depends on this alias loading the operator's variable."""
+    monkeypatch.delenv("GE_API_GITHUB_APP_WEBHOOK_SECRET", raising=False)
+    env_file = tmp_path / ".env"
+    env_file.write_text("GE_API_GITHUB_APP_WEBHOOK_SECRET=webhook-secret\n")
+
+    settings = ApiSettings(_env_file=env_file)
+
+    assert settings.repo_sources_webhook_secret is not None
+    assert settings.repo_sources_webhook_secret.get_secret_value() == "webhook-secret"

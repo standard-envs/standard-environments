@@ -558,6 +558,8 @@ async def read_sets(
     """The source's eval sets at *ref* (its default branch when None); a repository
     renamed or given a new default branch on GitHub is refreshed first."""
     stale_at = source.snapshot_stale_at if ref is None else None
+    # The snapshot seen, so a read begun before another store cannot publish over it.
+    seen_snapshot = source.snapshot if ref is None else None
     try:
         token = await authorize_source(session, source, github)
     except SourceUnavailable as exc:
@@ -573,6 +575,7 @@ async def read_sets(
                 .where(
                     RepoSource.source_id == source.source_id,
                     RepoSource.snapshot_stale_at.is_not_distinct_from(stale_at),
+                    RepoSource.snapshot.is_not_distinct_from(seen_snapshot),
                 )
                 .values(snapshot=payload, snapshot_stale_at=None)
             ),

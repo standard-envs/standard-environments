@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from temporalio.exceptions import ActivityError
 
 from ge_worker.workflows import repo_snapshot
@@ -69,6 +70,27 @@ async def test_a_failure_with_a_pending_event_runs_another_pass(monkeypatch) -> 
     await refresh.run("source-1")
 
     assert len(calls) == 2
+
+
+async def test_a_failure_without_a_pending_event_is_raised(monkeypatch) -> None:
+    """No event waits, so the failure must reach Temporal and leave the marker set."""
+
+    async def record(*_args, **_kwargs):
+        """Fail the only pass without signaling."""
+        raise ActivityError(
+            "read failed",
+            scheduled_event_id=1,
+            started_event_id=2,
+            identity="test",
+            activity_type="repo_snapshot_refresh",
+            activity_id="1",
+            retry_state=None,
+        )
+
+    monkeypatch.setattr(repo_snapshot.workflow, "execute_activity", record)
+
+    with pytest.raises(ActivityError):
+        await RepoSnapshotWorkflow().run("source-1")
 
 
 async def test_the_workflow_asks_for_the_registered_activity(monkeypatch) -> None:
