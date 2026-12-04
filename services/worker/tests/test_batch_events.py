@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from urllib.parse import quote
 from uuid import UUID, uuid4
 
@@ -36,6 +36,7 @@ from ge_worker.batch_events import (
     EventConsumer,
     PubSubSubscription,
     Received,
+    Route,
     _call_record_row,
     batch_job_row,
     call_record_notice,
@@ -532,6 +533,28 @@ def _call_record_notice(*, ack_id: str = "ack-call", **fields: str | None) -> Re
             )
         data = json.dumps(resource).encode()
     return Received(ack_id, attributes, data)
+
+
+async def test_a_notice_with_an_unusable_size_is_refused_and_the_batch_acks() -> None:
+    """`²` is a digit but not decimal: refuse that notice, commit the valid one."""
+    good = _call_record_notice(ack_id="good")
+    resource = json.loads(good.data)
+    resource["size"] = "²"
+    bad = Received("bad", dict(good.attributes), json.dumps(resource).encode())
+    assert call_record_notice(bad) is None
+
+    session = Mock()
+    session.commit = AsyncMock()
+    session.__aenter__ = AsyncMock(return_value=session)
+    session.__aexit__ = AsyncMock(return_value=None)
+    store = AsyncMock()
+    subscription = FakeSubscription()
+    consumer = EventConsumer(lambda: session, DEPLOYMENT, Waker(), [])
+    route = Route("gateway-calls", call_record_notice, (), store=store)
+    await consumer.handle(route, subscription, [bad, good])
+    store.assert_awaited_once()
+    assert subscription.acked == ["bad", "good"]
+    assert subscription.nacked == []
 
 
 def test_an_unparseable_number_in_metadata_is_left_empty() -> None:
