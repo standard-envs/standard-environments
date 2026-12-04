@@ -139,11 +139,9 @@ def method_section(text: str, heading: str | None) -> tuple[int, str]:
     return found.start(), text[found.start() : end.start() if end else len(text)]
 
 
-def diagnosis() -> dict[str, Any]:
-    """The Task QA keys (issue #2341) read from the shared METHOD.md, which alone states them, for ra_check; refused
-    when a kind is missing, a key repeats or goes unread, rule 2 names no rating, or the gap bands do not join."""
-    lines = shared_file("failure-analysis", "METHOD.md").split("\n")
-    text = "\n".join("" if code else line for line, code in zip(lines, in_fence(lines), strict=True))
+def method_rows(text: str) -> dict[str, list[Any]]:
+    """Each METHOD_LINES kind's rows in *text* (fenced lines blanked); refused when a kind has none or a line
+    shaped like a key is one no pattern read."""
     found: dict[str, list[Any]] = {}
     read: set[int] = set()
     for kind, (heading, pattern) in METHOD_LINES.items():
@@ -156,6 +154,12 @@ def diagnosis() -> dict[str, Any]:
     shaped = (line.start() for line in KEY_LINE_SHAPE.finditer(text))
     if unread := [text[start:].split("\n", 1)[0] for start in shaped if start not in read]:
         raise Fatal(f"METHOD.md has key lines the run-analysis checks cannot read: {unread}")
+    return found
+
+
+def check_method_names(found: dict[str, list[Any]]) -> None:
+    """Refuse a repeated key, rating label, owner or pass line in *found*, and an issue owner that
+    `The owners:` lacks."""
     keys = {kind: [row[0] for row in found[kind]] for kind in ("tiers", "issues", "realism")}
     keys |= {"ratings": [row[1] for row in found["ratings"]], "rating labels": [row[0] for row in found["ratings"]]}
     for kind, names in (keys | {"owners": found["owners"]}).items():
@@ -166,6 +170,11 @@ def diagnosis() -> dict[str, Any]:
         raise Fatal(f"METHOD.md's issues name owners {stray} that `The owners:` lacks, so no report could file them")
     if len(found["pass_line"]) > 1:
         raise Fatal(f"METHOD.md repeats pass_line {found['pass_line']}; ra_check would hold only the first")
+
+
+def method_ratings(found: dict[str, list[Any]]) -> dict[str, dict[str, Any]]:
+    """The rating table by key, its gap bands checked to rise and join, each rating rule 2 quotes marked
+    `refused_on_false_pass`."""
     ratings = {
         key: {"label": label, "max_gap": float(gap) if gap else math.inf} for label, key, gap, _ in found["ratings"]
     }
@@ -188,6 +197,16 @@ def diagnosis() -> dict[str, Any]:
         raise Fatal(f"METHOD.md's rule 2 names {refused}, no rating of its table (`refused_on_false_pass`)")
     if list(ratings.values())[-1]["max_gap"] != math.inf:
         raise Fatal("METHOD.md's last rating must take any gap (`max_gap` of 'more than'), or a wide gap has none")
+    return ratings
+
+
+def diagnosis() -> dict[str, Any]:
+    """The Task QA keys (issue #2341) read from the shared METHOD.md, which alone states them, for ra_check; refused
+    when a kind is missing, a key repeats or goes unread, rule 2 names no rating, or the gap bands do not join."""
+    lines = shared_file("failure-analysis", "METHOD.md").split("\n")
+    found = method_rows("\n".join("" if code else line for line, code in zip(lines, in_fence(lines), strict=True)))
+    check_method_names(found)
+    ratings = method_ratings(found)
     return {
         "pass_line": float(found["pass_line"][0]),
         "owners": found["owners"],
