@@ -627,7 +627,7 @@ up; a few stay: a creator's preview with no saved custom group or setup, and a d
 community pool has no attempts while a creator's has some. Two more read live until STA-156b: a custom
 benchmark reader other than its owner, logged `viewer`, whose scope may be narrower than the
 owner's per run, trial and task (custom benchmark Standard, legacy and setup pages); and the
-two round-gap GETs (`/leaderboard/round-gap`), logged `round_gap`, which read live whenever
+round-gap GETs, logged `round_gap`, which read live whenever
 the board is marked, updating or stale, since a fold taken while a run's totals land could
 offer an already-covered task. The `reason=preview` log that preceded a 409 for an unsaved
 group is gone too, and the groups summary's fallback, which scores nothing, logs nothing.
@@ -1340,7 +1340,11 @@ read their setup's stored model page whole (`_stored_model_page`, `limit=ALL_ROW
 `task_keys` from `setup_families`) while the page is settled (`not (building or
 scores_updating or scores_stale)`), readable (`reads_stored_setup`), and matches the
 caller's current task count and evidence keys, falling back to the live build otherwise.
-Dataset Standard completion reads still build live. Custom and dataset groups are both scored by `group_page`,
+Six existing GETs log `reason=round_gap` when their stored page falls back to live
+scoring: the custom benchmark Standard round-gap and completion routes, and the
+custom/dataset model-group round-gap and completion routes. Dataset Standard
+completion uses a separate live-scoring path and logs the same reason at
+`round_completion` (STA-364). Custom and dataset groups are both scored by `group_page`,
 so every row of either lists evidence in the group's saved task order. `_keep_page` marks
 each page it stores with `saved_order`. A custom or dataset group page without that key may
 still list its keys and evidence in task id order, so `backfill_board_sections` has it

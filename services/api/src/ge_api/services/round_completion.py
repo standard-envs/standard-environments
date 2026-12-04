@@ -353,6 +353,7 @@ async def round_completion(
 ) -> RoundCompletion:
     """Requests that run every missing task with the round's model configuration, under
     `judge` and the agent credential when given; a mismatch is refused with why."""
+    reads_live(("dataset", dataset_id), "round_gap")
     progress, missing = await _round_gap(
         session,
         principal,

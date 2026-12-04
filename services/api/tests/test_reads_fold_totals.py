@@ -1,5 +1,4 @@
-"""Each leaderboard GET path that once scored trials live scores its owner's stored
-totals (STA-156): the statement it scores reads `leaderboard_task_totals`, no trials."""
+"""Foldable leaderboard GET paths score owners' stored totals (STA-156), not trials."""
 
 import logging
 from types import SimpleNamespace
@@ -464,6 +463,60 @@ async def test_a_round_gap_that_reads_live_logs_it(monkeypatch, caplog, model):
 
     assert page is live
     assert caplog.messages == [f"leaderboard_live_read {owner} reason=round_gap"]
+
+
+async def test_dataset_completion_round_gap_reads_live_and_logs_it(monkeypatch, caplog):
+    """Dataset completion plans from the current community round and logs the read."""
+    from ge_api.services import round_completion
+
+    caplog.set_level(logging.INFO, logger=stored_leaderboard.__name__)
+    session = SimpleNamespace()
+    dataset_id = uuid4()
+    task_id = uuid4()
+    config_digest = "sha256:" + "3" * 64
+    progress = SimpleNamespace(
+        round_key=None,
+        configuration=SimpleNamespace(
+            digest=config_digest, stored_digest=config_digest
+        ),
+        missing_task_total=1,
+        missing_tasks=[SimpleNamespace(task_id=task_id)],
+    )
+    leaderboard = AsyncMock(
+        return_value=SimpleNamespace(nearest_incomplete_round=progress)
+    )
+    completion = AsyncMock(return_value=object())
+    monkeypatch.setattr(round_completion, "dataset_leaderboard", leaderboard)
+    monkeypatch.setattr(round_completion, "complete_gap", completion)
+
+    result = await round_completion.round_completion(
+        session,
+        OWNER,
+        dataset_id,
+        config_digest=config_digest,
+        incomplete_offset=0,
+        page_size=20,
+        harness_versions_enabled=True,
+        storage=object(),
+    )
+
+    assert result is completion.return_value
+    leaderboard.assert_awaited_once_with(
+        session,
+        OWNER,
+        dataset_id,
+        limit=1,
+        offset=0,
+        incomplete_offset=0,
+        missing_limit=20,
+        missing_offset=0,
+    )
+    gap = completion.await_args.args[2]
+    assert gap.source.dataset_id == dataset_id
+    assert gap.missing == [task_id]
+    assert caplog.messages == [
+        f"leaderboard_live_read kind=dataset owner={dataset_id} reason=round_gap"
+    ]
 
 
 async def test_a_new_private_trial_between_drains_never_yields_a_folded_page_missing_it(
