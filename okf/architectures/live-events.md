@@ -201,8 +201,9 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   key) then sees the page's failure view instead of those rows. Copies a page keeps outside the
   cache are dropped on the same 403 (`refusedAccess`): `usePersonNames` drops the names it kept
   from earlier answers. Settings reads saved plugin sources from the admin-only Zero
-  snapshot. A withdrawal, or a 403 from Find senders, Save or Recheck, closes the editor,
-  drops the displayed rows and suggestions, and aborts outstanding requests.
+  snapshot, with one REST read when sync is disabled or unavailable. Zero withdrawal
+  or a 403 from a source request closes the editor, drops rows and suggestions, and
+  aborts outstanding requests.
   A 401, a 5xx or a network
   failure keeps the rows, because a refreshed token or the next read brings them back. When
   a benchmark refusal clears results after a 401, 403 or 404, it gives a query with no error

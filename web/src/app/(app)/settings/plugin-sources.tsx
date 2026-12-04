@@ -1,14 +1,18 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Button } from "@/components/ui/button";
 import {
+  fetchSources,
   fetchSourceSuggestions,
   recheckSources,
   saveSources,
   SourceRefusal,
   type SourceValues,
+  type SourcesSaved,
+  type SourcesView,
   type SourceSuggestion,
 } from "@/data/plugin-sources-client";
 import type { PluginSourceField, PluginSources } from "@/data/plugin-settings-client";
@@ -47,11 +51,11 @@ export function PluginSourcesSection({ plugin, spec }: { plugin: string; spec: P
   const { identity, capabilities } = useIdentity();
   const snapshot = useZeroPluginSources(plugin, capabilities.isAdmin);
   if (!capabilities.isAdmin) return null;
-  if (!snapshot || snapshot === ZERO_PENDING || !("view" in snapshot)) {
+  const scope = JSON.stringify([identity.userId, identity.role, plugin]);
+  if (snapshot === undefined) return <RestSources key={scope} plugin={plugin} spec={spec} scope={scope} />;
+  if (snapshot === ZERO_PENDING || !("view" in snapshot)) {
     const pending = snapshot === ZERO_PENDING;
-    let message = "Saved sources are unavailable. Wait for the sync connection to return.";
-    if (pending) message = "Reading the sources…";
-    else if (snapshot) message = "Access to the saved sources was withdrawn.";
+    const message = pending ? "Reading the sources…" : "Access to the saved sources was withdrawn.";
     return (
       <section aria-label={spec.title} className="space-y-2 border-t border-border pt-3">
         <div className="flex flex-wrap items-center gap-3">
@@ -64,11 +68,45 @@ export function PluginSourcesSection({ plugin, spec }: { plugin: string; spec: P
       </section>
     );
   }
-  return <SourcesEditor key={JSON.stringify([identity.userId, identity.role, plugin])} plugin={plugin} spec={spec} snapshot={snapshot} />;
+  return <SourcesEditor key={scope} plugin={plugin} spec={spec} snapshot={snapshot} />;
 }
 
-/** Edit one authorized list, waiting for each committed revision before the next whole-list save. */
-function SourcesEditor({ plugin, spec, snapshot }: { plugin: string; spec: PluginSources; snapshot: ZeroPluginSources }) {
+/** Read the retained saved list once for this viewer while Zero cannot answer. */
+function RestSources({ plugin, spec, scope }: { plugin: string; spec: PluginSources; scope: string }) {
+  const client = useQueryClient();
+  const queryKey = ["settings", "plugin-sources", scope] as const;
+  const [denied, setDenied] = useState<Error>();
+  const rest = useQuery({
+    queryKey,
+    queryFn: /** The endpoint checks this viewer's admin access. */ ({ signal }) => fetchSources(plugin, signal),
+    enabled: !denied,
+    retry: false,
+    staleTime: Infinity,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    refetchInterval: false,
+  });
+  useEffect(/** Forget private answers and cancel the scoped read when this fallback leaves. */ () => {
+    return () => client.removeQueries({ queryKey: ["settings", "plugin-sources", scope], exact: true });
+  }, [client, scope]);
+  /** A refused editor cannot leave its earlier REST answer in the query cache. */
+  const refuse = (failure: Error) => {
+    setDenied(failure);
+    client.removeQueries({ queryKey, exact: true });
+  };
+  if (denied || rest.error) return <p role="alert" className="text-[12px] text-err">{(denied ?? rest.error)?.message}</p>;
+  if (!rest.data) return <p role="status" className="text-[12px] text-muted">Reading the sources…</p>;
+  return <SourcesEditor plugin={plugin} spec={spec} snapshot={{ plugin, revision: 0, view: rest.data }}
+    onCommitted={/** Use the committed body without reading the saved list again. */ (saved) => client.setQueryData<SourcesView>(queryKey, saved)}
+    onRefused={refuse} />;
+}
+
+/** Edit one list, using committed REST answers or waiting for their live replica revision. */
+function SourcesEditor({ plugin, spec, snapshot, onCommitted, onRefused }: {
+  plugin: string; spec: PluginSources; snapshot: ZeroPluginSources;
+  onCommitted?: (saved: SourcesSaved) => void; onRefused?: (failure: Error) => void;
+}) {
   const scope = useRef<AbortController>(undefined);
   useEffect(/** Stop outstanding requests when the viewer or authorized list leaves. */ () => {
     const controller = new AbortController();
@@ -103,6 +141,7 @@ function SourcesEditor({ plugin, spec, snapshot }: { plugin: string; spec: Plugi
       setDraft(null);
       setSuggestions(undefined);
       setDenied(true);
+      onRefused?.(failure);
     }
     if (suggestion) setSuggestionError(failure);
     else setError(failure);
@@ -129,13 +168,14 @@ function SourcesEditor({ plugin, spec, snapshot }: { plugin: string; spec: Plugi
     try {
       const saved = await saveSources(plugin, index === null && values ? [...next, values] : next, controller.signal);
       if (!controller.signal.aborted) {
-        setWaitingRevision(saved.revision);
+        if (onCommitted) onCommitted(saved);
+        else setWaitingRevision(saved.revision);
         setDraft(null);
       }
     } catch (cause) { failed(cause, controller); }
     finally { if (!controller.signal.aborted) setSaving(false); }
   };
-  /** Observe current provider checks once, then wait for Zero to deliver them. */
+  /** Observe current provider checks once and apply the committed answer in the active reader. */
   const recheck = async () => {
     const controller = scope.current;
     if (!controller || observing || controller.signal.aborted) return;
@@ -143,7 +183,10 @@ function SourcesEditor({ plugin, spec, snapshot }: { plugin: string; spec: Plugi
     setError(undefined);
     try {
       const checked = await recheckSources(plugin, controller.signal);
-      if (!controller.signal.aborted) setWaitingRevision(checked.revision);
+      if (!controller.signal.aborted) {
+        if (onCommitted) onCommitted(checked);
+        else setWaitingRevision(checked.revision);
+      }
     } catch (cause) { failed(cause, controller); }
     finally { if (!controller.signal.aborted) setRechecking(false); }
   };

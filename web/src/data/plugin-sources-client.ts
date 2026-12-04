@@ -68,6 +68,12 @@ async function parsed(response: Response): Promise<unknown> {
   return payload;
 }
 
+/** Read the legacy saved-list endpoint when the replica cannot answer. */
+export async function fetchSources(plugin: string, signal?: AbortSignal): Promise<SourcesView> {
+  const response = await fetch(sourcesUrl(plugin), { cache: "no-store", signal });
+  return viewSchema.parse(await parsed(response));
+}
+
 /** Recheck the provider once and publish its current checks. */
 export async function recheckSources(plugin: string, signal?: AbortSignal): Promise<SourcesSaved> {
   const response = await fetch(sourcesUrl(plugin, "/recheck"), { method: "POST", signal });

@@ -213,8 +213,9 @@ stay REST.
 checks and revision through `plugin_source_displays`. The verified user's
 stored admin or dev role authorizes the query. The published row carries a
 display snapshot. Trigger state, sign-in state and provider tokens remain
-private. Settings mounts the Zero read without a source GET. A save commits the
-list and checks together. **Recheck** makes one explicit POST and writes its
+private. Settings waits for a pending Zero read. It makes one source GET if
+Zero is disabled or unavailable. A save commits the list and checks together.
+**Recheck** makes one explicit POST and writes its
 observation only if the saved revision still matches. **Find senders** makes its
 provider GET only on click. Withdrawal clears the rows, draft and suggestions.
 

@@ -1,6 +1,6 @@
-import { StrictMode } from "react";
+import { StrictMode, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -63,9 +63,12 @@ function snapshot(
 }
 /** Mount the section as Settings does, over a fresh query cache. */
 function show() {
-  return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-    <PluginSourcesSection plugin="alert-triage" spec={SPEC} />
-  </QueryClientProvider>);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const mounted = render(<PluginSourcesSection plugin="alert-triage" spec={SPEC} />, {
+    /** Preserve the same cache when a test changes the plugin. */
+    wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  return { ...mounted, client };
 }
 
 beforeEach(() => {
@@ -165,7 +168,6 @@ it("drops an edited row's draft if another save moves that row", async () => {
 });
 
 it.each([
-  [undefined, "Saved sources are unavailable. Wait for the sync connection to return."],
   [ZERO_PENDING, "Reading the sources…"],
   [{ zeroReadRevokedAt: 4 }, "Access to the saved sources was withdrawn."],
 ] as const)("explains the missing snapshot and makes no GET (%s)", async (answer, message) => {
@@ -298,4 +300,114 @@ it("keeps the draft and names the invalid field when a save returns 422", async 
   expect(screen.getByRole("textbox")).toHaveAttribute("aria-invalid", "true");
   expect(screen.getByText("hello@aikido.dev")).toBeInTheDocument();
   expect(screen.getByRole("form", { name: "Edit source" })).toBeInTheDocument();
+});
+
+it("reads the saved list once when Zero cannot answer and uses committed fallback writes", async () => {
+  replica.commit(undefined);
+  const request = vi.fn<typeof fetch>(async (_url, options) => {
+    if (options?.method === "POST") return new Response(JSON.stringify({ ...snapshot(3, ["hello@aikido.dev"], { checks: HEALTHY_GMAIL_CHECKS }).view, revision: 3 }));
+    if (options?.method === "PUT") return new Response(JSON.stringify({ ...snapshot(4, []).view, revision: 4 }));
+    return new Response(JSON.stringify(snapshot().view));
+  });
+  vi.stubGlobal("fetch", request);
+  show();
+  expect(await screen.findByText("hello@aikido.dev")).toBeInTheDocument();
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(request.mock.calls[0]?.[0]).toMatch(/\/plugin-events\/alert-triage\/sources$/);
+  expect(request.mock.calls[0]?.[1]?.method).toBeUndefined();
+  fireEvent.focus(window);
+  await act(async () => {});
+  expect(request).toHaveBeenCalledTimes(1);
+
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "draft@example.com" } });
+  fireEvent.click(screen.getByRole("button", { name: "Recheck" }));
+  expect(await screen.findByText("✓ label")).toBeInTheDocument();
+  expect(screen.getByRole("textbox")).toHaveValue("draft@example.com");
+  expect(screen.getByRole("button", { name: "Recheck" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  await act(async () => {});
+  expect(screen.queryByText("hello@aikido.dev")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Add a source" })).toBeEnabled();
+  expect(request).toHaveBeenCalledTimes(3);
+  expect(request.mock.calls.map((call) => call[1]?.method)).toEqual([undefined, "POST", "PUT"]);
+});
+
+it("does not read unavailable sources for a viewer without admin access", async () => {
+  replica.commit(undefined);
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  const request = vi.fn();
+  vi.stubGlobal("fetch", request);
+  show();
+  await act(async () => {});
+  expect(request).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: "Recheck" })).not.toBeInTheDocument();
+});
+
+it.each([403, 502])("does not retry a failed fallback read (%s)", async (status) => {
+  replica.commit(undefined);
+  const request = vi.fn(async () => new Response(JSON.stringify({ detail: "Cannot read sources" }), { status }));
+  vi.stubGlobal("fetch", request);
+  const mounted = show();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Cannot read sources");
+  mounted.rerender(<PluginSourcesSection plugin="alert-triage" spec={SPEC} />);
+  fireEvent.focus(window);
+  await act(async () => {});
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText("hello@aikido.dev")).not.toBeInTheDocument();
+});
+
+it.each(["identity", "withdrawal", "plugin", "role", "pending", "ready"])("aborts a fallback read and rejects its late answer after %s changes", async (change) => {
+  replica.commit(undefined);
+  const pending: { finish: (response: Response) => void; signal?: AbortSignal | null }[] = [];
+  const request = vi.fn<typeof fetch>((_url, options) => new Promise<Response>((finish) => { pending.push({ finish, signal: options?.signal }); }));
+  vi.stubGlobal("fetch", request);
+  const mounted = show();
+  await act(async () => {});
+  expect(pending).toHaveLength(1);
+  if (change === "identity") act(() => identityStore.setIdentity({ ...identityStore.PRESETS.admin, userId: "another-admin" }));
+  else if (change === "withdrawal") act(() => replica.commit({ zeroReadRevokedAt: 7 }));
+  else if (change === "role") act(() => identityStore.setIdentity(identityStore.PRESETS.contributor));
+  else if (change === "pending") act(() => replica.commit(ZERO_PENDING));
+  else if (change === "ready") act(() => replica.commit(snapshot()));
+  else mounted.rerender(<PluginSourcesSection plugin="other-plugin" spec={SPEC} />);
+  expect(pending[0]?.signal?.aborted).toBe(true);
+  await act(async () => pending[0]!.finish(new Response(JSON.stringify(snapshot(1, ["late@example.com"]).view))));
+  expect(screen.queryByText("late@example.com")).not.toBeInTheDocument();
+  expect(request).toHaveBeenCalledTimes(["identity", "plugin"].includes(change) ? 2 : 1);
+});
+
+it("does not keep a fallback answer after a write refuses access", async () => {
+  replica.commit(undefined);
+  const request = vi.fn<typeof fetch>(async (_url, options) => options?.method
+    ? new Response(JSON.stringify({ detail: "forbidden" }), { status: 403 })
+    : new Response(JSON.stringify(snapshot().view)));
+  vi.stubGlobal("fetch", request);
+  const { client } = show();
+  await screen.findByText("hello@aikido.dev");
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("forbidden");
+  expect(client.getQueryCache().getAll().every((query) => query.state.data === undefined)).toBe(true);
+  expect(screen.queryByText("hello@aikido.dev")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Add a source" })).not.toBeInTheDocument();
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+
+it.each(["identity", "plugin", "withdrawal", "role"])("drops a cached fallback answer when %s changes", async (change) => {
+  replica.commit(undefined);
+  const request = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(JSON.stringify(snapshot().view)))
+    .mockImplementation(() => new Promise<Response>(() => {}));
+  vi.stubGlobal("fetch", request);
+  const mounted = show();
+  await screen.findByText("hello@aikido.dev");
+  if (change === "identity") act(() => identityStore.setIdentity({ ...identityStore.PRESETS.admin, userId: "another-admin" }));
+  else if (change === "withdrawal") act(() => replica.commit({ zeroReadRevokedAt: 7 }));
+  else if (change === "role") act(() => identityStore.setIdentity(identityStore.PRESETS.contributor));
+  else mounted.rerender(<PluginSourcesSection plugin="other-plugin" spec={SPEC} />);
+  expect(screen.queryByText("hello@aikido.dev")).not.toBeInTheDocument();
+  expect(mounted.client.getQueryCache().getAll().every((query) => query.state.data === undefined)).toBe(true);
+  expect(request).toHaveBeenCalledTimes(["identity", "plugin"].includes(change) ? 2 : 1);
 });
