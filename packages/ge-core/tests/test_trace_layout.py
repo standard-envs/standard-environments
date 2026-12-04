@@ -352,3 +352,19 @@ def test_codex_group_rejects_lone_surrogate_thread_ids() -> None:
         validate_trace_group_links(
             layout, {paths[0]: [good_lead], paths[1]: [bad_child]}.__getitem__
         )
+
+
+def test_trace_group_layout_derives_lane_count_from_paths() -> None:
+    """`TraceGroupLayout.lane_count` is derived from `lead_path` and `lane_paths`."""
+    from dataclasses import fields
+
+    from ge_core.trace_layout import TraceGroupLayout
+
+    assert "lane_count" not in {field.name for field in fields(TraceGroupLayout)}
+    layout = TraceGroupLayout(
+        source="claude-code",
+        lead_path="lead.jsonl",
+        lane_paths=("lead/subagents/a.jsonl", "lead/subagents/b.jsonl"),
+        default_label="lead",
+    )
+    assert layout.lane_count == 3

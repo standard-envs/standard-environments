@@ -1037,3 +1037,44 @@ async def test_finalize_trace_group_retry_returns_200_after_drop() -> None:
     assert result.group is existing_group
     assert remembered == []
     assert storage.cleared == []
+
+
+@pytest.mark.parametrize("mismatch", ["size", "digest"])
+async def test_finalize_trace_group_refuses_size_or_digest_mismatch(
+    mismatch: str,
+) -> None:
+    """Staged trace bytes that mismatch declared size or digest are refused."""
+    declared = b'{"type":"user","message":{"role":"user","content":"good"}}\n'
+    if mismatch == "size":
+        staged_bytes = declared + b"extra"
+    else:
+        staged_bytes = b'{"type":"user","message":{"role":"user","content":"evil"}}\n'
+        assert len(staged_bytes) == len(declared)
+    files = [
+        UploadSessionFile(
+            session_id=SESSION_ID,
+            ordinal=0,
+            path="lead.jsonl",
+            digest=digest_bytes(declared),
+            size=len(declared),
+            executable=False,
+            needed=True,
+        )
+    ]
+    storage = _MemoryStorage({upload_sessions.staged_name(SESSION_ID, 0): staged_bytes})
+    row = _trace_session_row(owner=OWNER, folder_name="Tampered")
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.side_effect = [row, None]
+    session.scalars.return_value = files
+
+    with pytest.raises(UploadRefused):
+        await finalize(
+            session,
+            cast(ObjectStorage, storage),
+            OWNER,
+            SESSION_ID,
+            key_prefix="ge-sk-",
+        )
+    session.add.assert_not_called()
+    assert storage.published == {}
+    assert storage.cleared == [f"{SESSION_ID.hex}-"]

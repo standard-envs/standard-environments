@@ -27,8 +27,12 @@ class TraceGroupLayout:
     source: str
     lead_path: str
     lane_paths: tuple[str, ...]
-    lane_count: int
     default_label: str
+
+    @property
+    def lane_count(self) -> int:
+        """Total lane count (the lead path plus every subagent lane path)."""
+        return 1 + len(self.lane_paths)
 
 
 def _parts(path: str) -> tuple[str, ...]:
@@ -66,7 +70,6 @@ def _match_harbor(sorted_paths: list[str]) -> TraceGroupLayout | None:
         source="harbor",
         lead_path=sorted_paths[0],
         lane_paths=(),
-        lane_count=1,
         default_label=parts[0],
     )
 
@@ -101,7 +104,6 @@ def _match_cursor(sorted_paths: list[str]) -> TraceGroupLayout | None:
         source="cursor",
         lead_path=sorted_paths[0],
         lane_paths=(),
-        lane_count=1,
         default_label=parts[3],
     )
 
@@ -140,7 +142,6 @@ def _match_antigravity(ordered_paths: list[str]) -> TraceGroupLayout | None:
         source="antigravity",
         lead_path=lead,
         lane_paths=tuple(ordered_paths[1:]),
-        lane_count=len(ordered_paths),
         default_label=_parts(lead)[1],
     )
 
@@ -172,7 +173,6 @@ def _match_codex(sorted_paths: list[str]) -> TraceGroupLayout | None:
         source="codex",
         lead_path=lead,
         lane_paths=tuple(sorted_paths[1:]),
-        lane_count=len(sorted_paths),
         default_label=PurePosixPath(lead).stem,
     )
 
@@ -212,7 +212,6 @@ def _match_claude(sorted_paths: list[str]) -> TraceGroupLayout | None:
         source="claude-code",
         lead_path=lead,
         lane_paths=tuple(lanes),
-        lane_count=1 + len(lanes),
         default_label=session,
     )
 
@@ -434,6 +433,5 @@ def validate_trace_group_links(
         source=layout.source,
         lead_path=lead_path,
         lane_paths=lane_paths,
-        lane_count=layout.lane_count,
         default_label=PurePosixPath(lead_path).stem,
     )
