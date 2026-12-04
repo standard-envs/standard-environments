@@ -33,3 +33,10 @@
   status: pass
   method: "Re-read the base-rule and fetch paragraph against ensure_upstream and declared_base in scripts/harbor_branches.py after the withdrawn-tag fix; did not re-read the rest of the runbook"
   details: "The fetch now drops branches upstream deleted, and the runbook says a withdrawn tag stays in the checkout and its base is trusted only while an upstream branch holds it"
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-390-harbor-update-base-from-name"
+  at: "2026-12-04T23:16:24.653691Z"
+  kind: reread
+  status: pass
+  method: "Re-read the base-rule paragraph against _AT_COMMIT and declared_base's refusal in scripts/harbor_branches.py after review round 3; did not re-read the rest of the runbook"
+  details: "A patched/at- name with only part of its commit is refused and must be renamed with the full commit; the fork has no such branch"
