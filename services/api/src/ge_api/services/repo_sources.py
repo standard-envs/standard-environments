@@ -523,11 +523,27 @@ def headline_of(reports: list[ManifestReport]) -> Headline:
     return Headline(report, report.reason if only or found is None else None)
 
 
+#: Storage review 2026-12-04 (STA-216): a 64 KiB manifest with 32,700 bad arms made a
+#: 2.18 MB validation reason; store at most this prefix, never the whole.
+SNAPSHOT_REASON_LIMIT = 2_000
+
+
+def _stored_reason(reason: str | None) -> str | None:
+    """The reason as the stored snapshot keeps it, cut to the storage review's bound."""
+    if reason is None or len(reason) <= SNAPSHOT_REASON_LIMIT:
+        return reason
+    return reason[: SNAPSHOT_REASON_LIMIT - 1] + "…"
+
+
 def snapshot_of(reports: list[ManifestReport]) -> dict[str, Any]:
     """The default branch's sets as the stored snapshot shows them: each set's path,
     status and reason, never the parsed manifest, so a read stores no file's content."""
     sets = [
-        {"path": report.path, "status": report.status, "reason": report.reason}
+        {
+            "path": report.path,
+            "status": report.status,
+            "reason": _stored_reason(report.reason),
+        }
         for report in reports
         if report.path is not None
     ]

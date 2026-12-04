@@ -166,3 +166,10 @@
   status: pass
   method: "Re-read the webhook paragraph against routers/github_repo_webhook.py: it imports the shared github_webhooks.signature_matches, same HMAC-SHA256 check before any database read. The rest of the note was not re-read."
   details: "The verifier now comes from the shared github_webhooks module."
+- note: "okf/architectures/repo-sources.md"
+  by: "pi/sta-216-repo-manifest-snapshot"
+  at: "2026-12-04T23:42:30.400969Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Stored snapshot and events section against services/repo_sources.py after the storage review: snapshot_of stores path/status/reason only, and an invalid set's joined validation reason is cut to SNAPSHOT_REASON_LIMIT (2,000) before it reaches JSONB. The rest of the note was not re-read."
+  details: "Validation reasons are bounded before storage."

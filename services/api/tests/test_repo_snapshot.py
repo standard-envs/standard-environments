@@ -11,6 +11,7 @@ import pytest
 
 from ge_api.services import repo_sources
 from ge_api.services.repo_sources import (
+    SNAPSHOT_REASON_LIMIT,
     Headline,
     ManifestReport,
     headline_of,
@@ -192,6 +193,18 @@ async def test_a_read_from_clean_state_cannot_overwrite_a_newer_snapshot(
     assert source.snapshot is None
     assert session.persisted_snapshot is newer_snapshot
     assert session.executed == 1
+
+
+def test_a_huge_invalid_reason_is_bounded_in_the_snapshot() -> None:
+    """A validation reason can exceed the manifest many times over; do not store it."""
+    report = ManifestReport(
+        "invalid", COMMIT, reason="x" * (SNAPSHOT_REASON_LIMIT + 500), path="a/se.toml"
+    )
+
+    reason = repo_sources.snapshot_of([report])["sets"][0]["reason"]
+
+    assert len(reason) == SNAPSHOT_REASON_LIMIT
+    assert reason.endswith("…")
 
 
 def test_one_rule_decides_the_headline_and_the_reason() -> None:
