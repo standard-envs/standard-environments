@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING, cast
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, cast
+from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
 from leaderboard_sort_support import _rows
 
+from ge_api.routers import custom_benchmarks, datasets, leaderboard_model_groups
 from ge_api.schemas import BenchmarkLeaderboardRow
 from ge_api.services import leaderboard_sort
 from ge_api.services.leaderboard_sort import (
@@ -337,3 +341,138 @@ async def test_order_page_returns_the_requested_slice(monkeypatch) -> None:
     )
     assert _names(page) == ["b", "c"]
     assert not set(_ids(incomplete)) & set(_ids(page))
+
+
+def _route_settings() -> Any:
+    """The API config the routes read: only the page-size cap."""
+    return SimpleNamespace(max_page_size=50)
+
+
+def _caller() -> Any:
+    """A signed-in caller stand-in: the routes read only its user id."""
+    return SimpleNamespace(user_id=uuid4())
+
+
+async def test_dataset_group_route_passes_its_parsed_sort_to_the_page(
+    monkeypatch,
+) -> None:
+    """The dataset group route hands its parsed sort keys to the page read."""
+    seen: dict[str, object] = {}
+
+    async def run_in_place(principal, session, dataset_id, call) -> object:
+        """Run the group operation without its admission slot."""
+        return await call()
+
+    async def page(session, dataset_id, group_id, principal, **kwargs) -> str:
+        """Record the keyword arguments the route passed."""
+        seen.update(kwargs)
+        return "page"
+
+    monkeypatch.setattr(datasets, "_group_call", run_in_place)
+    monkeypatch.setattr(datasets, "dataset_group_page", page)
+    result = await datasets.read_leaderboard_group_page(
+        principal=_caller(),
+        session=NO_SESSION,
+        settings=_route_settings(),
+        dataset_id=uuid4(),
+        group_id=uuid4(),
+        sort="rank:asc,mean_score:desc",
+    )
+    assert result == "page"
+    assert seen["sort"] == [("rank", False), ("mean_score", True)]
+
+
+async def test_dataset_group_route_answers_a_malformed_sort_with_422() -> None:
+    """A malformed sort item is refused with 422 before any group work runs."""
+    with pytest.raises(HTTPException) as caught:
+        await datasets.read_leaderboard_group_page(
+            principal=_caller(),
+            session=NO_SESSION,
+            settings=_route_settings(),
+            dataset_id=uuid4(),
+            group_id=uuid4(),
+            sort="rank:up",
+        )
+    assert caught.value.status_code == 422
+
+
+async def test_benchmark_route_passes_its_parsed_sort_to_the_read(monkeypatch) -> None:
+    """The benchmark leaderboard route hands its parsed sort keys to the read."""
+    seen: dict[str, object] = {}
+
+    async def owned(session, principal, benchmark_id) -> SimpleNamespace:
+        """Return a stand-in for the caller's owned benchmark row."""
+        return SimpleNamespace(benchmark="benchmark")
+
+    async def read(session, benchmark, principal, **kwargs) -> str:
+        """Record the keyword arguments the route passed."""
+        seen.update(kwargs)
+        return "page"
+
+    monkeypatch.setattr(custom_benchmarks, "owned_detail", owned)
+    monkeypatch.setattr(custom_benchmarks, "read_leaderboard", read)
+    monkeypatch.setattr(custom_benchmarks, "leaderboard_response", lambda page: page)
+    result = await custom_benchmarks.read_benchmark_leaderboard(
+        benchmark_id=uuid4(),
+        principal=_caller(),
+        session=NO_SESSION,
+        settings=_route_settings(),
+        sort="rank:asc,mean_score:desc",
+    )
+    assert result == "page"
+    assert seen["sort"] == [("rank", False), ("mean_score", True)]
+
+
+async def test_benchmark_route_answers_a_malformed_sort_with_422() -> None:
+    """A malformed sort item is refused with 422 before the benchmark is read."""
+    with pytest.raises(HTTPException) as caught:
+        await custom_benchmarks.read_benchmark_leaderboard(
+            benchmark_id=uuid4(),
+            principal=_caller(),
+            session=NO_SESSION,
+            settings=_route_settings(),
+            sort="rank:up",
+        )
+    assert caught.value.status_code == 422
+
+
+async def test_model_group_route_passes_its_parsed_sort_to_the_page(
+    monkeypatch,
+) -> None:
+    """The model-group page hands its parsed sort keys to the page read."""
+    seen: dict[str, object] = {}
+
+    async def owner(*args, **kwargs) -> str:
+        """Return a placeholder owner, since the route only passes it on."""
+        return "owner"
+
+    async def context(session, owner) -> str:
+        """Return a placeholder context, since the page read is stubbed."""
+        return "context"
+
+    async def page(session, context, **kwargs) -> str:
+        """Record the keyword arguments the route passed."""
+        seen.update(kwargs)
+        return "page"
+
+    monkeypatch.setattr(leaderboard_model_groups, "_owner", owner)
+    monkeypatch.setattr(leaderboard_model_groups, "model_group_context", context)
+    monkeypatch.setattr(leaderboard_model_groups, "model_group_page", page)
+    result = await leaderboard_model_groups._operation(
+        uuid4(),
+        _caller(),
+        NO_SESSION,
+        dataset=False,
+        sort="rank:asc,mean_score:desc",
+    )
+    assert result == "page"
+    assert seen["sort"] == [("rank", False), ("mean_score", True)]
+
+
+async def test_model_group_route_answers_a_malformed_sort_with_422() -> None:
+    """A malformed sort item is refused with 422 before the owner is read."""
+    with pytest.raises(HTTPException) as caught:
+        await leaderboard_model_groups._operation(
+            uuid4(), _caller(), NO_SESSION, dataset=False, sort="rank:up"
+        )
+    assert caught.value.status_code == 422

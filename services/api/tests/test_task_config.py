@@ -52,7 +52,7 @@ def test_caller_config_keeps_its_version_after_harbor_validation() -> None:
     assert config == {"version": "1.0"}
 
 
-def test_single_step_task_has_an_empty_step_list() -> None:
+def test_task_without_steps_has_an_empty_step_list() -> None:
     """A task with no steps reports its task mode and an empty step list."""
     modes = effective_verifier_modes(tomllib.loads(VERSIONED))
     assert modes == {"task": "shared", "steps": []}
