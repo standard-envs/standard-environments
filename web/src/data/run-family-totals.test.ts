@@ -152,6 +152,22 @@ describe("familyTotals", () => {
       .toThrow("unparseable family outcome");
   });
 
+  it("refuses an empty or renamed outcome body rather than folding it as zero", () => {
+    expect(() => familyTotals([row(1, { outcomes: { [TRIALS[0]]: {} } })]))
+      .toThrow("unparseable family outcome");
+    expect(() => familyTotals([row(1, { outcomes: { [TRIALS[0]]: { score: 1 } } })]))
+      .toThrow("unparseable family outcome");
+  });
+
+  it("still accepts a grades-only part, which names grades and no outcome", () => {
+    const { totals, gradeCounts } = familyTotals([row(1, {
+      publicOutcomes: { [TRIALS[0]]: outcome(true) },
+      parts: [{ outcomes: { [TRIALS[0]]: { grades: ["grade-a", "grade-b"] } } }],
+    })]);
+    expect(totals.get(`${TASK} ${DIGEST}`)?.trialCount).toBe(1);
+    expect(gradeCounts).toEqual({ [TRIALS[0]]: 2 });
+  });
+
   it("prints no ladder without a scored attempt, as the server folds it", () => {
     const { totals } = familyTotals([row(1, { outcomes: {
       [TRIALS[0]]: { configuration: DIGEST, eligible: true, graded: false, solved: true, reward: null, grades: [] },

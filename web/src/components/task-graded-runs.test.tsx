@@ -205,6 +205,7 @@ it("warns once for a family whose rows it cannot fold, even when it fails again"
     <TaskRunExpansion taskId="task" family="apex-agents/apex-1" devUserId="viewer" />
   </QueryClientProvider>);
   await screen.findByRole("table", { name: "Graded runs" });
+  /** The fold-failure warnings this test recorded. */
   const warnings = () => warn.mock.calls.filter(([line]) => String(line).includes("could not be folded"));
   await waitFor(() => expect(warnings()).toHaveLength(1));
   vi.mocked(useZeroRunsByFamily).mockReturnValue([zeroRow(2, { outcomes: { [TRIALS[0]]: outcome(true) } })]);

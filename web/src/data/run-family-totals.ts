@@ -60,6 +60,11 @@ function outcomesOf(row: ZeroRunRow): Map<string, Collected> {
   const merged = new Map<string, Collected>();
   /** Fold one trial's json into its entry, keeping the fuller body and every grade seen. */
   const add = (trialId: string, raw: unknown) => {
+    // A row's outcome always names one of these; a grades-only part names grades. An empty or
+    // renamed body is a schema drift, so it fails the fold and the caller reads REST.
+    const named = typeof raw === "object" && raw !== null
+      && ["configuration", "eligible", "graded", "solved", "reward", "grades"].some((key) => key in raw);
+    if (!named) throw new Error("unparseable family outcome");
     const parsed = outcomeSchema.safeParse(raw);
     const seen = merged.get(trialId);
     // A body this bundle cannot parse fails the fold, so the caller reads REST rather than partial totals.
