@@ -249,6 +249,13 @@ def no_answer_counts(payload: object, n_output_tokens: int | None) -> bool:
     return agent_worked(payload, n_output_tokens)
 
 
+def trial_runtime_seconds(trial: type[Trial] = Trial) -> sa.ColumnElement[Any]:
+    """Seconds from a trial's start to its finish; NULL when it finished before it
+    started, as the metric registry reads a negative elapsed time."""
+    elapsed = sa.extract("epoch", trial.finished_at - trial.started_at)
+    return sa.case((trial.finished_at >= trial.started_at, elapsed))
+
+
 def counted_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
     """A finished trial whose agent answered or worked and whose grade is complete: the
     trials a score counts, each on its own whatever its siblings in the job did."""

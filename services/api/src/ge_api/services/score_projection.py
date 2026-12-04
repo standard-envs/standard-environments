@@ -78,6 +78,7 @@ from ge_api.services.trial_policy import (
     completed_graded_run,
     counted_trial,
     outcome_class,
+    trial_runtime_seconds,
 )
 from ge_core.harbor.attempt_outcome import NO_ANSWER, REFUSAL, SCORE_REASON_KEY
 from ge_core.models.trial import RewardStatus
@@ -311,7 +312,6 @@ def _family_jobs(scope: Sequence[UUID] | None, family_tasks: sa.Select[Any]) -> 
 def _trial_detail(org: str, name: str, scope: Sequence[UUID] | None) -> sa.Select[Any]:
     """Every harbor trial of the family. Eligibility is joined once per job.
     Joined to the round rows in the same statement, not issued beside them."""
-    duration = sa.extract("epoch", Trial.finished_at - Trial.started_at)
     return (
         sa.select(
             Trial.trial_id,
@@ -330,7 +330,7 @@ def _trial_detail(org: str, name: str, scope: Sequence[UUID] | None) -> sa.Selec
             Trial.artifacts_digest,
             JobSubmission.output_dir,
             JobSubmission.failure_reason,
-            sa.cast(duration, sa.Float).label("runtime_seconds"),
+            sa.cast(trial_runtime_seconds(), sa.Float).label("runtime_seconds"),
             authoritative_trial(Trial).label("authoritative"),
             counted_trial(Trial).label("counted"),
             outcome_class(

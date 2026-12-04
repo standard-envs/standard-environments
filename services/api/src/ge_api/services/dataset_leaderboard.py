@@ -71,6 +71,7 @@ from ge_api.services.trial_policy import (
     complete_grade,
     completed_graded_run,
     counted_trial,
+    trial_runtime_seconds,
 )
 from ge_api.services.visibility import (
     public_task_clause,
@@ -580,7 +581,7 @@ def _round_statement(
 ) -> sa.Select:
     """One outcome filter over a shared lineage, not yet named as a CTE.
     The drain always asks for sample order and run metrics."""
-    duration = sa.extract("epoch", Trial.finished_at - Trial.started_at)
+    duration = trial_runtime_seconds()
     roots = shared.roots
     agent_roots = shared.agent_roots
     agent_root_order = shared.agent_root_order
