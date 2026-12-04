@@ -7,10 +7,10 @@ import re
 SqlVal = str | tuple[str, ...]
 
 _TOP_LEVEL_DML = re.compile(
-    r"^\s*(?:(?:INSERT|UPDATE|DELETE|MERGE|TRUNCATE|COPY|DO|CALL"
-    r"|REFRESH\s+MATERIALIZED)\b"
-    r"|CREATE\s+(?:TEMP(?:ORARY)?\s+|UNLOGGED\s+)?TABLE\b.*\bAS\s+\(*\s*"
-    r"(?:SELECT|WITH|VALUES|TABLE)\b"
+    r"^\s*(?:(?:INSERT|UPDATE|DELETE|MERGE|TRUNCATE|COPY|DO|CALL|CLUSTER"
+    r"|VACUUM\s+FULL|REFRESH\s+MATERIALIZED)\b"
+    r"|CREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?(?:TEMP(?:ORARY)?\s+|UNLOGGED\s+)?TABLE\b"
+    r".*\bAS\s+\(*\s*(?:SELECT|WITH|VALUES|TABLE)\b"
     r"|ALTER\s+TABLE\b.*\bUSING\b"
     r"|SELECT\b.*(?:\bINTO\b|\b[A-Za-z_]\w*\s*\()"
     r"|EXPLAIN\b.*\bANALYZE\b"

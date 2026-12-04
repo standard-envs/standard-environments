@@ -6,6 +6,7 @@ import ast
 import io
 import re
 import tokenize
+import warnings
 from collections.abc import Iterator
 
 from migration_dml_guard_sql import (
@@ -17,9 +18,24 @@ from migration_dml_guard_sql import (
 SqlEnv = dict[str, SqlVal]
 
 _BOUNDED_COMMENT = re.compile(r"^#\s*bounded:\s*\S", re.IGNORECASE)
-_CHECKED_METHODS = frozenset(
-    {"execute", "exec_driver_sql", "bulk_insert", "scalar", "scalars"}
+_ALWAYS_BOUNDED_METHODS = frozenset(
+    {
+        "bulk_insert",
+        "executemany",
+        "copy_expert",
+        "copy_from",
+        "copy_to",
+        "executescript",
+        "bulk_insert_mappings",
+        "bulk_update_mappings",
+    }
 )
+_CHECKED_METHODS = _ALWAYS_BOUNDED_METHODS | {
+    "execute",
+    "exec_driver_sql",
+    "scalar",
+    "scalars",
+}
 
 
 def _bounded_comment_lines(source: str) -> set[int]:
@@ -353,7 +369,9 @@ def _imported_local_names(stmt: ast.Import | ast.ImportFrom) -> list[str]:
     """Return local names bound by an `import` or `from ... import ...` statement."""
     if isinstance(stmt, ast.Import):
         return [alias.asname or alias.name.split(".")[0] for alias in stmt.names]
-    return [alias.asname or alias.name for alias in stmt.names if alias.name != "*"]
+    if any(alias.name == "*" for alias in stmt.names):
+        return [*_CHECKED_METHODS]
+    return [alias.asname or alias.name for alias in stmt.names]
 
 
 def _import_from_aliases(stmt: ast.ImportFrom) -> dict[str, str]:
@@ -361,6 +379,8 @@ def _import_from_aliases(stmt: ast.ImportFrom) -> dict[str, str]:
     mod = stmt.module or ""
     if mod not in {"alembic.op", "sqlalchemy"} and not mod.endswith(".op"):
         return {}
+    if any(alias.name == "*" for alias in stmt.names):
+        return {name: name for name in _CHECKED_METHODS}
     return {
         alias.asname or alias.name: alias.name
         for alias in stmt.names
@@ -438,11 +458,16 @@ def _exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
 
 
 def _checked_call_method(call: ast.Call, aliases: dict[str, str]) -> str | None:
-    """Return checked DB method called directly or via alias, else None."""
+    """Return checked DB method called directly, aliased, or escaped as an arg."""
     method = _exec_alias_method(call.func, aliases)
     if method in {"scalar", "scalars"} and not call.args and not call.keywords:
         return None
-    return method
+    if method is not None:
+        return method
+    for arg in (*call.args, *(kw.value for kw in call.keywords)):
+        if escaped := _exec_alias_method(arg, aliases):
+            return escaped
+    return None
 
 
 def _merge_aliases(dst: dict[str, str], src: dict[str, str]) -> None:
@@ -666,7 +691,9 @@ def _global_decl_names(tree: ast.AST) -> set[str]:
 
 def migration_dml_violations(source: str, filename: str) -> list[str]:
     """Return violations: `while` loops or unmarked/unresolvable DB DML calls."""
-    tree = ast.parse(source)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SyntaxWarning)
+        tree = ast.parse(source)
     source_lines = source.splitlines()
     bounded_lines = _bounded_comment_lines(source)
     line_counts = _file_checked_call_line_counts(tree)
@@ -687,7 +714,10 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
             and (method := _checked_call_method(node, aliases)) is not None
         ]
         for call, method, shadows in checked:
-            if method == "bulk_insert":
+            if (
+                method in _ALWAYS_BOUNDED_METHODS
+                or _exec_alias_method(call.func, aliases) is None
+            ):
                 needs_marker = True
             else:
                 call_env = (

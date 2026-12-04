@@ -463,6 +463,23 @@ def test_dml_guard_rejects_unbounded_dml_and_while_loops() -> None:
         "    else:\n"
         "        op.execute(sql)\n"
     )
+    star_import_op = (
+        'from alembic.op import *\ndef upgrade():\n    execute("DELETE FROM t")\n'
+    )
+    executemany_dml = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    op.get_bind().connection.cursor().executemany("UPDATE t SET x=%s", rows)\n'
+    )
+    partial_sink = (
+        "from functools import partial\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    partial(op.execute, "DELETE FROM t")()\n'
+    )
+    cluster_ddl = (
+        'from alembic import op\ndef upgrade():\n    op.execute("CLUSTER items")\n'
+    )
     for bad in (
         unmarked,
         const_dml,
@@ -537,6 +554,10 @@ def test_dml_guard_rejects_unbounded_dml_and_while_loops() -> None:
         direct_import_op,
         match_pattern_shadow,
         for_else_shadow,
+        star_import_op,
+        executemany_dml,
+        partial_sink,
+        cluster_ddl,
     ):
         assert len(migration_dml_violations(bad, "m.py")) == 1
     assert len(migration_dml_violations(shared_line, "m.py")) == 2

@@ -5,3 +5,10 @@
   status: pass
   method: "Re-read services/api/tests/test_migration_dml_guard.py, migration_dml_guard_support.py, migration_dml_guard_sql.py, and migration_dml_guard_allowlist.py; added covers entries and ran ruff, mypy, and pytest (--durations=0, 7 passed)."
   details: "Document split migration_dml_guard_sql.py and migration_dml_guard_allowlist.py in approved-database-migrations.md"
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "antigravity/migration-dml-guard-followup"
+  at: "2026-12-04T22:27:18.027285Z"
+  kind: reread
+  status: pass
+  method: "Re-read test_migration_dml_guard.py, migration_dml_guard_support.py, migration_dml_guard_sql.py, and migration_dml_guard_allowlist.py after /review high fixes (star import, always-bounded methods, sink arg escapes, CLUSTER/VACUUM FULL); ran ruff, mypy, and pytest (--durations=0, 7 passed)."
+  details: "Document CLUSTER, VACUUM FULL, GLOBAL/LOCAL TEMP, batch methods, and sink-escape checks in approved-database-migrations.md"
