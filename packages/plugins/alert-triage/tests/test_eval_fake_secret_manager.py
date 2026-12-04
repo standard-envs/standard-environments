@@ -329,3 +329,52 @@ def test_a_call_the_plugin_never_makes_is_refused_and_logged_by_its_path(wired):
 
     assert wired.fake.answer(call).status == 404
     assert wired.logged()[0]["method"] == "unknown" and wired.logged()[0]["path"].endswith("/secrets")
+
+
+def test_numbered_versions_return_that_version_and_missing_or_invalid_versions_are_refused(wired):
+    """SM4: `versions/1:access` returns version 1 even after adding version 2; missing is 404, invalid is 400."""
+    with wired.store(WIDE) as secrets:
+        secrets.add_version(store.GMAIL_TOKEN_SECRET, "1//second-refresh")
+    base = f"/v1/projects/{PROJECT}/secrets/{store.GMAIL_TOKEN_SECRET}/versions"
+    headers = {"authorization": f"Bearer {WIDE}"}
+
+    first = wired.fake.answer(Call("GET", "secretmanager.googleapis.com", f"{base}/1:access", headers, b""))
+    second = wired.fake.answer(Call("GET", "secretmanager.googleapis.com", f"{base}/2:access", headers, b""))
+    missing = wired.fake.answer(Call("GET", "secretmanager.googleapis.com", f"{base}/9:access", headers, b""))
+    zero = wired.fake.answer(Call("GET", "secretmanager.googleapis.com", f"{base}/0:access", headers, b""))
+    bogus = wired.fake.answer(Call("GET", "secretmanager.googleapis.com", f"{base}/abc:access", headers, b""))
+
+    assert first.status == 200
+    assert first.body["name"].endswith("/versions/1")
+    assert base64.b64decode(first.body["payload"]["data"]).decode() == "1//old-refresh"
+    assert second.status == 200
+    assert second.body["name"].endswith("/versions/2")
+    assert base64.b64decode(second.body["payload"]["data"]).decode() == "1//second-refresh"
+    assert missing.status == 404 and "version 9" in missing.body["error"]["message"]
+    assert zero.status == 400 and bogus.status == 400
+    assert [(line["method"], line.get("version"), line["status"]) for line in wired.logged()[-5:]] == [
+        ("access", 1, 200),
+        ("access", 2, 200),
+        ("access", None, 404),
+        ("access", None, 400),
+        ("access", None, 400),
+    ]
+
+
+def test_wrong_scope_token_gets_403_access_token_scope_insufficient(tmp_path):
+    """A live token lacking `cloud-platform` gets Google's 403 ErrorInfo reason on access and addVersion."""
+    tokens = sign_in.GoogleSignIn(
+        Log(tmp_path / "sign-in.jsonl"), clients={}, refresh_tokens={}, service_accounts={}, minters={}
+    )
+    wired = Wired(tmp_path, holder=tokens.holder)
+    wrong = tokens.issue("wide", ["https://www.googleapis.com/auth/gmail.modify"])
+    headers = {"authorization": f"Bearer {wrong}"}
+    add_path = f"/v1/projects/{PROJECT}/secrets/{store.GMAIL_TOKEN_SECRET}:addVersion"
+
+    for call in (
+        Call("GET", "secretmanager.googleapis.com", ACCESS_PATH, headers, b""),
+        Call("POST", "secretmanager.googleapis.com", add_path, headers, b'{"payload":{"data":"YQ=="}}'),
+    ):
+        refused = wired.fake.answer(call)
+        assert (refused.status, refused.body["error"]["status"]) == (403, "PERMISSION_DENIED")
+        assert refused.body["error"]["details"][0]["reason"] == "ACCESS_TOKEN_SCOPE_INSUFFICIENT"

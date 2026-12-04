@@ -11,6 +11,7 @@ from at_support import world_module
 
 Call, Log = world_module("exchange").Call, world_module("exchange").Log
 FakeErrorReporting = world_module("fake_error_reporting").ErrorReporting
+sign_in = world_module("fake_google_sign_in")
 
 PROJECT = "example-project"
 HOST = "clouderrorreporting.googleapis.com"
@@ -267,3 +268,70 @@ def test_a_seeded_event_with_no_event_time_fails_when_the_fake_is_built(tmp_path
             groups=[{"name": GROUP, "groupId": "abc123"}],
             events={GROUP: [row]},
         )
+
+
+def test_the_reader_and_writer_tokens_check_documented_scopes_and_return_403_on_wrong_scope(tmp_path):
+    """E1: documented scopes pass, wrong scope is 403 ACCESS_TOKEN_SCOPE_INSUFFICIENT, other account is 401."""
+    tokens = sign_in.GoogleSignIn(
+        Log(tmp_path / "sign-in.jsonl"), clients={}, refresh_tokens={}, service_accounts={}, minters={}
+    )
+    reader_account = "alert-triage-reader@p.iam.gserviceaccount.com"
+    writer_account = "alert-triage-resolver@p.iam.gserviceaccount.com"
+    group = {
+        "name": GROUP,
+        "groupId": "abc123",
+        "resolutionStatus": "OPEN",
+        "trackingIssues": [{"url": "https://issue.test/1"}],
+    }
+    fake = FakeErrorReporting(
+        Log(tmp_path / "calls.jsonl"),
+        project=PROJECT,
+        holder=tokens.holder,
+        accounts=(reader_account,),
+        update_accounts=(writer_account,),
+        groups=[group],
+        events={GROUP: EVENTS},
+    )
+    accepted = (
+        "https://www.googleapis.com/auth/cloud-platform",
+        "https://www.googleapis.com/auth/stackdriver-integration",
+    )
+    put_body = json.dumps({**group, "resolutionStatus": "RESOLVED"}).encode()
+    for scope in accepted:
+        reader = tokens.issue(reader_account, [scope])
+        writer = tokens.issue(writer_account, [scope])
+        headers = {"authorization": f"Bearer {reader}"}
+        assert fake.answer(Call("GET", HOST, f"/v1beta1/projects/{PROJECT}/groupStats", headers, b"")).status == 200
+        assert (
+            fake.answer(Call("GET", HOST, f"/v1beta1/projects/{PROJECT}/events", headers, b"", "groupId=abc123")).status
+            == 200
+        )
+        assert fake.answer(Call("GET", HOST, f"/v1beta1/{GROUP}", headers, b"")).status == 200
+        assert fake.answer(Call("PUT", HOST, f"/v1beta1/{GROUP}", headers, put_body)).status == 403
+        assert (
+            fake.answer(Call("PUT", HOST, f"/v1beta1/{GROUP}", {"authorization": f"Bearer {writer}"}, put_body)).status
+            == 200
+        )
+
+    wrong_scope = tokens.issue(
+        reader_account,
+        ["https://www.googleapis.com/auth/monitoring.read", "https://www.googleapis.com/auth/logging.read"],
+    )
+    bad_headers = {"authorization": f"Bearer {wrong_scope}"}
+    for call in (
+        Call("GET", HOST, f"/v1beta1/projects/{PROJECT}/groupStats", bad_headers, b""),
+        Call("GET", HOST, f"/v1beta1/projects/{PROJECT}/events", bad_headers, b"", "groupId=abc123"),
+        Call("GET", HOST, f"/v1beta1/{GROUP}", bad_headers, b""),
+        Call("PUT", HOST, f"/v1beta1/{GROUP}", bad_headers, put_body),
+    ):
+        refused = fake.answer(call)
+        assert (refused.status, refused.body["error"]["status"]) == (403, "PERMISSION_DENIED")
+        assert refused.body["error"]["details"][0]["reason"] == "ACCESS_TOKEN_SCOPE_INSUFFICIENT"
+
+    job = tokens.issue("job@p.iam.gserviceaccount.com", ["https://www.googleapis.com/auth/cloud-platform"])
+    assert (
+        fake.answer(
+            Call("GET", HOST, f"/v1beta1/projects/{PROJECT}/groupStats", {"authorization": f"Bearer {job}"}, b"")
+        ).status
+        == 401
+    )

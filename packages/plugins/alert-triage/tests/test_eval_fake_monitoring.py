@@ -38,10 +38,20 @@ SERIES = recorded("wal-timeseries-2026-11-03.json")["timeSeries"] + MEMORY
 class Wired:
     """A fake Monitoring holding the recorded alerts and series, and the plugin's client talking to it."""
 
-    def __init__(self, tmp_path, authorized=lambda token: token == TOKEN) -> None:
+    def __init__(self, tmp_path, authorized=None, *, holder=None, accounts=None) -> None:
         """Seed the project with both recorded alert pages, the WAL series and the memory series."""
         self.log = Log(tmp_path / "sidecar" / "calls.jsonl", clock=lambda: NOW)
-        self.fake = FakeMonitoring(self.log, project=PROJECT, authorized=authorized, alerts=ALERTS, series=SERIES)
+        if authorized is None and holder is None:
+            authorized = lambda token: token == TOKEN  # noqa: E731
+        self.fake = FakeMonitoring(
+            self.log,
+            project=PROJECT,
+            authorized=authorized,
+            holder=holder,
+            accounts=accounts,
+            alerts=ALERTS,
+            series=SERIES,
+        )
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         """Hand the request to the fake as the sidecar's server will."""
@@ -263,16 +273,50 @@ def test_nothing_a_caller_does_changes_what_the_fake_holds(wired):
     assert wired.fake.state()["alerts"][0] == max(ALERTS, key=lambda alert: alert["openTime"])["name"]
 
 
+def test_the_recorded_presence_filter_refusal_matches_alerts_wal_byte_for_byte(wired):
+    """M4: `policy.displayName : "WAL"` returns the exact recorded 400 body from `alerts-wal.json`."""
+    answer = wired.get("alerts", {"filter": 'policy.displayName : "WAL"'})
+
+    assert (answer.status, answer.body) == (400, recorded("alerts-wal.json"))
+
+
+def test_a_presence_filter_on_another_field_formats_its_member_and_value(wired):
+    """Any non-label presence filter formats its own member path and value in the recorded template."""
+    answer = wired.get("alerts", {"filter": 'resource.type : "cloudsql"'})
+
+    assert answer.status == 400
+    message = answer.body["error"]["message"]
+    assert 'value: "resource"' in message and 'value: "type"' in message and 'values: "cloudsql"' in message
+    assert 'Presence filtering is only supported for "metric.labels" and "resource.labels".' in message
+
+
 def test_the_reader_token_the_sign_in_fake_mints_is_the_one_it_takes(tmp_path):
-    """Joined as the world will join them: a token with `monitoring.read` reads, the job's own does not."""
+    """Joined as the world joins them: documented scopes read, wrong scope is 403, another account is 401."""
     tokens = sign_in.GoogleSignIn(
         Log(tmp_path / "sign-in.jsonl"), clients={}, refresh_tokens={}, service_accounts={}, minters={}
     )
-    wired = Wired(tmp_path, authorized=lambda token: tokens.allows(token, READ))
-    reader = tokens.issue("alert-triage-reader@p.iam.gserviceaccount.com", [READ])
-    job = tokens.issue("job@p.iam.gserviceaccount.com", ["https://www.googleapis.com/auth/cloud-platform"])
+    reader_account = "alert-triage-reader@p.iam.gserviceaccount.com"
+    wired = Wired(tmp_path, holder=tokens.holder, accounts=(reader_account,))
+    accepted = (
+        "https://www.googleapis.com/auth/cloud-platform",
+        "https://www.googleapis.com/auth/monitoring",
+        READ,
+    )
+    series_query = {"filter": f'metric.type = "{WAL}"', "interval.endTime": "2026-11-04T00:00:00Z"}
+    for scope in accepted:
+        token = tokens.issue(reader_account, [scope])
+        assert wired.get("alerts", {}, header=f"Bearer {token}").status == 200
+        assert wired.get("timeSeries", series_query, header=f"Bearer {token}").status == 200
 
-    assert [wired.get("alerts", {}, header=f"Bearer {token}").status for token in (reader, job)] == [200, 401]
+    wrong_scope = tokens.issue(reader_account, ["https://www.googleapis.com/auth/logging.read"])
+    for kind, query in (("alerts", {}), ("timeSeries", series_query)):
+        refused = wired.get(kind, query, header=f"Bearer {wrong_scope}")
+        assert (refused.status, refused.body["error"]["status"]) == (403, "PERMISSION_DENIED")
+        assert refused.body["error"]["details"][0]["reason"] == "ACCESS_TOKEN_SCOPE_INSUFFICIENT"
+
+    job = tokens.issue("job@p.iam.gserviceaccount.com", ["https://www.googleapis.com/auth/cloud-platform"])
+    assert wired.get("alerts", {}, header=f"Bearer {job}").status == 401
+    assert wired.get("alerts", {}, header="Bearer ya29.stranger").status == 401
 
 
 def test_the_fake_answers_only_for_the_host_its_contract_names():

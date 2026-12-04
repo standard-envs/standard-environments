@@ -6,11 +6,11 @@ import json
 import re
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 #: What a credential may do to a repository's files.
 Access = Literal["none", "read", "write"]
@@ -70,6 +70,42 @@ def google_refusal(status: int, name: str, message: str, reason: str = "") -> An
     if reason:
         error["errors"] = [{"message": message, "domain": "global", "reason": reason}]
     return Answer(status, {"error": error})
+
+
+class Held(Protocol):
+    """Who holds an access token and with which scopes, as the sign-in fake's `holder` answers."""
+
+    @property
+    def account(self) -> str:
+        """The account the token was issued to."""
+        ...
+
+    @property
+    def scopes(self) -> tuple[str, ...]:
+        """The scopes the token carries."""
+        ...
+
+
+def scope_refusal() -> Answer:
+    """Google's 403 for a live token whose scopes do not include any accepted by the method."""
+    error: dict[str, Any] = {
+        "code": 403,
+        "message": "Request had insufficient authentication scopes.",
+        "status": "PERMISSION_DENIED",
+        "details": [
+            {
+                "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                "reason": "ACCESS_TOKEN_SCOPE_INSUFFICIENT",
+                "domain": "googleapis.com",
+            }
+        ],
+    }
+    return Answer(403, {"error": error})
+
+
+def has_scope(held: Held, accepted: Collection[str]) -> bool:
+    """Whether a live token carries at least one scope in `accepted`."""
+    return any(scope in held.scopes for scope in accepted)
 
 
 class Log:

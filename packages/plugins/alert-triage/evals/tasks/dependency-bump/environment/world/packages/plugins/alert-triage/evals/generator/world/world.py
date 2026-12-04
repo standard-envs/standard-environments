@@ -36,12 +36,8 @@ from server import Router
 PLUGIN = Path(__file__).resolve().parents[3]
 #: Terraform's list of the secrets the plugin-run job's account may read (`alert_triage_secrets`).
 GRANT = PLUGIN.parents[2] / "infra" / "control-plane" / "dev" / "alert_triage.tf"
-#: The scope each Google fake asks of a token, as the API it stands for does.
+#: The scope the Gmail fake asks of a mailbox token.
 GMAIL = "https://www.googleapis.com/auth/gmail.modify"
-MONITORING = "https://www.googleapis.com/auth/monitoring.read"
-LOGGING = "https://www.googleapis.com/auth/logging.read"
-#: Error Reporting's only documented OAuth scope; the reader account's IAM role is the bound.
-ERRORREPORTING = "https://www.googleapis.com/auth/cloud-platform"
 #: The world's one GitHub App and its installation; the plugin reads both from the App's secret.
 APP_ID, INSTALLATION = "1", 1
 #: What fills each secret a case names under `[world.secrets]`.
@@ -495,18 +491,17 @@ def build(case: Path, folder: Path, source: Path) -> World:
     monitoring = Monitoring(
         log,
         project=project,
-        authorized=lambda token: sign_in.allows(token, MONITORING, account=reader),
+        holder=sign_in.holder,
+        accounts=(reader,),
         alerts=alerts,
         series=[],
     )
-    logs = Logging(
-        log, project=project, authorized=lambda token: sign_in.allows(token, LOGGING, account=reader), entries=entries
-    )
+    logs = Logging(log, project=project, holder=sign_in.holder, accounts=(reader,), entries=entries)
     error_reports = ErrorReporting(
         log,
         project=project,
-        authorized=lambda token: sign_in.allows(token, ERRORREPORTING, account=reader),
-        update_authorized=lambda token: False,
+        holder=sign_in.holder,
+        accounts=(reader,),
         groups=error_groups,
         events=error_events,
     )

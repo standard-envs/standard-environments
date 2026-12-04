@@ -509,7 +509,7 @@ def test_the_error_reporting_case_serves_its_group(tmp_path):
     sign_in = world.fakes["google_sign_in"]
     token = sign_in.issue(
         f"{SETTINGS.reader_account}@{world.project}.iam.gserviceaccount.com",
-        [world_builder.ERRORREPORTING],
+        [CLOUD],
     )
     call = Call(
         "GET",
@@ -653,3 +653,59 @@ def test_the_test_leaf_says_it_is_a_servers_certificate(tmp_path):
     assert leaf.extensions.get_extension_for_class(x509.KeyUsage).value.digital_signature
     served = leaf.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
     assert x509.oid.ExtendedKeyUsageOID.SERVER_AUTH in served
+
+
+def test_the_built_world_accepts_cloud_platform_returns_403_for_wrong_scope_and_serves_secret_version_1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """M10/L7/E1/SM4 on a built world: cloud-platform passes, wrong scope gets 403, job stays 401, versions/1 works."""
+    monkeypatch.setattr(world_builder, "shallow_copy", lambda *_: None)
+    monkeypatch.setattr(world_builder, "put_on_top", lambda *_: None)
+    monkeypatch.setattr(world_builder, "pinned", lambda *_: {})
+    world = world_builder.build(CASE, tmp_path, REPO_ROOT)
+    sign_in = world.fakes["google_sign_in"]
+    reader_account = f"{SETTINGS.reader_account}@{world.project}.iam.gserviceaccount.com"
+    job_account = f"plugin-run@{world.project}.iam.gserviceaccount.com"
+
+    reader_cloud = sign_in.issue(reader_account, [CLOUD])
+    reader_log = sign_in.issue(reader_account, ["https://www.googleapis.com/auth/logging.read"])
+    reader_mon = sign_in.issue(reader_account, ["https://www.googleapis.com/auth/monitoring.read"])
+    job_cloud = sign_in.issue(job_account, [CLOUD])
+
+    mon_call = lambda t: Call(  # noqa: E731
+        "GET",
+        "monitoring.googleapis.com",
+        f"/v3/projects/{world.project}/alerts",
+        {"authorization": f"Bearer {t}"},
+        b"",
+    )
+    log_body = json.dumps({"resourceNames": [f"projects/{world.project}"]}).encode()
+    log_call = lambda t: Call(  # noqa: E731
+        "POST", "logging.googleapis.com", "/v2/entries:list", {"authorization": f"Bearer {t}"}, log_body
+    )
+    err_call = lambda t: Call(  # noqa: E731
+        "GET",
+        "clouderrorreporting.googleapis.com",
+        f"/v1beta1/projects/{world.project}/groupStats",
+        {"authorization": f"Bearer {t}"},
+        b"",
+    )
+    sm_path = f"/v1/projects/{world.project}/secrets/{store.SLACK_TOKEN_SECRET}/versions/1:access"
+    sm_call = Call("GET", "secretmanager.googleapis.com", sm_path, {"authorization": f"Bearer {job_cloud}"}, b"")
+
+    assert world.router.answer(mon_call(reader_cloud)).status == 200
+    assert world.router.answer(log_call(reader_cloud)).status == 200
+    assert world.router.answer(err_call(reader_cloud)).status == 200
+    assert world.router.answer(sm_call).status == 200
+
+    for refused in (
+        world.router.answer(mon_call(reader_log)),
+        world.router.answer(log_call(reader_mon)),
+        world.router.answer(err_call(reader_log)),
+    ):
+        assert refused.status == 403
+        assert refused.body["error"]["details"][0]["reason"] == "ACCESS_TOKEN_SCOPE_INSUFFICIENT"
+
+    assert world.router.answer(mon_call(job_cloud)).status == 401
+    assert world.router.answer(log_call(job_cloud)).status == 401
+    assert world.router.answer(err_call(job_cloud)).status == 401

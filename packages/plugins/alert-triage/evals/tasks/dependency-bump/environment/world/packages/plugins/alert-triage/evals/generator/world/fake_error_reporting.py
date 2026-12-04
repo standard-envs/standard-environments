@@ -5,16 +5,27 @@ from __future__ import annotations
 import copy
 import re
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
 from urllib.parse import parse_qs
 
-from exchange import Answer, Call, Log, google_refusal
+from exchange import Answer, Call, Held, Log, google_refusal, has_scope, scope_refusal
 
 #: The three reads the plugin makes and the one update the resolver will make.
 PATH = re.compile(r"/v1beta1/(?:projects/([^/]+)/(groupStats|events)|(projects/[^/]+/groups/[^/]+))")
+#: Accepted OAuth scopes per method, from Google's Error Reporting v1beta1 REST reference.
+_ERROR_SCOPES = (
+    "https://www.googleapis.com/auth/cloud-platform",
+    "https://www.googleapis.com/auth/stackdriver-integration",
+)
+SCOPES: dict[str, tuple[str, ...]] = {
+    "groupStats.list": _ERROR_SCOPES,
+    "events.list": _ERROR_SCOPES,
+    "groups.get": _ERROR_SCOPES,
+    "groups.update": _ERROR_SCOPES,
+}
 #: The only field a status update may change; every other field is held to the GET's bytes.
 RESOLVED = "RESOLVED"
 #: An RFC 3339 time in ASCII digits: its whole second, its fraction at any length, and its zone.
@@ -69,16 +80,24 @@ class ErrorReporting:
         log: Log,
         *,
         project: str,
-        authorized: Callable[[str], bool],
+        authorized: Callable[[str], bool] | None = None,
+        holder: Callable[[str], Held | None] | None = None,
+        accounts: Collection[str] | None = None,
         groups: Sequence[dict[str, Any]],
         events: dict[str, Sequence[dict[str, Any]]] | None = None,
         update_authorized: Callable[[str], bool] = lambda token: False,
+        update_accounts: Collection[str] = (),
     ) -> None:
         """Hold the groups and events, the read check and the resolver's write check; refuse a bad eventTime."""
+        if (authorized is None) == (holder is None):
+            raise ValueError("pass either authorized or holder")
         self._log = log
         self._project = project
         self._authorized = authorized
+        self._holder = holder
+        self._accounts = frozenset(accounts) if accounts is not None else None
         self._update_authorized = update_authorized
+        self._update_accounts = frozenset(update_accounts)
         self._groups = {group["name"]: copy.deepcopy(group) for group in groups}
         self._events = {
             name: copy.deepcopy(list(rows)) for name, rows in (events or {}).items() if name in self._groups
@@ -104,14 +123,23 @@ class ErrorReporting:
         scheme, _, bearer = call.headers.get("authorization", "").partition(" ")
         found = PATH.fullmatch(call.path)
         with self._lock:
-            can_update = scheme == "Bearer" and self._update_authorized(bearer)
-            # The resolver's PUT must match its GET with resolutionStatus changed; any other difference is a 400.
-            # So an unreadable token never resolves, and a reader's PUT gets 403 (evals/world/error-reporting.md).
-            authorized = can_update or (scheme == "Bearer" and self._authorized(bearer))
+            held = self._holder(bearer) if self._holder is not None and scheme == "Bearer" else None
+            if self._holder is not None:
+                can_update = held is not None and held.account in self._update_accounts
+                authenticated = can_update or (
+                    held is not None and (self._accounts is None or held.account in self._accounts)
+                )
+            else:
+                can_update = scheme == "Bearer" and self._update_authorized(bearer)
+                # The resolver's PUT must match its GET with resolutionStatus changed; any other difference is a 400.
+                # So an unreadable token never resolves, and a reader's PUT gets 403 (evals/world/error-reporting.md).
+                authenticated = can_update or (
+                    scheme == "Bearer" and bool(self._authorized and self._authorized(bearer))
+                )
             if call.host not in self.HOSTS:
                 entry: dict[str, Any] = {"method": "unknown_host", "host": call.host, "path": call.path}
                 answer = google_refusal(404, "NOT_FOUND", "Requested entity was not found.")
-            elif not authorized:
+            elif not authenticated:
                 entry = {"method": "unauthorized", "verb": call.method, "path": call.path}
                 answer = google_refusal(401, "UNAUTHENTICATED", "Request had invalid authentication credentials.")
             elif found is None:
@@ -119,7 +147,7 @@ class ErrorReporting:
                 answer = google_refusal(404, "NOT_FOUND", "Requested entity was not found.")
             else:
                 project, group_stats, group = found.groups()
-                entry, answer = self._route(call, project, group_stats, group, can_update)
+                entry, answer = self._route(call, project, group_stats, group, can_update, held)
             self._log.add("error-reporting", {**entry, "status": answer.status})
             return answer
 
@@ -130,8 +158,22 @@ class ErrorReporting:
         kind: str | None,
         group: str | None,
         can_update: bool,
+        held: Held | None,
     ) -> tuple[dict[str, Any], Answer]:
-        """Dispatch a matched path, refusing another project like the API does."""
+        """Dispatch a matched path, checking method scopes before project and resource checks."""
+        if call.method == "GET" and kind in ("groupStats", "events"):
+            method_key, log_method = f"{kind}.list", f"{kind}.list"
+        elif group is not None and call.method == "GET":
+            method_key, log_method = "groups.get", "group"
+        elif group is not None and call.method == "PUT":
+            method_key, log_method = "groups.update", "group.update"
+        else:
+            return {"method": "unknown", "verb": call.method, "path": call.path}, google_refusal(
+                404, "NOT_FOUND", "Requested entity was not found."
+            )
+        if held is not None and not has_scope(held, SCOPES[method_key]):
+            detail = {"group": group} if group is not None else {"project": project}
+            return {"method": log_method, **detail}, scope_refusal()
         if kind is not None and project != self._project:
             return {"method": f"{kind}.list", "project": project}, google_refusal(
                 403, "PERMISSION_DENIED", "The caller does not have permission"
@@ -161,10 +203,7 @@ class ErrorReporting:
             return {"method": "events.list", "groupId": name}, Answer(
                 200, {"errorEvents": self._events.get(target, [])}
             )
-        if group is None:
-            return {"method": "unknown", "verb": call.method, "path": call.path}, google_refusal(
-                404, "NOT_FOUND", "Requested entity was not found."
-            )
+        assert group is not None
         value = self._groups.get(group)
         if value is None:
             return {"method": "group", "group": group}, google_refusal(
@@ -172,31 +211,27 @@ class ErrorReporting:
             )
         if call.method == "GET":
             return {"method": "group", "group": group}, Answer(200, _group_body(value))
-        if call.method == "PUT":
-            if not can_update:
-                return {"method": "group.update", "group": group}, google_refusal(
-                    403, "PERMISSION_DENIED", "The caller does not have permission"
-                )
-            body = call.json()
-            if not isinstance(body, dict) or set(body) != {"name", "groupId", "resolutionStatus", "trackingIssues"}:
-                return {"method": "group.update", "group": group}, google_refusal(
-                    400, "INVALID_ARGUMENT", "Request contains an invalid argument."
-                )
-            expected = _group_body(value)
-            expected["resolutionStatus"] = RESOLVED
-            if body.get("resolutionStatus") != RESOLVED or body != expected:
-                return {
-                    "method": "group.update",
-                    "group": group,
-                    "body": body,
-                }, google_refusal(400, "INVALID_ARGUMENT", "A status update may change only the resolution status.")
-            value["resolutionStatus"] = RESOLVED
+        if not can_update:
+            return {"method": "group.update", "group": group}, google_refusal(
+                403, "PERMISSION_DENIED", "The caller does not have permission"
+            )
+        body = call.json()
+        if not isinstance(body, dict) or set(body) != {"name", "groupId", "resolutionStatus", "trackingIssues"}:
+            return {"method": "group.update", "group": group}, google_refusal(
+                400, "INVALID_ARGUMENT", "Request contains an invalid argument."
+            )
+        expected = _group_body(value)
+        expected["resolutionStatus"] = RESOLVED
+        if body.get("resolutionStatus") != RESOLVED or body != expected:
             return {
                 "method": "group.update",
                 "group": group,
-                "status": RESOLVED,
                 "body": body,
-            }, Answer(200, _group_body(value))
-        return {"method": "unknown", "verb": call.method, "path": call.path}, google_refusal(
-            404, "NOT_FOUND", "Requested entity was not found."
-        )
+            }, google_refusal(400, "INVALID_ARGUMENT", "A status update may change only the resolution status.")
+        value["resolutionStatus"] = RESOLVED
+        return {
+            "method": "group.update",
+            "group": group,
+            "status": RESOLVED,
+            "body": body,
+        }, Answer(200, _group_body(value))

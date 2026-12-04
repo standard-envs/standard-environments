@@ -4,14 +4,23 @@ from __future__ import annotations
 
 import copy
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from datetime import datetime
 from typing import Any
 
-from exchange import Answer, Call, Log, google_refusal
+from exchange import Answer, Call, Held, Log, google_refusal, has_scope, scope_refusal
 from logging_filter import Unparseable, compiled, instant
 
 ORDERS = {"timestamp asc": False, "timestamp desc": True}
+#: Accepted OAuth scopes per method, from Google's Cloud Logging v2 REST reference.
+SCOPES: dict[str, tuple[str, ...]] = {
+    "entries.list": (
+        "https://www.googleapis.com/auth/cloud-platform",
+        "https://www.googleapis.com/auth/cloud-platform.read-only",
+        "https://www.googleapis.com/auth/logging.admin",
+        "https://www.googleapis.com/auth/logging.read",
+    ),
+}
 
 
 def _stamped(entry: dict[str, Any]) -> tuple[datetime, int]:
@@ -38,13 +47,19 @@ class Logging:
         log: Log,
         *,
         project: str,
-        authorized: Callable[[str], bool],
+        authorized: Callable[[str], bool] | None = None,
+        holder: Callable[[str], Held | None] | None = None,
+        accounts: Collection[str] | None = None,
         entries: Sequence[dict[str, Any]],
     ) -> None:
         """Hold the project's entries as Logging's own JSON, oldest first, and the check of a read token."""
+        if (authorized is None) == (holder is None):
+            raise ValueError("pass either authorized or holder")
         self._log = log
         self._project = project
         self._authorized = authorized
+        self._holder = holder
+        self._accounts = frozenset(accounts) if accounts is not None else None
         self._entries = sorted(copy.deepcopy(list(entries)), key=_place)
         self._lock = threading.Lock()
 
@@ -56,16 +71,23 @@ class Logging:
         """Answer one read and log it; requests are logged in the order they arrive."""
         scheme, _, bearer = call.headers.get("authorization", "").partition(" ")
         with self._lock:
-            authorized = scheme == "Bearer" and self._authorized(bearer)
+            held = self._holder(bearer) if self._holder is not None and scheme == "Bearer" else None
+            if self._holder is not None:
+                authenticated = held is not None and (self._accounts is None or held.account in self._accounts)
+            else:
+                authenticated = scheme == "Bearer" and bool(self._authorized and self._authorized(bearer))
             if call.host not in self.HOSTS:
                 entry: dict[str, Any] = {"method": "unknown_host", "host": call.host, "path": call.path}
                 answer = google_refusal(404, "NOT_FOUND", "Requested entity was not found.")
-            elif not authorized:
+            elif not authenticated:
                 entry = {"method": "unauthorized", "verb": call.method, "path": call.path}
                 answer = google_refusal(401, "UNAUTHENTICATED", "Request had invalid authentication credentials.")
             elif (call.method, call.path) != ("POST", "/v2/entries:list"):
                 entry = {"method": "unknown", "verb": call.method, "path": call.path}
                 answer = google_refusal(404, "NOT_FOUND", "Requested entity was not found.")
+            elif held is not None and not has_scope(held, SCOPES["entries.list"]):
+                entry = {"method": "entries.list"}
+                answer = scope_refusal()
             else:
                 entry, answer = self._list(call.json())
             self._log.add("logging", {**entry, "status": answer.status})

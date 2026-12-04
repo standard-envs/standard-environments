@@ -5,16 +5,34 @@ from __future__ import annotations
 import copy
 import re
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from datetime import datetime
 from typing import Any
 from urllib.parse import parse_qs
 
-from exchange import Answer, Call, Log, google_refusal
+from exchange import Answer, Call, Held, Log, google_refusal, has_scope, scope_refusal
 
 PATH = re.compile(r"/v3/projects/([^/]+)/(alerts|timeSeries)")
 #: The one alerts filter the plugin sends; a fraction of a second is what the real API refused on 2026-11-05.
 OPENED = re.compile(r'open_time >= "(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)"', re.ASCII)
+#: Presence filter `<member> : <value>`, which Cloud Monitoring rejects outside `metric.labels`/`resource.labels`.
+PRESENCE = re.compile(
+    r'\s*([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\s*:\s*(?:"([^"]*)"|([A-Za-z0-9_-]+))\s*',
+    re.ASCII,
+)
+#: Accepted OAuth scopes per method, from Google's Cloud Monitoring v3 REST reference.
+SCOPES: dict[str, tuple[str, ...]] = {
+    "alerts.list": (
+        "https://www.googleapis.com/auth/cloud-platform",
+        "https://www.googleapis.com/auth/monitoring",
+        "https://www.googleapis.com/auth/monitoring.read",
+    ),
+    "timeSeries.list": (
+        "https://www.googleapis.com/auth/cloud-platform",
+        "https://www.googleapis.com/auth/monitoring",
+        "https://www.googleapis.com/auth/monitoring.read",
+    ),
+}
 #: One term of a time series filter: a selector, `=` and a quoted value, the one comparison of a
 #: string that Monitoring's filter grammar gives a metric or resource selector besides `:` and functions.
 TERM = re.compile(r'\s*((?:metric|resource)\.(?:type|labels?\.[A-Za-z_][A-Za-z0-9_]*))\s*=\s*"([^"]*)"', re.ASCII)
@@ -23,8 +41,27 @@ SEPARATOR = re.compile(r"\s+(?:AND\s+)?")
 #: The shape of an RFC 3339 time: a `T`, an optional fraction, and a zone.
 RFC3339 = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)", re.ASCII)
 
-#: The words of the real API's refusal of a fractional cutoff; the fake uses them for every request it cannot read.
+#: The words of the real API's refusal of a fractional cutoff; used for bad filters outside presence syntax.
 INVALID = google_refusal(400, "INVALID_ARGUMENT", "Request contains an invalid argument.")
+
+
+def _alerts_filter_error(text: str) -> Answer:
+    """The API's 400 for a bad alerts filter: recorded presence-filter text when `:` is used, else `INVALID`."""
+    if (found := PRESENCE.fullmatch(text)) is not None:
+        member = found[1]
+        value = found[2] if found[2] is not None else found[3]
+        if not member.startswith(("metric.labels.", "resource.labels.")):
+            parts = "".join(f'    expressions {{\n      value: "{part}"\n    }}\n' for part in member.split("."))
+            parsed = (
+                f"comparator: \t HAS\nlhs {{\n  member {{\n{parts}  }}\n}}\n"
+                f'rhs {{\n  phrase {{\n    values: "{value}"\n  }}\n}}\n'
+            )
+            message = (
+                f'Field filter had an invalid value of "{parsed}": '
+                'Presence filtering is only supported for "metric.labels" and "resource.labels".'
+            )
+            return google_refusal(400, "INVALID_ARGUMENT", message)
+    return INVALID
 
 
 def _moment(text: str | None) -> datetime | None:
@@ -74,14 +111,20 @@ class Monitoring:
         log: Log,
         *,
         project: str,
-        authorized: Callable[[str], bool],
+        authorized: Callable[[str], bool] | None = None,
+        holder: Callable[[str], Held | None] | None = None,
+        accounts: Collection[str] | None = None,
         alerts: Sequence[dict[str, Any]],
         series: Sequence[dict[str, Any]],
     ) -> None:
         """Hold the project's alerts and series as Monitoring's own JSON, and the check of a read token."""
+        if (authorized is None) == (holder is None):
+            raise ValueError("pass either authorized or holder")
         self._log = log
         self._project = project
         self._authorized = authorized
+        self._holder = holder
+        self._accounts = frozenset(accounts) if accounts is not None else None
         self._alerts = sorted(copy.deepcopy(list(alerts)), key=_opened, reverse=True)
         self._series = copy.deepcopy(list(series))
         for series_ in self._series:
@@ -101,16 +144,23 @@ class Monitoring:
         scheme, _, bearer = call.headers.get("authorization", "").partition(" ")
         found = PATH.fullmatch(call.path)
         with self._lock:
-            authorized = scheme == "Bearer" and self._authorized(bearer)
+            held = self._holder(bearer) if self._holder is not None and scheme == "Bearer" else None
+            if self._holder is not None:
+                authenticated = held is not None and (self._accounts is None or held.account in self._accounts)
+            else:
+                authenticated = scheme == "Bearer" and bool(self._authorized and self._authorized(bearer))
             if call.host not in self.HOSTS:
                 entry: dict[str, Any] = {"method": "unknown_host", "host": call.host, "path": call.path}
                 answer = google_refusal(404, "NOT_FOUND", "Requested entity was not found.")
-            elif not authorized:
+            elif not authenticated:
                 entry = {"method": "unauthorized", "verb": call.method, "path": call.path}
                 answer = google_refusal(401, "UNAUTHENTICATED", "Request had invalid authentication credentials.")
             elif call.method != "GET" or found is None:
                 entry = {"method": "unknown", "verb": call.method, "path": call.path}
                 answer = google_refusal(404, "NOT_FOUND", "Requested entity was not found.")
+            elif held is not None and not has_scope(held, SCOPES[f"{found[2]}.list"]):
+                entry = {"method": f"{found[2]}.list", "project": found[1]}
+                answer = scope_refusal()
             elif found[1] != self._project:
                 entry = {"method": f"{found[2]}.list", "project": found[1]}
                 answer = google_refusal(403, "PERMISSION_DENIED", "The caller does not have permission")
@@ -126,7 +176,7 @@ class Monitoring:
         entry: dict[str, Any] = {"method": "alerts.list", "filter": text}
         cutoff = OPENED.fullmatch(text) if text is not None else None
         if text is not None and cutoff is None:
-            return entry, INVALID
+            return entry, _alerts_filter_error(text)
         since = _moment(cutoff[1]) if cutoff else None
         if cutoff is not None and since is None:
             return entry, INVALID

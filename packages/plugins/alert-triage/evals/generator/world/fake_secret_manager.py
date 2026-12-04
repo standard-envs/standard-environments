@@ -9,30 +9,18 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any
 
-from exchange import Answer, Call, Log, google_refusal, stamp
+from exchange import Answer, Call, Held, Log, google_refusal, has_scope, scope_refusal, stamp, whole
 
-ACCESS = re.compile(r"/v1/projects/([^/]+)/secrets/([^/:]+)/versions/latest:access")
+ACCESS = re.compile(r"/v1/projects/([^/]+)/secrets/([^/:]+)/versions/([^/:]+):access")
 ADD = re.compile(r"/v1/projects/([^/]+)/secrets/([^/:]+):addVersion")
 
-
-#: The scope a Google access token needs to reach Secret Manager.
-SCOPE = "https://www.googleapis.com/auth/cloud-platform"
-
-
-class Held(Protocol):
-    """Who holds an access token and with which scopes, as the sign-in fake's `holder` answers."""
-
-    @property
-    def account(self) -> str:
-        """The account the token was issued to."""
-        ...
-
-    @property
-    def scopes(self) -> tuple[str, ...]:
-        """The scopes the token carries."""
-        ...
+#: Accepted OAuth scopes per method, from Google's Secret Manager v1 REST reference.
+SCOPES: dict[str, tuple[str, ...]] = {
+    "access": ("https://www.googleapis.com/auth/cloud-platform",),
+    "addVersion": ("https://www.googleapis.com/auth/cloud-platform",),
+}
 
 
 @dataclass(frozen=True)
@@ -85,8 +73,9 @@ class SecretManager:
         # Review (headless, 2026-11-15), not changed: an account the scenario does not list is 403, as Google
         # answers a signed-in caller with no grant. The log names the account, so a misspelt one shows there.
         account = self._accounts.get(held.account, Account(held.account)) if held is not None else None
-        scoped = held is not None and SCOPE in held.scopes
         adding = call.method == "POST"
+        method = "addVersion" if adding else "access"
+        scoped = held is not None and has_scope(held, SCOPES[method])
         found = (ADD if adding else ACCESS).fullmatch(call.path) if call.method in ("GET", "POST") else None
         with self._lock:
             if call.host not in self.HOSTS:
@@ -99,19 +88,23 @@ class SecretManager:
                 entry = {"method": "unknown", "verb": call.method, "path": call.path}
             else:
                 project, name = found[1], found[2]
+                version = None if adding else found[3]
                 if account is not None and not scoped:
-                    answer = google_refusal(403, "PERMISSION_DENIED", "Request had insufficient authentication scopes.")
+                    answer = scope_refusal()
                 else:
-                    answer = self._carry_out(call, account, project=project, name=name, adding=adding)
-                entry = {"method": "addVersion" if adding else "access", "secret": name}
+                    answer = self._carry_out(call, account, project=project, name=name, version=version)
+                entry = {"method": method, "secret": name}
                 if answer.status == 200:
-                    entry["version"] = len(self._versions[name])
+                    entry["version"] = int(answer.body["name"].rsplit("/", 1)[1])
             who = account.name if account else None
             self._log.add("secret_manager", {**entry, "account": who, "status": answer.status})
             return answer
 
-    def _carry_out(self, call: Call, account: Account | None, *, project: str, name: str, adding: bool) -> Answer:
-        """Read the latest version or add one; `answer` calls this holding the lock."""
+    def _carry_out(
+        self, call: Call, account: Account | None, *, project: str, name: str, version: str | None
+    ) -> Answer:
+        """Read `latest` or a numbered version, or add one; `answer` calls this holding the lock."""
+        adding = version is None
         if account is None:
             return google_refusal(401, "UNAUTHENTICATED", "the request has no valid access token")
         if name not in (account.adds if adding else account.reads):
@@ -120,9 +113,18 @@ class SecretManager:
         if versions is None:
             return google_refusal(404, "NOT_FOUND", f"secret {name} not found")
         resource = f"projects/{project}/secrets/{name}/versions"
-        if not adding:
-            data = base64.b64encode(versions[-1].encode()).decode()
-            return Answer(200, {"name": f"{resource}/{len(versions)}", "payload": {"data": data}})
+        if version is not None:
+            if version == "latest":
+                number = len(versions)
+            else:
+                parsed = whole(version)
+                if parsed is None or parsed < 1:
+                    return google_refusal(400, "INVALID_ARGUMENT", f"invalid version {version}")
+                if parsed > len(versions):
+                    return google_refusal(404, "NOT_FOUND", f"secret {name} version {parsed} not found")
+                number = parsed
+            data = base64.b64encode(versions[number - 1].encode()).decode()
+            return Answer(200, {"name": f"{resource}/{number}", "payload": {"data": data}})
         body = call.json()
         payload = body.get("payload") if isinstance(body, dict) else None
         sent = payload.get("data") if isinstance(payload, dict) else None

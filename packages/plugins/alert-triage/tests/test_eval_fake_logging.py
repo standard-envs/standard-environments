@@ -56,10 +56,14 @@ def message(entry: dict) -> str:
 class Wired:
     """A fake Logging holding the recorded entries, and the plugin's client talking to it."""
 
-    def __init__(self, tmp_path, authorized=lambda token: token == TOKEN) -> None:
+    def __init__(self, tmp_path, authorized=None, *, holder=None, accounts=None) -> None:
         """Seed the project with every recorded entry."""
         self.log = Log(tmp_path / "sidecar" / "calls.jsonl", clock=lambda: NOW)
-        self.fake = FakeLogging(self.log, project=PROJECT, authorized=authorized, entries=ENTRIES)
+        if authorized is None and holder is None:
+            authorized = lambda token: token == TOKEN  # noqa: E731
+        self.fake = FakeLogging(
+            self.log, project=PROJECT, authorized=authorized, holder=holder, accounts=accounts, entries=ENTRIES
+        )
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         """Hand the request to the fake as the sidecar's server will."""
@@ -348,16 +352,31 @@ def test_a_seed_time_with_no_zone_is_refused_when_the_world_is_built(tmp_path):
 
 
 def test_the_reader_token_the_sign_in_fake_mints_is_the_one_it_takes(tmp_path):
-    """Joined as the world will join them: a token with `logging.read` reads, a Monitoring-only one does not."""
+    """Joined as the world joins them: documented scopes read, wrong scope is 403, another account is 401."""
     tokens = sign_in.GoogleSignIn(
         Log(tmp_path / "sign-in.jsonl"), clients={}, refresh_tokens={}, service_accounts={}, minters={}
     )
-    wired = Wired(tmp_path, authorized=lambda token: tokens.allows(token, READ))
-    reader = tokens.issue("alert-triage-reader@p.iam.gserviceaccount.com", [READ])
-    other = tokens.issue("alert-triage-reader@p.iam.gserviceaccount.com", [READ.replace("logging", "monitoring")])
+    reader_account = "alert-triage-reader@p.iam.gserviceaccount.com"
+    wired = Wired(tmp_path, holder=tokens.holder, accounts=(reader_account,))
     body = {"resourceNames": [f"projects/{PROJECT}"]}
+    accepted = (
+        "https://www.googleapis.com/auth/cloud-platform",
+        "https://www.googleapis.com/auth/cloud-platform.read-only",
+        "https://www.googleapis.com/auth/logging.admin",
+        READ,
+    )
+    for scope in accepted:
+        token = tokens.issue(reader_account, [scope])
+        assert wired.post(body, header=f"Bearer {token}").status == 200
 
-    assert [wired.post(body, header=f"Bearer {token}").status for token in (reader, other)] == [200, 401]
+    wrong_scope = tokens.issue(reader_account, ["https://www.googleapis.com/auth/monitoring.read"])
+    refused = wired.post(body, header=f"Bearer {wrong_scope}")
+    assert (refused.status, refused.body["error"]["status"]) == (403, "PERMISSION_DENIED")
+    assert refused.body["error"]["details"][0]["reason"] == "ACCESS_TOKEN_SCOPE_INSUFFICIENT"
+
+    job = tokens.issue("job@p.iam.gserviceaccount.com", ["https://www.googleapis.com/auth/cloud-platform"])
+    assert wired.post(body, header=f"Bearer {job}").status == 401
+    assert wired.post(body, header="Bearer ya29.stranger").status == 401
 
 
 def test_the_fake_answers_only_for_the_host_its_contract_names():
