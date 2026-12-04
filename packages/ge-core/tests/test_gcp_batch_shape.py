@@ -14,6 +14,7 @@ from ge_core.gcp_batch.shape import (
     boot_disk_gb,
     declared_task,
     grader_boot_disk_gb,
+    room_mib,
     run_seconds,
     sized_like,
 )
@@ -2063,3 +2064,18 @@ def test_steps_inheriting_the_root_verifier_each_count_its_build():
         b'[[steps]]\nname = "one"\n[[steps]]\nname = "two"\n'
     )
     assert task.builds_verifier and task.verifier_build_sec == 2 * (900 + 3600)
+
+
+@pytest.mark.parametrize(
+    ("machine_type", "at_once", "room"),
+    [
+        ("e2-standard-4", 1, 14336),
+        ("e2-standard-4", 2, 7168),
+        ("n2-standard-8", 1, 30720),
+    ],
+)
+def test_each_trial_gets_the_type_s_memory_less_the_host_reserve(
+    machine_type: str, at_once: int, room: int
+) -> None:
+    """A trial's memory is the type's own less the 2 GiB host reserve, split evenly."""
+    assert room_mib(machine_type, at_once) == room

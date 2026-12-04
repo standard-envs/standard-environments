@@ -591,12 +591,21 @@ def sized_from_peak(
     # not, as before this PR, when trials at once each held their declared --cpus on
     # one shared VM. Equal weights share a busy VM's cores evenly; a hard split would
     # only throttle a trial while the others sit idle.
-    room = (type_memory_mib(sized) - HOST_RESERVE_MIB) // at_once
+    room = room_mib(sized, at_once)
     return (
         sized,
         vcpus if vcpus < cpus else None,
         room if room < memory_mib else None,
     )
+
+
+def room_mib(machine_type: str, at_once: int = 1) -> int:
+    """The memory each of *at_once* trials may hold on *machine_type*, once the host's
+    reserve is set aside."""
+    # Review note (STA-353 pre-push): a type under the reserve gives a negative room,
+    # but no caller passes one: `sized_from_peak` asks `sized_like` for the reserve
+    # too, and the alert-triage generator reads the Batch default, e2-standard-4.
+    return (type_memory_mib(machine_type) - HOST_RESERVE_MIB) // at_once
 
 
 def _positive(value: object) -> float | None:

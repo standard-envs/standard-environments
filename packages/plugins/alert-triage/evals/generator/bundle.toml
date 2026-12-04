@@ -35,11 +35,12 @@ packages = ["cryptography", "pyjwt"]
 user = "triage"
 home = "/home/triage"
 uid = 1000
-# Review (STA-191), not changed: these are what the trial asks the lane for (the Batch VM's shape, Harbor's container
-# size), copied from code-review's ge-d02 for parity, not a cap against an incident. E4's dry trial records the measured
-# numbers.
-cpus = 4
-memory_mb = 8192
+# main's CPUs and memory come from the Batch lane's default machine type (generate.py); this pins main to those
+# cores, as a quota alone left nproc at the host's count and sized the gate's workers to it (STA-353, 2026-12-03).
+# Review note (STA-353 pre-push): a host with fewer CPUs than `cpus` refused this task before the pin too, as
+# Docker 29 rejects a quota above the host's count ("range of CPUs is from 0.01 to N"); the other evals keep a
+# quota only because STA-353 measured the timeout here alone (its PR body names them).
+pin_cpus = true
 storage_mb = 20480
 # As both precedent tasks (benchmark-builder's change-of-mind, code-review's ge-d02) set it.
 build_timeout_sec = 1200

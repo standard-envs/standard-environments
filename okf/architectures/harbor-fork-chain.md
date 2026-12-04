@@ -201,6 +201,6 @@ Skill2Env was removed on 2026-11-21 (#2571), including its `skill2env` batch ima
 
 ## Pin move history
 
-Current pin: `fc9e98896a28c02b068eeb7bfdbdb874e13ff6a1` (`2026-12-02`, `harbor-patches#115` / `STA-170` -- a Docker folder download streams `tar` into the host with no archive copy on either disk, and a full disk no longer falls back to a whole copy while other pack failures still do, verified by `test_the_pin_streams_a_docker_folder_into_the_host_with_no_archive`, `test_the_pin_never_copies_a_folder_whole_after_a_full_disk` and `test_the_pin_still_copies_a_folder_whole_when_the_pack_fails_otherwise` in `packages/ge-core/tests/test_harbor_pin_artifacts.py`).
+Current pin: `be2359dee1be64d43eb6e6fe1acd1db6cde4e6ef` (`2026-12-03`, `harbor-patches#116` / `STA-353` -- a task's `[environment] pin_cpus = true` pins the Docker or Podman `main` service to `cpus` whole cores, which Harbor picks under a host-wide lock from the cores the fewest running containers hold, so `nproc` counts the limit and not the host, verified by `test_the_pin_pins_main_to_the_cpus_ge_gives_it` in `packages/ge-core/tests/test_harbor_pin_cpus.py`; the pin before it, `fc9e9889` from `harbor-patches#115`, streams a Docker folder download into the host, see [harbor-fork-pin-history.md](harbor-fork-pin-history.md)).
 
 Earlier dated pin-move narratives (2026-10-29 through 2026-12-02) live in [Harbor fork pin history](harbor-fork-pin-history.md).

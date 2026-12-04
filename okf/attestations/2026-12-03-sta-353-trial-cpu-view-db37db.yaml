@@ -1,0 +1,122 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-353-trial-cpu-view"
+  at: "2026-12-03T20:03:38.681575Z"
+  kind: reread
+  status: pass
+  method: "Read the generator bullet's new sizing sentence and its Open list against generate.py task_toml, bundle.toml [agent], shape.room_mib, GcpBatchSettings.machine_type and the regenerated tasks' task.toml; the rest of the note was not re-read."
+  details: "main's cpus and memory_mb come from the plugin lane's machine type, pin_cpus pins main to those cores; the Open list now names the disk size and the host's /proc/cpuinfo and /proc/meminfo."
+- note: "okf/schemas/task-toml.md"
+  by: "claude/sta-353-trial-cpu-view"
+  at: "2026-12-03T20:03:40.163137Z"
+  kind: reread
+  status: pass
+  method: "Read the Resources bullet against the pinned Harbor's EnvironmentConfig.pin_cpus and DockerEnvironment._cpus_to_pin/_cpus_pinned at be2359de; the rest of the note was not re-read."
+  details: "Names [environment].pin_cpus: off when unset, pins main to cpus whole cores on Docker and Podman."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/sta-353-trial-cpu-view"
+  at: "2026-12-03T20:03:41.774274Z"
+  kind: reread
+  status: pass
+  method: "Read the Current pin line against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml, uv.lock and test_harbor_pin.py; the rest of the note was not re-read."
+  details: "The current pin is be2359de (harbor-patches#116, STA-353)."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/sta-353-trial-cpu-view"
+  at: "2026-12-03T20:03:43.351144Z"
+  kind: reread
+  status: pass
+  method: "Read the new 2026-12-03 section against the fork diff fc9e9889..be2359de (docker.py, base.py _resource_limit_value), GE's guarded, pinned and source environments, the pyproject and uv.lock pins and test_the_pin_pins_main_to_the_cpus_ge_gives_it; earlier sections were not re-read."
+  details: "Adds the 2026-12-03 pin move for pinned CPUs."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-353-trial-cpu-view"
+  at: "2026-12-03T20:03:45.057988Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because docs_seed/task-format.json changed. Searched the note for task-format, cpus, memory_mb, resource limit, task.toml and table; no passage describes the task-format guide's resource rows. The rest of the note was not read."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-353-trial-cpu-view"
+  at: "2026-12-03T20:18:04.046130Z"
+  kind: reread
+  status: pass
+  method: "After the pre-push review, re-read the generator bullet's sizing sentence against generate.py task_toml (GcpBatchSettings class default), shape.sized_for and machine_types.sized_like, running sized_like for e2-standard-2, e2-standard-4, e2-standard-8 and n2-standard-8 lanes at 4 vCPUs and 16384 MiB (each gave its family's 4-vCPU standard type); the rest of the note was not re-read."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/sta-353-trial-cpu-view"
+  at: "2026-12-03T20:18:06.129933Z"
+  kind: reread
+  status: pass
+  method: "After the pre-push review, re-read the 2026-12-03 section's alert-triage bullet against generate.py task_toml, which reads GcpBatchSettings().machine_type, the Batch lane's class default; the rest of the note was not re-read."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/sta-353-trial-cpu-view"
+  at: "2026-12-03T20:19:06.246653Z"
+  kind: reread
+  status: pass
+  method: "After the noslop pass, re-read the #116 bullet's unset-field sentence against the pinned Harbor's EnvironmentConfig.pin_cpus description (unset is off and keeps dumped task.toml files unchanged); the rest of the note was not re-read."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/sta-353-trial-cpu-view"
+  at: "2026-12-03T21:47:00.982230Z"
+  kind: reread
+  status: pass
+  method: "Review round 2: re-read the 2026-12-03 section's test bullets against packages/ge-core/tests/test_harbor_pin_cpus.py (both tests, the pick and up lock checks) and HARBOR_READERS in scripts/run_touched_tests.py; the rest of the note was not re-read."
+  details: "The two CPU-pin tests moved to test_harbor_pin_cpus.py, a HARBOR_READERS row; the two-start test now fails if a start picks its cores or runs up without the host flock."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-353-trial-cpu-view"
+  at: "2026-12-03T21:47:02.362448Z"
+  kind: reread
+  status: pass
+  method: "Re-read the uv.lock HARBOR_READERS sentence against scripts/run_touched_tests.py (fifteen entries) and cli/tests/test_prepush_scope.py's lock-change test; the rest of the runbook was not re-read."
+  details: "HARBOR_READERS names fifteen; test_harbor_pin_cpus.py joined it for STA-353."
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-353-trial-cpu-view"
+  at: "2026-12-03T21:47:03.778774Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'Moving this repo's pin' (the reader count and the table) against HARBOR_READERS in scripts/run_touched_tests.py, fifteen entries, and the docstrings of test_harbor_pin_cpus.py's two tests; the rest of the runbook was not re-read."
+  details: "The hook runs fifteen readers on a uv.lock change; the table gains test_harbor_pin_cpus.py."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/sta-353-trial-cpu-view"
+  at: "2026-12-03T22:21:37.056857Z"
+  kind: reread
+  status: pass
+  method: "Review round 3: re-read the Current pin line against packages/ge-core/tests/test_harbor_pin_cpus.py, where test_the_pin_pins_main_to_the_cpus_ge_gives_it now lives; the rest of the note was not re-read."
+  details: "The current-pin note names test_harbor_pin_cpus.py instead of test_harbor_pin.py."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/sta-353-trial-cpu-view"
+  at: "2026-12-03T22:21:38.599869Z"
+  kind: reread
+  status: pass
+  method: "Review round 3: re-read the 2026-12-03 section's test bullets against the three tests in packages/ge-core/tests/test_harbor_pin_cpus.py and Harbor's _cpus_to_pin, which returns None when pin_cpus is unset; the rest of the note was not re-read."
+  details: "The bullet names the default-off test: a task without pin_cpus keeps its quota, gets no cpuset and reads no other container's cores."
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-353-trial-cpu-view"
+  at: "2026-12-03T22:21:40.317627Z"
+  kind: reread
+  status: pass
+  method: "Re-read the test_harbor_pin_cpus.py table row against the module's three test docstrings; the rest of the runbook was not re-read."
+  details: "The row adds the default-off failure: a task that leaves pin_cpus unset gets a cpuset."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/sta-353-trial-cpu-view"
+  at: "2026-12-03T22:56:31.643965Z"
+  kind: reread
+  status: pass
+  method: "Review round 4: re-read the 2026-12-03 section's test bullets against the five tests in packages/ge-core/tests/test_harbor_pin_cpus.py, Harbor's _cpus_to_pin and pick_cpuset, and the pin_cpus row of the in-app task-format guide; the rest of the note was not re-read."
+  details: "The bullet names the no-cpus warning test and the refusal test (fractional cpus, Windows host, more cores than the host)."
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-353-trial-cpu-view"
+  at: "2026-12-03T22:56:33.496053Z"
+  kind: reread
+  status: pass
+  method: "Re-read the test_harbor_pin_cpus.py table row against the module's five test docstrings; the rest of the runbook was not re-read."
+  details: "The row adds the no-cpus fallback and the three refusals."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/sta-353-trial-cpu-view"
+  at: "2026-12-03T23:44:47.708336Z"
+  kind: reread
+  status: pass
+  method: "Review round 5: re-read the 2026-12-03 section's test bullets against the six tests in packages/ge-core/tests/test_harbor_pin_cpus.py and Harbor's _pinned_cpusets (ps --quiet --no-trunc, then inspect of those ids); the rest of the note was not re-read."
+  details: "The bullet names the test that feeds the engine's ps and inspect answers through Harbor's _pinned_cpusets and checks the pick avoids those cores."
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-353-trial-cpu-view"
+  at: "2026-12-03T23:44:49.466993Z"
+  kind: reread
+  status: pass
+  method: "Re-read the test_harbor_pin_cpus.py table row against the module's six test docstrings; the rest of the runbook was not re-read."
+  details: "The row adds the pick reading running containers' cpusets from the engine."

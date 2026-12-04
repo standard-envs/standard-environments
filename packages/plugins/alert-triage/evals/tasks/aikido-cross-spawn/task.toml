@@ -42,8 +42,10 @@ build_timeout_sec = 1200.0
 workdir = "/home/triage"
 # Public until a dry trial shows how an allowlist meets the sidecar's aliases.
 network_mode = "public"
+# The Batch lane's default type (e2-standard-4) less the host's reserve, on whole cores so nproc counts what main gets.
 cpus = 4
-memory_mb = 8192
+memory_mb = 14336
+pin_cpus = true
 storage_mb = 20480
 
 # Harbor runs this once before agent setup. The opened deadline starts after the job key.

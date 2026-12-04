@@ -114,6 +114,23 @@ def test_each_task_carries_the_oracle_with_its_case_and_the_reviewers_model(
     assert config.solution.env == {"GE_SUBAGENT_REVIEWER_MODEL": "claude-sonnet-5-5"}
 
 
+@pytest.mark.parametrize("slug", TASKS)
+def test_main_takes_the_lane_vm_whole_and_pinned_to_its_cores(fresh_tasks: dict[str, Path], slug: str) -> None:
+    """`main` gets the Batch lane's default e2-standard-4: its 4 vCPUs as whole cores, and its 16 GiB less the host's
+    2 GiB, so `nproc` and the memory cgroup agree with the VM the trial runs on."""
+    config = TaskConfig.model_validate(tomllib.loads((fresh_tasks[slug] / "task.toml").read_text())).environment
+    assert (config.cpus, config.memory_mb, config.pin_cpus) == (4, 14336, True)
+
+
+def test_a_larger_lane_vm_sizes_main_to_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The size follows the default machine type, not a number copied into the bundle."""
+    monkeypatch.setattr(generate, "GcpBatchSettings", lambda: SimpleNamespace(machine_type="e2-standard-8"))
+    b = tomllib.loads(generate.BUNDLE.read_text())
+    case = tomllib.loads((CASE / "case.toml").read_text())
+    environment = tomllib.loads(generate.task_toml(b, generate.found(), case, SLUG))["environment"]
+    assert (environment["cpus"], environment["memory_mb"]) == (8, 30720)
+
+
 def test_start_sh_starts_the_gates_postgres_as_root_before_the_agent_is_ready() -> None:
     """`start.sh` runs as root: `start-test-postgres` runs there after the opening driver and before the file the
     healthcheck waits on, so the agent's own call in the gate setup finds the cluster up."""
