@@ -25,6 +25,7 @@ test("a footer-link declaration counts as a button's box only when it draws one"
     ["border: 1px solid rgb(0, 0, 0)", true],
     ["border-top: 2px solid hsl(0 0% 0%)", true],
     ["border: inherit", true],
+    ["background: #fff/**/0", true],
     ["border: initial", false],
     ["--footer-accent: var(--button-text)", false],
     ["color: var(--plain)", false],
@@ -69,6 +70,11 @@ test("a rule body splits into declarations at semicolons outside strings and cal
   assert.deepEqual(declarations('c\\6f ntent: var(--br\\61 nd); --x: "\\48 arbor"'), [
     ["content", "var(--brand)"],
     ["--x", '"\\48 arbor"'],
+  ]);
+  // A comment keeps the tokens on each side apart, as CSS reads them, so `1/**/px` is never the length `1px`.
+  assert.deepEqual(declarations("padding: 1/**/px; background: #fff/**/0"), [
+    ["padding", "1 px"],
+    ["background", "#fff 0"],
   ]);
   // A bracket or brace inside an unquoted `url()` is text, so it opens no block that would hide the declaration after it.
   assert.deepEqual(declarations("--icon: url(icon[.svg); padding: 4px; background: URL(x{y); content: 'Harbor'"), [

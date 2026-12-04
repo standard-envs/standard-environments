@@ -12,3 +12,10 @@
   status: pass
   method: "Reread the public site footer paragraph against landing/tests/footer-style.mjs at 71260b6863 plus this edit (styleRules with its inner stack and end-of-stylesheet close, nest, split, blockEnd, call, valueParts, inSomeState, withAttributes), and ran footer-style.test.mjs (19 pass); the rest of main-vm.md was not reread."
   details: "The braces sentence now says a rule's braces count only outside strings, comments, unquoted url() values, calls and [], and that a rule still open where the stylesheet ends is closed there as CSS does."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-347-footer-css-tokenizer"
+  at: "2026-12-04T15:56:06.215482Z"
+  kind: reread
+  status: pass
+  method: "Reread the public site footer paragraph against landing/tests/footer-style.mjs at 1c589a975b plus this edit (written, valueOf, declarations, drawsBox), and ran footer-style.test.mjs (20 pass); the rest of main-vm.md was not reread."
+  details: "Added that a comment keeps the values on each side apart, as CSS reads it, so background: #fff/**/0 gives a footer link a white box."

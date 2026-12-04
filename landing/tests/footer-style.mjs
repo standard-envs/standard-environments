@@ -52,7 +52,7 @@ function nameOf(token) {
 }
 
 /** Writes tokens back as CSS text with each name decoded, as `c\6f ntent` writes `content`; a string or unquoted `url()` keeps its
- * text as written, and comments are dropped. */
+ * text as written, and a comment becomes a space, which keeps the tokens on each side apart as CSS reads them. */
 function written(list) {
   return list.map(/** Writes one token. */ ([type, text, , , data]) => {
     if (type === TokenType.Ident) return data.value;
@@ -60,11 +60,11 @@ function written(list) {
     if (type === TokenType.AtKeyword) return `@${data.value}`;
     if (type === TokenType.Hash) return `#${data.value}`;
     if (type === TokenType.Dimension && text.includes("\\")) return `${data.value}${data.unit}`;
-    return type === TokenType.Comment ? "" : text;
+    return type === TokenType.Comment ? " " : text;
   }).join("");
 }
 
-/** Writes tokens as the lowercase, trimmed text `declarations()` returns, with names decoded and comments dropped. */
+/** Writes tokens as the lowercase, trimmed text `declarations()` returns, with names decoded and each comment written as a space. */
 function valueOf(list) {
   return written(list).trim().toLowerCase();
 }
@@ -234,7 +234,7 @@ function joins(texts, word) {
   return false;
 }
 
-/** Splits a rule body into `[property, value]` pairs, lowercased, with comments dropped, names decoded and `!important` cut. */
+/** Splits a rule body into `[property, value]` pairs, lowercased, with each comment written as a space, names decoded and `!important` cut. */
 export function declarations(body) {
   // A `;` ends a declaration only outside calls and blocks, and a string or `url()` is one token, so `content: "a;b"`,
   // `url(data:...;base64,...)`, `url(x{y)` and a custom property's `{ a; b }` stay whole.
@@ -389,6 +389,8 @@ function valueParts(value) {
 
 /** Tells whether a declaration draws a button's box: a custom property assignment, a property that renders text or a border shorthand drawing no line never does.
  * Otherwise a value `button` accepts does, as does a background, padding, border or border-style value unless each part is a zero length, none or clear. */
+// Review finding shown invalid: `drawsBox` reads no CSS grammar, so a value the browser drops, such as `padding: 1 px` or
+// `padding: banana`, still counts as a box. That over-match fails the test, where a grammar miss would let a button style pass.
 export function drawsBox([property, value], button) {
   // An assignment renders nothing and a text property draws no box; `button` follows an assignment to each property that reads it.
   if (property.startsWith("--") || TEXT.test(property)) return false;
