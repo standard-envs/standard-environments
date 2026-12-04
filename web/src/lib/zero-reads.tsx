@@ -13,6 +13,7 @@ import type { ZeroOwnPick, ZeroPluginCard, ZeroRolePick, ZeroSharedPick } from "
 import type { CampaignTask } from "@/data/campaigns-client";
 import type { StoredAttemptDocument, StoredMarkup, StoredMonthIndexEntry, StoredUsageMonth } from "@/data/compute-usage-stored";
 import type { DatasetPipelineDefinition, DatasetPipelineRun, DatasetPipelinePage, PipelinePageRequest } from "@/data/dataset-pipeline-client";
+import type { RunReadiness } from "@/data/dataset-client";
 import type { Role } from "@/contracts";
 import { API_BASE_URL } from "@/lib/api-base";
 import { useIdentity } from "@/lib/identity";
@@ -851,12 +852,21 @@ export function useZeroDatasetPipelineRuns(page: PipelinePageRequest, enabled: b
   return useZeroPipelinePage<DatasetPipelineRun>(page, enabled, openPipelineRuns, "datasetPipelines.runs");
 }
 
+/** One viewer-specific or operator-specific canonical task count override row. */
+export type ZeroCanonicalViewerCount = {
+  readonly key: string;
+  readonly runCount: number;
+  readonly gradedTrialCount: number;
+};
 /** One canonical benchmark member, as the replica's public projection carries it. */
 export type ZeroCanonicalMember = {
   datasetId: string; ordinal: number; taskId: string; taskDigest: string; org: string; name: string; title: string;
   domain?: string | null; category?: string | null; difficulty?: string | null; tags: string[]; appSlugs: string[];
   primaryDomainKey?: string | null; primaryCapabilityKey?: string | null; visibility: string; provenance: string;
   state: string; version: number; digest: string; forkedFromDigest?: string | null; createdAt: number; searchText: string;
+  signedInRunCount?: number; signedInGradedTrialCount?: number;
+  runReadiness?: RunReadiness | null;
+  viewerCounts?: readonly ZeroCanonicalViewerCount[];
 };
 /** One complete filtered member page, with its exact count and next ordinal cursor. */
 export type ZeroCanonicalMemberPage = { items: ZeroCanonicalMember[]; total: number; next: number | null };
@@ -892,8 +902,17 @@ function openCanonicalMemberPage(zero: Zero<Schema>, key: string): FileView {
     destroy() { countView.destroy(); rowsView.destroy(); },
   };
 }
-/** Keep the composed page unchanged across events. */
-const pickCanonicalMemberPage = (page: ZeroCanonicalMemberPage): ZeroCanonicalMemberPage => page;
+/** Copy related viewer-count rows into plain arrays before the composed replica page is torn down. */
+const pickCanonicalMemberPage = (page: ZeroCanonicalMemberPage): ZeroCanonicalMemberPage => {
+  const items: ZeroCanonicalMember[] = [];
+  for (const row of page.items) {
+    items.push({
+      ...row,
+      ...(row.viewerCounts ? { viewerCounts: [...row.viewerCounts] } : {}),
+    });
+  }
+  return { ...page, items };
+};
 /** One canonical benchmark member page from the replica, with REST left to answer when it cannot. */
 export function useZeroCanonicalMemberPage(query: ZeroCanonicalMemberQuery | undefined, enabled: boolean): ZeroCanonicalMemberPage | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   const key = query === undefined ? undefined : JSON.stringify(query);

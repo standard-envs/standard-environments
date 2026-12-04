@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent7/sta-307-pr-b"
+  at: "2026-12-04T04:56:03.032689Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because okf/architectures/zero-display-sync.md changed. Searched campaigns.md and zero-comparison-2026-10-20.md for canonicalBenchmarks, tasks/counts, and useCanonicalTaskPage with no matches; neither note was re-read."
+  details: "STA-307 PR B: zero-display-sync.md update for canonicalBenchmarks.tasks frontend switch."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent7/sta-307-pr-b"
+  at: "2026-12-04T04:56:03.032689Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because okf/architectures/zero-display-sync.md changed. Searched campaigns.md and zero-comparison-2026-10-20.md for canonicalBenchmarks, tasks/counts, and useCanonicalTaskPage with no matches; neither note was re-read."
+  details: "STA-307 PR B: zero-display-sync.md update for canonicalBenchmarks.tasks frontend switch."
