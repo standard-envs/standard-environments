@@ -34,3 +34,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by impact via packages/ge-core/src/ge_core/ports/runner.py (added optional JobSpec.organization_id). Searched dataset-loading-pipeline.md for JobSpec, submitted_by, organization_id, ge-organization, ge-user, BatchJobRequest, and account_for: 1 hit on JobSpec.gateway_credential_source (line 416), 0 hits on billing/organization fields. Rest of note not re-read."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "agent9"
+  at: "2026-12-04T01:52:21.732131Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by freshness via packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py (added optional organization_id pass-through onto GcpBatchHandle and BatchJobRequest). Searched adr-0004-two-vm-isolated-execution.md for organization_id, ge-organization, ge-user, USER_LABEL, ORGANIZATION_LABEL, submitted_by, and account_for: 0 hits; two-VM isolation decision unchanged. Rest of ADR not re-read."
