@@ -79,6 +79,38 @@ async def test_a_task_insert_row_still_projects_in_its_commit() -> None:
     drain.assert_awaited_once()
 
 
+async def test_mixed_own_rows_project_in_their_commit() -> None:
+    """One ordinary row prevents a mixed family's projection from being deferred."""
+    rows = [
+        Row(1, "org", "task", None, True, True, True),
+        Row(2, "org", "task", None, True, False, True),
+    ]
+    request, drain = await _project(rows, starter=True)
+
+    request.assert_not_called()
+    drain.assert_awaited_once()
+
+
+async def test_a_failed_row_is_not_projected_again_in_the_same_transaction() -> None:
+    """The inline drain receives the unfailed row, not the previously failed one."""
+    rows = [
+        Row(1, "org", "task", None, True, False, True),
+        Row(2, "org", "task", None, True, False, True),
+    ]
+    session = MagicMock(info={score_projection.FAILED_KEY: {1}})
+    session.flush = AsyncMock()
+    session.execute = AsyncMock(return_value=MagicMock(all=lambda: rows))
+    drain = AsyncMock()
+    with (
+        patch.object(score_projection, "can_drain", lambda: False),
+        patch.object(score_projection, "drain", drain),
+    ):
+        await score_projection.project_pending(session)
+
+    [projected] = drain.await_args.args[1]
+    assert projected.queue_id == 2
+
+
 async def test_an_older_ordinary_row_leaves_a_drain_only_commit_waiting() -> None:
     """A revoke whose family still has an older queued insert waits for the drain too:
     only the commit's own rows decide, since it holds the board-key lock."""
