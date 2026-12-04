@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -11,6 +11,9 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, Timestamp
+
+#: The two stored contexts, as the `context_known` check constraint allows them.
+VerdictContext = Literal["trial", "plugin"]
 
 
 class AgentVerdict(Base):
@@ -25,7 +28,7 @@ class AgentVerdict(Base):
         sa.Text, sa.ForeignKey("users.user_id", ondelete="CASCADE"), primary_key=True
     )
     #: `trial` reads the roster as a launch does; `plugin` as `plugin_picks=true`.
-    context: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    context: Mapped[VerdictContext] = mapped_column(sa.Text, primary_key=True)
     harness: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     #: The row's place in the roster REST returns.
     position: Mapped[int] = mapped_column(sa.Integer, nullable=False)

@@ -437,8 +437,11 @@ def _registry_read(age: timedelta) -> VerdictReads:
     )
 
 
-def _pass_factory(pending: list[tuple[str, Any]], ran: list[str]) -> Any:
-    """Fake sessions noting each statement's kind and answering *pending* viewers."""
+def _pass_factory(
+    pending: list[tuple[str, Any]], ran: list[str], next_at: datetime | None = None
+) -> Any:
+    """Fake sessions noting each statement's kind, answering *pending* viewers and
+    *next_at* as the earliest stored deadline."""
 
     @asynccontextmanager
     async def factory():
@@ -453,7 +456,7 @@ def _pass_factory(pending: list[tuple[str, Any]], ran: list[str]) -> Any:
             return result
 
         session.execute = execute
-        session.scalar = AsyncMock(return_value=None)
+        session.scalar = AsyncMock(return_value=next_at)
         session.commit = AsyncMock()
         yield session
 
@@ -484,6 +487,37 @@ async def test_a_registry_that_expires_during_the_pass_is_read_again(
     await rebuild_agent_verdicts(_pass_factory([("viewer", uuid4())], []), reads)
 
     assert len(built_from) == 1 and built_from[0] is fresh
+
+
+@pytest.mark.parametrize(
+    ("ahead", "wait"), [(timedelta(minutes=20), 1200.0), (-timedelta(minutes=1), 0.0)]
+)
+async def test_the_pass_waits_until_the_earliest_stored_deadline(
+    monkeypatch, ahead: timedelta, wait: float
+) -> None:
+    """The worker sleeps until the first viewer's stored `next_at`, and a deadline
+    already passed wakes it at once."""
+    _complete_discovery(monkeypatch)
+    fresh = _registry_read(timedelta(0))
+    sessions: list[Any] = []
+    factory = _pass_factory([], [], next_at=datetime.now(UTC) + ahead)
+
+    @asynccontextmanager
+    async def noting():
+        """Keep each fake session so its deadline query can be read back."""
+        async with factory() as session:
+            sessions.append(session)
+            yield session
+
+    async def reads():
+        """A fresh registry, so the pass settles."""
+        return fresh
+
+    waited = await rebuild_agent_verdicts(noting, reads)
+
+    assert waited is not None and wait - 5 <= waited <= wait
+    asked = sessions[-1].scalar.await_args.args[0]
+    assert "min(agent_verdict_viewers.next_at)" in str(asked)
 
 
 async def test_a_failed_registry_build_is_retried_through_the_backoff(
@@ -678,6 +712,41 @@ async def test_a_held_marker_writes_the_changes_and_clears_it(monkeypatch) -> No
     assert marker["dirty_version"] is None
     assert marker["next_at"] is None
     session.commit.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("key_expires", "deadline"),
+    [(None, timedelta(minutes=20)), (timedelta(minutes=5), timedelta(minutes=5))],
+)
+async def test_the_viewer_stores_its_first_live_probe_or_key_expiry(
+    monkeypatch, key_expires: timedelta | None, deadline: timedelta
+) -> None:
+    """The cleared marker keeps the moment its verdicts change with no write, so
+    the worker rebuilds the viewer then."""
+    _built_rows(monkeypatch, [VerdictRow("trial", "aider", 0, {"state": "available"})])
+    key = _credential(CredentialProvider.OPENROUTER, CredentialKind.API_KEY, 1)
+    key.expires_at = None if key_expires is None else NOW + key_expires
+    public = _endpoint(EndpointAccess.PUBLIC_URL, timedelta(minutes=10))
+
+    async def credentials(_session, *, user_id):
+        """The viewer's key."""
+        return [key]
+
+    async def endpoints(_session, *, user_id):
+        """The viewer's endpoint, probed ten minutes ago."""
+        return [public]
+
+    monkeypatch.setattr(rows_service, "list_credentials", credentials)
+    monkeypatch.setattr(rows_service, "list_endpoints", endpoints)
+    version = uuid4()
+    session = _rebuild_session(
+        "contributor", version, [("trial", "aider", 0, {"state": "available"})]
+    )
+
+    assert await rebuild_viewer(session, _reads(), "viewer", version, now=NOW)
+
+    (marker,) = [s for s in _statements(session) if isinstance(s, sa.Update)]
+    assert _params(marker)["next_at"] == NOW + deadline
 
 
 async def test_a_deleted_account_writes_nothing(monkeypatch) -> None:

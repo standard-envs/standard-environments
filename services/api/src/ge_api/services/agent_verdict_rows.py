@@ -11,7 +11,7 @@ from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -30,6 +30,7 @@ from ge_api.db.tables import (
     User,
     UserCredential,
 )
+from ge_api.db.tables.agent_verdicts import VerdictContext
 from ge_api.services.agents import list_agent_roster
 from ge_api.services.ask_consumer import (
     FIRST_BACKOFF_SECONDS,
@@ -64,8 +65,6 @@ from ge_core.ports.identity import Principal, Role
 logger = logging.getLogger(__name__)
 
 AGENT_VERDICT_SUBJECT = "queue:agent-verdicts"
-#: The two stored contexts, as the table's check constraint allows them.
-VerdictContext = Literal["trial", "plugin"]
 #: Each stored context and the `plugin_picks` its roster read passes.
 CONTEXTS: tuple[tuple[VerdictContext, bool], ...] = (("trial", False), ("plugin", True))
 #: The credential columns a deferred verdict reads; a change re-marks the owner.
