@@ -1,0 +1,77 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agy/sta-211-custom-members-zero"
+  at: "2026-12-04T16:33:12.210005Z"
+  kind: reread
+  status: pass
+  method: "Read updated paragraphs against 20261204_custom_benchmark_task_members.py, db/tables/custom_benchmarks.py, services/zero/{publication.json,src/schema.ts,src/queries.ts}, and passing unit/Zero tests; unrelated sections of both notes were not re-read."
+  details: "STA-211 PR A: added custom_benchmark_task_members projection table, statement triggers, migration b8c3d5e7f901, Zero publication columns, and dual-keyed customBenchmarks.members/memberCount/memberDocuments queries."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agy/sta-211-custom-members-zero"
+  at: "2026-12-04T16:33:12.210005Z"
+  kind: reread
+  status: pass
+  method: "Read updated paragraphs against 20261204_custom_benchmark_task_members.py, db/tables/custom_benchmarks.py, services/zero/{publication.json,src/schema.ts,src/queries.ts}, and passing unit/Zero tests; unrelated sections of both notes were not re-read."
+  details: "STA-211 PR A: added custom_benchmark_task_members projection table, statement triggers, migration b8c3d5e7f901, Zero publication columns, and dual-keyed customBenchmarks.members/memberCount/memberDocuments queries."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agy/sta-211-custom-members-zero"
+  at: "2026-12-04T16:33:13.826059Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked git diff showing no edits to in-app docs, run submission, task QA, or dataset taxonomy publication tables/queries; these notes were not re-read."
+  details: "Dependency-only impact from db/tables/__init__.py export and Zero schema/queries/publication additions for custom_benchmark_task_members."
+- note: "okf/architectures/run-submission.md"
+  by: "agy/sta-211-custom-members-zero"
+  at: "2026-12-04T16:33:13.826059Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked git diff showing no edits to in-app docs, run submission, task QA, or dataset taxonomy publication tables/queries; these notes were not re-read."
+  details: "Dependency-only impact from db/tables/__init__.py export and Zero schema/queries/publication additions for custom_benchmark_task_members."
+- note: "okf/architectures/task-qa.md"
+  by: "agy/sta-211-custom-members-zero"
+  at: "2026-12-04T16:33:13.826059Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked git diff showing no edits to in-app docs, run submission, task QA, or dataset taxonomy publication tables/queries; these notes were not re-read."
+  details: "Dependency-only impact from db/tables/__init__.py export and Zero schema/queries/publication additions for custom_benchmark_task_members."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agy/sta-211-custom-members-zero"
+  at: "2026-12-04T16:33:13.826059Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked git diff showing no edits to in-app docs, run submission, task QA, or dataset taxonomy publication tables/queries; these notes were not re-read."
+  details: "Dependency-only impact from db/tables/__init__.py export and Zero schema/queries/publication additions for custom_benchmark_task_members."
+- note: "okf/architectures/campaigns.md"
+  by: "agy/sta-211-custom-members-zero"
+  at: "2026-12-04T16:50:28.052468Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked git diff showing no edits to campaigns, analyze boards, benchmark builder, or research notes; these notes were not re-read."
+  details: "Transitive dependency-only impact from updating okf/architectures/zero-display-sync.md and okf/datasets/custom-benchmarks.md for STA-211 PR A."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agy/sta-211-custom-members-zero"
+  at: "2026-12-04T16:50:28.052468Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked git diff showing no edits to campaigns, analyze boards, benchmark builder, or research notes; these notes were not re-read."
+  details: "Transitive dependency-only impact from updating okf/architectures/zero-display-sync.md and okf/datasets/custom-benchmarks.md for STA-211 PR A."
+- note: "okf/architectures/analyze-board.md"
+  by: "agy/sta-211-custom-members-zero"
+  at: "2026-12-04T16:50:28.052468Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked git diff showing no edits to campaigns, analyze boards, benchmark builder, or research notes; these notes were not re-read."
+  details: "Transitive dependency-only impact from updating okf/architectures/zero-display-sync.md and okf/datasets/custom-benchmarks.md for STA-211 PR A."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agy/sta-211-custom-members-zero"
+  at: "2026-12-04T16:50:28.052468Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked git diff showing no edits to campaigns, analyze boards, benchmark builder, or research notes; these notes were not re-read."
+  details: "Transitive dependency-only impact from updating okf/architectures/zero-display-sync.md and okf/datasets/custom-benchmarks.md for STA-211 PR A."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "agy/sta-211-custom-members-zero"
+  at: "2026-12-04T16:50:28.052468Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked git diff showing no edits to campaigns, analyze boards, benchmark builder, or research notes; these notes were not re-read."
+  details: "Transitive dependency-only impact from updating okf/architectures/zero-display-sync.md and okf/datasets/custom-benchmarks.md for STA-211 PR A."

@@ -7,7 +7,7 @@ from datetime import datetime
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, created_at, digest_check
@@ -211,3 +211,37 @@ class BehindForkAsk(Base):
         sa.BigInteger, sa.Identity(always=True), primary_key=True
     )
     benchmark_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+
+
+class CustomBenchmarkTaskMember(Base):
+    """Denormalized custom benchmark member projection synced to Zero."""
+
+    __tablename__ = "custom_benchmark_task_members"
+    __table_args__ = (sa.Index("ix_custom_benchmark_task_members_task", "task_id"),)
+
+    # No foreign key on custom_benchmarks: trigger writes avoid FOR KEY SHARE locks on
+    # custom_benchmarks during task writes; a delete trigger prunes removed rows.
+    benchmark_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    ordinal: Mapped[int] = mapped_column(sa.Integer, primary_key=True)
+    task_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    task_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    contributor_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    org: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    name: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    title: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    domain: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    category: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    difficulty: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    tags: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
+    app_slugs: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
+    primary_domain_key: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    primary_capability_key: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    visibility: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    provenance: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    state: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    version: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    forked_from_digest: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), nullable=False
+    )

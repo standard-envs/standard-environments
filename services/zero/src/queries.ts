@@ -147,6 +147,8 @@ export const pipelineRunsArgs = z.strictObject({limit: z.int().positive(), start
 // applies whole commits in order and a campaign's key is rewritten in the commit that changes its rule, so a trailing replica gives a
 // campaign with the key it held at that commit, never later rows under an earlier key. The endpoint's ids filtered rows of this same
 // replica, and an open view was asked again only every 5 s.
+/** Page-size maximum matching `ApiSettings.max_page_size` (`settings.py`). */
+const MAX_MEMBER_PAGE_SIZE = 500;
 /** One canonical benchmark's members: keyset by ordinal, REST's filters in the query. */
 const canonicalTaskArgs = z.object({
   datasetId: lowerUuid,
@@ -155,7 +157,7 @@ const canonicalTaskArgs = z.object({
   // (settings.py), the recorded page, not a new cap. Zero refuses past it
   // and REST clamps. Zero does not load ApiSettings, so a GE_API_* override
   // stays on the API process and the literal stays here.
-  limit: z.number().int().min(1).max(500).default(50),
+  limit: z.number().int().min(1).max(MAX_MEMBER_PAGE_SIZE).default(50),
   q: z.string().trim().min(1).optional(),
   domain: z.string().trim().min(1).optional(),
   category: z.string().trim().min(1).optional(),
@@ -170,6 +172,30 @@ const canonicalTaskRows = (args: z.output<typeof canonicalTaskArgs>, keys: strin
   if (args.domain) rows = rows.where('domain', args.domain);
   if (args.category) rows = rows.where('category', args.category);
   return keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows;
+};
+/** One custom benchmark's members: keyset by ordinal, sharing `MAX_MEMBER_PAGE_SIZE`. */
+const customMemberArgs = z.object({
+  benchmarkId: lowerUuid,
+  after: z.number().int().nonnegative().optional(),
+  limit: z.number().int().min(1).max(MAX_MEMBER_PAGE_SIZE).default(50),
+}).strict();
+/** Visible-page member task documents: requested task ids on one benchmark, no extra cap. */
+const customMemberDocumentsArgs = z.object({
+  benchmarkId: lowerUuid,
+  taskIds: z.array(lowerUuid).min(1),
+}).strict();
+/** One custom benchmark's member rows gated by both benchmark read keys and task visibility keys. */
+const accessibleCustomMemberRows = (benchmarkId: string, keys: string[] | undefined) => {
+  const rows = zql.customBenchmarkTaskMembers.where('benchmarkId', benchmarkId);
+  if (!keys) return rows;
+  return rows
+    .whereExists('benchmarkKeys', /** A benchmark read key the viewer holds. */ held => held.where('key', 'IN', keys))
+    .whereExists('taskKeys', /** A task visibility key the viewer holds. */ held => held.where('key', 'IN', keys));
+};
+/** Custom benchmark member rows after the optional keyset cursor, gated by both benchmark and task keys. */
+const customMemberRows = (args: z.output<typeof customMemberArgs>, keys: string[] | undefined) => {
+  const rows = accessibleCustomMemberRows(args.benchmarkId, keys);
+  return args.after !== undefined ? rows.where('ordinal', '>', args.after) : rows;
 };
 export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'datasetPipelines.definitions': pipelineDefinitionsArgs, 'datasetPipelines.definitionCount': viewerArgs,
@@ -190,6 +216,8 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'computeUsage.pendingMonths': usageMonthArgs, 'computeUsage.pendingViews': usageMonthArgs,
   'computeUsage.attempts': usageAttemptsArgs,
   'customBenchmarks.get': benchmarkArgs, 'customBenchmarks.community': viewerArgs,
+  'customBenchmarks.members': customMemberArgs, 'customBenchmarks.memberCount': customMemberArgs,
+  'customBenchmarks.memberDocuments': customMemberDocumentsArgs,
   'datasets.list': viewerArgs, 'datasets.get': datasetArgs,
   'datasets.facets': viewerArgs, 'datasets.facetState': viewerArgs,
   'datasets.viewerOnlyFacetMemberCount': viewerArgs,
@@ -527,6 +555,16 @@ export const queries = defineQueries({
       if (!keys || userId) row = row.related('behindForks', /** Only the benchmark owner's behind-forks row. */ behind => userId ? behind.where('ownerId', userId) : behind);
       return row.one();
     }),
+    // Keyset member pages, exact visible total, and visible-page documents, each gated by both benchmark and task keys.
+    members: defineQuery(customMemberArgs, /** One keyset member page, ordered by ordinal. */ ({args, ctx}) =>
+      customMemberRows(args, ctx.keys).orderBy('ordinal', 'asc').limit(args.limit + 1)),
+    memberCount: defineQuery(customMemberArgs, /** The visible member total, without the cursor. */ ({args, ctx}) =>
+      customMemberRows({...args, after: undefined}, ctx.keys).count()),
+    memberDocuments: defineQuery(customMemberDocumentsArgs, /** Visible-page member rows with their ready v1 task documents. */ ({args, ctx}) =>
+      accessibleCustomMemberRows(args.benchmarkId, ctx.keys)
+        .where('taskId', 'IN', args.taskIds)
+        .related('document', /** Only ready v1 task display projections. */ doc => doc.where('state', 'ready').where('projectorVersion', 1))
+        .orderBy('ordinal', 'asc')),
   },
   viewer: {
     // The viewer's own counter row: `permissionsGeneration` moves when their stored list does, and the tab then asks for a fresh token.

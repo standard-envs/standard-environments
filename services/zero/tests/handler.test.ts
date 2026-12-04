@@ -592,6 +592,9 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'datasetPipelines.definitions', args: {limit: 50}}, {name: 'datasetPipelines.definitionCount', args: {}},
     {name: 'datasetPipelines.runs', args: {limit: 25}}, {name: 'datasetPipelines.runCount', args: {}},
     {name: 'customBenchmarks.get', args: {benchmarkId}}, {name: 'customBenchmarks.community', args: {}},
+    {name: 'customBenchmarks.members', args: {benchmarkId, limit: 50}},
+    {name: 'customBenchmarks.memberCount', args: {benchmarkId}},
+    {name: 'customBenchmarks.memberDocuments', args: {benchmarkId, taskIds: [taskId]}},
     {name: 'datasets.list', args: {}}, {name: 'datasets.get', args: {datasetId: taskId}},
     {name: 'datasets.facets', args: {}}, {name: 'datasets.facetState', args: {}},
     {name: 'datasets.viewerOnlyFacetMemberCount', args: {}},
@@ -607,8 +610,14 @@ test('a key taken from the stored list between two transforms is gone from the s
     'activity.inFlight', 'activity.inFlightDeltas', 'activity.launches',
     'computeUsage.index', 'computeUsage.month', 'computeUsage.markups', 'computeUsage.pendingMonths', 'computeUsage.pendingViews', 'computeUsage.attempts',
     'datasetPipelines.definitions', 'datasetPipelines.definitionCount', 'datasetPipelines.runs', 'datasetPipelines.runCount'];
+  const dualKeyQueries = new Set(['customBenchmarks.members', 'customBenchmarks.memberCount', 'customBenchmarks.memberDocuments']);
   const expected = /** The keys each query opens to while the stored list is *held*. */ (held: string[]) =>
-    asked.map(query => noKeys.includes(query.name) ? [] : [query.name === 'runGroups.ownForSource' ? [`user:${ACCOUNT}`] : held]);
+    asked.map(query => {
+      if (noKeys.includes(query.name)) return [];
+      if (dualKeyQueries.has(query.name)) return [held, held];
+      if (query.name === 'runGroups.ownForSource') return [[`user:${ACCOUNT}`]];
+      return [held];
+    });
   const kept = ['audience:public', `user:${ACCOUNT}`];
   let stored = [...kept, `bench:${benchmarkId}`];
   const viewer = {secret: SECRET, held: /** The list as it is stored when a transform reads it. */ async () => ({keys: stored, role: 'contributor'})};
