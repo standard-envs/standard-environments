@@ -2,8 +2,9 @@
 // Review finding shown invalid: each test's docstring sits on the line above its `test(` call, where most of this repo's
 // JS tests keep theirs, and documents the callback that call runs.
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { buttonAim, buttonValue, declarations, drawsBox, footerReach, harborAim, harborValue, namesHarbor, styleRules } from "./footer-style.mjs";
+import { buttonAim, buttonValue, declarations, drawsBox, footerReach, harborAim, harborValue, headerNavLinks, namesHarbor, styleRules } from "./footer-style.mjs";
 
 /** Checks drawsBox on declarations the built styles may not contain: each box it must flag and each reset it must pass. */
 test("a footer-link declaration counts as a button's box only when it draws one", () => {
@@ -340,4 +341,21 @@ test("a footer marker and an escaped property name are checked like any other ru
   const css = ':root { --brand: "Harbor" } nav::marker { content: "Harbor" } footer::before { content: var(--br\\61 nd) }';
   const page = ["x.html", '<html><body><footer><nav><a href="/x">x</a></nav></footer></body></html>'];
   assert.deepEqual(footerReach(harborAim, css, [page]), ["x.html: nav::marker", "x.html: footer::before"]);
+});
+
+/** Checks each header nav link other than Get early access carries no button class, so that call to action alone looks like a button. */
+test("the header nav's links other than Get early access carry no button class", () => {
+  const links = headerNavLinks(readFileSync(new URL("../src/components/Header.astro", import.meta.url), "utf8"));
+  assert.ok(links.length > 0, "Header.astro has no nav links to check");
+  assert.deepEqual(links.filter(({ html }) => /\sclass="[^"]*\bbutton\b/.test(html)).map(({ label }) => label), [], "these header nav links carry the button class");
+});
+
+/** Checks no style gives a header nav link other than Get early access the button's look, leaving out Developer sign in, whose `.signIn`
+ * divider the scanner reads as a box. */
+test("no style gives a header nav link other than Get early access the button's look", () => {
+  const links = headerNavLinks(readFileSync(new URL("../src/components/Header.astro", import.meta.url), "utf8")).filter(({ html }) => !html.includes('class="signIn"'));
+  // The links sit in a footer so footerReach's `footer a` reaches them, and the stylesheets are read as the built page would style them.
+  const page = `<html><body><footer><header class="header"><nav>${links.map(({ html }) => html).join("")}</nav></header></footer></body></html>`;
+  const styles = readdirSync(new URL("../src/styles/", import.meta.url)).filter((file) => file.endsWith(".css")).map((file) => readFileSync(new URL(`../src/styles/${file}`, import.meta.url), "utf8")).join("\n");
+  assert.deepEqual(footerReach(buttonAim, styles, [["Header.astro", page]]), [], "these styles give header nav links the button styling");
 });

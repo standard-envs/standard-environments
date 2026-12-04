@@ -481,3 +481,9 @@ export function harborAim(rules) {
   return /** Picks the footer elements one rule's declarations show Harbor on. */ (declared, footer) =>
     footer.parts.filter(/** Tells whether the declarations show Harbor on one element. */ (element) => declared.some(/** Tells whether one declaration shows Harbor there. */ (declaration) => namesHarbor(declaration, harbor, element)));
 }
+
+/** Lists each `<a>` in a Header.astro nav as its HTML and label, except Get early access, the one header link that may look like a button. */
+export function headerNavLinks(source) {
+  const nav = source.slice(source.indexOf("<nav"), source.indexOf("</nav>"));
+  return [...nav.matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/g)].map(([html, label]) => ({ html, label: label.trim() })).filter(({ label }) => label !== "Get early access");
+}
