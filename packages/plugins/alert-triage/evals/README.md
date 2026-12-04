@@ -39,7 +39,8 @@ holds when the run is over.
   tested by driving the plugin's own code against it. `exchange.py` is what they share: a
   request as a fake sees it, its answer, and the one request log, which is only added to (a
   log opened again goes on after the lines it has) and never holds a token. `fake_slack.py` is the first: the two chat calls, the channel's messages
-  and Slack's refusals, one request at a time. It sends no button press yet, so a reply URL is
+  and Slack's refusals, one request at a time. It reads a form or a JSON body, takes a form's `token` field as the credential when
+  the header has none, and logs a call's arguments without any `token`, never its raw body. It sends no button press yet, so a reply URL is
   logged and refused. Its test replaces the step's token read, which the Secret Manager
   fake answers in `world.py`'s joined world; the channel is the one `settings.toml` names. `fake_github_rest.py` is the second: App
   tokens (it checks the assertion's signature, App id and dates), the one pull request read,

@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from urllib.parse import urlencode
 
 import httpx
 import pytest
@@ -170,13 +171,95 @@ def test_the_fake_answers_only_for_the_hosts_its_contract_names(wired):
     assert wired.logged()[0]["authorized"] is True, "the log must show the bot's token went to another host"
 
 
-def test_a_body_that_is_not_a_json_object_is_logged_as_it_arrived(wired):
-    """A form body or a list is refused, and the log keeps its text and not an empty object."""
+def test_a_body_that_is_not_an_object_is_refused_and_logged_as_an_empty_one(wired):
+    """A list or text that is no JSON stores nothing, and the log never keeps a body as it arrived."""
     bearer = {"authorization": f"Bearer {TOKEN}"}
-    wired.fake.answer(Call("POST", "slack.com", "/api/chat.postMessage", bearer, b"payload=%7B%7D"))
+    wired.fake.answer(Call("POST", "slack.com", "/api/chat.postMessage", bearer, b"not json"))
     wired.fake.answer(Call("POST", "slack.com", "/api/chat.postMessage", bearer, b'["x"]'))
-    assert [line["body"] for line in wired.logged()] == ["payload=%7B%7D", '["x"]']
+    assert [line["body"] for line in wired.logged()] == [{}, {}]
     assert wired.messages() == []
+
+
+FORM = {"content-type": "application/x-www-form-urlencoded"}
+BEARER = {"authorization": f"Bearer {TOKEN}"}
+
+
+def post(wired: Wired, headers: dict[str, str], body: bytes, path: str = "/api/chat.postMessage") -> dict:
+    """Send one request to the fake as the server does and return its answer's body."""
+    return wired.fake.answer(Call("POST", "slack.com", path, headers, body)).body
+
+
+def test_a_form_body_stores_the_message_a_json_body_stores(wired):
+    """Slack takes both encodings; a form's `blocks` is a URL-encoded JSON string, so it is decoded."""
+    blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": "x"}}]
+    fields = {"channel": CHANNEL, "text": "hello", "blocks": blocks}
+    by_json = post(wired, {**BEARER, "content-type": "application/json"}, json.dumps(fields).encode())
+    by_form = post(wired, {**BEARER, **FORM}, urlencode({**fields, "blocks": json.dumps(blocks)}).encode())
+
+    assert by_json["ok"] and by_form["ok"]
+    first, second = wired.messages()
+    assert {**second, "ts": ""} == {**first, "ts": ""} == {"ts": "", "text": "hello", "blocks": blocks}
+
+
+def test_a_form_body_is_refused_for_the_same_reasons_a_json_body_is(wired):
+    """A form post to another channel, with no text or to a method the fake lacks gets Slack's name for it."""
+    other = urlencode({"channel": "C0OTHER", "text": "x"}).encode()
+    empty = urlencode({"channel": CHANNEL}).encode()
+    assert post(wired, {**BEARER, **FORM}, other)["error"] == "channel_not_found"
+    assert post(wired, {**BEARER, **FORM}, empty)["error"] == "no_text"
+    assert post(wired, {**BEARER, **FORM}, empty, "/api/chat.delete")["error"] == "unknown_method"
+    assert wired.messages() == []
+
+
+def form_with_token(token: str) -> bytes:
+    """A form-encoded post of one message that carries `token` as a parameter."""
+    return urlencode({"token": token, "channel": CHANNEL, "text": "x"}).encode()
+
+
+def test_a_form_bodys_token_stands_in_for_the_header_and_a_json_bodys_does_not(wired):
+    """Slack reads a token sent as a form parameter, but not "as an attribute in your posted JSON"."""
+    as_json = json.dumps({"token": TOKEN, "channel": CHANNEL, "text": "x"}).encode()
+    json_type = {"content-type": "application/json"}
+
+    assert post(wired, FORM, form_with_token(TOKEN))["ok"] is True
+    assert post(wired, FORM, form_with_token("xoxb-not-the-bots"))["error"] == "invalid_auth"
+    assert post(wired, FORM, urlencode({"channel": CHANNEL, "text": "x"}).encode())["error"] == "not_authed"
+    assert post(wired, json_type, as_json)["error"] == "not_authed"
+    assert post(wired, {**json_type, "authorization": "Bearer xoxb-not-the-bots"}, as_json)["error"] == "invalid_auth"
+    assert len(wired.messages()) == 1
+
+
+def test_the_header_wins_when_a_form_body_carries_a_token_too(wired):
+    """One credential is read: the header's when there is one, so a wrong header is refused whatever the body says."""
+    body = urlencode({"token": TOKEN, "channel": CHANNEL, "text": "x"}).encode()
+    assert post(wired, {**FORM, "authorization": "Bearer xoxb-not-the-bots"}, body)["error"] == "invalid_auth"
+    wrong = urlencode({"token": "xoxb-not-the-bots", "channel": CHANNEL, "text": "x"}).encode()
+    assert post(wired, {**FORM, **BEARER}, wrong)["ok"] is True
+
+
+@pytest.mark.parametrize(
+    ("headers", "body", "path"),
+    [
+        ({**FORM}, urlencode({"token": TOKEN, "channel": CHANNEL, "text": "x"}), "/api/chat.postMessage"),
+        ({**FORM}, urlencode({"token": "xoxb-not-the-bots", "channel": CHANNEL, "text": "x"}), "/api/chat.postMessage"),
+        ({**BEARER, **FORM}, urlencode({"token": TOKEN, "channel": CHANNEL, "text": "x"}), "/api/chat.update"),
+        ({**BEARER}, json.dumps({"token": TOKEN, "channel": CHANNEL, "text": "x"}), "/api/chat.postMessage"),
+        ({}, json.dumps({"token": TOKEN, "channel": CHANNEL, "text": "x"}), "/api/chat.postMessage"),
+        ({**BEARER}, '{"token": "' + TOKEN + '", "text": ', "/api/chat.postMessage"),
+        ({}, json.dumps({"token": TOKEN, "text": "x"}), "/actions/T0/1/abc"),
+    ],
+    ids=["form", "form-wrong", "form-update", "json-with-header", "json-alone", "json-cut-short", "response-url"],
+)
+def test_the_log_holds_no_token_whatever_the_body_carried(wired, headers, body, path):
+    """A credential in a body is dropped from the logged fields, and a body is never logged as it arrived."""
+    host = "hooks.slack.com" if path.startswith("/actions") else "slack.com"
+    wired.fake.answer(Call("POST", host, path, headers, body.encode()))
+    wired.fake.answer(Call("GET", host, path, headers, body.encode()))
+
+    text = wired.log.path.read_text()
+    assert len(wired.logged()) == 2
+    assert TOKEN not in text and "xoxb-not-the-bots" not in text and "token" not in text
+    assert all(isinstance(line["body"], dict) for line in wired.logged())
 
 
 def test_a_message_with_no_text_and_no_blocks_is_refused(wired):
