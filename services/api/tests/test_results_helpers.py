@@ -1,6 +1,5 @@
-"""results.py's small decisions: quarantine categories, evidence projection, the
-gateway and ATIF merges, identity locks and the one-read helpers. Mocked, no
-database, no real rows."""
+"""results.py's small decisions, mocked: quarantine categories, evidence projection,
+the gateway/ATIF merges, identity locks and the one-read helpers. No rows."""
 
 from __future__ import annotations
 
@@ -121,6 +120,7 @@ def test_only_dict_results_are_trials() -> None:
     ("message", "reason"),
     [
         ("unsupported absent evidence reason", "invalid-evidence-authority"),
+        ("unsupported attested evidence reason", "invalid-evidence-authority"),
         ("unsupported invalid evidence reason", "invalid-evidence-authority"),
         ("dimensions collide after credential redaction", "reward-dimension-collision"),
         ("duplicate reward dimension correctness", "reward-dimension-conflict"),
@@ -174,6 +174,32 @@ def test_task_dir_takes_a_stored_task_by_the_trials_recorded_name(
     )
     assert results._task_dir(trial_dir, {"d1": stored}, None) == stored
     assert results._task_dir(trial_dir, {}, None) is None
+
+
+def test_task_dir_reads_a_contained_bundle_and_refuses_names_that_escape(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A contained bundle resolves; an outside symlink and dot names do not."""
+    trial_dir = tmp_path / "trial"
+    trial_dir.mkdir()
+    root = tmp_path / "bundle"
+    (root / "apex-1").mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (root / "escape").symlink_to(outside)
+    monkeypatch.setattr(results, "task_reference_digest", lambda name: None)
+
+    def with_name(name: str) -> None:
+        """Record one task path in the trial's config."""
+        (trial_dir / "config.json").write_text(json.dumps({"task": {"path": name}}))
+
+    with_name("/tasks/apex-1")
+    assert results._task_dir(trial_dir, {}, root) == (root / "apex-1").resolve()
+    with_name("/tasks/escape")
+    assert results._task_dir(trial_dir, {}, root) is None
+    for name in ("", ".", ".."):
+        with_name(f"/tasks/{name}")
+        assert results._task_dir(trial_dir, {}, root) is None
 
 
 def test_credential_free_drops_a_value_the_scrubber_would_change() -> None:
@@ -286,10 +312,12 @@ def test_criterion_row_values_flatten_the_enum_and_fields() -> None:
     assert values["trial_id"] == TRIAL
     assert values["dimension"] == "correctness"
     assert values["status"] == "scored"
+    assert type(values["status"]) is str
+    assert not isinstance(values["status"], RewardStatus)
 
 
 def test_identity_lock_key_is_pinned_and_signed() -> None:
-    """One hand-computed key, its signed-64-bit range, and kind/identity sensitivity."""
+    """One pinned regression key, its 64-bit range, and kind/identity sensitivity."""
     key = results._runtime_identity_lock_key("agent", ("codex", "1.2.3"))
     assert key == 2023002165470630219
     assert -(2**63) <= key < 2**63
@@ -433,6 +461,11 @@ async def test_intern_agent_defaults_the_version_and_returns_the_id() -> None:
     params = fake.scalar.await_args.args[0].compile().params
     assert params["name"] == "codex"
     assert params["version"] == "unknown"
+    assert (
+        await results._intern_agent(fake, {"name": "codex", "version": "v1.2.3"})
+        == agent_id
+    )
+    assert fake.scalar.await_args.args[0].compile().params["version"] == "1.2.3"
     assert await results._intern_agent(fake, {}) is None
     with pytest.raises(ValueError):
         await results._intern_agent(fake, {"name": 1})

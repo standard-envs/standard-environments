@@ -516,6 +516,7 @@ def _quarantine_reason(exc: BaseException) -> str:
     message = str(exc)
     if message in {
         "unsupported absent evidence reason",
+        "unsupported attested evidence reason",
         "unsupported invalid evidence reason",
     }:
         return "invalid-evidence-authority"
