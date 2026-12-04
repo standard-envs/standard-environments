@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Trace Studio local spike</title>
+    <link rel="stylesheet" href="/xterm.css">
+    <script defer src="/xterm.js"></script>
+    <script defer src="/index.js"></script>
+    <style>
+      body { margin: 1rem; font: 1rem system-ui, sans-serif; }
+      h1 { font-size: 1.875rem; }
+      h2 { font-size: 1.375rem; }
+      button {
+        margin-inline-end: .5rem;
+        padding: .35rem .7rem;
+        border: 1px solid #64748b;
+        border-radius: .3rem;
+        background: #f1f5f9;
+        color: #1e293b;
+        cursor: pointer;
+      }
+      button:hover:not(:disabled) { border-color: oklch(0.79 0.125 230); }
+      button:focus-visible { outline: 2px solid oklch(0.79 0.125 230); outline-offset: 1px; }
+      button:disabled { cursor: not-allowed; opacity: .6; }
+      #refresh-dashboard {
+        border-color: oklch(0.79 0.125 230);
+        background: oklch(0.79 0.125 230);
+        color: oklch(0.16 0.025 235);
+      }
+      #connection-status[data-state="pass"] { color: #197a35; }
+      #connection-status[data-state="fail"] { color: #cd222e; }
+      #connection-status[data-state="caution"] { color: #8f6000; }
+      main { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+      #terminal { background: #202125; padding: .5rem; overflow: hidden; }
+      iframe { width: 100%; height: 28rem; border: 1px solid #a6a6a6; }
+      @media (max-width: 48rem) { main { grid-template-columns: 1fr; } }
+    </style>
+  </head>
+  <body>
+    <h1>Trace Studio local spike</h1>
+    <button id="connect" type="button">Connect</button>
+    <button id="disconnect" type="button" disabled>Disconnect</button>
+    <button id="refresh-dashboard" type="button" disabled>Refresh dashboard</button>
+    <p id="connection-status" data-state="caution" role="status">Disconnected</p>
+    <main>
+      <section aria-labelledby="terminal-title">
+        <h2 id="terminal-title">Terminal</h2>
+        <div id="terminal"></div>
+      </section>
+      <section aria-labelledby="dashboard-title">
+        <h2 id="dashboard-title">Synthetic review dashboard</h2>
+        <iframe id="dashboard" title="Synthetic review dashboard" hidden></iframe>
+      </section>
+    </main>
+  </body>
+</html>

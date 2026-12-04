@@ -1,0 +1,42 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/agent4"
+  at: "2026-12-04T00:34:39.452960Z"
+  kind: reread
+  status: pass
+  method: "Read the added Trace Studio threat row against local relay authentication, scoped transport, launcher environment and revocation. Checked the mocked regressions and browser proof with synthetic local data."
+  details: "Record the relay and PTY trust boundary, with hosted metadata, credential placement, egress, and recording checks open."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/agent4"
+  at: "2026-12-04T00:55:55.725504Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against the reviewed relay and macOS profile. Ran mocked terminal resize tests and the staged Chromium fixture."
+  details: "Record PTY dimension validation before forwarding and remove the separate browser-cache grant."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/agent4"
+  at: "2026-12-04T01:33:03.720960Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against ticket minting, PTY demand and transport-close cancellation. Reviewed the mocked regressions and repeated the loopback browser proof."
+  details: "Record local bootstrap authority and transport lifecycle after PR review."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/agent4"
+  at: "2026-12-04T16:14:59.024823Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against the shell runner and relay. Probed a synthetic directory outside the fixture root and verified PTY temporary files in Chromium."
+  details: "Constrain the local write grant and verify dashboard forwarding and browser lifecycle regressions."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/agent4"
+  at: "2026-12-04T16:51:02.650259Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against startup asset snapshots and launcher teardown. Ran red and green mocked regressions and the complete isolated Chromium fixture."
+  details: "Record browser asset integrity, form restrictions and terminal teardown after joining transport tasks."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/agent4"
+  at: "2026-12-04T17:25:17.532757Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against the macOS profile. Queried the sandbox before and after the change, then reran the normal isolated Chromium flow."
+  details: "Document denial of AppleEvents and the named LaunchServices lookups in the fixture."

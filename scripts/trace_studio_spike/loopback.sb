@@ -1,0 +1,43 @@
+(version 1)
+(allow default)
+(deny appleevent-send)
+(deny mach-lookup
+    (global-name "com.apple.coreservices.launchservicesd")
+    (global-name "com.apple.lsd.open")
+    (global-name "com.apple.lsd.openurl")
+    (global-name "com.apple.lsd.xpc"))
+(deny network*)
+(allow network-bind
+    (local ip (param "APP_SOCKET"))
+    (local ip (param "RELAY_SOCKET"))
+    (local ip (param "DASHBOARD_SOCKET")))
+(allow network-inbound
+    (local ip (param "APP_SOCKET"))
+    (local ip (param "RELAY_SOCKET"))
+    (local ip (param "DASHBOARD_SOCKET")))
+(allow network-outbound
+    (remote ip (param "APP_SOCKET"))
+    (remote ip (param "RELAY_SOCKET"))
+    (remote ip (param "DASHBOARD_SOCKET")))
+(allow network*
+    (local unix-socket (subpath (param "SCRATCH")))
+    (remote unix-socket (subpath (param "SCRATCH"))))
+(deny file-write*)
+(allow file-write*
+    (subpath (param "SCRATCH"))
+    (literal "/dev/null")
+    (regex #"^/dev/(ttys[0-9]+|ptmx)$"))
+(deny file-read* (subpath (param "USER_HOME")))
+(allow file-read*
+    (subpath (param "SCRATCH"))
+    (subpath (param "WORKTREE"))
+    (subpath (param "PYTHON_ENV"))
+    (subpath (param "PYTHON_RUNTIME")))
+(allow file-read-metadata
+    (literal (param "USER_HOME"))
+    (literal (param "PROJECTS"))
+    (literal (param "REPOSITORY"))
+    (literal (param "WORKTREES"))
+    (literal (param "SCRATCH_CACHE"))
+    (literal (param "SCRATCH_PARENT")))
+(deny file-read-data (regex #"(^|/)\.env($|\.)"))
