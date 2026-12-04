@@ -285,22 +285,29 @@ async def test_startup_scan_covers_family_versions_and_returned_forks(
     executed: list[str] = []
 
     class _Session:
+        """Minimal async session context stub for startup scan SQL tests."""
+
         async def __aenter__(self):
+            """Enter the stub async context."""
             return self
 
         async def __aexit__(self, *_a):
+            """Exit the stub async context."""
             return False
 
         async def execute(self, stmt):
+            """Record *stmt* SQL and return an empty scalar result."""
             executed.append(str(stmt))
             result = MagicMock()
             result.scalars.return_value = _scalars_result([])
             return result
 
         async def rollback(self):
+            """No-op rollback stub."""
             return None
 
         async def commit(self):
+            """No-op commit stub."""
             return None
 
     await canonical_task_counts.refresh_all_canonical_task_counts(lambda: _Session())  # type: ignore[arg-type]
@@ -338,10 +345,14 @@ async def test_lock_canonical_members_enforces_rows_before_families(
     tx = SimpleNamespace(parent=None)
 
     class _FakeSyncSession:
+        """Minimal sync session stub exposing transaction nesting checks."""
+
         def get_nested_transaction(self):
+            """Return no savepoint transaction."""
             return None
 
         def get_transaction(self):
+            """Return the active root transaction token."""
             return tx
 
     session = SimpleNamespace(
@@ -464,6 +475,7 @@ async def test_batch_task_graded_counts_binds_arrays_not_per_family_tuples() -> 
     from ge_api.services.run_visibility import batch_task_graded_counts
 
     async def _param_count(num_families: int) -> int:
+        """Execute `batch_task_graded_counts` and return bound SQL param count."""
         session = AsyncMock()
         session.execute.return_value = _scalars_result([])
         families = [
@@ -513,6 +525,7 @@ async def test_audience_signed_in_passes_null_benchmark_id_to_shared_job(
     called_kwargs: list[dict[str, object]] = []
 
     def fake_shared(_principal, _col, **kwargs):
+        """Record keyword arguments passed to `shared_job`."""
         called_kwargs.append(kwargs)
         return sa.false()
 
@@ -589,3 +602,37 @@ async def test_invalidate_viewer_overrides_targets_benchmark_and_family_keys() -
     sql_fam = str(session.execute.await_args.args[0])
     assert "DELETE FROM canonical_task_viewer_counts" in sql_fam
     assert "unnest" in sql_fam.lower()
+
+
+@pytest.mark.asyncio
+async def test_reconcile_viewer_overrides_batches_upserts_under_driver_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Large override sets split into <=5,000-row batches below asyncpg's 32k limit."""
+    families = [("o", f"t-{i}") for i in range(5005)]
+    counts = {fam: (2, 2) for fam in families}
+    monkeypatch.setattr(
+        canonical_task_counts,
+        "batch_task_graded_counts",
+        AsyncMock(return_value={"alice": counts}),
+    )
+    session = AsyncMock()
+    session.scalars.return_value = _scalars_result([])
+    session.execute.side_effect = [
+        _scalars_result([("alice", Role.CONTRIBUTOR)]),
+        _scalars_result([("own", "alice", "")]),
+        SimpleNamespace(rowcount=5000),
+        SimpleNamespace(rowcount=5),
+    ]
+    changed = await canonical_task_counts._reconcile_viewer_overrides(
+        session,
+        families,
+        {fam: (1, 1) for fam in families},
+        {fam: (2, 2) for fam in families},
+        user_ids=["alice"],
+    )
+    assert changed == 5005
+    upsert_calls = session.execute.await_args_list[2:]
+    assert len(upsert_calls) == 2
+    assert len(upsert_calls[0].args[0].compile().params) == 25000
+    assert len(upsert_calls[1].args[0].compile().params) == 25

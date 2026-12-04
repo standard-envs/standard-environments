@@ -215,51 +215,15 @@ async def _candidate_user_ids(
         Task.contributor_id.is_not(None),
     )
 
-    bm_from_benchmark_tasks = sa.select(
-        CustomBenchmarkTask.benchmark_id.label("custom_benchmark_id")
-    ).where(CustomBenchmarkTask.task_id.in_(family_tids))
-    bm_from_group_tasks = (
-        sa.select(RunGroup.custom_benchmark_id)
-        .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
-        .where(
-            RunGroup.custom_benchmark_id.is_not(None),
-            RunGroupTask.task_id.in_(family_tids),
-        )
+    family_benchmarks = _benchmark_task_edges(task_ids=family_tids).subquery(
+        "family_benchmark_ids"
     )
-    bm_from_group_jobs = (
-        sa.select(RunGroup.custom_benchmark_id)
-        .join(RunGroupJob, RunGroupJob.group_id == RunGroup.group_id)
-        .join(JobSubmission, JobSubmission.job_id == RunGroupJob.job_id)
-        .where(
-            RunGroup.custom_benchmark_id.is_not(None),
-            JobSubmission.task_id.in_(family_tids),
-        )
-    )
-    bm_from_executions = (
-        sa.select(RunGroup.custom_benchmark_id)
-        .join(
-            RunGroupAttemptExecution,
-            RunGroupAttemptExecution.group_id == RunGroup.group_id,
-        )
-        .where(
-            RunGroup.custom_benchmark_id.is_not(None),
-            RunGroupAttemptExecution.task_id.in_(family_tids),
-        )
-    )
-    family_benchmarks = sa.union(
-        bm_from_benchmark_tasks,
-        bm_from_group_tasks,
-        bm_from_group_jobs,
-        bm_from_executions,
-    ).subquery("family_benchmark_ids")
     benchmark_owners = sa.select(CustomBenchmark.owner_id.label("user_id")).where(
-        CustomBenchmark.benchmark_id.in_(
-            sa.select(family_benchmarks.c.custom_benchmark_id)
-        )
+        CustomBenchmark.benchmark_id.in_(sa.select(family_benchmarks.c.benchmark_id))
     )
     benchmark_sharees = sa.select(CustomBenchmarkShare.user_id.label("user_id")).where(
         CustomBenchmarkShare.benchmark_id.in_(
-            sa.select(family_benchmarks.c.custom_benchmark_id)
+            sa.select(family_benchmarks.c.benchmark_id)
         )
     )
     existing_overrides = sa.select(
@@ -521,8 +485,11 @@ async def _reconcile_viewer_overrides(
         for k, pair in sorted(desired.items())
         if existing_map.get(k) != pair
     ]
-    if to_upsert:
-        stmt = pg_insert(CanonicalTaskViewerCount).values(to_upsert)
+    # Five bind parameters per row: batch under asyncpg's 32,767-argument limit.
+    upsert_batch_size = 5000
+    for start in range(0, len(to_upsert), upsert_batch_size):
+        chunk = to_upsert[start : start + upsert_batch_size]
+        stmt = pg_insert(CanonicalTaskViewerCount).values(chunk)
         stmt = stmt.on_conflict_do_update(
             index_elements=["key", "task_org", "task_name"],
             set_={
@@ -531,7 +498,7 @@ async def _reconcile_viewer_overrides(
             },
         )
         await session.execute(stmt)
-        changed += len(to_upsert)
+        changed += len(chunk)
     return changed
 
 
@@ -707,44 +674,75 @@ async def refresh_canonical_member_readiness(
     return changed
 
 
-def _benchmark_families_select(
-    benchmark_ids: sa.Select[tuple[UUID]] | UUID,
-) -> sa.CompoundSelect[tuple[str, str]]:
-    """Select `(org, name)` families touched by members or runs of *benchmark_ids*."""
+def _benchmark_task_edges(
+    *,
+    benchmark_ids: sa.Select[tuple[UUID]] | UUID | None = None,
+    task_ids: sa.Select[tuple[UUID]] | None = None,
+) -> sa.CompoundSelect[tuple[UUID, UUID]]:
+    """Return `(benchmark_id, task_id)` links across membership and runs."""
 
-    def _matches(col: InstrumentedAttribute[Any]) -> sa.ColumnElement[bool]:
-        """Match *col* against a single benchmark ID or a subquery of IDs."""
+    def _preds(
+        bm_col: InstrumentedAttribute[Any], task_col: InstrumentedAttribute[Any]
+    ) -> list[sa.ColumnElement[bool]]:
+        """Filter directly per association branch so scans stay indexed."""
+        clauses: list[sa.ColumnElement[bool]] = []
         if isinstance(benchmark_ids, UUID):
-            return col == benchmark_ids
-        return col.in_(benchmark_ids)
+            clauses.append(bm_col == benchmark_ids)
+        elif benchmark_ids is not None:
+            clauses.append(bm_col.in_(benchmark_ids))
+        else:
+            clauses.append(bm_col.is_not(None))
+        if task_ids is not None:
+            clauses.append(task_col.in_(task_ids))
+        return clauses
 
-    from_tasks = (
-        sa.select(Task.org.label("org"), Task.name.label("name"))
-        .join(CustomBenchmarkTask, CustomBenchmarkTask.task_id == Task.task_id)
-        .where(_matches(CustomBenchmarkTask.benchmark_id))
-    )
+    from_tasks = sa.select(
+        CustomBenchmarkTask.benchmark_id.label("benchmark_id"),
+        CustomBenchmarkTask.task_id.label("task_id"),
+    ).where(*_preds(CustomBenchmarkTask.benchmark_id, CustomBenchmarkTask.task_id))
     from_group_tasks = (
-        sa.select(Task.org.label("org"), Task.name.label("name"))
-        .join(RunGroupTask, RunGroupTask.task_id == Task.task_id)
-        .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
-        .where(_matches(RunGroup.custom_benchmark_id))
+        sa.select(
+            RunGroup.custom_benchmark_id.label("benchmark_id"),
+            RunGroupTask.task_id.label("task_id"),
+        )
+        .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
+        .where(*_preds(RunGroup.custom_benchmark_id, RunGroupTask.task_id))
     )
     from_group_jobs = (
-        sa.select(Task.org.label("org"), Task.name.label("name"))
-        .join(JobSubmission, JobSubmission.task_id == Task.task_id)
-        .join(RunGroupJob, RunGroupJob.job_id == JobSubmission.job_id)
-        .join(RunGroup, RunGroup.group_id == RunGroupJob.group_id)
-        .where(_matches(RunGroup.custom_benchmark_id))
+        sa.select(
+            RunGroup.custom_benchmark_id.label("benchmark_id"),
+            JobSubmission.task_id.label("task_id"),
+        )
+        .join(RunGroupJob, RunGroupJob.group_id == RunGroup.group_id)
+        .join(JobSubmission, JobSubmission.job_id == RunGroupJob.job_id)
+        .where(*_preds(RunGroup.custom_benchmark_id, JobSubmission.task_id))
     )
     from_executions = (
-        sa.select(Task.org.label("org"), Task.name.label("name"))
-        .join(
-            RunGroupAttemptExecution, RunGroupAttemptExecution.task_id == Task.task_id
+        sa.select(
+            RunGroup.custom_benchmark_id.label("benchmark_id"),
+            RunGroupAttemptExecution.task_id.label("task_id"),
         )
-        .join(RunGroup, RunGroup.group_id == RunGroupAttemptExecution.group_id)
-        .where(_matches(RunGroup.custom_benchmark_id))
+        .join(
+            RunGroupAttemptExecution,
+            RunGroupAttemptExecution.group_id == RunGroup.group_id,
+        )
+        .where(*_preds(RunGroup.custom_benchmark_id, RunGroupAttemptExecution.task_id))
     )
     return sa.union(from_tasks, from_group_tasks, from_group_jobs, from_executions)
+
+
+def _benchmark_families_select(
+    benchmark_ids: sa.Select[tuple[UUID]] | UUID,
+) -> sa.Select[tuple[str, str]]:
+    """Select `(org, name)` families touched by members or runs of *benchmark_ids*."""
+    edges = _benchmark_task_edges(benchmark_ids=benchmark_ids).subquery(
+        "benchmark_task_edges"
+    )
+    return (
+        sa.select(Task.org.label("org"), Task.name.label("name"))
+        .join(edges, edges.c.task_id == Task.task_id)
+        .distinct()
+    )
 
 
 async def invalidate_viewer_overrides(

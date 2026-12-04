@@ -159,6 +159,7 @@ async def test_score_projection_mark_skipped_refreshes_canonical_task_counts(
     )
 
     async def fake_isolated(_session, fn):
+        """Invoke *fn* directly without starting an isolated session."""
         await fn()
         return None
 
@@ -239,6 +240,7 @@ async def test_startup_reconciliation_runs_refresh_all_canonical_task_counts(
 
     @asynccontextmanager
     async def sessions():
+        """Yield a stub async session with a no-op AsyncMock commit."""
         yield SimpleNamespace(commit=AsyncMock())
 
     await score_projection._project_queued(sessions)  # type: ignore[arg-type]
@@ -264,6 +266,7 @@ async def test_cli_run_import_refreshes_canonical_task_counts(
     )
 
     async def fake_project_then_mark(_session, mark):
+        """Run *mark* immediately inside the import stub."""
         await mark()
 
     monkeypatch.setattr(score_projection, "project_then_mark", fake_project_then_mark)
@@ -320,6 +323,7 @@ async def test_cli_run_import_refreshes_canonical_task_counts(
 
     @asynccontextmanager
     async def nested():
+        """Enter a no-op savepoint context manager."""
         yield
 
     session = SimpleNamespace(begin_nested=nested)
@@ -353,18 +357,24 @@ async def test_harbor_dataset_publish_refreshes_canonical_task_counts(
     task_obj = SimpleNamespace(org="mercor", name="task-1", task_id=uuid4())
 
     class _FakePublishSession:
+        """Minimal session stub recording added models and SQL stages."""
+
         def __init__(self) -> None:
+            """Initialize the recorded model list."""
             self.added: list[object] = []
 
         def add(self, obj: object) -> None:
+            """Record *obj* and assign a synthetic Dataset primary key."""
             self.added.append(obj)
             if isinstance(obj, Dataset):
                 obj.dataset_id = dataset_id
 
         async def flush(self) -> None:
+            """Record a flush stage event."""
             events.append("flush")
 
         async def execute(self, _stmt: object) -> None:
+            """Record a statement execution event."""
             events.append("execute")
 
     session = _FakePublishSession()
@@ -488,10 +498,12 @@ async def test_review_transition_queues_family_and_refreshes_readiness(
     events: list[str] = []
 
     async def _exec(stmt):
+        """Record SQL *stmt* text and return an empty scalar result."""
         events.append(str(stmt))
         return _scalars_result([])
 
     async def _lock_members(*_a, **_k):
+        """Record canonical member lock ordering and return one family."""
         events.append("lock_members")
         return [("o", "n")]
 
@@ -579,6 +591,7 @@ async def test_owner_trust_refreshes_canonical_member_readiness(
 
     @asynccontextmanager
     async def fake_view(*_a, **_k):
+        """Yield a temporary path placeholder for `admission_view`."""
         yield Path("/tmp")
 
     monkeypatch.setattr(owner_trust, "admission_view", fake_view)
@@ -895,3 +908,69 @@ def test_fork_return_and_purge_triggers_cover_remaining_write_paths() -> None:
     ).read_text()
     assert "purged_at" in trig_src
     assert 'EVENTS = ("INSERT", "UPDATE", "DELETE")' in trig_src
+
+
+@pytest.mark.asyncio
+async def test_index_prepared_bundles_refreshes_canonical_member_readiness(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Re-indexing an existing bundle digest refreshes canonical member readiness."""
+    from ge_api.services import bundles
+
+    tid = uuid4()
+    digest = "sha256:" + "a" * 64
+    existing_task = SimpleNamespace(
+        task_id=tid,
+        org="o",
+        name="t",
+        digest=digest,
+        review_metadata=None,
+        runtime_verifier_environment_mode=None,
+        runtime_has_explicit_steps=None,
+        runtime_image_references=None,
+        runtime_image_policy=None,
+        runtime_index_revision=None,
+    )
+    existing_gate = SimpleNamespace(task_id=tid)
+    drafted_res = MagicMock()
+    drafted_res.tuples.return_value = []
+    session = AsyncMock()
+    session.add_all = Mock()
+    session.execute.return_value = drafted_res
+    session.scalars.side_effect = [
+        [existing_task],
+        [existing_gate],
+    ]
+    monkeypatch.setattr(bundles, "lock_task_identities", AsyncMock())
+    monkeypatch.setattr(bundles, "org_refusals", AsyncMock(return_value=[]))
+    monkeypatch.setattr(bundles, "resolve_taxonomies", AsyncMock(return_value=[]))
+    readiness = AsyncMock(return_value=1)
+    monkeypatch.setattr(
+        canonical_task_counts, "refresh_canonical_member_readiness", readiness
+    )
+    meta = SimpleNamespace(
+        org="o",
+        name="t",
+        qualified_name="o/t",
+        review_metadata={},
+        runtime_verifier_environment_mode="isolated",
+        runtime_has_explicit_steps=False,
+        runtime_image_references=["python:3.12"],
+        runtime_image_policy="prebuilt",
+        runtime_index_revision=1,
+        declared_limits=SimpleNamespace(retain=Mock()),
+    )
+    item = SimpleNamespace(
+        digest=digest,
+        metadata=meta,
+        stored=SimpleNamespace(digest=digest, size_bytes=123),
+        catalog_dataset_id=None,
+    )
+    out = await bundles.index_prepared_bundles(
+        session,
+        Principal(user_id="u1", role=Role.CONTRIBUTOR),
+        [item],  # type: ignore[list-item]
+    )
+    assert len(out) == 1
+    assert out[0].created is False
+    readiness.assert_awaited_once_with(session, [tid])

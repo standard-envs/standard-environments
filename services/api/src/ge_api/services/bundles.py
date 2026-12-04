@@ -951,9 +951,11 @@ async def index_prepared_bundles(
     await _supersede(session, [task for task in created.values() if task.version > 1])
 
     results: list[IngestResult] = []
+    refreshed_ids: list[UUID] = []
     for item in prepared:
         if (task := existing.get(item.digest)) is not None:
             _refresh_indexed(task, item.metadata)
+            refreshed_ids.append(task.task_id)
             gate = gates.get(task.task_id)
             if gate is None:  # pragma: no cover -- ingest always writes one
                 gate = _gate_row(session, task, item.metadata)
@@ -971,6 +973,12 @@ async def index_prepared_bundles(
             )
         )
     await session.flush()
+    if refreshed_ids:
+        from ge_api.services.canonical_task_counts import (
+            refresh_canonical_member_readiness,
+        )
+
+        await refresh_canonical_member_readiness(session, refreshed_ids)
     return results
 
 

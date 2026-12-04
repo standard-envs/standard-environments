@@ -25,6 +25,8 @@ from ge_core.task_tree import ManifestPath
 
 @dataclass(slots=True)
 class TaskRuntimeBackfillReport:
+    """Counters and cursor returned by `backfill_task_runtime`."""
+
     updated: int = 0
     failures: list[str] = field(default_factory=list)
     last_task_id: UUID | None = None
