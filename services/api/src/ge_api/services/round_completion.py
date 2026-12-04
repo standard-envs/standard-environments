@@ -917,7 +917,7 @@ def _another_reader(
 
 async def _fold_answers(
     session: AsyncSession,
-    stored: Any,
+    stored: BenchmarkLeaderboardPage | None,
     task_ids: Sequence[UUID],
     dataset_id: UUID | None = None,
 ) -> bool:
