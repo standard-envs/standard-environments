@@ -724,6 +724,9 @@ def test_resolve_defers_an_older_release_only_on_an_unpaused_automatic_run(
     assert not (tmp_path / "applied").exists()
 
 
+MIGRATED = "a" * 40
+
+
 def _point_plugin_job(tmp_path: Path, payload: dict[str, str]) -> tuple[int, str]:
     """Run deploy.yml's plugin-job step on *payload*, on the VM's metadata as main_vm.tf
     writes it."""
@@ -739,10 +742,14 @@ def _point_plugin_job(tmp_path: Path, payload: dict[str, str]) -> tuple[int, str
 
 
 def _point_job(
-    tmp_path: Path, name: str, payload: dict[str, str], metadata: list[dict[str, str]]
+    tmp_path: Path,
+    name: str,
+    payload: dict[str, str],
+    metadata: list[dict[str, str]],
+    schema: str = f"echo {MIGRATED} && exit 0",
 ) -> tuple[int, str]:
-    """Run deploy.yml's step *name* on *payload* with a recording `gcloud`; its exit
-    status and the gcloud arguments it passed (empty when it never called gcloud)."""
+    """Run deploy.yml's step *name* on *payload* with a recording `gcloud` and `flock`
+    and a schema lookup answering *schema*; its exit status and the calls it made."""
     (step,) = [
         s
         for s in _workflow(WORKFLOW)["jobs"]["apply"]["steps"]
@@ -759,14 +766,27 @@ def _point_job(
         f"echo {described!r}; fi\n"
     )
     (bin_dir / "gcloud").chmod(0o755)
+    (bin_dir / "flock").write_text(f'#!/bin/bash\necho "flock $*" >> {calls}\n')
+    (bin_dir / "flock").chmod(0o755)
+    lookup = tmp_path / "infra/main-vm/last-release.sh"
+    lookup.parent.mkdir(parents=True)
+    lookup.write_text(
+        f'#!/usr/bin/env bash\necho "last-release $*" >> {calls}\n'
+        f'[[ "$1" == schema-sha ]] && {schema}\nexit 99\n'
+    )
+    lookup.chmod(0o755)
     done = subprocess.run(
         ["bash", "-c", step["run"]],
+        cwd=tmp_path,
         env={
             **dict(os.environ),
             "PATH": f"{bin_dir}:{os.environ['PATH']}",
             "RUNNER_TEMP": str(tmp_path),
             "MAIN_VM_INSTANCE": "ge-dev-main",
             "MAIN_VM_ZONE": "us-east1-b",
+            "COMMIT": MIGRATED,
+            "MIGRATED_SHA": MIGRATED,
+            "GE_RELEASE_STATE": str(tmp_path / "state"),
         },
         capture_output=True,
         text=True,
@@ -908,6 +928,23 @@ def test_the_billing_job_follows_the_schema_outside_the_release_queue() -> None:
         assert step == apply_steps[_step_key(step)], _step_key(step)
 
 
+def test_the_billing_job_holds_no_write_grant_but_the_identity_token() -> None:
+    """STA-66 review: the job reads Deployments and Actions runs and mints an OIDC
+    token; only apply opens a Deployment, so the billing job never writes one."""
+    billing = _workflow()["jobs"]["billing"]
+
+    assert billing["permissions"] == {
+        "actions": "read",
+        "contents": "read",
+        "deployments": "read",
+        "id-token": "write",
+    }
+    assert "Open the Deployment" not in [_step_key(s) for s in billing["steps"]]
+
+
+# Review note (STA-66), finding shown invalid: every deploy.yml step test shares
+# this module's `_workflow`, `_repo` and `_commit`, and a split needs a support
+# module for them, so it is its own change.
 def _release_until_billing_repoint(
     job: str, repo: Path, built: dict[str, str], schema: str
 ) -> tuple[subprocess.CompletedProcess, str, str]:
@@ -1006,86 +1043,64 @@ def test_a_release_for_an_older_head_never_points_the_billing_job(
     assert env == "" and calls == ""
 
 
-KEEP_BILLING_JOB = "Keep the billing job when a newer migration landed"
-POINT_BILLING_JOB = "Point the billing job at the release"
-MIGRATED = "a" * 40
+def _point_billing_job(tmp_path: Path, schema: str) -> tuple[int, list[str]]:
+    """Run the billing repoint after Resolve checked `MIGRATED`, with the schema lookup
+    now answering *schema*; its exit status and its calls, in order."""
+    image = f"{REGISTRY}/control-plane@{DIGEST}"
+    status, calls = _point_job(
+        tmp_path,
+        "Point the billing job at the release",
+        {"control_plane": image, "billing_job": image},
+        BILLING_JOB,
+        schema,
+    )
+    return status, calls.splitlines()
 
 
-def _keep_newer_billing_job(
-    tmp_path: Path, schema: str
-) -> tuple[subprocess.CompletedProcess, str]:
-    """Run the keep step after Resolve checked migration `MIGRATED`, with the schema
-    lookup now answering *schema*; returns its result and its GITHUB_ENV text."""
-    lookup = tmp_path / "infra/main-vm/last-release.sh"
-    lookup.parent.mkdir(parents=True)
-    lookup.write_text(
-        f'#!/usr/bin/env bash\n[[ "$1" == schema-sha ]] && {schema}\nexit 99\n'
-    )
-    lookup.chmod(0o755)
-    env_file = tmp_path / "github-env"
-    env_file.touch()
-    (step,) = [
-        s
-        for s in _workflow()["jobs"]["apply"]["steps"]
-        if s.get("name") == KEEP_BILLING_JOB
-    ]
-    done = subprocess.run(
-        ["bash", "-c", step["run"]],
-        cwd=tmp_path,
-        env={
-            **os.environ,
-            "COMMIT": MIGRATED,
-            "MIGRATED_SHA": MIGRATED,
-            "GITHUB_ENV": str(env_file),
-        },
-        capture_output=True,
-        text=True,
-    )
-    return done, env_file.read_text()
+def test_the_billing_image_is_written_under_the_host_lock_after_the_recheck(
+    tmp_path: Path,
+) -> None:
+    """STA-66 review: apply and billing write from separate groups on one runner label,
+    pinned above, so a host lock holds the schema recheck and the update."""
+    status, calls = _point_billing_job(tmp_path, f"echo {MIGRATED} && exit 0")
+    order = [call.split()[0] for call in calls]
+
+    assert status == 0
+    assert "flock 9" in calls
+    assert order.index("flock") < order.index("last-release") < order.index("run")
+    assert (tmp_path / "state/billing-job-image.lock").exists()
 
 
 @pytest.mark.parametrize(
-    ("schema", "kept"),
+    ("schema", "status", "updated"),
     [
-        (f"echo {MIGRATED} && exit 0", False),
-        (f"echo {'b' * 40} && exit 0", True),
-        ("exit 75", True),
+        (f"echo {MIGRATED} && exit 0", 0, True),
+        (f"echo {'b' * 40} && exit 0", 0, False),
+        ("exit 75", 0, False),
+        ("exit 1", 1, False),
     ],
-    ids=["unchanged", "newer-landed", "newer-running"],
+    ids=["unchanged", "newer-landed", "newer-running", "unreadable"],
 )
 def test_a_newer_migration_keeps_the_billing_job_on_its_image(
-    tmp_path: Path, schema: str, kept: bool
+    tmp_path: Path, schema: str, status: int, updated: bool
 ) -> None:
-    """STA-66 review: apply repoints minutes after Resolve, so a migration that landed
-    since, or is still running, already moved the job and must not be undone."""
-    done, env = _keep_newer_billing_job(tmp_path, schema)
+    """STA-66 review: a migration that landed since Resolve, or is still running, has
+    moved the job and must not be undone; any other lookup failure stops the step."""
+    code, calls = _point_billing_job(tmp_path, schema)
 
-    assert done.returncode == 0, done.stderr
-    assert env == ("BILLING_JOB_KEPT=true\n" if kept else "")
-
-
-def test_an_unreadable_schema_fails_the_billing_recheck(tmp_path: Path) -> None:
-    """A lookup that fails for any other reason stops the step, never a silent skip."""
-    done, env = _keep_newer_billing_job(tmp_path, "exit 1")
-
-    assert done.returncode == 1 and env == ""
+    assert code == status
+    assert any(call.startswith("run jobs update") for call in calls) is updated
 
 
-def test_the_billing_repoint_honours_the_recheck_in_both_jobs() -> None:
-    """Resolve records the migrated commit after its head check, the keep step runs
-    right before the repoint, and the repoint is skipped once that step flagged it."""
-    jobs = _workflow()["jobs"]
+def test_resolve_records_the_migrated_commit_after_its_head_check() -> None:
+    """The billing repoint compares the database against the commit Resolve checked."""
     resolve = next(
-        s for s in jobs["apply"]["steps"] if s.get("name", "").startswith("Resolve")
+        s
+        for s in _workflow()["jobs"]["apply"]["steps"]
+        if s.get("name", "").startswith("Resolve")
     )["run"]
 
     assert resolve.index("check-head") < resolve.index('"MIGRATED_SHA=$applied"')
-    for job in ("apply", "billing"):
-        steps = jobs[job]["steps"]
-        names = [_step_key(step) for step in steps]
-        point = names.index(POINT_BILLING_JOB)
-        assert names[point - 1] == KEEP_BILLING_JOB, job
-        assert "env.BILLING_JOB_KEPT != 'true'" in steps[point]["if"], job
 
 
 def test_a_rollback_without_a_plugin_image_leaves_the_job(tmp_path: Path) -> None:

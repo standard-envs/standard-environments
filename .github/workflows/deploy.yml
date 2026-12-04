@@ -293,26 +293,11 @@ jobs:
           gcloud beta run jobs update "$job" --region "$region" \
             --image "$image" --sandbox-launcher --quiet
 
-      # This step runs minutes after Resolve: a migration that landed since has had its own
-      # release move the job, and an older release must not move it back.
-      - &keep-newer-billing-job
-        name: Keep the billing job when a newer migration landed
-        if: env.SUPERSEDED != 'true'
-        run: |
-          set -euo pipefail
-          result=0
-          now="$(infra/main-vm/last-release.sh schema-sha "$COMMIT")" || result=$?
-          # Exit 75 means a newer migration is still running; its own Deploy moves the job.
-          if [ "$result" -eq 75 ] || { [ "$result" -eq 0 ] && [ "$now" != "$MIGRATED_SHA" ]; }; then
-            echo "a newer migration landed since Resolve, so its release moves the job"
-            echo "BILLING_JOB_KEPT=true" >> "$GITHUB_ENV"
-          elif [ "$result" -ne 0 ]; then
-            exit "$result"
-          fi
-
+      # Both jobs write the image under one host lock, after rechecking the schema, so an
+      # older release never moves the job back past a migration that landed since Resolve.
       - &point-billing-job
         name: Point the billing job at the release
-        if: env.SUPERSEDED != 'true' && env.BILLING_JOB_KEPT != 'true'
+        if: env.SUPERSEDED != 'true'
         run: |
           set -euo pipefail
           image="$(jq -r '.billing_job // ""' "$RUNNER_TEMP/payload.json")"
@@ -334,6 +319,24 @@ jobs:
           if [ -z "$job" ]; then
             echo "::warning::this VM names no billing job, so the job keeps its image"
             exit 0
+          fi
+          state="${GE_RELEASE_STATE:-${HOME}/.local/state/ge}"
+          # A host lock: it relies on `beast` being the only runner with that label (2026-12-04),
+          # so a second host carrying it needs a lock that spans hosts.
+          mkdir -p "$state"
+          exec 9>"$state/billing-job-image.lock"
+          flock 9
+          result=0
+          now="$(infra/main-vm/last-release.sh schema-sha "$COMMIT")" || result=$?
+          # Review note (STA-66), finding shown invalid: a migration that landed before Resolve
+          # moved the head, so check-head refused this older release; a code-only newer release
+          # shares this schema, and its own apply repoints the job. Exit 75 is a newer migration
+          # still running, whose own Deploy moves the job.
+          if [ "$result" -eq 75 ] || { [ "$result" -eq 0 ] && [ "$now" != "$MIGRATED_SHA" ]; }; then
+            echo "a newer migration landed since Resolve, so its release moves the job"
+            exit 0
+          elif [ "$result" -ne 0 ]; then
+            exit "$result"
           fi
           gcloud run jobs update "$job" --region "$region" --image "$image" --quiet
 
@@ -586,9 +589,8 @@ jobs:
             -f state="$OUTCOME" \
             -f log_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
 
-  # The billing job's image moves right after Migrate, not behind apply's release queue, so
-  # ge-billing's exact schema gate sees code that matches the database (STA-66). Skipped
-  # unless Build succeeded; a rollback leaves the job to apply's own repoint.
+  # The billing job's image moves right after Migrate, ahead of apply's release queue (STA-66).
+  # Skipped unless Build succeeded; a rollback leaves the job to apply's own repoint.
   billing:
     needs: [pending, build]
     # Its own group, so a release in apply never holds it. The group keeps one waiting run: an
@@ -596,6 +598,12 @@ jobs:
     concurrency:
       group: billing-job-image
       cancel-in-progress: false
+    # Reads Deployments and runs; only apply opens a Deployment, so this job holds no write grant.
+    permissions:
+      actions: read
+      contents: read
+      deployments: read
+      id-token: write
     environment: production
     runs-on: [self-hosted, beast]
     env: *release-env
@@ -604,7 +612,6 @@ jobs:
       - *skip-superseded
       - *resolve-release
       - *deployer-auth
-      - *keep-newer-billing-job
       - *point-billing-job
 
   # The LiteLLM gateway's mounted files (config, header filter, callbacks) and the revision
