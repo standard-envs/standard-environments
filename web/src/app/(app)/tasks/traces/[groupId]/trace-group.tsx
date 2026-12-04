@@ -19,8 +19,12 @@ export function TraceGroupView({ groupId }: { groupId: string }) {
   const access = useChatAccess(TRACE_TO_SKILL);
   const open = traceAccessOpen(access);
   if (access.failed) return <p role="alert" className="p-6 text-sm text-err">Could not check whether agent traces are open to your account.</p>;
+  // Also the answer when no trace-to-skill plugin ships (launch options 404): no account can open
+  // traces then either, so the sentence holds, and the builder page words that state the same way.
   if (access.known && !open) return <p role="alert" className="p-6 text-sm text-warn">Agent traces are not open to your account.</p>;
-  return open ? <TraceGroupBody groupId={groupId} /> : null;
+  // Keyed by group: Next keys a dynamic segment without its value, so moving to another group
+  // would otherwise keep the last group's picked lane and its cached transcript.
+  return open ? <TraceGroupBody key={groupId} groupId={groupId} /> : null;
 }
 
 /** The group's status and lane tree, re-read on its folder's subject, with the chosen lane in the viewer. */
@@ -64,13 +68,23 @@ function TraceGroupBody({ groupId }: { groupId: string }) {
   );
 }
 
-/** The viewer pane: the lane's read error, its trajectory in the viewer, or why nothing plays yet. */
+/** The viewer pane: the lane's read error with Retry unless the route refused it, its trajectory
+ *  in the viewer, or why nothing plays yet. */
 function LanePane({ lane, placeholder, capabilities }: {
   lane: UseQueryResult<AtifTrajectory>;
   placeholder: string | null;
   capabilities: ModuleHostProps["capabilities"];
 }) {
-  if (lane.isError) return <p role="alert" className="p-6 text-sm text-err">{lane.error.message}</p>;
+  if (lane.isError) {
+    // The route's 404 (not readable) and 413 (over the playback limit) are final; another read may fix the rest.
+    const refused = lane.error instanceof DatasetRequestError && lane.error.status < 500;
+    return (
+      <p role="alert" className="flex flex-wrap items-center gap-2 p-6 text-sm text-err">
+        {lane.error.message}
+        {refused ? null : <button type="button" className="button-secondary" onClick={() => void lane.refetch()}>Retry</button>}
+      </p>
+    );
+  }
   if (lane.data) {
     return (
       <ModuleHost
@@ -87,12 +101,24 @@ function LanePane({ lane, placeholder, capabilities }: {
   return null;
 }
 
-/** Lanes as nested lists, the lead first and each subagent under the lane that started it. */
+/** The lane tree in reading order with each lane's level, walked from a stack: nested lists
+ *  overflow the stack near 2,000 levels, and the API serves chains of any depth. */
+function laneRows(lanes: TraceLane[]): { lane: TraceLane; level: number }[] {
+  const rows: { lane: TraceLane; level: number }[] = [];
+  const stack = lanes.map((lane) => ({ lane, level: 1 })).reverse();
+  for (let row = stack.pop(); row; row = stack.pop()) {
+    rows.push(row);
+    for (let index = row.lane.children.length - 1; index >= 0; index -= 1) stack.push({ lane: row.lane.children[index], level: row.level + 1 });
+  }
+  return rows;
+}
+
+/** Lanes as one indented list: the lead first, each subagent after the lane that started it and one level deeper. */
 function LaneTree({ lanes, selected, onSelect }: { lanes: TraceLane[]; selected: string | null; onSelect: (laneId: string) => void }) {
   return (
-    <ul className="space-y-1 pl-3 first:pl-0">
-      {lanes.map((lane) => (
-        <li key={lane.lane_id}>
+    <ul className="space-y-1">
+      {laneRows(lanes).map(({ lane, level }) => (
+        <li key={lane.lane_id} aria-level={level} style={{ paddingLeft: `${(level - 1) * 0.75}rem` }}>
           <button
             type="button"
             aria-pressed={lane.lane_id === selected}
@@ -102,7 +128,6 @@ function LaneTree({ lanes, selected, onSelect }: { lanes: TraceLane[]; selected:
             <span>{lane.agent_id ?? (lane.parent_lane_id ? "Subagent" : "Lead")}</span>
             <span className="font-mono text-[10.5px] text-faint">{lane.harness} · {lane.event_count} events</span>
           </button>
-          {lane.children.length ? <LaneTree lanes={lane.children} selected={selected} onSelect={onSelect} /> : null}
         </li>
       ))}
     </ul>

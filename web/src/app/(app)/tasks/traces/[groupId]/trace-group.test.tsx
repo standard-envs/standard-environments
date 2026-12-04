@@ -94,7 +94,10 @@ it("plays the lead lane first, nests each subagent under its lead, and plays the
   expect(await screen.findByRole("status", { name: "trajectory viewer" })).toHaveTextContent("lead-session: 1 steps");
   const lead = screen.getByRole("button", { name: /^Lead/ });
   expect(lead).toHaveAttribute("aria-pressed", "true");
-  const sub = within(lead.closest("li")!).getByRole("button", { name: /^explorer/ });
+  const sub = screen.getByRole("button", { name: /^explorer/ });
+  expect(within(screen.getByRole("navigation", { name: "Lanes" })).getAllByRole("button")).toEqual([lead, sub]);
+  expect(lead.closest("li")).toHaveAttribute("aria-level", "1");
+  expect(sub.closest("li")).toHaveAttribute("aria-level", "2");
   await userEvent.click(sub);
   await waitFor(() => expect(screen.getByRole("status", { name: "trajectory viewer" })).toHaveTextContent("explorer-session: 2 steps"));
   expect(sub).toHaveAttribute("aria-pressed", "true");
@@ -176,4 +179,76 @@ it("keeps a group that fails for a reason other than 404 retryable, and Retry sh
   await userEvent.click(retry);
   expect(await screen.findByRole("heading", { name: "Refactor session" })).toBeInTheDocument();
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("lists every lane of a 2,000-level subagent chain, each one level under the lane that started it", async () => {
+  launchSwitch(null);
+  let chain: TraceLane | null = null;
+  for (let depth = 1999; depth >= 0; depth -= 1) {
+    chain = lane(`l-${depth}`, { parent_lane_id: depth ? `l-${depth - 1}` : null, depth, children: chain ? [chain] : [] });
+  }
+  serve({ "/trace-groups/g-1": () => group("converting", [chain!]) });
+
+  renderGroup();
+
+  expect(await screen.findByRole("heading", { name: "Refactor session" })).toBeInTheDocument();
+  const rows = screen.getByRole("navigation", { name: "Lanes" }).querySelectorAll("li");
+  expect(rows).toHaveLength(2000);
+  expect(rows[1999]).toHaveAttribute("aria-level", "2000");
+});
+
+it("plays the next group's lead lane, not the lane picked in the group before, when the page moves to it", async () => {
+  launchSwitch(null);
+  serve({
+    "/trace-groups/g-1": () => group("ready", [lane("l-1", { children: [lane("l-2", { parent_lane_id: "l-1", agent_id: "explorer", depth: 1 })] })]),
+    "/trace-groups/g-2": () => ({ ...group("ready", [lane("l-9", { group_id: "g-2" })]), group_id: "g-2", label: "Second session" }),
+    "/trace-lanes/l-1/display": () => display("lead-session", 1),
+    "/trace-lanes/l-2/display": () => display("explorer-session", 2),
+    "/trace-lanes/l-9/display": () => display("second-lead-session", 3),
+  });
+  const { Wrapper } = liveWrapper();
+  const { rerender } = render(<TraceGroupView groupId="g-1" />, { wrapper: Wrapper });
+  await userEvent.click(await screen.findByRole("button", { name: /^explorer/ }));
+  await waitFor(() => expect(screen.getByRole("status", { name: "trajectory viewer" })).toHaveTextContent("explorer-session: 2 steps"));
+
+  rerender(<TraceGroupView groupId="g-2" />);
+
+  expect(await screen.findByRole("heading", { name: "Second session" })).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("status", { name: "trajectory viewer" })).toHaveTextContent("second-lead-session: 3 steps"));
+  expect(screen.getByRole("button", { name: /^Lead/ })).toHaveAttribute("aria-pressed", "true");
+});
+
+it("keeps a lane whose display read fails retryable, and Retry plays it once the read succeeds", async () => {
+  launchSwitch(null);
+  let down = true;
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (!String(url).includes("/trace-lanes/")) return new Response(JSON.stringify(group("ready", [lane("l-1")])), { status: 200 });
+    return down
+      ? new Response(JSON.stringify({ detail: "upstream down" }), { status: 503 })
+      : new Response(JSON.stringify(display("lead-session", 1)), { status: 200 });
+  }));
+
+  renderGroup();
+
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("upstream down");
+  down = false;
+  await userEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("status", { name: "trajectory viewer" })).toHaveTextContent("lead-session: 1 steps");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("shows a lane over the playback limit as refused, with no Retry", async () => {
+  launchSwitch(null);
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => (
+    String(url).includes("/trace-lanes/")
+      ? new Response(JSON.stringify({ detail: "Trace display exceeds the playback limit" }), { status: 413 })
+      : new Response(JSON.stringify(group("ready", [lane("l-1")])), { status: 200 })
+  )));
+
+  renderGroup();
+
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Trace display exceeds the playback limit");
+  expect(within(alert).queryByRole("button", { name: "Retry" })).toBeNull();
 });

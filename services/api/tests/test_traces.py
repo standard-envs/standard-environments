@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import cast
@@ -726,9 +727,14 @@ async def test_each_owner_write_notifies_the_folder_and_every_reader(
     executed = _executed(session)
     (notice,) = [sql for sql in executed if "pg_notify" in sql]
     assert f"'trace_folder:{FOLDER_ID}'" in notice
-    assert "'trace_folders:' || " in notice
-    assert f"WHERE trace_folders.folder_id = '{FOLDER_ID}'" in notice
-    assert f"WHERE trace_folder_shares.folder_id = '{FOLDER_ID}'" in notice
+    readers = (
+        "SELECT trace_folders.owner_id AS user_id FROM trace_folders "
+        f"WHERE trace_folders.folder_id = '{FOLDER_ID}' UNION "
+        "SELECT trace_folder_shares.user_id AS user_id FROM trace_folder_shares "
+        f"WHERE trace_folder_shares.folder_id = '{FOLDER_ID}'"
+    )
+    viewers = r"'trace_folders:' \|\| (\w+)\.user_id AS subject FROM \({}\) AS \1\)"
+    assert re.search(viewers.format(re.escape(readers)), notice)
     if changed is not None:
         (row_change,) = [sql for sql in executed if sql.startswith(changed)]
         before = executed.index(notice) < executed.index(row_change)

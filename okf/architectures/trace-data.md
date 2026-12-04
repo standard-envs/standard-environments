@@ -96,15 +96,21 @@ group also shows its `failure` text. A folder row whose detail answers 404, beca
 the folder was deleted or unshared after the list was read, renders nothing until
 the list's re-read drops it. Open goes to `/tasks/traces/<group_id>`,
 which is behind the same switch. That page shows the lane tree from
-`GET /trace-groups/{id}`, with the lead first and each subagent under the lane
-that started it. It plays the lead lane in the trajectory viewer
-(`diagnosticsLayout`'s `trajectory` slot), or the lane the reader picks. While the
-group is `uploaded` or `converting` the viewer pane says its lanes play once it is
-ready, and while a lane's display loads it says so. The
-client decodes the lane display with the trial display's
+`GET /trace-groups/{id}` as one flat list in reading order, the lead first and
+each subagent after the lane that started it, one indent level (`aria-level`)
+deeper. The client validates the tree and builds that list from a queue and a
+stack, never by recursion, because the API serves chains of any depth: a recursive
+schema overflowed the stack near 1,000 levels and nested lists near 2,000. It plays
+the lead lane in the trajectory viewer (`diagnosticsLayout`'s `trajectory` slot),
+or the lane the reader picks. The page body is keyed by group id, because Next keys
+a dynamic segment without its value, and moving to another group would otherwise
+keep the last group's picked lane. While the group is `uploaded` or `converting`
+the viewer pane says its lanes play once it is ready, and while a lane's display
+loads it says so. The client decodes the lane display with the trial display's
 `createDisplayAssembler` as one finished page. A display holding fewer steps
 than its `step_count` is refused instead of played cut short. A 404 shows as not
-found.
+found. A lane read the route refuses (404, or 413 over the playback limit) shows
+its message; any other failed group or lane read offers Retry.
 
 ## Live updates
 

@@ -41,7 +41,7 @@ export interface TraceLane {
   children: TraceLane[];
 }
 
-const laneSchema: z.ZodType<TraceLane> = z.lazy(/** Resolve nested subagent lanes. */ () => z.object({
+const laneFieldsSchema = z.object({
   lane_id: z.string(),
   group_id: z.string(),
   parent_lane_id: z.string().nullable(),
@@ -51,10 +51,25 @@ const laneSchema: z.ZodType<TraceLane> = z.lazy(/** Resolve nested subagent lane
   started_at: z.string().nullable(),
   ended_at: z.string().nullable(),
   depth: z.number().int().nonnegative(),
-  children: z.array(laneSchema),
-}));
+  children: z.array(z.unknown()),
+});
 const folderDetailSchema = folderSchema.extend({ groups: z.array(groupSchema) });
-const groupDetailSchema = groupSchema.extend({ lanes: z.array(laneSchema) });
+const groupDetailWireSchema = groupSchema.extend({ lanes: z.array(z.unknown()) });
+
+/** Validate a lane tree one node at a time from a queue: a recursive schema overflows the stack
+ *  near 1,000 levels, and the API serves chains of any depth (`test_trace_lane_tree.py`). */
+function parseLaneTree(roots: unknown[]): TraceLane[] {
+  const lanes: TraceLane[] = [];
+  const queue = roots.map((node) => ({ node, siblings: lanes }));
+  for (let index = 0; index < queue.length; index += 1) {
+    const { node, siblings } = queue[index];
+    const { children, ...fields } = laneFieldsSchema.parse(node);
+    const lane: TraceLane = { ...fields, children: [] };
+    siblings.push(lane);
+    for (const child of children) queue.push({ node: child, siblings: lane.children });
+  }
+  return lanes;
+}
 const laneDisplaySchema = z.object({
   metadata: z.record(z.string(), z.unknown()),
   chunks: z.array(z.object({
@@ -70,7 +85,7 @@ const laneDisplaySchema = z.object({
 export type TraceFolder = z.infer<typeof folderSchema>;
 export type TraceGroup = z.infer<typeof groupSchema>;
 export type TraceFolderDetail = z.infer<typeof folderDetailSchema>;
-export type TraceGroupDetail = z.infer<typeof groupDetailSchema>;
+export type TraceGroupDetail = TraceGroup & { lanes: TraceLane[] };
 
 /** Query keys for the caller's trace folders, one folder, one group and one lane's playback. */
 export const traceKeys = {
@@ -92,7 +107,8 @@ export async function fetchTraceFolder(folderId: string, signal?: AbortSignal): 
 
 /** One group with its lane tree, the lead first. */
 export async function fetchTraceGroup(groupId: string, signal?: AbortSignal): Promise<TraceGroupDetail> {
-  return groupDetailSchema.parse(await datasetJson(`/trace-groups/${encodeURIComponent(groupId)}`, signal));
+  const { lanes, ...group } = groupDetailWireSchema.parse(await datasetJson(`/trace-groups/${encodeURIComponent(groupId)}`, signal));
+  return { ...group, lanes: parseLaneTree(lanes) };
 }
 
 /** One converted lane as the trajectory the viewer plays, decoded by the trial display's assembler. */
