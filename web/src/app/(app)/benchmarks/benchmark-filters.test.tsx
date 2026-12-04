@@ -41,18 +41,26 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-it("debounces metadata search and explicitly opts into tasks", async () => {
+it("always searches task text, including legacy opt-out links", async () => {
   const user = userEvent.setup();
+  window.history.replaceState(null, "", "/benchmarks?q=health&search_tasks=false");
   mount();
   const input = screen.getByRole("searchbox", { name: "Search benchmarks" });
-  await user.type(input, "health");
   await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(AbortSignal), {
-    q: "health", domain: [], capability: [], searchTasks: false,
+    q: "health", domain: [], capability: [], searchTasks: true,
+  }), { timeout: 200 });
+  await waitFor(() => expect(api.fetchDatasetFacets).toHaveBeenLastCalledWith(
+    expect.objectContaining({ q: "health", searchTasks: true }), expect.any(AbortSignal),
+  ), { timeout: 200 });
+  expect(screen.queryByText(/Search within tasks/)).not.toBeInTheDocument();
+
+  await user.clear(input);
+  await user.type(input, "biology");
+  await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(AbortSignal), {
+    q: "biology", domain: [], capability: [], searchTasks: true,
   }));
   expect(input).toHaveFocus();
-  expect(new URLSearchParams(window.location.search).get("q")).toBe("health");
-  await user.click(screen.getByRole("checkbox", { name: /Search within tasks/ }));
-  await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(AbortSignal), expect.objectContaining({ searchTasks: true })));
+  expect(new URLSearchParams(window.location.search).get("q")).toBe("biology");
 });
 
 it("selects multiple searchable facets by key and clears all filters", async () => {
@@ -115,30 +123,37 @@ it("merges capability and legacy category parameters without losing either selec
       capability: ["analysis_reasoning", "research_information_retrieval"],
     }),
   ));
-  await user.click(screen.getByRole("checkbox", { name: /Search within tasks/ }));
+  await user.type(screen.getByRole("searchbox"), "health");
 
-  await waitFor(() => expect(new URLSearchParams(window.location.search).getAll("capability")).toEqual([
+  await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(AbortSignal), expect.objectContaining({
+    q: "health", searchTasks: true,
+    capability: ["analysis_reasoning", "research_information_retrieval"],
+  })));
+  expect(new URLSearchParams(window.location.search).getAll("capability")).toEqual([
     "analysis_reasoning",
     "research_information_retrieval",
-  ]));
+  ]);
   expect(new URLSearchParams(window.location.search).has("category")).toBe(false);
 });
 
 it("restores URL filters and back navigation while cancelling pending keyword edits", async () => {
-  window.history.replaceState(null, "", "/benchmarks?q=health&domain=Health&search_tasks=true");
+  window.history.replaceState(null, "", "/benchmarks?q=health&domain=Health&search_tasks=false");
   mount();
   const input = screen.getByRole("searchbox");
   expect(input).toHaveValue("health");
-  expect(screen.getByRole("checkbox")).toBeChecked();
+  expect(screen.queryByText(/Search within tasks/)).not.toBeInTheDocument();
+  await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(AbortSignal), expect.objectContaining({
+    q: "health", searchTasks: true,
+  })), { timeout: 200 });
   fireEvent.change(input, { target: { value: "discard this" } });
   act(() => {
     window.history.replaceState(null, "", "/benchmarks?q=finance");
     window.dispatchEvent(new PopStateEvent("popstate"));
   });
   expect(input).toHaveValue("finance");
+  expect(screen.queryByText(/Search within tasks/)).not.toBeInTheDocument();
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 350)); });
   expect(window.location.search).toBe("?q=finance");
-  expect(screen.getByRole("checkbox")).not.toBeChecked();
 });
 
 it("does not show stale results after the filter changes", async () => {
@@ -177,20 +192,15 @@ it("labels matching tasks separately and distinguishes no matches from failures"
 it.each([
   ["Domain", "health", "domain", "health_medicine"],
   ["Capability", "research", "capability", "research_information_retrieval"],
-  ["Search within tasks", "", "search_tasks", "true"],
 ])("preserves pending keywords when %s changes immediately", async (label, value, key, expected) => {
   mount();
   await waitFor(() => expect(screen.getByRole("combobox", { name: "Domain" })).toBeEnabled());
   const input = screen.getByRole("searchbox");
   fireEvent.change(input, { target: { value: "pending keyword" } });
-  if (value) {
-    const picker = screen.getByRole("combobox", { name: label });
-    fireEvent.focus(picker);
-    fireEvent.change(picker, { target: { value } });
-    fireEvent.keyDown(picker, { key: "Enter" });
-  } else {
-    fireEvent.click(screen.getByRole("checkbox", { name: /Search within tasks/ }));
-  }
+  const picker = screen.getByRole("combobox", { name: label });
+  fireEvent.focus(picker);
+  fireEvent.change(picker, { target: { value } });
+  fireEvent.keyDown(picker, { key: "Enter" });
   expect(input).toHaveValue("pending keyword");
   await waitFor(() => expect(new URLSearchParams(window.location.search).get("q")).toBe("pending keyword"));
   expect(new URLSearchParams(window.location.search).get(key)).toBe(expected);
