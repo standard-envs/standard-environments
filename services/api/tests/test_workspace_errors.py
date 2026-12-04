@@ -57,6 +57,7 @@ def _api_imports(module: str) -> set[str]:
     ):
         return set()
     package = module if source.name == "__init__.py" else module.rpartition(".")[0]
+    # Reuse the shared syntax extractor; this helper only walks indexed API modules.
     imports = source_imports(ast.parse(source_text), package)
     return {
         imported

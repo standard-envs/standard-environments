@@ -118,6 +118,7 @@ def _app_router_registrations(
 
 def test_deletion_routers_are_registered_in_the_app():
     """The app registers each deletion router once as schema-visible and unprefixed."""
+    # This source check guards app inclusion and mount options independently.
     main_file = Path(__file__).parents[1] / "src/ge_api/main.py"
     registrations = _app_router_registrations(main_file)
     for router, _path, _name in DELETION_CASES:
