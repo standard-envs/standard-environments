@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import io
 import json
+import re
 import threading
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -17,9 +19,19 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from alembic.operations import Operations
+from alembic.runtime.migration import MigrationContext
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.schema import CreateTable
 
-from ge_api.db.tables import EndpointModel, ModelEndpoint, UserCredential
+from ge_api.db.base import Base
+from ge_api.db.tables import (
+    AgentVerdict,
+    AgentVerdictInputs,
+    EndpointModel,
+    ModelEndpoint,
+    UserCredential,
+)
 from ge_api.services import agent_verdict_rows as rows_service
 from ge_api.services import agents as agents_service
 from ge_api.services import endpoints as endpoints_service
@@ -921,6 +933,38 @@ def test_the_migration_installs_the_triggers_this_module_states() -> None:
     stated = list(verdict_trigger_sql())
     assert ran[: len(stated)] == stated
     assert ran[len(stated) :] == [migration.SEED]
+
+
+def test_the_migration_names_its_checks_as_the_tables_declare_them() -> None:
+    """The naming convention prefixes a plain name again, so a check the migration
+    names in full must be `op.f`, or prod's names differ from the ORM's for good."""
+    spec = importlib.util.spec_from_file_location(MIGRATION.stem, MIGRATION)
+    assert spec is not None and spec.loader is not None
+    migration: Any = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    rendered = io.StringIO()
+    context = MigrationContext.configure(
+        dialect_name="postgresql",
+        opts={
+            "as_sql": True,
+            "output_buffer": rendered,
+            "target_metadata": Base.metadata,
+        },
+    )
+    migration.op = Operations(context)
+
+    migration.upgrade()
+
+    declared = "".join(
+        str(CreateTable(table.__table__).compile(dialect=postgresql.dialect()))
+        for table in (AgentVerdict, AgentVerdictInputs)
+    )
+    checks = re.compile(r"CONSTRAINT (ck_\w+) CHECK")
+    assert set(checks.findall(declared)) == {
+        "ck_agent_verdicts_context_known",
+        "ck_agent_verdict_inputs_one_row",
+    }
+    assert set(checks.findall(rendered.getvalue())) == set(checks.findall(declared))
 
 
 def test_every_mark_runs_at_commit_and_the_shared_mark_locks_in_order() -> None:

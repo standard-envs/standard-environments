@@ -271,7 +271,8 @@ def upgrade() -> None:
         ),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.CheckConstraint(
-            "context IN ('trial', 'plugin')", name="ck_agent_verdicts_context_known"
+            "context IN ('trial', 'plugin')",
+            name=op.f("ck_agent_verdicts_context_known"),
         ),
     )
     op.create_table(
@@ -302,7 +303,7 @@ def upgrade() -> None:
         sa.Column("scope", sa.Text(), primary_key=True),
         sa.Column("fingerprint", sa.Text(), nullable=False),
         sa.CheckConstraint(
-            "scope = 'deployment'", name="ck_agent_verdict_inputs_one_row"
+            "scope = 'deployment'", name=op.f("ck_agent_verdict_inputs_one_row")
         ),
     )
     for statement in verdict_trigger_sql():
