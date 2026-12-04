@@ -2195,6 +2195,18 @@ def test_shared_component_code_is_owned_by_every_plugin_that_bakes_it() -> None:
     assert set(suites) <= set(roots)
 
 
+def test_shared_component_code_skips_a_baking_plugin_with_no_tests(monkeypatch) -> None:
+    """A baking plugin with no runnable tests is left out, as the Markdown route does,
+    so pytest is never handed a folder that is gone."""
+    path = "packages/plugins/" + "shared/failure-analysis/helper.py"
+    baking = [
+        "packages/plugins/run-analysis/tests",
+        "packages/plugins/no-tests-plugin/tests",
+    ]
+    monkeypatch.setattr(gate, "plugin_suites", lambda _path: baking)
+    assert gate._tree_owners(path) == ["packages/plugins/run-analysis/tests"]
+
+
 def test_another_plugin_manifest_does_not_select_the_run_analysis_tests() -> None:
     """The ge-core plugin tests load only run-analysis; task-qa's manifest skips."""
     roots, _, _ = gate.touched_surfaces(["packages/plugins/task-qa/plugin.toml"])

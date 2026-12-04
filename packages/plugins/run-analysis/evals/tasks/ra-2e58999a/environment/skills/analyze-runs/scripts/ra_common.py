@@ -89,7 +89,7 @@ def shared_file(component: str, name: str) -> str:
 #: sit in (None: anywhere), so the method is their one source.
 METHOD_LINES = {
     # Review note (#3302): `The pass line is 10.0` is not read as 0.0, nor `-0.60` as 0.60, because a digit and
-    # a point must follow the literal text at once; neither matches, so the method is refused for stating no pass line.
+    # a point must come right after the literal text; neither matches, so the method is refused for no pass line.
     "pass_line": (None, re.compile(r"The pass line is (\d\.\d+)")),
     "tiers": ("### Three tiers of failure", re.compile(r"^- \*\*Tier (\d+): ([^*]+)\*\* \(([^)]+)\)\.", re.M)),
     "ratings": (
@@ -109,6 +109,9 @@ METHOD_LINES = {
 }
 #: A line shaped like a tier of any label, rating or keyed bullet, indented or with an empty key; one no pattern
 #: above reads is refused, never dropped.
+# Review note (STA-372): refusing such a line anywhere, examples included, is deliberate, and so is refusing a
+# second pass-line sentence. Skipping either would let `ra_check` hold less than the brief shows. A revision that
+# adds one fails by name at plan time; a worked example belongs in a fence, which is never read.
 KEY_LINE_SHAPE = re.compile(r"^ {0,3}(?:- \*\*Tier\b|\| [^|]*\(`[^`]*`\) \||- `[^`]*`)", re.M)
 #: A Markdown code fence: up to three spaces in, then three or more backticks or tildes.
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")

@@ -751,6 +751,11 @@ def plugin_asset_suites(path: str) -> list[str]:
     shared component's file each baking plugin's; a plugin's code keeps the map's."""
     if not plugin_asset_path(path):
         return []
+    return runnable_plugin_suites(path)
+
+
+def runnable_plugin_suites(path: str) -> list[str]:
+    """`plugin_suites(path)` without a suite folder that is gone or holds no tests."""
     return [
         suite for suite in plugin_suites(path) or [] if _runnable_folder(Path(suite))
     ]
@@ -1467,8 +1472,7 @@ def _tree_owners(path: str) -> list[str]:
         or "/tests/" in path
     ):
         return owners
-    roots = plugin_suites(path) or []
-    return [] if surface_map.is_source(path) else roots
+    return [] if surface_map.is_source(path) else runnable_plugin_suites(path)
 
 
 def _shared_guard_readers(path: str) -> list[str]:
