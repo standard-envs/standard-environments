@@ -134,12 +134,19 @@ async def test_a_short_blob_is_refused() -> None:
 async def test_a_blob_is_verified_only_when_its_hash_matches() -> None:
     """The copy says whether the bytes are the sha the tree named."""
     data = b"hello"
+    mismatch = _Store()
     entry = _entry("readme.txt", len(data), "f" * 40)
-    copied = await copy_blob(_Store(), _Git((data,)), "token", "example/repo", entry)
+    copied = await copy_blob(mismatch, _Git((data,)), "token", "example/repo", entry)
     assert copied.verified is False
+    assert mismatch.data == data
     matched = _entry("readme.txt", len(data), git_blob(data))
-    copied = await copy_blob(_Store(), _Git((data,)), "token", "example/repo", matched)
+    match = _Store()
+    copied = await copy_blob(match, _Git((data,)), "token", "example/repo", matched)
     assert copied.verified is True
+    assert match.data == data
+    # Review note (github-actions, PR 3453): a blob over the small-object size is
+    # handed to `stream_into`, which has its own tests. This test owns the bytes
+    # `copy_blob` stores on the small path, and whether their hash matches.
 
 
 async def test_a_credential_scan_flags_the_copy() -> None:

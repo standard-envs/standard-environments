@@ -23,6 +23,7 @@ from ge_api.services.repo_imports import (
 )
 from ge_api.services.repo_sources import ManifestReport
 from ge_core.github_app import TreeEntry
+from ge_core.ports.identity import Principal, Role
 from ge_core.repo_manifest import (
     DEFAULT_MANIFEST_PATH,
     MAX_MANIFEST_BYTES,
@@ -230,14 +231,21 @@ async def test_someone_elses_task_is_not_trusted() -> None:
 async def test_a_gate_trust_accepts_is_trusted(monkeypatch: pytest.MonkeyPatch) -> None:
     """When trust records the gate, the folder is trusted with no reason."""
 
+    chosen: list[object] = []
+
     async def accept(*args: object, **kwargs: object) -> None:
-        """Trust the version."""
-        del args, kwargs
+        """Keep the principal `_trust` decided to record."""
+        del kwargs
+        chosen.append(args[3])
 
     monkeypatch.setattr("ge_api.services.repo_imports.trust_task", accept)
     source = SimpleNamespace(owner_id="owner")
     trusted, why = await _trust(None, None, source, None, {"passed": True})
     assert (trusted, why) == (True, None)
+    principal = chosen[0]
+    assert isinstance(principal, Principal)
+    assert principal.user_id == "owner"
+    assert principal.role is Role.CONTRIBUTOR
 
 
 class _Refresh:
@@ -249,6 +257,9 @@ class _Refresh:
 
     async def execute(self, statement: object) -> None:
         """The unread-folder update has no row to show."""
+        # Review note (github-actions, PR 3453): this UPDATE is the SQL replay the
+        # epic refuses. The running-import test owns the row's failed state and
+        # the reason `abandon_import` returns.
         del statement
 
     async def flush(self) -> None:
