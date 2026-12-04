@@ -131,8 +131,9 @@ Since SN-U13 (2026-10-01) the API keeps that snapshot as a row, not a file:
 `harness_registry_source_key`, a digest of the schema version, Harbor source, custom
 agent sources and the proof ledger the image ships, so two images in a rolling deploy
 never overwrite each other's row and a row a day past use is dropped on the next save.
-`deps.get_harness_registry` reads the row on every request; there is no per-process
-view, 60-second TTL or reset call any more. An `asyncio.Lock` keeps one rebuild
+`deps.get_harness_registry` reads the row on every request through `admitted_registry`
+(`services/harness_registry_rows.py`), which the worker's stored agent verdicts read too
+(STA-224); there is no per-process view, 60-second TTL or reset call any more. An `asyncio.Lock` keeps one rebuild
 (`build_harness_registry`, off the event loop) per process, and readers during a
 rebuild get the stored rows, which cannot route once expired. A failed first build
 stores its error and a failed refresh stores the snapshot marked stale; either waits

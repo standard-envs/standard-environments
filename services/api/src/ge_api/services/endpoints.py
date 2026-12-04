@@ -121,6 +121,7 @@ __all__ = [
     "endpoint_catalog",
     "gguf_format",
     "list_endpoints",
+    "live_until",
     "owned_alias_facts",
     "read_endpoint",
     "reconcile_relay_lapses",
@@ -167,11 +168,18 @@ def endpoint_is_live(endpoint: ModelEndpoint, now: datetime) -> bool:
         or effective_status(endpoint, now) is not EndpointStatus.CONNECTED
     ):
         return False
+    until = live_until(endpoint)
+    return until is not None and now <= until
+
+
+def live_until(endpoint: ModelEndpoint) -> datetime | None:
+    """When a connected endpoint's last probe stops counting: a day for a relay,
+    whose heartbeat proves it, and 30 minutes for a public server."""
     if endpoint.last_probe_at is None:
-        return False
+        return None
     if endpoint.access is EndpointAccess.RELAY:
-        return now - endpoint.last_probe_at <= CATALOG_STALE
-    return now - endpoint.last_probe_at <= CATALOG_FRESH
+        return endpoint.last_probe_at + CATALOG_STALE
+    return endpoint.last_probe_at + CATALOG_FRESH
 
 
 _CERTIFY_BUDGET_USD = 0.01

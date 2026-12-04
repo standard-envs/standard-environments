@@ -145,7 +145,8 @@ from the same settings and registries as REST, including gateway URL validation.
 Credential, options and usage GETs remain available when Zero cannot answer,
 including when an older browser cannot parse a replica payload. A null health
 answer gets time to repair before the credential read falls back. Roster reads
-use REST.
+use REST. Since 2026-12-03 (STA-224) the deferred roster is also stored per account
+in `agent_verdicts`, which is not in the publication yet (see the roster schema note).
 
 `vault.endpoints` (STA-248) reads the token owner's live endpoint display rows
 oldest first. The source transaction deletes the published display when an

@@ -593,6 +593,7 @@ async def serve(settings: WorkerSettings) -> None:
         await dispose_engine()
         raise
 
+    from ge_api.services.agent_verdict_rows import agent_verdict_rows
     from ge_api.services.behind_fork_state import behind_fork_asks
     from ge_api.services.board_keys import page_key_asks
     from ge_api.services.campaign_expiry import campaign_expiries
@@ -710,6 +711,20 @@ async def serve(settings: WorkerSettings) -> None:
             )
             relay_lapse_checks = (
                 asyncio.create_task(relay_lapses(sessionmaker, stop))
+                if "control" in queues
+                else None
+            )
+            agent_verdicts = (
+                asyncio.create_task(
+                    agent_verdict_rows(
+                        sessionmaker,
+                        stop,
+                        catalogs=service.model_catalogs,
+                        settings=services.settings,
+                        model_catalogs=get_api_settings().credential_model_catalogs,
+                        gateway_available=services.gateway_route_lifecycle is not None,
+                    )
+                )
                 if "control" in queues
                 else None
             )
@@ -899,6 +914,7 @@ async def serve(settings: WorkerSettings) -> None:
                     ("credential display deadlines", credential_displays),
                     ("endpoint displays", endpoint_displays),
                     ("relay lapses", relay_lapse_checks),
+                    ("agent verdicts", agent_verdicts),
                     ("compute usage", usage),
                     ("run list rows", run_rows),
                     ("gateway sync", gateway_sync),
