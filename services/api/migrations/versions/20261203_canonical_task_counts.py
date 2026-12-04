@@ -207,7 +207,24 @@ open_shared_lineage AS (
        OR (p.task_id IS NULL AND st.job_id = p.job_id AND ol.task_id = st.task_id)
        OR EXISTS (
            SELECT 1 FROM tasks bt
-           WHERE bt.task_id = ol.task_id AND bt.visibility = 'benchmark'
+           WHERE bt.task_id = ol.task_id
+             AND (
+                 bt.visibility = 'benchmark'
+                 OR (bt.visibility = 'listed' AND bt.state = 'accepted')
+                 OR EXISTS (
+                     SELECT 1 FROM custom_benchmark_tasks cbt
+                     JOIN custom_benchmarks cb ON cb.benchmark_id = cbt.benchmark_id
+                     WHERE cbt.task_id = bt.task_id
+                       AND cb.visibility = 'public'
+                       AND cb.archived_at IS NULL
+                       AND cb.deletion_started_at IS NULL
+                 )
+                 OR EXISTS (
+                     SELECT 1 FROM task_run_returns tr
+                     JOIN tasks prt ON prt.task_id = tr.parent_task_id
+                     WHERE tr.fork_task_id = bt.task_id AND prt.visibility = 'benchmark'
+                 )
+             )
        )
 ),
 eligible_jobs AS (

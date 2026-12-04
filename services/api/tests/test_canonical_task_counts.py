@@ -1026,11 +1026,26 @@ async def test_refresh_canonical_task_counts_stores_shared_and_sparse_overrides(
         "_candidate_user_ids",
         AsyncMock(return_value={"alice", "bob"}),
     )
+    monkeypatch.setattr(
+        canonical_task_counts,
+        "_viewer_access_signatures",
+        AsyncMock(
+            return_value={
+                "alice": (False, "alice", (), (), ()),
+                "bob": (False, "", (), (), ()),
+            }
+        ),
+    )
     # Alice sees 3 (owner_only + private); Bob matches baseline 1 (not written!).
     monkeypatch.setattr(
         canonical_task_counts,
-        "task_graded_counts",
-        AsyncMock(side_effect=[{("o", "t"): (3, 3)}, {("o", "t"): (1, 1)}]),
+        "batch_task_graded_counts",
+        AsyncMock(
+            return_value={
+                "alice": {("o", "t"): (3, 3)},
+                "bob": {("o", "t"): (1, 1)},
+            }
+        ),
     )
 
     changed = await canonical_task_counts.refresh_canonical_task_counts(
@@ -1196,3 +1211,110 @@ async def test_lock_canonical_members_enforces_rows_before_families(
             session,
             families=[("o", "t")],  # type: ignore[arg-type]
         )
+
+
+@pytest.mark.asyncio
+async def test_reconcile_viewer_overrides_coalesces_benchmark_share_recipients(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Recipients with identical share signatures share one batched lookup."""
+    batch = AsyncMock(return_value={"u1": {("o", "t"): (2, 2)}})
+    monkeypatch.setattr(canonical_task_counts, "batch_task_graded_counts", batch)
+    session = AsyncMock()
+    session.scalars.return_value = _scalars_result([])
+    session.execute.side_effect = [
+        _scalars_result([("u1", Role.CONTRIBUTOR), ("u2", Role.CONTRIBUTOR)]),
+        _scalars_result(
+            [
+                ("bm_share", "u1", "bm-1"),
+                ("bm_share", "u2", "bm-1"),
+            ]
+        ),
+        SimpleNamespace(rowcount=2),
+    ]
+    changed = await canonical_task_counts._reconcile_viewer_overrides(
+        session,
+        [("o", "t")],
+        {("o", "t"): (1, 1)},
+        {("o", "t"): (2, 2)},
+        user_ids=["u1", "u2"],
+    )
+    assert changed == 2
+    assert len(batch.await_args.args[1]) == 1
+    upsert_stmt = session.execute.await_args_list[-1].args[0]
+    params_text = repr(upsert_stmt.compile().params)
+    assert "user:u1" in params_text and "user:u2" in params_text
+
+
+@pytest.mark.asyncio
+async def test_batch_task_graded_counts_executes_single_union_query() -> None:
+    """Multiple distinct principals are evaluated in one UNION ALL SQL query."""
+    from ge_api.services.run_visibility import batch_task_graded_counts
+
+    session = AsyncMock()
+    session.execute.return_value = _scalars_result(
+        [("u1", "o", "t", 2, 1), ("u2", "o", "t", 3, 2)]
+    )
+    out = await batch_task_graded_counts(
+        session,
+        [
+            Principal(user_id="u1", role=Role.CONTRIBUTOR),
+            Principal(user_id="u2", role=Role.CONTRIBUTOR),
+        ],
+        [SimpleNamespace(org="o", name="t")],
+    )
+    select_sqls = [
+        str(c.args[0])
+        for c in session.execute.await_args_list
+        if "UNION ALL" in str(c.args[0])
+    ]
+    assert len(select_sqls) == 1
+    assert len(session.execute.await_args_list) == 3  # plan_as enter + query + exit
+    assert out["u1"][("o", "t")] == (2, 1)
+    assert out["u2"][("o", "t")] == (3, 2)
+
+
+@pytest.mark.asyncio
+async def test_resolve_target_families_expands_run_job_ids() -> None:
+    """run_job_ids expands to all task families executing in those runs."""
+    jid = uuid4()
+    session = AsyncMock()
+    session.execute.side_effect = [
+        _scalars_result([("o", "ended")]),
+        _scalars_result([]),
+        _scalars_result([]),
+        _scalars_result([("o", "ended")]),
+    ]
+    resolved = await canonical_task_counts._resolve_target_families(
+        session, run_job_ids=[jid]
+    )
+    assert resolved == [("o", "ended")]
+    assert "run_group_attempt_executions" in str(
+        session.execute.await_args_list[0].args[0]
+    )
+
+
+@pytest.mark.asyncio
+async def test_audience_signed_in_passes_null_benchmark_id_to_shared_job(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """signed_in baseline counts pass benchmark_id=NULL to shared_job."""
+    from ge_api.services import run_visibility
+
+    called_kwargs: list[dict[str, object]] = []
+
+    def fake_shared(_principal, _col, **kwargs):
+        called_kwargs.append(kwargs)
+        return sa.false()
+
+    monkeypatch.setattr(run_visibility, "shared_job", fake_shared)
+    monkeypatch.setattr(
+        run_visibility,
+        "_graded_counts_for_clauses",
+        AsyncMock(return_value={("o", "t"): (1, 1)}),
+    )
+    await run_visibility.audience_graded_counts(AsyncMock(), "signed_in", [("o", "t")])
+    assert len(called_kwargs) == 2
+    assert all(
+        "benchmark_id" in kw and kw["benchmark_id"] is not None for kw in called_kwargs
+    )

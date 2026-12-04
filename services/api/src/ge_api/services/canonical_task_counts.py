@@ -41,9 +41,9 @@ from ge_api.services.run_visibility import (
     EVIDENCE_KEY,
     HARBOR_RUN_KIND,
     audience_graded_counts,
-    task_graded_counts,
+    batch_task_graded_counts,
 )
-from ge_core.ports.identity import Principal
+from ge_core.ports.identity import ADMIN_ROLES, Principal
 
 Family = tuple[str, str]
 CountPair = tuple[int, int]
@@ -63,6 +63,7 @@ async def _resolve_target_families(
     families: Iterable[Family] = (),
     task_ids: Iterable[UUID] = (),
     dataset_ids: Iterable[UUID] = (),
+    run_job_ids: Iterable[UUID] = (),
 ) -> list[Family]:
     """Resolve affected canonical `(org, name)` families, expanding returned forks."""
     seed: set[Family] = set(families)
@@ -93,6 +94,24 @@ async def _resolve_target_families(
             .distinct()
         )
         seed.update((org, name) for org, name in task_rows.all())
+
+    run_job_list = sorted(set(run_job_ids))
+    if run_job_list:
+        target_runs = (
+            sa.select(RunGroupAttemptExecution.group_id)
+            .where(RunGroupAttemptExecution.job_id == sa.any_(uuid_array(run_job_list)))
+            .distinct()
+        )
+        run_fam_rows = await session.execute(
+            sa.select(Task.org, Task.name)
+            .join(
+                RunGroupAttemptExecution,
+                RunGroupAttemptExecution.task_id == Task.task_id,
+            )
+            .where(RunGroupAttemptExecution.group_id.in_(target_runs))
+            .distinct()
+        )
+        seed.update((org, name) for org, name in run_fam_rows.all())
 
     if not seed:
         return []
@@ -313,6 +332,68 @@ async def _update_member_rows(
     return changed
 
 
+async def _viewer_access_signatures(
+    session: AsyncSession, user_rows: Sequence[tuple[str, Any]]
+) -> dict[str, tuple[Any, ...]]:
+    """Map active users to visibility-equivalence keys to coalesce shared counts."""
+    uids = text_array(sorted(uid for uid, _ in user_rows))
+    own_jobs = (
+        sa.select(
+            sa.literal("own").label("kind"),
+            JobSubmission.submitted_by.label("uid"),
+            sa.literal("").label("ref"),
+        )
+        .where(JobSubmission.submitted_by == sa.any_(uids))
+        .distinct()
+    )
+    own_trials = (
+        sa.select(
+            sa.literal("own").label("kind"),
+            Trial.submitted_by.label("uid"),
+            sa.literal("").label("ref"),
+        )
+        .where(Trial.submitted_by == sa.any_(uids))
+        .distinct()
+    )
+    task_shares = sa.select(
+        sa.literal("task").label("kind"),
+        TaskShare.user_id.label("uid"),
+        sa.cast(TaskShare.task_id, sa.Text).label("ref"),
+    ).where(TaskShare.user_id == sa.any_(uids))
+    bm_own = sa.select(
+        sa.literal("bm_own").label("kind"),
+        CustomBenchmark.owner_id.label("uid"),
+        sa.cast(CustomBenchmark.benchmark_id, sa.Text).label("ref"),
+    ).where(CustomBenchmark.owner_id == sa.any_(uids))
+    bm_share = sa.select(
+        sa.literal("bm_share").label("kind"),
+        CustomBenchmarkShare.user_id.label("uid"),
+        sa.cast(CustomBenchmarkShare.benchmark_id, sa.Text).label("ref"),
+    ).where(CustomBenchmarkShare.user_id == sa.any_(uids))
+    grant_rows: Sequence[Any] = (
+        await session.execute(
+            sa.union_all(own_jobs, own_trials, task_shares, bm_own, bm_share)
+        )
+    ).all()
+    by_user: dict[str, dict[str, set[str]]] = {}
+    for kind, uid, ref in grant_rows:
+        if uid is not None:
+            by_user.setdefault(uid, {}).setdefault(kind, set()).add(ref)
+    sigs: dict[str, tuple[Any, ...]] = {}
+    for uid, role in user_rows:
+        info = by_user.get(uid, {})
+        is_admin = role in ADMIN_ROLES
+        own_key = uid if info.get("own") else ""
+        sigs[uid] = (
+            is_admin,
+            own_key,
+            tuple(sorted(info.get("task", ()))),
+            tuple(sorted(info.get("bm_own", ()))),
+            tuple(sorted(info.get("bm_share", ()))),
+        )
+    return sigs
+
+
 async def _reconcile_viewer_overrides(
     session: AsyncSession,
     families: Sequence[Family],
@@ -375,15 +456,29 @@ async def _reconcile_viewer_overrides(
                 )
             )
         ).all()
-        sample_tasks = [_FamilyRef(org=org, name=name) for org, name in families]
-        for user_id, role in sorted(user_rows, key=lambda row: row[0]):
-            principal = Principal(user_id=user_id, role=role)
-            viewer_counts = await task_graded_counts(session, principal, sample_tasks)
-            baseline = evidence_counts if principal.is_admin else signed_in_counts
-            for fam in families:
-                actual = viewer_counts.get(fam, (0, 0))
-                if actual != baseline.get(fam, (0, 0)):
-                    desired[(f"user:{user_id}", fam[0], fam[1])] = actual
+        active_users = sorted(
+            ((uid, role) for uid, role in user_rows), key=lambda row: row[0]
+        )
+        if active_users:
+            sigs = await _viewer_access_signatures(session, active_users)
+            principals_by_id = {
+                uid: Principal(user_id=uid, role=role) for uid, role in active_users
+            }
+            groups: dict[tuple[Any, ...], list[str]] = {}
+            for uid, _role in active_users:
+                groups.setdefault(sigs[uid], []).append(uid)
+            reps = [principals_by_id[uids[0]] for uids in groups.values()]
+            sample_tasks = [_FamilyRef(org=org, name=name) for org, name in families]
+            batched = await batch_task_graded_counts(session, reps, sample_tasks)
+            for uids in groups.values():
+                rep = principals_by_id[uids[0]]
+                viewer_counts = batched.get(rep.user_id, {})
+                baseline = evidence_counts if rep.is_admin else signed_in_counts
+                for fam in families:
+                    actual = viewer_counts.get(fam, (0, 0))
+                    if actual != baseline.get(fam, (0, 0)):
+                        for uid in uids:
+                            desired[(f"user:{uid}", fam[0], fam[1])] = actual
 
     changed = 0
     to_delete = sorted(set(existing_map) - set(desired))
@@ -508,12 +603,17 @@ async def lock_canonical_members(
     families: Iterable[Family] = (),
     task_ids: Iterable[UUID] = (),
     dataset_ids: Iterable[UUID] = (),
+    run_job_ids: Iterable[UUID] = (),
 ) -> list[Family]:
     """Lock `CanonicalDatasetTaskMember` rows before `lock_families`."""
     from ge_api.services.lock_order import reach
 
     target_families = await _resolve_target_families(
-        session, families=families, task_ids=task_ids, dataset_ids=dataset_ids
+        session,
+        families=families,
+        task_ids=task_ids,
+        dataset_ids=dataset_ids,
+        run_job_ids=run_job_ids,
     )
     if not target_families:
         return []

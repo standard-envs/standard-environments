@@ -1586,9 +1586,14 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
         settled_runs,
     )
 
-    if queued:
+    run_job_ids = set(session.info.get(SETTLED_KEY) or ()) | {
+        row.job_id for row in queued if row.job_id
+    }
+    if queued or run_job_ids:
         await lock_canonical_members(
-            session, families={(row.task_org, row.task_name) for row in queued}
+            session,
+            families={(row.task_org, row.task_name) for row in queued},
+            run_job_ids=run_job_ids,
         )
 
     # A commit that projects here (a removal, or no drain) skips its unscored families
