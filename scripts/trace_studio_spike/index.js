@@ -162,7 +162,9 @@ async function refreshDashboard() {
     showDashboard(dashboardUrl, current);
     setStatus("Terminal socket open", "pass");
   } catch (error) {
-    if (current === attempt) setStatus(error.message, "fail");
+    if (current === attempt && socket?.readyState === WebSocket.OPEN) {
+      setStatus(error.message, "fail");
+    }
   } finally {
     if (current === attempt && socket?.readyState === WebSocket.OPEN) {
       refreshDashboardButton.disabled = false;

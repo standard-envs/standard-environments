@@ -28,6 +28,8 @@ from scripts.trace_studio_spike.relay import (
     create_relay,
 )
 
+LOCAL_TOOL_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+
 
 class LocalServer(uvicorn.Server):
     """Expose Uvicorn startup as an event and leave signals to the fixture."""
@@ -106,6 +108,7 @@ class LocalStudio:
     browser_url: str
     relay_origin: str
     relay: LocalRelay
+    # The isolated browser proof waits for owned terminal teardown.
     terminal_stopped: asyncio.Event
 
 
@@ -114,16 +117,16 @@ async def local_studio(
     scratch: Path, *, xterm_js: Path, xterm_css: Path
 ) -> AsyncIterator[LocalStudio]:
     """Start the local dashboard, relay, browser page and one synthetic shell."""
-    tmux = shutil.which("tmux")
+    tmux = shutil.which("tmux", path=LOCAL_TOOL_PATH)
     if tmux is None:
-        raise RuntimeError("The local spike requires tmux on PATH.")
+        raise RuntimeError("Install tmux in a standard Homebrew or system directory.")
     async with AsyncExitStack() as stack:
         home = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=scratch)))
         tmux_socket = home / "tmux.sock"
         temporary = home / "tmp"
         temporary.mkdir()
         child_env = {
-            "PATH": "/opt/homebrew/bin:/usr/bin:/bin",
+            "PATH": LOCAL_TOOL_PATH,
             "TERM": "xterm-256color",
             "TMPDIR": str(temporary),
         }

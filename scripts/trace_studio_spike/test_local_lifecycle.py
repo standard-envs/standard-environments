@@ -164,6 +164,10 @@ async def test_local_studio_revokes_joins_and_exits_owned_contexts(
     harness.create_process.assert_awaited_once()
     assert harness.create_process.await_args.args[3] == "kill-server"
     assert harness.socket_checks[0].name == "tmux.sock"
+    # Intel and Apple Silicon lookup use the same explicit path as the child.
+    tools_path = local.shutil.which.call_args.kwargs.get("path", "")
+    assert {"/opt/homebrew/bin", "/usr/local/bin"} <= set(tools_path.split(":"))
+    assert local.PtySession.call_args.kwargs["env"]["PATH"] == tools_path
     _assert_owned_contexts_closed(harness)
 
 

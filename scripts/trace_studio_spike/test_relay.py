@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.testclient import TestClient
 from starlette.datastructures import Headers
@@ -125,6 +125,11 @@ def studio() -> Iterator[tuple[LocalRelay, TestClient, TestClient]]:
         ) as client,
     ):
         yield relay, page, client
+
+
+async def _wait_connected(event: asyncio.Event) -> None:
+    """Fail a mocked readiness wait promptly if its handler never signals it."""
+    await asyncio.wait_for(event.wait(), timeout=0.5)
 
 
 def _tickets(page: TestClient) -> dict[str, str]:
@@ -455,7 +460,7 @@ def test_wrong_origin_is_refused_before_the_ticket_is_consumed(studio) -> None:
     with client.websocket_connect(LAUNCHER) as launcher:
         launcher.send_text(LAUNCHER_TOKEN)
         assert client.portal is not None
-        client.portal.call(relay.launcher_connected.wait)
+        client.portal.call(_wait_connected, relay.launcher_connected)
         with client.websocket_connect(TERMINAL, headers=APP_HEADERS) as browser:
             browser.send_text(ticket)
             browser.send_json({"type": "input", "data": "synthetic-keystroke"})
@@ -659,7 +664,7 @@ def test_terminal_rejects_size_outside_pty_range(
     with client.websocket_connect(LAUNCHER) as launcher:
         launcher.send_text(LAUNCHER_TOKEN)
         assert client.portal is not None
-        client.portal.call(relay.launcher_connected.wait)
+        client.portal.call(_wait_connected, relay.launcher_connected)
         with client.websocket_connect(TERMINAL, headers=APP_HEADERS) as browser:
             browser.send_text(_tickets(page)["terminal_ticket"])
             size = {"cols": 80, "rows": 24}
@@ -688,7 +693,7 @@ def test_each_ticket_is_refused_by_the_other_endpoint(studio, destination: str) 
     with client.websocket_connect(TERMINAL, headers=APP_HEADERS) as writer:
         writer.send_text(tickets["terminal_ticket"])
         assert client.portal is not None
-        client.portal.call(relay.browser_connected.wait)
+        client.portal.call(_wait_connected, relay.browser_connected)
         with client.websocket_connect(TERMINAL, headers=APP_HEADERS) as browser:
             browser.send_text(tickets["dashboard_ticket"])
             with pytest.raises(WebSocketDisconnect) as rejected:
@@ -766,7 +771,7 @@ def test_revocation_closes_both_sockets_and_invalidates_dashboard_cookie(
     with client.websocket_connect(LAUNCHER) as launcher:
         launcher.send_text(LAUNCHER_TOKEN)
         assert client.portal is not None
-        client.portal.call(relay.launcher_connected.wait)
+        client.portal.call(_wait_connected, relay.launcher_connected)
         with client.websocket_connect(TERMINAL, headers=APP_HEADERS) as browser:
             browser.send_text(tickets["terminal_ticket"])
             browser.send_json({"type": "input", "data": "paired"})
@@ -780,3 +785,142 @@ def test_revocation_closes_both_sockets_and_invalidates_dashboard_cookie(
                 ).status_code
                 == 403
             )
+
+
+def test_dashboard_does_not_send_failed_pending_request_to_replacement(
+    monkeypatch,
+) -> None:
+    """A queued request failed by transport loss never reaches its replacement."""
+    relay = LocalRelay(
+        Binding("synthetic-owner", SESSION_ID, GENERATION),
+        APP_ORIGIN,
+        RELAY_ORIGIN,
+        LAUNCHER_TOKEN,
+    )
+    replacement = Mock(spec=WebSocket, send_json=AsyncMock())
+
+    async def scenario() -> None:
+        """Lose the transport after registration but before the send lock opens."""
+        queued = asyncio.Event()
+        original_send = relay._send
+
+        async def wait_to_send(message: dict) -> None:
+            """Signal that dashboard registered its future and entered sending."""
+            queued.set()
+            await original_send(message)
+
+        monkeypatch.setattr(relay, "_send", AsyncMock(side_effect=wait_to_send))
+        async with asyncio.timeout(0.5):
+            await relay._launcher_send.acquire()
+            request = asyncio.create_task(
+                relay.dashboard({"method": "GET"}, relay.binding)
+            )
+            try:
+                await queued.wait()
+                relay._fail_pending()
+                relay._launcher = replacement
+                relay._launcher_send.release()
+                with pytest.raises(HTTPException) as failed:
+                    await request
+                assert failed.value.status_code == 503
+                replacement.send_json.assert_not_awaited()
+                assert relay._pending == {}
+            finally:
+                if relay._launcher_send.locked():
+                    relay._launcher_send.release()
+                request.cancel()
+                await asyncio.gather(request, return_exceptions=True)
+
+    asyncio.run(scenario())
+
+
+def test_dashboard_observes_failed_future_when_send_also_fails(monkeypatch) -> None:
+    """A send error keeps its 503 and retrieves an already-failed future error."""
+    relay = LocalRelay(
+        Binding("synthetic-owner", SESSION_ID, GENERATION),
+        APP_ORIGIN,
+        RELAY_ORIGIN,
+        LAUNCHER_TOKEN,
+    )
+    send_error = RuntimeError("synthetic closed transport")
+
+    async def scenario() -> None:
+        """Fail pending work inside the send before raising the transport error."""
+        loop = asyncio.get_running_loop()
+        future = loop.create_future()
+        observed = Mock(wraps=future.exception)
+        monkeypatch.setattr(future, "exception", observed)
+        monkeypatch.setattr(loop, "create_future", Mock(return_value=future))
+
+        async def fail_send(message: dict) -> None:
+            """Complete the registered future before send failure is reported."""
+            relay._fail_pending()
+            raise send_error
+
+        relay._launcher = Mock(
+            spec=WebSocket, send_json=AsyncMock(side_effect=fail_send)
+        )
+        try:
+            with pytest.raises(HTTPException) as failed:
+                await relay.dashboard({"method": "GET"}, relay.binding)
+            assert failed.value.status_code == 503
+            assert failed.value.__cause__ is send_error
+            observed.assert_called_once_with()
+            assert relay._pending == {}
+        finally:
+            future.exception()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("endpoint", ["terminal", "launcher"])
+def test_revoke_closes_accepted_socket_waiting_for_first_frame(endpoint: str) -> None:
+    """Revocation closes accepted sockets before either handler receives a frame."""
+    relay = LocalRelay(
+        Binding("synthetic-owner", SESSION_ID, GENERATION),
+        APP_ORIGIN,
+        RELAY_ORIGIN,
+        LAUNCHER_TOKEN,
+    )
+    socket = Mock(spec=WebSocket)
+    socket.headers = Headers({**APP_HEADERS, "host": RELAY_HOST})
+    socket.accept = AsyncMock()
+    handler = next(
+        route.endpoint
+        for route in create_relay(relay).routes
+        if isinstance(route, WebSocketRoute)
+        and route.path == f"/{endpoint}/{{session_id}}/{{generation}}"
+    )
+
+    async def scenario() -> None:
+        """Revoke after acceptance and before any authentication frame arrives."""
+        receiving = asyncio.Event()
+        disconnected = asyncio.Event()
+
+        async def receive() -> dict:
+            """Wait for the mocked close event without emitting a first frame."""
+            receiving.set()
+            await disconnected.wait()
+            return {"type": "websocket.disconnect", "code": 4403}
+
+        async def close(*, code: int) -> None:
+            """Release the blocked receive when revocation closes the socket."""
+            disconnected.set()
+
+        socket.receive = AsyncMock(side_effect=receive)
+        socket.close = AsyncMock(side_effect=close)
+        async with asyncio.timeout(0.5):
+            task = asyncio.create_task(handler(socket, SESSION_ID, GENERATION))
+            try:
+                await receiving.wait()
+                socket.accept.assert_awaited_once()
+                await relay.revoke()
+                socket.close.assert_awaited_once_with(code=4403)
+                await task
+                assert relay._browser is None
+                assert relay._launcher is None
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(scenario())

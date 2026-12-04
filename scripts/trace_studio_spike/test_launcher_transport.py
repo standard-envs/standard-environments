@@ -142,6 +142,23 @@ def test_dashboard_adapter_uses_fixed_upstream_and_maps_failures(
     )
 
 
+@pytest.mark.parametrize(
+    "path", ["relative", "/a/../path", "/a%5Cb", "/a%255Cb", "/a%00b"]
+)
+def test_invalid_dashboard_targets_do_not_open_the_upstream(monkeypatch, path) -> None:
+    """Refuse ambiguous targets before constructing the loopback connection."""
+    connect = Mock()
+    monkeypatch.setattr(launcher.http.client, "HTTPConnection", connect)
+
+    result = launcher._dashboard_request(
+        _config(),
+        {"id": "synthetic", "method": "GET", "path": path, "headers": {}},
+    )
+
+    assert result["status"] == 400
+    connect.assert_not_called()
+
+
 async def _terminal(monkeypatch, tmp_path: Path):
     """Start a PTY with mocked descriptors and observable reader registration."""
     readers: dict[int, Callable[[], None]] = {}
@@ -161,6 +178,43 @@ async def _terminal(monkeypatch, tmp_path: Path):
     assert terminal._waiter is not None
     await terminal._waiter
     return terminal, readers
+
+
+@pytest.mark.parametrize("failure", ["descriptor", "resize"])
+async def test_partial_pty_start_is_closed_and_reaped(
+    monkeypatch, tmp_path: Path, failure: str
+) -> None:
+    """A fallible post-fork setup step leaves the owned PTY fully reaped."""
+    terminal = launcher.PtySession(("/bin/sh",), home=tmp_path, env={})
+    setup_error = OSError("synthetic PTY setup failure")
+    wait_child = AsyncMock()
+    connect = Mock()
+    close = Mock()
+    kill_group = Mock()
+    monkeypatch.setattr(launcher.pty, "fork", Mock(return_value=(123, 456)))
+    monkeypatch.setattr(launcher.os, "tcgetpgrp", Mock(return_value=123))
+    monkeypatch.setattr(launcher.os, "close", close)
+    monkeypatch.setattr(launcher.os, "killpg", kill_group)
+    monkeypatch.setattr(launcher, "connect", connect)
+    monkeypatch.setattr(terminal, "_wait_child", wait_child)
+    monkeypatch.setattr(asyncio.get_running_loop(), "remove_reader", Mock())
+    if failure == "descriptor":
+        monkeypatch.setattr(launcher.os, "set_blocking", Mock(side_effect=setup_error))
+        monkeypatch.setattr(terminal, "resize", AsyncMock())
+    else:
+        monkeypatch.setattr(launcher.os, "set_blocking", Mock())
+        monkeypatch.setattr(
+            terminal, "resize", AsyncMock(side_effect=[None, setup_error])
+        )
+
+    with pytest.raises(OSError, match="synthetic PTY setup failure"):
+        await launcher.run_launcher(_config(), terminal)
+
+    close.assert_called_once_with(456)
+    wait_child.assert_awaited_once()
+    kill_group.assert_any_call(123, signal.SIGTERM)
+    assert terminal.master_fd is None
+    connect.assert_not_called()
 
 
 async def test_close_falls_back_to_owned_pid_when_group_signals_are_denied(
@@ -292,6 +346,8 @@ class _Socket:
         """Retain finite synthetic commands and an explicit close event."""
         self.messages = iter(messages)
         self.closed = asyncio.Event()
+        self.second_frame = asyncio.Event()
+        self.frames_read = 0
         self.close_code: int | None = None
         self.send = AsyncMock()
 
@@ -303,6 +359,9 @@ class _Socket:
         """Deliver commands before waiting for transport closure."""
         message = next(self.messages, None)
         if message is not None:
+            self.frames_read += 1
+            if self.frames_read == 2:
+                self.second_frame.set()
             return json.dumps(message)
         await self.closed.wait()
         raise StopAsyncIteration
@@ -352,7 +411,9 @@ async def test_revoke_finishes_terminal_teardown_after_io_joins(
     close_spy = AsyncMock(side_effect=close)
     monkeypatch.setattr(terminal, "close", close_spy)
     websocket = _Socket(
-        [{"type": "input", "data": "synthetic input"}] if blocked_input else []
+        [{"type": "input", "data": value} for value in ("first", "second")]
+        if blocked_input
+        else []
     )
     if not blocked_input:
         monkeypatch.setattr(websocket, "wait_closed", closing.wait)
@@ -365,6 +426,7 @@ async def test_revoke_finishes_terminal_teardown_after_io_joins(
     try:
         if blocked_input:
             await asyncio.wait_for(writing.wait(), timeout=0.2)
+            await asyncio.wait_for(websocket.second_frame.wait(), timeout=0.2)
         websocket.close_code = 4403
         websocket.closed.set()
         await asyncio.wait_for(closing.wait(), timeout=0.2)
@@ -392,6 +454,7 @@ async def test_blocked_input_does_not_hold_dashboard_resize_or_refresh(
     """Control messages complete while one synthetic PTY write awaits readiness."""
     writing = asyncio.Event()
     responding = asyncio.Event()
+    refreshing = asyncio.Event()
 
     async def write(_data: str) -> None:
         """Hold the first input until command teardown cancels its writer."""
@@ -412,7 +475,7 @@ async def test_blocked_input_does_not_hold_dashboard_resize_or_refresh(
     )
     websocket.send = AsyncMock(side_effect=send)
     terminal = Mock(spec=launcher.PtySession, write=write, resize=AsyncMock())
-    refresh = AsyncMock()
+    refresh = AsyncMock(side_effect=refreshing.set)
     monkeypatch.setattr(launcher.asyncio, "to_thread", AsyncMock(return_value={}))
     commands = asyncio.create_task(
         launcher._receive_commands(
@@ -424,6 +487,7 @@ async def test_blocked_input_does_not_hold_dashboard_resize_or_refresh(
     try:
         await asyncio.wait_for(writing.wait(), timeout=0.2)
         await asyncio.wait_for(responding.wait(), timeout=0.2)
+        await asyncio.wait_for(refreshing.wait(), timeout=0.2)
         terminal.resize.assert_awaited_once_with(120, 40)
         refresh.assert_awaited_once_with()
     finally:
@@ -490,9 +554,27 @@ async def test_next_input_observes_a_failed_write() -> None:
     )
 
     with pytest.raises(OSError, match="synthetic failed write"):
-        await launcher._receive_commands(
-            cast(ClientConnection, websocket), terminal, _config()
-        )
+        async with asyncio.timeout(0.2):
+            await launcher._receive_commands(
+                cast(ClientConnection, websocket), terminal, _config()
+            )
+
+    terminal.write.assert_awaited_once_with("first")
+
+
+async def test_failed_terminal_write_surfaces_while_the_transport_is_idle() -> None:
+    """Stop dispatch promptly after a write fails with no next input frame."""
+    terminal = Mock(
+        spec=launcher.PtySession,
+        write=AsyncMock(side_effect=OSError("synthetic failed write")),
+    )
+    websocket = _Socket([{"type": "input", "data": "first"}])
+
+    with pytest.raises(OSError, match="synthetic failed write"):
+        async with asyncio.timeout(0.2):
+            await launcher._receive_commands(
+                cast(ClientConnection, websocket), terminal, _config()
+            )
 
     terminal.write.assert_awaited_once_with("first")
 

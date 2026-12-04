@@ -35,6 +35,8 @@ AppleEvents and the local LaunchServices lookup requests. Use
 `TRACE_SPIKE_DASHBOARD_PORT` to select unused ports when the defaults are busy.
 The process environment contains synthetic fixture settings. The terminal uses
 its own temporary directory inside its scratch HOME.
+The launcher and shell use the standard Homebrew and system bin directories
+on Apple Silicon and Intel Macs.
 The fixture reads the xterm and dashboard assets at startup. Restart it to pick
 up changes to the staged assets.
 To run browser automation inside the sandbox, stage its browser binary and

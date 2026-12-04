@@ -77,6 +77,7 @@ class LocalRelay:
         self._cookies: dict[str, _Authority] = {}
         self._browser: WebSocket | None = None
         self._launcher: WebSocket | None = None
+        self._sockets: set[WebSocket] = set()
         self._pending: dict[str, asyncio.Future[dict]] = {}
         self._launcher_send = asyncio.Lock()
         self._browser_send = asyncio.Lock()
@@ -137,7 +138,9 @@ class LocalRelay:
         self._fail_pending()
         self.launcher_connected.clear()
         self.browser_connected.clear()
-        sockets = [socket for socket in (self._browser, self._launcher) if socket]
+        sockets = self._sockets | {
+            socket for socket in (self._browser, self._launcher) if socket
+        }
         await asyncio.gather(
             *(self._close(socket, 4403) for socket in sockets), return_exceptions=True
         )
@@ -154,6 +157,10 @@ class LocalRelay:
                 raise HTTPException(403, "Session unavailable")
             if self._launcher is None:
                 raise HTTPException(503, "Launcher unavailable")
+            if message.get("type") == "dashboard_request":
+                pending = self._pending.get(message["id"])
+                if pending is None or pending.done():
+                    raise HTTPException(503, "Launcher unavailable")
             try:
                 await self._launcher.send_json(message)
             except (RuntimeError, WebSocketDisconnect) as error:
@@ -176,6 +183,8 @@ class LocalRelay:
             self._pending.pop(request_id, None)
             if not future.done():
                 future.cancel()
+            elif not future.cancelled():
+                future.exception()
 
 
 def _binding(relay: LocalRelay, session_id: str, generation: int) -> Binding:
@@ -237,7 +246,11 @@ def create_relay(relay: LocalRelay) -> FastAPI:
             await socket.close(code=4403)
             return
         await socket.accept()
+        relay._sockets.add(socket)
         try:
+            if not relay.current(binding):
+                await relay._close(socket, 4403)
+                return
             ticket = await _receive_text(socket)
             if not relay.consume_ticket(ticket, "terminal", binding):
                 await relay._close(socket, 4403)
@@ -276,6 +289,7 @@ def create_relay(relay: LocalRelay) -> FastAPI:
         except (WebSocketDisconnect, RuntimeError):
             pass
         finally:
+            relay._sockets.discard(socket)
             if relay._browser is socket:
                 relay._browser = None
                 relay.browser_connected.clear()
@@ -288,7 +302,11 @@ def create_relay(relay: LocalRelay) -> FastAPI:
             await socket.close(code=4403)
             return
         await socket.accept()
+        relay._sockets.add(socket)
         try:
+            if not relay.current(binding):
+                await relay._close(socket, 4403)
+                return
             token = await _receive_text(socket)
             if (
                 not secrets.compare_digest(
@@ -329,6 +347,7 @@ def create_relay(relay: LocalRelay) -> FastAPI:
         except (WebSocketDisconnect, RuntimeError):
             pass
         finally:
+            relay._sockets.discard(socket)
             if relay._launcher is socket:
                 relay._launcher = None
                 relay.launcher_connected.clear()
