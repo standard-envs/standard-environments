@@ -152,3 +152,17 @@
   status: pass
   method: "Re-read the Stored snapshot and events section against services/repo_sources.py after the clean-state race fix: the conditional write now compares both the marker and the previously stored snapshot, so a read from clean state cannot overwrite a worker's newer store. The rest of the note was not re-read."
   details: "Snapshot writes also verify the stored snapshot they began from."
+- note: "okf/architectures/review-runners.md"
+  by: "pi/sta-216-repo-manifest-snapshot"
+  at: "2026-12-04T23:30:49.548871Z"
+  kind: reread
+  status: pass
+  method: "Re-read the webhook step (point 3) against routers/review_runners.py and the new services/github_webhooks.py: the route now imports the same HMAC-SHA256 verifier from the shared module, behavior unchanged; the rest of the note was not re-read."
+  details: "The GitHub webhook verifier moved to a shared github_webhooks module used by both routes."
+- note: "okf/architectures/repo-sources.md"
+  by: "pi/sta-216-repo-manifest-snapshot"
+  at: "2026-12-04T23:30:51.506173Z"
+  kind: reread
+  status: pass
+  method: "Re-read the webhook paragraph against routers/github_repo_webhook.py: it imports the shared github_webhooks.signature_matches, same HMAC-SHA256 check before any database read. The rest of the note was not re-read."
+  details: "The verifier now comes from the shared github_webhooks module."

@@ -8,6 +8,7 @@ sources:
   - resource: "packages/ge-core/src/ge_core/github_app.py"
   - resource: "services/api/src/ge_api/services/repo_sources.py"
   - resource: "services/api/src/ge_api/routers/github_repo_webhook.py"
+  - resource: "services/api/src/ge_api/services/github_webhooks.py"
   - resource: "services/worker/src/ge_worker/workflows/repo_snapshot.py"
   - resource: "services/api/migrations/versions/20261204_repo_source_snapshot.py"
 verified:
@@ -30,6 +31,7 @@ covers:
   - "services/api/migrations/versions/20261104_se_toml_manifest_paths.py"
   - "services/api/src/ge_api/services/repo_sources.py"
   - "services/api/src/ge_api/routers/github_repo_webhook.py"
+  - "services/api/src/ge_api/services/github_webhooks.py"
   - "services/worker/src/ge_worker/workflows/repo_snapshot.py"
   - "services/api/migrations/versions/20261204_repo_source_snapshot.py"
   - "services/api/src/ge_api/routers/repo_sources.py"
