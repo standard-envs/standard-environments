@@ -76,6 +76,8 @@ class TraceFolderNameWrite(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    # Folder writes use the shared request policy. Code rule 12 requires a measured
+    # incident before adding a folder-specific length, body, rate or count limit.
     name: str
 
 
