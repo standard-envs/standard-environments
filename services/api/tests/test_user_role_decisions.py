@@ -40,6 +40,8 @@ class _Session:
         self.fail = fail
         self.reject_plain_handle = reject_plain_handle
         self.inserted: list[dict[str, object]] = []
+        self.in_savepoint = False
+        self.aborted = False
 
     async def get(self, model: object, ident: object) -> User | None:
         """The staged account."""
@@ -51,10 +53,12 @@ class _Session:
 
     def begin_nested(self) -> _Nested:
         """A savepoint that does not swallow the unique violation."""
-        return _Nested()
+        return _Nested(self)
 
     async def execute(self, statement: object) -> None:
         """Record a contributor insert, then maybe raise the staged violation."""
+        if self.aborted:
+            raise sa.exc.InvalidRequestError("this transaction is aborted")
         params = statement.compile().params
         if "handle" not in params:
             return
@@ -63,6 +67,8 @@ class _Session:
         if self.reject_plain_handle and params["handle"] == params["user_id"]:
             sqlstate = "23505"
         if sqlstate is not None:
+            if not self.in_savepoint:
+                self.aborted = True
             error = sa.exc.IntegrityError(
                 "insert", {}, SimpleNamespace(sqlstate=sqlstate)
             )
@@ -72,12 +78,18 @@ class _Session:
 class _Nested:
     """`begin_nested` as an async context that lets the error out."""
 
+    def __init__(self, session: _Session) -> None:
+        """The session this savepoint keeps usable."""
+        self.session = session
+
     async def __aenter__(self) -> _Nested:
         """Open the savepoint."""
+        self.session.in_savepoint = True
         return self
 
     async def __aexit__(self, *args: object) -> bool:
-        """Do not swallow the violation."""
+        """Close the savepoint and let the violation out."""
+        self.session.in_savepoint = False
         del args
         return False
 
