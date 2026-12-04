@@ -23,3 +23,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched each note for bytask, See more, analysis-more, picked term and By task; the only See more text, main-vm.md line 283 (every See more tile follows the term picked in Analysis), is unchanged by this diff, and analyze-board's By task is the app's Analyze board. The rest of each note was not read."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-334-followup"
+  at: "2026-12-04T03:23:21.993129Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for See more, bytask, analysis-more and picked term; its only See more text (line 283, every See more tile follows the term picked in Analysis) matches this diff and states no hide rule; the rest of the note was not read."
