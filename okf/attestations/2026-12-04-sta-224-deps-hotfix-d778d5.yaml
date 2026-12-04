@@ -1,0 +1,42 @@
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/sta-224-deps-hotfix"
+  at: "2026-12-04T19:41:27.168958Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for _utcnow, require_fresh_auth, auth_time, fresh auth and reauthentication; read the two hits (lines 81-82, deps.FreshOwner: OIDC auth_time within GE_IDENTITY__ADMIN_FRESH_AUTH_SECONDS, else 403 reauthentication_required), which state the behavior this restores. Not otherwise re-read."
+  details: "deps.py regains _utcnow() and the datetime import that require_fresh_auth reads; #3419's move had dropped them after #3444 added the reader, so OIDC fresh-auth checks raised NameError. No behavior a note describes changes."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-224-deps-hotfix"
+  at: "2026-12-04T19:41:29.003802Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for _utcnow, require_fresh_auth, auth_time, fresh auth and reauthentication; read the two hits (lines 124 and 140, API-key tokens carry no auth_time, step-up sign-in deferred), which this change leaves as they were. Not otherwise re-read."
+  details: "deps.py regains _utcnow() and the datetime import that require_fresh_auth reads; #3419's move had dropped them after #3444 added the reader, so OIDC fresh-auth checks raised NameError. No behavior a note describes changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-224-deps-hotfix"
+  at: "2026-12-04T19:41:31.425656Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for _utcnow, require_fresh_auth, auth_time, fresh auth and reauthentication; the one hit (line 414, a live connection's fresh authorization read) is unrelated to admin fresh-auth. Not otherwise re-read."
+  details: "deps.py regains _utcnow() and the datetime import that require_fresh_auth reads; #3419's move had dropped them after #3444 added the reader, so OIDC fresh-auth checks raised NameError. No behavior a note describes changes."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-224-deps-hotfix"
+  at: "2026-12-04T19:41:32.931691Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for _utcnow, require_fresh_auth, auth_time, fresh auth and reauthentication, with no hits; the change only restores a clock helper and an import in deps.py. Not otherwise re-read."
+  details: "deps.py regains _utcnow() and the datetime import that require_fresh_auth reads; #3419's move had dropped them after #3444 added the reader, so OIDC fresh-auth checks raised NameError. No behavior a note describes changes."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-224-deps-hotfix"
+  at: "2026-12-04T19:41:32.931691Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for _utcnow, require_fresh_auth, auth_time, fresh auth and reauthentication, with no hits; the change only restores a clock helper and an import in deps.py. Not otherwise re-read."
+  details: "deps.py regains _utcnow() and the datetime import that require_fresh_auth reads; #3419's move had dropped them after #3444 added the reader, so OIDC fresh-auth checks raised NameError. No behavior a note describes changes."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-224-deps-hotfix"
+  at: "2026-12-04T19:41:32.931691Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for _utcnow, require_fresh_auth, auth_time, fresh auth and reauthentication, with no hits; the change only restores a clock helper and an import in deps.py. Not otherwise re-read."
+  details: "deps.py regains _utcnow() and the datetime import that require_fresh_auth reads; #3419's move had dropped them after #3444 added the reader, so OIDC fresh-auth checks raised NameError. No behavior a note describes changes."
