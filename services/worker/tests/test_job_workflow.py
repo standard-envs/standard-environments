@@ -858,16 +858,9 @@ async def test_a_stored_look_still_wakes_its_due_rows_alone_on_time() -> None:
             await env.sleep(timedelta(seconds=35))
             await handle.terminate()
     assert fake.passes == [
-        "start",
-        "admit",
-        "plugins",
-        "task-qa",
-        "trace-conversions",
-        "awaiters",
-        "handoffs",
-        "due",
-        "due",
-    ]
+        "start", "admit", "plugins", "task-qa", "trace-conversions",
+        "awaiters", "handoffs", "due", "due",
+    ]  # fmt: skip
     first, alone = fake.due_at[:2]
     # A skipped clock also counts real time: the pass may trail by the real time
     # that passed between the two schedulings.
@@ -1038,21 +1031,10 @@ async def test_live_wake_only_dispatcher_adds_handoff_pass_after_upgrade() -> No
             await asyncio.wait_for(fake.finished_due.wait(), timeout=60)
             await handle.terminate()
     assert fake.passes == [
-        "start",
-        "admit",
-        "plugins",
-        "task-qa",
-        "awaiters",
-        "due",
-        "start",
-        "admit",
-        "plugins",
-        "task-qa",
-        "trace-conversions",
-        "awaiters",
-        "handoffs",
-        "due",
-    ]
+        "start", "admit", "plugins", "task-qa", "awaiters", "due",
+        "start", "admit", "plugins", "task-qa", "trace-conversions",
+        "awaiters", "handoffs", "due",
+    ]  # fmt: skip
 
 
 # Review finding shown invalid: Temporal writes a workflow task's command events in the

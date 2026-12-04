@@ -118,12 +118,26 @@ class _PlannedLane:
     size: int
 
 
-def _read_regular_file(path: Path) -> bytes:
-    """Read *path* using `O_NOFOLLOW` and require a regular file."""
-    flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
-    with os.fdopen(os.open(path, flags), "rb") as incoming:
+def _read_regular_file(root: Path, *parts: str) -> bytes:
+    """Walk *parts* under *root* with `O_NOFOLLOW` on every segment and read bytes."""
+    dir_flags = (
+        os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    )
+    file_flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
+    if not parts:
+        raise ValueError("sandbox output path is empty")
+    parent_fd = os.open(root, dir_flags)
+    try:
+        for segment in parts[:-1]:
+            next_fd = os.open(segment, dir_flags, dir_fd=parent_fd)
+            os.close(parent_fd)
+            parent_fd = next_fd
+        leaf_fd = os.open(parts[-1], file_flags, dir_fd=parent_fd)
+    finally:
+        os.close(parent_fd)
+    with os.fdopen(leaf_fd, "rb") as incoming:
         if not stat.S_ISREG(os.fstat(incoming.fileno()).st_mode):
-            raise ValueError(f"sandbox output is not a regular file: {path.name}")
+            raise ValueError(f"sandbox output is not a regular file: {parts[-1]}")
         return incoming.read()
 
 
@@ -453,7 +467,7 @@ async def _run_sandboxed(
         logger.warning(
             "trace conversion sandbox exited %s: %s",
             proc.returncode,
-            scrub(stderr.decode("utf-8", errors="replace")[-1024:]),
+            scrub(stderr.decode("utf-8", errors="replace")),
         )
     return int(proc.returncode or 0)
 
@@ -541,14 +555,14 @@ async def run_conversion(
         if exit_code != 0:
             raise RuntimeError(f"trace conversion sandbox failed (exit {exit_code})")
 
-        summary = json.loads(_read_regular_file(run_dir / "summary.json"))
+        summary = json.loads(_read_regular_file(run_dir, "summary.json"))
         by_index = {int(item["index"]): item for item in summary["lanes"]}
         converted_lanes: list[ConvertedLane] = []
         for lane in planned:
             info = by_index[lane.index]
-            out_dir = run_dir / "out" / str(lane.index)
+            lane_segment = str(lane.index)
             native_bytes = await asyncio.to_thread(
-                _read_regular_file, out_dir / "native.bin"
+                _read_regular_file, run_dir, "out", lane_segment, "native.bin"
             )
             native_obj = await storage.put_bytes(
                 native_bytes, content_type="application/octet-stream"
@@ -557,7 +571,7 @@ async def run_conversion(
             atif_digest: str | None = None
             if info.get("has_atif"):
                 atif_bytes = await asyncio.to_thread(
-                    _read_regular_file, out_dir / "atif.json"
+                    _read_regular_file, run_dir, "out", lane_segment, "atif.json"
                 )
                 atif_obj = await storage.put_bytes(
                     atif_bytes, content_type="application/json"

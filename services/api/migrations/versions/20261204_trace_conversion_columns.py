@@ -12,17 +12,31 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    """Add worker dispatch and zero-polling wake columns to trace_groups."""
+    """Add worker dispatch, wake columns, and partial indexes to trace_groups."""
     op.add_column("trace_groups", sa.Column("deployment", sa.Text(), nullable=True))
     op.add_column("trace_groups", sa.Column("execution", sa.Text(), nullable=True))
     op.add_column(
         "trace_groups",
         sa.Column("look_at", sa.DateTime(timezone=True), nullable=True),
     )
+    op.create_index(
+        "ix_trace_groups_look_at",
+        "trace_groups",
+        ["look_at"],
+        postgresql_where=sa.text("look_at IS NOT NULL"),
+    )
+    op.create_index(
+        "ix_trace_groups_active",
+        "trace_groups",
+        ["deployment", "status"],
+        postgresql_where=sa.text("status IN ('uploaded', 'converting')"),
+    )
 
 
 def downgrade() -> None:
-    """Remove worker dispatch and wake columns from trace_groups."""
+    """Remove worker dispatch indexes and columns from trace_groups."""
+    op.drop_index("ix_trace_groups_active", table_name="trace_groups")
+    op.drop_index("ix_trace_groups_look_at", table_name="trace_groups")
     op.drop_column("trace_groups", "look_at")
     op.drop_column("trace_groups", "execution")
     op.drop_column("trace_groups", "deployment")

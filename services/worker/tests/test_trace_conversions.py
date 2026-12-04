@@ -120,6 +120,14 @@ class _FakeNamed:
             raise FileNotFoundError(name)
         return self.files[name]
 
+    async def delete_prefix(self, prefix: str) -> int:
+        """Delete objects matching *prefix* and record cleanup."""
+        matched = [key for key in self.files if key.startswith(prefix)]
+        for key in matched:
+            del self.files[key]
+        self.deleted.append(prefix)
+        return len(matched)
+
     async def delete(self, name: str) -> None:
         """Record deletion and remove *name*."""
         self.deleted.append(name)

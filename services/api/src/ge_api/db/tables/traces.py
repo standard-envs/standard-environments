@@ -98,6 +98,17 @@ class TraceGroup(Base):
         sa.CheckConstraint("lane_count >= 0", name="lane_count_nonnegative"),
         digest_check("upload_manifest_digest"),
         sa.Index("ix_trace_groups_folder_id_uploaded_at", "folder_id", "uploaded_at"),
+        sa.Index(
+            "ix_trace_groups_look_at",
+            "look_at",
+            postgresql_where=sa.text("look_at IS NOT NULL"),
+        ),
+        sa.Index(
+            "ix_trace_groups_active",
+            "deployment",
+            "status",
+            postgresql_where=sa.text("status IN ('uploaded', 'converting')"),
+        ),
     )
 
     group_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid4)

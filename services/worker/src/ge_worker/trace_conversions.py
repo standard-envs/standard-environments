@@ -20,6 +20,7 @@ from ge_api.db.tables import (
 from ge_api.services.deleted_analysis_trees import remember_deleted_cas_roots
 from ge_api.services.live_changes import notify_trace_folder
 from ge_core.adapters.cloud_run_jobs import ExecutionState
+from ge_core.plugin_exec import FINISH_RESERVE_SEC, STAGE_RESERVE_SEC
 from ge_core.scrubber import scrub
 from ge_core.trace_convert import (
     TRACE_CONVERT_ORDER_ENV,
@@ -39,7 +40,7 @@ from ge_worker.plugin_runs import PluginRunDeps, Seen
 logger = logging.getLogger(__name__)
 
 _NO_JOB = "this deployment has no plugin run job (GE_WORKER_PLUGIN_RUN_PROJECT)"
-_CONVERSION_TIMEOUT_SECONDS = 1800
+_CONVERSION_TIMEOUT_SECONDS = STAGE_RESERVE_SEC + FINISH_RESERVE_SEC
 
 
 def _lane_digests(result: TraceConvertResult | None) -> set[str]:
@@ -191,11 +192,22 @@ class TraceConversionActivities:
                 row is None
                 or row.status != TraceGroupStatus.CONVERTING
                 or row.deployment != self.deployment
-                or not row.upload_manifest_digest
             ):
+                return ""
+            if not row.upload_manifest_digest:
+                row.status = TraceGroupStatus.FAILED
+                row.failure = "trace group upload manifest is missing"
+                row.execution = None
+                row.look_at = None
+                await notify_trace_folder(db, row.folder_id)
                 return ""
             folder = await db.get(TraceFolder, row.folder_id)
             if folder is None:
+                row.status = TraceGroupStatus.FAILED
+                row.failure = "trace folder no longer exists"
+                row.upload_manifest_digest = None
+                row.execution = None
+                row.look_at = None
                 return ""
             owner_id = folder.owner_id
             order = TraceConvertOrder(
@@ -265,7 +277,7 @@ class TraceConversionActivities:
         except ValueError as exc:
             read_error = f"invalid trace conversion result: {exc}"
 
-        if execution and seen.state is ExecutionState.CANCELLED:
+        if execution and seen.state is not ExecutionState.SUCCEEDED:
             await deps.jobs.cancel(execution)
 
         async with deps.sessions() as db, db.begin():
@@ -328,6 +340,7 @@ class TraceConversionActivities:
                         await remember_deleted_cas_roots(db, {old_manifest})
                 await notify_trace_folder(db, row.folder_id)
 
+        await deps.named.delete_prefix(object_name)
         if execution:
             await close_cloud_run(
                 deps.sessions,
