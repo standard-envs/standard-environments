@@ -1,6 +1,6 @@
 import { renderHook } from "@testing-library/react";
 import { createElement } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { beacons } from "@/test/beacons";
 
@@ -86,6 +86,11 @@ describe("markContent", () => {
 });
 
 describe("reportFallback", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
   it("sends one line per page view, read and reason, and again after a navigation", async () => {
     const { reportFallback, startNavigation } = await freshModule();
     visit("/runs");
@@ -108,12 +113,50 @@ describe("reportFallback", () => {
     expect(beacons()).toHaveLength(4);
   });
 
-  it("is dropped, never thrown, when the beacon cannot be sent", async () => {
+  it("falls back once to a keepalive fetch, and never throws, when the browser throws", async () => {
     vi.mocked(navigator.sendBeacon).mockImplementation(() => { throw new TypeError("blocked"); });
+    const send = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", send);
     const { reportFallback, startNavigation } = await freshModule();
     visit("/runs");
     startNavigation();
     expect(() => reportFallback("runs.list", "no-url")).not.toThrow();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back once to a keepalive fetch when the browser refuses to queue the report", async () => {
+    vi.mocked(navigator.sendBeacon).mockReturnValue(false);
+    const send = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", send);
+    const { reportFallback, startNavigation } = await freshModule();
+    visit("/runs");
+    startNavigation();
+    reportFallback("runs.list", "no-url");
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith("/api/usage/page-reads", expect.objectContaining({ method: "POST", keepalive: true }));
+    expect(JSON.parse(send.mock.calls[0][1].body)).toEqual({ kind: "fallback", path: "/runs", view: null, read: "runs.list", reason: "no-url" });
+  });
+
+  it("sends nothing by fetch when the browser queued the report", async () => {
+    const send = vi.fn();
+    vi.stubGlobal("fetch", send);
+    const { reportFallback, startNavigation } = await freshModule();
+    visit("/runs");
+    startNavigation();
+    reportFallback("runs.list", "no-row");
+    expect(beacons()).toHaveLength(1);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("reports a refused fallback instead of losing it silently", async () => {
+    vi.mocked(navigator.sendBeacon).mockReturnValue(false);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 401 })));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { reportFallback, startNavigation } = await freshModule();
+    visit("/runs");
+    startNavigation();
+    reportFallback("runs.list", "no-url");
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith("Page-read report refused (401)."));
   });
 });
 

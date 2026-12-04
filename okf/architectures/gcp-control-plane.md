@@ -527,6 +527,7 @@ line tags, the page and view shapes, and every fallback reason.
 - Since 2026-12-01 (STA-130) Settings Profile, API keys and the Repositories list answer from the owner's own rows in Zero (`viewer.profile`, `apiKeys.own`, `repoSources.own`); a fallback names that read. The Repositories page's per-source manifest and import reads stay REST because they ask GitHub, and they are not fallbacks.
 - Both beacons go with `navigator.sendBeacon` to the web server's own `POST /api/usage/page-reads`
   (`usage-viewer.ts` reads the session), which logs the line and calls no API and no database.
+  Since 2026-12-04 (STA-228-BEACON) a report the browser refuses to queue (`sendBeacon` returns false, or throws) is sent once more by a `fetch` with `keepalive`; a second failure is not retried and logs a browser console warning, so the line is not lost silently.
   A malformed beacon is refused (400) and an unsigned one is refused (401). They carry a path, a
   view and the WorkOS user id, never a query string, name or email, for the same 30 days.
 - Raw paths are logged, ids included. No chart or script reads the two new tags in this change.
