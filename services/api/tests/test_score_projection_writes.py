@@ -186,8 +186,6 @@ async def test_stale_rows_are_deleted_by_the_values_the_projection_keeps(monkeyp
         assert clause in _sql(run.deletes[model.__tablename__]), model
 
 
-# Review (which clause holds the job array) is left unpinned: clause layout is SQL text,
-# barred by Tests 5, so each of the read and four deletes is held to its bound jobs.
 async def test_a_job_scoped_projection_binds_its_jobs_where_it_reads_and_deletes(
     monkeypatch,
 ):
@@ -317,23 +315,33 @@ async def test_no_jobs_have_no_lineage():
     session.scalars.assert_not_awaited()
 
 
-# Review (group_by and max unseen) is left unpinned: both are SQL text, barred by Tests
-# 5; the test pins the job-to-stamp mapping and that no scope binds without jobs.
+MAXIMA = (
+    "SELECT trial_outcomes.job_id, max(trial_outcomes.projected_at) AS max_1 "
+    "FROM trial_outcomes WHERE trial_outcomes.task_org = 'acme' "
+    "AND trial_outcomes.task_name = 't'"
+)
+
+
 async def test_the_fingerprint_read_maps_each_job_to_its_latest_projection():
-    """Each job in the family maps to the stamp its outcomes last got."""
+    """Each job in the family maps to the stamp its outcomes last got, read as the
+    latest stamp per job over that family alone, with no job scope."""
     session = _db(chain=[(A, NOON), (B, NOON.replace(hour=13))])
     assert await score_projection._projection_maxima(session, "acme", "t", None) == {
         A: NOON,
         B: NOON.replace(hour=13),
     }
-    assert _arrays(session.execute.await_args.args[0]) == set()
+    statement = session.execute.await_args.args[0]
+    assert _sql(statement) == MAXIMA + " GROUP BY trial_outcomes.job_id"
 
 
 async def test_the_fingerprint_read_of_some_jobs_binds_them():
     """A read scoped to some jobs binds them, so no other job's stamp comes back."""
     session = _db(chain=[(A, NOON)])
     await score_projection._projection_maxima(session, "acme", "t", [A, C])
-    assert _arrays(session.execute.await_args.args[0]) == {(A, C)}
+    assert _sql(session.execute.await_args.args[0]) == (
+        MAXIMA + " AND trial_outcomes.job_id = ANY ([A, C])"
+        " GROUP BY trial_outcomes.job_id"
+    )
 
 
 async def test_advancing_no_fingerprints_runs_nothing():
@@ -472,8 +480,8 @@ def _unscored(monkeypatch: pytest.MonkeyPatch, *found: set[Any]) -> list[Any]:
 
 
 async def test_unscored_families_leave_out_families_with_a_job_row():
-    """A family with any queue row naming a job is not a candidate, and the families the
-    store still holds a row for are subtracted from the rest."""
+    """A family with a job-bearing queue row is no candidate; the rest lose those found
+    in trials, stored outcomes, job outcomes or Harbor jobs."""
     queued = [
         _queued(1, task_name="a"),
         _queued(2, task_name="b"),
@@ -482,10 +490,28 @@ async def test_unscored_families_leave_out_families_with_a_job_row():
     ]
     session = _db(chain=[("acme", "b")])
     assert await score_projection.unscored_families(session, queued) == {("acme", "a")}
-    assert _unnested(session.execute.await_args.args[0]) == {
-        "org": ("acme", "acme"),
-        "name": ("a", "b"),
-    }
+    statement = session.execute.await_args.args[0]
+    assert _unnested(statement) == {"org": ("acme", "acme"), "name": ("a", "b")}
+    on = (
+        "JOIN unnest(['acme', 'acme'], ['a', 'b']) AS anon_1(org, name) "
+        "ON anon_1.org = "
+    )
+    assert _sql(statement) == " UNION ".join(
+        (
+            "SELECT tasks.org, tasks.name FROM tasks "
+            f"JOIN trials ON trials.task_id = tasks.task_id {on}"
+            "tasks.org AND anon_1.name = tasks.name",
+            "SELECT trial_outcomes.task_org, trial_outcomes.task_name "
+            f"FROM trial_outcomes {on}trial_outcomes.task_org "
+            "AND anon_1.name = trial_outcomes.task_name",
+            "SELECT job_outcomes.task_org, job_outcomes.task_name "
+            f"FROM job_outcomes {on}job_outcomes.task_org "
+            "AND anon_1.name = job_outcomes.task_name",
+            "SELECT tasks.org, tasks.name FROM tasks JOIN job_submissions "
+            f"ON job_submissions.task_id = tasks.task_id {on}tasks.org "
+            "AND anon_1.name = tasks.name WHERE job_submissions.kind = 'harbor_run'",
+        )
+    )
 
 
 async def test_unscored_candidates_bind_each_family_org_beside_its_own_name():
