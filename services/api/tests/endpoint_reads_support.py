@@ -3,7 +3,8 @@ keeps a secret until a refusal deletes it."""
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable, Iterable, Mapping
+import operator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from contextlib import asynccontextmanager
 from typing import Any
 from uuid import uuid4
@@ -16,9 +17,20 @@ from ge_core.ports.secrets import SecretNotFound
 _UNSET: Any = object()
 
 
+def _added(column: Any, clause: Any) -> int | None:
+    """The integer added to *column*, when the clause adds an integer to it."""
+    if getattr(clause, "operator", None) is not operator.add:
+        return None
+    name = column if isinstance(column, str) else getattr(column, "key", None)
+    if getattr(getattr(clause, "left", None), "key", None) != name:
+        return None
+    added = getattr(getattr(clause, "right", None), "effective_value", None)
+    return added if type(added) is int else None
+
+
 def _asked(statement: Any) -> str:
     """The table, table.column, or table.count a read selects.
-    A text lock shares one key, so the test never matches its SQL."""
+    A join's count uses its left table, and a text lock shares the key "text"."""
     if isinstance(statement, sa.TextClause):
         return "text"
     descriptions = getattr(statement, "column_descriptions", None)
@@ -29,7 +41,17 @@ def _asked(statement: Any) -> str:
             return table
         column = str(next(iter(statement.selected_columns)))
         if column == "count(*)":
-            return f"{statement.get_final_froms()[0].name}.count"
+            # Review note (STA-272E), shown invalid: a joined count is already
+            # pinned by the unfinished-run sampling test, which raises
+            # AttributeError if the from has no name and this branch is removed.
+            # KeyError("count") is the same unanswered-read signal as every other key.
+            source = statement.get_final_froms()[0]
+            name = getattr(source, "name", None) or getattr(
+                getattr(source, "left", None), "name", None
+            )
+            if not isinstance(name, str):
+                raise KeyError("count")
+            return f"{name}.count"
         return column
     exported = list(getattr(statement, "exported_columns", ()))
     if exported:
@@ -61,13 +83,19 @@ class AskedSession:
     """Answers each read by what it selects and applies an update to the loaded row."""
 
     def __init__(
-        self, *, scalar: Mapping[str, Any], scalars: Mapping[str, Iterable[Any]]
+        self,
+        *,
+        scalar: Mapping[str, Any],
+        scalars: Mapping[str, Iterable[Any]],
+        on_refresh: Callable[[Any], Awaitable[None]] | None = None,
     ) -> None:
         """Map each asked column to one value or one batch of rows."""
         self.scalar_answers = {"text": True, **scalar}
         self.batches = {key: list(rows) for key, rows in scalars.items()}
         self.loaded: dict[str, Any] = {}
         self.added: list[Any] = []
+        self.increments: dict[str, int] = {}
+        self._on_refresh = on_refresh
 
     def _remember(self, value: Any) -> None:
         """A loaded endpoint is the row a later update writes."""
@@ -88,6 +116,13 @@ class AskedSession:
     async def execute(self, statement: Any, *_args: object, **_kwargs: object) -> _Rows:
         """Apply an update, and return no rows for a lock or an insert."""
         if isinstance(statement, sa.Update):
+            # A column + 1 compiles to a suffixed bind, so the added integer is kept.
+            for column, clause in (statement._values or {}).items():
+                added = _added(column, clause)
+                if added is None:
+                    continue
+                name = column if isinstance(column, str) else column.key
+                self.increments[name] = added
             self._apply(statement)
         return _Rows(())
 
@@ -122,8 +157,10 @@ class AskedSession:
                 row.endpoint_id = uuid4()
             self._remember(row)
 
-    async def refresh(self, _row: Any, _attrs: Any = None, **_kwargs: object) -> None:
-        """Leave the loaded row as the last read or update wrote it."""
+    async def refresh(self, row: Any, _attrs: Any = None, **kwargs: object) -> None:
+        """Leave the loaded row. A test heartbeat lands on the locked re-read."""
+        if self._on_refresh is not None and kwargs.get("with_for_update"):
+            await self._on_refresh(row)
 
     async def commit(self) -> None:
         """Accept a commit; the loaded row already holds its writes."""
@@ -174,6 +211,7 @@ def endpoint_session(
     endpoint: ModelEndpoint | None = None,
     claim: Any = _UNSET,
     port: Any = _UNSET,
+    on_refresh: Callable[[Any], Awaitable[None]] | None = None,
 ) -> AskedSession:
     """A session with this user's live count, stale ids, loaded row, claim, and port.
     A port of None is the slot read finding nothing free."""
@@ -188,7 +226,7 @@ def endpoint_session(
     if port is not _UNSET:
         scalar["relay_slots.count"] = 0
         scalar["relay_slots.port"] = port
-    return AskedSession(scalar=scalar, scalars=batches)
+    return AskedSession(scalar=scalar, scalars=batches, on_refresh=on_refresh)
 
 
 def session_factory(session: AskedSession) -> Callable[[], Any]:

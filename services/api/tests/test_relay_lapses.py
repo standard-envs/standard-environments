@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -13,6 +14,7 @@ from uuid import uuid4
 
 import pytest
 from endpoint_reads_support import MemoryStore, endpoint_session, session_factory
+from pydantic import SecretStr
 from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import EndpointModel, ModelEndpoint, RelaySlot
@@ -21,8 +23,10 @@ from ge_api.services.ask_consumer import FIRST_BACKOFF_SECONDS, LAST_BACKOFF_SEC
 from ge_api.services.endpoints import RELAY_LIVE
 from ge_api.services.relay_plugin import PluginOp, PluginRequest
 from ge_api.services.worker_wakes import LIVE_CHANNEL, QUEUE_CHANNEL, WorkerWakes
+from ge_core.adapters.litellm_proxy import VirtualKeyGrant
 from ge_core.adapters.self_hosted_probe import HttpResponse
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
+from ge_core.ports.model_gateway import CatalogUnavailableReason
 
 
 class _TransactionalFakeSession:
@@ -735,6 +739,40 @@ def _host_settings() -> Any:
     return SimpleNamespace(relay=SimpleNamespace(internal_host="relay.internal"))
 
 
+class _PassingJudge:
+    """A transport whose completion is the fixed grading probe, passed."""
+
+    async def post(
+        self, _url: str, *, headers: Mapping[str, str], json_body: Mapping[str, Any]
+    ) -> tuple[int, bytes]:
+        """Return one schema-valid pass."""
+        del headers, json_body
+        content = json.dumps({"verdict": "pass", "reason": "ready"})
+        body = json.dumps({"choices": [{"message": {"content": content}}]}).encode()
+        return 200, body
+
+
+class _CertifyProxy:
+    """A gateway that issues one key and records when that key is revoked."""
+
+    def __init__(self) -> None:
+        """Start with no revoked key."""
+        self.base_url = "https://gateway.invalid"
+        self.revoked: list[str] = []
+
+    async def mint_scoped_key(self, **_kwargs: object) -> VirtualKeyGrant:
+        """Hand back a made-up key."""
+        return VirtualKeyGrant(
+            secret=SecretStr("made-up-certify-key"),
+            token_id="made-up-token",
+            key_alias="made-up-certify",
+        )
+
+    async def revoke_virtual_key(self, token_id: str) -> None:
+        """Remember the key the certification gives back."""
+        self.revoked.append(token_id)
+
+
 def _freeze(monkeypatch: pytest.MonkeyPatch, moment: datetime) -> None:
     """Make the endpoint module's clock return one aware moment."""
     monkeypatch.setattr(
@@ -1413,3 +1451,499 @@ async def test_a_claim_with_no_time_left_is_released(
     )
     assert transport.asked == []
     assert endpoint.probe_requested_at is None
+
+
+# Review note: refresh and edit decisions stay beside the other endpoint
+# session tests. A second file would split one module's fakes across two.
+def _failed_probe(
+    moment: datetime,
+) -> tuple[datetime, CatalogUnavailableReason, endpoints.ProbeResult]:
+    """A probe that timed out, dated at *moment*."""
+    reason = CatalogUnavailableReason.PROVIDER_TIMEOUT
+    return (moment, reason, endpoints.ProbeResult(None, (), False, reason))
+
+
+async def _refresh(
+    endpoint: ModelEndpoint,
+    *,
+    transport: _AskedTransport | None = None,
+    skip_if_fresh: timedelta | None = None,
+    expected_routing: tuple[str | None, str | None] | None = None,
+    prior_probe: tuple[datetime, CatalogUnavailableReason, endpoints.ProbeResult]
+    | None = None,
+) -> _AskedTransport:
+    """Refresh *endpoint* on the fake session and return the transport it could ask."""
+    asked = transport or _AskedTransport()
+    await endpoints.refresh_endpoint(
+        endpoint_session(),
+        MemoryStore(),
+        _host_settings(),
+        None,
+        endpoint,
+        transport=asked,
+        resolver=_PublicResolver(),
+        skip_if_fresh=skip_if_fresh,
+        expected_routing=expected_routing,
+        prior_probe=prior_probe,
+    )
+    return asked
+
+
+async def test_a_revoked_refresh_does_not_probe() -> None:
+    """A revoked endpoint's refresh raises and does not ask its server."""
+    endpoint = _public_endpoint(revoked_at=_MOMENT)
+    transport = _AskedTransport()
+    with pytest.raises(endpoints.EndpointRefused, match="cannot be refreshed"):
+        await _refresh(endpoint, transport=transport)
+    assert transport.asked == []
+
+
+async def test_a_fresh_endpoint_is_not_refreshed() -> None:
+    """A probe still inside the fresh window is not run again."""
+    endpoint = _public_endpoint(
+        last_probe_at=datetime.now(UTC), status=EndpointStatus.CONNECTED
+    )
+    transport = _AskedTransport()
+    with pytest.raises(endpoints.ProbeSuperseded, match="read it later"):
+        await _refresh(
+            endpoint, transport=transport, skip_if_fresh=endpoints.CATALOG_FRESH
+        )
+    assert transport.asked == []
+
+
+async def test_a_newer_edit_is_not_refreshed() -> None:
+    """A refresh whose routing no longer matches the edit does not probe."""
+    endpoint = _public_endpoint()
+    transport = _AskedTransport()
+    with pytest.raises(endpoints.EditSuperseded, match="newer edit"):
+        await _refresh(
+            endpoint,
+            transport=transport,
+            expected_routing=("https://other.example/v1", None),
+        )
+    assert transport.asked == []
+
+
+async def test_a_newer_prior_probe_supersedes_this_one() -> None:
+    """A probe that started before a committed probe is dropped."""
+    endpoint = _public_endpoint(probed_at=_MOMENT + timedelta(seconds=1))
+    with pytest.raises(endpoints.ProbeSuperseded, match="newer probe"):
+        await _refresh(endpoint, prior_probe=_failed_probe(_MOMENT))
+
+
+async def test_a_failed_probe_disconnects_a_public_endpoint() -> None:
+    """A failed probe clears the catalog date and marks a public server down."""
+    endpoint = _public_endpoint(
+        status=EndpointStatus.CONNECTED,
+        last_probe_at=_MOMENT,
+        probed_at=None,
+        relay_lapsed_at=_MOMENT,
+    )
+    await _refresh(endpoint, prior_probe=_failed_probe(_MOMENT))
+    assert endpoint.status is EndpointStatus.DISCONNECTED
+    assert endpoint.last_probe_at is None
+    assert endpoint.relay_lapsed_at is None
+    assert endpoint.probe_reason == "provider_timeout"
+
+
+async def test_a_settled_relay_keeps_its_status_through_a_failed_probe() -> None:
+    """A heartbeat read under the lock keeps the status the probe would clear."""
+    endpoint = _relay_endpoint(status=EndpointStatus.CONNECTED, last_seen_at=None)
+
+    async def publish(row: ModelEndpoint) -> None:
+        """A heartbeat that committed while the probe ran."""
+        row.last_seen_at = _MOMENT + timedelta(seconds=1)
+
+    session = endpoint_session(on_refresh=publish)
+    await endpoints.refresh_endpoint(
+        session,
+        MemoryStore(),
+        _host_settings(),
+        None,
+        endpoint,
+        transport=_AskedTransport(),
+        resolver=_PublicResolver(),
+        prior_probe=_failed_probe(_MOMENT),
+    )
+    assert endpoint.status is EndpointStatus.CONNECTED
+    assert endpoint.last_seen_at == _MOMENT + timedelta(seconds=1)
+    assert endpoint.probe_reason == "provider_timeout"
+
+
+async def test_a_failed_probe_leaves_a_pending_relay_pending() -> None:
+    """A relay that has never connected stays pending when a probe fails."""
+    endpoint = _relay_endpoint(status=EndpointStatus.PENDING, last_seen_at=None)
+    await _refresh(endpoint, prior_probe=_failed_probe(_MOMENT))
+    assert endpoint.status is EndpointStatus.PENDING
+
+
+async def test_update_refuses_a_revoked_endpoint() -> None:
+    """A revoked endpoint cannot be edited."""
+    endpoint = _public_endpoint(revoked_at=_MOMENT)
+    with pytest.raises(endpoints.EndpointRefused, match="endpoint is revoked"):
+        await endpoints.update_endpoint(
+            endpoint_session(), MemoryStore(), _host_settings(), endpoint=endpoint
+        )
+
+
+async def test_update_refuses_a_public_url_on_a_relay() -> None:
+    """A relay endpoint rejects a public URL before the row changes."""
+    endpoint = _relay_endpoint()
+    with pytest.raises(endpoints.EndpointRefused, match="takes no public URL"):
+        await endpoints.update_endpoint(
+            endpoint_session(),
+            MemoryStore(),
+            _host_settings(),
+            endpoint=endpoint,
+            public_url="https://made-up.example/v1",
+        )
+    assert endpoint.public_url is None
+
+
+async def test_update_refuses_a_blank_label() -> None:
+    """A label that strips to nothing is refused."""
+    endpoint = _public_endpoint()
+    with pytest.raises(endpoints.EndpointRefused, match="label cannot be blank"):
+        await endpoints.update_endpoint(
+            endpoint_session(),
+            MemoryStore(),
+            _host_settings(),
+            endpoint=endpoint,
+            label="   ",
+        )
+    assert endpoint.label == "local-relay"
+
+
+async def test_update_refuses_a_bad_url_before_storing_a_secret() -> None:
+    """An invalid public URL is refused and nothing is stored."""
+    store = MemoryStore()
+    endpoint = _public_endpoint()
+    with pytest.raises(endpoints.EndpointRefused, match="HTTPS origin"):
+        await endpoints.update_endpoint(
+            endpoint_session(),
+            store,
+            _host_settings(),
+            endpoint=endpoint,
+            public_url="http://made-up.example/v1",
+            upstream_api_key=_KEY,
+        )
+    assert store.issued == []
+    assert endpoint.upstream_key_secret_ref is None
+    assert endpoint.public_url == "https://made-up.example/v1"
+
+
+async def test_a_routing_edit_clears_the_probe_and_the_judge_mark() -> None:
+    """A new URL drops the catalog date and a certification of the old route."""
+    model = _model(
+        judge_certified_at=_MOMENT,
+        judge_certification_reason="held",
+        model_format="gguf",
+        quantization="Q4_K_M",
+        quantization_unrecognized=True,
+        rejected_quantization_digest="made-up-digest",
+    )
+    endpoint = _public_endpoint(
+        last_probe_at=_MOMENT, confirmed_server_kind=ServerKind.OPENAI_COMPATIBLE
+    )
+    endpoint.models = [model]
+    session = endpoint_session()
+    _endpoint, _old, reprobe = await endpoints.update_endpoint(
+        session,
+        MemoryStore(),
+        _host_settings(),
+        endpoint=endpoint,
+        public_url="https://made-up.example/v2",
+    )
+    assert reprobe is True
+    assert endpoint.last_probe_at is None
+    assert endpoint.probe_reason == "edited; refresh models"
+    assert model.judge_certified_at is None
+    assert model.judge_certification_reason == (
+        "the endpoint route changed; certify again"
+    )
+    assert endpoint.confirmed_server_kind is None
+    assert model.model_format is None
+    assert model.quantization is None
+    assert model.quantization_unrecognized is False
+    assert model.rejected_quantization_digest is None
+    assert session.increments.get("studio_loaded_facts_version") == 1
+
+
+async def test_certify_refuses_a_revoked_endpoint() -> None:
+    """A revoked endpoint cannot certify a judge, and the mark stays."""
+    model = _model(judge_certified_at=_MOMENT)
+    endpoint = _public_endpoint(revoked_at=_MOMENT)
+    endpoint.models = [model]
+    with pytest.raises(endpoints.EndpointRefused, match="cannot certify"):
+        await endpoints.certify_endpoint_judge(
+            endpoint_session(),
+            None,
+            endpoint,
+            gateway_alias_value=model.gateway_alias,
+        )
+    assert model.judge_certified_at == _MOMENT
+
+
+async def test_certify_refuses_a_missing_model() -> None:
+    """An alias the endpoint does not serve is not found."""
+    endpoint = _public_endpoint()
+    with pytest.raises(endpoints.EndpointNotFound, match="sh-missing"):
+        await endpoints.certify_endpoint_judge(
+            endpoint_session(), None, endpoint, gateway_alias_value="sh-missing"
+        )
+
+
+async def test_certify_refuses_a_disappeared_model() -> None:
+    """A model the server no longer serves cannot be certified."""
+    model = _model(disappeared_at=_MOMENT, judge_certified_at=None)
+    endpoint = _public_endpoint()
+    endpoint.models = [model]
+    with pytest.raises(endpoints.EndpointNotFound, match="sh-made-up"):
+        await endpoints.certify_endpoint_judge(
+            endpoint_session(),
+            None,
+            endpoint,
+            gateway_alias_value=model.gateway_alias,
+        )
+    assert model.judge_certified_at is None
+
+
+async def test_a_passing_certification_is_stored_and_the_key_is_revoked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A passing probe records the mark, and the scoped key does not survive it."""
+    model = _model(judge_certified_at=None)
+    endpoint = _public_endpoint()
+    endpoint.models = [model]
+    proxy: Any = _CertifyProxy()
+    session = endpoint_session()
+    _freeze(monkeypatch, _MOMENT)
+    row, result = await endpoints.certify_endpoint_judge(
+        session,
+        proxy,
+        endpoint,
+        gateway_alias_value=model.gateway_alias,
+        transport=_PassingJudge(),
+    )
+    assert row is model
+    assert result.passed is True
+    assert model.judge_certified_at == _MOMENT
+    assert (
+        model.judge_certification_reason
+        == "exact RewardKit-shaped structured output parsed"
+    )
+    assert proxy.revoked == ["made-up-token"]
+    assert session.increments.get("studio_loaded_facts_version") == 1
+
+
+async def test_declare_refuses_a_revoked_endpoint() -> None:
+    """A revoked endpoint cannot have a quantization declared."""
+    endpoint = _public_endpoint(revoked_at=_MOMENT)
+    with pytest.raises(endpoints.EndpointRefused, match="endpoint is revoked"):
+        await endpoints.declare_model_quantization(
+            endpoint_session(), endpoint, gateway_alias="sh-made-up", value="Q4_K_M"
+        )
+
+
+async def test_declare_refuses_a_missing_model() -> None:
+    """Declaring a quantization for an unknown alias is not found."""
+    endpoint = _public_endpoint()
+    with pytest.raises(endpoints.EndpointNotFound, match="sh-missing"):
+        await endpoints.declare_model_quantization(
+            endpoint_session(), endpoint, gateway_alias="sh-missing", value="Q4_K_M"
+        )
+
+
+async def test_declare_refuses_a_quantization_on_a_non_gguf_model() -> None:
+    """A GGUF quantization cannot be declared for another format."""
+    model = _model(model_format="safetensors")
+    endpoint = _public_endpoint()
+    endpoint.models = [model]
+    with pytest.raises(endpoints.EndpointRefused, match="not a GGUF model"):
+        await endpoints.declare_model_quantization(
+            endpoint_session(),
+            endpoint,
+            gateway_alias=model.gateway_alias,
+            value="Q4_K_M",
+        )
+    assert model.declared_quantization is None
+
+
+async def test_a_declared_quantization_clears_the_unrecognized_mark() -> None:
+    """The owner's build replaces a mark the server's report left."""
+    model = _model(model_format="gguf", quantization_unrecognized=True)
+    endpoint = _public_endpoint()
+    endpoint.models = [model]
+    await endpoints.declare_model_quantization(
+        endpoint_session(),
+        endpoint,
+        gateway_alias=model.gateway_alias,
+        value="Q4_K_M",
+    )
+    assert model.declared_quantization == "Q4_K_M"
+    assert model.quantization_unrecognized is False
+
+
+async def test_clearing_a_declaration_restores_a_rejected_report() -> None:
+    """Clearing the override puts the server's rejected report back in force."""
+    model = _model(
+        model_format="gguf",
+        declared_quantization="Q4_K_M",
+        rejected_quantization_digest="made-up-digest",
+        quantization_unrecognized=False,
+    )
+    endpoint = _public_endpoint()
+    endpoint.models = [model]
+    await endpoints.declare_model_quantization(
+        endpoint_session(), endpoint, gateway_alias=model.gateway_alias, value=None
+    )
+    assert model.declared_quantization is None
+    assert model.quantization_unrecognized is True
+
+
+async def test_a_declaration_that_changes_the_build_drops_certification() -> None:
+    """A new effective build clears a judge certification of the old one."""
+    model = _model(
+        model_format="gguf",
+        judge_certified_at=_MOMENT,
+        judge_certification_reason="held",
+    )
+    endpoint = _public_endpoint()
+    endpoint.models = [model]
+    await endpoints.declare_model_quantization(
+        endpoint_session(),
+        endpoint,
+        gateway_alias=model.gateway_alias,
+        value="Q4_K_M",
+    )
+    assert model.judge_certified_at is None
+    assert model.judge_certification_reason == "the served model changed; certify again"
+
+
+async def test_the_same_declared_build_keeps_its_certification() -> None:
+    """Declaring the build a run already uses leaves the certification."""
+    model = _model(
+        model_format="gguf",
+        declared_quantization="Q4_K_M",
+        judge_certified_at=_MOMENT,
+        judge_certification_reason="held",
+    )
+    endpoint = _public_endpoint()
+    endpoint.models = [model]
+    await endpoints.declare_model_quantization(
+        endpoint_session(),
+        endpoint,
+        gateway_alias=model.gateway_alias,
+        value="Q4_K_M",
+    )
+    assert model.judge_certified_at == _MOMENT
+
+
+async def test_a_changed_sampling_is_stored_and_clears_certification() -> None:
+    """A new sampling value replaces the stored one and drops the judge mark."""
+    model = _model(judge_certified_at=_MOMENT, judge_certification_reason="held")
+    endpoint = _public_endpoint()
+    endpoint.models = [model]
+    session = endpoint_session()
+    session.scalar_answers["job_gateway_routes.count"] = 0
+    await endpoints.set_model_sampling(
+        session,
+        MemoryStore(),
+        _host_settings(),
+        None,
+        endpoint,
+        gateway_alias=model.gateway_alias,
+        sampling={"temperature": 0.2},
+    )
+    assert model.sampling == {"temperature": 0.2}
+    assert model.judge_certified_at is None
+    assert model.judge_certification_reason == "the served model changed; certify again"
+
+
+async def test_sampling_refuses_a_revoked_endpoint() -> None:
+    """A revoked endpoint cannot have its sampling changed."""
+    endpoint = _public_endpoint(revoked_at=_MOMENT)
+    with pytest.raises(endpoints.EndpointRefused, match="endpoint is revoked"):
+        await endpoints.set_model_sampling(
+            endpoint_session(),
+            MemoryStore(),
+            _host_settings(),
+            None,
+            endpoint,
+            gateway_alias="sh-made-up",
+            sampling={"temperature": 0.2},
+        )
+
+
+async def test_sampling_refuses_a_missing_model() -> None:
+    """Sampling for an alias the endpoint does not serve is not found."""
+    endpoint = _public_endpoint()
+    with pytest.raises(endpoints.EndpointNotFound, match="sh-missing"):
+        await endpoints.set_model_sampling(
+            endpoint_session(),
+            MemoryStore(),
+            _host_settings(),
+            None,
+            endpoint,
+            gateway_alias="sh-missing",
+            sampling={"temperature": 0.2},
+        )
+
+
+async def test_sampling_refuses_reasoning_the_server_does_not_report() -> None:
+    """Reasoning cannot be set when the server reports no switch."""
+    model = _model(supports_reasoning=False)
+    endpoint = _public_endpoint()
+    endpoint.models = [model]
+    with pytest.raises(endpoints.EndpointRefused, match="no reasoning switch"):
+        await endpoints.set_model_sampling(
+            endpoint_session(),
+            MemoryStore(),
+            _host_settings(),
+            None,
+            endpoint,
+            gateway_alias=model.gateway_alias,
+            sampling={"reasoning": "on"},
+        )
+    assert model.sampling is None
+
+
+async def test_sampling_refuses_while_a_run_is_unfinished() -> None:
+    """A queued or running job freezes the sampling it already read."""
+    model = _model()
+    endpoint = _public_endpoint()
+    endpoint.models = [model]
+    session = endpoint_session()
+    session.scalar_answers["job_gateway_routes.count"] = 2
+    with pytest.raises(endpoints.EndpointRefused, match="2 unfinished"):
+        await endpoints.set_model_sampling(
+            session,
+            MemoryStore(),
+            _host_settings(),
+            None,
+            endpoint,
+            gateway_alias=model.gateway_alias,
+            sampling={"temperature": 0.2},
+        )
+    assert model.sampling is None
+
+
+async def test_an_unchanged_sampling_keeps_the_certification() -> None:
+    """A repeated save does not clear a certification of the same sampling."""
+    model = _model(judge_certified_at=_MOMENT)
+    endpoint = _public_endpoint()
+    endpoint.models = [model]
+    session = endpoint_session()
+    # A repeated save returns before this count. Answering 0 lets a mutant
+    # that skips that return reach the certification clear.
+    session.scalar_answers["job_gateway_routes.count"] = 0
+    await endpoints.set_model_sampling(
+        session,
+        MemoryStore(),
+        _host_settings(),
+        None,
+        endpoint,
+        gateway_alias=model.gateway_alias,
+        sampling={},
+    )
+    assert model.judge_certified_at == _MOMENT
