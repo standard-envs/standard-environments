@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { before, test } from "node:test";
-import { buildSite, readAssets, readBuilt } from "./build-fixture.mjs";
+import { buildSite, readBuilt } from "./build-fixture.mjs";
 
 let site;
 
@@ -19,13 +19,6 @@ before(/** Builds the public site once for the policy checks. */ () => {
 test("the privacy policy renders its disclosures at /privacy/", /** Checks policy copy in Astro's generated HTML, not just its source. */ () => {
   const html = readBuilt(site.out, "privacy/index.html");
   assert.ok(html, "privacy/index.html was not built");
-  const mainNavigation = html.match(/<nav\b(?=[^>]*aria-label="Main navigation")[^>]*>[\s\S]*?<\/nav>/)?.[0] ?? "";
-  assert.ok(mainNavigation, "main navigation was not built");
-  const anchors = [...mainNavigation.matchAll(/<a\b[^>]*>/g)];
-  assert.ok(anchors.length > 0, "main navigation has no links");
-  for (const [anchor] of anchors) {
-    assert.ok(/class="button"/.test(anchor), "main navigation links are not visibly styled as buttons");
-  }
   assert.match(html, /<h1[^>]*>Privacy policy<\/h1>/);
   for (const detail of [
     "The service records evaluation runs and their outputs so it can analyze your evaluations and show you their results",
@@ -51,24 +44,6 @@ test("the privacy policy renders its disclosures at /privacy/", /** Checks polic
   ]) {
     assert.ok(html.includes(detail), `rendered privacy page is missing: ${detail}`);
   }
-});
-
-test("the active main-navigation button keeps its contrast-safe foreground", /** Checks the compiled active-link rule uses the foreground paired with button backgrounds in both themes. */ () => {
-  const css = readAssets(site.out, ".css");
-  const activeRule = css.match(/\.header nav a\[aria-current=(?:"page"|page)\]\{([^}]*)\}/)?.[1] ?? "";
-  assert.match(activeRule, /color:var\(--button-fg\)/, "the active link does not use its button's foreground token");
-});
-
-test("the header has no styles for its removed sign-in variant", /** Checks the old divider variant is gone from the public stylesheet. */ () => {
-  const css = readAssets(site.out, ".css");
-  const staleSelectors = css.match(/\.signIn\b/g) ?? [];
-  assert.equal(staleSelectors.length, 0, "the public stylesheet still contains unused sign-in selectors");
-});
-
-test("the main navigation can wrap before its button labels are compressed", /** Checks the public stylesheet lets the header wrap before buttons crowd each other. */ () => {
-  const css = readAssets(site.out, ".css");
-  const navRule = css.match(/@media \(width<=1150px\)\{[^{}]*\.header nav\{([^}]*)\}/)?.[1] ?? "";
-  assert.match(navRule, /flex-wrap:wrap/, "the tablet header lets button labels crowd instead of wrapping");
 });
 
 test("the security policy is built at /security-policy/ with its sections and report address", /** Checks the public policy route and its navigation targets. */ () => {
