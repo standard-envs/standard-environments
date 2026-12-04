@@ -6,6 +6,7 @@ every row."""
 from __future__ import annotations
 
 import asyncio
+import logging
 import secrets
 from datetime import UTC, datetime, timedelta
 from html import escape
@@ -16,12 +17,12 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ge_api.db.tables import PluginTriggerState
 from ge_api.deps import Admin, CoreServices, DbSession
-from ge_api.services.plugin_events import load_trigger_state, store_trigger_state
+from ge_api.services.plugin_events import plugin_context, store_trigger_state
+from ge_api.services.plugin_sources import observe_sources
 from ge_core.plugin_trigger import (
-    TriggerContext,
-    lazy_worker_token,
     load_renew,
     load_sign_in,
+    load_sources,
     sign_in_spec,
 )
 from ge_core.run_plugins import Plugin, PluginManifestError, plugin, plugins_root
@@ -47,22 +48,6 @@ def _found(name: str, which: str | None = None) -> Plugin:
     if found is None or sign_in_spec(found, which) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
     return found
-
-
-async def plugin_context(
-    session: DbSession, services: CoreServices, name: str
-) -> TriggerContext:
-    """What a plugin's API-run functions get: its state, project, a worker token."""
-    batch = services.settings.gcpbatch
-    state = await load_trigger_state(session, name)
-    # End the read: the plugin then calls Google for up to a minute on no connection.
-    await session.commit()
-    return TriggerContext(
-        name,
-        batch.project or "",
-        state,
-        lazy_worker_token(batch.worker_service_account or ""),
-    )
 
 
 @router.get("/{name}/sign-in")
@@ -175,6 +160,17 @@ async def _finish(
         return HTMLResponse(
             f"<p>The sign-in did not finish: {why}</p>", status_code=502
         )
+    if spec.renews:
+        try:
+            functions = load_sources(found)
+            if functions is not None:
+                await observe_sources(session, services, found, functions)
+        except Exception as error:  # noqa: BLE001 -- consent succeeded even if checks fail
+            logging.getLogger(__name__).warning(
+                "Plugin sources after consent failed for %s: %s",
+                name,
+                type(error).__name__,
+            )
     return HTMLResponse(
         f"<p>{escape(found.manifest.title)}: {escape(spec.title)} finished.</p>"
     )

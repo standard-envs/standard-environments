@@ -19,10 +19,14 @@ const viewSchema = z.object({
   sign_in: z.boolean(),
 });
 
+const savedSchema = viewSchema.extend({ revision: z.number() });
+
 const suggestionSchema = z.object({ values: valuesSchema, detail: z.string() });
 
 /** The saved sources, each with whether its provider has what it needs. */
 export type SourcesView = z.infer<typeof viewSchema>;
+/** A committed source observation, used to wait for its replica revision. */
+export type SourcesSaved = z.infer<typeof savedSchema>;
 /** A source the plugin found and an admin may add. */
 export type SourceSuggestion = z.infer<typeof suggestionSchema>;
 /** One source as the form holds it, keyed by field name. */
@@ -39,6 +43,12 @@ export class SourceRefusal extends Error {
   }
 }
 
+/** Decode a stored display without trusting JSON from a different deployed version. */
+export function decodeSourcesView(value: unknown): SourcesView | null {
+  const parsed = viewSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
 /** The plugin's sources URL, with an optional trailing part. */
 function sourcesUrl(plugin: string, rest = ""): string {
   return `${API_BASE_URL}/plugin-events/${encodeURIComponent(plugin)}/sources${rest}`;
@@ -49,7 +59,7 @@ async function parsed(response: Response): Promise<unknown> {
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     const detail = (payload as { detail?: unknown } | null)?.detail;
-    if (detail && typeof detail === "object" && "message" in detail) {
+    if (response.status === 422 && detail && typeof detail === "object" && "message" in detail) {
       const { message, field } = detail as { message: unknown; field?: unknown };
       throw new SourceRefusal(String(message), typeof field === "string" ? field : "");
     }
@@ -58,10 +68,10 @@ async function parsed(response: Response): Promise<unknown> {
   return payload;
 }
 
-/** The plugin's saved sources with their checks. */
-export async function fetchSources(plugin: string, signal?: AbortSignal): Promise<SourcesView> {
-  const response = await fetch(sourcesUrl(plugin), { cache: "no-store", signal });
-  return viewSchema.parse(await parsed(response));
+/** Recheck the provider once and publish its current checks. */
+export async function recheckSources(plugin: string, signal?: AbortSignal): Promise<SourcesSaved> {
+  const response = await fetch(sourcesUrl(plugin, "/recheck"), { method: "POST", signal });
+  return savedSchema.parse(await parsed(response));
 }
 
 /** Senders the plugin found that are not sources yet; this reads the provider, so it is slow. */
@@ -71,13 +81,12 @@ export async function fetchSourceSuggestions(plugin: string, signal?: AbortSigna
 }
 
 /** Save the whole list; the plugin makes what each source needs and returns the new view. */
-// No revision check: one admin edits this list, so two tabs saving at once is not a case
-// this page has; the last save wins and its view is what the page then shows.
-export async function saveSources(plugin: string, rows: readonly SourceValues[]): Promise<SourcesView> {
+export async function saveSources(plugin: string, rows: readonly SourceValues[], signal?: AbortSignal): Promise<SourcesSaved> {
   const response = await fetch(sourcesUrl(plugin), {
     method: "PUT",
+    signal,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ rows }),
   });
-  return viewSchema.parse(await parsed(response));
+  return savedSchema.parse(await parsed(response));
 }

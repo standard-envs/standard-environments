@@ -10,8 +10,17 @@ from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field
 
 from ge_api.deps import Admin, CoreServices, DbSession
-from ge_api.routers.plugin_sign_in import plugin_context
-from ge_api.services.plugin_events import store_trigger_state
+from ge_api.services.plugin_events import plugin_context
+from ge_api.services.plugin_sources import (
+    SourceCheckRead,
+    SourceRowRead,
+    SourcesRead,
+    SourcesRevisionRead,
+    capture_sources,
+    commit_sources,
+    observe_sources,
+    source_view,
+)
 from ge_core.plugin_trigger import (
     SourceError,
     SourcesFunctions,
@@ -23,30 +32,6 @@ from ge_core.run_plugins import Plugin, PluginManifestError, plugin, plugins_roo
 router = APIRouter(
     prefix="/plugin-events", tags=["plugin-events"], include_in_schema=False
 )
-
-
-class SourceCheckRead(BaseModel):
-    """One thing a source needs in its provider, and whether it is in place."""
-
-    name: str
-    ok: bool
-    detail: str = ""
-
-
-class SourceRowRead(BaseModel):
-    """One saved source: its values and its checks."""
-
-    values: dict[str, Any]
-    checks: list[SourceCheckRead]
-
-
-class SourcesRead(BaseModel):
-    """The plugin's sources; `needs_sign_in` when the stored sign-in lacks a permission
-    saving needs, and `sign_in` when the plugin has a link to fix that."""
-
-    rows: list[SourceRowRead]
-    needs_sign_in: bool = False
-    sign_in: bool = False
 
 
 class SourceSuggestionRead(BaseModel):
@@ -76,7 +61,7 @@ def _found(name: str) -> tuple[Plugin, SourcesFunctions]:
 
 
 def _read(found: Plugin, view: SourcesView) -> SourcesRead:
-    """The view as the API returns it."""
+    """Keep the legacy GET's provider values and display details for rolling clients."""
     return SourcesRead(
         rows=[
             SourceRowRead(
@@ -126,10 +111,10 @@ async def save_sources(
     _admin: Admin,
     session: DbSession,
     services: CoreServices,
-) -> SourcesRead:
+) -> SourcesRevisionRead:
     """Check and apply the whole list, then store it; a bad row is a 422 naming it."""
     found, functions = _found(name)
-    context = await plugin_context(session, services, name)
+    revision, context = await capture_sources(session, services, name)
     try:
         saved = await asyncio.to_thread(functions.save, context, body.rows)
     except SourceError as error:
@@ -137,9 +122,21 @@ async def save_sources(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             {"field": error.field, "message": str(error)},
         ) from error
-    # Not serialized with renewal or intake: one admin edits this list, and a save
-    # racing the daily renewal or a new sender's first mail within these seconds heals
-    # on the next save or renewal; that window is not worth a lock across Gmail calls.
-    await store_trigger_state(session, name, saved.state)
-    await session.commit()
-    return _read(found, saved.view)
+    result = await commit_sources(
+        session, name, revision, source_view(found, saved.view), saved.state
+    )
+    if result is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "sources changed; try again")
+    return result
+
+
+@router.post("/{name}/sources/recheck")
+async def recheck_sources(
+    name: str, _admin: Admin, session: DbSession, services: CoreServices
+) -> SourcesRevisionRead:
+    """Check the saved list once and publish it unless another save superseded it."""
+    found, functions = _found(name)
+    result = await observe_sources(session, services, found, functions)
+    if result is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "sources changed; try again")
+    return result

@@ -643,6 +643,14 @@
       ]
     },
     {
+      "table": "plugin_source_displays",
+      "columns": [
+        "plugin",
+        "revision",
+        "view"
+      ]
+    },
+    {
       "table": "public_benchmark_parts",
       "columns": [
         "digest",

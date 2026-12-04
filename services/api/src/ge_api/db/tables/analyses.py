@@ -236,6 +236,17 @@ class PluginCard(Base):
     )
 
 
+class PluginSourceDisplay(Base):
+    """One plugin's safe saved-source view, advanced by each committed observation."""
+
+    __tablename__ = "plugin_source_displays"
+    __table_args__ = (sa.CheckConstraint("revision > 0", name="revision_positive"),)
+
+    plugin: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    view: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    revision: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+
+
 class PluginSettings(Base):
     """An admin's settings for one in-app plugin, keyed by its manifest name: who may
     launch it, and the run form's one-target pick its Admins-only runs use."""

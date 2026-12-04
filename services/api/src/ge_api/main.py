@@ -32,7 +32,7 @@ from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from ge_api.authoring_schemas import AuthoringErrorCode, AuthoringErrorRead
-from ge_api.db.background import stop_beside
+from ge_api.db.background import run_beside, stop_beside
 from ge_api.db.session import (
     dispose_engine,
     get_sessionmaker,
@@ -151,6 +151,7 @@ from ge_api.services.live_changes import (
 )
 from ge_api.services.platform_catalogs import stored_platform_catalogs
 from ge_api.services.plugin_cards import publish_plugin_cards
+from ge_api.services.plugin_sources import publish_plugin_sources
 from ge_api.services.round_registry_ask import (
     ask_marked_beside,
     set_round_registry_starter,
@@ -318,6 +319,12 @@ async def _ports_lifespan(app: FastAPI) -> AsyncIterator[None]:
                 app.state.sessionmaker, app.state.services
             )
             await publish_plugin_cards(app.state.sessionmaker)
+            run_beside(
+                lambda: publish_plugin_sources(
+                    app.state.sessionmaker, app.state.services
+                ),
+                "plugin sources bootstrap",
+            )
         # Cold trace restores must not occupy authoring and execution slots.
         artifact_storage = build_object_storage(core_settings)
         app.state.artifact_storage = artifact_storage

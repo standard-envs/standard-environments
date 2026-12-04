@@ -90,6 +90,8 @@ const benchmarkArgs = z.object({benchmarkId: lowerUuid}).strict();
 const datasetArgs = z.object({datasetId: lowerUuid}).strict();
 /** The viewer's own row takes no argument: the account is the token's, never one a client names. */
 const viewerArgs = z.strictObject({});
+/** One plugin's stored source display; authority always comes from the verified context. */
+const pluginSourcesArgs = z.strictObject({plugin: z.string()});
 /** How long a GitHub App grant proves org membership; `GITHUB_MEMBERSHIP_LIFETIME` in `services/api/src/ge_api/services/orgs.py` is the API's authority. */
 export const GITHUB_MEMBERSHIP_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -206,7 +208,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'runGroups.ownForSource': groupListArgs, 'tasks.display': taskId, 'trials.display': trialDisplayArgs, 'viewer.generation': viewerArgs,
   'viewer.profile': viewerArgs, 'apiKeys.own': viewerArgs, 'repoSources.own': viewerArgs, 'campaigns.list': viewerArgs, 'organizations.named': viewerArgs, 'organizations.github': viewerArgs, 'githubOrganizations.own': viewerArgs,
   'vault.credentials': viewerArgs, 'vault.options': viewerArgs, 'vault.endpoints': viewerArgs,
-  'plugins.cards': viewerArgs, 'plugins.picks': viewerArgs, 'plugins.settings': viewerArgs, 'plugins.roleSettings': viewerArgs,
+  'plugins.sources': pluginSourcesArgs, 'plugins.cards': viewerArgs, 'plugins.picks': viewerArgs, 'plugins.settings': viewerArgs, 'plugins.roleSettings': viewerArgs,
   'analyzeBoards.parts': boardArgs, 'leaderboards.page': leaderboardPageArgs, 'leaderboards.datasetPage': datasetPageArgs,
   'leaderboards.modelPage': modelPageArgs, 'leaderboards.datasetModelPage': modelPageArgs, 'leaderboards.evidence': evidenceArgs,
   'campaigns.get': campaignArgs, 'campaigns.viewport': campaignViewportArgs, 'campaigns.tasks': campaignArgs, 'campaigns.comparison': campaignArgs, 'people.names': personNamesArgs,
@@ -585,6 +587,10 @@ export const queries = defineQueries({
     options: defineQuery(viewerArgs, /** Read deployment options after the handler authenticates the viewer. */ () => zql.credentialVaultOptions.where('id', 'deployment').one()),
   },
   plugins: {
+    sources: defineQuery(pluginSourcesArgs, /** One plugin's saved source display, for admins alone. */ ({args, ctx}) => {
+      const rows = zql.pluginSourceDisplays.where('plugin', args.plugin);
+      return (mayReadAdminRows(ctx) === false ? rows.where(/** No row: an empty OR. */ ({or}) => or()) : rows).one();
+    }),
     // `harbor-checks` is `PICK_PLUGIN` in `services/api/src/ge_api/services/harbor_checks.py`: its card shows at any switch.
     // Review finding (store a visible-to-all column instead), kept: the id is the saved row's key, a literal in the web too.
     cards: defineQuery(viewerArgs, /** Every card for an admin; else those open to everyone and Harbor checks'. */ ({ctx}) => mayReadAdminRows(ctx) === false

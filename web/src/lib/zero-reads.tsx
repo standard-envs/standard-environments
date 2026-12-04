@@ -8,6 +8,7 @@ import type { ZeroRunActiveArgs, ZeroRunListArgs, ZeroRunRow } from "./zero-run-
 import { ZERO_PENDING, ZeroNoClientContext, ZeroReadStartingContext, useZeroConnection, useZeroConnectionWait, useZeroNoClientReason, useZeroPendingDeadline, useZeroWait, useRestHold } from "./zero-connection";
 import { markFirstRows, markToken, useReportFallback, type FallbackReason } from "./page-reads";
 import { queries, type UsageAttemptsArgs } from "../../../services/zero/src/queries";
+import { decodeSourcesView, type SourcesView } from "@/data/plugin-sources-client";
 import type { BoardPart } from "@/data/analyze-board";
 import type { ZeroOwnPick, ZeroPluginCard, ZeroRolePick, ZeroSharedPick } from "@/data/plugin-cards-zero";
 import type { CampaignTask } from "@/data/campaigns-client";
@@ -711,6 +712,32 @@ export function useZeroPluginSettings(enabled: boolean) {
 /** The shared role picks; an empty list is an answer. */
 export function useZeroPluginRoleSettings(enabled: boolean) {
   return useZeroRows<ZeroRolePick>("plugin-role-settings", openPluginRoleSettings, pickPluginRow, enabled, { emptyIsAnswer: true, read: "plugins.roleSettings" });
+}
+
+/** One admin-authorized plugin source list; null means its initial display needs repair. */
+export type ZeroPluginSources = { plugin: string; revision: number; view: SourcesView | null };
+
+/** Read stored provider checks without falling back to a provider-backed GET. */
+export function useZeroPluginSources(plugin: string, enabled: boolean) {
+  const materialize = useCallback(/** Keep an initial missing display distinct from a withdrawn answer. */ (zero: Zero<Schema>): DisplayView => {
+    const view = zero.materialize(queries.plugins.sources({ plugin }), { ttl: 60 });
+    let hadRow = false;
+    return {
+      /** Decode only the display JSON and preserve the shared hook's withdrawal detection. */
+      addListener(listener) {
+        return view.addListener((row, resultType) => {
+          if (row) {
+            hadRow = true;
+            listener({ plugin: row.plugin, revision: row.revision, view: decodeSourcesView(row.view) }, resultType);
+          } else listener(!hadRow && resultType === "complete" ? { plugin, revision: 0, view: null } : row, resultType);
+        });
+      },
+      /** Release the underlying materialized query. */
+      destroy: () => view.destroy(),
+    };
+  }, [plugin]);
+  return useZeroDisplay(plugin, materialize, enabled) as
+    ZeroPluginSources | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
 }
 
 /** Whether the shared replica is connected now; a list read while it is not answers from REST. */
