@@ -151,7 +151,11 @@ export const pipelineRunsArgs = z.strictObject({limit: z.int().positive(), start
 const canonicalTaskArgs = z.object({
   datasetId: lowerUuid,
   after: z.number().int().nonnegative().optional(),
-  limit: z.number().int().min(1).default(50),
+  // Review note, shown invalid: 500 is max_page_size from 2026-08-26
+  // (settings.py), the recorded page, not a new cap. Zero refuses past it
+  // and REST clamps. Zero does not load ApiSettings, so a GE_API_* override
+  // stays on the API process and the literal stays here.
+  limit: z.number().int().min(1).max(500).default(50),
   q: z.string().trim().min(1).optional(),
   domain: z.string().trim().min(1).optional(),
   category: z.string().trim().min(1).optional(),
@@ -380,6 +384,7 @@ export const queries = defineQueries({
     }),
   },
   canonicalBenchmarks: {
+    // The count shares the page argument schema and does not apply its limit.
     tasks: defineQuery(canonicalTaskArgs, /** One member page, with the visible task document. */ ({args, ctx}) => canonicalTaskRows(args, ctx.keys).orderBy('ordinal', 'asc').limit(args.limit + 1)),
     taskCount: defineQuery(canonicalTaskArgs, /** The filtered member total, without the cursor. */ ({args, ctx}) => canonicalTaskRows({...args, after: undefined}, ctx.keys).count()),
   },
