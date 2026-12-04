@@ -851,12 +851,27 @@ export function useZeroDatasetPipelineRuns(page: PipelinePageRequest, enabled: b
   return useZeroPipelinePage<DatasetPipelineRun>(page, enabled, openPipelineRuns, "datasetPipelines.runs");
 }
 
+/** One viewer-specific or operator-specific canonical task count override row. */
+export type ZeroCanonicalViewerCount = {
+  readonly key: string;
+  readonly runCount: number;
+  readonly gradedTrialCount: number;
+};
+/** Canonical benchmark member readiness from `run_admission.run_readiness`. */
+export type ZeroCanonicalReadiness = {
+  readonly runnable: boolean;
+  readonly admission: string;
+  readonly reason: string | null;
+};
 /** One canonical benchmark member, as the replica's public projection carries it. */
 export type ZeroCanonicalMember = {
   datasetId: string; ordinal: number; taskId: string; taskDigest: string; org: string; name: string; title: string;
   domain?: string | null; category?: string | null; difficulty?: string | null; tags: string[]; appSlugs: string[];
   primaryDomainKey?: string | null; primaryCapabilityKey?: string | null; visibility: string; provenance: string;
   state: string; version: number; digest: string; forkedFromDigest?: string | null; createdAt: number; searchText: string;
+  signedInRunCount?: number; signedInGradedTrialCount?: number;
+  runReadiness?: ZeroCanonicalReadiness | null;
+  viewerCounts?: readonly ZeroCanonicalViewerCount[];
 };
 /** One complete filtered member page, with its exact count and next ordinal cursor. */
 export type ZeroCanonicalMemberPage = { items: ZeroCanonicalMember[]; total: number; next: number | null };
@@ -892,8 +907,14 @@ function openCanonicalMemberPage(zero: Zero<Schema>, key: string): FileView {
     destroy() { countView.destroy(); rowsView.destroy(); },
   };
 }
-/** Keep the composed page unchanged across events. */
-const pickCanonicalMemberPage = (page: ZeroCanonicalMemberPage): ZeroCanonicalMemberPage => page;
+/** Copy related viewer-count rows while the composed replica page is live. */
+const pickCanonicalMemberPage = (page: ZeroCanonicalMemberPage): ZeroCanonicalMemberPage => ({
+  ...page,
+  items: page.items.map(/** Clone each member's related viewerCounts iterable. */ (row) => ({
+    ...row,
+    ...(row.viewerCounts ? { viewerCounts: [...row.viewerCounts] } : {}),
+  })),
+});
 /** One canonical benchmark member page from the replica, with REST left to answer when it cannot. */
 export function useZeroCanonicalMemberPage(query: ZeroCanonicalMemberQuery | undefined, enabled: boolean): ZeroCanonicalMemberPage | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   const key = query === undefined ? undefined : JSON.stringify(query);

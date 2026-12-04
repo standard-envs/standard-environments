@@ -895,7 +895,7 @@ it.each([false, true])("keeps a ready Vault mounted while a new endpoint display
 it("composes a canonical member page from the count and the keyset window", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
-  /** One member page, with its total and next cursor. */
+  /** One member page, with its total, stored counts, readiness, viewer overrides, and next cursor. */
   function Probe() {
     const page = useZeroCanonicalMemberPage({ datasetId: "11111111-1111-4111-8111-111111111111", limit: 2 }, true);
     return <span data-testid="members">{JSON.stringify(page)}</span>;
@@ -904,10 +904,18 @@ it("composes a canonical member page from the count and the keyset window", asyn
   await waitFor(() => expect(sync.listeners).toHaveLength(2));
   act(() => sync.listeners[0](2, "complete"));
   act(() => sync.listeners[1]([
-    { ordinal: 0, taskId: "a" }, { ordinal: 1, taskId: "b" }, { ordinal: 2, taskId: "c" },
+    {
+      ordinal: 0, taskId: "a", signedInRunCount: 2, signedInGradedTrialCount: 4,
+      runReadiness: { runnable: true, admission: "accepted", reason: null },
+      viewerCounts: new Set([{ key: "user:u1", runCount: 3, gradedTrialCount: 5 }]),
+    },
+    { ordinal: 1, taskId: "b", signedInRunCount: 0, signedInGradedTrialCount: 0, runReadiness: { runnable: true, admission: "accepted", reason: null }, viewerCounts: [] },
+    { ordinal: 2, taskId: "c", signedInRunCount: 0, signedInGradedTrialCount: 0, runReadiness: { runnable: true, admission: "accepted", reason: null }, viewerCounts: [] },
   ], "complete"));
   await waitFor(() => expect(screen.getByTestId("members")).toHaveTextContent('"total":2'));
   expect(screen.getByTestId("members")).toHaveTextContent('"next":1');
+  expect(screen.getByTestId("members")).toHaveTextContent('"signedInGradedTrialCount":4');
+  expect(screen.getByTestId("members")).toHaveTextContent('"key":"user:u1"');
 });
 
 it("keeps every plugin read's rows through a disconnect, since no live event keeps its REST read current", async () => {

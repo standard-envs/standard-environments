@@ -2445,7 +2445,61 @@ describe("BenchmarkDetail runs tab", () => {
     expect(await screen.findByText("No tasks match this filter.")).toBeInTheDocument();
   });
 
-  it("uses the successful batched counts and readiness for a replica page", /** The healthy counts path feeds the table and its blocked state. */ async () => {
+  it("renders stored Zero counts and readiness with zero counts endpoint requests", /** Stored Zero member counts and viewer overrides feed the table and blocked state without calling `/tasks/counts`. */ async () => {
+    const first = task(1);
+    const second = task(2);
+    const third = task(3);
+    const memberRow = /** Build one Zero canonical member row with stored counts and readiness. */ (
+      src: ReturnType<typeof task>,
+      ordinal: number,
+      extra: Partial<Parameters<typeof useZeroCanonicalMemberPage>[0] & {
+        signedInRunCount: number;
+        signedInGradedTrialCount: number;
+        runReadiness: { runnable: boolean; admission: string; reason: string | null };
+        viewerCounts: readonly { key: string; runCount: number; gradedTrialCount: number }[];
+      }>,
+    ) => ({
+      datasetId: APEX_AGENTS_ID, ordinal, taskId: src.id, taskDigest: src.digest,
+      org: src.org, name: src.name, title: src.title, domain: src.domain,
+      category: src.category, difficulty: src.difficulty, tags: [...src.tags],
+      appSlugs: [...src.appSlugs], primaryDomainKey: src.primaryDomainKey ?? null,
+      primaryCapabilityKey: src.primaryCapabilityKey ?? null, visibility: src.visibility ?? "benchmark",
+      provenance: src.provenance, state: src.state, version: src.version, digest: src.digest,
+      forkedFromDigest: null, createdAt: Date.parse(src.createdAt), searchText: src.title,
+      signedInRunCount: extra.signedInRunCount ?? 0,
+      signedInGradedTrialCount: extra.signedInGradedTrialCount ?? 0,
+      runReadiness: extra.runReadiness ?? { runnable: true, admission: "accepted", reason: null },
+      viewerCounts: extra.viewerCounts ?? [],
+    });
+    vi.mocked(useZeroCanonicalMemberPage).mockReturnValue({
+      items: [
+        memberRow(first, 0, {
+          signedInRunCount: 1, signedInGradedTrialCount: 2,
+          runReadiness: { runnable: false, admission: "blocked", reason: "image unavailable" },
+          viewerCounts: [{ key: `user:${identityStore.PRESETS.contributor.userId}`, runCount: 3, gradedTrialCount: 5 }],
+        }),
+        memberRow(second, 1, {
+          signedInRunCount: 2, signedInGradedTrialCount: 4,
+          viewerCounts: [{ key: "audience:evidence", runCount: 6, gradedTrialCount: 7 }],
+        }),
+        memberRow(third, 2, { signedInRunCount: 1, signedInGradedTrialCount: 1 }),
+      ],
+      total: 3, next: null,
+    });
+    const countsSpy = vi.spyOn(datasetApi, "fetchBenchmarkTaskCounts");
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });
+
+    renderDetail(APEX_AGENTS_ID);
+
+    expect(await screen.findByRole("button", { name: "5 graded trials" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "7 graded trials" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "1 graded trial" })).toBeInTheDocument();
+    expect(await screen.findByText(/image unavailable/)).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: `Select ${first.title}` })).not.toBeChecked();
+    expect(countsSpy).not.toHaveBeenCalled();
+  });
+
+  it("falls back to batched counts when stored Zero readiness is absent", /** A replica row missing `runReadiness` still fetches `/tasks/counts`. */ async () => {
     const first = task(1);
     vi.mocked(useZeroCanonicalMemberPage).mockReturnValue({
       items: [{
