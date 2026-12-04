@@ -76,6 +76,11 @@ test("a rule body splits into declarations at semicolons outside strings and cal
     ["background", "url(x{y)"],
     ["content", "'harbor'"],
   ]);
+  // Only a whole `url(` name opens that token, so `image-url(` is a call that its own `)` closes.
+  assert.deepEqual(declarations("--icon: image-url(var(--asset)); padding: 4px"), [
+    ["--icon", "image-url(var(--asset))"],
+    ["padding", "4px"],
+  ]);
   // Inside a string `url(` is text, so the string still ends at its quote.
   assert.deepEqual(declarations('content: "url(x"; background: url(y)'), [
     ["content", '"url(x"'],
@@ -84,6 +89,7 @@ test("a rule body splits into declarations at semicolons outside strings and cal
   const page =["x.html", '<html><body><footer><a href="/x">x</a></footer></body></html>'];
   assert.deepEqual(footerReach(harborAim, 'footer::after { background: url(x{y); content: "Harbor" }', [page]), ["x.html: footer::after"]);
   assert.deepEqual(footerReach(buttonAim, "footer a { --icon: url(icon[.svg); padding: 4px }", [page]), ["x.html: footer a"]);
+  assert.deepEqual(footerReach(buttonAim, "footer a { --icon: image-url(var(--asset)); padding: 4px }", [page]), ["x.html: footer a"]);
 });
 
 /** Checks a brace inside a string, comment or unquoted `url()` neither opens nor closes a rule, so a rule showing "Harbor {}" is read whole and reported. */
@@ -272,9 +278,9 @@ test("a counter style named with escapes is matched to its use", () => {
   assert.deepEqual(["mark", "tag", "bar", "lead", "plain"].map(/** Checks one use. */ (name) => harbor(name)), [true, true, true, true, false]);
 });
 
-/** Checks `counter()` and `counters()` read their first argument as the counter's own name, and a string as text, so a counter or
- * string named like a style that shows Harbor passes, while a style named in the style argument is reported. */
-test("a counter() or counters() call uses only its style argument as a counter style", () => {
+/** Checks `counter()`, `counters()` and `attr()` read their first argument as a counter or attribute name, and a string as text, so
+ * one named like a style that shows Harbor passes, while a style named in the style argument is reported. */
+test("a counter(), counters() or attr() call uses only its style argument as a counter style", () => {
   const harbor = harborValue(styleRules('@counter-style item { system: cyclic; symbols: "Harbor" }'));
   const values = ["counter(item)", 'counters(item, ".")', "counter( item )", 'counter(n) "." counter(item)', '"item"', "counter(n, item)", 'counters(n, ".", item)'];
   assert.deepEqual(values.map(/** Checks one value. */ (value) => harbor(value)), [false, false, false, false, false, true, true]);
@@ -282,6 +288,11 @@ test("a counter() or counters() call uses only its style argument as a counter s
   const named = harborValue(styleRules('@counter-style counter { symbols: "Harbor" } @counter-style counters { symbols: "Harbor" } @counter-style attr { symbols: "Harbor" }'));
   const calls = ["counter(item)", 'counters(item, ".")', "attr(title)", "counter(n, counter)"];
   assert.deepEqual(calls.map(/** Checks one value. */ (value) => named(value)), [false, false, false, true]);
+  // `attr()` names an attribute, so a style named `title` leaves `attr(title)` alone, read alone or from a footer element.
+  const titled = '@counter-style title { system: cyclic; symbols: "Harbor" }';
+  assert.equal(harborValue(styleRules(titled))("attr( title )"), false);
+  const page = ["x.html", '<html><body><footer><a href="/x" title="About">x</a></footer></body></html>'];
+  assert.deepEqual(footerReach(harborAim, `${titled} footer a::after { content: attr(title) }`, [page]), []);
 });
 
 /** Checks footerReach reads each `attr()`, in any case, from the footer element a rule reaches, or its fallback where that element has

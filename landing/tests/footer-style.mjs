@@ -146,9 +146,9 @@ function identName(text) {
 }
 
 /** Lists the names a declaration's value can use as counter styles: each name outside its strings except a function's own name and the
- * first argument of `counter()` or `counters()`, which names the counter, so `counter(item)` uses `decimal` and not `item` or `counter`. */
+ * first argument of `counter()`, `counters()` or `attr()`, which names a counter or attribute, so `attr(title)` uses no style. */
 function styleNames(value) {
-  const bare = unquoted(value).replace(new RegExp(String.raw`(counters?\(\s*)${IDENT}`, "g"), "$1");
+  const bare = unquoted(value).replace(new RegExp(String.raw`((?:counters?|attr)\(\s*)${IDENT}`, "g"), "$1");
   return [...bare.matchAll(new RegExp(String.raw`(${IDENT})(\()?`, "g"))].filter(/** Drops a function's name. */ ([, , call]) => !call).map(/** Reads the name. */ ([, name]) => name);
 }
 
@@ -254,8 +254,9 @@ function stringEnd(value, at) {
   return Math.min(i, value.length);
 }
 
-/** An unquoted `url(`, which CSS reads to its `)` as one token, so a brace, comma or `;` inside it is text. */
-const BARE_URL = /url\(\s*[^\s"')]/iy;
+/** An unquoted `url(` that is not the tail of a longer name such as `image-url(`; CSS reads it to its `)` as one token, so a brace,
+ * comma or `;` inside it is text. */
+const BARE_URL = /(?<![\w-]|[^\x00-\x7f])url\(\s*[^\s"')]/iy;
 
 /** Finds the last character of the string, escaped character or unquoted `url()` that starts at `at`, or -1 when none starts there. */
 function quotedEnd(text, at) {
