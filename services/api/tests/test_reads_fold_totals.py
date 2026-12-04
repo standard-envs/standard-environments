@@ -89,6 +89,9 @@ async def test_an_older_revision_scores_the_owners_folded_totals(monkeypatch, st
     assert scorer.await_args.kwargs["revision"] == "older"
 
 
+VIEWER = Principal(user_id="viewer-2", role=Role.CONTRIBUTOR)
+
+
 @pytest.mark.parametrize(
     ("reader", "rows", "reason"),
     [("viewer-2", True, "viewer"), (OWNER.user_id, False, "totals")],
@@ -429,40 +432,191 @@ async def test_a_setup_read_with_no_reader_reads_live(monkeypatch, caplog, store
     ]
 
 
-@pytest.mark.parametrize("model", [False, True])
-async def test_a_round_gap_that_reads_live_logs_it(monkeypatch, caplog, model):
-    """A round-gap GET the store does not answer reads live (until STA-156b) and logs
-    `leaderboard_live_read reason=round_gap`, as every other live read does."""
+def _gap(monkeypatch, model, stored_page, reader=OWNER):
+    """A round-gap read over a mocked store and scorer: its caller, the scorer, the
+    fold it may score and the owner as logged. Another *reader* folds for real."""
     from ge_api.services import round_completion
 
-    caplog.set_level(logging.INFO, logger=stored_leaderboard.__name__)
     benchmark = SimpleNamespace(benchmark_id=uuid4(), owner_id=OWNER.user_id)
-    live = object()
-    if model:
-        context = _setup(ModelGroupOwner(uuid4(), OWNER, None, "public"))
-        monkeypatch.setattr(round_completion, "setup_families", lambda _: {})
-        monkeypatch.setattr(
-            round_completion, "_stored_model_page", AsyncMock(return_value=None)
-        )
-        monkeypatch.setattr(
-            round_completion, "model_group_page", AsyncMock(return_value=live)
-        )
-        page = await round_completion._model_gap_page(SimpleNamespace(), context)
-        owner = f"kind=dataset owner={context.owner.owner_id}"
-    else:
-        monkeypatch.setattr(
-            round_completion, "stored_leaderboard_page", AsyncMock(return_value=None)
-        )
-        monkeypatch.setattr(
-            round_completion, "benchmark_leaderboard", AsyncMock(return_value=live)
-        )
-        page = await round_completion._gap_page(
-            SimpleNamespace(), OWNER, benchmark, None, None
-        )
-        owner = f"kind=benchmark owner={benchmark.benchmark_id}"
+    session = SimpleNamespace(scalars=AsyncMock(return_value=iter([uuid4()])))
+    fold = _live()
+    scorer = AsyncMock(return_value=object())
+    own = reader is OWNER
+    context = _setup(
+        ModelGroupOwner(uuid4(), OWNER, None, "public")
+        if own
+        else ModelGroupOwner(benchmark.benchmark_id, reader, benchmark)
+    )
+    families = {("org", "family"): str(uuid4())}
+    for name, value in (
+        ("setup_families", lambda _: families),
+        ("_stored_model_page", AsyncMock(return_value=stored_page)),
+        ("stored_leaderboard_page", AsyncMock(return_value=stored_page)),
+        ("model_group_page", scorer),
+        ("benchmark_leaderboard", scorer),
+    ):
+        monkeypatch.setattr(round_completion, name, value)
+    if own:
+        for name in ("_read_evidence", "benchmark_read_evidence"):
+            monkeypatch.setattr(round_completion, name, AsyncMock(return_value=fold))
 
-    assert page is live
-    assert caplog.messages == [f"leaderboard_live_read {owner} reason=round_gap"]
+    async def read(**live):
+        """Read the gap's page, a campaign conversion passing `live=True`."""
+        if model:
+            return await round_completion._model_gap_page(session, context, **live)
+        return await round_completion._gap_page(
+            session, reader, benchmark, None, None, **live
+        )
+
+    owner = (
+        f"kind=dataset owner={context.owner.owner_id}"
+        if model and own
+        else f"kind=benchmark owner={benchmark.benchmark_id}"
+    )
+    return SimpleNamespace(
+        read=read, scorer=scorer, fold=fold, owner=owner, session=session
+    )
+
+
+def _scored(gap, model):
+    """The evidence the gap's scorer was handed."""
+    call = gap.scorer.await_args
+    return call.args[1].evidence if model else call.kwargs["evidence"]
+
+
+def _page(**flags):
+    """A stored page that does not answer the gap: Building, updating or stale."""
+    state = {"building": False, "scores_updating": False, "scores_stale": False}
+    return SimpleNamespace(items=[], task_keys=[], **(state | flags))
+
+
+@pytest.mark.parametrize("model", [False, True])
+@pytest.mark.parametrize("page", [None, _page(building=True)])
+async def test_a_round_gap_the_store_does_not_answer_scores_the_fold(
+    monkeypatch, caplog, model, page
+):
+    """An unbuilt, definition-marked or refused board with nothing queued or failed on
+    its tasks scores the fold, and no live read is logged."""
+    from ge_api.services import round_completion
+
+    gap = _gap(monkeypatch, model, page)
+    state = AsyncMock(return_value=(False, False))
+    monkeypatch.setattr(round_completion, "scores_state", state, raising=False)
+    caplog.set_level(logging.INFO, logger=stored_leaderboard.__name__)
+
+    assert await gap.read() is gap.scorer.return_value
+
+    assert _scored(gap, model) is gap.fold
+    state.assert_awaited_once()
+    assert caplog.messages == []
+
+
+async def test_a_standard_round_gap_asks_about_every_slot_a_run_launched(monkeypatch):
+    """A saved group still scores a task the benchmark dropped, so a queued score on any
+    slot one of its runs launched keeps the gap live."""
+    from ge_api.services import round_completion
+
+    gap = _gap(monkeypatch, False, None)
+    state = AsyncMock(return_value=(False, False))
+    monkeypatch.setattr(round_completion, "scores_state", state)
+
+    await gap.read()
+
+    asked = gap.session.scalars.await_args.args[0]
+    sql = " ".join(str(asked.compile(dialect=postgresql.dialect())).split())
+    assert "FROM run_group_tasks JOIN run_groups" in sql
+    assert "run_groups.custom_benchmark_id = " in sql
+    assert "custom_benchmark_tasks" not in sql
+
+
+@pytest.mark.parametrize("model", [False, True])
+@pytest.mark.parametrize(
+    ("page", "queued", "live"),
+    [
+        (None, (True, False), {}),
+        (None, (False, True), {}),
+        (_page(scores_updating=True), (False, False), {}),
+        (_page(scores_stale=True), (False, False), {}),
+        (None, (False, False), {"live": True}),
+    ],
+)
+async def test_a_round_gap_that_may_lag_or_converts_reads_live(
+    monkeypatch, caplog, model, page, queued, live
+):
+    """A queued or failed score, a marked or stale board and a campaign conversion
+    score live, logged `leaderboard_live_read reason=round_gap`."""
+    from ge_api.services import round_completion
+
+    gap = _gap(monkeypatch, model, page)
+    monkeypatch.setattr(
+        round_completion,
+        "scores_state",
+        AsyncMock(return_value=queued),
+        raising=False,
+    )
+    caplog.set_level(logging.INFO, logger=stored_leaderboard.__name__)
+
+    await gap.read(**live)
+
+    assert _scored(gap, model) is not gap.fold
+    assert caplog.messages == [f"leaderboard_live_read {gap.owner} reason=round_gap"]
+
+
+@pytest.mark.parametrize("model", [False, True])
+@pytest.mark.parametrize(
+    ("queued", "live"), [(False, {}), (True, {}), (False, {"live": True})]
+)
+async def test_another_readers_round_gap_reads_live_logged_viewer(
+    monkeypatch, caplog, model, queued, live
+):
+    """A benchmark round gap read by someone other than its owner scores live and logs
+    `viewer` whatever the board's state: those counts size STA-363."""
+    from ge_api.services import round_completion
+
+    gap = _gap(monkeypatch, model, None, VIEWER)
+    state = AsyncMock(return_value=(queued, False))
+    monkeypatch.setattr(round_completion, "scores_state", state)
+    caplog.set_level(logging.INFO, logger=stored_leaderboard.__name__)
+
+    await gap.read(**live)
+
+    state.assert_not_awaited()
+    assert caplog.messages == [f"leaderboard_live_read {gap.owner} reason=viewer"]
+
+
+@pytest.mark.parametrize("round_ref", ["standard", "model"])
+async def test_a_campaign_conversion_reads_its_round_live(monkeypatch, round_ref):
+    """The POST that converts a round into a campaign asks both gap reads for live."""
+    from ge_api.services import round_completion
+
+    asked = AsyncMock(side_effect=_Stop)
+    monkeypatch.setattr(round_completion, "private_round_gap", asked)
+    monkeypatch.setattr(round_completion, "model_group_round_gap", asked)
+    benchmark = SimpleNamespace(benchmark_id=uuid4(), owner_id=OWNER.user_id)
+    session = SimpleNamespace(scalar=AsyncMock(return_value=benchmark))
+    spec = (
+        round_completion.CampaignModelGroupRound
+        if round_ref == "model"
+        else round_completion.CampaignStandardRound
+    )
+    ref = spec.model_construct(
+        model_group_id=uuid4(),
+        round_number=1,
+        configuration_id="c",
+        group_id=None,
+        partition_id=None,
+    )
+
+    with pytest.raises(_Stop):
+        await round_completion.convertible_round(
+            session,
+            OWNER,
+            SimpleNamespace(dataset_id=None, custom_benchmark_id=uuid4()),
+            ref,
+            page_size=20,
+        )
+
+    assert asked.await_args.kwargs["live"] is True
 
 
 async def test_dataset_completion_round_gap_reads_live_and_logs_it(monkeypatch, caplog):

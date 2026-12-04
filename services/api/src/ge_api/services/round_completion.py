@@ -37,6 +37,7 @@ from ge_api.db.tables.run_groups import (
     RunGroup,
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptSlot,
+    RunGroupTask,
 )
 from ge_api.leaderboard_model_schemas import LeaderboardModelPage
 from ge_api.schemas import (
@@ -97,6 +98,7 @@ from ge_api.services.leaderboard_groups import saved_groups
 from ge_api.services.leaderboard_model_groups import (
     ModelGroupContext,
     ModelGroupOwner,
+    _read_evidence,
     _stored_model_page,
     model_group_context,
     model_group_page,
@@ -116,8 +118,13 @@ from ge_api.services.regrade import (
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_groups import RunGroupRefused, execution_snapshot
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
+from ge_api.services.score_state import scores_state
 from ge_api.services.skill_overlays import own_overlay_like
-from ge_api.services.stored_leaderboard import reads_live, stored_leaderboard_page
+from ge_api.services.stored_leaderboard import (
+    benchmark_read_evidence,
+    reads_live,
+    stored_leaderboard_page,
+)
 from ge_api.services.task_access import public_benchmark, visible_to
 from ge_api.services.trial_policy import complete_grade
 from ge_api.services.visibility import job_evidence_allowed, trial_evidence_allowed
@@ -837,6 +844,7 @@ async def convertible_round(
             round_number=round_ref.round_number,
             missing_limit=page_size,
             missing_offset=0,
+            live=True,
         )
     else:
         gap = await private_round_gap(
@@ -849,6 +857,7 @@ async def convertible_round(
             partition_id=round_ref.partition_id,
             missing_limit=page_size,
             missing_offset=0,
+            live=True,
         )
     groups = uuid_array({group for _, _, group in gap.covered if group is not None})
     # Only what every signed-in reader sees carries, as `shared_group` shares it; a
@@ -893,17 +902,39 @@ async def _unheld(
     return gap
 
 
+def _another_reader(
+    benchmark: CustomBenchmark | None, principal: Principal | None
+) -> bool:
+    """Whether *principal* is not *benchmark*'s owner: their gaps are never folded, and
+    `benchmark_read_evidence` logs each `viewer`, which sizes STA-363."""
+    return benchmark is not None and getattr(principal, "user_id", None) != (
+        benchmark.owner_id
+    )
+
+
+async def _fold_answers(
+    session: AsyncSession, stored: Any, task_ids: Sequence[UUID]
+) -> bool:
+    """Whether folded totals may answer a gap the store did not: its page says neither
+    updating nor stale, and no score on its tasks is queued or failed."""
+    if stored is not None and (stored.scores_updating or stored.scores_stale):
+        return False
+    return not any(await scores_state(session, task_ids))
+
+
 async def _gap_page(
     session: AsyncSession,
     principal: Principal,
     benchmark: CustomBenchmark,
     group_id: UUID | None,
     partition_id: str | None,
+    *,
+    live: bool = False,
 ) -> BenchmarkLeaderboardPage:
     """The page `_row_gap` reads, whole: the stored one while it is built and current
-    for this reader, else the live build."""
-    # A marked, updating or unbuilt board pays one stored read before the live build;
-    # a settled one this caller may read, with `task_keys` stored, skips the build.
+    for this reader, else scored from the folded totals, or live with *live*."""
+    # A settled stored page this caller may read, with `task_keys` stored, answers; a
+    # fold that may lag a score, or a campaign conversion (*live*), scores live.
     stored = await stored_leaderboard_page(
         session,
         benchmark,
@@ -925,7 +956,21 @@ async def _gap_page(
         and stored.task_keys
     ):
         return stored.with_scored([*stored.items, *stored.incomplete], stored.task_keys)
-    reads_live(("benchmark", benchmark.benchmark_id), "round_gap")
+    evidence = None
+    # Every slot a run launched, not today's members: a saved group keeps dropped tasks.
+    slots = (
+        sa.select(RunGroupTask.task_id)
+        .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
+        .where(RunGroup.custom_benchmark_id == benchmark.benchmark_id)
+        .distinct()
+    )
+    if _another_reader(benchmark, principal) or (
+        not live
+        and await _fold_answers(session, stored, list(await session.scalars(slots)))
+    ):
+        evidence = await benchmark_read_evidence(session, benchmark, principal)
+    else:
+        reads_live(("benchmark", benchmark.benchmark_id), "round_gap")
     return await benchmark_leaderboard(
         session,
         benchmark,
@@ -936,6 +981,7 @@ async def _gap_page(
         group_id=group_id,
         partition_id=partition_id,
         include_usage=False,
+        evidence=evidence,
     )
 
 
@@ -950,10 +996,13 @@ async def private_round_gap(
     partition_id: str | None,
     missing_limit: int,
     missing_offset: int,
+    live: bool = False,
 ) -> RoundGap:
     """A private Standard row's next round on the current revision or saved group;
     a group whose next run could never count toward this row is refused."""
-    page = await _gap_page(session, principal, benchmark, group_id, partition_id)
+    page = await _gap_page(
+        session, principal, benchmark, group_id, partition_id, live=live
+    )
     group = next(
         (
             group
@@ -1003,12 +1052,12 @@ async def private_round_gap(
 
 
 async def _model_gap_page(
-    session: AsyncSession, context: ModelGroupContext
+    session: AsyncSession, context: ModelGroupContext, *, live: bool = False
 ) -> LeaderboardModelPage:
     """The model-group page `_row_gap` reads, whole: the stored one while it is built
-    and settled for this reader, else the live build."""
-    # Mirror `_gap_page`: a marked, building, stale, unbuilt or viewer-refused setup
-    # pays one stored read before the live build; a settled one skips the build.
+    and settled for this reader, else scored from the fold, or live with *live*."""
+    # Mirror `_gap_page`: a settled stored setup answers; a fold that may lag a score,
+    # or a campaign conversion (*live*), scores live.
     task_keys = list(setup_families(context).values())
     stored = await _stored_model_page(
         session, context, task_keys, limit=ALL_ROWS, offset=0, sort=()
@@ -1031,8 +1080,17 @@ async def _model_gap_page(
     ):
         rows: list[BenchmarkLeaderboardRow] = list(stored.items)
         return stored.with_scored(rows, task_keys)
-    kind = "dataset" if context.owner.benchmark is None else "benchmark"
-    reads_live((kind, context.owner.owner_id), "round_gap")
+    if _another_reader(context.owner.benchmark, context.owner.principal) or (
+        not live
+        and await _fold_answers(
+            session, stored, [UUID(task_id) for task_id in task_keys]
+        )
+    ):
+        if (folded := await _read_evidence(session, context.owner)) is not None:
+            context = replace(context, evidence=folded)
+    else:
+        kind = "dataset" if context.owner.benchmark is None else "benchmark"
+        reads_live((kind, context.owner.owner_id), "round_gap")
     return await model_group_page(
         session, context, limit=1, include_usage=False, use_prepared=False
     )
@@ -1046,6 +1104,7 @@ async def model_group_round_gap(
     round_number: int,
     missing_limit: int,
     missing_offset: int,
+    live: bool = False,
 ) -> RoundGap:
     """A model group's next round, on a private benchmark or a dataset audience,
     under the group's admitted CLI versions and task versions."""
@@ -1055,7 +1114,7 @@ async def model_group_round_gap(
         raise RoundCompletionRefused(
             "this model group was removed; refresh the leaderboard"
         )
-    page = await _model_gap_page(session, context)
+    page = await _model_gap_page(session, context, live=live)
     return await _row_gap(
         session,
         page,
