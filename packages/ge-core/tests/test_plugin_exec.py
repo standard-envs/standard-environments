@@ -3069,6 +3069,21 @@ def test_on_the_batch_lane_a_role_runs_in_a_container_of_the_runs_image(
     assert closed[closed.index("--network") + 1] == "none"
 
 
+@pytest.mark.parametrize("init", [True, False])
+def test_a_docker_role_runs_under_dockers_init_exactly_when_the_lane_setting_says_so(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, init: bool
+) -> None:
+    """`docker run` passes `--init` exactly when `DOCKER_ROLE_INIT` is set; the
+    alert-triage eval's `main` reads the same setting."""
+    from ge_core import plugin_exec
+
+    monkeypatch.setattr(plugin_exec, "DOCKER_ROLE_INIT", init)
+    argv = plugin_exec.sandboxed(
+        ["/bin/true"], home=tmp_path, env={}, launcher=plugin_exec.DockerSandbox("i")
+    )
+    assert ("--init" in argv) is init
+
+
 def test_the_sandbox_is_docker_only_when_the_batch_lane_names_an_image(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

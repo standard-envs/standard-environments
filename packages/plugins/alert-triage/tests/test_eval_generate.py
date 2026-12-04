@@ -21,6 +21,7 @@ from alert_triage.triage_run import run_paths
 from at_support import PLUGIN, REPO_ROOT, generator, world_module
 from harbor.models.task.config import TaskConfig
 
+from ge_core import plugin_exec
 from ge_core.harbor.task_compose import validate_task_compose
 
 generate = generator()
@@ -129,6 +130,17 @@ def test_a_larger_lane_vm_sizes_main_to_it(monkeypatch: pytest.MonkeyPatch) -> N
     case = tomllib.loads((CASE / "case.toml").read_text())
     environment = tomllib.loads(generate.task_toml(b, generate.found(), case, SLUG))["environment"]
     assert (environment["cpus"], environment["memory_mb"]) == (8, 30720)
+
+
+@pytest.mark.parametrize("init", [True, False])
+def test_main_runs_under_docker_init_exactly_when_the_lane_runs_a_role_under_it(
+    monkeypatch: pytest.MonkeyPatch, init: bool
+) -> None:
+    """`main` asks Compose for Docker's init exactly when the Batch lane's `docker run` of a role passes `--init`,
+    so an orphan the gate kills is reaped as it is on the lane."""
+    monkeypatch.setattr(plugin_exec, "DOCKER_ROLE_INIT", init)
+    main = yaml.safe_load(generate.compose(tomllib.loads(generate.BUNDLE.read_text())))["services"]["main"]
+    assert main.get("init", False) is init
 
 
 def test_start_sh_starts_the_gates_postgres_as_root_before_the_agent_is_ready() -> None:

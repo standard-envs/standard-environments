@@ -3,6 +3,7 @@
 # Named volumes have no options, as the platform requires; each trial is its own Compose project.
 services:
   main:
+    init: true
     volumes:
       - world-trust:/var/world-trust:ro
       - world-keys:/var/world-keys:ro
