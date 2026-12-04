@@ -28,6 +28,7 @@ it("says that signing in agrees to the terms, with the terms linked", async () =
   expect(agreement).toContainElement(screen.getByRole("link", { name: "Terms" }));
   const terms = screen.getByRole("link", { name: "Terms" });
   expect(terms).toHaveAttribute("href", "https://standardenvs.com/terms/");
+  expect(terms).toHaveClass("underline");
   expect(terms).not.toHaveClass("inline-flex");
   expect(terms).not.toHaveClass("font-semibold");
 });

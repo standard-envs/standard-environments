@@ -42,6 +42,7 @@ it("shows the page to an account with no name, with a banner linking to Profile"
   expect(banner).toHaveTextContent("Add your first and last name");
   const profile = screen.getByRole("link", { name: "Settings → Profile" });
   expect(profile).toHaveAttribute("href", "/settings?section=profile");
+  expect(profile).toHaveClass("underline");
   expect(profile).not.toHaveClass("inline-flex");
   expect(profile).not.toHaveClass("font-semibold");
 });
