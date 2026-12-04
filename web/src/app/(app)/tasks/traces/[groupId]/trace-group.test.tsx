@@ -159,13 +159,21 @@ it.each([
   expect(request).not.toHaveBeenCalled();
 });
 
-it("offers a retry styled as a button when the group fails for a reason other than 404", async () => {
+it("keeps a group that fails for a reason other than 404 retryable, and Retry shows it once the read succeeds", async () => {
   launchSwitch(null);
-  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ detail: "upstream down" }), { status: 503 })));
+  let down = true;
+  vi.stubGlobal("fetch", vi.fn(async () => (down
+    ? new Response(JSON.stringify({ detail: "upstream down" }), { status: 503 })
+    : new Response(JSON.stringify(group("converting", [])), { status: 200 }))));
 
   renderGroup();
 
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent("Could not load this trace group.");
-  expect(within(alert).getByRole("button", { name: "Retry" })).toHaveClass("button-secondary");
+  const retry = within(alert).getByRole("button", { name: "Retry" });
+  expect(retry).toHaveClass("button-secondary");
+  down = false;
+  await userEvent.click(retry);
+  expect(await screen.findByRole("heading", { name: "Refactor session" })).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).toBeNull();
 });

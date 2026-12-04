@@ -1,17 +1,18 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { type UseQueryResult, useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
 
 import { TRACE_TO_SKILL, TraceStatusChip, traceAccessOpen } from "@/components/agent-traces";
+import type { AtifTrajectory } from "@/contracts/atif";
 import { useChatAccess } from "@/data/chat-access";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { diagnosticsLayout } from "@/data/layouts";
 import { fetchTraceGroup, traceKeys, traceLaneQuery, type TraceLane } from "@/data/traces-client";
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
-import { ModuleHost } from "@/modules/host";
+import { ModuleHost, type ModuleHostProps } from "@/modules/host";
 
 /** One trace group's page, behind the same launch switch as My tasks' Agent traces section. */
 export function TraceGroupView({ groupId }: { groupId: string }) {
@@ -57,23 +58,33 @@ function TraceGroupBody({ groupId }: { groupId: string }) {
         <nav aria-label="Lanes" className="min-h-0 overflow-y-auto border-b border-border p-3 lg:border-b-0 lg:border-r">
           <LaneTree lanes={group.data.lanes} selected={laneId} onSelect={setPicked} />
         </nav>
-        {lane.isError ? (
-          <p role="alert" className="p-6 text-sm text-err">{lane.error.message}</p>
-        ) : lane.data ? (
-          <ModuleHost
-            layout={diagnosticsLayout}
-            slot="trajectory"
-            resources={{ trajectory: lane.data }}
-            actions={{}}
-            capabilities={capabilities}
-            className="h-full"
-          />
-        ) : placeholder ? (
-          <p role="status" className="p-6 font-mono text-[11px] text-faint">{placeholder}</p>
-        ) : null}
+        <LanePane lane={lane} placeholder={placeholder} capabilities={capabilities} />
       </div>
     </div>
   );
+}
+
+/** The viewer pane: the lane's read error, its trajectory in the viewer, or why nothing plays yet. */
+function LanePane({ lane, placeholder, capabilities }: {
+  lane: UseQueryResult<AtifTrajectory>;
+  placeholder: string | null;
+  capabilities: ModuleHostProps["capabilities"];
+}) {
+  if (lane.isError) return <p role="alert" className="p-6 text-sm text-err">{lane.error.message}</p>;
+  if (lane.data) {
+    return (
+      <ModuleHost
+        layout={diagnosticsLayout}
+        slot="trajectory"
+        resources={{ trajectory: lane.data }}
+        actions={{}}
+        capabilities={capabilities}
+        className="h-full"
+      />
+    );
+  }
+  if (placeholder) return <p role="status" className="p-6 font-mono text-[11px] text-faint">{placeholder}</p>;
+  return null;
 }
 
 /** Lanes as nested lists, the lead first and each subagent under the lane that started it. */
