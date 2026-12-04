@@ -702,7 +702,8 @@ none has no bar. The task means are the parts' (rounded to four decimals), so a 
 by that rounding. A tile whose parts have not arrived keeps the bars it drew, and shows the term's figures once they do; a
 switch to another measure whose part is pending empties the tile, so no bar sits under the wrong button. A listing with no
 `bytask` parts (one written before they existed) hides Per round, Ranked, Wall time per trial and Score per $100 under a
-picked term, since there is nothing to read the term from, and All shows them again. By task lists only the term's tasks. No caption on the page says so; the in-app guide does. By task has Ranked's five buttons and
+picked term, since there is nothing to read the term from, and All shows them again; the first part to arrive empty hides them,
+because the worker writes a chunk for every measure, so the tiles' other measures need not be asked. By task lists only the term's tasks. No caption on the page says so; the in-app guide does. By task has Ranked's five buttons and
 reads one measure's `bytask:<key>` part or its `bytask:<key>:<n>` chunks, joined into one part, through the `publicBenchmark.bytask` query (`client.ts` keeps one view per measure asked and never asks twice for the same
 measure; the `page` query skips `bytask:%`). It asks when the tile first draws or its switch moves, and every tile asks for
 the measures it reads under a picked term (below). Where it reads from follows the `page` result, so the page, Zero and the API

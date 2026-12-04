@@ -305,8 +305,10 @@ function barTile(doc: Document, title: string, measures: Measure[], pen: CanvasR
       // Under a picked term the shown measure's parts come one by one; the bars drawn for that measure stay until they arrive, so a pick never collapses the tile.
       const waiting = sources.term && !picker ? measure.parts.filter(/** Whether *part* has not arrived. */ part => sources.byTasks[part] === undefined) : [];
       waiting.forEach(ask);
-      // A tile hides only once every measure is known to have no figure; a measure whose part is pending may yet have some.
-      node.hidden = picker ? !picker.arrived() : measures.every(/** Whether *each* has arrived with no figure. */ each => each.read(sources) !== null && !barRows(each, sources).length);
+      // A tile hides once every measure is known to have no figure; a pending part may yet have some, but the writer gives every
+      // measure a chunk (`_by_task`), so one part with no rows means the listing has none.
+      const unwritten = sources.term !== null && Object.values(sources.byTasks).includes(null);
+      node.hidden = picker ? !picker.arrived() : unwritten || measures.every(/** Whether *each* has arrived with no figure. */ each => each.read(sources) !== null && !barRows(each, sources).length);
       if (node.hidden) return true;
       // The (i) is the app card's: a fixed key, or else the picked measure's.
       info.show(about ?? measure.key, about ? title : measure.button);

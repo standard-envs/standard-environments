@@ -107,10 +107,12 @@ test("a switch to a measure whose part is pending empties the tile, so no bar sh
 });
 
 test("a listing with no bytask parts hides the tiles a picked term would read, and All shows them again", /** Fails if a tile keeps the whole benchmark's figures under a term it cannot read, or All does not bring it back. */ async () => {
-  const { root, charts, view } = await opened(listing(undefined, termContent()));
+  const { root, charts, more, view } = await opened(listing(undefined, termContent()));
   const titles = ["Per round", "Ranked", "Wall time per trial", "Score per $100"];
+  more.asks.length = 0;
   chip(root, "Software").click();
-  for (const key of Object.keys(BASE)) view.setByTask(key, null);
+  // Only the parts the page asks for answer, empty as on such a listing; the tiles' other measures are never asked.
+  for (const key of new Set(more.asks)) view.setByTask(key, null);
   for (const title of titles) assert.equal(tile(root, title).hidden, true, `${title} has no term figure to draw`);
   chip(root, "All").click();
   for (const title of titles) assert.equal(tile(root, title).hidden, false, `${title} is back under All`);
