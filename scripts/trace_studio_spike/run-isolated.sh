@@ -27,14 +27,24 @@ esac
 
 umask 077
 mkdir -p "$scratch/home" "$scratch/tmp"
-app_port=${TRACE_SPIKE_APP_PORT:-56730}
-relay_port=${TRACE_SPIKE_RELAY_PORT:-56731}
-dashboard_port=${TRACE_SPIKE_DASHBOARD_PORT:-56732}
-for port in "$app_port" "$relay_port" "$dashboard_port"; do
-    case "$port" in
-        ""|0|*[!0-9]*) printf '%s\n' 'Fixture ports must be positive decimal numbers.' >&2; exit 2 ;;
+# Check the TCP range and print the canonical decimal spelling for the sandbox.
+fixture_port() {
+    case "$1" in
+        ''|*[!0-9]*) ;;
+        *)
+            if [ "$1" -ge 1 ] 2>/dev/null && [ "$1" -le 65535 ] 2>/dev/null; then
+                leading_zeroes=${1%%[!0]*}
+                printf '%s\n' "${1#"$leading_zeroes"}"
+                return
+            fi
+            ;;
     esac
-done
+    printf '%s\n' 'Fixture ports must be decimal numbers from 1 to 65535.' >&2
+    return 2
+}
+app_port=$(fixture_port "${TRACE_SPIKE_APP_PORT:-56730}")
+relay_port=$(fixture_port "${TRACE_SPIKE_RELAY_PORT:-56731}")
+dashboard_port=$(fixture_port "${TRACE_SPIKE_DASHBOARD_PORT:-56732}")
 exec env -i HOME="$scratch/home" TMPDIR="$scratch/tmp" PATH=/opt/homebrew/bin:/usr/bin:/bin \
     PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$workspace:$workspace/packages/ge-core/src:$tts_src" \
     TRACE_SPIKE_APP_PORT="$app_port" TRACE_SPIKE_RELAY_PORT="$relay_port" TRACE_SPIKE_DASHBOARD_PORT="$dashboard_port" \

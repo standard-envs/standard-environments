@@ -201,23 +201,28 @@ class PtySession:
             self._finish_output()
             os.close(self.master_fd)
             self.master_fd = None
-        for group in groups:
-            if group and group > 0:
+
+        def signal_groups(signum: signal.Signals) -> None:
+            """Signal groups, with the owned PID as the macOS sandbox fallback."""
+            for group in groups:
+                if group is None or group <= 0:
+                    continue
                 with contextlib.suppress(ProcessLookupError):
-                    os.killpg(group, signal.SIGTERM)
+                    try:
+                        os.killpg(group, signum)
+                    except PermissionError:
+                        if group != self.pid:
+                            raise
+                        os.kill(group, signum)
+
+        signal_groups(signal.SIGTERM)
         if self._waiter is not None:
             try:
                 await asyncio.wait_for(asyncio.shield(self._waiter), timeout=1)
             except TimeoutError:
-                for group in groups:
-                    if group and group > 0:
-                        with contextlib.suppress(ProcessLookupError):
-                            os.killpg(group, signal.SIGKILL)
+                signal_groups(signal.SIGKILL)
                 await self._waiter
-        for group in groups:
-            if group and group > 0:
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(group, signal.SIGKILL)
+        signal_groups(signal.SIGKILL)
 
 
 def _loopback_origin(value: str, *, scheme: str) -> str:
@@ -360,6 +365,7 @@ async def _receive_commands(
 ) -> None:
     """Dispatch terminal commands and dashboard exchanges on the trusted link."""
     tasks: set[asyncio.Task] = set()
+    writer: asyncio.Task[None] | None = None
 
     async def respond(message: dict) -> None:
         """Send a dashboard result without blocking terminal command receipt."""
@@ -372,7 +378,9 @@ async def _receive_commands(
             message = json.loads(raw)
             match message.get("type"):
                 case "input":
-                    await terminal.write(message["data"])
+                    if writer is not None:
+                        await writer
+                    writer = asyncio.create_task(terminal.write(message["data"]))
                 case "resize":
                     await terminal.resize(message["cols"], message["rows"])
                 case "refresh":
@@ -383,8 +391,8 @@ async def _receive_commands(
                     tasks.add(task)
                     task.add_done_callback(tasks.discard)
     finally:
-        if websocket.close_code == 4403:
-            await terminal.close()
+        if writer is not None:
+            tasks.add(writer)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
