@@ -226,9 +226,9 @@ async def test_a_creators_first_custom_group_or_setup_unstores_them(monkeypatch)
     second.execute.assert_not_awaited()
 
 
-def _private_store(stored: dict, fail: tuple | None = None) -> tuple:
-    """A store holding each owner's family keys in *stored*, where storing *fail*
-    raises; returns its sessions, store, lock, and their log."""
+def _private_store(fail: tuple | None = None) -> tuple:
+    """A stub store where storing *fail* raises; returns its sessions, store, lock,
+    and their recorded log."""
     log: dict[str, list] = {"locked": [], "stored": [], "deleted": []}
 
     @asynccontextmanager
@@ -250,8 +250,6 @@ def _private_store(stored: dict, fail: tuple | None = None) -> tuple:
         if owner == fail:
             raise RuntimeError("boom")
         log["stored"].append((owner, families))
-        keys = {leaderboard_totals.family_key(*family) for family in families or ()}
-        stored.setdefault(owner, set()).update(keys)
 
     async def lock(session, owner_ids):
         """Record the lock."""
@@ -270,9 +268,7 @@ async def test_a_board_rebuild_syncs_each_creator_to_their_private_families(
         ("dataset", dataset, user) for user in ("u1", "u2", "u3", "u4", "u5")
     )
     table = {broken: {FAMILY}, new: {FAMILY, SIBLING}, kept: {FAMILY}}
-    sessions, store, lock, log = _private_store(
-        {new: {"org/a"}, kept: {"org/a"}, left: {"org/gone"}}, fail=broken
-    )
+    sessions, store, lock, log = _private_store(fail=broken)
     synced = {kept}
     creators = AsyncMock(return_value=[broken, new, kept, quiet, left])
     private = AsyncMock(
@@ -330,7 +326,7 @@ async def test_the_start_pass_stores_creators_unstored_private_families(monkeypa
         ("dataset", dataset, "u2"),
         ("dataset", dataset, "u3"),
     )
-    sessions_priv, store, lock, log = _private_store({})
+    sessions_priv, store, lock, log = _private_store()
     private = AsyncMock(
         side_effect=lambda session, owners, families=None: {
             owner: {FAMILY, SIBLING} for owner in owners if owner == mine

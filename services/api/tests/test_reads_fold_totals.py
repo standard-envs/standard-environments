@@ -503,27 +503,29 @@ async def test_a_new_private_trial_between_drains_never_yields_a_folded_page_mis
             )
         ).split()
     )
+    direct_arm, returned_arm = sql.split(") OR (EXISTS (", 1)
     assert (
         "AND NOT ((EXISTS (SELECT 1 FROM score_refresh_queue JOIN tasks AS"
         " queued_member_task ON queued_member_task.org = score_refresh_queue.task_org"
-        " AND queued_member_task.name = score_refresh_queue.task_name" in sql
+        " AND queued_member_task.name = score_refresh_queue.task_name" in direct_arm
     )
     assert (
-        ") OR (EXISTS (SELECT 1 FROM score_refresh_queue JOIN tasks AS"
+        "SELECT 1 FROM score_refresh_queue JOIN tasks AS"
         " queued_fork_task ON queued_fork_task.org = score_refresh_queue.task_org"
-        " AND queued_fork_task.name = score_refresh_queue.task_name" in sql
+        " AND queued_fork_task.name = score_refresh_queue.task_name" in returned_arm
     )
-    assert (
+    member_join = (
         "canonical_dataset_tasks.dataset_id = leaderboard_totals_creators.dataset_id"
-        " AND canonical_dataset_tasks.task_id = queued_member_task.task_id" in sql
+        " AND canonical_dataset_tasks.task_id = queued_member_task.task_id"
     )
+    assert member_join in direct_arm and member_join in returned_arm
     assert (
         "JOIN task_run_returns ON task_run_returns.fork_task_id"
-        " = queued_fork_task.task_id" in sql
+        " = queued_fork_task.task_id" in returned_arm
     )
     assert (
         "queued_member_task.org = task_run_returns.parent_org"
-        " AND queued_member_task.name = task_run_returns.parent_name" in sql
+        " AND queued_member_task.name = task_run_returns.parent_name" in returned_arm
     )
     assert "failed_at" not in sql
     assert caplog.messages == [
