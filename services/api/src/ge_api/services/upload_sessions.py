@@ -51,6 +51,7 @@ from ge_api.services.bundles import (
     prepare_stored_bundle,
 )
 from ge_api.services.deleted_analysis_trees import remember_deleted_cas_roots
+from ge_api.services.live_changes import notify_trace_folder
 from ge_api.services.private_versions import follow_pushed_version
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
 from ge_core.bundle import (
@@ -649,16 +650,31 @@ async def _read_and_publish_files(
     return staged, flagged
 
 
-def _iter_bounded_utf8_lines(raw: IO[bytes]) -> Iterator[str]:
+def _iter_bounded_utf8_lines(
+    raw: IO[bytes], *, max_bytes: int | None = None
+) -> Iterator[str]:
     """Yield UTF-8 lines from *raw*, refusing lines past `MAX_CODEX_META_LINE_BYTES`."""
     limit = MAX_CODEX_META_LINE_BYTES + 1
     reader: IO[bytes] = io.BufferedReader(raw) if isinstance(raw, io.RawIOBase) else raw
+    total = 0
     try:
-        while chunk := reader.readline(limit):
+        while True:
+            read_limit = limit
+            if max_bytes is not None:
+                remaining = max_bytes - total
+                if remaining < 0:
+                    raise TraceLayoutError("Codex rollout exceeds declared file size")
+                read_limit = min(limit, remaining + 1)
+            chunk = reader.readline(read_limit)
+            if not chunk:
+                break
             if len(chunk) > MAX_CODEX_META_LINE_BYTES:
                 raise TraceLayoutError(
                     "Codex rollout line exceeds metadata record size limit"
                 )
+            total += len(chunk)
+            if max_bytes is not None and total > max_bytes:
+                raise TraceLayoutError("Codex rollout exceeds declared file size")
             yield chunk.decode("utf-8", errors="replace")
     finally:
         reader.close()
@@ -708,7 +724,7 @@ async def _finalize_trace_group(
                 opened = storage.open_staged(staged_name(peek.session_id, file.ordinal))
             except FileNotFoundError as exc:
                 raise _gone(file) from exc
-            return _iter_bounded_utf8_lines(opened.stream)
+            return _iter_bounded_utf8_lines(opened.stream, max_bytes=file.size)
 
         try:
             layout = await asyncio.to_thread(
@@ -734,7 +750,7 @@ async def _finalize_trace_group(
             """Stream byte-bounded UTF-8 lines from a verified Codex rollout in CAS."""
             file = by_path[path]
             raw = storage.open_reader(file.digest, expected_size=file.size)
-            return _iter_bounded_utf8_lines(raw)
+            return _iter_bounded_utf8_lines(raw, max_bytes=file.size)
 
         try:
             layout = await asyncio.to_thread(
@@ -774,6 +790,7 @@ async def _finalize_trace_group(
     await session.flush()
     row.trace_group_id = group.group_id
     row.finalized_at = now
+    await notify_trace_folder(session, folder.folder_id)
     await session.commit()
     await _drop_staged(storage, staged)
     return TraceUploadResult(group, True)

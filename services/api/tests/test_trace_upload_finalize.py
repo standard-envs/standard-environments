@@ -808,3 +808,120 @@ def test_iter_bounded_utf8_lines_enforces_exact_max_byte_limit() -> None:
     assert len(over_multibyte) > MAX_CODEX_META_LINE_BYTES
     with pytest.raises(TraceLayoutError, match="limit"):
         list(upload_sessions._iter_bounded_utf8_lines(io.BytesIO(over_multibyte)))
+
+
+async def test_finalize_trace_group_notifies_live_folder_before_commit() -> None:
+    """`trace_group` finalize queues `notify_trace_folder` before committing."""
+    lead = b'{"type":"user","message":{"role":"user","content":"live"}}\n'
+    files = [
+        UploadSessionFile(
+            session_id=SESSION_ID,
+            ordinal=0,
+            path="lead.jsonl",
+            digest=digest_bytes(lead),
+            size=len(lead),
+            executable=False,
+            needed=True,
+        )
+    ]
+    folder = TraceFolder(
+        folder_id=FOLDER_ID, owner_id=OWNER.user_id, name="Live", created_at=NOW
+    )
+    row = _trace_session_row(owner=OWNER, folder_name="Live")
+    storage = _MemoryStorage({upload_sessions.staged_name(SESSION_ID, 0): lead})
+    order: list[str] = []
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.side_effect = [row, folder, row]
+    session.scalars.return_value = files
+
+    async def record_execute(stmt: sa.ClauseElement) -> object:
+        """Record `pg_notify` statements executed before commit."""
+        sql = _sql(stmt)
+        if "pg_notify" in sql and f"trace_folder:{FOLDER_ID}" in sql:
+            order.append("notify")
+        return MagicMock()
+
+    async def record_commit() -> None:
+        """Record session commit order relative to `pg_notify`."""
+        order.append("commit")
+
+    session.execute.side_effect = record_execute
+    session.commit.side_effect = record_commit
+
+    await finalize(
+        session, cast(ObjectStorage, storage), OWNER, SESSION_ID, key_prefix="ge-sk-"
+    )
+    assert order == ["notify", "commit"]
+
+
+async def test_finalize_codex_prescan_caps_staged_reads_to_declared_size() -> None:
+    """Staged Codex pre-scan stops once bytes read exceed the declared `file.size`."""
+    lead_bytes = b'{"type":"session_meta","payload":{"id":"t-lead"}}\n'
+    declared_lane = b'{"type":"event"}\n'
+    oversized_staged = b'{"type":"event"}\n' * 500
+    assert len(oversized_staged) > len(declared_lane) * 10
+    bytes_read = 0
+
+    class _CountingStream(io.BytesIO):
+        """Count every byte read from the oversized staged rollout."""
+
+        def readline(self, size: int | None = -1) -> bytes:
+            """Accumulate bytes returned by `readline`."""
+            nonlocal bytes_read
+            chunk = super().readline(size)
+            bytes_read += len(chunk)
+            return chunk
+
+    class _CountingStorage(_MemoryStorage):
+        """Return `_CountingStream` for the oversized staged lane rollout."""
+
+        def open_staged(self, name: str) -> _OpenedStaged:
+            """Return a counting stream for ordinal 1."""
+            if name == upload_sessions.staged_name(SESSION_ID, 1):
+                opened = _OpenedStaged(b"")
+                opened.stream = _CountingStream(oversized_staged)
+                return opened
+            return super().open_staged(name)
+
+    files = [
+        UploadSessionFile(
+            session_id=SESSION_ID,
+            ordinal=0,
+            path="sessions/2026/12/04/rollout-lead.jsonl",
+            digest=digest_bytes(lead_bytes),
+            size=len(lead_bytes),
+            executable=False,
+            needed=True,
+        ),
+        UploadSessionFile(
+            session_id=SESSION_ID,
+            ordinal=1,
+            path="sessions/2026/12/04/rollout-lane.jsonl",
+            digest=digest_bytes(declared_lane),
+            size=len(declared_lane),
+            executable=False,
+            needed=True,
+        ),
+    ]
+    storage = _CountingStorage(
+        {
+            upload_sessions.staged_name(SESSION_ID, 0): lead_bytes,
+            upload_sessions.staged_name(SESSION_ID, 1): oversized_staged,
+        }
+    )
+    row = _trace_session_row(owner=OWNER, folder_name="Codex")
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.side_effect = [row]
+    session.scalars.return_value = files
+
+    with pytest.raises(UploadRefused, match="size"):
+        await finalize(
+            session,
+            cast(ObjectStorage, storage),
+            OWNER,
+            SESSION_ID,
+            key_prefix="ge-sk-",
+        )
+    assert bytes_read <= len(declared_lane) + 1
+    assert storage.published == {}
+    assert storage.cleared == [f"{SESSION_ID.hex}-"]
