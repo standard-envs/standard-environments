@@ -654,7 +654,14 @@ async def mark_new_deployment(session: AsyncSession, fingerprint: str | None) ->
                 dirty_version=sa.func.gen_random_uuid()
             )
         )
-    if fingerprint is not None and stored != fingerprint:
+    if fingerprint is None:
+        # These rows are built under unknown inputs, so no later build may match.
+        await session.execute(
+            sa.delete(AgentVerdictInputs).where(
+                AgentVerdictInputs.scope == "deployment"
+            )
+        )
+    elif stored != fingerprint:
         upsert = pg_insert(AgentVerdictInputs).values(
             scope="deployment", fingerprint=fingerprint
         )

@@ -631,6 +631,50 @@ async def test_a_build_with_no_known_commit_marks_every_viewer() -> None:
     assert _marks_every_viewer(session)
 
 
+class _StoredInputs:
+    """The stored deployment fingerprint, kept across start passes as their
+    statements write and delete it."""
+
+    def __init__(self, stored: str | None) -> None:
+        """Begin with *stored* as the fingerprint."""
+        self.stored = stored
+
+    def session(self) -> Any:
+        """A start-pass session reading and changing the kept fingerprint."""
+
+        async def scalar(_statement: Any) -> str | None:
+            """The kept fingerprint."""
+            return self.stored
+
+        async def execute(statement: Any) -> None:
+            """Apply a write to the inputs row."""
+            if getattr(statement, "table", None) is None:
+                return
+            if statement.table.name != "agent_verdict_inputs":
+                return
+            if isinstance(statement, sa.Delete):
+                self.stored = None
+            elif isinstance(statement, sa.Insert):
+                self.stored = _params(statement)["fingerprint"]
+
+        session = _start_session(None)
+        session.scalar = AsyncMock(side_effect=scalar)
+        session.execute = AsyncMock(side_effect=execute)
+        return session
+
+
+async def test_a_build_back_after_an_unknown_one_marks_every_viewer() -> None:
+    """Verdicts built under an unknown build's inputs are not the stored
+    fingerprint's, so a later build of that fingerprint rebuilds them."""
+    inputs = _StoredInputs("sha256:x")
+    await mark_new_deployment(inputs.session(), None)
+
+    back = inputs.session()
+    await mark_new_deployment(back, "sha256:x")
+
+    assert _marks_every_viewer(back)
+
+
 async def test_one_failing_viewer_does_not_hold_back_the_others(monkeypatch) -> None:
     """The pass rebuilds every marked viewer, then raises so the loop backs off."""
     first, second = (("broken", uuid4()), ("fine", uuid4()))
