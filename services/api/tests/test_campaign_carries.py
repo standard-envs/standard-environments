@@ -13,6 +13,7 @@ import sqlalchemy as sa
 from custom_benchmarks_unit_support import OWNER, Result
 from selected_reads_support import Reads, asked, bound
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.sql.operators import inv
 
 # Review finding shown invalid: 19 modules in tests/ import another test module's
 # helpers, so these follow that idiom (CLAUDE.md Code 1).
@@ -64,6 +65,32 @@ GROUPS = ("RunGroup",)
 LIVE = ("Campaign",)
 #: An unlabeled exists read: whether a join landed, or whether someone else joined.
 EXISTS = ("_no_label",)
+INLINE = {"literal_binds": True}
+OPEN = sa.select(CampaignTask.campaign_id, CampaignTask.task_id).subquery()
+GRADE = {column.name: column.element for column in CARRIED_GRADE_COLUMNS}
+
+
+def inline(clause: Any) -> str:
+    """*clause* as Postgres SQL with its values written in, so its text does not depend
+    on how the statement around it numbers bind names."""
+    return str(clause.compile(dialect=postgresql.dialect(), compile_kwargs=INLINE))
+
+
+def carried_rule(benchmark: Any) -> str:
+    """`carried_trial_clause` on *benchmark* as it reads among the conditions an AND
+    joins, inside the parentheses that AND gives it."""
+    return inline(carried_trial_clause(benchmark).self_group())
+
+
+def conditions(where: Any) -> list[str]:
+    """Each condition *where* ANDs together, written out by `inline`."""
+    return [inline(clause) for clause in where.clauses]
+
+
+def lost_unless() -> list[str]:
+    """The conditions inside `lost_carries`' one NOT: a carry missing any is lost."""
+    (negated,) = (c for c in lost_carries().whereclause.clauses if c.operator is inv)
+    return conditions(negated.element.element)
 
 
 def outcome(
@@ -218,15 +245,13 @@ async def test_a_carry_reads_its_own_release_or_any_when_unpinned(
 
     where = session.asked[OUTCOMES][0].whereclause
     (releases,) = (c for c in where.clauses if "harness_version" in bound(c))
-    inline = {"literal_binds": True}
-    sql = str(releases.compile(dialect=postgresql.dialect(), compile_kwargs=inline))
     recorded = "(trials.evaluation_config ->> 'harness_version')"
-    assert sql == f"({any_release} OR {recorded} = '{version}')"
+    assert inline(releases) == f"({any_release} OR {recorded} = '{version}')"
 
 
 async def test_a_carry_reads_only_trials_a_tile_may_rest_on() -> None:
-    """A carry never admits an owner-only trial, and weighs an earlier task version
-    against the campaign's own Community benchmark."""
+    """A carry's outcome read ANDs in `carried_trial_clause` on the campaign's own
+    benchmark, so it never carries a trial other readers may not see."""
     task, benchmark = uuid4(), uuid4()
     session = Reads({MEMBERS: [[(task, 0, "alpha")]], OUTCOMES: [[]]})
     source = CampaignSource(custom_benchmark_id=benchmark)
@@ -236,39 +261,30 @@ async def test_a_carry_reads_only_trials_a_tile_may_rest_on() -> None:
     )
 
     where = session.asked[OUTCOMES][0].whereclause
-    (readable,) = (c for c in where.clauses if benchmark in bound(c))
-    sql = str(readable.compile(dialect=postgresql.dialect()))
-    assert "trials.owner_only IS false" in sql
-
-
-INLINE = {"literal_binds": True}
-OPEN = sa.select(CampaignTask.campaign_id, CampaignTask.task_id).subquery()
-GRADE = {column.name: column.element for column in CARRIED_GRADE_COLUMNS}
-
-
-def inline(clause: Any) -> str:
-    """*clause* as Postgres SQL with its values written in, so its text does not depend
-    on how the statement around it numbers bind names."""
-    return str(clause.compile(dialect=postgresql.dialect(), compile_kwargs=INLINE))
+    assert carried_rule(benchmark) in conditions(where)
 
 
 @pytest.mark.parametrize(
-    "where",
+    "required",
     [
         pytest.param(
-            lambda: campaigns._outside_score_reads(OPEN)[0].whereclause, id="own"
+            lambda: conditions(campaigns._outside_score_reads(OPEN)[0].whereclause),
+            id="own",
         ),
         pytest.param(
-            lambda: campaigns._outside_score_reads(OPEN)[1].whereclause, id="fork"
+            lambda: conditions(campaigns._outside_score_reads(OPEN)[1].whereclause),
+            id="fork",
         ),
-        pytest.param(lambda: lost_carries().whereclause, id="lost"),
-        pytest.param(lambda: GRADE["graded_readable"], id="graded"),
+        pytest.param(lost_unless, id="lost"),
+        pytest.param(
+            lambda: [inline(GRADE["graded_readable"].self_group())], id="graded"
+        ),
     ],
 )
-def test_each_carry_read_weighs_its_trial_by_the_carried_trial_rule(where: Any) -> None:
-    """Outside-score reads, the lost-carry check and a follow's grade each weigh their
-    trial by `carried_trial_clause` on the campaign's own benchmark."""
-    assert inline(carried_trial_clause(Campaign.custom_benchmark_id)) in inline(where())
+def test_each_carry_read_requires_the_carried_trial_rule(required: Any) -> None:
+    """Outside-score reads, the lost-carry check and a follow's grade each require a
+    trial they count to pass `carried_trial_clause` on the campaign's own benchmark."""
+    assert carried_rule(Campaign.custom_benchmark_id) in required()
 
 
 async def test_a_carry_with_no_covered_task_reads_nothing() -> None:
