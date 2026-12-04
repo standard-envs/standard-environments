@@ -1,0 +1,39 @@
+# Local Trace Studio spike
+
+The fixture runs one disposable terminal and the installed Trace to Skill
+dashboard over one launcher connection. The page and relay use separate
+loopback origins. TTS reads synthetic in-memory state and retains its original
+Host, Origin and review-token checks. The adapter scopes the dashboard's asset
+URLs to the session path.
+
+Stage the installed TTS source at `SCRATCH/tts/trace_to_skill` and the locally
+installed xterm assets at `SCRATCH/assets/xterm.js` and
+`SCRATCH/assets/xterm.css`. Use an existing repository virtual environment,
+its Python runtime directory, and the local browser cache directory. Run from
+the worktree.
+
+```sh
+scripts/trace_studio_spike/run-isolated.sh "$SCRATCH" "$VENV" "$PYTHON_RUNTIME" \
+  "$BROWSER_CACHE" "$SCRATCH/tts" "$VENV/bin/python" \
+  -m scripts.trace_studio_spike.local \
+  --scratch "$SCRATCH" --xterm-js "$SCRATCH/assets/xterm.js" \
+  --xterm-css "$SCRATCH/assets/xterm.css"
+```
+
+Open the printed loopback URL in a disposable local browser profile and use
+**Connect**. **Disconnect** followed by **Connect** requests fresh tickets and
+reattaches to the same tmux session. Ctrl-C stops the three servers and the
+private tmux server. The fixture binds only loopback. The sandbox grants its
+three configured TCP ports and Unix sockets inside scratch. Use
+`TRACE_SPIKE_APP_PORT`, `TRACE_SPIKE_RELAY_PORT`, and
+`TRACE_SPIKE_DASHBOARD_PORT` to select unused ports when the defaults are busy.
+The process environment contains synthetic fixture settings.
+
+Run the transport authorization tests under the same profile.
+
+```sh
+scripts/trace_studio_spike/run-isolated.sh "$SCRATCH" "$VENV" "$PYTHON_RUNTIME" \
+  "$BROWSER_CACHE" "$SCRATCH/tts" "$VENV/bin/python" \
+  -m pytest --noconftest --confcutdir "$PWD" -p no:cacheprovider -q \
+  scripts/trace_studio_spike/test_relay.py
+```
