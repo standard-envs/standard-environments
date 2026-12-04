@@ -10,6 +10,10 @@
     "name": "general-environments",
     "owner": "davidbzyk"
    }
+  },
+  {
+   "method": "GET",
+   "path": "/repos/davidbzyk/general-environments/readme"
   }
  ]
 }

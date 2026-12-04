@@ -6,6 +6,10 @@
    "method": "POST",
    "path": "/graphql",
    "query": "query SearchType_enumValues{SearchType: __type(name: \"SearchType\"){enumValues(includeDeprecated: true){name}}}"
+  },
+  {
+   "method": "GET",
+   "path": "/search/issues?advanced_search=true&page=1&per_page=30&q=%28+capture+%29+repo%3Adavidbzyk%2Fgeneral-environments+type%3Apr"
   }
  ]
 }
