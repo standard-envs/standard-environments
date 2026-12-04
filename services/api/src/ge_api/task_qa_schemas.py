@@ -214,6 +214,17 @@ class QaRuntimeEvent(QaModel):
     ]
     payload: dict[str, Any] = Field(default_factory=dict)
 
+    @model_validator(mode="after")
+    def checkpoint_artifacts_are_an_array(self) -> QaRuntimeEvent:
+        """Refuse checkpoint artifacts that cannot be stored as a file list."""
+        if (
+            self.kind == "checkpoint"
+            and "artifacts" in self.payload
+            and not isinstance(self.payload["artifacts"], list)
+        ):
+            raise ValueError("checkpoint artifacts must be an array")
+        return self
+
 
 class QaToolCall(QaModel):
     """Tools execute only in the currently running turn's evidence scope."""

@@ -29,7 +29,9 @@ _CONVERSATION_SELECT = """
             'index', f.ordinal - 1, 'path', f.item -> 'path',
             'format', f.item -> 'format', 'atif_status', f.item -> 'atif_status',
             'size_bytes', f.item -> 'size_bytes') ORDER BY f.ordinal)
-            FROM jsonb_array_elements(s.artifacts) WITH ORDINALITY f(item, ordinal)),
+            FROM jsonb_array_elements(CASE
+                WHEN jsonb_typeof(s.artifacts) = 'array' THEN s.artifacts
+                ELSE '[]'::jsonb END) WITH ORDINALITY f(item, ordinal)),
             '[]'::jsonb)
     FROM task_qa_sessions s
 """
@@ -93,10 +95,8 @@ def upgrade() -> None:
         "plugin_history_conversations",
         ["plugin", sa.text("created_at DESC"), sa.text("session_id DESC")],
     )
-    # CREATE TRIGGER takes SHARE ROW EXCLUSIVE on each source. Both locks stay
-    # through backfill until commit. A local PostgreSQL 18 replay held them for
-    # at most 270 ms with 10,000 rows per source and two descriptors per chat.
-    # https://www.postgresql.org/docs/18/explicit-locking.html
+    # SHARE ROW EXCLUSIVE locks last through backfill; a PostgreSQL 18 replay
+    # held both at most 270 ms for 10,000 rows/source and two files/chat.
     op.execute(f"""
         CREATE FUNCTION plugin_history_run_sync() RETURNS trigger
         LANGUAGE plpgsql AS $$

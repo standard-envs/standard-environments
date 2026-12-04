@@ -855,6 +855,7 @@ generation resumes the native thread; Claude restores its transcript under the n
 HOME's project path on a worker thread. Cancellation waits for that copy to finish
 before HOME cleanup. Model and effort remain frozen for the session. Empty checkpoints do not publish
 a preallocated native ID, so failure before the first transcript remains recoverable.
+The runtime event API rejects a checkpoint whose `artifacts` value is present but is not an array; an omitted value keeps the existing empty-list default.
 An accepted turn ending completed or interrupted requires changed native content
 before acknowledgement. Each turn
 fingerprints masked native content after restore/open using temporary files inside

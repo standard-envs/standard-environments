@@ -248,6 +248,7 @@ the full PostgreSQL timestamp and session ID so a tie or two sessions within
 one millisecond do not change the REST order. The 51st row tells the page when
 to offer Load more. A ready replica answers without a history GET. REST
 answers when the replica cannot. File and archive downloads remain explicit.
+The projection treats a legacy non-array `artifacts` value as an empty file list.
 
 `plugin_history_runs` publishes only runs that require no per-viewer source
 authorization in the REST list. It excludes owner-only, comparison and

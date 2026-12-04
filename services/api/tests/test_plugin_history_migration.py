@@ -139,7 +139,9 @@ def test_migration_keeps_shared_run_eligibility_and_projection_descriptors(
         "'index', f.ordinal - 1, 'path', f.item -> 'path', "
         "'format', f.item -> 'format', 'atif_status', f.item -> 'atif_status', "
         "'size_bytes', f.item -> 'size_bytes') ORDER BY f.ordinal) "
-        "FROM jsonb_array_elements(s.artifacts) WITH ORDINALITY f(item, ordinal)), "
+        "FROM jsonb_array_elements(CASE "
+        "WHEN jsonb_typeof(s.artifacts) = 'array' THEN s.artifacts "
+        "ELSE '[]'::jsonb END) WITH ORDINALITY f(item, ordinal)), "
         "'[]'::jsonb) FROM task_qa_sessions s"
     ) in conversation_backfill
     assert conversation_backfill.endswith("FROM task_qa_sessions s")
