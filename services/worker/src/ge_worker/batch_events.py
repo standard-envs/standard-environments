@@ -48,8 +48,6 @@ _RETRY_SECONDS = 5.0
 _LIVE_JOB = (RunStatus.PENDING, RunStatus.RUNNING)
 #: Skill2Env names its jobs `ge-s2e-<32 hex>-<phase>` (`gcp_runner._batch_name`).
 _S2E_PREFIX = "ge-s2e-"
-#: Payload errors the parsers treat as permanent; anything else is a bug to retry.
-_PERMANENT_PARSE_ERRORS = (ValueError, KeyError, TypeError, UnicodeDecodeError)
 
 
 @dataclass(frozen=True)
@@ -524,12 +522,9 @@ class EventConsumer:
         failed commit nacks it, and an unparseable message or one not ours is acked."""
         names: set[Any] = set()
         for message in batch:
-            try:
-                name = route.parse(message)
-            except _PERMANENT_PARSE_ERRORS as exc:
-                # A malformed payload is permanent; a parser bug must retry.
-                logger.warning("%s event unparseable: %s", route.name, scrub(str(exc)))
-                continue
+            # A parser returns None for a malformed payload; an exception is a bug, so
+            # it leaves the batch unacked and the subscription redelivers it.
+            name = route.parse(message)
             if name is not None:
                 names.add(name)
             elif not route.skips_are_normal:

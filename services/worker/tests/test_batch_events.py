@@ -319,12 +319,11 @@ async def test_an_unexpected_parser_error_leaves_the_batch_unacked() -> None:
     assert subscription.nacked == []
 
 
-async def test_a_malformed_payload_is_skipped_and_the_batch_acked() -> None:
-    """A ValueError is a permanent payload problem: skip that message, ack the batch."""
+async def test_a_malformed_payload_is_the_parsers_own_none_and_is_acked() -> None:
+    """A parser turns a malformed payload into None; the consumer acks that message."""
+    assert cloud_run_execution(Received("ack-1", {}, b"{not json")) is None
     route = SimpleNamespace(
-        name="batch",
-        skips_are_normal=False,
-        parse=lambda message: (_ for _ in ()).throw(ValueError("bad payload")),
+        name="batch", skips_are_normal=False, parse=lambda message: None
     )
     subscription = FakeSubscription()
     consumer = EventConsumer(None, DEPLOYMENT, Waker(), [])

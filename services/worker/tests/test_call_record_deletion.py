@@ -270,16 +270,15 @@ async def test_a_notice_with_no_usable_creation_time_is_stored_and_acked() -> No
 
 
 async def test_a_message_its_parser_rejects_is_acked_with_the_rest() -> None:
-    """Every redelivery fails to parse the same way, so the bad message is acked as
-    unparseable and the batch's other messages still commit."""
+    """A parser returns None for a malformed message, so it is acked with the rest."""
     from unittest.mock import AsyncMock
 
     from ge_worker.batch_events import EventConsumer, Received, Route
 
     def parse(message: Received) -> str | None:
-        """Raise on the malformed message, as int() does on a Unicode digit."""
+        """Name a row for a good message, None for the malformed one."""
         if message.ack_id == "bad":
-            raise ValueError("invalid literal for int()")
+            return None
         return "row"
 
     batch = [Received(ack_id, {}, b"") for ack_id in ("good", "bad")]

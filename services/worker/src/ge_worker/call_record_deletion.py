@@ -326,10 +326,8 @@ def tombstoned_owners() -> sa.Select[tuple[str]]:
 
 def tombstones_requiring_recovery() -> sa.Select[tuple[str]]:
     """Recover an unasked tombstone or an indexed record left after deletion."""
-    # An account pass deletes each object its user_id metadata assigns to the owner,
-    # then its row, and the insert refuses a tombstoned owner. A later upload's finalize
-    # notice requeues the pass; with no notice and no lifecycle rule, an unindexed
-    # object stays until an operator removes it, as this never lists storage.
+    # A later upload's finalize notice requeues the pass. With no notice and no
+    # lifecycle rule, an unindexed object stays until an operator removes it.
     request = sa.exists().where(GatewayCallDeletion.user_id == Identity.user_id)
     completed = sa.exists().where(
         GatewayCallDeletion.user_id == Identity.user_id,

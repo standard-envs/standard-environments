@@ -180,6 +180,44 @@ def _live_wakes(monkeypatch) -> WorkerWakes:
     return wakes
 
 
+async def test_the_se_key_ask_runs_the_stop_adapter_and_clears_its_asks(
+    monkeypatch,
+) -> None:
+    """A `se_key` ask runs the stop adapter, then deletes its asks."""
+    stop = AsyncMock()
+    monkeypatch.setattr(se_key_access, "stop_se_key", stop)
+    rows = [("se_key", "se-prefix", "https://gateway.test", [7])]
+
+    class _Result:
+        """Rows of the asked group."""
+
+        def all(self) -> list[tuple]:
+            """The single gateway-sync group."""
+            return rows
+
+    class _Session:
+        async def execute(self, statement) -> _Result:  # noqa: ANN001
+            """Answer the asked select and accept the ask delete."""
+            return _Result()
+
+        async def commit(self) -> None:
+            """End the pass's transaction."""
+
+    @asynccontextmanager
+    async def sessions() -> AsyncIterator[_Session]:
+        """One fake session per pass, as the worker opens them."""
+        yield _Session()
+
+    asked, failed = await drain_sync_asks(
+        sessions, object(), object(), byok_enabled=False
+    )
+    assert (asked, failed) == (True, False)
+    stop.assert_awaited_once()
+    endpoint, subject, gateway_id = stop.await_args.args[1:]
+    assert subject == "se-prefix"
+    assert gateway_id == "https://gateway.test"
+
+
 async def test_a_failing_pass_keeps_doubling_its_wait_with_no_ceiling(
     monkeypatch,
 ) -> None:
