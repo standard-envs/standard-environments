@@ -24,7 +24,12 @@ export function TraceGroupView({ groupId }: { groupId: string }) {
   if (access.known && !open) return <p role="alert" className="p-6 text-sm text-warn">Agent traces are not open to your account.</p>;
   // Keyed by group: Next keys a dynamic segment without its value, so moving to another group
   // would otherwise keep the last group's picked lane and its cached transcript.
-  return open ? <TraceGroupBody key={groupId} groupId={groupId} /> : null;
+  return open ? <TraceGroupBody key={groupId} groupId={groupId} /> : <Loading />;
+}
+
+/** The page's status while the launch switch or the group is still being read. */
+function Loading() {
+  return <p role="status" className="p-6 font-mono text-[11px] text-faint">Loading trace group…</p>;
 }
 
 /** The group's status and lane tree, re-read on its folder's subject, with the chosen lane in the viewer. */
@@ -46,7 +51,7 @@ function TraceGroupBody({ groupId }: { groupId: string }) {
       </p>
     );
   }
-  if (!group.data) return null;
+  if (!group.data) return <Loading />;
   const converting = group.data.status === "uploaded" || group.data.status === "converting";
   const placeholder = converting ? "Lanes play once the group is ready." : lane.isLoading ? "Loading lane…" : null;
   return (

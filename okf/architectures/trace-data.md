@@ -143,7 +143,8 @@ schema overflowed the stack near 1,000 levels and nested lists near 2,000. It pl
 the lead lane in the trajectory viewer (`diagnosticsLayout`'s `trajectory` slot),
 or the lane the reader picks. The page body is keyed by group id, because Next keys
 a dynamic segment without its value, and moving to another group would otherwise
-keep the last group's picked lane. While the group is `uploaded` or `converting`
+keep the last group's picked lane. Until the switch and the group have been read,
+the page shows a "Loading trace group…" status. While the group is `uploaded` or `converting`
 the viewer pane says its lanes play once it is ready, and while a lane's display
 loads it says so. The client decodes the lane display with the trial display's
 `createDisplayAssembler` as one finished page. A display holding fewer steps

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as analysesApi from "@/data/analyses-client";
+import { DatasetRequestError } from "@/data/dataset-client";
 import * as qaApi from "@/data/task-qa-client";
 import type { TraceGroupDetail, TraceLane } from "@/data/traces-client";
 import * as identityStore from "@/lib/identity-store";
@@ -251,4 +252,25 @@ it("shows a lane over the playback limit as refused, with no Retry", async () =>
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent("Trace display exceeds the playback limit");
   expect(within(alert).queryByRole("button", { name: "Retry" })).toBeNull();
+});
+
+it("says the access check failed, without reading the group, when the launch switch cannot be read", async () => {
+  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockRejectedValue(new DatasetRequestError("upstream down", 503));
+  const request = serve({ "/trace-groups/g-1": () => group("ready", []) });
+
+  renderGroup();
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not check whether agent traces are open to your account.");
+  expect(request).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["the launch switch", () => vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockReturnValue(new Promise(() => {}))],
+  ["the group", () => { launchSwitch(null); vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {}))); }],
+])("says the page is loading while %s is being read", async (_read, pending) => {
+  pending();
+
+  renderGroup();
+
+  expect(await screen.findByRole("status")).toHaveTextContent("Loading trace group…");
 });
