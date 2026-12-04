@@ -81,7 +81,11 @@ record every compute attempt the platform pays for, give it three numbers, and t
 the month to Google's invoice. Nothing is charged yet: amounts post to `organization:<id>`
 (falling back to `user:<id>` when an attempt has no `organization_id`) and
 `platform:compute`, the account names `ledger_entries` uses, so a later wallet or
-starting credit reads them without a change to the records.
+starting credit reads them without a change to the records. Because
+`compute_usage_amounts` is append-only, rows written before STA-65 PR C keep their
+`user:<id>` account while rows written after deploy (including later `billed` or
+`allocated` rows for a pre-deploy attempt) post to `organization:<id>`; current
+month rollups only distinguish `platform:compute` from non-platform accounts.
 
 ## The books
 

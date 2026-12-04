@@ -266,7 +266,7 @@ class LaneJobs:
                 user_id=user_id,
                 organization_id=organization_id,
             )
-        # A Cloud Run `:run` takes no labels, so its executions carry no user (#1796).
+        # A Cloud Run `:run` takes no labels, so executions carry no user or org label.
         target = cast(_LaneJobs, self._cloud_run)
         return await target.run(env, timeout_seconds=timeout_seconds, record=record)
 

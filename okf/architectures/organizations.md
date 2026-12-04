@@ -140,7 +140,9 @@ can itemize by user name.
   `packages/ge-core/src/ge_core/metering/usage.py` posts `Payer.USER` estimates
   and allocations to `organization:<id>` when `organization_id` is present
   (falling back to `user:<id>` when absent), while non-user payers always stay
-  on `platform:compute`.
+  on `platform:compute`. Because `compute_usage_amounts` is append-only,
+  pre-PR-C rows retain `user:<id>` while post-deploy `billed`/`allocated` rows
+  for the same attempt post to `organization:<id>`.
 
 ## Rollout boundary (step 3)
 
