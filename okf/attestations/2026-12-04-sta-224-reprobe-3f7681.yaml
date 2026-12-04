@@ -5,3 +5,45 @@
   status: pass
   method: "Read the whole note against the one regenerated row, POST /agents/reprobe: classify() in web/scripts/rest-inventory.mjs gives write (no mark, a 2xx response, the 204, and not a /preview POST), files is empty since no web/src/data file names the route yet, and rest-inventory.test.mjs failed its two committed-inventory tests before the regeneration and passes all 21 after. The scan and drift code past classify() was not re-read."
   details: "web/rest-inventory.json gains the POST /agents/reprobe row (STA-224); nothing the note describes changes."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/sta-224-reprobe"
+  at: "2026-12-04T20:09:34.980772Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for reprobe, re-probe, stale endpoint, reprobe_stale_endpoints, BackgroundTasks, /agents/reprobe, endpoint probe, probed, by-tasks, sync/token and draft-access, with no hits; the change adds a post-response re-probe dependency and one read-only POST path. Not otherwise re-read."
+  details: "deps.py adds reprobe_after_response (queues a re-probe of the caller's stale public endpoints after the response, through BackgroundTasks) and lists POST /agents/reprobe among the POSTs that create nothing."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-224-reprobe"
+  at: "2026-12-04T20:09:34.980772Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for reprobe, re-probe, stale endpoint, reprobe_stale_endpoints, BackgroundTasks, /agents/reprobe, endpoint probe, probed, by-tasks, sync/token and draft-access, with no hits; the change adds a post-response re-probe dependency and one read-only POST path. Not otherwise re-read."
+  details: "deps.py adds reprobe_after_response (queues a re-probe of the caller's stale public endpoints after the response, through BackgroundTasks) and lists POST /agents/reprobe among the POSTs that create nothing."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-224-reprobe"
+  at: "2026-12-04T20:09:34.980772Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for reprobe, re-probe, stale endpoint, reprobe_stale_endpoints, BackgroundTasks, /agents/reprobe, endpoint probe, probed, by-tasks, sync/token and draft-access, with no hits; the change adds a post-response re-probe dependency and one read-only POST path. Not otherwise re-read."
+  details: "deps.py adds reprobe_after_response (queues a re-probe of the caller's stale public endpoints after the response, through BackgroundTasks) and lists POST /agents/reprobe among the POSTs that create nothing."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-224-reprobe"
+  at: "2026-12-04T20:09:34.980772Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for reprobe, re-probe, stale endpoint, reprobe_stale_endpoints, BackgroundTasks, /agents/reprobe, endpoint probe, probed, by-tasks, sync/token and draft-access, with no hits; the change adds a post-response re-probe dependency and one read-only POST path. Not otherwise re-read."
+  details: "deps.py adds reprobe_after_response (queues a re-probe of the caller's stale public endpoints after the response, through BackgroundTasks) and lists POST /agents/reprobe among the POSTs that create nothing."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-224-reprobe"
+  at: "2026-12-04T20:09:34.980772Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for reprobe, re-probe, stale endpoint, reprobe_stale_endpoints, BackgroundTasks, /agents/reprobe, endpoint probe, probed, by-tasks, sync/token and draft-access, with no hits; the change adds a post-response re-probe dependency and one read-only POST path. Not otherwise re-read."
+  details: "deps.py adds reprobe_after_response (queues a re-probe of the caller's stale public endpoints after the response, through BackgroundTasks) and lists POST /agents/reprobe among the POSTs that create nothing."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-224-reprobe"
+  at: "2026-12-04T20:09:37.465880Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for reprobe, re-probe, stale endpoint, reprobe_stale_endpoints, BackgroundTasks, /agents/reprobe, endpoint probe, probed, by-tasks, sync/token and draft-access; the only hits (lines 452 and 458) count /sync/token refreshes in monitoring and do not describe the read-only POST list or endpoint re-probes. Not otherwise re-read."
+  details: "deps.py adds reprobe_after_response (queues a re-probe of the caller's stale public endpoints after the response, through BackgroundTasks) and lists POST /agents/reprobe among the POSTs that create nothing."
