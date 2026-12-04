@@ -19,3 +19,10 @@
   status: pass
   method: "Compared the ORM source and status mapping with the migration and retained the existing checked PostgreSQL TEXT columns. Checked typed signatures with mypy."
   details: "Python-side enums decode the existing source and status values, and typed assignments reject arbitrary strings."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/agent4"
+  at: "2026-12-04T19:00:40.707125Z"
+  kind: reread
+  status: pass
+  method: "Compared the shared projection cancellation helper and both storage adapters with the trace playback contract. Checked mock cancellation before and during stat, prefix read and projection."
+  details: "A cancelled request keeps its permit until the active storage read or worker has completed."

@@ -170,10 +170,10 @@ async def test_trace_waits_for_projection_admission_before_stat_or_read(
 
 
 @pytest.mark.parametrize("stage", ["stat", "get_prefix"])
-async def test_cancelled_trace_storage_read_releases_projection_admission(
+async def test_cancelled_trace_waits_for_storage_before_releasing_admission(
     monkeypatch: pytest.MonkeyPatch, stage: str
 ) -> None:
-    """Cancellation stops an async storage read before reclaiming its permit."""
+    """Retain admission when the storage operation can outlive the caller."""
     slots = asyncio.Semaphore(1)
     monkeypatch.setattr(transcript_projection, "PROJECTION_SLOTS", slots)
     data = b'{"steps": []}'
@@ -183,16 +183,18 @@ async def test_cancelled_trace_storage_read_releases_projection_admission(
     )
     storage = AsyncMock(spec=ObjectStorage)
     storage.stat.return_value = len(data)
-    entered, stopped = asyncio.Event(), asyncio.Event()
+    storage.get_prefix.return_value = data
+    entered, released, stopped = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
-    async def held_read(*args: object) -> None:
-        """Hold one mocked storage operation until the caller cancels it."""
+    async def held_read(*args: object) -> int | bytes:
+        """Hold one mocked storage operation until its completion is signalled."""
         assert slots.locked()
         entered.set()
         try:
-            await asyncio.Event().wait()
+            await released.wait()
         finally:
             stopped.set()
+        return len(data) if stage == "stat" else data
 
     getattr(storage, stage).side_effect = held_read
     project = Mock()
@@ -204,12 +206,18 @@ async def test_cancelled_trace_storage_read_releases_projection_admission(
         async with asyncio.timeout(0.5):
             await entered.wait()
             request.cancel()
+            await asyncio.sleep(0)
+            assert not request.done()
+            assert not stopped.is_set()
+            assert slots.locked()
+            released.set()
             with pytest.raises(asyncio.CancelledError):
                 await request
         assert stopped.is_set()
         assert not slots.locked()
         project.assert_not_called()
     finally:
+        released.set()
         request.cancel()
         await asyncio.gather(request, return_exceptions=True)
 

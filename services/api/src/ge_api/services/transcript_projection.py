@@ -7,7 +7,6 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
-from functools import partial
 from typing import overload
 from uuid import UUID
 
@@ -37,22 +36,22 @@ async def run_in_projection_slot[T](work: Callable[[], T]) -> T:
     """Run blocking *work* in a thread under a projection slot; a cancelled caller
     keeps the slot until the thread ends, since a thread cannot be stopped."""
     async with PROJECTION_SLOTS:
-        return await _run_projection_worker(work)
+        return await _finish_projection_operation(asyncio.to_thread(work))
 
 
 async def run_read_in_projection_slot[T, R](
     read: Callable[[], Awaitable[T]], project: Callable[[T], R]
 ) -> R:
-    """Keep an async read and its blocking projection under one permit, retaining
-    the permit until an active projection thread finishes after cancellation."""
+    """Hold one permit through the read and projection, draining in-flight work
+    before releasing it on cancellation."""
     async with PROJECTION_SLOTS:
-        data = await read()
-        return await _run_projection_worker(partial(project, data))
+        data = await _finish_projection_operation(read())
+        return await _finish_projection_operation(asyncio.to_thread(project, data))
 
 
-async def _run_projection_worker[T](work: Callable[[], T]) -> T:
-    """Drain blocking projection work before propagating caller cancellation."""
-    worker = asyncio.create_task(asyncio.to_thread(work))
+async def _finish_projection_operation[T](operation: Awaitable[T]) -> T:
+    """Drain an active storage read or worker before propagating cancellation."""
+    worker = asyncio.ensure_future(operation)
     try:
         return await asyncio.shield(worker)
     except asyncio.CancelledError:
@@ -63,7 +62,7 @@ async def _run_projection_worker[T](work: Callable[[], T]) -> T:
                 continue
             except Exception:
                 break
-        with suppress(Exception):
+        with suppress(Exception, asyncio.CancelledError):
             worker.result()
         raise
 

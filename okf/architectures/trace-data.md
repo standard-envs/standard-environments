@@ -53,8 +53,9 @@ nested lane tree iteratively, starting at root lanes and preserving ID order.
 The display route waits for a shared transcript projection slot after authorizing
 the lane's folder. The slot covers the stored ATIF size check and verified read,
 then parsing, masking and fragmentation. A cancelled request holds its slot until
-any running projection thread finishes. The route uses the trial display's existing
-limits. A lane without readable ATIF returns 404. An oversized playback returns 413.
+an active storage read or projection thread finishes. The route uses the trial
+display's existing limits. A lane without readable ATIF returns 404. An oversized
+playback returns 413.
 
 ## Retention
 
