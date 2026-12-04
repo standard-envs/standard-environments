@@ -3,7 +3,7 @@
   at: "2026-12-04T15:55:05.438177Z"
   kind: reread
   status: pass
-  method: "Read the leaderboard cost and runtime paragraph (the sentence this PR adds) against trial_policy.trial_runtime_seconds, score_projection._known_runtime and dataset_leaderboard.family_round_rows; searched the note for runtime, elapsed, started_at and finished_at and found no other statement the change alters. The rest of the note was not re-read."
+  method: "Read the leaderboard cost and runtime paragraph (the sentence this PR adds) against trial_policy.trial_runtime_seconds, score_projection._trial_detail, score_projection._metric_values and dataset_leaderboard.family_round_rows; searched the note for runtime, elapsed, started_at and finished_at and found no other statement the change alters. The rest of the note was not re-read."
   details: "Adds one sentence: a trial that finished before it started reports no runtime, in the stored outcome and the leaderboard sum."
 - note: "okf/architectures/analyze-board.md"
   by: "claude/sta-267-negative-runtime"
