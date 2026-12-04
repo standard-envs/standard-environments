@@ -249,7 +249,7 @@ def test_only_the_newest_build_supersedes_older_runs(
             )
             is True
         )
-        assert set(requested) == {"20", "13", "11"}
+        assert sorted(requested) == ["11", "13", "20"]
         text = summary.read_text()
         assert "left running: gh: Resource not accessible (HTTP 403)" in text
         assert "cancellation requested" in text
