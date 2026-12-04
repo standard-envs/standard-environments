@@ -124,3 +124,10 @@
   status: unknown
   method: "Dependency-only: Searched for gateway call, call record, gateway_call, drain_asks_by_subject, batch events, and settings API keys; these notes were not read against the diff."
   details: "The rebased changes affect call-record deletion, notice parsing, settings validation, and a deletion response; these notes are named through shared source files."
+- note: "okf/architectures/network-topology.md"
+  by: "codex/sta-98-call-record-followup"
+  at: "2026-12-04T17:23:00.444885Z"
+  kind: reread
+  status: pass
+  method: "Read the network and reachability sections against the rebased infra/gcpbatch/main.tf diff; no other Terraform sources or live infrastructure were rechecked."
+  details: "The only Terraform change adds a review comment to the existing gateway call-record bucket IAM grant; no network, subnet, firewall or address changes."
