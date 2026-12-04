@@ -18,7 +18,9 @@ from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import (
     JobOutcome,
+    RunGroupAttemptExecution,
     ScoreRefreshQueue,
+    Task,
     TrialGrade,
     TrialMetricValue,
     TrialOutcome,
@@ -638,8 +640,6 @@ async def test_a_lock_order_error_in_a_skip_is_raised_not_swallowed(
     assert "score skip failed" not in caplog.text
 
 
-# Review (insert column pairing) is left unpinned: the pairing is SQL text, barred by
-# Tests 5; the test pins the table and the bound job that limits the family.
 async def test_a_parked_batch_trial_is_queued_for_a_score_refresh():
     """A parked batch trial's job family is inserted into the refresh queue, bound to
     that job."""
@@ -649,3 +649,22 @@ async def test_a_parked_batch_trial_is_queued_for_a_score_refresh():
     statement = session.execute.await_args.args[0]
     assert statement.table.name == ScoreRefreshQueue.__tablename__
     assert C in statement.compile(dialect=postgresql.dialect()).params.values()
+
+
+async def test_each_refresh_queue_column_is_fed_by_its_own_task_or_job_column():
+    """The queue's org, name and job columns take the task's org, the task's name and
+    the execution's job, so no task's org lands in its name."""
+    session = _db()
+    await score_projection.queue_parked_batch_trial(session, C)
+    statement = session.execute.await_args.args[0]
+    fed = {
+        name: (column.table.name, column.key)
+        for name, column in zip(
+            statement._select_names, statement.select.selected_columns, strict=True
+        )
+    }
+    assert fed == {
+        "task_org": (Task.__tablename__, "org"),
+        "task_name": (Task.__tablename__, "name"),
+        "job_id": (RunGroupAttemptExecution.__tablename__, "job_id"),
+    }
