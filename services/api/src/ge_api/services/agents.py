@@ -502,9 +502,11 @@ async def list_agent_roster(
     # a default and callers pass names, so a sixteenth risks no misordered call;
     # an options object would change every caller's shape and no behaviour.
     credential_ids: frozenset[UUID] = frozenset(),
+    credentials: Sequence[UserCredential] | None = None,
 ) -> list[AgentRosterRead]:
     """`only` is one agent at `harness_version`; `plugin_picks` adds what a plugin run
-    admits; a model list is read for the preferred choice and `credential_ids` alone."""
+    admits; models are read for the preferred choice and `credential_ids` alone, and
+    `credentials` is the vault a caller already read (else it is read here)."""
     harness_registry = harness_registry or HarnessRegistryView.unavailable(
         "retained harness registry not supplied"
     )
@@ -512,7 +514,8 @@ async def list_agent_roster(
         # A plugin runs on the caller's own sign-in or API key: a platform-funded or
         # self-hosted route has no credential, and a pick without one is never saved.
         owner_keys_routes, self_hosted_catalog = False, None
-    credentials = await list_credentials(session, user_id=user_id)
+    if credentials is None:
+        credentials = await list_credentials(session, user_id=user_id)
     catalog_by_credential_path = {
         (catalog.provider, catalog.kind): catalog for catalog in model_catalogs
     }

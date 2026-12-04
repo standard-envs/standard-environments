@@ -114,7 +114,12 @@ async def test_every_column_a_deferred_verdict_reads_is_watched(monkeypatch) -> 
     monkeypatch.setattr(agents_service, "user_facing_launch_options", lambda _name: ())
 
     await viewer_verdicts(
-        _ReadsOnly(), _reads(), "viewer", Role.CONTRIBUTOR, endpoints=endpoints
+        _ReadsOnly(),
+        _reads(),
+        "viewer",
+        Role.CONTRIBUTOR,
+        endpoints=endpoints,
+        credentials=await held_credentials(None, user_id="viewer"),
     )
 
     # Keys never change in place; insert and delete cover them. A relay's heartbeat
@@ -129,6 +134,30 @@ async def test_every_column_a_deferred_verdict_reads_is_watched(monkeypatch) -> 
     assert unwatched["endpoint_models"] <= set(MODEL_COLUMNS)
     assert "last_used_at" in read["user_credentials"]
     assert "last_probe_at" in read["model_endpoints"]
+
+
+async def test_the_roster_builds_from_the_credentials_it_is_handed(monkeypatch) -> None:
+    """Given the viewer's credentials, neither context reads the vault again."""
+
+    async def refused(_session, **_options):
+        """A second vault read, which the handed credentials make unnecessary."""
+        raise AssertionError("the roster read the vault itself")
+
+    monkeypatch.setattr(agents_service, "list_credentials", refused)
+    monkeypatch.setattr(agents_service, "native_agent_definitions", _native_definitions)
+    monkeypatch.setattr(agents_service, "user_facing_launch_options", lambda _name: ())
+    key = _credential(CredentialProvider.OPENROUTER, CredentialKind.API_KEY, 1)
+
+    rows = await viewer_verdicts(
+        _ReadsOnly(),
+        _reads(),
+        "viewer",
+        Role.CONTRIBUTOR,
+        endpoints=[],
+        credentials=[key],
+    )
+
+    assert {row.context for row in rows} == {"trial", "plugin"}
 
 
 async def test_both_contexts_read_the_roster_as_the_router_does(monkeypatch) -> None:
@@ -153,9 +182,11 @@ async def test_both_contexts_read_the_roster_as_the_router_does(monkeypatch) -> 
     reads = _reads()
 
     built = await viewer_verdicts(
-        object(), reads, "viewer", Role.CONTRIBUTOR, endpoints=[]
+        object(), reads, "viewer", Role.CONTRIBUTOR, endpoints=[], credentials=[]
     )
-    await viewer_verdicts(object(), reads, "owner", Role.ADMIN, endpoints=[])
+    await viewer_verdicts(
+        object(), reads, "owner", Role.ADMIN, endpoints=[], credentials=[]
+    )
 
     assert [(call["plugin_picks"], call["user_id"]) for call in calls] == [
         (False, "viewer"),
@@ -272,13 +303,18 @@ async def test_only_self_hosted_trial_rows_ask_for_a_reprobe(monkeypatch) -> Non
     fresh = [_endpoint(EndpointAccess.PUBLIC_URL, timedelta(minutes=10), at=now)]
 
     due = await viewer_verdicts(
-        object(), _reads(), "viewer", Role.CONTRIBUTOR, endpoints=stale
+        object(), _reads(), "viewer", Role.CONTRIBUTOR, endpoints=stale, credentials=[]
     )
     quiet = await viewer_verdicts(
-        object(), _reads(), "viewer", Role.CONTRIBUTOR, endpoints=fresh
+        object(), _reads(), "viewer", Role.CONTRIBUTOR, endpoints=fresh, credentials=[]
     )
     unrouted = await viewer_verdicts(
-        object(), gateway_down, "viewer", Role.CONTRIBUTOR, endpoints=stale
+        object(),
+        gateway_down,
+        "viewer",
+        Role.CONTRIBUTOR,
+        endpoints=stale,
+        credentials=[],
     )
 
     assert [(row.context, row.harness) for row in due if row.reprobe_due] == [

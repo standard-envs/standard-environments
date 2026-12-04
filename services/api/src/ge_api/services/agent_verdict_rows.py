@@ -329,9 +329,10 @@ async def viewer_verdicts(
     role: Role,
     *,
     endpoints: Sequence[ModelEndpoint],
+    credentials: Sequence[UserCredential],
 ) -> list[VerdictRow]:
-    """Both contexts' rows as `GET /agents?defer_models=true` serialises them; while
-    an endpoint awaits a re-probe, self-hosted trial rows ask for it."""
+    """Both contexts' rows as `GET /agents?defer_models=true` serialises them, from
+    the vault the caller read; self-hosted trial rows ask for a pending re-probe."""
     owner_keys = may_spend_owner_keys(
         Principal(user_id=user_id, role=role), reads.settings
     )
@@ -355,6 +356,7 @@ async def viewer_verdicts(
             owner_keys_routes=owner_keys,
             include_models=False,
             plugin_picks=plugin_picks,
+            credentials=credentials,
         )
         built.extend(
             VerdictRow(
@@ -434,19 +436,16 @@ async def rebuild_viewer(
     if role is None:
         return False
     endpoints = await list_endpoints(session, user_id=user_id)
+    credentials = await list_credentials(session, user_id=user_id)
     built = await viewer_verdicts(
         session,
         reads,
         user_id,
         Role(role),
         endpoints=endpoints,
+        credentials=credentials,
     )
-    deadline = verdict_deadline(
-        await list_credentials(session, user_id=user_id),
-        endpoints,
-        reads.registry,
-        now,
-    )
+    deadline = verdict_deadline(credentials, endpoints, reads.registry, now)
     # Lock the account before its marker, the order an account deletion takes, so
     # the two never deadlock; an account deleted during the build writes nothing.
     account = await session.scalar(
