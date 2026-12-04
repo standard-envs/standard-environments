@@ -47,3 +47,10 @@
   status: pass
   method: "Read the conversion sentence against round_completion._gap_page and _model_gap_page: both return a settled stored page before choosing fold or live. The rest of the note was not re-read."
   details: "PR 3447 round 1: corrects 'conversion always reads live' to stored page, else live."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-156-viewer-folds"
+  at: "2026-12-04T21:19:42.603255Z"
+  kind: reread
+  status: pass
+  method: "Read the edited model-group round-gap paragraph only, against round_completion._model_gap_page, _fold_answers and _another_reader; the rest of the note was not re-read."
+  details: "STA-156b review fix: model-group round gaps score the fold for owners and dataset readers while nothing is updating, stale, queued or failed, else live."

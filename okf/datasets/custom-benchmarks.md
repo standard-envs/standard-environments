@@ -1889,10 +1889,12 @@ saved group's stored page when that page is built and settled for the caller (20
 the folded totals while the board and its scores are settled, else live (STA-156b). The model-group
 routes (`model_group_round_gap`, on a benchmark and a dataset alike) read the setup's stored
 model page (`_model_gap_page` through `_stored_model_page`, with `task_keys` from
-`setup_families`) under the same settled and reader rules (2026-11-28), and recompute live
-when the board is unbuilt, building, updating, stale, refused to the caller, or scored over
-a different task count or evidence key set than the caller's current families
-(`services/round_completion.py`). A Codex or Grok sign-in remains selectable after its access token
+`setup_families`) while it is settled for the caller (2026-11-28), and score the setup anew
+when it is unbuilt, building, updating, stale, refused to the caller, or scored over
+a different task count or evidence key set than the caller's current families: the benchmark's
+owner or a dataset reader from the folded totals while nothing is updating, stale, queued or
+failed, else live, and a benchmark's other readers live (STA-156b,
+`services/round_completion.py`). A Codex or Grok sign-in remains selectable after its access token
 expires; submission refreshes it and refuses an expired token that cannot be renewed.
 It then plans the way the public completion does: it replays the
 newest replayable run among the row's stored config digests on the caller's own credentials,
