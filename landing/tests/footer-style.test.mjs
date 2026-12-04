@@ -93,6 +93,29 @@ test("a brace inside a string, comment or unquoted url() leaves its rule whole",
   assert.deepEqual(footerReach(harborAim, escaped, [page]), ["x.html: footer::after"]);
 });
 
+/** Checks a rule's `--name: { ... }` is one custom property, never a nested rule, even with nested braces or braces inside strings and
+ * comments. A `var()` reading it is checked, a `;` in its braces or brackets ends nothing, and `a:hover { }` still nests. */
+test("a custom property holding a {} block stays one declaration of its rule", () => {
+  const css =
+    'footer::after { --label: { a; /* } */ "Harbor}" }; content: var(--label) } footer { \\2d\\2d x: { a { content: "Harbor" } } } ' +
+    "footer { a:hover { color: red } }";
+  assert.deepEqual(styleRules(css), [
+    { selectors: ["footer::after"], body: ' --label: { a; /* } */ "Harbor}" }; content: var(--label) ' },
+    { selectors: ["footer"], body: ' \\2d\\2d x: { a { content: "Harbor" } } ' },
+    { selectors: ["footer"], body: " " },
+    { selectors: [":is(footer) a:hover"], body: " color: red " },
+  ]);
+  assert.deepEqual(declarations(' --label: { a; "Harbor" }; --grid: [a; b]; content: var(--label) '), [
+    ["--label", '{ a; "harbor" }'],
+    ["--grid", "[a; b]"],
+    ["content", "var(--label)"],
+  ]);
+  const page = ["x.html", '<html><body><footer><a href="/x">x</a></footer></body></html>'];
+  assert.deepEqual(footerReach(harborAim, css, [page]), ["x.html: footer::after"]);
+  // Outside any rule there is no declaration, so the rule after a stray `--top: { }` keeps its own selector.
+  assert.deepEqual(footerReach(harborAim, '--top: { } footer::after { content: "Harbor" }', [page]), ["x.html: footer::after"]);
+});
+
 /** Checks a nested rule keeps its declarations out of its parent's and reads its selector inside the parent's, an at-rule nested in a
  * rule takes the parent's selector, a statement at-rule such as `@charset` ends at its `;`, and a stray `}` closes nothing. */
 test("a nested rule and a statement at-rule leave each rule's selector and declarations whole", () => {
@@ -253,6 +276,22 @@ test("a footer rule's attr() is read from each element the rule reaches", () => 
   ].join(" ");
   const page = ["x.html", '<html><body><footer><nav><a href="/x" title="Har">x</a><a href="/y" title="Port">y</a><a href="/z" title="\\48 arbor">z</a></nav></footer></body></html>'];
   assert.deepEqual(footerReach(harborAim, css, [page]), ["x.html: footer a::after", "x.html: footer nav a::after", "x.html: nav::before"]);
+});
+
+/** Checks a typed `attr()` is read as its attribute's CSS and as its fallback, which it shows when the attribute fails the type, while
+ * an untyped or `raw-string` call shows the attribute it finds as a string. */
+test("a typed attr() is read as its attribute's CSS and as its fallback", () => {
+  const css = [
+    'footer a::after { content: attr(data-n type(<number>), "Harbor") }',
+    'footer a::before { content: attr(data-n px, "Harbor") }',
+    'footer nav::after { content: attr(data-n, "Harbor") }',
+    'footer nav::before { content: attr(data-n raw-string, "Harbor") }',
+    'footer::after { content: attr(data-s type(*), "Port") }',
+    "footer::before { content: attr(data-x, attr(data-a)) attr(data-b) }",
+  ].join(" ");
+  const footer = '<footer data-s="&quot;Har&quot; &quot;bor&quot;" data-a="Har" data-b="bor">';
+  const page = ["x.html", `<html><body>${footer}<nav data-n="abc"><a href="/x" data-n="abc">x</a></nav></footer></body></html>`];
+  assert.deepEqual(footerReach(harborAim, css, [page]), ["x.html: footer a::after", "x.html: footer a::before", "x.html: footer::after", "x.html: footer::before"]);
 });
 
 /** Checks footerReach reads a `::marker`, which shows generated content on a list item, and a property name written with escapes. */

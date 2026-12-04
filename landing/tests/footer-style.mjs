@@ -21,6 +21,13 @@ export function styleRules(css) {
       i = quoted;
     } else if (css[i] === "{") {
       const head = list.trim();
+      // Inside a rule, `--name: {` starts a custom property whose value holds a {}-block, never a nested rule, as CSS reads it.
+      const property = open.length ? new RegExp(String.raw`^(${IDENT})\s*:`).exec(head)?.[1] : undefined;
+      if (property && identName(property).startsWith("--")) {
+        const end = blockEnd(css, i);
+        [list, i] = [list + css.slice(i, end + 1), end];
+        continue;
+      }
       const scope = open.at(-1)?.scope;
       // A `@counter-style` keeps its name, escapes decoded, and reaches no element; a value that names the style shows its symbols.
       const counter = new RegExp(String.raw`^@counter-style\s+(${IDENT})$`, "i").exec(head)?.[1];
@@ -43,6 +50,21 @@ export function styleRules(css) {
     else list += css[i];
   }
   return rules;
+}
+
+/** Finds the `}` that closes the `{` at `at`, skipping strings, comments, escapes and the blocks inside, or the last index if none does. */
+function blockEnd(css, at) {
+  let depth = 0;
+  for (let i = at; i < css.length; i++) {
+    const quoted = quotedEnd(css, i);
+    if (css.startsWith("/*", i)) {
+      const end = css.indexOf("*/", i + 2);
+      i = end < 0 ? css.length : end + 1;
+    } else if (quoted >= 0) i = quoted;
+    else if (css[i] === "{") depth++;
+    else if (css[i] === "}" && --depth === 0) return i;
+  }
+  return css.length - 1;
 }
 
 /** Reads a nested selector inside its parent's list: each `&` outside strings and escapes becomes the list in `:is()`, and a selector
@@ -155,8 +177,8 @@ function joins(texts, word) {
 
 /** Splits a rule body into `[property, value]` pairs, lowercased, with comments dropped, escapes outside quotes decoded and `!important` cut. */
 export function declarations(body) {
-  // A `;` ends a declaration, and `/*` opens a comment, only outside quotes, so `content: "a;b"` and `content: "/* x */"` stay whole,
-  // as does a `url(data:...;base64,...)`, whose `;` sits inside parentheses.
+  // A `;` ends a declaration only outside quotes and blocks, so `content: "a;b"`, `url(data:...;base64,...)` and a custom property's
+  // `{ a; b }` stay whole, and `/*` opens a comment only outside quotes, so `content: "/* x */"` stays whole too.
   const texts = [""];
   let depth = 0;
   let quote = "";
@@ -182,7 +204,7 @@ export function declarations(body) {
     else if (char === "\\") escaped = true;
     else if (quote) quote = char === quote ? "" : quote;
     else if (char === '"' || char === "'") quote = char;
-    else depth += char === "(" ? 1 : char === ")" ? -1 : 0;
+    else depth += "({[".includes(char) ? 1 : ")}]".includes(char) ? -1 : 0;
   }
   return texts.flatMap(/** Cuts one declaration at its first colon. */ (text) => {
     const colon = text.indexOf(":");
@@ -285,17 +307,26 @@ function callAt(value, name) {
   return -1;
 }
 
-/** Replaces each `attr()` outside strings with the attribute it names on `element`, written as a string, or with its fallback
- * when the element has none. Each quote, `\` or line break in the attribute is escaped, so the text shows as written. */
+/** Lists each text a value can show with every `attr()` outside strings read from `element`: an untyped or `raw-string` call shows
+ * the attribute as a string, escaped so it shows as written, and any call shows its fallback when the element has no such attribute. */
 // Review note (#3407): `ATTR(title)` is not missed here, because `declarations()` lowercases each value before this reads it,
 // so the call arrives as `attr(title)`; "a footer rule's attr() is read from each element the rule reaches" checks that case.
 function withAttributes(value, element) {
   const at = callAt(value, "attr");
-  if (at < 0) return value;
+  if (at < 0) return [value];
   const end = callEnd(value, at + 5);
-  const [, name = "", fallback = ""] = /^attr\(\s*([^\s,()"']+)[^,"']*(?:,([\s\S]*))?\)$/.exec(value.slice(at, end)) ?? [];
-  const shown = name && element.hasAttribute(name) ? `"${element.getAttribute(name).replace(/["\\\n\r\f]/g, /** Escapes one character a string cannot hold as is. */ (char) => `\\${char.charCodeAt(0).toString(16)} `)}"` : withAttributes(fallback, element);
-  return `${value.slice(0, at)}${shown}${withAttributes(value.slice(end), element)}`;
+  const [, name = "", type = "", fallback = ""] = /^attr\(\s*([^\s,()"']+)([^,"']*)(?:,([\s\S]*))?\)$/.exec(value.slice(at, end)) ?? [];
+  const found = name && element.hasAttribute(name) ? element.getAttribute(name) : null;
+  // A typed call such as `attr(n type(<number>), "x")` parses its attribute as CSS and shows its fallback when that fails the type;
+  // this function does not check the type, so it reads both the attribute and the fallback.
+  const shown =
+    found === null
+      ? withAttributes(fallback, element)
+      : /^\s*(raw-string|string)?\s*$/.test(type)
+        ? [`"${found.replace(/["\\\n\r\f]/g, /** Escapes one character a string cannot hold as is. */ (char) => `\\${char.charCodeAt(0).toString(16)} `)}"`]
+        : [found, ...withAttributes(fallback, element)];
+  return withAttributes(value.slice(end), element).flatMap(/** Joins each reading of the call to one reading of the rest. */ (rest) =>
+    shown.map(/** Joins one reading of the call. */ (part) => `${value.slice(0, at)}${part}${rest}`));
 }
 
 /** Builds a check for a value that names a counter style showing Harbor, or shows Harbor once each `var()` outside its strings is replaced
@@ -324,7 +355,7 @@ export function harborValue(rules) {
   };
   return /** Tells whether some text the value can show names Harbor, each `attr()` read from `element` when one is given. */ (value, element) =>
     texts(value, new Set()).some(/** Searches one text and each counter style it names. */ (text) =>
-      /harbor/i.test(shownText(element ? withAttributes(text, element) : text)) || styleNames(text).some(/** Reads one counter style the text uses. */ (name) => joins(drawn(name, new Set()), "harbor")));
+      (element ? withAttributes(text, element) : [text]).some(/** Searches one reading of the text. */ (shown) => /harbor/i.test(shownText(shown))) || styleNames(text).some(/** Reads one counter style the text uses. */ (name) => joins(drawn(name, new Set()), "harbor")));
 }
 
 /** A property that renders its value as text: `content`, `quotes` or a list marker. */
