@@ -241,9 +241,10 @@ def test_a_form_bodys_token_stands_in_for_the_header_and_a_json_bodys_does_not(w
 
 
 def test_the_header_wins_when_a_form_body_carries_a_token_too(wired):
-    """The fake reads one credential, the header's when sent, so a wrong header is refused whatever the body says."""
+    """A header that is sent, even empty, is the credential read, so a body token never rescues it."""
     body = urlencode({"token": TOKEN, "channel": CHANNEL, "text": "x"}).encode()
     assert post(wired, {**FORM, "authorization": "Bearer xoxb-not-the-bots"}, body)["error"] == "invalid_auth"
+    assert post(wired, {**FORM, "authorization": ""}, body)["error"] == "not_authed"
     wrong = urlencode({"token": "xoxb-not-the-bots", "channel": CHANNEL, "text": "x"}).encode()
     assert post(wired, {**FORM, **BEARER}, wrong)["ok"] is True
 

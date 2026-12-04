@@ -70,9 +70,10 @@ class Slack:
     def answer(self, call: Call) -> Answer:
         """Answer one request, one at a time, so the log's order is the order the store changed."""
         fields, in_form = _arguments(call)
-        # The fake reads one credential: the header's when there is one, else a form body's `token` parameter.
+        # One credential is read: the header's when sent, even empty, else a form body's `token` parameter.
         # Slack's pages do not say which wins, so the header is the fake's own choice, as `slack.md` says.
-        sent = call.headers.get("authorization") or (f"Bearer {in_form}" if in_form else "")
+        header = call.headers.get("authorization")
+        sent = header if header is not None else (f"Bearer {in_form}" if in_form else "")
         authorized = sent == f"Bearer {self._token}"
         with self._lock:
             if call.host != "slack.com":
