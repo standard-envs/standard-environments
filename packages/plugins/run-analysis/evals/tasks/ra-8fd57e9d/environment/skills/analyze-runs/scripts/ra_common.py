@@ -82,7 +82,7 @@ def shared_file(component: str, name: str) -> str:
     for path in (baked, checkout):
         if path.is_file():
             return path.read_text(encoding="utf-8")
-    raise FileNotFoundError(f"shared file {component}/{name} is neither baked at {baked} nor at {checkout}")
+    raise Fatal(f"shared file {component}/{name} is neither baked at {baked} nor at {checkout}")
 
 
 #: Each Task QA key's line in the shared METHOD.md and the heading or lead line of the section it must
@@ -109,7 +109,13 @@ METHOD_LINES = {
 #: above reads is refused, never dropped.
 KEY_LINE_SHAPE = re.compile(r"^ {0,3}(?:- \*\*Tier\b|\| [^|]*\(`[^`]*`\) \||- `[^`]*`)", re.M)
 #: A Markdown code fence: up to three spaces in, then three or more backticks or tildes.
+# Review (a fence nested 4+ spaces in a list item is read as prose) does not hold: its lines sit 4+ spaces
+# in too, past the 3 that every key pattern, KEY_LINE_SHAPE and HEADING allow, so none is read or demoted.
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+#: A Setext underline: up to three spaces in, then only `=` (level 1) or only `-` (level 2).
+SETEXT = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
+#: A line no Setext title can end on: blank, an ATX heading, a list item, a quote or a table row.
+NOT_TITLE = re.compile(r"^[ \t]*$|^ {0,3}(?:#|[-*+][ \t]|\d+[.)][ \t]|>|\|)")
 
 
 def in_fence(lines: list[str]) -> list[bool]:
@@ -123,6 +129,24 @@ def in_fence(lines: list[str]) -> list[bool]:
             fence = ""
         elif not fence and mark:
             fence = mark.group(1)
+    return out
+
+
+def atx(lines: list[str]) -> list[str]:
+    """*lines* with each Setext heading (a paragraph over `=` or `-`) as the ATX heading of its level; a rule
+    after a list item, blank line or heading, and fenced code, stay as they are."""
+    out: list[str] = []
+    prose: list[bool] = []
+    for line, code in zip(lines, in_fence(lines), strict=True):
+        if not code and (underline := SETEXT.match(line)) and prose and prose[-1]:
+            start = len(prose)
+            while start and prose[start - 1]:
+                start -= 1
+            title = " ".join(part.strip() for part in out[start:])
+            out[start:], prose[start:] = [f"{'#' if underline.group(1)[0] == '=' else '##'} {title}"], [False]
+            continue
+        out.append(line)
+        prose.append(not code and not NOT_TITLE.match(line))
     return out
 
 
@@ -142,7 +166,7 @@ def method_section(text: str, heading: str | None) -> tuple[int, str]:
 def diagnosis() -> dict[str, Any]:
     """The Task QA keys (issue #2341) read from the shared METHOD.md, which alone states them, for ra_check; refused
     when a kind is missing, a key repeats or goes unread, rule 2 names no rating, or the gap bands do not join."""
-    lines = shared_file("failure-analysis", "METHOD.md").split("\n")
+    lines = atx(shared_file("failure-analysis", "METHOD.md").split("\n"))
     text = "\n".join("" if code else line for line, code in zip(lines, in_fence(lines), strict=True))
     found: dict[str, list[Any]] = {}
     read: set[int] = set()
@@ -173,6 +197,9 @@ def diagnosis() -> dict[str, Any]:
     scale = [float(found["pass_line"][0]), *(cutoff for cutoff in cutoffs if cutoff != math.inf)]
     if outside := [value for value in scale if not 0 <= value <= 1]:
         raise Fatal(f"METHOD.md's pass line or rating cutoffs {outside} fall outside the 0-1 score scale")
+    line = found["pass_line"][0]
+    if stray := sorted(set(re.findall(r"\b(?:at or below|score (?:is )?above) (\d\.\d+)", text)) - {line}):
+        raise Fatal(f"METHOD.md's rules restate the pass line as {stray}, not {line}, so brief and check differ")
     if "1" not in {number for number, *_ in found["tiers"]}:
         raise Fatal("METHOD.md states no Tier 1, though every task must fail on one")
     if any(low >= high for low, high in zip(cutoffs, cutoffs[1:], strict=False)):

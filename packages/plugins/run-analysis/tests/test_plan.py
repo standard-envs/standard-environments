@@ -416,10 +416,29 @@ def test_brief_examples_record_a_failure_tier_or_an_issue_and_recommend_no_chang
 
 def test_a_missing_shared_file_names_where_the_skill_bakes_it(tmp_path, monkeypatch):
     """A packed skill missing its shared component says the baked copy is absent, not
-    only that a checkout path outside the skill is."""
+    only that a checkout path outside the skill is; a `Fatal`, so each step exits 2 with one line."""
     monkeypatch.setattr(ra_common, "PLUGIN_ROOT", tmp_path / "skills" / "analyze-runs")
-    with pytest.raises(FileNotFoundError, match="analyze-runs/failure-analysis/METHOD.md"):
+    with pytest.raises(ra_common.Fatal, match="analyze-runs/failure-analysis/METHOD.md"):
         ra_common.shared_file("failure-analysis", "METHOD.md")
+
+
+def test_a_pass_line_the_rules_restate_differently_is_refused(monkeypatch):
+    """Rules 1 and 2 restate the pass line in prose, so moving it in one place only splits brief and check."""
+    edited_method(monkeypatch, "The pass line is 0.60", "The pass line is 0.70")
+    with pytest.raises(ra_common.Fatal, match=r"\['0.60'\]"):
+        ra_common.diagnosis()
+
+
+def test_a_setext_heading_ends_the_section_above_it(monkeypatch):
+    """A tier row under an underlined heading after the tier list is outside that list, so it is refused."""
+    tier_3 = next(
+        line
+        for line in ra_common.shared_file("failure-analysis", "METHOD.md").split("\n")
+        if line.startswith("- **Tier 3:")
+    )
+    edited_method(monkeypatch, f"{tier_3}\n", f"{tier_3}\n\nAppendix\n--------\n\n- **Tier 4: More** (extra).\n")
+    with pytest.raises(ra_common.Fatal, match="Tier 4"):
+        ra_common.diagnosis()
 
 
 def test_a_packed_skill_reads_its_baked_shared_file(tmp_path, monkeypatch):

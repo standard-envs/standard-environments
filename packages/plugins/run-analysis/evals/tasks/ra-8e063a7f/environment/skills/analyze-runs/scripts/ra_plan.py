@@ -323,32 +323,19 @@ def diagnosis_slots(registry: dict[str, Any]) -> dict[str, str]:
 
 #: An ATX heading: up to three spaces in, one to six `#`, then a space or the line's end.
 HEADING = re.compile(r"^( {0,3})(#{1,6})(?:[ \t]|$)")
-#: A Setext underline: up to three spaces in, then only `=` (level 1) or only `-` (level 2).
-SETEXT = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
-#: A line no Setext title can end on: blank, an ATX heading, a list item, a quote or a table row.
-NOT_TITLE = re.compile(r"^[ \t]*$|^ {0,3}(?:#|[-*+][ \t]|\d+[.)][ \t]|>|\|)")
 
 
 def demoted(lines: list[str]) -> list[str]:
     """*lines* with each heading one level deeper (ATX refused at level 6, Setext rewritten as ATX); fenced
     code is kept, and a block closes only on a fence of its own character at least as long as its opener."""
-    out: list[str] = []
-    prose: list[bool] = []
+    lines = ra_common.atx(lines)
+    out = []
     for line, code in zip(lines, ra_common.in_fence(lines), strict=True):
-        if not code and (underline := SETEXT.match(line)) and prose and prose[-1]:
-            start = len(prose)
-            while start and prose[start - 1]:
-                start -= 1
-            title = " ".join(part.strip() for part in out[start:])
-            level = 2 if underline.group(1)[0] == "=" else 3
-            out[start:], prose[start:] = [f"{'#' * level} {title}"], [False]
-            continue
         if not code and (heading := HEADING.match(line)):
             if len(heading.group(2)) == 6:
                 raise ra_common.Fatal(f"METHOD.md heading {line.strip()!r} is level 6 and cannot nest under the brief")
             line = f"{heading.group(1)}#{line[heading.end(1) :]}"
         out.append(line)
-        prose.append(not code and not NOT_TITLE.match(line))
     return out
 
 

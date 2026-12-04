@@ -1198,6 +1198,10 @@ async def _revised_prose(
 ) -> None:
     """Lay the run's stored copies of the editable prose over *fresh*: a Prompts
     revision changes only those, so the check reads what the agent ran, code as is."""
+    # Review (fall back to the image's METHOD.md when the stored one is unreadable)
+    # does not hold: the check holds the method the agent ran, so a revision ra_check
+    # cannot read is refused with a message naming the line, never checked against
+    # a method the agent did not run.
     editable = {f"{skill[1]}/{path}" for path in found.skill.editable}
     if not editable:
         return
