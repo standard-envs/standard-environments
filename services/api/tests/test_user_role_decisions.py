@@ -284,6 +284,6 @@ async def test_crossing_the_admin_line_refreshes_canonical_counts(
     assert refreshed == [crossing.user_id]
     assert staying.role is Role.DEV
     demoted = _user(Role.ADMIN)
-    await set_role(_Session(demoted), "account-2", Role.LAB)
-    assert refreshed == [crossing.user_id, "account-2"]
+    await set_role(_Session(demoted), demoted.user_id, Role.LAB)
+    assert refreshed == [crossing.user_id, demoted.user_id]
     assert demoted.role is Role.LAB
