@@ -100,6 +100,8 @@ const FOLDS: Record<"sum" | "median" | "total", Fold> = {
     const middle = sorted.length >> 1;
     return sorted.length ? (sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2) : null;
   },
+  // Review finding (PR 3412, a task with one of input and output understates the total) does not hold: All's `usage_totals` adds only
+  // the tasks with both, as this does, and no production trial records one without the other (analyze_stats.py, 2026-11-02).
   total: /** Input plus output on the tasks with both. */ ([given, made]) => {
     const both = [...given].filter(/** Whether *task* has an output mean too. */ ([task]) => made.has(task));
     return both.length ? both.reduce(/** Add *task*'s input and output. */ (sum, [task, mean]) => sum + mean + made.get(task)!, 0) : null;
@@ -302,13 +304,15 @@ function barTile(doc: Document, title: string, measures: Measure[], pen: CanvasR
      *  whose measures has a figure hides, and one whose chart cannot draw shows its table instead. Returns whether it drew. */
     draw(t: Tokens, sources: Sources, again: () => void): boolean {
       picker?.sync(measure.key, sources, again);
+      /** Whether *each* has arrived with no figure. */
+      const bare = (each: Measure): boolean => each.read(sources) !== null && !barRows(each, sources).length;
       // Under a picked term the shown measure's parts come one by one; the bars drawn for that measure stay until they arrive, so a pick never collapses the tile.
-      const waiting = sources.term && !picker ? measure.parts.filter(/** Whether *part* has not arrived. */ part => sources.byTasks[part] === undefined) : [];
-      waiting.forEach(ask);
-      // A tile hides once every measure is known to have no figure; a pending part may yet have some, but the writer gives every
-      // measure a chunk (`_by_task`), so one part with no rows means the listing has none.
-      const unwritten = sources.term !== null && Object.values(sources.byTasks).includes(null);
-      node.hidden = picker ? !picker.arrived() : unwritten || measures.every(/** Whether *each* has arrived with no figure. */ each => each.read(sources) !== null && !barRows(each, sources).length);
+      // Once it arrives with no figure the tile's other measures are asked for too, so the tile hides only when each of its own has none.
+      const pending = /** Whether *part* has not arrived. */ (part: string): boolean => sources.byTasks[part] === undefined;
+      const waiting = sources.term && !picker ? measure.parts.filter(pending) : [];
+      const others = sources.term && !picker && bare(measure) ? measures.flatMap(/** *each*'s parts. */ each => each.parts).filter(pending) : [];
+      new Set([...waiting, ...others]).forEach(ask);
+      node.hidden = picker ? !picker.arrived() : measures.every(bare);
       if (node.hidden) return true;
       // The (i) is the app card's: a fixed key, or else the picked measure's.
       info.show(about ?? measure.key, about ? title : measure.button);
