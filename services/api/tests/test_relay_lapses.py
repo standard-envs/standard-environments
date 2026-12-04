@@ -780,10 +780,13 @@ class _RaisingJudge:
 class _CertifyProxy:
     """A gateway that issues one key and records when that key is revoked."""
 
-    def __init__(self, *, revoke_error: bool = False) -> None:
-        """Start with no minted or revoked key. *revoke_error* fails the revoke."""
+    def __init__(
+        self, *, revoke_error: bool = False, revoke_raises: BaseException | None = None
+    ) -> None:
+        """Start with no minted key. *revoke_error* is the gateway failure."""
         self.base_url = "https://gateway.invalid"
         self.revoke_error = revoke_error
+        self.revoke_raises = revoke_raises
         self.minted: list[dict[str, Any]] = []
         self.revoked: list[str] = []
 
@@ -801,6 +804,8 @@ class _CertifyProxy:
         self.revoked.append(token_id)
         if self.revoke_error:
             raise LiteLlmProxyError("made-up revoke failure")
+        if self.revoke_raises is not None:
+            raise self.revoke_raises
 
 
 class _SamplingProxy:
@@ -1905,6 +1910,27 @@ async def test_a_revoke_error_still_records_the_certification(
     assert proxy.revoked == ["made-up-token"]
 
 
+async def test_an_unexpected_revoke_error_leaves_the_mark_unrecorded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A revoke error other than the gateway's escapes, and no mark is stored."""
+    model = _model(judge_certified_at=None)
+    endpoint = _public_endpoint()
+    endpoint.models = [model]
+    proxy: Any = _CertifyProxy(revoke_raises=RuntimeError("made-up revoke crash"))
+    _freeze(monkeypatch, _MOMENT)
+    with pytest.raises(RuntimeError, match="made-up revoke crash"):
+        await endpoints.certify_endpoint_judge(
+            endpoint_session(),
+            proxy,
+            endpoint,
+            gateway_alias_value=model.gateway_alias,
+            transport=_PassingJudge(),
+        )
+    assert model.judge_certified_at is None
+    assert proxy.revoked == ["made-up-token"]
+
+
 async def test_certify_refuses_when_the_gateway_is_unconfigured() -> None:
     """No gateway means no key is minted and an existing mark stays."""
     model = _model(judge_certified_at=_MOMENT, judge_certification_reason="held")
@@ -1947,6 +1973,8 @@ async def test_certify_refuses_an_unknown_gguf_build() -> None:
 
 async def test_two_fact_fence_bumps_add() -> None:
     """Two increments of one are two, so a second bump cannot hide as one."""
+    # Review note, shown invalid: AskedSession is the code under test.
+    # A last-write recorder reports 1, so == 1 would hide a second bump.
     session = endpoint_session()
     statement = sa.update(ModelEndpoint).values(
         studio_loaded_facts_version=ModelEndpoint.studio_loaded_facts_version + 1
@@ -2109,6 +2137,8 @@ async def test_a_changed_sampling_is_stored_and_clears_certification() -> None:
 
 async def test_a_changed_sampling_is_registered_on_the_gateway() -> None:
     """A new sampling value is written onto the gateway deployment."""
+    # Review note, shown invalid: an unconfigured gateway is already covered.
+    # test_a_changed_sampling_is_stored_and_clears_certification passes proxy None.
     model = _model(sampling={"temperature": 0.1})
     endpoint = _public_endpoint()
     endpoint.models = [model]
