@@ -24,12 +24,9 @@ resurrect the subrole system it exists to delete.
 from __future__ import annotations
 
 import asyncio
-import functools
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Annotated, Final, cast
 from uuid import UUID
 
@@ -45,7 +42,7 @@ from ge_api.services.blog_drafts import DRAFT_ROLES
 from ge_api.services.cli_evidence_storage import build_private_evidence_storage
 from ge_api.services.harness_registry_rows import (
     PostgresRegistrySnapshots,
-    StoredRegistry,
+    admitted_registry,
 )
 from ge_api.services.job_logs import (
     lane_output_storage_for,
@@ -63,25 +60,11 @@ from ge_core.adapters.model_catalogs import (
 )
 from ge_core.config import IdentityBackend, Settings, get_settings
 from ge_core.github_app import GithubApp
-from ge_core.harbor.harness_registry import (
-    HarnessRegistryView,
-    build_harness_registry,
-    current_harness_registry,
-    gateway_smoke_proofs_digest,
-    harness_registry_source_key,
-    stale_harness_registry,
-)
+from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.ports.identity import Capability, Principal, Role, people_owner
 from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
-
-HARNESS_REGISTRY_RETRY_SECONDS: Final[float] = 30.0
-
-
-def _utcnow() -> datetime:
-    """The wall clock a stored registry's retry wait is measured on."""
-    return datetime.now(UTC)
 
 
 async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
@@ -208,82 +191,14 @@ def _harness_registry_refresh_lock(request: Request) -> asyncio.Lock:
     return cast(asyncio.Lock, lock)
 
 
-@functools.cache
-def _harness_registry_identity(seed: Path | None) -> tuple[str, str | None]:
-    """This image's registry key and proof digest: both fixed for the process,
-    since the proof ledger is the one the image ships."""
-    digest = gateway_smoke_proofs_digest(None, seed)
-    return harness_registry_source_key(digest), digest
-
-
-def _retained_view(stored: StoredRegistry) -> HarnessRegistryView:
-    """What a stored row says while no rebuild of it is due or possible."""
-    if stored.snapshot is not None:
-        return HarnessRegistryView.from_snapshot(stored.snapshot)
-    return HarnessRegistryView.unavailable(stored.error or "registry never built")
-
-
-def _admissible(
-    stored: StoredRegistry | None, proofs_digest: str | None, now: datetime
-) -> HarnessRegistryView | None:
-    """The stored view when no rebuild is due: a current snapshot, or the result
-    of a failed build still inside its retry wait."""
-    if stored is None:
-        return None
-    current = current_harness_registry(
-        stored.snapshot, now=now, smoke_proofs_digest=proofs_digest
-    )
-    if current is not None:
-        return HarnessRegistryView.from_snapshot(current)
-    failed = stored.snapshot is None or stored.snapshot.get("freshness") == "stale"
-    waiting = now - stored.attempted_at < timedelta(
-        seconds=HARNESS_REGISTRY_RETRY_SECONDS
-    )
-    return _retained_view(stored) if failed and waiting else None
-
-
 async def get_harness_registry(request: Request) -> HarnessRegistryView:
-    """This image's registry row, rebuilt off the event loop once it expires; one
-    rebuild per process at a time, and every replica reads the row (SN-U13)."""
-    seed = get_settings().registry.smoke_proof_seed
-    try:
-        key, proofs_digest = await asyncio.to_thread(_harness_registry_identity, seed)
-    except Exception as exc:  # noqa: BLE001 -- no key to keep a row under
-        logger.warning(
-            "harness registry has no identity: %s: %s", type(exc).__name__, exc
-        )
-        return HarnessRegistryView.unavailable(f"{type(exc).__name__}: {exc}")
-    store = _harness_registry_snapshots(request)
-    stored = await store.load(key)
-    if (view := _admissible(stored, proofs_digest, _utcnow())) is not None:
-        return view
-    lock = _harness_registry_refresh_lock(request)
-    if stored is not None and lock.locked():
-        return _retained_view(stored)
-
-    async with lock:
-        stored = await store.load(key)
-        now = _utcnow()
-        if (view := _admissible(stored, proofs_digest, now)) is not None:
-            return view
-        try:
-            snapshot = await asyncio.to_thread(
-                build_harness_registry,
-                smoke_proof_path=None,
-                seed_proof_path=seed,
-                now=now,
-            )
-        except Exception as exc:
-            logger.exception("harness registry unavailable")
-            error = f"{type(exc).__name__}: {exc}"
-            if stored is None or stored.snapshot is None:
-                await store.save(key, None, error, attempted_at=now)
-                return HarnessRegistryView.unavailable(error)
-            stale = stale_harness_registry(stored.snapshot, error, now=now)
-            await store.save(key, stale, None, attempted_at=now)
-            return HarnessRegistryView.from_snapshot(stale, error=error)
-        await store.save(key, snapshot, None, attempted_at=now)
-        return HarnessRegistryView.from_snapshot(snapshot)
+    """This image's registry row as `admitted_registry` answers, over the app's
+    store and its one-rebuild-at-a-time lock."""
+    return await admitted_registry(
+        _harness_registry_snapshots(request),
+        _harness_registry_refresh_lock(request),
+        get_settings().registry.smoke_proof_seed,
+    )
 
 
 async def get_current_user(request: Request) -> Principal:

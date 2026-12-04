@@ -3,16 +3,32 @@ per image, read and overwritten in short transactions by every API replica."""
 
 from __future__ import annotations
 
+import asyncio
+import functools
+import logging
 from dataclasses import dataclass
-from datetime import datetime, timedelta
-from typing import Any
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any, Final
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import HarnessRegistrySnapshot
-from ge_core.harbor.harness_registry import MAX_SNAPSHOT_AGE_SECONDS
+from ge_core.harbor.harness_registry import (
+    MAX_SNAPSHOT_AGE_SECONDS,
+    HarnessRegistryView,
+    build_harness_registry,
+    current_harness_registry,
+    gateway_smoke_proofs_digest,
+    harness_registry_source_key,
+    stale_harness_registry,
+)
+
+logger = logging.getLogger(__name__)
+
+HARNESS_REGISTRY_RETRY_SECONDS: Final[float] = 30.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,3 +80,85 @@ class PostgresRegistrySnapshots:
                     HarnessRegistrySnapshot.attempted_at < expired,
                 )
             )
+
+
+@functools.cache
+def registry_identity(seed: Path | None) -> tuple[str, str | None]:
+    """This image's registry key and proof digest: both fixed for the process,
+    since the proof ledger is the one the image ships."""
+    digest = gateway_smoke_proofs_digest(None, seed)
+    return harness_registry_source_key(digest), digest
+
+
+def retained_view(stored: StoredRegistry) -> HarnessRegistryView:
+    """What a stored row says while no rebuild of it is due or possible."""
+    if stored.snapshot is not None:
+        return HarnessRegistryView.from_snapshot(stored.snapshot)
+    return HarnessRegistryView.unavailable(stored.error or "registry never built")
+
+
+def _utcnow() -> datetime:
+    """The wall clock a stored registry's retry wait is measured on."""
+    return datetime.now(UTC)
+
+
+def _admissible(
+    stored: StoredRegistry | None, proofs_digest: str | None, now: datetime
+) -> HarnessRegistryView | None:
+    """The stored view when no rebuild is due: a current snapshot, or the result
+    of a failed build still inside its retry wait."""
+    if stored is None:
+        return None
+    current = current_harness_registry(
+        stored.snapshot, now=now, smoke_proofs_digest=proofs_digest
+    )
+    if current is not None:
+        return HarnessRegistryView.from_snapshot(current)
+    failed = stored.snapshot is None or stored.snapshot.get("freshness") == "stale"
+    waiting = now - stored.attempted_at < timedelta(
+        seconds=HARNESS_REGISTRY_RETRY_SECONDS
+    )
+    return retained_view(stored) if failed and waiting else None
+
+
+async def admitted_registry(
+    store: PostgresRegistrySnapshots, lock: asyncio.Lock, seed: Path | None
+) -> HarnessRegistryView:
+    """This image's registry row, rebuilt off the event loop once it expires; one
+    rebuild per process at a time, and every replica and worker reads the row."""
+    try:
+        key, proofs_digest = await asyncio.to_thread(registry_identity, seed)
+    except Exception as exc:  # noqa: BLE001 -- no key to keep a row under
+        logger.warning(
+            "harness registry has no identity: %s: %s", type(exc).__name__, exc
+        )
+        return HarnessRegistryView.unavailable(f"{type(exc).__name__}: {exc}")
+    stored = await store.load(key)
+    if (view := _admissible(stored, proofs_digest, _utcnow())) is not None:
+        return view
+    if stored is not None and lock.locked():
+        return retained_view(stored)
+
+    async with lock:
+        stored = await store.load(key)
+        now = _utcnow()
+        if (view := _admissible(stored, proofs_digest, now)) is not None:
+            return view
+        try:
+            snapshot = await asyncio.to_thread(
+                build_harness_registry,
+                smoke_proof_path=None,
+                seed_proof_path=seed,
+                now=now,
+            )
+        except Exception as exc:
+            logger.exception("harness registry unavailable")
+            error = f"{type(exc).__name__}: {exc}"
+            if stored is None or stored.snapshot is None:
+                await store.save(key, None, error, attempted_at=now)
+                return HarnessRegistryView.unavailable(error)
+            stale = stale_harness_registry(stored.snapshot, error, now=now)
+            await store.save(key, stale, None, attempted_at=now)
+            return HarnessRegistryView.from_snapshot(stale, error=error)
+        await store.save(key, snapshot, None, attempted_at=now)
+        return HarnessRegistryView.from_snapshot(snapshot)

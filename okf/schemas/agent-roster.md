@@ -16,6 +16,8 @@ sources:
   - "packages/ge-core/src/ge_core/adapters/direct_openrouter_gateway.py"
   - "services/api/src/ge_api/routers/agents.py"
   - "services/api/src/ge_api/services/agents.py"
+  - "services/api/src/ge_api/services/agent_verdict_rows.py"
+  - "services/api/src/ge_api/db/tables/agent_verdicts.py"
   - "services/api/src/ge_api/services/own_key_catalogs.py"
   - "packages/ge-core/src/ge_core/adapters/litellm_proxy.py"
   - "packages/ge-core/src/ge_core/models/platform_gateway_providers.py"
@@ -383,6 +385,59 @@ Cloud SQL: the deferred list takes 0.27–0.35 s warm and weighs 64 KB, against
 1.1 s and 467 KB for the full roster. Before the CLI lists were stored
 (ADR-0012, 2026-10-02) a codex pick took 5.1 s cold (the CLI run) and 0.61 s warm;
 a codex pick now reads the stored list from `user_cli_models`.
+
+## Stored deferred verdicts (2026-12-03, STA-224)
+
+Every account's deferred roster is also stored, one `agent_verdicts` row per harness and
+context: `trial` is the `defer_models=true` read, and `plugin` is the same read with
+`plugin_picks=true`. Each row holds the REST row exactly as it is sent
+(`model_dump(mode="json", exclude_unset=True)`) and its place in the roster.
+`services/agent_verdict_rows.py` builds them with `list_agent_roster`, using the
+caller's owner-key flag as `may_spend_owner_keys` computes it from `users.role`. It reads
+the OpenRouter list from its stored `platform_catalogs` row. It reads the registry through
+`admitted_registry` (`services/harness_registry_rows.py`), the read `GET /agents` uses too,
+so a row past its 24 hours is rebuilt and saved before any verdict reads it. Nothing reads
+the stored verdicts yet: `GET /agents` still answers, and publishing them is STA-228's.
+
+A viewer is rebuilt when its `agent_verdict_viewers.dirty_version` is set, by triggers
+from migration `df449a680077`:
+
+- for the owner: `users.role`, and `user_credentials` and `model_endpoints` on insert,
+  delete or a change to a column the deferred read uses;
+- through the endpoint's owner: `endpoint_models`;
+- for every viewer: OpenRouter's `platform_catalogs` row on insert, delete or a change of
+  `endpoint` or `models`, and a `harness_registry_snapshots` insert or a change of `error`
+  or of `snapshot` outside its `generated_at`.
+
+The OpenRouter row is written at each worker start, on the admin Refresh, and by a launch
+once the stored list is past `PRICE_MAX_AGE` (24 hours). A refresh of an unchanged list
+stores equal JSON, because each price's time is dropped when it is the row's time, so it
+marks no one. The API's next read after `MAX_SNAPSHOT_AGE_SECONDS` (24 hours) rewrites the
+registry row, and so does the worker's next pass. When the harnesses are the same, the rewrite moves
+only `generated_at`, so it marks no one. Deleting a registry row marks no one either: `save`
+deletes only another image's row, a day after that row's last use.
+
+Only the columns the deferred read uses are watched: a test records every column the read
+touches and fails when one is left out. `last_seen_at` is not watched, because a relay's
+heartbeat lapse writes `status` (`relay_lapses`). The control worker
+(`agent_verdict_rows` in `ge_worker/main.py`) wakes on `queue:agent-verdicts`. For each
+marked viewer it builds the rows, then locks the marker. When the marker changed during
+the build, the viewer is left marked. Otherwise the worker writes only new or changed
+rows, deletes rows for harnesses that are gone, clears the marker, and sets `next_at`.
+`next_at` is the earliest moment a verdict changes with no write: a live endpoint's probe
+ageing out (`live_until`: 30 minutes for a public URL, a day for a relay), a key reaching
+`expires_at`, or a fresh registry reaching `generated_at` plus 24 hours, when the roster
+refuses its routing evidence (`retained_platform_litellm_model`). At `next_at` the viewer
+is marked again. Each pass reads the registry before choosing which viewers to rebuild, so
+a rebuild that changes the row marks every viewer before the pass begins. A failed registry
+build is retried by the next pass, not on a timer of its own.
+
+The migration marks every existing account. At its first pass, each worker process also
+compares a fingerprint of its commit, registry key and the settings the verdicts read with
+`agent_verdict_inputs`, and marks every viewer when the fingerprint differs or cannot be
+named. Measured locally on 2026-12-04 against a seeded viewer (19 credentials, a public
+and a relay endpoint with ten models each, the real 58-harness registry): 116 rows, and
+one full rebuild took 0.14–0.28 s, one with nothing changed 0.15–0.22 s.
 
 ## Credential Choices (2026-09-14)
 

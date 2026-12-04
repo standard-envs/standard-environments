@@ -1,0 +1,140 @@
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/sta-224-agent-verdict-rows"
+  at: "2026-12-04T00:34:35.406083Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both bodies for endpoint_is_live, live_until, CATALOG_FRESH, CATALOG_STALE and 30 minutes; read the one hit (the relay note's regrade refusal at CATALOG_FRESH), which the change leaves as it was. Not otherwise re-read."
+  details: "STA-224: endpoints.py moves endpoint_is_live's probe deadline into live_until (30 min public, a day relay) for the verdict deadline; liveness is unchanged."
+- note: "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md"
+  by: "claude/sta-224-agent-verdict-rows"
+  at: "2026-12-04T00:34:35.406083Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both bodies for endpoint_is_live, live_until, CATALOG_FRESH, CATALOG_STALE and 30 minutes; read the one hit (the relay note's regrade refusal at CATALOG_FRESH), which the change leaves as it was. Not otherwise re-read."
+  details: "STA-224: endpoints.py moves endpoint_is_live's probe deadline into live_until (30 min public, a day relay) for the verdict deadline; liveness is unchanged."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/sta-224-agent-verdict-rows"
+  at: "2026-12-04T00:34:36.910070Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for _harness_registry_identity, _retained_view, registry_identity, retained_view and get_harness_registry; no hit describes the moved helpers. Not otherwise re-read."
+  details: "STA-224: deps.py imports registry_identity and retained_view from harness_registry_rows instead of defining them; get_harness_registry behaves as before."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-224-agent-verdict-rows"
+  at: "2026-12-04T00:34:36.910070Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for _harness_registry_identity, _retained_view, registry_identity, retained_view and get_harness_registry; no hit describes the moved helpers. Not otherwise re-read."
+  details: "STA-224: deps.py imports registry_identity and retained_view from harness_registry_rows instead of defining them; get_harness_registry behaves as before."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-224-agent-verdict-rows"
+  at: "2026-12-04T00:34:36.910070Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for _harness_registry_identity, _retained_view, registry_identity, retained_view and get_harness_registry; no hit describes the moved helpers. Not otherwise re-read."
+  details: "STA-224: deps.py imports registry_identity and retained_view from harness_registry_rows instead of defining them; get_harness_registry behaves as before."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-224-agent-verdict-rows"
+  at: "2026-12-04T00:34:36.910070Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for _harness_registry_identity, _retained_view, registry_identity, retained_view and get_harness_registry; no hit describes the moved helpers. Not otherwise re-read."
+  details: "STA-224: deps.py imports registry_identity and retained_view from harness_registry_rows instead of defining them; get_harness_registry behaves as before."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-224-agent-verdict-rows"
+  at: "2026-12-04T00:34:38.405403Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for registry_identity, retained_view, get_harness_registry, agent_verdict and AgentVerdict; no hit. Not otherwise re-read."
+  details: "STA-224: deps.py imports the two registry helpers from harness_registry_rows; db/tables/__init__.py exports AgentVerdict, AgentVerdictViewer and AgentVerdictInputs."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-224-agent-verdict-rows"
+  at: "2026-12-04T00:34:39.755802Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for agent_verdict and AgentVerdict; no hit. Not otherwise re-read."
+  details: "STA-224: db/tables/__init__.py exports AgentVerdict, AgentVerdictViewer and AgentVerdictInputs; no table these notes describe changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-224-agent-verdict-rows"
+  at: "2026-12-04T00:34:39.755802Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for agent_verdict and AgentVerdict; no hit. Not otherwise re-read."
+  details: "STA-224: db/tables/__init__.py exports AgentVerdict, AgentVerdictViewer and AgentVerdictInputs; no table these notes describe changed."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-224-agent-verdict-rows"
+  at: "2026-12-04T00:34:41.227374Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for roster, agent verdict and agent_verdict; the two campaigns hits are about harness releases and round panels, unrelated. Not otherwise re-read."
+  details: "STA-224: zero-display-sync.md adds one sentence that the deferred roster is stored in agent_verdicts and not published."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-224-agent-verdict-rows"
+  at: "2026-12-04T00:34:41.227374Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for roster, agent verdict and agent_verdict; the two campaigns hits are about harness releases and round panels, unrelated. Not otherwise re-read."
+  details: "STA-224: zero-display-sync.md adds one sentence that the deferred roster is stored in agent_verdicts and not published."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-224-agent-verdict-rows"
+  at: "2026-12-04T00:34:42.722515Z"
+  kind: reread
+  status: pass
+  method: "Read the new section and sentence against agent_verdict_rows.py, tables/agent_verdicts.py, migration df449a680077, the worker loop in ge_worker/main.py and a local migration plus trigger run; the rest of each note was not re-read."
+  details: "STA-224: agent-roster.md gains 'Stored deferred verdicts'; zero-display-sync.md says the deferred roster is stored in agent_verdicts and not published."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-224-agent-verdict-rows"
+  at: "2026-12-04T00:34:42.722515Z"
+  kind: reread
+  status: pass
+  method: "Read the new section and sentence against agent_verdict_rows.py, tables/agent_verdicts.py, migration df449a680077, the worker loop in ge_worker/main.py and a local migration plus trigger run; the rest of each note was not re-read."
+  details: "STA-224: agent-roster.md gains 'Stored deferred verdicts'; zero-display-sync.md says the deferred roster is stored in agent_verdicts and not published."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-224-agent-verdict-rows"
+  at: "2026-12-04T00:57:40.399035Z"
+  kind: reread
+  status: pass
+  method: "Read the SN-U13 paragraph against harness_registry_rows.admitted_registry and deps.get_harness_registry, diffing the moved body against the old deps code (only the signature differs). The rest of the note was not re-read."
+  details: "STA-224: get_harness_registry's admit-or-rebuild moves unchanged into harness_registry_rows.admitted_registry, which the worker's agent verdicts also read; the SN-U13 paragraph says so."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-224-agent-verdict-rows"
+  at: "2026-12-04T00:57:42.085589Z"
+  kind: reread
+  status: pass
+  method: "Read the section against agent_verdict_rows.py, harness_registry_rows.py, platform_catalogs.store_platform_catalog and refresh_stored_catalog, jobs.py's admission priming and worker main, and a scratch-database run of the real write paths. The rest of the note was not re-read."
+  details: "STA-224: 'Stored deferred verdicts' now says the worker reads the registry through admitted_registry, the registry trigger ignores generated_at and deletes, next_at includes the registry's 24 h expiry, and when the OpenRouter and registry rows are written."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/sta-224-agent-verdict-rows"
+  at: "2026-12-04T00:57:43.851794Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for get_harness_registry, admitted_registry, HARNESS_REGISTRY_RETRY_SECONDS, _admissible and registry rebuild; no hit describes the moved code. Not otherwise re-read."
+  details: "STA-224: deps.get_harness_registry now delegates to harness_registry_rows.admitted_registry, the same code moved; HARNESS_REGISTRY_RETRY_SECONDS and _admissible move with it."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-224-agent-verdict-rows"
+  at: "2026-12-04T00:57:43.851794Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for get_harness_registry, admitted_registry, HARNESS_REGISTRY_RETRY_SECONDS, _admissible and registry rebuild; no hit describes the moved code. Not otherwise re-read."
+  details: "STA-224: deps.get_harness_registry now delegates to harness_registry_rows.admitted_registry, the same code moved; HARNESS_REGISTRY_RETRY_SECONDS and _admissible move with it."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-224-agent-verdict-rows"
+  at: "2026-12-04T00:57:43.851794Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for get_harness_registry, admitted_registry, HARNESS_REGISTRY_RETRY_SECONDS, _admissible and registry rebuild; no hit describes the moved code. Not otherwise re-read."
+  details: "STA-224: deps.get_harness_registry now delegates to harness_registry_rows.admitted_registry, the same code moved; HARNESS_REGISTRY_RETRY_SECONDS and _admissible move with it."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-224-agent-verdict-rows"
+  at: "2026-12-04T00:57:43.851794Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for get_harness_registry, admitted_registry, HARNESS_REGISTRY_RETRY_SECONDS, _admissible and registry rebuild; no hit describes the moved code. Not otherwise re-read."
+  details: "STA-224: deps.get_harness_registry now delegates to harness_registry_rows.admitted_registry, the same code moved; HARNESS_REGISTRY_RETRY_SECONDS and _admissible move with it."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-224-agent-verdict-rows"
+  at: "2026-12-04T00:57:43.851794Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for get_harness_registry, admitted_registry, HARNESS_REGISTRY_RETRY_SECONDS, _admissible and registry rebuild; no hit describes the moved code. Not otherwise re-read."
+  details: "STA-224: deps.get_harness_registry now delegates to harness_registry_rows.admitted_registry, the same code moved; HARNESS_REGISTRY_RETRY_SECONDS and _admissible move with it."

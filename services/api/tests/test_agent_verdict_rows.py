@@ -1,0 +1,610 @@
+"""Stored deferred roster verdicts (STA-224): what marks a viewer, how it is written."""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import json
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import ANY, AsyncMock, MagicMock
+from uuid import uuid4
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
+
+from ge_api.db.tables import EndpointModel, ModelEndpoint, UserCredential
+from ge_api.services import agent_verdict_rows as rows_service
+from ge_api.services import agents as agents_service
+from ge_api.services import endpoints as endpoints_service
+from ge_api.services import harness_registry_rows
+from ge_api.services.agent_verdict_rows import (
+    CREDENTIAL_COLUMNS,
+    ENDPOINT_COLUMNS,
+    MODEL_COLUMNS,
+    VerdictReads,
+    VerdictRow,
+    mark_new_deployment,
+    rebuild_agent_verdicts,
+    rebuild_viewer,
+    verdict_changes,
+    verdict_deadline,
+    verdict_trigger_sql,
+    viewer_verdicts,
+)
+from ge_api.services.harness_registry_rows import StoredRegistry, admitted_registry
+from ge_api.testing import InertOpenRouterGateway
+from ge_core.adapters.model_catalogs import build_model_catalog_service
+from ge_core.config import IdentityBackend
+from ge_core.harbor.harness_registry import HarnessRegistryView
+from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
+from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
+from ge_core.ports.identity import Role
+
+MIGRATION = Path(__file__).parents[1] / "migrations/versions/20261203_agent_verdicts.py"
+DEFINITIONS = Path(__file__).parent / "fixtures/native_agent_definitions.json"
+NOW = datetime(2026, 12, 3, 18, tzinfo=UTC)
+NO_REGISTRY = HarnessRegistryView.unavailable("not built in tests")
+
+
+def _settings(*, local: bool = False) -> Any:
+    """The core settings fields a verdict reads, outside a local dev-header stack."""
+    return SimpleNamespace(
+        cheaperinference_byok_enabled=True,
+        harness_versions_enabled=True,
+        is_local_environment=local,
+        identity=SimpleNamespace(backend=IdentityBackend.OIDC),
+    )
+
+
+def _reads() -> VerdictReads:
+    """Deployment reads with no network: an inert OpenRouter gateway, no registry."""
+    return VerdictReads(
+        catalogs=build_model_catalog_service(InertOpenRouterGateway()),
+        registry=HarnessRegistryView.unavailable("not built in tests"),
+        settings=_settings(),
+        model_catalogs=(),
+        gateway_available=True,
+    )
+
+
+def _credential(provider: CredentialProvider, kind: CredentialKind, age: int) -> Any:
+    """A live credential row as the vault stores it."""
+    return UserCredential(
+        credential_id=uuid4(),
+        user_id="viewer",
+        provider=provider,
+        kind=kind,
+        label=f"{provider.value} {kind.value}",
+        secret_ref=f"ref-{age}",
+        fingerprint="fp",
+        hint="…abcd",
+        is_default=False,
+        created_at=NOW - timedelta(days=age),
+        last_used_at=None,
+        expires_at=None,
+        revoked_at=None,
+    )
+
+
+def _endpoint(
+    access: EndpointAccess, probed: timedelta, *, at: datetime = NOW, **overrides: Any
+) -> Any:
+    """A connected endpoint probed *probed* before *at*, holding one listed model."""
+    endpoint = ModelEndpoint(
+        **{
+            "endpoint_id": uuid4(),
+            "user_id": "viewer",
+            "label": "box",
+            "access": access,
+            "status": EndpointStatus.CONNECTED,
+            "last_probe_at": at - probed,
+            "last_seen_at": at,
+            "revoked_at": None,
+            **overrides,
+        }
+    )
+    endpoint.models = [
+        EndpointModel(
+            endpoint_id=endpoint.endpoint_id,
+            model_id="m",
+            gateway_alias="self-hosted/m",
+            display_name="M",
+            disappeared_at=None,
+        )
+    ]
+    return endpoint
+
+
+def _native_definitions() -> tuple[NativeAgentDefinition, ...]:
+    """Every native harness as Harbor discovery listed it on 2026-12-04, without
+    its opaque model connection, so the test needs no Harbor import."""
+    return tuple(
+        NativeAgentDefinition(
+            name=row["name"],
+            credential_provider=(
+                CredentialProvider(row["credential_provider"])
+                if row["credential_provider"]
+                else None
+            ),
+            credential_kinds=tuple(CredentialKind(k) for k in row["credential_kinds"]),
+            model_catalog_state=ModelCatalogState(row["model_catalog_state"]),
+            error=row["error"],
+            discovery_fallback=row["discovery_fallback"],
+        )
+        for row in json.loads(DEFINITIONS.read_text())
+    )
+
+
+class _ReadsOnly:
+    """The session surface a deferred roster touches without a database."""
+
+    async def refresh(self, _row: object) -> None:
+        """A revocation re-check that finds the row unchanged."""
+
+
+async def test_every_column_a_deferred_verdict_reads_is_watched(monkeypatch) -> None:
+    """A read of a new column must add it to the triggers, or its rows go stale."""
+    read: dict[str, set[str]] = {}
+    for table in (UserCredential, ModelEndpoint, EndpointModel):
+        keys = {column.key for column in sa.inspect(table).column_attrs}
+        original = table.__getattribute__
+
+        def recording(self, name, *, _keys=keys, _original=original, _table=table):
+            """Note each mapped column the roster reads, then read it."""
+            if name in _keys:
+                read.setdefault(_table.__tablename__, set()).add(name)
+            return _original(self, name)
+
+        monkeypatch.setattr(table, "__getattribute__", recording)
+    credentials = [
+        _credential(CredentialProvider.OPENROUTER, CredentialKind.API_KEY, 1),
+        _credential(CredentialProvider.ANTHROPIC, CredentialKind.OAUTH_SUBSCRIPTION, 2),
+        _credential(CredentialProvider.ANTHROPIC, CredentialKind.API_KEY, 3),
+        _credential(CredentialProvider.OPENAI, CredentialKind.API_KEY, 4),
+        _credential(CredentialProvider.CHEAPERINFERENCE, CredentialKind.API_KEY, 5),
+    ]
+    # `endpoint_catalog` reads the wall clock, so these are live now.
+    now = datetime.now(UTC)
+    endpoints = [
+        _endpoint(EndpointAccess.PUBLIC_URL, timedelta(minutes=5), at=now),
+        _endpoint(EndpointAccess.RELAY, timedelta(hours=2), at=now),
+    ]
+
+    async def held_credentials(_session, *, user_id, include_revoked=False):
+        """The viewer's live credentials."""
+        return credentials
+
+    async def held_endpoints(_session, *, user_id):
+        """The viewer's endpoints."""
+        return endpoints
+
+    monkeypatch.setattr(agents_service, "list_credentials", held_credentials)
+    monkeypatch.setattr(endpoints_service, "list_endpoints", held_endpoints)
+    # Definitions and launch options come from Harbor's classes and read no row.
+    monkeypatch.setattr(agents_service, "native_agent_definitions", _native_definitions)
+    monkeypatch.setattr(agents_service, "user_facing_launch_options", lambda _name: ())
+
+    await viewer_verdicts(_ReadsOnly(), _reads(), "viewer", Role.CONTRIBUTOR)
+
+    # Keys never change in place; insert and delete cover them. A relay's heartbeat
+    # stays out: `relay_lapses` stores a lapse as a status write.
+    unwatched = {
+        "user_credentials": read["user_credentials"] - {"credential_id"},
+        "model_endpoints": read["model_endpoints"] - {"endpoint_id", "last_seen_at"},
+        "endpoint_models": read["endpoint_models"],
+    }
+    assert unwatched["user_credentials"] <= set(CREDENTIAL_COLUMNS)
+    assert unwatched["model_endpoints"] <= set(ENDPOINT_COLUMNS)
+    assert unwatched["endpoint_models"] <= set(MODEL_COLUMNS)
+    assert "last_used_at" in read["user_credentials"]
+    assert "last_probe_at" in read["model_endpoints"]
+
+
+async def test_both_contexts_read_the_roster_as_the_router_does(monkeypatch) -> None:
+    """Trial then plugin, deferred, each row dumped as `GET /agents` sends it."""
+    calls: list[dict[str, Any]] = []
+    self_hosted = object()
+
+    async def roster(_session, **kwargs):
+        """Two harnesses, each dumping the arguments it was serialised with."""
+        calls.append(kwargs)
+        return [
+            SimpleNamespace(name=name, model_dump=lambda **dump: {"dump": dump})
+            for name in ("aider", "codex")
+        ]
+
+    async def catalog(_session, *, user_id):
+        """The viewer's self-hosted models."""
+        return self_hosted
+
+    monkeypatch.setattr(rows_service, "list_agent_roster", roster)
+    monkeypatch.setattr(rows_service, "endpoint_catalog", catalog)
+    reads = _reads()
+
+    built = await viewer_verdicts(object(), reads, "viewer", Role.CONTRIBUTOR)
+    await viewer_verdicts(object(), reads, "owner", Role.ADMIN)
+
+    assert [(call["plugin_picks"], call["user_id"]) for call in calls] == [
+        (False, "viewer"),
+        (True, "viewer"),
+        (False, "owner"),
+        (True, "owner"),
+    ]
+    assert {call["include_models"] for call in calls} == {False}
+    assert [call["owner_keys_routes"] for call in calls] == [False, False, True, True]
+    assert {id(call["self_hosted_catalog"]) for call in calls} == {id(self_hosted)}
+    assert {call["platform_gateway_available"] for call in calls} == {True}
+    assert built == [
+        VerdictRow(
+            "trial", "aider", 0, {"dump": {"mode": "json", "exclude_unset": True}}
+        ),
+        VerdictRow(
+            "trial", "codex", 1, {"dump": {"mode": "json", "exclude_unset": True}}
+        ),
+        VerdictRow(
+            "plugin", "aider", 0, {"dump": {"mode": "json", "exclude_unset": True}}
+        ),
+        VerdictRow(
+            "plugin", "codex", 1, {"dump": {"mode": "json", "exclude_unset": True}}
+        ),
+    ]
+
+
+def test_only_new_or_changed_rows_are_written_and_gone_harnesses_dropped() -> None:
+    """An unchanged verdict is never rewritten, so a rebuild sends Zero no row."""
+    stored = {
+        ("trial", "aider"): (0, {"state": "available"}),
+        ("trial", "codex"): (1, {"state": "available"}),
+        ("plugin", "gone"): (0, {"state": "unavailable"}),
+    }
+    built = [
+        VerdictRow("trial", "aider", 0, {"state": "available"}),
+        VerdictRow("trial", "codex", 1, {"state": "unavailable"}),
+        VerdictRow("trial", "goose", 2, {"state": "available"}),
+    ]
+
+    upserts, gone = verdict_changes(stored, built)
+
+    assert [row.harness for row in upserts] == ["codex", "goose"]
+    assert gone == [("plugin", "gone")]
+
+
+def test_a_moved_row_is_rewritten_even_with_the_same_verdict() -> None:
+    """Roster order is part of what REST sends."""
+    upserts, gone = verdict_changes(
+        {("trial", "aider"): (1, {"state": "available"})},
+        [VerdictRow("trial", "aider", 0, {"state": "available"})],
+    )
+
+    assert [row.position for row in upserts] == [0]
+    assert gone == []
+
+
+def test_the_deadline_is_the_earliest_live_probe_or_key_expiry() -> None:
+    """Public probes count 30 minutes, relay probes a day, stale or revoked ones not."""
+    public = _endpoint(EndpointAccess.PUBLIC_URL, timedelta(minutes=10))
+    relay = _endpoint(EndpointAccess.RELAY, timedelta(hours=1))
+    stale = _endpoint(EndpointAccess.PUBLIC_URL, timedelta(minutes=40))
+    revoked = _endpoint(EndpointAccess.PUBLIC_URL, timedelta(minutes=1), revoked_at=NOW)
+    key = _credential(CredentialProvider.OPENROUTER, CredentialKind.API_KEY, 1)
+    key.expires_at = NOW + timedelta(minutes=5)
+    lapsed = _credential(CredentialProvider.OPENAI, CredentialKind.API_KEY, 2)
+    lapsed.expires_at = NOW - timedelta(minutes=5)
+
+    assert verdict_deadline(
+        [], [public, relay, stale, revoked], NO_REGISTRY, NOW
+    ) == NOW + timedelta(minutes=20)
+    assert verdict_deadline(
+        [key, lapsed], [public], NO_REGISTRY, NOW
+    ) == NOW + timedelta(minutes=5)
+    assert verdict_deadline([lapsed], [relay], NO_REGISTRY, NOW) == NOW + timedelta(
+        hours=23
+    )
+    assert verdict_deadline([lapsed], [stale, revoked], NO_REGISTRY, NOW) is None
+
+
+def test_a_fresh_registry_ends_its_verdicts_when_its_evidence_expires() -> None:
+    """The roster refuses routing evidence a day old, so that moment joins the
+    deadline; a stale registry, or one already past it, adds nothing."""
+    relay = _endpoint(EndpointAccess.RELAY, timedelta(hours=1))
+
+    def registry(freshness: str, age: timedelta) -> HarnessRegistryView:
+        """A registry built *age* ago."""
+        return HarnessRegistryView(rows=(), freshness=freshness, generated_at=NOW - age)
+
+    fresh = registry("fresh", timedelta(hours=23))
+    assert verdict_deadline([], [relay], fresh, NOW) == NOW + timedelta(hours=1)
+    assert verdict_deadline([], [], registry("stale", timedelta(hours=23)), NOW) is None
+    assert verdict_deadline([], [], registry("fresh", timedelta(hours=25)), NOW) is None
+
+
+def test_a_registry_rebuild_of_the_same_harnesses_marks_no_viewer() -> None:
+    """Its daily rebuild moves only `generated_at`, and its row's delete drops
+    another image's row, so neither re-marks every viewer."""
+    registry = [
+        statement
+        for statement in verdict_trigger_sql()
+        if " ON harness_registry_snapshots " in statement
+    ]
+
+    assert [statement.split()[2] for statement in registry] == [
+        "agent_verdict_harness_registry_snapshots_insert",
+        "agent_verdict_harness_registry_snapshots_update",
+    ]
+    assert (
+        "WHEN (ROW(OLD.snapshot - 'generated_at', OLD.error) IS DISTINCT FROM "
+        "ROW(NEW.snapshot - 'generated_at', NEW.error))"
+    ) in registry[1]
+
+
+async def test_an_expired_registry_row_is_rebuilt_before_a_verdict_reads_it(
+    monkeypatch,
+) -> None:
+    """The worker reads the registry as the API does, so a day-old row is rebuilt
+    and saved instead of feeding verdicts the roster would refuse."""
+    built = {"freshness": "fresh", "harnesses": []}
+    store = MagicMock()
+    store.load = AsyncMock(
+        return_value=StoredRegistry(
+            {"freshness": "fresh"}, None, NOW - timedelta(days=2)
+        )
+    )
+    store.save = AsyncMock()
+    monkeypatch.setattr(
+        harness_registry_rows, "registry_identity", lambda _seed: ("key", "digest")
+    )
+    monkeypatch.setattr(
+        harness_registry_rows, "current_harness_registry", lambda _snapshot, **_: None
+    )
+    monkeypatch.setattr(
+        harness_registry_rows, "build_harness_registry", lambda **_: built
+    )
+
+    view = await admitted_registry(store, asyncio.Lock(), None)
+
+    store.save.assert_awaited_once_with("key", built, None, attempted_at=ANY)
+    assert view.freshness == "fresh"
+
+
+async def test_the_registry_is_read_before_the_marked_viewers_are() -> None:
+    """A registry rebuild that changes its row marks every viewer, so the pass
+    reads the registry before choosing whom to rebuild."""
+    ran: list[str] = []
+
+    @asynccontextmanager
+    async def factory():
+        """One fake session per unit of work, noting each statement's kind."""
+        session = MagicMock()
+
+        async def execute(statement):
+            """Note the statement and answer no marked viewer."""
+            ran.append(statement.__visit_name__)
+            result = MagicMock()
+            result.all.return_value = []
+            return result
+
+        session.execute = execute
+        session.scalar = AsyncMock(return_value=None)
+        session.commit = AsyncMock()
+        yield session
+
+    async def reads():
+        """This pass's deployment reads."""
+        ran.append("reads")
+        return _reads()
+
+    await rebuild_agent_verdicts(factory, reads)
+
+    assert ran == ["update", "reads", "select"]
+
+
+def _statements(session: Any) -> list[Any]:
+    """Every statement the fake session ran, in order."""
+    return [call.args[0] for call in session.execute.await_args_list]
+
+
+def _params(statement: Any) -> dict[str, Any]:
+    """A statement's bound values as PostgreSQL would receive them."""
+    return statement.compile(dialect=postgresql.dialect()).params
+
+
+def _rebuild_session(role: str | None, held: object, stored: list[tuple]) -> Any:
+    """A session answering the role, the held marker and the stored rows in turn."""
+    session = MagicMock()
+    session.scalar = AsyncMock(side_effect=[role, held])
+    result = MagicMock()
+    result.all.return_value = stored
+    session.execute = AsyncMock(return_value=result)
+    session.commit = AsyncMock()
+    session.rollback = AsyncMock()
+    return session
+
+
+def _built_rows(monkeypatch, rows: list[VerdictRow]) -> None:
+    """Serve *rows* as the viewer's verdicts and an empty vault."""
+
+    async def built(_session, _reads, _user_id, _role):
+        """The rows this rebuild built."""
+        return rows
+
+    async def nothing(_session, *, user_id):
+        """No credentials or endpoints."""
+        return []
+
+    monkeypatch.setattr(rows_service, "viewer_verdicts", built)
+    monkeypatch.setattr(rows_service, "list_credentials", nothing)
+    monkeypatch.setattr(rows_service, "list_endpoints", nothing)
+
+
+async def test_a_change_during_the_build_leaves_the_viewer_marked(monkeypatch) -> None:
+    """The write waits for the next rebuild, which sees the change."""
+    _built_rows(monkeypatch, [VerdictRow("trial", "aider", 0, {"state": "available"})])
+    session = _rebuild_session("contributor", uuid4(), [])
+
+    wrote = await rebuild_viewer(session, _reads(), "viewer", uuid4(), now=NOW)
+
+    assert wrote is False
+    assert not any(
+        isinstance(statement, sa.Insert | sa.Update | sa.Delete)
+        for statement in _statements(session)
+    )
+    session.rollback.assert_awaited_once()
+    session.commit.assert_not_awaited()
+
+
+async def test_a_held_marker_writes_the_changes_and_clears_it(monkeypatch) -> None:
+    """Only the changed row is upserted, the gone one deleted, the marker cleared."""
+    _built_rows(
+        monkeypatch,
+        [
+            VerdictRow("trial", "aider", 0, {"state": "available"}),
+            VerdictRow("trial", "codex", 1, {"state": "unavailable"}),
+        ],
+    )
+    version = uuid4()
+    session = _rebuild_session(
+        "contributor",
+        version,
+        [
+            ("trial", "aider", 0, {"state": "available"}),
+            ("trial", "codex", 1, {"state": "available"}),
+            ("plugin", "gone", 0, {"state": "available"}),
+        ],
+    )
+
+    wrote = await rebuild_viewer(session, _reads(), "viewer", version, now=NOW)
+
+    assert wrote is True
+    statements = _statements(session)
+    inserts = [s for s in statements if isinstance(s, sa.Insert)]
+    deletes = [s for s in statements if isinstance(s, sa.Delete)]
+    updates = [s for s in statements if isinstance(s, sa.Update)]
+    assert len(inserts) == len(deletes) == len(updates) == 1
+    assert [v for k, v in _params(inserts[0]).items() if k.startswith("harness")] == [
+        "codex"
+    ]
+    assert [("plugin", "gone")] in _params(deletes[0]).values()
+    marker = _params(updates[0])
+    assert marker["dirty_version"] is None
+    assert marker["next_at"] is None
+    session.commit.assert_awaited_once()
+
+
+async def test_a_deleted_account_writes_nothing(monkeypatch) -> None:
+    """The cascade already removed its rows; nothing is rebuilt for it."""
+    _built_rows(monkeypatch, [])
+    session = _rebuild_session(None, None, [])
+
+    assert await rebuild_viewer(session, _reads(), "gone", uuid4(), now=NOW) is False
+    assert _statements(session) == []
+
+
+def _start_session(stored: str | None) -> Any:
+    """A session holding *stored* as the deployment fingerprint."""
+    session = MagicMock()
+    session.scalar = AsyncMock(return_value=stored)
+    session.execute = AsyncMock()
+    session.commit = AsyncMock()
+    return session
+
+
+def _marks_every_viewer(session: Any) -> bool:
+    """Whether a statement re-marked every viewer row."""
+    return any(
+        isinstance(statement, sa.Update)
+        and statement.table.name == "agent_verdict_viewers"
+        and statement.whereclause is None
+        for statement in _statements(session)
+    )
+
+
+async def test_a_new_deployment_marks_every_viewer() -> None:
+    """Code or settings a verdict reads changed, so every stored row may be wrong."""
+    session = _start_session("sha256:old")
+
+    await mark_new_deployment(session, "sha256:new")
+
+    assert _marks_every_viewer(session)
+    session.commit.assert_awaited_once()
+
+
+async def test_the_same_deployment_marks_no_viewer() -> None:
+    """A restart of the same build rebuilds nothing."""
+    session = _start_session("sha256:same")
+
+    await mark_new_deployment(session, "sha256:same")
+
+    assert not _marks_every_viewer(session)
+
+
+async def test_a_build_with_no_known_commit_marks_every_viewer() -> None:
+    """With no commit to compare, its start cannot tell its code is the stored one."""
+    session = _start_session(None)
+
+    await mark_new_deployment(session, None)
+
+    assert _marks_every_viewer(session)
+
+
+async def test_one_failing_viewer_does_not_hold_back_the_others(monkeypatch) -> None:
+    """The pass rebuilds every marked viewer, then raises so the loop backs off."""
+    first, second = (("broken", uuid4()), ("fine", uuid4()))
+    pending = MagicMock()
+    pending.all.return_value = [first, second]
+    rebuilt: list[str] = []
+
+    @asynccontextmanager
+    async def factory():
+        """One fake session per unit of work."""
+        session = MagicMock()
+        session.execute = AsyncMock(return_value=pending)
+        session.scalar = AsyncMock(return_value=None)
+        session.commit = AsyncMock()
+        yield session
+
+    async def rebuild(_session, _reads, user_id, _version, *, now):
+        """A rebuild that fails for one viewer."""
+        rebuilt.append(user_id)
+        if user_id == "broken":
+            raise RuntimeError("provider registry moved")
+        return True
+
+    async def reads():
+        """This pass's deployment reads."""
+        return _reads()
+
+    monkeypatch.setattr(rows_service, "rebuild_viewer", rebuild)
+
+    with pytest.raises(RuntimeError, match="1 of 2"):
+        await rebuild_agent_verdicts(factory, reads)
+
+    assert rebuilt == ["broken", "fine"]
+
+
+def test_the_migration_installs_the_triggers_this_module_states() -> None:
+    """Migration 20261203_agent_verdicts.py runs these statements, then seeds every
+    account; a later migration replacing them moves this comparison to that one."""
+    spec = importlib.util.spec_from_file_location(MIGRATION.stem, MIGRATION)
+    assert spec is not None and spec.loader is not None
+    migration: Any = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    migration.op = MagicMock()
+
+    migration.upgrade()
+
+    ran = [call.args[0] for call in migration.op.execute.call_args_list]
+    stated = list(verdict_trigger_sql())
+    assert ran[: len(stated)] == stated
+    assert ran[len(stated) :] == [migration.SEED]
+
+
+def test_the_migration_names_the_test_that_holds_its_copy_equal() -> None:
+    """A reader of the frozen copy finds its guard by the name the migration gives."""
+    guard = test_the_migration_installs_the_triggers_this_module_states
+    assert f"`{guard.__name__}`" in MIGRATION.read_text()

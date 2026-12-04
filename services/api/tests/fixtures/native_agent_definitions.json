@@ -1,0 +1,512 @@
+[
+ {
+  "name": "oracle",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "nop",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "acp",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "terminus-2",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "claude-code",
+  "credential_provider": "anthropic",
+  "credential_kinds": [
+   "oauth_subscription",
+   "api_key"
+  ],
+  "model_catalog_state": "runtime_default",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "copilot-cli",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "code-puppy",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "aider",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "cline-cli",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "codex",
+  "credential_provider": "openai",
+  "credential_kinds": [
+   "oauth_subscription",
+   "api_key"
+  ],
+  "model_catalog_state": "runtime_default",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "cortex-code",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "cursor-cli",
+  "credential_provider": "cursor",
+  "credential_kinds": [
+   "oauth_subscription",
+   "api_key"
+  ],
+  "model_catalog_state": "runtime_default",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "gemini-cli",
+  "credential_provider": "google",
+  "credential_kinds": [
+   "api_key"
+  ],
+  "model_catalog_state": "runtime_default",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "antigravity-cli",
+  "credential_provider": "antigravity",
+  "credential_kinds": [
+   "oauth_subscription"
+  ],
+  "model_catalog_state": "runtime_default",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "antigravity-sdk",
+  "credential_provider": "google",
+  "credential_kinds": [
+   "api_key"
+  ],
+  "model_catalog_state": "runtime_default",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "rovodev-cli",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "goose",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "grok-build",
+  "credential_provider": "xai",
+  "credential_kinds": [
+   "oauth_subscription"
+  ],
+  "model_catalog_state": "runtime_default",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "hermes",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "junie",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "kimi-code",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "kimi-cli",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "langgraph",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "deerflow",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "mini-swe-agent",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "nemo-agent",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "swe-agent",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "opencode",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "mimo",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "mcode",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "openclaw",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "openhands",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "openhands-sdk",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "pi",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "qwen-coder",
+  "credential_provider": "openai",
+  "credential_kinds": [
+   "api_key"
+  ],
+  "model_catalog_state": "runtime_default",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "devin",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "trae-agent",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "computer-1",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "eve",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "fx",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "fx-dev",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "dspy-rlm",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "vibe",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "muse-code",
+  "credential_provider": "meta",
+  "credential_kinds": [
+   "oauth_subscription",
+   "api_key"
+  ],
+  "model_catalog_state": "runtime_default",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "strands",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "fabric",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "model_catalog_state": "unknown",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "archipelago-loop",
+  "credential_provider": "openrouter",
+  "credential_kinds": [
+   "api_key"
+  ],
+  "model_catalog_state": "runtime_default",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "archipelago-loop-truncated-tools",
+  "credential_provider": "openrouter",
+  "credential_kinds": [
+   "api_key"
+  ],
+  "model_catalog_state": "runtime_default",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "archipelago-react-toolbelt",
+  "credential_provider": "openrouter",
+  "credential_kinds": [
+   "api_key"
+  ],
+  "model_catalog_state": "runtime_default",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "archipelago-singleshot",
+  "credential_provider": "openrouter",
+  "credential_kinds": [
+   "api_key"
+  ],
+  "model_catalog_state": "runtime_default",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "archipelago-responses",
+  "credential_provider": "openrouter",
+  "credential_kinds": [
+   "api_key"
+  ],
+  "model_catalog_state": "runtime_default",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "mcp-atlas-reference",
+  "credential_provider": "openrouter",
+  "credential_kinds": [
+   "api_key"
+  ],
+  "model_catalog_state": "runtime_default",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "mcp-atlas-lhaw-python",
+  "credential_provider": "openrouter",
+  "credential_kinds": [
+   "api_key"
+  ],
+  "model_catalog_state": "runtime_default",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "enterpriseops-react",
+  "credential_provider": "openrouter",
+  "credential_kinds": [
+   "api_key"
+  ],
+  "model_catalog_state": "runtime_default",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "enterpriseops-planner-react",
+  "credential_provider": "openrouter",
+  "credential_kinds": [
+   "api_key"
+  ],
+  "model_catalog_state": "runtime_default",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "enterpriseops-decomposing-planner",
+  "credential_provider": "openrouter",
+  "credential_kinds": [
+   "api_key"
+  ],
+  "model_catalog_state": "runtime_default",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "apex-swe-integration",
+  "credential_provider": "openrouter",
+  "credential_kinds": [
+   "api_key"
+  ],
+  "model_catalog_state": "runtime_default",
+  "error": null,
+  "discovery_fallback": false
+ },
+ {
+  "name": "enterprisebench-react",
+  "credential_provider": "openrouter",
+  "credential_kinds": [
+   "api_key"
+  ],
+  "model_catalog_state": "runtime_default",
+  "error": null,
+  "discovery_fallback": false
+ }
+]
