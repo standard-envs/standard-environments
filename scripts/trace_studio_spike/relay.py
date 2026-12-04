@@ -451,7 +451,8 @@ def create_relay(relay: LocalRelay) -> FastAPI:
             raise HTTPException(502, "Invalid dashboard response") from error
         headers["Content-Security-Policy"] = (
             "default-src 'self'; script-src 'self'; style-src 'self'; "
-            f"frame-ancestors {relay.app_origin}; base-uri 'self'; object-src 'none'"
+            f"frame-ancestors {relay.app_origin}; base-uri 'self'; object-src 'none'; "
+            "form-action 'none'"
         )
         headers["Cache-Control"] = "no-store"
         headers["X-Content-Type-Options"] = "nosniff"
@@ -472,6 +473,16 @@ def create_page_app(
         raise ValueError("A browser bootstrap credential is required.")
     app = _app()
     directory = Path(__file__).parent
+    terminal_assets = {
+        "/xterm.js": (
+            xterm_js.read_bytes() if xterm_js is not None else None,
+            "text/javascript",
+        ),
+        "/xterm.css": (
+            xterm_css.read_bytes() if xterm_css is not None else None,
+            "text/css",
+        ),
+    }
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
@@ -484,7 +495,7 @@ def create_page_app(
             "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
             f"connect-src 'self' {relay.relay_origin} {websocket_origin}; "
             f"frame-src {relay.relay_origin}; frame-ancestors 'none'; "
-            "base-uri 'none'; object-src 'none'"
+            "base-uri 'none'; object-src 'none'; form-action 'none'"
         )
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
@@ -501,18 +512,13 @@ def create_page_app(
         return FileResponse(directory / "index.js", media_type="text/javascript")
 
     @app.get("/xterm.js")
-    async def terminal_javascript() -> FileResponse:
-        """Serve the trusted installed xterm script supplied by the harness."""
-        if xterm_js is None:
-            raise HTTPException(404, "Local xterm asset unavailable")
-        return FileResponse(xterm_js, media_type="text/javascript")
-
     @app.get("/xterm.css")
-    async def terminal_stylesheet() -> FileResponse:
-        """Serve the trusted installed xterm stylesheet supplied by the harness."""
-        if xterm_css is None:
+    async def terminal_asset(request: Request) -> Response:
+        """Serve installed xterm bytes captured before the terminal can modify files."""
+        content, media_type = terminal_assets[request.url.path]
+        if content is None:
             raise HTTPException(404, "Local xterm asset unavailable")
-        return FileResponse(xterm_css, media_type="text/css")
+        return Response(content, media_type=media_type)
 
     @app.post("/tickets")
     async def tickets(request: Request, purpose: str | None = None) -> dict:

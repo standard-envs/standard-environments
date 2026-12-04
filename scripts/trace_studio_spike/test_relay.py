@@ -3,19 +3,26 @@
 import asyncio
 import base64
 import json
+import sys
 from collections.abc import Iterator
+from http.cookies import SimpleCookie
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.testclient import TestClient
 from starlette.routing import WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from scripts.trace_studio_spike import relay as relay_module
+from scripts.trace_studio_spike.dashboard_fixture import create_dashboard
 from scripts.trace_studio_spike.launcher import PtySession
 from scripts.trace_studio_spike.relay import (
+    COOKIE_NAME,
+    COOKIE_SECONDS,
     TICKET_SECONDS,
     Binding,
     LocalRelay,
@@ -77,6 +84,144 @@ def _tickets(page: TestClient) -> dict[str, str]:
     issued = page.post("/tickets", headers=BOOTSTRAP_HEADERS)
     assert issued.is_success
     return issued.json()
+
+
+@pytest.mark.parametrize(
+    ("asset", "media_type"),
+    [("xterm.js", "text/javascript"), ("xterm.css", "text/css")],
+)
+def test_page_freezes_staged_assets_before_the_first_request(
+    studio, tmp_path: Path, asset: str, media_type: str
+) -> None:
+    """Changing or removing a staged file never changes the startup asset bytes."""
+    relay, _page, _client = studio
+    path = tmp_path / asset
+    path.write_bytes(b"inert startup fixture")
+    app = create_page_app(
+        relay,
+        bootstrap_token=BOOTSTRAP_TOKEN,
+        **{"xterm_js" if asset.endswith(".js") else "xterm_css": path},
+    )
+    path.write_bytes(b"inert replacement fixture")
+
+    with TestClient(app, base_url=APP_ORIGIN) as page:
+        for removed in (False, True):
+            if removed:
+                path.unlink()
+            response = page.get(f"/{asset}")
+            assert response.content == b"inert startup fixture"
+            assert response.headers["content-type"] == f"{media_type}; charset=utf-8"
+            assert response.headers["cache-control"] == "no-store"
+            assert response.headers["x-content-type-options"] == "nosniff"
+
+
+@pytest.mark.parametrize("path", ["/", "/index.js", "/xterm.js", "/xterm.css"])
+def test_page_csp_forbids_form_submission(studio, path: str) -> None:
+    """Every page response denies form submission independently of default-src."""
+    _relay, page, _client = studio
+
+    response = page.get(path)
+
+    directives = response.headers["content-security-policy"].split("; ")
+    assert "form-action 'none'" in directives
+    assert "frame-ancestors 'none'" in directives
+    assert "base-uri 'none'" in directives
+
+
+def test_dashboard_freezes_assets_without_bypassing_installed_checks(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """Keep installed middleware and API routes while freezing static assets."""
+    directory = tmp_path / "web"
+    directory.mkdir()
+    assets = {
+        "/": (
+            "index.html",
+            "text/html",
+            b'<link href="/style.css"><script src="/app.js"></script>',
+            b'<link href="style.css"><script src="app.js"></script>',
+        ),
+        "/app.js": (
+            "app.js",
+            "text/javascript",
+            b'/* inert fixture: fetch("/api/" */',
+            b'/* inert fixture: fetch("api/" */',
+        ),
+        "/style.css": (
+            "style.css",
+            "text/css",
+            b"/* inert style */",
+            b"/* inert style */",
+        ),
+    }
+    for filename, _media_type, original, _expected in assets.values():
+        (directory / filename).write_bytes(original)
+    installed = FastAPI()
+    checks = Mock()
+
+    @installed.middleware("http")
+    async def installed_checks(request: Request, call_next):
+        """Model installed authorization middleware surrounding all preserved routes."""
+        checks(request.url.path)
+        if request.headers.get("x-fixture-authorized") != "yes":
+            return JSONResponse({"error": "installed check refused"}, status_code=403)
+        response = await call_next(request)
+        response.headers["Content-Security-Policy"] = "default-src 'self'"
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    async def installed_asset(request: Request) -> FileResponse:
+        """Model installed static routes that reopen writable files per request."""
+        filename, media_type, _original, _expected = assets[request.url.path]
+        return FileResponse(directory / filename, media_type=media_type)
+
+    for route in assets:
+        installed.add_api_route(route, installed_asset, methods=["GET"])
+
+    @installed.get("/api/state")
+    async def installed_state() -> dict[str, str]:
+        """Keep an installed API route available through the same middleware."""
+        return {"state": "synthetic"}
+
+    dashboard = SimpleNamespace(
+        __file__=str(tmp_path / "dashboard.py"), create_app=Mock(return_value=installed)
+    )
+    monkeypatch.setitem(
+        sys.modules, "trace_to_skill", SimpleNamespace(dashboard=dashboard)
+    )
+    monkeypatch.setitem(sys.modules, "trace_to_skill.dashboard", dashboard)
+    app = create_dashboard()
+    for filename, _media_type, original, _expected in assets.values():
+        (directory / filename).write_bytes(original + b"\n/* inert change */")
+
+    with TestClient(app) as client:
+        for removed in (False, True):
+            for route, (filename, media_type, _original, expected) in assets.items():
+                if removed:
+                    (directory / filename).unlink()
+                assert client.get(route).status_code == 403
+                response = client.get(route, headers={"x-fixture-authorized": "yes"})
+                assert response.content == expected
+                assert (
+                    response.headers["content-type"] == f"{media_type}; charset=utf-8"
+                )
+                assert response.headers["cache-control"] == "no-store"
+                assert (
+                    "form-action 'none'" in response.headers["content-security-policy"]
+                )
+        assert client.get("/api/state").status_code == 403
+        assert client.get(
+            "/api/state", headers={"x-fixture-authorized": "yes"}
+        ).json() == {"state": "synthetic"}
+        assert (
+            client.post("/api/spike-write", json={"value": "inert"}).status_code == 403
+        )
+        assert client.post(
+            "/api/spike-write",
+            headers={"x-fixture-authorized": "yes"},
+            json={"value": "inert"},
+        ).json() == {"write_count": 1}
+    assert checks.call_count == 16
 
 
 @pytest.mark.parametrize("bootstrap", [None, "incorrect-bootstrap-token"])
@@ -186,10 +331,17 @@ def test_dashboard_exchange_ticket_is_single_use(studio) -> None:
     ticket = _tickets(page)["dashboard_ticket"]
     first = client.post(COOKIE, headers=APP_HEADERS, json={"ticket": ticket})
     assert first.is_success
-    cookie = first.headers["set-cookie"].lower()
-    assert "httponly" in cookie and "secure" in cookie and "samesite=" in cookie
-    assert f"path=/dashboard{SESSION_PATH}" in cookie
-    assert "domain=" not in cookie
+    cookie = SimpleCookie()
+    cookie.load(first.headers["set-cookie"])
+    assert set(cookie) == {COOKIE_NAME}
+    authority = cookie[COOKIE_NAME]
+    assert authority["path"] == f"/dashboard{SESSION_PATH}/"
+    assert authority["samesite"] == "strict"
+    assert authority["secure"] is True
+    assert authority["httponly"] is True
+    assert authority["domain"] == ""
+    assert authority["max-age"] == str(COOKIE_SECONDS)
+    assert authority.value in _relay._cookies
 
     replay = client.post(COOKIE, headers=APP_HEADERS, json={"ticket": ticket})
     assert replay.status_code == 403
@@ -270,7 +422,8 @@ def test_dashboard_cookie_forwards_request_and_hardens_response(
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["content-security-policy"] == (
         "default-src 'self'; script-src 'self'; style-src 'self'; "
-        f"frame-ancestors {APP_ORIGIN}; base-uri 'self'; object-src 'none'"
+        f"frame-ancestors {APP_ORIGIN}; base-uri 'self'; object-src 'none'; "
+        "form-action 'none'"
     )
     assert not {"set-cookie", "connection", "content-encoding", "x-frame-options"} & (
         response.headers.keys()
