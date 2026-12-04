@@ -149,9 +149,17 @@ async def test_a_drain_syncs_an_unstored_creator_whole_and_records_their_state(
         "(leaderboard_task_totals.owner_id, leaderboard_task_totals.creator) IN "
         f"(SELECT unnest(ARRAY['{dataset}']) AS unnest_1, unnest(ARRAY['u1'])"
     ) in dropped
-    marked = _sql(session.execute.await_args_list[1].args[0])
-    assert "INSERT INTO leaderboard_totals_creators" in marked
+    marked = " ".join(_sql(session.execute.await_args_list[1].args[0]).split())
+    version = leaderboard_totals.CREATOR_WRITER_VERSION
+    assert (
+        "INSERT INTO leaderboard_totals_creators (dataset_id, creator, writer_version) "
+        f"SELECT creator_state.dataset_id, creator_state.creator, {version} " in marked
+    )
     assert f"ARRAY['{dataset}']" in marked and "ARRAY['u1']" in marked
+    assert (
+        "ON CONFLICT (dataset_id, creator) DO UPDATE SET "
+        "writer_version = excluded.writer_version" in marked
+    )
 
 
 async def test_a_drain_handles_mixed_kept_and_unstored_creators_on_the_same_dataset(
