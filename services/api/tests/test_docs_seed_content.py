@@ -39,6 +39,18 @@ from ge_core.ports.identity import ADMIN_ROLES, Role
 from ge_core.run_plugins import load_plugins, plugins_root
 
 
+def test_plugins_guide_names_the_saved_mail_source_checks():
+    """An administrator can tell what each Gmail check and action does."""
+    text = _text(_block("settings-plugins", "settings-plugins-alert-triage-sources"))
+    assert "whether the Gmail label exists" in text
+    assert "whether a filter applies it to that sender" in text
+    assert "whether the sender has mail" in text
+    assert "newest subject" in text
+    assert "failed sign-in check" in text
+    assert "Recheck" in text
+    assert "Find senders" in text
+
+
 def test_credentials_guide_says_where_a_saved_key_or_sign_in_goes():
     """The guide names the native-key path and makes no API-returns-nothing claim."""
     guide = next(g for g in load_seed_guides() if g["slug"] == "settings-credentials")

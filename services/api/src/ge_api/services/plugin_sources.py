@@ -55,18 +55,8 @@ class SourcesRevisionRead(SourcesRead):
     revision: int
 
 
-# Source checks are not declared by manifests yet; only shipped display meanings
-# are published, and provider error text never supplies a check's explanation.
-_CHECK_DETAILS = {
-    "label": "missing in Gmail",
-    "filter": "no filter labels this sender",
-    "mail": "no email from this sender yet",
-    "sign-in": "Sign in again to check this source.",
-}
-
-
 def source_view(found: Plugin, view: SourcesView) -> SourcesRead:
-    """Project declared form values and known checks without private plugin state."""
+    """Project declared values and provider-approved details without private state."""
     spec = found.manifest.sources
     assert spec is not None
     rows = []
@@ -84,18 +74,12 @@ def source_view(found: Plugin, view: SourcesView) -> SourcesRead:
                 )
             ):
                 values[field.name] = value
-        checks = []
-        for check in row.checks:
-            if check.name not in _CHECK_DETAILS:
-                continue
-            detail = ""
-            if check.name == "sign-in":
-                detail = _CHECK_DETAILS[check.name]
-            elif check.name == "mail" and check.ok:
-                detail = scrub(check.detail)
-            elif not check.ok:
-                detail = _CHECK_DETAILS[check.name]
-            checks.append(SourceCheckRead(name=check.name, ok=check.ok, detail=detail))
+        checks = [
+            SourceCheckRead(
+                name=check.name, ok=check.ok, detail=scrub(check.display_detail)
+            )
+            for check in row.checks
+        ]
         rows.append(SourceRowRead(values=values, checks=checks))
     return SourcesRead(
         rows=rows,
@@ -127,6 +111,9 @@ async def commit_sources(
     payload = view.model_dump(mode="json")
     statement: Insert | Update
     if state is not None:
+        # Saves already changed the provider. Commit their matching state and
+        # display together, even when a read-only Recheck finishes first.
+        # test_save_after_an_observation_advances_the_current_revision covers this race.
         saved = insert(PluginSourceDisplay).values(
             plugin=name, view=payload, revision=1
         )

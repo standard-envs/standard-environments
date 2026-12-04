@@ -124,6 +124,8 @@ class SourceCheck:
     name: str
     ok: bool
     detail: str = ""
+    #: Detail the plugin allows Zero to show. Legacy details may include private errors.
+    display_detail: str = ""
 
 
 @dataclass(frozen=True, slots=True)

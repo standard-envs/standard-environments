@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from runpy import run_path
@@ -75,7 +76,7 @@ def source_runtime(monkeypatch) -> SimpleNamespace:
 
 
 def test_source_view_excludes_private_values_and_provider_errors() -> None:
-    """Only declared form values and supported checks reach the replica."""
+    """Only declared form values and provider-approved details reach the replica."""
     view = SourcesView(
         (
             SourceRow(
@@ -87,11 +88,26 @@ def test_source_view_excludes_private_values_and_provider_errors() -> None:
                     "label": {"access_token": "credential-canary"},
                 },
                 (
-                    SourceCheck("label", False, "credential-canary"),
+                    SourceCheck(
+                        "label",
+                        False,
+                        "credential-canary",
+                        display_detail="missing in Gmail",
+                    ),
                     SourceCheck("filter", True),
-                    SourceCheck("mail", True, "A useful subject"),
-                    SourceCheck("sign-in", False, "credential-canary"),
-                    SourceCheck("access_token", False, "credential-canary"),
+                    SourceCheck(
+                        "mail",
+                        True,
+                        "A useful subject",
+                        display_detail="A useful subject",
+                    ),
+                    SourceCheck(
+                        "sign-in",
+                        False,
+                        "credential-canary",
+                        display_detail="Sign in again to check this source.",
+                    ),
+                    SourceCheck("private-state-check", False, "credential-canary"),
                 ),
             ),
         ),
@@ -111,8 +127,53 @@ def test_source_view_excludes_private_values_and_provider_errors() -> None:
         ("filter", True, ""),
         ("mail", True, "A useful subject"),
         ("sign-in", False, "Sign in again to check this source."),
+        ("private-state-check", False, ""),
     ]
     assert "credential-canary" not in shown.model_dump_json()
+
+
+def test_source_view_publishes_another_providers_checks_and_safe_detail() -> None:
+    """A provider owns its check names and opts safe text into the replica."""
+    found = replace(
+        _FOUND, manifest=_FOUND.manifest.model_copy(update={"name": "webhook-source"})
+    )
+    token = "ghp_" + "A1b2C3d4" * 5
+    shown = plugin_sources.source_view(
+        found,
+        SourcesView(
+            (
+                SourceRow(
+                    {"address": "https://example.com", "private": "state-canary"},
+                    (
+                        SourceCheck(
+                            "webhook",
+                            False,
+                            "raw-provider-error",
+                            display_detail=f"Webhook needs permission {token}",
+                        ),
+                        SourceCheck("subscription", True, "private-provider-state"),
+                    ),
+                ),
+            )
+        ),
+    )
+
+    assert [(check.name, check.ok) for check in shown.rows[0].checks] == [
+        ("webhook", False),
+        ("subscription", True),
+    ]
+    assert shown.rows[0].checks[0].detail.startswith("Webhook needs permission ")
+    assert "redacted" in shown.rows[0].checks[0].detail
+    assert shown.rows[0].checks[1].detail == ""
+    assert all(
+        private not in shown.model_dump_json()
+        for private in (
+            token,
+            "raw-provider-error",
+            "private-provider-state",
+            "state-canary",
+        )
+    )
 
 
 @pytest.mark.anyio
@@ -147,7 +208,14 @@ async def test_save_commits_verified_view_and_state_together(source_runtime) -> 
             (
                 SourceRow(
                     {"address": "saved@example.com"},
-                    (SourceCheck("mail", True, "Saved subject"),),
+                    (
+                        SourceCheck(
+                            "mail",
+                            True,
+                            "Saved subject",
+                            display_detail="Saved subject",
+                        ),
+                    ),
                 ),
             )
         ),
@@ -345,7 +413,14 @@ def test_mail_detail_scrubs_credential_shapes() -> None:
             (
                 SourceRow(
                     {"address": "alerts@example.com"},
-                    (SourceCheck("mail", True, f"Subject {token}"),),
+                    (
+                        SourceCheck(
+                            "mail",
+                            True,
+                            f"Subject {token}",
+                            display_detail=f"Subject {token}",
+                        ),
+                    ),
                 ),
             )
         ),
@@ -358,7 +433,7 @@ def test_mail_detail_scrubs_credential_shapes() -> None:
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    "case", ["success", "expired", "failed", "github", "observation-failed"]
+    "case", ["success", "expired", "failed", "github", "observation-failed", "stale"]
 )
 async def test_consent_refresh_requires_verified_provider_success(
     monkeypatch, caplog, case
@@ -384,9 +459,10 @@ async def test_consent_refresh_requires_verified_provider_success(
     )
     monkeypatch.setattr(sign_in_router, "load_renew", lambda found: None)
     observe = AsyncMock(
+        return_value=None if case == "stale" else MagicMock(),
         side_effect=RuntimeError("credential-canary")
         if case == "observation-failed"
-        else None
+        else None,
     )
     monkeypatch.setattr(sign_in_router, "observe_sources", observe)
     functions = MagicMock()
@@ -409,13 +485,13 @@ async def test_consent_refresh_requires_verified_provider_success(
     else:
         result = await sign_in_router._finish(*args)
         assert result.status_code == (502 if case == "failed" else 200)
-        if case == "observation-failed":
+        if case in {"observation-failed", "stale"}:
             assert b"finished." in result.body
             assert b"Select Recheck in Settings" in result.body
             assert b"credential-canary" not in result.body
         finish.assert_called_once()
     assert observe.await_count == (
-        1 if case in {"success", "observation-failed"} else 0
+        1 if case in {"success", "observation-failed", "stale"} else 0
     )
     if case == "success":
         assert observe.await_args.args[2:] == (_FOUND, functions)

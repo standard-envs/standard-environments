@@ -269,6 +269,9 @@ def test_a_refused_sign_in_still_lists_the_sources(intake: Any, monkeypatch: pyt
     assert view.needs_sign_in is True
     assert [row.values["address"] for row in view.rows] == ["hello@aikido.dev", "alerting-noreply@google.com"]
     assert {check.name: check.ok for check in view.rows[0].checks} == {"sign-in": False}
+    check = view.rows[0].checks[0]
+    assert check.detail == "token refresh refused: invalid_grant"
+    assert check.display_detail == "Sign in again to check this source."
 
 
 def test_a_save_with_a_refused_sign_in_asks_for_a_new_one(intake: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -338,6 +341,11 @@ def test_reading_shows_each_check_and_whether_a_sign_in_is_needed(intake: Any, m
     aikido = next(row for row in view.rows if row.values["source"] == "aikido")
     assert {check.name: check.ok for check in aikido.checks} == {"label": True, "filter": False, "mail": True}
     assert next(check for check in aikido.checks if check.name == "mail").detail == "New issue"
+    assert {check.name: check.display_detail for check in aikido.checks} == {
+        "label": "",
+        "filter": "no filter labels this sender",
+        "mail": "New issue",
+    }
 
 
 def test_suggestions_offer_unknown_senders_that_pass_dmarc(intake: Any, monkeypatch: pytest.MonkeyPatch) -> None:

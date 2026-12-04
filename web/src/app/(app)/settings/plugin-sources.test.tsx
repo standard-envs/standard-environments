@@ -35,13 +35,30 @@ const SPEC: PluginSources = {
   title: "Mail sources", key: "address",
   fields: [{ name: "address", label: "Sender address", kind: "text", required: true, help: "" }],
 };
+const GMAIL_CHECKS = [
+  { name: "label", ok: false, detail: "missing in Gmail" },
+  { name: "filter", ok: false, detail: "no filter labels this sender" },
+  { name: "mail", ok: false, detail: "no email from this sender yet" },
+];
+const HEALTHY_GMAIL_CHECKS = [
+  { name: "label", ok: true, detail: "" },
+  { name: "filter", ok: true, detail: "" },
+  { name: "mail", ok: true, detail: "Approval email" },
+];
+const SIGN_IN_CHECKS = [
+  { name: "sign-in", ok: false, detail: "Sign in again to check this source." },
+];
 /** A stored view with the same checks the API projects. */
-function snapshot(revision = 1, addresses = ["hello@aikido.dev"]) {
+function snapshot(
+  revision = 1,
+  addresses = ["hello@aikido.dev"],
+  { checks = GMAIL_CHECKS, needsSignIn = false }: { checks?: typeof GMAIL_CHECKS; needsSignIn?: boolean } = {},
+) {
   return {
     plugin: "alert-triage", revision,
     view: { rows: addresses.map((address) => ({ values: { address }, checks: [
-      { name: "Filter", ok: true, detail: "" }, { name: "Label", ok: true, detail: "" }, { name: "Permission", ok: false, detail: "Missing" },
-    ] })), needs_sign_in: false, sign_in: false },
+      ...checks,
+    ] })), needs_sign_in: needsSignIn, sign_in: true },
   };
 }
 /** Mount the section as Settings does, over a fresh query cache. */
@@ -70,9 +87,9 @@ it("waits for Zero without a saved-list GET, shows its checks, and finds senders
 
   act(() => replica.commit(snapshot()));
   expect(screen.getByText("hello@aikido.dev")).toBeInTheDocument();
-  expect(screen.getByText("✓ Filter")).toBeInTheDocument();
-  expect(screen.getByText("✓ Label")).toBeInTheDocument();
-  expect(screen.getByText("✗ Permission: Missing")).toBeInTheDocument();
+  expect(screen.getByText("✗ label: missing in Gmail")).toBeInTheDocument();
+  expect(screen.getByText("✗ filter: no filter labels this sender")).toBeInTheDocument();
+  expect(screen.getByText("✗ mail: no email from this sender yet")).toBeInTheDocument();
   expect(request).not.toHaveBeenCalled();
 
   await userEvent.click(screen.getByRole("button", { name: "Find senders" }));
@@ -82,11 +99,13 @@ it("waits for Zero without a saved-list GET, shows its checks, and finds senders
 });
 
 it("rechecks once, takes fresh checks from Zero, and keeps an unsaved edit", async () => {
-  const request = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({
-    ...snapshot(2).view, revision: 2,
-  })));
+  const checked = snapshot(2, ["hello@aikido.dev"], { checks: HEALTHY_GMAIL_CHECKS });
+  const request = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ ...checked.view, revision: 2 })));
   vi.stubGlobal("fetch", request);
   show();
+  expect(screen.getByText("✗ label: missing in Gmail")).toBeInTheDocument();
+  expect(screen.getByText("✗ filter: no filter labels this sender")).toBeInTheDocument();
+  expect(screen.getByText("✗ mail: no email from this sender yet")).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Edit" }));
   await userEvent.clear(screen.getByRole("textbox"));
   await userEvent.type(screen.getByRole("textbox"), "draft@example.com");
@@ -95,15 +114,28 @@ it("rechecks once, takes fresh checks from Zero, and keeps an unsaved edit", asy
   expect(request.mock.calls[0]?.[0]).toMatch(/\/sources\/recheck$/);
   expect(request.mock.calls[0]?.[1]).toMatchObject({ method: "POST" });
   expect(screen.getByRole("button", { name: "Recheck" })).toBeDisabled();
-  expect(screen.getByText("✗ Permission: Missing")).toBeInTheDocument();
+  expect(screen.getByText("✗ label: missing in Gmail")).toBeInTheDocument();
+  expect(screen.getByText("✗ filter: no filter labels this sender")).toBeInTheDocument();
+  expect(screen.getByText("✗ mail: no email from this sender yet")).toBeInTheDocument();
 
-  const fresh = snapshot(2);
-  fresh.view.rows[0]!.checks[2] = { name: "Permission", ok: true, detail: "" };
-  act(() => replica.commit(fresh));
-  expect(screen.getByText("✓ Permission")).toBeInTheDocument();
+  act(() => replica.commit(checked));
+  expect(screen.getByText("✓ label")).toBeInTheDocument();
+  expect(screen.getByText("✓ filter")).toBeInTheDocument();
+  expect(screen.getByText("✓ mail")).toHaveAttribute("title", "Approval email");
   expect(screen.getByRole("textbox")).toHaveValue("draft@example.com");
   expect(screen.getByRole("button", { name: "Recheck" })).toBeEnabled();
   expect(request).toHaveBeenCalledTimes(1);
+});
+
+it("shows a refused Gmail sign-in check and its recovery link", () => {
+  replica.commit(snapshot(1, ["hello@aikido.dev"], { checks: SIGN_IN_CHECKS, needsSignIn: true }));
+  show();
+  expect(screen.getByText("✗ sign-in: Sign in again to check this source.")).toBeInTheDocument();
+  expect(screen.getByRole("status")).toHaveTextContent("Saving needs a permission the stored sign-in does not grant.");
+  expect(screen.getByRole("link", { name: "Sign in again" })).toHaveAttribute(
+    "href",
+    expect.stringMatching(/\/plugin-events\/alert-triage\/sign-in$/),
+  );
 });
 
 it("prevents another whole-list edit until Zero carries the saved revision", async () => {

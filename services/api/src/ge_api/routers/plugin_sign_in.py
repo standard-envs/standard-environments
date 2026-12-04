@@ -162,16 +162,21 @@ async def _finish(
         )
     message = f"<p>{escape(found.manifest.title)}: {escape(spec.title)} finished.</p>"
     if spec.renews:
+        refresh_failed = False
         try:
             functions = load_sources(found)
             if functions is not None:
-                await observe_sources(session, services, found, functions)
+                refresh_failed = (
+                    await observe_sources(session, services, found, functions) is None
+                )
         except Exception as error:  # noqa: BLE001 -- consent succeeded even if checks fail
+            refresh_failed = True
             logging.getLogger(__name__).warning(
                 "Plugin sources after consent failed for %s: %s",
                 name,
                 type(error).__name__,
             )
+        if refresh_failed:
             message += (
                 "<p>The saved source checks could not be refreshed. "
                 "Select Recheck in Settings → Plugins to refresh them.</p>"
