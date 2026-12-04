@@ -7,8 +7,10 @@ from pathlib import Path
 
 import pytest
 
+import ge_core.trace_layout as trace_layout
 from ge_core.trace_layout import (
     MAX_CODEX_META_LINE_BYTES,
+    MAX_CODEX_THREAD_ID_BYTES,
     TraceLayoutError,
     validate_trace_group_links,
     validate_trace_group_paths,
@@ -270,3 +272,60 @@ def test_codex_group_rejects_deep_json_nesting_and_malformed_spawn_parent(
         validate_trace_group_links(
             layout, {paths[0]: [malformed_spawn], paths[1]: [child_ok]}.__getitem__
         )
+
+
+def test_codex_group_bounds_thread_id_and_aggregate_metadata_bytes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Oversized per-ID and aggregate retained Codex IDs fail with TraceLayoutError."""
+    paths = [
+        "sessions/2026/12/04/rollout-lead.jsonl",
+        "sessions/2026/12/04/rollout-child.jsonl",
+    ]
+    layout = validate_trace_group_paths(paths)
+    big_id = "t" * (MAX_CODEX_THREAD_ID_BYTES + 1)
+    with pytest.raises(TraceLayoutError, match="identifier exceeds size limit"):
+        validate_trace_group_links(
+            layout,
+            {
+                paths[0]: [
+                    json.dumps({"type": "session_meta", "payload": {"id": big_id}})
+                ],
+                paths[1]: [
+                    json.dumps(
+                        {
+                            "type": "session_meta",
+                            "payload": {"id": "t-child", "parent_thread_id": big_id},
+                        }
+                    )
+                ],
+            }.__getitem__,
+        )
+
+    with monkeypatch.context() as mp:
+        mp.setattr(trace_layout, "MAX_CODEX_META_TOTAL_BYTES", 20)
+        with pytest.raises(TraceLayoutError, match="aggregate identifier size limit"):
+            validate_trace_group_links(
+                layout,
+                {
+                    paths[0]: [
+                        json.dumps(
+                            {
+                                "type": "session_meta",
+                                "payload": {"id": "lead-thread-12345"},
+                            }
+                        )
+                    ],
+                    paths[1]: [
+                        json.dumps(
+                            {
+                                "type": "session_meta",
+                                "payload": {
+                                    "id": "child-thread-12345",
+                                    "parent_thread_id": "lead-thread-12345",
+                                },
+                            }
+                        )
+                    ],
+                }.__getitem__,
+            )

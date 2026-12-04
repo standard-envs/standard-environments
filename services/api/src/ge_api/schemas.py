@@ -2402,11 +2402,8 @@ class UploadFileRef(BaseModel):
 
 
 class UploadSessionCreate(BaseModel):
-    """A task or trace-group file list, sent ahead of its bytes.
-
-    When `kind` is `'trace_group'`, exactly one of `folder` or `folder_id` is required
-    and `task`/`allow` are forbidden; omit `kind` or pass `'task'` for task uploads.
-    """
+    """Task or trace-group file list sent ahead of bytes; omit `kind` for tasks.
+    For `kind='trace_group'`, pass exactly one of `folder` or `folder_id`."""
 
     model_config = ConfigDict(extra="forbid")
 

@@ -535,7 +535,6 @@ async def finalize(
             return await _finalize_trace_group(
                 session,
                 storage,
-                principal,
                 row,
                 folder=folder,
                 published_digests=published_for_cleanup,
@@ -601,6 +600,8 @@ async def _read_and_publish_files(
     row: UploadSession,
     files: list[UploadSessionFile],
     scans: Callable[[str, int], MemberScan],
+    *,
+    published_digests: set[str] | None = None,
 ) -> tuple[dict[str, str], set[str]]:
     """Read, verify, scan, and publish every session file, closing streams on error."""
     flagged: set[str] = set()
@@ -641,7 +642,10 @@ async def _read_and_publish_files(
         ]
         _all(
             await asyncio.gather(
-                *(_publish(storage, file, name, read) for file, name, read in sent),
+                *(
+                    _publish(storage, file, name, read, published_digests)
+                    for file, name, read in sent
+                ),
                 return_exceptions=True,
             )
         )
@@ -667,14 +671,12 @@ def _iter_bounded_utf8_lines(raw: IO[bytes]) -> Iterator[str]:
 async def _finalize_trace_group(
     session: AsyncSession,
     storage: ObjectStorage,
-    principal: Principal,
     row: UploadSession,
     *,
     folder: TraceFolder,
     published_digests: set[str] | None = None,
 ) -> TraceUploadResult:
     """Verify and publish a trace_group upload to CAS and create its uploaded row."""
-    del principal
     files = list(
         await session.scalars(
             sa.select(UploadSessionFile)
@@ -703,16 +705,20 @@ async def _finalize_trace_group(
             layout = await asyncio.to_thread(
                 validate_trace_group_links, layout, _open_staged_codex_lines
             )
+        except (CorruptObject, FileNotFoundError) as exc:
+            raise UploadRefused(f"codex rollout changed during scan: {exc}") from exc
         except TraceLayoutError as exc:
             raise UploadRefused(str(exc)) from exc
     # D4: trace_group bytes skip credential refusal here; conversion masks them.
     # Review (PR 3446), declined: STA-172 D4 forbids upload-time secret refusal,
     # and STA-280/283 store pending uploads in shared CAS then retire the root.
     staged, _flagged = await _read_and_publish_files(
-        storage, row, files, lambda _path, _size: _NoOpScan()
+        storage,
+        row,
+        files,
+        lambda _path, _size: _NoOpScan(),
+        published_digests=published_digests,
     )
-    if published_digests is not None:
-        published_digests.update(file.digest for file in files)
     if is_multi_codex:
 
         def _open_codex_lines(path: str) -> Iterator[str]:
@@ -960,7 +966,11 @@ def _check(source: _Source, file: UploadSessionFile, scan: MemberScan) -> _ReadB
 
 
 async def _publish(
-    storage: ObjectStorage, file: UploadSessionFile, name: str, read: _ReadBack
+    storage: ObjectStorage,
+    file: UploadSessionFile,
+    name: str,
+    read: _ReadBack,
+    published_digests: set[str] | None = None,
 ) -> None:
     """Publish the staged version that was read back and no other: the client can
     still write its staging object, and the copy stays until the task is indexed."""
@@ -972,6 +982,8 @@ async def _publish(
         )
     except CorruptObject as exc:
         raise UploadRefused(_changed(file)) from exc
+    if published_digests is not None:
+        published_digests.add(file.digest)
 
 
 def _layer_entries(files: list[UploadSessionFile]) -> tuple[LayerEntry, ...]:

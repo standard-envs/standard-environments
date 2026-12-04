@@ -11,11 +11,20 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
+_CONSTRAINTS = (
+    "fk_upload_sessions_folder_id",
+    "fk_upload_sessions_trace_group_id",
+    "ck_upload_sessions_kind_allowed",
+    "ck_upload_sessions_trace_fields_match_kind",
+)
+
+
 def upgrade() -> None:
-    """Add trace_group upload columns, lead_path, and non-blocking constraints."""
+    """Add trace_group columns, lead_path, and resumable NOT VALID constraints."""
     op.add_column(
         "trace_groups",
         sa.Column("lead_path", sa.Text(), nullable=True),
+        if_not_exists=True,
     )
     op.add_column(
         "upload_sessions",
@@ -25,23 +34,30 @@ def upgrade() -> None:
             nullable=False,
             server_default=sa.text("'task'"),
         ),
+        if_not_exists=True,
     )
     op.add_column(
         "upload_sessions",
         sa.Column("folder_name", sa.Text(), nullable=True),
+        if_not_exists=True,
     )
     op.add_column(
         "upload_sessions",
         sa.Column("folder_id", sa.Uuid(), nullable=True),
+        if_not_exists=True,
     )
     op.add_column(
         "upload_sessions",
         sa.Column("trace_label", sa.Text(), nullable=True),
+        if_not_exists=True,
     )
     op.add_column(
         "upload_sessions",
         sa.Column("trace_group_id", sa.Uuid(), nullable=True),
+        if_not_exists=True,
     )
+    for name in _CONSTRAINTS:
+        op.execute(f"ALTER TABLE upload_sessions DROP CONSTRAINT IF EXISTS {name}")
     op.create_foreign_key(
         op.f("fk_upload_sessions_folder_id"),
         "upload_sessions",
@@ -77,12 +93,7 @@ def upgrade() -> None:
     )
     # Commit NOT VALID adds first so VALIDATE runs under SHARE UPDATE EXCLUSIVE.
     with op.get_context().autocommit_block():
-        for name in (
-            "fk_upload_sessions_folder_id",
-            "fk_upload_sessions_trace_group_id",
-            "ck_upload_sessions_kind_allowed",
-            "ck_upload_sessions_trace_fields_match_kind",
-        ):
+        for name in _CONSTRAINTS:
             op.execute(f"ALTER TABLE upload_sessions VALIDATE CONSTRAINT {name}")
 
 

@@ -10,6 +10,10 @@ from pathlib import PurePosixPath
 #: Incident 2026-12-04 (PR 3446 Codex security probe: 1/8/32 MiB newline-free
 #: Codex rollout peaked at 2/16/64 MiB in API RAM): cap each scanned metadata line.
 MAX_CODEX_META_LINE_BYTES = 1024 * 1024
+#: Incident 2026-12-04 (PR 3446 Codex security probe: 512 rollouts with 500 kB IDs
+#: peaked at 514 MiB RSS in validate_trace_group_links): bound per-ID and total IDs.
+MAX_CODEX_THREAD_ID_BYTES = 1024
+MAX_CODEX_META_TOTAL_BYTES = 4 * 1024 * 1024
 
 
 class TraceLayoutError(ValueError):
@@ -337,11 +341,26 @@ def validate_trace_group_links(
     all_paths = [layout.lead_path, *layout.lane_paths]
     meta: dict[str, tuple[str, str | None]] = {}
     by_thread: dict[str, str] = {}
+    retained_id_bytes = 0
     for path in all_paths:
         thread_id, parent_id = _codex_thread_meta(open_lines(path))
         if thread_id is None:
             raise TraceLayoutError(
                 f"Codex rollout {path} is missing session_meta payload.id"
+            )
+        id_bytes = len(thread_id.encode("utf-8"))
+        parent_bytes = len(parent_id.encode("utf-8")) if parent_id is not None else 0
+        if (
+            id_bytes > MAX_CODEX_THREAD_ID_BYTES
+            or parent_bytes > MAX_CODEX_THREAD_ID_BYTES
+        ):
+            raise TraceLayoutError(
+                f"Codex rollout {path} thread identifier exceeds size limit"
+            )
+        retained_id_bytes += id_bytes + parent_bytes
+        if retained_id_bytes > MAX_CODEX_META_TOTAL_BYTES:
+            raise TraceLayoutError(
+                "Codex trace group metadata exceeds aggregate identifier size limit"
             )
         if thread_id in by_thread:
             raise TraceLayoutError(
@@ -357,12 +376,13 @@ def validate_trace_group_links(
         )
     lead_path = roots[0]
     lead_thread = meta[lead_path][0]
+    verified: set[str] = {lead_thread}
     for path, (thread_id, parent_id) in meta.items():
-        if path == lead_path:
+        if thread_id in verified:
             continue
         seen = {thread_id}
         cursor = parent_id
-        while cursor is not None and cursor != lead_thread:
+        while cursor is not None and cursor not in verified:
             if cursor in seen:
                 raise TraceLayoutError(
                     f"Codex rollout {path} has a cyclic parent_thread_id chain"
@@ -373,10 +393,11 @@ def validate_trace_group_links(
                 )
             seen.add(cursor)
             cursor = meta[by_thread[cursor]][1]
-        if cursor != lead_thread:
+        if cursor not in verified:
             raise TraceLayoutError(
                 f"Codex rollout {path} does not chain to lead thread {lead_thread!r}"
             )
+        verified.update(seen)
     lane_paths = tuple(sorted(p for p in all_paths if p != lead_path))
     return TraceGroupLayout(
         source=layout.source,

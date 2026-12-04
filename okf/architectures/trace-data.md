@@ -33,6 +33,7 @@ covers:
   - "web/src/data/traces-client.test.ts"
   - "web/src/app/(app)/tasks/traces/[groupId]/trace-group.test.tsx"
   - "services/api/tests/test_trace_uploads.py"
+  - "services/api/tests/test_trace_upload_finalize.py"
 ---
 
 # Uploaded trace data
