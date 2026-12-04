@@ -228,6 +228,8 @@ async def update_fork(
     },
     summary="Count an unedited fork's runs on its source benchmark (admins)",
 )
+# Review note (STA-100): POST is additive and reversible attribution, so only the
+# destructive DELETE below takes `FreshAdmin` (approved STA-100 destructive scope).
 async def return_fork_runs(
     fork_task_id: UUID, principal: Admin, session: DbSession, storage: Storage
 ) -> ForkRunReturnRead:

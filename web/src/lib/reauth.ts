@@ -13,20 +13,11 @@ export function isReauthenticationRequired(status: number, payload: unknown): bo
   );
 }
 
-let navigate: (href: string) => void = (href) => {
-  window.location.assign(href);
-};
-
-/** Replace the navigation sink in tests; call with no argument to restore default. */
-export function setReauthNavigator(fn?: (href: string) => void): void {
-  navigate = fn ?? ((href) => window.location.assign(href));
-}
-
 /** Send the browser back through WorkOS sign-in (`max_age=0`) when *payload* asks for it. */
 export function redirectOnReauthRequired(status: number, payload: unknown): boolean {
   if (!isReauthenticationRequired(status, payload)) return false;
   if (typeof window !== "undefined") {
-    navigate(reauthHref(`${window.location.pathname}${window.location.search}`));
+    window.location.assign(reauthHref(`${window.location.pathname}${window.location.search}`));
   }
   return true;
 }

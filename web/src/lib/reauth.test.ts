@@ -3,11 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { closeUsageMonth, ComputeUsageRequestError } from "@/data/compute-usage-client";
 import { PeopleRequestError, setPersonRole } from "@/data/people-client";
 import { executeRunPurge, RunPurgeRequestError } from "@/data/run-purge-client";
-import {
-  isReauthenticationRequired,
-  redirectOnReauthRequired,
-  setReauthNavigator,
-} from "./reauth";
+import { isReauthenticationRequired, redirectOnReauthRequired } from "./reauth";
 
 const REAUTH_BODY = {
   detail: {
@@ -17,6 +13,9 @@ const REAUTH_BODY = {
   },
 };
 
+const originalLocation = window.location;
+
+/** Build a minimal fetch Response stand-in with *payload* JSON and *status*. */
 function response(payload: unknown, status: number): Response {
   return {
     ok: status >= 200 && status < 300,
@@ -25,10 +24,22 @@ function response(payload: unknown, status: number): Response {
   } as Response;
 }
 
+/** Stub `window.location` with a spy on `assign` so production navigation runs. */
+function stubLocation(pathname: string, search = "") {
+  const assign = vi.fn();
+  Object.defineProperty(window, "location", {
+    configurable: true,
+    value: { ...originalLocation, pathname, search, assign },
+  });
+  return assign;
+}
+
 afterEach(() => {
-  setReauthNavigator();
+  Object.defineProperty(window, "location", {
+    configurable: true,
+    value: originalLocation,
+  });
   vi.unstubAllGlobals();
-  window.history.replaceState(null, "", "/");
 });
 
 describe("reauthentication redirect", () => {
@@ -39,21 +50,17 @@ describe("reauthentication redirect", () => {
     expect(isReauthenticationRequired(403, { detail: { code: "other" } })).toBe(false);
   });
 
-  it("navigates to /auth/sign-in with returnTo and reauth=1", () => {
-    window.history.replaceState(null, "", "/settings?section=failed-runs");
-    const navigate = vi.fn();
-    setReauthNavigator(navigate);
+  it("calls window.location.assign to /auth/sign-in with returnTo and reauth=1", () => {
+    const assign = stubLocation("/settings", "?section=failed-runs");
 
     expect(redirectOnReauthRequired(403, REAUTH_BODY)).toBe(true);
-    expect(navigate).toHaveBeenCalledWith(
+    expect(assign).toHaveBeenCalledWith(
       `/auth/sign-in?returnTo=${encodeURIComponent("/settings?section=failed-runs")}&reauth=1`,
     );
   });
 
   it("redirects and preserves detail.message on run purge, people role and compute close", async () => {
-    window.history.replaceState(null, "", "/settings?section=people");
-    const navigate = vi.fn();
-    setReauthNavigator(navigate);
+    const assign = stubLocation("/settings", "?section=people");
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(REAUTH_BODY, 403)));
 
     const purgeErr = await executeRunPurge("token-1").catch((err) => err);
@@ -79,9 +86,9 @@ describe("reauthentication redirect", () => {
     });
 
     const expectedHref = `/auth/sign-in?returnTo=${encodeURIComponent("/settings?section=people")}&reauth=1`;
-    expect(navigate).toHaveBeenCalledTimes(3);
-    expect(navigate).toHaveBeenNthCalledWith(1, expectedHref);
-    expect(navigate).toHaveBeenNthCalledWith(2, expectedHref);
-    expect(navigate).toHaveBeenNthCalledWith(3, expectedHref);
+    expect(assign).toHaveBeenCalledTimes(3);
+    expect(assign).toHaveBeenNthCalledWith(1, expectedHref);
+    expect(assign).toHaveBeenNthCalledWith(2, expectedHref);
+    expect(assign).toHaveBeenNthCalledWith(3, expectedHref);
   });
 });

@@ -1,5 +1,5 @@
-/** An API refusal's own text: its `detail` string or a validation refusal's messages,
- *  joined; a leaf module so `client.ts` and `runs-client.ts` share it without a cycle. */
+/** An API refusal's text: `detail` string, `{ detail: { message } }`, or joined
+ *  validation messages; a leaf module shared across clients without a cycle. */
 export function detailMessage(payload: unknown): string | undefined {
   if (!payload || typeof payload !== "object" || !("detail" in payload)) return undefined;
   const { detail } = payload;
