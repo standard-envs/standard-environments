@@ -228,3 +228,21 @@ test("a term holding every task draws the figures All draws, in every tile and b
   }
   all().forEach(/** Compare set *index* with All's. */ (figures, index) => close(figures, whole[index], `set ${index}`));
 });
+
+test("two groups of one identity take their own means and costs under a picked term's Score per $100", /** Fails if the second group reuses the first one's mean, so the ratios of two same-identity groups swap or repeat. */ async () => {
+  const content = termContent();
+  content.models[3] = { ...content.models[1] };
+  const { root, charts } = await picked(content);
+  /** Row 0 scores 0.9 over 3.5; rows 1 and 3 share an identity, scoring 0.8 over 7 and 0.6 over 10. */
+  close(drawn(root, charts, "Score per $100"), [(0.9 / 3.5) * 100, (0.8 / 7) * 100, 6], "Score per $100 of the two same-identity groups");
+});
+
+test("a group the term scores zero keeps its zero bar and table row under Score per $100", /** Fails if a zero term mean is read as no score, so the group's bar and row vanish. */ async () => {
+  const content = termContent();
+  content.domains[0].means[0] = { mean: 0, scored: 3 };
+  const { root, charts } = await picked(content);
+  closeBy(named(root, charts, "Score per $100"), { [who(content, 0)]: 0, [who(content, 1)]: (0.8 / 7) * 100, [who(content, 3)]: 6 }, "Score per $100 with a zero mean");
+  const rows = [...tile(root, "Score per $100").querySelectorAll(".srOnly tbody tr")];
+  assert.equal(rows.length, 3, "the zero group keeps its table row");
+  assert.ok(rows.some(/** Whether *row* is the zero group's. */ row => row.textContent.includes(content.models[0].model)), "and the row is the zero group's");
+});
