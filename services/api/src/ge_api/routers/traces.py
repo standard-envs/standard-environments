@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import datetime
+from json import JSONEncoder
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Response, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ge_api.db.tables import TraceGroupStatus, TraceLane, TraceSource
@@ -148,11 +149,12 @@ def _lane_tree(lanes: list[TraceLane]) -> list[TraceLaneRead]:
         ids.sort()
     root_ids.sort()
 
-    def build(lane_id: UUID, path: frozenset[UUID]) -> TraceLaneRead:
-        """Project one stored row and only children not already in its ancestry."""
+    roots: list[TraceLaneRead] = []
+    pending = [(lane_id, roots) for lane_id in reversed(root_ids)]
+    while pending:
+        lane_id, siblings = pending.pop()
         lane = by_id[lane_id]
-        next_path = path | {lane_id}
-        return TraceLaneRead(
+        projected = TraceLaneRead(
             lane_id=lane.lane_id,
             group_id=lane.group_id,
             parent_lane_id=lane.parent_lane_id,
@@ -162,14 +164,42 @@ def _lane_tree(lanes: list[TraceLane]) -> list[TraceLaneRead]:
             started_at=lane.started_at,
             ended_at=lane.ended_at,
             depth=lane.depth,
-            children=[
-                build(child_id, next_path)
-                for child_id in child_ids[lane_id]
-                if child_id not in next_path
-            ],
+        )
+        siblings.append(projected)
+        # Each stored lane has one parent, so a cycle cannot be reached from a root.
+        pending.extend(
+            (child_id, projected.children) for child_id in reversed(child_ids[lane_id])
         )
 
-    return [build(lane_id, frozenset()) for lane_id in root_ids]
+    return roots
+
+
+def _trace_group_json(group: TraceGroupRead, lanes: list[TraceLaneRead]) -> bytes:
+    """Encode public fields and nested children without recursive serializers."""
+    encoder = JSONEncoder(ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    content = bytearray(
+        encoder.encode(group.model_dump(mode="json")).encode("utf-8")[:-1]
+    )
+    content.extend(b',"lanes":[')
+    pending: list[tuple[TraceLaneRead, bool] | bytes] = [b"]}"]
+    pending.extend((lanes[index], index > 0) for index in range(len(lanes) - 1, -1, -1))
+    while pending:
+        item = pending.pop()
+        if isinstance(item, bytes):
+            content.extend(item)
+            continue
+        lane, comma = item
+        if comma:
+            content.extend(b",")
+        fields = lane.model_dump(mode="json", exclude={"children"})
+        content.extend(encoder.encode(fields).encode("utf-8")[:-1])
+        content.extend(b',"children":[')
+        pending.append(b"]}")
+        pending.extend(
+            (lane.children[index], index > 0)
+            for index in range(len(lane.children) - 1, -1, -1)
+        )
+    return bytes(content)
 
 
 @router.get("/trace-folders", response_model=list[TraceFolderRead])
@@ -204,7 +234,7 @@ async def get_trace_folder(
 @router.get("/trace-groups/{group_id}", response_model=TraceGroupDetailRead)
 async def get_trace_group(
     principal: CurrentUser, session: DbSession, group_id: UUID
-) -> TraceGroupDetailRead:
+) -> Response:
     """Return an authorized group and its nested lane tree."""
     try:
         group, lanes = await trace_service.read_trace_group(
@@ -212,8 +242,11 @@ async def get_trace_group(
         )
     except trace_service.TraceNotFound as exc:
         raise _trace_http_error(exc) from exc
-    return TraceGroupDetailRead(
-        **TraceGroupRead.model_validate(group).model_dump(), lanes=_lane_tree(lanes)
+    return Response(
+        content=_trace_group_json(
+            TraceGroupRead.model_validate(group), _lane_tree(lanes)
+        ),
+        media_type="application/json",
     )
 
 

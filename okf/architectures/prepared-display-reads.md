@@ -12,6 +12,7 @@ sources:
   - "services/api/src/ge_api/services/display_purge.py"
   - "services/api/src/ge_api/services/trial_display.py"
   - "services/api/src/ge_api/services/trial_artifacts.py"
+  - "services/api/src/ge_api/services/transcript_projection.py"
   - "services/api/src/ge_api/services/trace_metrics.py"
   - "services/api/src/ge_api/services/display_preparation.py"
   - "services/api/src/ge_api/services/worker_wakes.py"
@@ -25,6 +26,7 @@ sources:
 related:
   - "okf/architectures/run-submission.md"
   - "okf/adrs/adr-0002-content-addressed-task-store.md"
+  - "okf/architectures/trace-data.md"
 depends_on: []
 implements: []
 supersedes: []
@@ -71,6 +73,8 @@ the trial's artifacts or extracts any step in a projection slot, so no transacti
 lock is held while it waits for a slot (2026-10-28). Queue generations preserve an update that arrives
 during a lease; expired leases can be retried. Five failed attempts leave a visible
 failure state until re-enqueued, without deleting an already `ready` projection.
+Uploaded lane playback shares the transcript projection slots. Its read and
+cancellation sequence is documented in [Uploaded trace data](trace-data.md).
 Historical backfill (`backfill_display_jobs`) scans bounded UUID-ordered pages across
 all unpurged finished or terminal-status trials (all outcomes, lanes, harnesses, and
 retry attempts). Only a genuine vault or database outage blocks preparation; missing,

@@ -7,15 +7,18 @@ tags: [architecture, traces, privacy, retention]
 related:
   - "okf/architectures/run-submission.md"
   - "okf/architectures/task-qa.md"
+  - "okf/architectures/prepared-display-reads.md"
 depends_on: []
 sources:
   - resource: "services/api/src/ge_api/db/tables/traces.py"
   - resource: "services/api/src/ge_api/routers/traces.py"
   - resource: "services/api/src/ge_api/services/traces.py"
+  - resource: "services/api/src/ge_api/services/transcript_projection.py"
   - resource: "services/api/src/ge_api/services/deleted_analysis_trees.py"
 covers:
   - "services/api/tests/test_traces.py"
   - "services/api/tests/test_trace_display_projection.py"
+  - "services/api/tests/test_trace_lane_tree.py"
 ---
 
 # Uploaded trace data
@@ -24,6 +27,7 @@ covers:
 owner. `trace_folder_shares` grants one account read access to a folder and the
 groups and lanes it holds. `trace_groups` records the source, upload size, lane
 count and conversion status (`uploaded`, `converting`, `ready` or `failed`).
+The ORM loads the source and status as enums from the existing checked text columns.
 `trace_lanes` holds the lead and its subagents. A parent link can reference only
 a lane in the same group. At most one lead per group has no parent and depth zero.
 Trace conversion (STA-283) owns cross-row ancestry and cycle validation and
@@ -44,12 +48,14 @@ Sharing returns an empty 204 for an eligible recipient or an unknown account.
 An unknown account creates no grant. Sharing with the folder's owner, an admin
 or a dev returns 409.
 
-Group and folder responses omit all CAS digests. The display route opens only
-the stored ATIF, after authorizing the lane's folder. It uses the trial display's
-existing read and playback limits, verifies the content address, and masks
-credential shapes before fragmenting the steps. Parsing, masking and fragmentation
-run in the shared transcript projection slot after authorization and the verified
-read. A lane without readable ATIF returns 404. An oversized playback returns 413.
+Group and folder responses omit all CAS digests. Group reads build and encode the
+nested lane tree iteratively, starting at root lanes and preserving ID order.
+The display route waits for a shared transcript projection slot after authorizing
+the lane's folder. The slot covers the stored ATIF size check and verified read,
+then parsing, masking and fragmentation. A cancelled request holds its slot until
+an active storage read or projection thread finishes. The route uses the trial
+display's existing limits. A lane without readable ATIF returns 404. An oversized
+playback returns 413.
 
 ## Retention
 

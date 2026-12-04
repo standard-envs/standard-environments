@@ -174,14 +174,14 @@ async def test_sharee_reads_nested_lane_tree_without_storage_digests() -> None:
     assert f"trace_groups.group_id = '{GROUP_ID}'" in _sql(group_query.whereclause)
     lane_query = session.scalars.await_args.args[0]
     assert f"trace_lanes.group_id = '{GROUP_ID}'" in _sql(lane_query.whereclause)
-    data = group.model_dump()
+    data = json.loads(bytes(group.body))
     (lead,) = data["lanes"]
     (child,) = lead["children"]
     (leaf,) = child["children"]
     assert (lead["lane_id"], child["lane_id"], leaf["lane_id"]) == (
-        LEAD_ID,
-        CHILD_ID,
-        LEAF_ID,
+        str(LEAD_ID),
+        str(CHILD_ID),
+        str(LEAF_ID),
     )
     assert leaf["children"] == []
     assert "upload_manifest_digest" not in data
@@ -543,6 +543,25 @@ def test_folder_name_is_unique_per_owner_under_the_conflict_constraint() -> None
     """The DDL preserves per-owner names and the constraint translated to 409."""
     ddl = _sql(CreateTable(cast(sa.Table, TraceFolder.__table__)))
     assert "CONSTRAINT uq_trace_folders_owner_id_name UNIQUE (owner_id, name)" in ddl
+
+
+@pytest.mark.parametrize(
+    ("field", "stored", "expected"),
+    [
+        ("source", "codex", TraceSource.CODEX),
+        ("status", "ready", TraceGroupStatus.READY),
+    ],
+)
+def test_trace_group_enum_attributes_keep_text_storage(
+    field: str, stored: str, expected: TraceSource | TraceGroupStatus
+) -> None:
+    """Load typed enum attributes from the existing PostgreSQL TEXT columns."""
+    column_type = TraceGroup.__table__.c[field].type
+    dialect = postgresql.dialect()
+    assert column_type.compile(dialect=dialect) == "TEXT"
+    processor = column_type.result_processor(dialect, None)
+    assert processor is not None
+    assert processor(stored) is expected
 
 
 def test_lane_parent_foreign_key_rejects_other_groups() -> None:
