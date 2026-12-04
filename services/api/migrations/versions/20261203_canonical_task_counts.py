@@ -157,6 +157,59 @@ authoritative_counted_trials AS (
           WHERE oj.job_id = ct.job_id AND oj.retry_of_trial_id IS NOT NULL
       )
 ),
+open_shared_groups AS (
+    SELECT rg.group_id
+    FROM run_groups rg
+    JOIN custom_benchmarks cb ON cb.benchmark_id = rg.custom_benchmark_id
+    WHERE NOT rg.owner_only
+      AND NOT EXISTS (
+          SELECT 1 FROM run_group_task_revisions rgr
+          WHERE rgr.group_id = rg.group_id
+      )
+      AND cb.visibility = 'public'
+      AND cb.archived_at IS NULL
+      AND cb.deletion_started_at IS NULL
+      AND NOT EXISTS (
+          SELECT 1 FROM run_group_tasks rgt
+          JOIN tasks gt ON gt.task_id = rgt.task_id
+          WHERE rgt.group_id = rg.group_id AND gt.generated_origin = 'unapproved'
+      )
+),
+open_shared_direct_jobs AS (
+    SELECT rgj.job_id
+    FROM run_group_jobs rgj
+    JOIN open_shared_groups osg ON osg.group_id = rgj.group_id
+    UNION
+    SELECT rge.job_id
+    FROM run_group_attempt_executions rge
+    JOIN open_shared_groups osg ON osg.group_id = rge.group_id
+    JOIN job_submissions js ON js.job_id = rge.job_id
+    WHERE js.task_id IS NOT DISTINCT FROM rge.task_id
+),
+open_shared_lineage AS (
+    SELECT first.job_id AS root, first.job_id, first.task_id,
+           first.retry_of_job_id, first.source_agent_job_id, first.retry_of_trial_id
+    FROM job_submissions first
+    WHERE first.retry_of_job_id IS NOT NULL
+       OR first.source_agent_job_id IS NOT NULL
+       OR first.retry_of_trial_id IS NOT NULL
+    UNION
+    SELECT ol.root, p.job_id, p.task_id,
+           p.retry_of_job_id, p.source_agent_job_id, p.retry_of_trial_id
+    FROM open_shared_lineage ol
+    LEFT JOIN trials st ON st.trial_id = ol.retry_of_trial_id
+    JOIN job_submissions p ON (
+        p.job_id = ol.retry_of_job_id
+        OR p.job_id = ol.source_agent_job_id
+        OR p.job_id = st.job_id
+    )
+    WHERE ol.task_id IS NOT DISTINCT FROM p.task_id
+       OR (p.task_id IS NULL AND st.job_id = p.job_id AND ol.task_id = st.task_id)
+       OR EXISTS (
+           SELECT 1 FROM tasks bt
+           WHERE bt.task_id = ol.task_id AND bt.visibility = 'benchmark'
+       )
+),
 eligible_jobs AS (
     SELECT
         ft.org,
@@ -197,24 +250,15 @@ eligible_jobs AS (
                   )
               )
         ) AS public_task,
-        EXISTS (
-            SELECT 1 FROM run_group_jobs rgj
-            JOIN run_groups rg ON rg.group_id = rgj.group_id
-            JOIN custom_benchmarks cb ON cb.benchmark_id = rg.custom_benchmark_id
-            WHERE rgj.job_id = js.job_id
-              AND NOT rg.owner_only
-              AND NOT EXISTS (
-                  SELECT 1 FROM run_group_task_revisions rgr
-                  WHERE rgr.group_id = rg.group_id
-              )
-              AND cb.visibility = 'public'
-              AND cb.archived_at IS NULL
-              AND cb.deletion_started_at IS NULL
-              AND NOT EXISTS (
-                  SELECT 1 FROM run_group_tasks rgt
-                  JOIN tasks gt ON gt.task_id = rgt.task_id
-                  WHERE rgt.group_id = rg.group_id AND gt.generated_origin = 'unapproved'
-              )
+        (
+            EXISTS (
+                SELECT 1 FROM open_shared_direct_jobs od WHERE od.job_id = js.job_id
+            )
+            OR EXISTS (
+                SELECT 1 FROM open_shared_lineage ol
+                JOIN open_shared_direct_jobs od ON od.job_id = ol.job_id
+                WHERE ol.root = js.job_id
+            )
         ) AS open_benchmark_shared
     FROM family_tasks ft
     JOIN job_submissions js ON js.task_id = ft.task_id
