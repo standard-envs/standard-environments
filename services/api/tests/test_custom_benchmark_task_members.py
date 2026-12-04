@@ -124,6 +124,14 @@ def test_migration_installs_statement_triggers_seeds_safely_and_reverses() -> No
     )
     assert "refresh_custom_benchmark_member_tasks(targets, false, false)" in normalized
     assert "refresh_custom_benchmark_member_tasks(targets, true, false)" in normalized
+    assert (
+        "DELETE FROM custom_benchmark_task_members m "
+        "USING (SELECT DISTINCT benchmark_id, ordinal FROM old_rows) gone "
+        "WHERE m.benchmark_id = gone.benchmark_id AND m.ordinal = gone.ordinal "
+        "AND NOT EXISTS ( SELECT 1 FROM custom_benchmark_tasks c "
+        "WHERE c.benchmark_id = m.benchmark_id AND c.ordinal = m.ordinal );"
+        in normalized
+    )
     for trigger in (
         "custom_benchmark_member_statement_task",
         "custom_benchmark_member_statement_taxonomy_insert",

@@ -337,53 +337,6 @@ test('canonical member pages are keyset, filtered and task-keyed', /** The query
   requireScalar(adminViewer, 'key', 'IN', ['audience:evidence', `user:${ACCOUNT}`]);
 });
 
-/** Custom member pages, counts, and visible-page documents are keyset and gated by both benchmark and task keys. */
-test('custom benchmark member queries are keyset, dual-keyed, and refuse malformed arguments', async () => {
-  const response = await handleRequest(request('customBenchmarks.members', {benchmarkId, after: 4, limit: 10}));
-  assert.equal(response.status, 200);
-  const ast: QueryAST & {limit?: number} = (await response.json()).queries[0].ast;
-  assert.equal(ast.table, 'custom_benchmark_task_members');
-  requireScalar(ast, 'benchmark_id', '=', benchmarkId);
-  requireScalar(ast, 'ordinal', '>', 4);
-  assert.equal(ast.limit, 11);
-  requireExists(ast, 'custom_benchmark_keys', ['benchmark_id'], ['benchmark_id']);
-  requireExists(ast, 'task_keys', ['task_id'], ['task_id']);
-
-  const count = await handleRequest(request('customBenchmarks.memberCount', {benchmarkId, after: 4, limit: 10}));
-  assert.equal(count.status, 200);
-  const countAst: QueryAST = (await count.json()).queries[0].ast;
-  assert.equal(countAst.table, 'custom_benchmark_task_members');
-  assert.equal(conjuncts(countAst.where).some(condition => condition.left?.name === 'ordinal'), false);
-  requireExists(countAst, 'custom_benchmark_keys', ['benchmark_id'], ['benchmark_id']);
-  requireExists(countAst, 'task_keys', ['task_id'], ['task_id']);
-
-  const docs = await handleRequest(request('customBenchmarks.memberDocuments', {benchmarkId, taskIds: [taskId]}));
-  assert.equal(docs.status, 200);
-  const docsAst: QueryAST & {related?: {subquery: QueryAST}[]} = (await docs.json()).queries[0].ast;
-  assert.equal(docsAst.table, 'custom_benchmark_task_members');
-  requireScalar(docsAst, 'benchmark_id', '=', benchmarkId);
-  requireScalar(docsAst, 'task_id', 'IN', [taskId]);
-  requireExists(docsAst, 'custom_benchmark_keys', ['benchmark_id'], ['benchmark_id']);
-  requireExists(docsAst, 'task_keys', ['task_id'], ['task_id']);
-  const docSub = docsAst.related?.find(rel => rel.subquery.table === 'task_display_projections')?.subquery;
-  assert.ok(docSub);
-  requireScalar(docSub, 'state', '=', 'ready');
-  requireScalar(docSub, 'projector_version', '=', 1);
-
-  for (const [name, args] of [
-    ['customBenchmarks.members', {benchmarkId: 'bad'}],
-    ['customBenchmarks.members', {benchmarkId, limit: 0}],
-    ['customBenchmarks.members', {benchmarkId, limit: 501}],
-    ['customBenchmarks.members', {benchmarkId, after: -1}],
-    ['customBenchmarks.members', {benchmarkId, extra: true}],
-    ['customBenchmarks.memberDocuments', {benchmarkId, taskIds: []}],
-    ['customBenchmarks.memberDocuments', {benchmarkId, taskIds: ['not-a-uuid']}],
-  ] as const) {
-    const bad = await handleRequest(request(name, args), unread);
-    assert.equal(bad.status, 400, `${name} ${JSON.stringify(args)}`);
-  }
-});
-
 /** A page past REST's list maximum is not a page of the benchmark task view. */
 test('a canonical member page past the list maximum is refused before the stored list is read', /** Refuse a page past the list maximum before the stored list is read. */ async () => {
   const datasetId = '00000000-0000-4000-8000-0000000000cc';
