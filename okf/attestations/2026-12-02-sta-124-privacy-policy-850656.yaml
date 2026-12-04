@@ -75,3 +75,10 @@
   status: pass
   method: "Re-read the /privacy/ route summary against privacy.astro, ge_call_records.py JSON serialization and replacement, GatewayCallRecord metadata fields, call_records.tf lifecycle, settings.py switch route, and settings API guide; checked the revised Header.astro paragraph and source paths; other main-vm claims were not re-read."
   details: "Records the exact privacy disclosures, no configured call-record retention, lack of self-service view/delete, and button-styled shared navigation without the duplicated header fragment."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent6"
+  at: "2026-12-04T17:50:27.648212Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed API keys guide paragraph against settings-api-keys.json, the record constructor and encode in infra/litellm/callbacks/ge_call_records.py, settings.py's deletion/status routes, and infra/litellm/gcp/call_records.tf; other statements in docs-authoring.md were not re-read."
+  details: "Documents failed-call fields and exact provider-key replacement limits in the in-app Call records guide."
