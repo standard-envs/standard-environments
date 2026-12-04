@@ -741,6 +741,10 @@ entry point stays and the start panel says the plugin is off or limited to admin
 none it is hidden. A 404 from launch-options (`unknown_plugin`: this deployment ships no
 plugin of that name) is an answer that hides every entry point without an error (2026-12-04,
 STA-284); any other failed read sets `failed`, and the entry point says the check failed.
+The two trace views do not follow the saved-conversation rules. They read the switch's own
+answer (`ChatAccess.keptOut` through `traceAccess`, `trace-data.md`), so saved conversations
+never open them. A caller the switch keeps out gets no section and the group page's
+"not open" line, even when the saved-conversation read fails.
 None of this reads the lane, so every harness with a conversation adapter
 behaves the same on every lane.
 
