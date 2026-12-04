@@ -934,6 +934,36 @@ def test_dashboard_observes_failed_future_when_send_also_fails(monkeypatch) -> N
 
 
 @pytest.mark.parametrize("endpoint", ["terminal", "launcher"])
+async def test_revoke_during_accept_closes_before_first_receive(endpoint: str) -> None:
+    """Close a socket revoked during acceptance before reading its first frame."""
+    relay = LocalRelay(
+        Binding("synthetic-owner", SESSION_ID, GENERATION),
+        APP_ORIGIN,
+        RELAY_ORIGIN,
+        LAUNCHER_TOKEN,
+    )
+    socket = Mock(spec=WebSocket)
+    socket.headers = Headers({**APP_HEADERS, "host": RELAY_HOST})
+    socket.accept = AsyncMock(side_effect=relay.revoke)
+    socket.close = AsyncMock()
+    socket.receive = AsyncMock(
+        return_value={"type": "websocket.disconnect", "code": 1000}
+    )
+    handler = next(
+        route.endpoint
+        for route in create_relay(relay).routes
+        if isinstance(route, WebSocketRoute)
+        and route.path == f"/{endpoint}/{{session_id}}/{{generation}}"
+    )
+
+    await handler(socket, SESSION_ID, GENERATION)
+
+    socket.accept.assert_awaited_once()
+    socket.receive.assert_not_awaited()
+    socket.close.assert_awaited_once_with(code=4403)
+
+
+@pytest.mark.parametrize("endpoint", ["terminal", "launcher"])
 def test_revoke_closes_accepted_socket_waiting_for_first_frame(endpoint: str) -> None:
     """Revocation closes accepted sockets before either handler receives a frame."""
     relay = LocalRelay(
