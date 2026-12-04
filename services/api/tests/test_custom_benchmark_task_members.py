@@ -1,0 +1,143 @@
+"""Custom benchmark member projection: ORM shape, statement triggers, rollback,
+and exact Zero publication pins (no database, <1s each)."""
+
+from __future__ import annotations
+
+import json
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from ge_api.db.tables import CustomBenchmarkTaskMember
+
+MIGRATION_PATH = (
+    Path(__file__).parents[1]
+    / "migrations"
+    / "versions"
+    / "20261204_custom_benchmark_task_members.py"
+)
+ZERO_PUBLICATION = Path(__file__).parents[2] / "zero" / "publication.json"
+
+EXPECTED_COLUMNS = [
+    "app_slugs",
+    "benchmark_id",
+    "category",
+    "contributor_id",
+    "created_at",
+    "difficulty",
+    "digest",
+    "domain",
+    "forked_from_digest",
+    "name",
+    "ordinal",
+    "org",
+    "primary_capability_key",
+    "primary_domain_key",
+    "provenance",
+    "state",
+    "tags",
+    "task_digest",
+    "task_id",
+    "title",
+    "version",
+    "visibility",
+]
+
+
+def _load_migration():
+    """Load the custom member projection migration outside Alembic's runner."""
+    spec = spec_from_file_location("custom_benchmark_task_members", MIGRATION_PATH)
+    assert spec is not None and spec.loader is not None
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_orm_model_has_no_foreign_keys_and_matches_published_columns() -> None:
+    """No FK keeps `tasks` UPDATE triggers from locking `custom_benchmarks`, and the
+    ORM columns match the published projection."""
+    table = CustomBenchmarkTaskMember.__table__
+    assert table.name == "custom_benchmark_task_members"
+    assert not table.foreign_keys
+    assert [col.name for col in table.primary_key.columns] == [
+        "benchmark_id",
+        "ordinal",
+    ]
+    assert sorted(col.name for col in table.columns) == EXPECTED_COLUMNS
+
+
+def test_migration_installs_statement_triggers_seeds_safely_and_reverses() -> None:
+    """Upgrade creates the table, installs set-based triggers before seeding with
+    DO NOTHING, and downgrade drops every object."""
+    module = _load_migration()
+    up = MagicMock()
+    with patch.object(module, "op", up):
+        module.upgrade()
+
+    assert any(
+        call.args[0] == "custom_benchmark_task_members"
+        for call in up.create_table.call_args_list
+    )
+    assert any(
+        call.args[0] == "ix_custom_benchmark_task_members_task"
+        for call in up.create_index.call_args_list
+    )
+    executed = "\n".join(call.args[0] for call in up.execute.call_args_list)
+    assert "INSERT INTO custom_benchmark_task_members" in executed
+    assert "task_taxonomy_assignments" in executed
+    assert "t.contributor_id" in executed
+    assert "ORDER BY m.benchmark_id, m.ordinal" in executed
+    assert "ON CONFLICT (benchmark_id, ordinal) DO UPDATE" in executed
+    assert "ON CONFLICT (benchmark_id, ordinal) DO NOTHING" in executed
+    assert executed.count("FOR EACH STATEMENT") == 7
+    assert executed.count("REFERENCING") == 7
+    assert "pg_advisory_xact_lock" not in executed
+    assert "IS DISTINCT FROM" in executed
+    assert "c.task_digest = m.task_digest" in executed
+    for trigger in (
+        "custom_benchmark_member_statement_task",
+        "custom_benchmark_member_statement_taxonomy_insert",
+        "custom_benchmark_member_statement_taxonomy_update",
+        "custom_benchmark_member_statement_taxonomy_delete",
+        "custom_benchmark_member_statement_membership_insert",
+        "custom_benchmark_member_statement_membership_update",
+        "custom_benchmark_member_statement_membership_delete",
+    ):
+        assert f"CREATE TRIGGER {trigger}" in executed
+    # Seed runs after triggers are live so concurrent commits are never overwritten.
+    assert executed.index("CREATE TRIGGER custom_benchmark_member_statement_") < (
+        executed.index("ON CONFLICT (benchmark_id, ordinal) DO NOTHING")
+    )
+
+    down = MagicMock()
+    with patch.object(module, "op", down):
+        module.downgrade()
+    downgraded = "\n".join(call.args[0] for call in down.execute.call_args_list)
+    for trigger in (
+        "custom_benchmark_member_statement_task",
+        "custom_benchmark_member_statement_taxonomy_insert",
+        "custom_benchmark_member_statement_taxonomy_update",
+        "custom_benchmark_member_statement_taxonomy_delete",
+        "custom_benchmark_member_statement_membership_insert",
+        "custom_benchmark_member_statement_membership_update",
+        "custom_benchmark_member_statement_membership_delete",
+    ):
+        assert f"DROP TRIGGER IF EXISTS {trigger}" in downgraded
+    assert (
+        "DROP FUNCTION IF EXISTS refresh_custom_benchmark_member_tasks(uuid[], boolean)"
+        in downgraded
+    )
+    assert any(
+        call.args[0] == "custom_benchmark_task_members"
+        for call in down.drop_table.call_args_list
+    )
+
+
+def test_publication_pins_custom_benchmark_task_members_and_keeps_raw_table_off() -> (
+    None
+):
+    """Zero publishes only the named member columns and keeps raw membership off."""
+    committed = json.loads(ZERO_PUBLICATION.read_text())
+    by_table = {entry["table"]: entry["columns"] for entry in committed["tables"]}
+    assert by_table["custom_benchmark_task_members"] == EXPECTED_COLUMNS
+    assert "custom_benchmark_tasks" not in by_table

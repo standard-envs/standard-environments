@@ -1372,7 +1372,14 @@ guard) with no REST read on load; when Zero is absent, revoked, or lacks the own
 back to `GET /custom-benchmarks/{id}/behind-forks/summary`. The stored row is kept current by
 statement-trigger asks (`behind_fork_asks`, `queue:behind-forks`) and the control worker's
 `behind_fork_asks` drain (`services/behind_fork_state.py`), with an `AFTER DELETE` prune trigger
-instead of a foreign key on `custom_benchmarks`. The REST summary route uses
+instead of a foreign key on `custom_benchmarks`. Since 2026-12-04 (STA-211 PR A, migration
+`b8c3d5e7f901`), custom benchmark members are projected into `custom_benchmark_task_members`
+(`CustomBenchmarkTaskMember`, keyed by `(benchmark_id, ordinal)` with no foreign key to
+`custom_benchmarks`), kept current by statement triggers on `custom_benchmark_tasks`, `tasks`, and
+`task_taxonomy_assignments`, and published to Zero for `customBenchmarks.members`,
+`customBenchmarks.memberCount`, and `customBenchmarks.memberDocuments` (each gated by both
+`custom_benchmark_keys` and `task_keys`); the Tasks tab continues reading REST until PR B switches
+the web hooks. The REST summary route uses
 the same member and origin eligibility rules and returns one SQL existence result, without collecting
 the complete member list. It is read on every tab under those conditions only; a failed summary shows
 an error with Retry while keeping the benchmark available. Opening the action fetches a fresh complete

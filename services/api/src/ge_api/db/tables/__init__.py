@@ -141,6 +141,7 @@ from ge_api.db.tables.custom_benchmarks import (
     CustomBenchmarkBehindForks,
     CustomBenchmarkKey,
     CustomBenchmarkTask,
+    CustomBenchmarkTaskMember,
     CustomBenchmarkUnapprovedCount,
 )
 from ge_api.db.tables.dataset_pipelines import (
@@ -470,6 +471,7 @@ __all__ = [
     "CustomBenchmarkBehindForks",
     "CustomBenchmarkKey",
     "CustomBenchmarkTask",
+    "CustomBenchmarkTaskMember",
     "CustomBenchmarkUnapprovedCount",
     "CliJobImport",
     "CatalogApp",

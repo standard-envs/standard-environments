@@ -171,6 +171,26 @@ const canonicalTaskRows = (args: z.output<typeof canonicalTaskArgs>, keys: strin
   if (args.category) rows = rows.where('category', args.category);
   return keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows;
 };
+/** One custom benchmark's members: keyset by ordinal, bounded by `max_page_size` (500). */
+const customMemberArgs = z.object({
+  benchmarkId: lowerUuid,
+  after: z.number().int().nonnegative().optional(),
+  limit: z.number().int().min(1).max(500).default(50),
+}).strict();
+/** Visible-page member task documents: only the requested task ids on one benchmark. */
+const customMemberDocumentsArgs = z.object({
+  benchmarkId: lowerUuid,
+  taskIds: z.array(lowerUuid).min(1).max(500),
+}).strict();
+/** Custom benchmark member rows gated by both benchmark read keys and task visibility keys. */
+const customMemberRows = (args: z.output<typeof customMemberArgs>, keys: string[] | undefined) => {
+  let rows = zql.customBenchmarkTaskMembers.where('benchmarkId', args.benchmarkId);
+  if (args.after !== undefined) rows = rows.where('ordinal', '>', args.after);
+  if (!keys) return rows;
+  return rows
+    .whereExists('benchmarkKeys', /** A benchmark read key the viewer holds. */ held => held.where('key', 'IN', keys))
+    .whereExists('taskKeys', /** A task visibility key the viewer holds. */ held => held.where('key', 'IN', keys));
+};
 export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'datasetPipelines.definitions': pipelineDefinitionsArgs, 'datasetPipelines.definitionCount': viewerArgs,
   'datasetPipelines.runs': pipelineRunsArgs, 'datasetPipelines.runCount': viewerArgs,
@@ -190,6 +210,8 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'computeUsage.pendingMonths': usageMonthArgs, 'computeUsage.pendingViews': usageMonthArgs,
   'computeUsage.attempts': usageAttemptsArgs,
   'customBenchmarks.get': benchmarkArgs, 'customBenchmarks.community': viewerArgs,
+  'customBenchmarks.members': customMemberArgs, 'customBenchmarks.memberCount': customMemberArgs,
+  'customBenchmarks.memberDocuments': customMemberDocumentsArgs,
   'datasets.list': viewerArgs, 'datasets.get': datasetArgs,
   'datasets.facets': viewerArgs, 'datasets.facetState': viewerArgs,
   'datasets.viewerOnlyFacetMemberCount': viewerArgs,
@@ -526,6 +548,22 @@ export const queries = defineQueries({
       let row = visibleCustomBenchmarks(zql.customBenchmarks.where('benchmarkId', args.benchmarkId), ctx);
       if (!keys || userId) row = row.related('behindForks', /** Only the benchmark owner's behind-forks row. */ behind => userId ? behind.where('ownerId', userId) : behind);
       return row.one();
+    }),
+    // Keyset member pages, exact visible total, and visible-page documents, each gated by both benchmark and task keys.
+    members: defineQuery(customMemberArgs, /** One keyset member page, ordered by ordinal. */ ({args, ctx}) =>
+      customMemberRows(args, ctx.keys).orderBy('ordinal', 'asc').limit(args.limit + 1)),
+    memberCount: defineQuery(customMemberArgs, /** The visible member total, without the cursor. */ ({args, ctx}) =>
+      customMemberRows({...args, after: undefined}, ctx.keys).count()),
+    memberDocuments: defineQuery(customMemberDocumentsArgs, /** Visible-page member rows with their ready v1 task documents. */ ({args, ctx}) => {
+      const keys = ctx.keys;
+      let rows = zql.customBenchmarkTaskMembers.where('benchmarkId', args.benchmarkId).where('taskId', 'IN', args.taskIds);
+      if (keys) {
+        rows = rows
+          .whereExists('benchmarkKeys', /** A benchmark read key the viewer holds. */ held => held.where('key', 'IN', keys))
+          .whereExists('taskKeys', /** A task visibility key the viewer holds. */ held => held.where('key', 'IN', keys));
+      }
+      return rows.related('document', /** Only ready v1 task display projections. */ doc => doc.where('state', 'ready').where('projectorVersion', 1))
+        .orderBy('ordinal', 'asc');
     }),
   },
   viewer: {

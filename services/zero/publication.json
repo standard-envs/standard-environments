@@ -416,6 +416,33 @@
       ]
     },
     {
+      "table": "custom_benchmark_task_members",
+      "columns": [
+        "app_slugs",
+        "benchmark_id",
+        "category",
+        "contributor_id",
+        "created_at",
+        "difficulty",
+        "digest",
+        "domain",
+        "forked_from_digest",
+        "name",
+        "ordinal",
+        "org",
+        "primary_capability_key",
+        "primary_domain_key",
+        "provenance",
+        "state",
+        "tags",
+        "task_digest",
+        "task_id",
+        "title",
+        "version",
+        "visibility"
+      ]
+    },
+    {
       "table": "custom_benchmark_unapproved_counts",
       "columns": [
         "benchmark_id",
