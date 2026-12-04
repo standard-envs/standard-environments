@@ -2,34 +2,119 @@
 import assert from "node:assert/strict";
 import { parseHTML } from "linkedom";
 
-/** Splits a stylesheet into rules: its selector list, cut at commas outside parentheses, and its declarations. */
+/** Splits a stylesheet into rules, each with its selector list and only its own declarations, and reads a nested rule's selector inside
+ * its parent's. A brace or `;` counts only outside strings, comments and escapes, so `content: "Harbor {}"` stays one rule. */
 export function styleRules(css) {
-  return [...css.matchAll(/([^{}@]+)\{([^{}]*)\}/g)].map(/** Splits one rule's selector list by depth. */ ([, list, body]) => {
-    const selectors = [""];
-    let depth = 0;
-    for (const char of list) {
-      if (char === "," && depth === 0) selectors.push("");
-      else selectors[selectors.length - 1] += char;
-      depth += char === "(" ? 1 : char === ")" ? -1 : 0;
-    }
-    return { selectors: selectors.map(/** Trims one selector. */ (selector) => selector.trim()), body };
-  });
+  const rules = [];
+  // Each open block keeps `from` (where its head starts), `at` (its `{`), `cuts` (the nested blocks to drop from its body),
+  // `rule` (the rule it fills, if any) and `scope` (the rule its children nest in).
+  const open = [];
+  let list = "";
+  let from = 0;
+  for (let i = 0; i < css.length; i++) {
+    const quoted = quotedEnd(css, i);
+    if (css.startsWith("/*", i)) {
+      const end = css.indexOf("*/", i + 2);
+      i = end < 0 ? css.length : end + 1;
+    } else if (quoted >= 0) {
+      list += css.slice(i, quoted + 1);
+      i = quoted;
+    } else if (css[i] === "{") {
+      const head = list.trim();
+      // Inside a rule, `--name: {` starts a custom property whose value holds a {}-block, never a nested rule, as CSS reads it.
+      const property = open.length ? new RegExp(String.raw`^(${IDENT})\s*:`).exec(head)?.[1] : undefined;
+      if (property && identName(property).startsWith("--")) {
+        const end = blockEnd(css, i);
+        [list, i] = [list + css.slice(i, end + 1), end];
+        continue;
+      }
+      const scope = open.at(-1)?.scope;
+      // A `@counter-style` keeps its name, escapes decoded, and reaches no element; a value that names the style shows its symbols.
+      const counter = new RegExp(String.raw`^@counter-style\s+(${IDENT})$`, "i").exec(head)?.[1];
+      // An at-rule such as `@media` inside a rule applies its declarations to that rule's selectors; one outside any rule has none.
+      const selectors = counter ? [] : head.startsWith("@") ? scope?.selectors : head && selectorList(head).map(/** Reads one selector inside its parent's. */ (selector) => (scope ? nestedIn(selector, scope.selectors) : selector));
+      const rule = selectors ? { selectors, body: "", ...(counter && { counter: identName(counter) }) } : null;
+      if (rule) rules.push(rule);
+      open.push({ from, at: i, cuts: [], rule, scope: head.startsWith("@") ? scope : (rule ?? scope) });
+      [list, from] = ["", i + 1];
+    } else if (css[i] === "}") {
+      const block = open.pop();
+      if (block) {
+        let [body, at] = ["", block.at + 1];
+        for (const [start, end] of block.cuts) [body, at] = [body + css.slice(at, start), end];
+        if (block.rule) block.rule.body = body + css.slice(at, i);
+        open.at(-1)?.cuts.push([block.from, i + 1]);
+      }
+      [list, from] = ["", i + 1];
+    } else if (css[i] === ";") [list, from] = ["", i + 1];
+    else list += css[i];
+  }
+  return rules;
+}
+
+/** Finds the `}` that closes the `{` at `at`, skipping strings, comments, escapes and the blocks inside, or the last index if none does. */
+function blockEnd(css, at) {
+  let depth = 0;
+  for (let i = at; i < css.length; i++) {
+    const quoted = quotedEnd(css, i);
+    if (css.startsWith("/*", i)) {
+      const end = css.indexOf("*/", i + 2);
+      i = end < 0 ? css.length : end + 1;
+    } else if (quoted >= 0) i = quoted;
+    else if (css[i] === "{") depth++;
+    else if (css[i] === "}" && --depth === 0) return i;
+  }
+  return css.length - 1;
+}
+
+/** Reads a nested selector inside its parent's list: each `&` outside strings and escapes becomes the list in `:is()`, and a selector
+ * with no `&` gets that `:is()` and a space in front, as CSS nesting reads it. */
+function nestedIn(selector, parents) {
+  const is = `:is(${parents.join(", ")})`;
+  let out = "";
+  for (let i = 0; i < selector.length; i++) {
+    const quoted = quotedEnd(selector, i);
+    if (quoted >= 0) [out, i] = [out + selector.slice(i, quoted + 1), quoted];
+    else out += selector[i] === "&" ? is : selector[i];
+  }
+  return out === selector ? `${is} ${selector}` : out;
+}
+
+/** Cuts a selector list at commas outside parentheses, strings and escapes, and trims each selector. */
+function selectorList(list) {
+  const selectors = [""];
+  let depth = 0;
+  for (let i = 0; i < list.length; i++) {
+    const end = Math.max(quotedEnd(list, i), i);
+    const part = list.slice(i, end + 1);
+    if (part === "," && depth === 0) selectors.push("");
+    else selectors[selectors.length - 1] += part;
+    depth += part === "(" ? 1 : part === ")" ? -1 : 0;
+    i = end;
+  }
+  return selectors.map(/** Trims one selector. */ (selector) => selector.trim());
 }
 
 /** Rewrites a selector's link states as `:is(*)`, or as `:not(*)` under an odd number of `:not(`, so it matches a link whenever
  * some state would, as `.footer a:not(:hover)` does a resting link; ::before, ::after and ::marker, which add content, become `:is(*)`. */
 function inSomeState(selector) {
-  const state = /^(::?(before|after)\b|::marker\b|:(hover|focus-visible|focus-within|focus|active|visited)\b)/;
+  const state = /^(::?(before|after)\b|::marker\b|:(hover|focus-visible|focus-within|focus|active|visited)\b)/i;
   const negated = [];
   let out = "";
   for (let i = 0; i < selector.length; ) {
     const found = state.exec(selector.slice(i));
+    const quoted = quotedEnd(selector, i);
     if (found) {
       out += found[3] && negated.filter(Boolean).length % 2 ? ":not(*)" : ":is(*)";
       i += found[0].length;
       continue;
     }
-    if (selector[i] === "(") negated.push(out.endsWith(":not"));
+    if (quoted >= 0) {
+      out += selector.slice(i, quoted + 1);
+      i = quoted + 1;
+      continue;
+    }
+    if (selector[i] === "(") negated.push(/:not$/i.test(out));
     if (selector[i] === ")") negated.pop();
     out += selector[i++];
   }
@@ -52,10 +137,58 @@ function decoded(hex, char) {
 /** A custom property's name: `--` and name characters, which CSS takes to be ASCII letters, digits, `_` and `-`, and any non-ASCII character. */
 const NAME = String.raw`--(?:[\w-]|[^\x00-\x7f])+`;
 
+/** A CSS name written with any mix of name characters and escapes, as `m\61 rk` writes `mark`. */
+const IDENT = String.raw`(?:[\w-]|[^\x00-\x7f]|\\[\da-f]{1,6}\s?|\\[^\n\r\f])+`;
+
+/** Reads a CSS name as the lowercase name it writes, each escape decoded. */
+function identName(text) {
+  return text.replace(new RegExp(ESCAPE.source, "gi"), /** Decodes one escape. */ (_, hex, char) => decoded(hex, char)).toLowerCase();
+}
+
+/** Lists the names a declaration's value can use as counter styles: each name outside its strings except a function's own name and the
+ * first argument of `counter()`, `counters()` or `attr()`, which names a counter or attribute, so `attr(title)` uses no style. */
+function styleNames(value) {
+  const bare = unquoted(value).replace(new RegExp(String.raw`((?:counters?|attr)\(\s*)${IDENT}`, "g"), "$1");
+  return [...bare.matchAll(new RegExp(String.raw`(${IDENT})(\()?`, "g"))].filter(/** Drops a function's name. */ ([, , call]) => !call).map(/** Reads the name in lowercase, as every style is named. */ ([, name]) => name.toLowerCase());
+}
+
+/** Lists the symbol texts of each anonymous `symbols()` style a value uses outside its strings, one list per style. */
+function anonymousStyles(value) {
+  const at = callAt(value, "symbols");
+  if (at < 0) return [];
+  const end = callEnd(value, at + 8);
+  return [symbolTexts(value.slice(at + 8, end - 1)), ...anonymousStyles(value.slice(end))];
+}
+
+/** A symbol in a counter-style descriptor: a string, or a run of other text up to a space or comma. */
+const SYMBOL = /"(?:[^"\\]|\\[\s\S])*"?|'(?:[^'\\]|\\[\s\S])*'?|[^\s,"']+/g;
+
+/** Lists the lowercase text each symbol in a counter-style descriptor draws, each string decoded, so `"\48 arbor"` reads
+ * `harbor`; `declarations()` has decoded and lowercased the rest. */
+function symbolTexts(value) {
+  return (value.match(SYMBOL) ?? []).map(/** Reads one symbol's text. */ (symbol) => (/^["']/.test(symbol) ? shownText(symbol).toLowerCase() : symbol));
+}
+
+/** Tells whether `word` shows inside some run of `texts` joined in any order, each used any number of times; `word` and `texts` are
+ * lowercase, as `symbolTexts()` gives them. */
+function joins(texts, word) {
+  if (texts.some(/** Tells whether one text holds the word. */ (part) => part.includes(word))) return true;
+  // `ends` holds each length `i` such that some run of texts can end with the word's first `i` characters.
+  const ends = new Set();
+  for (let i = 1; i < word.length; i++) if (texts.some(/** Tells whether one text ends with the word's start. */ (part) => part.endsWith(word.slice(0, i)))) ends.add(i);
+  for (let i = 1; i < word.length; i++) {
+    for (const part of ends.has(i) ? texts : []) {
+      if (part.startsWith(word.slice(i))) return true;
+      if (word.startsWith(part, i)) ends.add(i + part.length);
+    }
+  }
+  return false;
+}
+
 /** Splits a rule body into `[property, value]` pairs, lowercased, with comments dropped, escapes outside quotes decoded and `!important` cut. */
 export function declarations(body) {
-  // A `;` ends a declaration, and `/*` opens a comment, only outside quotes, so `content: "a;b"` and `content: "/* x */"` stay whole,
-  // as does a `url(data:...;base64,...)`, whose `;` sits inside parentheses.
+  // A `;` ends a declaration only outside quotes, blocks and unquoted `url()` tokens, so `content: "a;b"`, `url(data:...;base64,...)`,
+  // `url(x{y)` and a custom property's `{ a; b }` stay whole. `/*` opens a comment only outside quotes, so `"/* x */"` stays whole too.
   const texts = [""];
   let depth = 0;
   let quote = "";
@@ -75,28 +208,40 @@ export function declarations(body) {
       i += escape[0].length - 1;
       continue;
     }
+    // An unquoted `url()` is one token, so a bracket or brace inside it is text and opens no block.
+    BARE_URL.lastIndex = i;
+    if (!quote && BARE_URL.test(body)) {
+      const end = quotedEnd(body, i);
+      texts[texts.length - 1] += body.slice(i, end + 1);
+      i = end;
+      continue;
+    }
     if (char === ";" && !depth && !quote) texts.push("");
     else texts[texts.length - 1] += char;
     if (escaped) escaped = false;
     else if (char === "\\") escaped = true;
     else if (quote) quote = char === quote ? "" : quote;
     else if (char === '"' || char === "'") quote = char;
-    else depth += char === "(" ? 1 : char === ")" ? -1 : 0;
+    else depth += "({[".includes(char) ? 1 : ")}]".includes(char) ? -1 : 0;
   }
   return texts.flatMap(/** Cuts one declaration at its first colon. */ (text) => {
     const colon = text.indexOf(":");
-    return colon < 0 ? [] : [[text.slice(0, colon).trim().toLowerCase(), text.slice(colon + 1).replace(/!important\s*$/i, "").trim().toLowerCase()]];
+    return colon < 0 ? [] : [[text.slice(0, colon).trim().toLowerCase(), text.slice(colon + 1).replace(/!\s*important\s*$/i, "").trim().toLowerCase()]];
   });
 }
 
-/** Builds a check for a value that meets `seed` or reads, through `var()` at any depth, a custom property the rules set to such a value. */
+/** Builds a check for a value that meets `seed` or reads, through `var()` at any depth, a custom property the rules set to such a value.
+ * A value's strings are text, so `"var(--button)"` meets nothing. */
 function reaching(rules, seed) {
   const assigned = rules.flatMap(/** Lists one rule's declarations. */ ({ body }) => declarations(body)).filter(/** Keeps custom property assignments. */ ([property]) => property.startsWith("--"));
   // Review finding shown invalid: a name counts wherever it is set, so `.button { --bg: var(--button) }` flags a footer `var(--bg)`
   // even where the footer's own scope sets `--bg` plainly. Following the cascade per element would cost far more, and this
   // over-match fails the test, where a miss would let a button style pass.
   const names = new Set();
-  const meets = /** Tells whether a value meets `seed` or reads a property found so far. */ (value) => seed(value) || [...value.matchAll(new RegExp(String.raw`var\(\s*(${NAME})`, "g"))].some(/** Tells whether one `var()` reads a found property. */ ([, name]) => names.has(name));
+  const meets = /** Tells whether a value meets `seed` or reads a property found so far. */ (value) => {
+    const bare = unquoted(value);
+    return seed(bare) || [...bare.matchAll(new RegExp(String.raw`var\(\s*(${NAME})`, "g"))].some(/** Tells whether one `var()` reads a found property. */ ([, name]) => names.has(name));
+  };
   // Each pass adds the properties that read one found before it, until a pass adds none.
   for (let size = -1; size !== names.size; ) {
     size = names.size;
@@ -115,6 +260,32 @@ function stringEnd(value, at) {
   let i = at + 1;
   while (i < value.length && value[i] !== value[at]) i += value[i] === "\\" ? 2 : 1;
   return Math.min(i, value.length);
+}
+
+/** An unquoted `url(` that is not the tail of a longer name such as `image-url(`; CSS reads it to its `)` as one token, so a brace,
+ * comma or `;` inside it is text. */
+const BARE_URL = /(?<![\w-]|[^\x00-\x7f])url\(\s*[^\s"')]/iy;
+
+/** Finds the last character of the string, escaped character or unquoted `url()` that starts at `at`, or -1 when none starts there. */
+function quotedEnd(text, at) {
+  if (text[at] === "\\") return at + 1;
+  if (text[at] === '"' || text[at] === "'") return stringEnd(text, at);
+  BARE_URL.lastIndex = at;
+  if (!BARE_URL.test(text)) return -1;
+  let i = at + 4;
+  while (i < text.length && text[i] !== ")") i += text[i] === "\\" ? 2 : 1;
+  return Math.min(i, text.length);
+}
+
+/** Drops each string and escaped character from a selector or value, leaving the names and calls CSS reads in it. */
+function unquoted(text) {
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    const quoted = quotedEnd(text, i);
+    if (quoted >= 0) i = quoted;
+    else out += text[i];
+  }
+  return out;
 }
 
 /** Reads a value as the text it shows: each string decoded alone, escapes read and line continuations dropped, as `"\48" "arbor"`
@@ -146,23 +317,54 @@ function callEnd(value, from) {
   return i;
 }
 
-/** Finds the first `var(` call outside strings, or -1; inside a string, CSS shows `var(` as written. */
-function varAt(value) {
+/** Finds the first call to `name` outside strings, or -1; inside a string, CSS shows `var(` or `attr(` as written. */
+function callAt(value, name) {
   for (let i = 0; i < value.length; i++) {
     if (value[i] === '"' || value[i] === "'") i = stringEnd(value, i);
-    else if (value.startsWith("var(", i) && !/[\w-]/.test(value[i - 1] ?? "")) return i;
+    else if (value.startsWith(`${name}(`, i) && !/[\w-]/.test(value[i - 1] ?? "")) return i;
   }
   return -1;
 }
 
-/** Builds a check for a value that shows Harbor once each `var()` outside its strings is replaced by a value the rules set for that
- * property or by its fallback, so `var(--front) "bor"` with `--front: "Har"` shows Harbor, as does `"Har" var(--none,) "bor"`. */
+/** Lists each text a value can show with every `attr()` outside strings read from `element`: an untyped or `raw-string` call shows
+ * the attribute as a string, escaped so it shows as written, and any call shows its fallback when the element has no such attribute. */
+// `declarations()` lowercases each value before this reads it, so a call written `ATTR(title)` arrives here as `attr(title)`.
+function withAttributes(value, element) {
+  const at = callAt(value, "attr");
+  if (at < 0) return [value];
+  const end = callEnd(value, at + 5);
+  const [, name = "", type = "", fallback = ""] = /^attr\(\s*([^\s,()"']+)([^,"']*)(?:,([\s\S]*))?\)$/.exec(value.slice(at, end)) ?? [];
+  const found = name && element.hasAttribute(name) ? element.getAttribute(name) : null;
+  // Review finding shown invalid: a typed call such as `attr(n type(<number>), "x")` shows its fallback only when its attribute fails
+  // the type, but this function checks no types, so it reads both. A fallback that never shows can then fail the build, which a
+  // person fixes; reading only the attribute would pass a footer whose attribute fails the type and shows Harbor.
+  const shown =
+    found === null
+      ? withAttributes(fallback, element)
+      : /^\s*(raw-string|string)?\s*$/.test(type)
+        ? [`"${found.replace(/["\\\n\r\f]/g, /** Escapes one character a string cannot hold as is. */ (char) => `\\${char.charCodeAt(0).toString(16)} `)}"`]
+        : [found, ...withAttributes(fallback, element)];
+  return withAttributes(value.slice(end), element).flatMap(/** Joins each reading of the call to one reading of the rest. */ (rest) =>
+    shown.map(/** Joins one reading of the call. */ (part) => `${value.slice(0, at)}${part}${rest}`));
+}
+
+/** Builds a check for a value that names a counter style showing Harbor, or shows Harbor once each `var()` outside its strings is replaced
+ * by a value the rules set for that property or by its fallback, so `var(--front) "bor"` with `--front: "Har"` shows Harbor. */
 export function harborValue(rules) {
   const set = new Map();
+  const counters = new Map();
   for (const { body } of rules) for (const [property, value] of declarations(body)) if (property.startsWith("--")) set.set(property, [...(set.get(property) ?? []), value]);
+  for (const { counter, body } of rules) if (counter) counters.set(counter, [...(counters.get(counter) ?? []), ...declarations(body)]);
+  // A counter style draws its symbols and affixes, and those of each style its `system: extends` or `fallback` names, joined in any
+  // order as a numeric, alphabetic or additive style joins its symbols, so pieces that spell Harbor together are reported.
+  const drawn = /** Lists the texts the counter style `name` draws, `seen` naming the styles already followed. */ (name, seen) =>
+    seen.has(name)
+      ? []
+      : (counters.get(name) ?? []).flatMap(/** Lists one descriptor's texts, or those of the styles it names. */ ([descriptor, value]) =>
+          /^(symbols|additive-symbols|prefix|suffix|negative|pad)$/.test(descriptor) ? symbolTexts(value) : /^(system|fallback)$/.test(descriptor) ? value.split(/\s+/).flatMap(/** Follows one named style. */ (next) => drawn(next, new Set([...seen, name]))) : []);
   // A property read again while its own value is replaced is a cycle; CSS then uses only its fallback.
   const texts = /** Lists each text a value can show, every `var()` replaced in turn, with `open` naming properties being replaced. */ (value, open) => {
-    const at = varAt(value);
+    const at = callAt(value, "var");
     if (at < 0) return [value];
     const end = callEnd(value, at + 4);
     const [, name, fallback = ""] = new RegExp(String.raw`^var\(\s*(${NAME})\s*(?:,([\s\S]*))?\)$`).exec(value.slice(at, end)) ?? [];
@@ -170,8 +372,14 @@ export function harborValue(rules) {
     const parts = name ? new Set([...assigned, ...texts(fallback, open)]) : new Set([value.slice(at, end)]);
     return [...new Set(texts(value.slice(end), open).flatMap(/** Joins the text before the `var()`, each of its texts, and one text of the rest. */ (rest) => [...parts].map(/** Joins one part. */ (part) => `${value.slice(0, at)}${part}${rest}`)))];
   };
-  return /** Tells whether some text the value can show names Harbor. */ (value) => texts(value, new Set()).some(/** Searches one text. */ (text) => /harbor/i.test(shownText(text)));
+  return /** Tells whether some text the value can show names Harbor, each `attr()` read from `element` when one is given. */ (value, element) =>
+    texts(value, new Set()).some(/** Searches one text and each counter style it names. */ (text) =>
+      (element ? withAttributes(text, element) : [text]).some(/** Searches one reading of the text and each counter style it uses. */ (shown) =>
+        /harbor/i.test(shownText(shown)) || [...styleNames(shown).map(/** Lists what one named style draws. */ (name) => drawn(name, new Set())), ...anonymousStyles(shown)].some(/** Joins one style's texts. */ (style) => joins(style, "harbor"))));
 }
+
+/** A property that renders its value as text: `content`, `quotes` or a list marker. */
+const TEXT = /^(content|quotes|list-style(-type)?)$/;
 
 /** A zero length, percentage or number, such as `0`, `.0px` or `0%`. */
 const ZERO = /^[+-]?(0+\.?0*|\.0+)([a-z]+|%)?$/;
@@ -183,11 +391,11 @@ function clearColor(call) {
   return alpha !== undefined && ZERO.test(alpha.trim());
 }
 
-/** Tells whether a declaration draws a button's box: a custom property's assignment or a border shorthand that draws no line never does.
+/** Tells whether a declaration draws a button's box: a custom property assignment, a property that renders text or a border shorthand drawing no line never does.
  * Otherwise a value `button` accepts does, as does a background, padding, border or border-style value unless each part is a zero length, none or clear. */
 export function drawsBox([property, value], button) {
-  // An assignment renders nothing; `button` follows it to each property that reads it through `var()`.
-  if (property.startsWith("--")) return false;
+  // An assignment renders nothing and a text property draws no box; `button` follows an assignment to each property that reads it.
+  if (property.startsWith("--") || TEXT.test(property)) return false;
   // A border's width or color, or a background's position or size, paints nothing by itself, even when it reads a `--button` variable.
   if (/^(border(-(top|right|bottom|left|block|inline)(-(start|end))?)?-(width|color)|background-(position(-[xy])?|size))$/.test(property)) return false;
   // Each call, innermost first, becomes one part: `transparent` for a zero-alpha color, else `fn`, so no zero inside it reads as a width.
@@ -199,19 +407,19 @@ export function drawsBox([property, value], button) {
   const line = /var\(|^(inherit|revert|revert-layer)$/.test(value) || parts.some(/** Finds a style that draws a line. */ (part) => /^(solid|dashed|dotted|double|groove|ridge|inset|outset)$/.test(part));
   if (shorthand && (!line || parts.some(/** Finds a zero width or a none or hidden style. */ (part) => ZERO.test(part) || /^(none|hidden)$/.test(part)))) return false;
   if (button(value)) return true;
-  // A border's width or color, or a background's position or size, paints nothing by itself, so only these properties count.
   if (!/^(background(-(color|image))?|padding(-[\w-]+)?|border(-(top|right|bottom|left|block|inline)(-(start|end))?)?(-style)?)$/.test(property)) return false;
   return !parts.every(/** Tells whether one part draws nothing. */ (part) => ZERO.test(part) || /^(none|hidden|transparent|#[\da-f]{3}0|#[\da-f]{6}00)$/.test(part));
 }
 
 /** Lists `page: selector` for each rule, from `css` or a `[file, html]` page, that reaches, in some state and theme, a footer element it is aimed at, failing on a selector linkedom cannot match.
- * `aimFor(rules)` reads a page's rules and returns `aimed(declarations, footer)`, which picks `footer.links`, `.lineage` (each link and all above it), `.parts` or none. */
+ * `aimFor(rules)` reads a page's rules and returns `aimed(declarations, footer)`, which picks `footer.links`, `.lineage` (each link and all above it), some of `.parts` or none. */
 export function footerReach(aimFor, css, pages) {
   const sheets = styleRules(css);
   // A theme is a root `data-theme` value the built styles name, which the theme script sets after load.
   const themes = [null, ...new Set([...css.matchAll(/\[data-theme="?([\w-]+)"?\]/g)].map(/** Reads one theme's name. */ ([, theme]) => theme))];
-  // Keyframe stops and the pseudo-elements left after `inSomeState` (::selection, ::backdrop) draw no box, add no text and are skipped.
-  const skipped = /^(from|to|[\d.]+%)$|::|:(first-line|first-letter)\b/;
+  // Keyframe stops and the pseudo-elements left after `inSomeState` (::selection, ::backdrop) draw no box, add no text and are skipped;
+  // a `::` inside a selector's string is text, not a pseudo-element.
+  const skipped = /^(from|to|[\d.]+%)$|::|:(first-line|first-letter)\b/i;
   const found = new Set();
   const unread = new Set();
   for (const [file, html] of pages) {
@@ -237,7 +445,7 @@ export function footerReach(aimFor, css, pages) {
       for (const { selectors, at } of aims) {
         for (const selector of selectors) {
           const rest = inSomeState(selector);
-          if (skipped.test(rest)) continue;
+          if (skipped.test(unquoted(rest))) continue;
           try {
             if (at.some(/** Tells whether the selector reaches this footer element. */ (element) => element.matches(rest))) found.add(`${file}: ${selector}`);
           } catch {
@@ -261,14 +469,15 @@ export function buttonAim(rules) {
   };
 }
 
-/** Tells whether a declaration shows Harbor: a property that renders its value as text (`content`, `quotes` or a list marker),
- * read through `harbor`; a font family or other name in a value is never shown. */
-export function namesHarbor([property, value], harbor) {
-  return /^(content|quotes|list-style(-type)?)$/.test(property) && harbor(value);
+/** Tells whether a declaration shows Harbor, on `element` when one is given: a property that renders its value as text (`content`,
+ * `quotes` or a list marker), read through `harbor`; a font family or other name in a value is never shown. */
+export function namesHarbor([property, value], harbor, element) {
+  return TEXT.test(property) && harbor(value, element);
 }
 
-/** Aims a page's rules that show Harbor at the footer and everything in it. */
+/** Aims a page's rules that show Harbor at each footer element they show it on, reading any `attr()` from that element. */
 export function harborAim(rules) {
   const harbor = harborValue(rules);
-  return /** Picks the whole footer when one rule's declarations show Harbor. */ (declared, footer) => (declared.some(/** Tells whether one declaration shows Harbor. */ (declaration) => namesHarbor(declaration, harbor)) ? footer.parts : []);
+  return /** Picks the footer elements one rule's declarations show Harbor on. */ (declared, footer) =>
+    footer.parts.filter(/** Tells whether the declarations show Harbor on one element. */ (element) => declared.some(/** Tells whether one declaration shows Harbor there. */ (declaration) => namesHarbor(declaration, harbor, element)));
 }
