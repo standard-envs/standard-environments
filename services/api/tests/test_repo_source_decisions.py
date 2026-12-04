@@ -230,3 +230,6 @@ async def test_added_repos_are_the_ones_the_previous_grant_did_not_list() -> Non
         )
     ).added
     assert added == frozenset({22})
+    # Review note (github-actions, PR 3453): the grant delete and upsert are SQL.
+    # This epic does not assert those statements. This test owns `added`, the
+    # repo ids the previous grant did not list.

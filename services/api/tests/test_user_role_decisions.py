@@ -159,18 +159,17 @@ async def test_a_role_change_returns_the_role_the_account_had(
 async def test_an_authoring_role_records_a_qualifying_contributor(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Promoting into an authoring role inserts a qualifying contributor."""
+    """The accepted contributor insert is qualifying, and not the rejected handle."""
     _quiet(monkeypatch)
     user = _user(Role.LAB)
     session = _Session(user, reject_plain_handle=True)
     before = await set_role(session, user.user_id, Role.CONTRIBUTOR)
     assert before is Role.LAB
     assert user.role is Role.CONTRIBUTOR
-    assert any(
-        row.get("status") is ContributorStatus.QUALIFYING
-        and row.get("user_id") == user.user_id
-        for row in session.inserted
-    )
+    accepted = session.inserted[-1]
+    assert accepted.get("status") is ContributorStatus.QUALIFYING
+    assert accepted.get("user_id") == user.user_id
+    assert accepted.get("handle") != user.user_id
 
 
 async def test_a_contributor_handle_collision_retries_with_a_new_handle() -> None:
