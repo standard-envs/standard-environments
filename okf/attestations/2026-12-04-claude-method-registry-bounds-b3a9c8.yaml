@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/method-registry-bounds"
+  at: "2026-12-04T00:09:37.276630Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Re-read the Registries paragraph against diagnosis() (0-1 scale, Tier 1) and ra_plan.demoted() (Setext headings)."

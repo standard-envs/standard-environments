@@ -632,6 +632,49 @@ def test_the_brief_keeps_code_in_every_fence_markdown_allows(fence):
     assert ra_plan.demoted([*fence, "## After"]) == [*fence, "### After"]
 
 
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("The pass line is 0.60", "The pass line is 1.20"),
+        (
+            "| Fair (`fair`) | 0.15 or less |\n| Poor (`poor`) | more than 0.15 |",
+            "| Fair (`fair`) | 1.15 or less |\n| Poor (`poor`) | more than 1.15 |",
+        ),
+    ],
+)
+def test_a_pass_line_or_cutoff_off_the_score_scale_is_refused(monkeypatch, old, new):
+    """Scores run 0 to 1, so a line or gap cutoff past 1 would fail every score or rate every gap."""
+    edited_method(monkeypatch, old, new)
+    with pytest.raises(ra_common.Fatal, match="0-1 score scale"):
+        ra_common.diagnosis()
+
+
+def test_a_method_without_tier_1_is_refused(monkeypatch):
+    """The method needs a Tier 1 failure in every task, so a revision that drops the row cannot be checked."""
+    tier_1 = next(
+        line
+        for line in ra_common.shared_file("failure-analysis", "METHOD.md").split("\n")
+        if line.startswith("- **Tier 1:")
+    )
+    edited_method(monkeypatch, f"{tier_1}\n", "")
+    with pytest.raises(ra_common.Fatal, match="Tier 1"):
+        ra_common.diagnosis()
+
+
+@pytest.mark.parametrize(
+    ("lines", "expected"),
+    [
+        (["Rules", "====="], ["## Rules"]),
+        (["Two-line", "title", "---"], ["### Two-line title"]),
+        (["- item", "---", "", "---"], ["- item", "---", "", "---"]),
+        (["```", "code", "---", "```"], ["```", "code", "---", "```"]),
+    ],
+)
+def test_the_brief_demotes_a_setext_heading_and_leaves_a_rule_alone(lines, expected):
+    """A title underlined with `=` or `-` is a heading too; after a list item, a blank or in code it is not."""
+    assert ra_plan.demoted(lines) == expected
+
+
 @pytest.mark.parametrize("label", ["Tier III:", "Tier: Basic", "Tier 3 -"])
 def test_a_tier_renamed_past_its_pattern_is_refused_not_dropped(monkeypatch, label):
     """A tier row the pattern cannot read (a roman numeral, no number, no colon) is named, never omitted."""

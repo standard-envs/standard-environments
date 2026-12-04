@@ -170,6 +170,11 @@ def diagnosis() -> dict[str, Any]:
         key: {"label": label, "max_gap": float(gap) if gap else math.inf} for label, key, gap, _ in found["ratings"]
     }
     cutoffs = [row["max_gap"] for row in ratings.values()]
+    scale = [float(found["pass_line"][0]), *(cutoff for cutoff in cutoffs if cutoff != math.inf)]
+    if outside := [value for value in scale if not 0 <= value <= 1]:
+        raise Fatal(f"METHOD.md's pass line or rating cutoffs {outside} fall outside the 0-1 score scale")
+    if "1" not in {number for number, *_ in found["tiers"]}:
+        raise Fatal("METHOD.md states no Tier 1, though every task must fail on one")
     if any(low >= high for low, high in zip(cutoffs, cutoffs[1:], strict=False)):
         raise Fatal(f"METHOD.md's rating cutoffs {cutoffs} do not rise, so a later rating never applies")
     for at, (*_, floor) in enumerate(found["ratings"]):
