@@ -14,8 +14,8 @@ import sqlalchemy as sa
 from custom_benchmarks_unit_support import OWNER, Result
 from selected_reads_support import Reads, asked, bound
 from sqlalchemy.dialects import postgresql
-from sqlalchemy.sql import operators, visitors
-from sqlalchemy.sql.elements import BooleanClauseList
+from sqlalchemy.sql import operators
+from sqlalchemy.sql.elements import BooleanClauseList, Grouping
 
 # Review finding shown invalid: 19 modules in tests/ import another test module's
 # helpers, so these follow that idiom (CLAUDE.md Code 1).
@@ -90,16 +90,15 @@ def conditions(where: Any) -> list[str]:
 
 
 def lost_unless() -> list[str]:
-    """The conditions of the outermost AND inside `lost_carries`' one NOT, however
-    SQLAlchemy groups it: a carry missing any is lost."""
+    """The conditions of the AND that is `lost_carries`' one NOT body, inside any
+    parentheses: a carry missing any is lost, so an OR there fails."""
     (negated,) = (
         c for c in lost_carries().whereclause.clauses if c.operator is operators.inv
     )
-    joined = next(
-        clause
-        for clause in visitors.iterate(negated)
-        if isinstance(clause, BooleanClauseList) and clause.operator is operators.and_
-    )
+    joined = negated.element
+    while isinstance(joined, Grouping):
+        joined = joined.element
+    assert isinstance(joined, BooleanClauseList) and joined.operator is operators.and_
     return conditions(joined)
 
 
