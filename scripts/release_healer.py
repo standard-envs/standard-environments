@@ -516,7 +516,9 @@ def main(argv: list[str] | None = None) -> int:
         gateway_owed=gateway_owes(args.repo, args.checkout, snap.tip),
         terraform_owed=terraform_owes(args.repo, args.checkout, snap.tip),
     )
-    # Both lanes wait in a one-slot apply group that an older merge's job can take.
+    # Terraform shares production-deploy with VM release apply; gateway has its
+    # own queue.
+    # Either lane's pending job can be replaced by a newer Deploy run.
     lanes = {"terraform"} if snap.terraform_owed else set()
     lanes |= {"gateway"} if snap.gateway_owed else set()
     if lanes:

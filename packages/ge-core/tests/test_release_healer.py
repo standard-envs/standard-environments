@@ -634,7 +634,7 @@ def test_a_live_tip_the_gateway_has_not_applied_is_dispatched_after_the_stall() 
 
 def test_a_live_tip_terraform_has_not_attempted_is_dispatched_after_the_stall() -> None:
     """An older merge's terraform job can replace a newer one waiting in
-    `terraform-apply`, so a live tip may still owe its roots an apply."""
+    `production-deploy`, so a live tip may still owe its roots an apply."""
     snap = dataclasses.replace(
         _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED, live=HEALTHY),
         terraform_owed=True,
@@ -705,7 +705,7 @@ def test_an_apply_job_is_displaced_only_when_github_cancelled_it_unstarted(
     steps: list[dict[str, str]],
     displaced: bool,
 ) -> None:
-    """A pending job another merge's job replaced in `terraform-apply` or
+    """A pending job another merge's job replaced in `production-deploy` or
     `gateway-apply` ends cancelled with no steps; a failed or started apply is not."""
     snap = _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED, live=HEALTHY)
     asked: list[tuple[str, ...]] = []

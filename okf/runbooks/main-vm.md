@@ -337,7 +337,9 @@ re-mints every client.
 Deploy reruns `startup.sh` over IAP SSH when Terraform's hash of its boot-read metadata
 and installed files differs from guest attribute `ge/startup-hash`. The main-VM sync runs
 inside the `production-deploy` concurrency group, after opening the Deployment and before
-authentication or any release write. A matching hash skips SSH; after a rerun, Deploy reads
+authentication or any release write. Terraform uses the same queue, and the apply job waits
+for Terraform to finish, so boot metadata cannot change during the sync or later in that
+Deploy run. A matching hash skips SSH; after a rerun, Deploy reads
 the guest attribute once and fails if startup did not stamp the requested hash. The Terraform
 job keeps the separate Zero sync.
 
@@ -704,8 +706,10 @@ an older merge's gateway job can replace a newer one waiting in `gateway-apply`,
 Deploy a Migrate dispatch starts applies the tip. The same holds for Deploy's terraform job
 (`terraform_owes`): every merge's job records a `terraform-release` attempt, so the tip is owed
 while `last-release.sh terraform-sha` names another commit, as when an older merge's job
-replaced the tip's in `terraform-apply`. A failed read counts as not owing, so a blip never re-releases a live tip; the next
-tick reads it again. The one repair per tip has one exception: when Terraform or the gateway is
+replaced the tip's in `production-deploy`. Terraform shares that queue with VM release apply
+so main-VM boot metadata cannot change between startup sync and release writes. A failed read
+counts as not owing, so a blip never re-releases a live tip; the next tick reads it again. The
+one repair per tip has one exception: when Terraform or the gateway is
 still owed and the tip's newest Deploy, started after its newest Migrate, ended with that lane's
 `terraform` or `gateway` job `cancelled` before any step ran (`displaced_deploy`, which reads
 every page of the run's jobs, as GitHub ends a pending job another merge's job
@@ -782,10 +786,11 @@ Clear `DEPLOY_PAUSED` once the fix is on `main`.
 
 When `main` moves mid-chain:
 
-- Migrate's `migrate` job (`production-migrate`) and Deploy's `apply` job
-  (`production-deploy`) each queue alone. GitHub keeps one waiting run per queue and cancels
-  it when the next arrives, which is usually the newer merge, whose run carries everything
-  since each Migrate decides on everything since the last applied run. Chains run at
+- Migrate's `migrate` job (`production-migrate`) queues alone. Deploy's Terraform and `apply`
+  jobs share `production-deploy`; each Deploy's `apply` waits for Terraform to finish, whatever
+  its result. GitHub keeps one waiting run per queue and cancels it when the next arrives,
+  which is usually the newer merge, whose run carries everything since each Migrate decides
+  on everything since the last applied run. Chains run at
   different speeds, so the arrival can be the older merge; the release healer then repairs
   the tip. Runs that decide there is nothing to do skip the mutation jobs. A migration can
   land while an older release rolls out. That release fails its health check and the

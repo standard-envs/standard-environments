@@ -356,6 +356,8 @@ def test_main_startup_sync_runs_inside_apply_before_release() -> None:
     jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
     apply = jobs["apply"]
     assert apply["concurrency"]["group"] == "production-deploy"
+    terraform = jobs["terraform"]
+    assert terraform["concurrency"] == apply["concurrency"]
     names = [step.get("name", "") for step in apply["steps"]]
     open_idx = names.index("Open the Deployment")
     sync_idx = names.index("Sync the main VM startup script when its metadata changed")
@@ -371,7 +373,6 @@ def test_main_startup_sync_runs_inside_apply_before_release() -> None:
     assert sync_step["if"] == "env.SUPERSEDED != 'true'"
     assert "scripts/sync_vm_startup.sh --main" in sync_step["run"]
 
-    terraform = jobs["terraform"]
     terraform_names = [step.get("name", "") for step in terraform["steps"]]
     assert (
         "Sync the Zero VM startup script when its metadata changed" in terraform_names

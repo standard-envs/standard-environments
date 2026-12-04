@@ -1197,8 +1197,8 @@ def _job() -> dict:
     return yaml.safe_load(WORKFLOW.read_text())["jobs"]["terraform"]
 
 
-def test_the_job_applies_merges_only_one_at_a_time_and_pauses_with_deploy() -> None:
-    """The job runs one apply at a time, after pending, and pauses with Deploy."""
+def test_the_job_shares_the_release_queue_and_pauses_with_deploy() -> None:
+    """The job serializes metadata writes with releases and pauses with Deploy."""
     job = _job()
 
     assert job["needs"] == "pending"
@@ -1207,7 +1207,7 @@ def test_the_job_applies_merges_only_one_at_a_time_and_pauses_with_deploy() -> N
         == "github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'"
     )
     assert job["concurrency"] == {
-        "group": "terraform-apply",
+        "group": "production-deploy",
         "cancel-in-progress": False,
     }
     assert job["environment"] == "production"

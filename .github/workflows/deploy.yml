@@ -735,7 +735,9 @@ jobs:
     # A rollback re-releases images only; Terraform is applied only from merges.
     if: github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'
     concurrency:
-      group: terraform-apply
+      # Terraform writes main-VM boot metadata. Share the release queue so that metadata
+      # cannot change between the apply job's startup sync and its release writes.
+      group: production-deploy
       cancel-in-progress: false
     environment: production
     runs-on: [self-hosted, beast]
