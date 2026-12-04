@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import threading
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -143,8 +144,11 @@ async def test_a_failure_is_saved_only_over_the_row_it_loaded(loaded) -> None:
     if loaded is None:
         assert "ON CONFLICT (source_key) DO NOTHING" in upsert
     else:
-        assert "WHERE harness_registry_snapshots.attempted_at = " in upsert
-        assert loaded in _params(session.statements[0]).values()
+        bound = re.search(
+            r"WHERE harness_registry_snapshots\.attempted_at = %\((\w+)\)s", upsert
+        )
+        assert bound is not None
+        assert _params(session.statements[0])[bound.group(1)] == loaded
 
 
 def _registry_read(age: timedelta) -> VerdictReads:

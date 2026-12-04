@@ -203,6 +203,10 @@ async def admitted_registry(
             ):
                 return view
             # Another process wrote the row during this build, so its result stands.
+            # Review note (PR 3465): `_admissible(winner)` adds nothing. It returns a
+            # current snapshot unchanged, and an inadmissible winner (a failure past its
+            # retry wait, a build stamped ahead of this clock) is still the row every
+            # replica now serves.
             winner = await store.load(key)
             return view if winner is None else retained_view(winner)
         await store.save(key, snapshot, None, attempted_at=now)
