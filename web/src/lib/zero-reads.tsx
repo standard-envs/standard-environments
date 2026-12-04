@@ -903,13 +903,16 @@ function openCanonicalMemberPage(zero: Zero<Schema>, key: string): FileView {
   };
 }
 /** Copy related viewer-count rows into plain arrays before the composed replica page is torn down. */
-const pickCanonicalMemberPage = (page: ZeroCanonicalMemberPage): ZeroCanonicalMemberPage => ({
-  ...page,
-  items: page.items.map((row) => ({
-    ...row,
-    ...(row.viewerCounts ? { viewerCounts: [...row.viewerCounts] } : {}),
-  })),
-});
+const pickCanonicalMemberPage = (page: ZeroCanonicalMemberPage): ZeroCanonicalMemberPage => {
+  const items: ZeroCanonicalMember[] = [];
+  for (const row of page.items) {
+    items.push({
+      ...row,
+      ...(row.viewerCounts ? { viewerCounts: [...row.viewerCounts] } : {}),
+    });
+  }
+  return { ...page, items };
+};
 /** One canonical benchmark member page from the replica, with REST left to answer when it cannot. */
 export function useZeroCanonicalMemberPage(query: ZeroCanonicalMemberQuery | undefined, enabled: boolean): ZeroCanonicalMemberPage | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   const key = query === undefined ? undefined : JSON.stringify(query);

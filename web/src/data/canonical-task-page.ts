@@ -123,19 +123,29 @@ export function useCanonicalTaskPage(
     items: [] as datasetApi.CorpusTask[], total: zeroPage.total, limit: query.limit ?? 50,
     offset: query.offset ?? 0,
   }, [zeroPage, query.limit, query.offset]);
-  const zeroData = useMemo(() => zeroPage === undefined || resolvedZeroFacts === undefined ? undefined : {
-    items: zeroPage.items.map((row) => {
-      const task = canonicalTaskFromZero(row);
-      const fact = resolvedZeroFacts.get(task.id);
-      return fact ? {
-        ...task,
-        ...(fact.runReadiness !== undefined ? { runReadiness: fact.runReadiness } : {}),
-        ...(fact.sourceBenchmark ? { sourceBenchmark: fact.sourceBenchmark } : {}),
-        ...(fact.forkOrigin ? { forkOrigin: fact.forkOrigin } : {}),
-      } : task;
-    }),
-    total: zeroPage.total, limit: query.limit ?? 50, offset: query.offset ?? 0,
-  }, [zeroPage, resolvedZeroFacts, query.limit, query.offset]);
+  const zeroData = useMemo(
+    /** Merge replica rows with resolved counts and readiness for the active page. */
+    () => {
+      if (zeroPage === undefined || resolvedZeroFacts === undefined) return undefined;
+      const items: datasetApi.CorpusTask[] = [];
+      for (const row of zeroPage.items) {
+        const task = canonicalTaskFromZero(row);
+        const fact = resolvedZeroFacts.get(task.id);
+        items.push(
+          fact
+            ? {
+                ...task,
+                ...(fact.runReadiness !== undefined ? { runReadiness: fact.runReadiness } : {}),
+                ...(fact.sourceBenchmark ? { sourceBenchmark: fact.sourceBenchmark } : {}),
+                ...(fact.forkOrigin ? { forkOrigin: fact.forkOrigin } : {}),
+              }
+            : task,
+        );
+      }
+      return { items, total: zeroPage.total, limit: query.limit ?? 50, offset: query.offset ?? 0 };
+    },
+    [zeroPage, resolvedZeroFacts, query.limit, query.offset],
+  );
   const legacyFacts = useMemo(() => {
     if (legacy.data === undefined || rest.data === undefined) return undefined;
     return new Map(rest.data.items.flatMap((task) => {

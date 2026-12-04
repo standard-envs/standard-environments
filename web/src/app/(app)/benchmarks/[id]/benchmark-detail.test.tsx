@@ -13,6 +13,7 @@ import * as runGroupsApi from "@/data/run-groups-client";
 import type { Run } from "@/data/runs-client";
 import * as runsApi from "@/data/runs-client";
 import * as identityStore from "@/lib/identity-store";
+import type { ZeroCanonicalMember } from "@/lib/zero-reads";
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
 import { openWithRetainedFailure } from "@/test/retained-failure";
@@ -2452,12 +2453,7 @@ describe("BenchmarkDetail runs tab", () => {
     const memberRow = /** Build one Zero canonical member row with stored counts and readiness. */ (
       src: ReturnType<typeof task>,
       ordinal: number,
-      extra: Partial<Parameters<typeof useZeroCanonicalMemberPage>[0] & {
-        signedInRunCount: number;
-        signedInGradedTrialCount: number;
-        runReadiness: { runnable: boolean; admission: string; reason: string | null };
-        viewerCounts: readonly { key: string; runCount: number; gradedTrialCount: number }[];
-      }>,
+      extra: Partial<Pick<ZeroCanonicalMember, "signedInRunCount" | "signedInGradedTrialCount" | "runReadiness" | "viewerCounts">>,
     ) => ({
       datasetId: APEX_AGENTS_ID, ordinal, taskId: src.id, taskDigest: src.digest,
       org: src.org, name: src.name, title: src.title, domain: src.domain,
@@ -2526,6 +2522,34 @@ describe("BenchmarkDetail runs tab", () => {
     expect(await screen.findByRole("button", { name: "5 graded trials" })).toBeInTheDocument();
     expect(await screen.findByText(/image unavailable/)).toBeInTheDocument();
     expect(screen.queryByRole("checkbox", { name: `Select ${first.title}` })).not.toBeChecked();
+    expect(countsSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to batched counts when stored Zero counts are absent", /** A replica row with `runReadiness` present but missing stored counts still fetches `/tasks/counts`. */ async () => {
+    const first = task(1);
+    vi.mocked(useZeroCanonicalMemberPage).mockReturnValue({
+      items: [{
+        datasetId: APEX_AGENTS_ID, ordinal: 0, taskId: first.id, taskDigest: first.digest,
+        org: first.org, name: first.name, title: first.title, domain: first.domain,
+        category: first.category, difficulty: first.difficulty, tags: [...first.tags],
+        appSlugs: [...first.appSlugs], primaryDomainKey: first.primaryDomainKey ?? null,
+        primaryCapabilityKey: first.primaryCapabilityKey ?? null, visibility: first.visibility ?? "benchmark",
+        provenance: first.provenance, state: first.state, version: first.version, digest: first.digest,
+        forkedFromDigest: null, createdAt: Date.parse(first.createdAt), searchText: first.title,
+        runReadiness: { runnable: true, admission: "accepted", reason: null }, viewerCounts: [],
+      }],
+      total: 1, next: null,
+    });
+    const countsSpy = vi.spyOn(datasetApi, "fetchBenchmarkTaskCounts").mockResolvedValue([{
+      taskId: first.id, runCount: 3, gradedTrialCount: 5,
+      runReadiness: { runnable: true, admission: "accepted", reason: null },
+      sourceBenchmark: null, forkOrigin: null,
+    }]);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });
+
+    renderDetail(APEX_AGENTS_ID);
+
+    expect(await screen.findByRole("button", { name: "5 graded trials" })).toBeInTheDocument();
     expect(countsSpy).toHaveBeenCalledTimes(1);
   });
 

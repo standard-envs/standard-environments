@@ -30,5 +30,7 @@ it("resolves stored Zero facts in user, evidence, baseline order", /** Prefer `u
   expect(resolved?.get("t4")).toMatchObject({ runCount: 0, gradedTrialCount: 0 });
   expect(resolved?.get("t5")).toMatchObject({ runCount: 0, gradedTrialCount: 0 });
   expect(zeroPageFacts("alice", [{ ...base, runReadiness: null }])).toBeUndefined();
+  expect(zeroPageFacts("alice", [{ ...base, signedInRunCount: undefined }])).toBeUndefined();
+  expect(zeroPageFacts("alice", [{ ...base, signedInGradedTrialCount: undefined }])).toBeUndefined();
   expect(zeroPageFacts("alice", [{ ...base, forkedFromDigest: "sha256:parent" }])).toBeUndefined();
 });
