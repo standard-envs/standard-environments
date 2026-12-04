@@ -172,15 +172,18 @@ test("a part the listing lacks hides only the tiles it feeds, and the others kee
   close(drawn(root, charts, "Wall time per trial"), [40, 80, 200], "the term's wall time");
 });
 
-test("a tile whose shown measure has no figure asks for its other measures, and stays while one of them has", /** Fails if an empty Cost leaves Input tokens unasked, or hides a tile that still has a measure to show. */ async () => {
+test("a tile whose shown measure has no figure asks for its other measures, and stays while one of them has", /** Fails if an empty Cost leaves one of the tile's other parts unasked, or hides a tile that still has a measure to show. */ async () => {
   const { root, charts, more, view } = await opened(listing(undefined, termContent()));
   chip(root, "Software").click();
   more.asks.length = 0;
   view.setByTask("cost_usd", null);
-  for (const key of ["input_tokens", "cached_tokens", "reasoning_tokens"]) assert.ok(more.asks.includes(key), `${key} is asked once Cost has none`);
+  for (const key of ["input_tokens", "output_tokens", "cached_tokens", "reasoning_tokens"]) assert.ok(more.asks.includes(key), `${key} is asked once Cost has none`);
   view.setByTask("input_tokens", partOf("input_tokens"));
   assert.equal(tile(root, "Per round").hidden, false, "Input tokens has figures to show");
   close(read(root, charts, "Per round", "Input tokens"), [7000, 14000, 20000], "the term's input tokens");
+  view.setByTask("output_tokens", partOf("output_tokens"));
+  close(read(root, charts, "Per round", "Output tokens"), [700, 600, 2000], "the term's output tokens");
+  close(read(root, charts, "Per round", "Total tokens"), [7700, 6600, 22000], "the term's total tokens");
 });
 
 test("a refresh that changes only the term's scores redraws Score per $100", /** Fails if See more is told only when the term's tasks change, so a same-task refresh leaves the older scores drawn. */ async () => {
