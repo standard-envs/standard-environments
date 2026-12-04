@@ -78,7 +78,8 @@ the form `update --at` wrote before, is refused the same way and must be renamed
 with the full commit; the fork has no such branch. `status`, `pin`, `checkout`
 and an `update` that starts a run fetch
 upstream's branches and tags before they read a base, and drop each branch
-upstream deleted; `update --at` checks its commit against those branches. A
+upstream deleted. `update` refuses a target no upstream branch holds, a release
+tag's commit as well as an `--at` commit, before it makes any branch. A
 local tag that differs from upstream's tag of the same name stops that fetch,
 and git's refusal names the tag. A tag upstream withdrew stays in the checkout,
 since git keeps fetched tags, so a base is trusted only while an upstream branch

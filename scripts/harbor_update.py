@@ -30,6 +30,7 @@ from harbor_branches import (
     newest_release,
     patched_branches,
     pinned_base,
+    upstream_holds,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -190,9 +191,6 @@ def begin(
     if at is not None:
         target = _out(repo, "rev-parse", f"{at}^{{commit}}")
         name, tag = f"at-{target}", None
-        upstream_branches = f"refs/remotes/{UPSTREAM}"
-        if not _out(repo, "for-each-ref", "--contains", target, upstream_branches):
-            raise UpdateError(f"{at} is not a commit on an upstream branch")
     else:
         if tag and not _RELEASE_TAG.fullmatch(tag):
             raise UpdateError(
@@ -204,6 +202,8 @@ def begin(
         tag = tag or newest_release(repo)
         target = _out(repo, "rev-parse", f"refs/tags/{tag}^{{commit}}")
         name = tag
+    if not upstream_holds(repo, target):
+        raise UpdateError(f"{at or tag} is not a commit on an upstream branch")
     if name in dict(patched_branches(repo, remote)):
         raise UpdateError(f"patched/{name} exists; the fork already stands on {name}")
     queue: list[dict] = []

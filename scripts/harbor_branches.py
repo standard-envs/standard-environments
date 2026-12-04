@@ -105,11 +105,19 @@ def declared_base(repo: Path, name: str, ref: str) -> str:
         _run(repo, "merge-base", "--is-ancestor", found, ref).returncode != 0
     ):
         raise UpdateError(f"patched/{name} does not stand on {shown}")
-    if not _out(repo, "for-each-ref", "--contains", found, f"refs/remotes/{UPSTREAM}"):
+    if not upstream_holds(repo, found):
         raise UpdateError(
             f"patched/{name} stands on {shown}, which no upstream branch holds"
         )
     return found
+
+
+def upstream_holds(repo: Path, commit: str) -> bool:
+    """Whether an `upstream` branch holds `commit`, which makes it upstream code
+    that a `patched/` branch may stand on."""
+    return bool(
+        _out(repo, "for-each-ref", "--contains", commit, f"refs/remotes/{UPSTREAM}")
+    )
 
 
 def pinned_base(repo: Path, remote: str, commit: str) -> str:

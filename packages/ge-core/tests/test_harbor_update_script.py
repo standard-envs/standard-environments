@@ -348,7 +348,8 @@ def test_a_release_that_holds_the_old_stack_queues_none_of_it(world: World) -> N
     took as-is is not replayed onto itself."""
     mod = _load()
     _git(world.upstream, "fetch", "--quiet", str(world.origin), "patched/v1.0.0")
-    _git(world.upstream, "tag", "v1.2.0", "FETCH_HEAD")
+    _git(world.upstream, "branch", "release-1.2", "FETCH_HEAD")
+    _git(world.upstream, "tag", "v1.2.0", "release-1.2")
 
     state = _begin(mod, world, tag="v1.2.0")
 
@@ -367,6 +368,22 @@ def test_an_update_to_a_tag_that_is_not_a_release_makes_no_branch(
         _begin(mod, world, tag="v1.1.0-rc1")
 
     assert _git(world.clone, "branch", "--list", "*v1.1.0-rc1") == ""
+
+
+def test_an_update_to_a_release_no_upstream_branch_holds_makes_no_branch(
+    world: World,
+) -> None:
+    """A release's commit must be on an upstream branch, as an `--at` commit must,
+    or its branch would be refused on every read; it is refused before any is made."""
+    mod = _load()
+    tree = f"{world.v110}^{{tree}}"
+    loose = _git(world.upstream, "commit-tree", tree, "-p", world.v110, "-m", "loose")
+    _git(world.upstream, "tag", "v1.2.0", loose)
+
+    with pytest.raises(mod.UpdateError, match="v1.2.0 is not a commit on an upstream"):
+        _begin(mod, world, tag="v1.2.0")
+
+    assert _git(world.clone, "branch", "--list", "*v1.2.0") == ""
 
 
 def test_a_commit_without_trailers_takes_them_from_its_registry_row(
