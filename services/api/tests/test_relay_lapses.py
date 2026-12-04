@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
+import sqlalchemy as sa
 from endpoint_reads_support import MemoryStore, endpoint_session, session_factory
 from pydantic import SecretStr
 from sqlalchemy.dialects import postgresql
@@ -23,8 +24,8 @@ from ge_api.services.ask_consumer import FIRST_BACKOFF_SECONDS, LAST_BACKOFF_SEC
 from ge_api.services.endpoints import RELAY_LIVE
 from ge_api.services.relay_plugin import PluginOp, PluginRequest
 from ge_api.services.worker_wakes import LIVE_CHANNEL, QUEUE_CHANNEL, WorkerWakes
-from ge_core.adapters.litellm_proxy import VirtualKeyGrant
-from ge_core.adapters.self_hosted_probe import HttpResponse
+from ge_core.adapters.litellm_proxy import LiteLlmProxyError, VirtualKeyGrant
+from ge_core.adapters.self_hosted_probe import HttpResponse, ProbedModel
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 
@@ -752,16 +753,46 @@ class _PassingJudge:
         return 200, body
 
 
+class _FailingJudge:
+    """A transport whose completion is the fixed grading probe, failed."""
+
+    async def post(
+        self, _url: str, *, headers: Mapping[str, str], json_body: Mapping[str, Any]
+    ) -> tuple[int, bytes]:
+        """Return one schema-valid fail."""
+        del headers, json_body
+        content = json.dumps({"verdict": "fail", "reason": "not ready"})
+        body = json.dumps({"choices": [{"message": {"content": content}}]}).encode()
+        return 200, body
+
+
+class _RaisingJudge:
+    """A transport whose completion raises before a verdict is read."""
+
+    async def post(
+        self, _url: str, *, headers: Mapping[str, str], json_body: Mapping[str, Any]
+    ) -> tuple[int, bytes]:
+        """Fail the probe after the key has been minted."""
+        del headers, json_body
+        raise RuntimeError("made-up judge failure")
+
+
 class _CertifyProxy:
     """A gateway that issues one key and records when that key is revoked."""
 
-    def __init__(self) -> None:
-        """Start with no revoked key."""
+    def __init__(
+        self, *, revoke_error: bool = False, revoke_raises: BaseException | None = None
+    ) -> None:
+        """Start with no minted key. *revoke_error* is the gateway failure."""
         self.base_url = "https://gateway.invalid"
+        self.revoke_error = revoke_error
+        self.revoke_raises = revoke_raises
+        self.minted: list[dict[str, Any]] = []
         self.revoked: list[str] = []
 
-    async def mint_scoped_key(self, **_kwargs: object) -> VirtualKeyGrant:
-        """Hand back a made-up key."""
+    async def mint_scoped_key(self, **kwargs: object) -> VirtualKeyGrant:
+        """Remember the request and hand back a made-up key."""
+        self.minted.append(dict(kwargs))
         return VirtualKeyGrant(
             secret=SecretStr("made-up-certify-key"),
             token_id="made-up-token",
@@ -771,6 +802,25 @@ class _CertifyProxy:
     async def revoke_virtual_key(self, token_id: str) -> None:
         """Remember the key the certification gives back."""
         self.revoked.append(token_id)
+        if self.revoke_error:
+            raise LiteLlmProxyError("made-up revoke failure")
+        if self.revoke_raises is not None:
+            raise self.revoke_raises
+
+
+class _SamplingProxy:
+    """A gateway that records a sampling registration, or refuses it."""
+
+    def __init__(self, *, refuse: bool = False) -> None:
+        """Start with no registration. *refuse* makes the gateway reject it."""
+        self.refuse = refuse
+        self.registered: list[Any] = []
+
+    async def add_model(self, registration: Any) -> None:
+        """Record the deployment, or refuse it."""
+        if self.refuse:
+            raise LiteLlmProxyError("made-up refusal")
+        self.registered.append(registration)
 
 
 def _freeze(monkeypatch: pytest.MonkeyPatch, moment: datetime) -> None:
@@ -1570,6 +1620,68 @@ async def test_a_settled_relay_keeps_its_status_through_a_failed_probe() -> None
     assert endpoint.probe_reason == "provider_timeout"
 
 
+def _successful_probe(
+    moment: datetime,
+) -> tuple[datetime, endpoints.ProbeTarget, endpoints.ProbeResult]:
+    """An empty catalog that succeeded, dated at *moment*."""
+    return (
+        moment,
+        endpoints.ProbeTarget("http://127.0.0.1:40001", None),
+        endpoints.ProbeResult(ServerKind.OPENAI_COMPATIBLE, (), False),
+    )
+
+
+async def test_a_settled_relay_keeps_its_heartbeat_through_a_successful_probe() -> None:
+    """A heartbeat read under the lock keeps last_seen_at when the probe succeeds."""
+    heartbeat = _MOMENT + timedelta(seconds=1)
+    endpoint = _relay_endpoint(
+        status=EndpointStatus.CONNECTED, last_seen_at=None, relay_run_id="run-1"
+    )
+
+    async def publish(row: ModelEndpoint) -> None:
+        """A heartbeat that committed while the probe ran."""
+        row.last_seen_at = heartbeat
+
+    await endpoints.refresh_endpoint(
+        endpoint_session(on_refresh=publish),
+        MemoryStore(),
+        _host_settings(),
+        None,
+        endpoint,
+        prior_probe=_successful_probe(_MOMENT),
+    )
+    assert endpoint.status is EndpointStatus.CONNECTED
+    assert endpoint.last_seen_at == heartbeat
+
+
+async def test_a_replaced_connector_discards_the_catalog() -> None:
+    """A relay run id that changes under the lock discards what the probe read."""
+    endpoint = _relay_endpoint(
+        status=EndpointStatus.CONNECTED, last_seen_at=None, relay_run_id="run-1"
+    )
+
+    async def publish(row: ModelEndpoint) -> None:
+        """Another connector took the endpoint while the probe ran."""
+        row.relay_run_id = "run-2"
+
+    stale = ProbedModel(model_id="stale-model", display_name="Stale")
+    _endpoint, result = await endpoints.refresh_endpoint(
+        endpoint_session(on_refresh=publish),
+        MemoryStore(),
+        _host_settings(),
+        None,
+        endpoint,
+        prior_probe=(
+            _MOMENT,
+            endpoints.ProbeTarget("http://127.0.0.1:40001", None),
+            endpoints.ProbeResult(ServerKind.OPENAI_COMPATIBLE, (stale,), False),
+        ),
+    )
+    assert result.reason is CatalogUnavailableReason.CONNECTOR_REPLACED
+    assert endpoint.probe_reason == "connector_replaced"
+    assert [model.model_id for model in endpoint.models] == []
+
+
 async def test_a_failed_probe_leaves_a_pending_relay_pending() -> None:
     """A relay that has never connected stays pending when a probe fails."""
     endpoint = _relay_endpoint(status=EndpointStatus.PENDING, last_seen_at=None)
@@ -1736,6 +1848,174 @@ async def test_a_passing_certification_is_stored_and_the_key_is_revoked(
     assert session.increments.get("studio_loaded_facts_version") == 1
 
 
+async def test_a_failed_certification_clears_the_mark_and_revokes_the_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed probe clears an existing mark, and the scoped key is still revoked."""
+    model = _model(judge_certified_at=_MOMENT, judge_certification_reason="held")
+    endpoint = _public_endpoint()
+    endpoint.models = [model]
+    proxy: Any = _CertifyProxy()
+    session = endpoint_session()
+    _freeze(monkeypatch, _MOMENT)
+    _row, result = await endpoints.certify_endpoint_judge(
+        session,
+        proxy,
+        endpoint,
+        gateway_alias_value=model.gateway_alias,
+        transport=_FailingJudge(),
+    )
+    assert result.passed is False
+    assert model.judge_certified_at is None
+    assert (
+        model.judge_certification_reason == "the model failed the fixed grading probe"
+    )
+    assert proxy.revoked == ["made-up-token"]
+    assert session.increments.get("studio_loaded_facts_version") == 1
+
+
+async def test_a_judge_error_still_revokes_the_key() -> None:
+    """A probe that raises still gives the key back and leaves the mark."""
+    model = _model(judge_certified_at=_MOMENT, judge_certification_reason="held")
+    endpoint = _public_endpoint()
+    endpoint.models = [model]
+    proxy: Any = _CertifyProxy()
+    session = endpoint_session()
+    with pytest.raises(RuntimeError, match="made-up judge failure"):
+        await endpoints.certify_endpoint_judge(
+            session,
+            proxy,
+            endpoint,
+            gateway_alias_value=model.gateway_alias,
+            transport=_RaisingJudge(),
+        )
+    assert proxy.revoked == ["made-up-token"]
+    assert model.judge_certified_at == _MOMENT
+    assert model.judge_certification_reason == "held"
+    assert session.increments.get("studio_loaded_facts_version") is None
+
+
+async def test_a_revoke_error_still_records_the_certification(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A revoke the gateway rejects still leaves the recorded mark."""
+    model = _model(judge_certified_at=None)
+    endpoint = _public_endpoint()
+    endpoint.models = [model]
+    proxy: Any = _CertifyProxy(revoke_error=True)
+    _freeze(monkeypatch, _MOMENT)
+    _row, result = await endpoints.certify_endpoint_judge(
+        endpoint_session(),
+        proxy,
+        endpoint,
+        gateway_alias_value=model.gateway_alias,
+        transport=_PassingJudge(),
+    )
+    assert result.passed is True
+    assert model.judge_certified_at == _MOMENT
+    assert proxy.revoked == ["made-up-token"]
+
+
+async def test_an_unexpected_revoke_error_leaves_the_mark_unrecorded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A revoke error other than the gateway's escapes, and no mark is stored."""
+    model = _model(judge_certified_at=None)
+    endpoint = _public_endpoint()
+    endpoint.models = [model]
+    proxy: Any = _CertifyProxy(revoke_raises=RuntimeError("made-up revoke crash"))
+    _freeze(monkeypatch, _MOMENT)
+    with pytest.raises(RuntimeError, match="made-up revoke crash"):
+        await endpoints.certify_endpoint_judge(
+            endpoint_session(),
+            proxy,
+            endpoint,
+            gateway_alias_value=model.gateway_alias,
+            transport=_PassingJudge(),
+        )
+    assert model.judge_certified_at is None
+    assert proxy.revoked == ["made-up-token"]
+
+
+async def test_certify_refuses_when_the_gateway_is_unconfigured() -> None:
+    """No gateway means no key is minted and an existing mark stays."""
+    model = _model(judge_certified_at=_MOMENT, judge_certification_reason="held")
+    endpoint = _public_endpoint()
+    endpoint.models = [model]
+    with pytest.raises(endpoints.EndpointRefused, match="not configured"):
+        await endpoints.certify_endpoint_judge(
+            endpoint_session(),
+            None,
+            endpoint,
+            gateway_alias_value=model.gateway_alias,
+            transport=_PassingJudge(),
+        )
+    assert model.judge_certified_at == _MOMENT
+    assert model.judge_certification_reason == "held"
+
+
+async def test_certify_refuses_an_unknown_gguf_build() -> None:
+    """An unknown GGUF build is refused before a key is minted."""
+    model = _model(
+        model_format="gguf",
+        judge_certified_at=_MOMENT,
+        judge_certification_reason="held",
+    )
+    endpoint = _public_endpoint()
+    endpoint.models = [model]
+    proxy: Any = _CertifyProxy()
+    with pytest.raises(endpoints.EndpointRefused, match="quantization is unknown"):
+        await endpoints.certify_endpoint_judge(
+            endpoint_session(),
+            proxy,
+            endpoint,
+            gateway_alias_value=model.gateway_alias,
+            transport=_PassingJudge(),
+        )
+    assert proxy.minted == []
+    assert model.judge_certified_at == _MOMENT
+    assert model.judge_certification_reason == "held"
+
+
+async def test_two_fact_fence_bumps_add() -> None:
+    """Two increments of one are two, so a second bump cannot hide as one."""
+    # Review note, shown invalid: AskedSession is the code under test.
+    # A last-write recorder reports 1, so == 1 would hide a second bump.
+    session = endpoint_session()
+    statement = sa.update(ModelEndpoint).values(
+        studio_loaded_facts_version=ModelEndpoint.studio_loaded_facts_version + 1
+    )
+    await session.execute(statement)
+    await session.execute(statement)
+    assert session.increments.get("studio_loaded_facts_version") == 2
+
+
+async def test_a_certification_mints_a_key_for_that_alias_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The temporary key names that alias, costs a cent, and lasts ten minutes."""
+    model = _model(judge_certified_at=None)
+    endpoint = _public_endpoint()
+    endpoint.models = [model]
+    proxy: Any = _CertifyProxy()
+    _freeze(monkeypatch, _MOMENT)
+    await endpoints.certify_endpoint_judge(
+        endpoint_session(),
+        proxy,
+        endpoint,
+        gateway_alias_value=model.gateway_alias,
+        transport=_PassingJudge(),
+    )
+    minted = proxy.minted[0]
+    assert minted["models"] == (model.gateway_alias,)
+    # Review note, shown invalid: 0.01 and 10m are the pinned request.
+    # Reading the production constant would stay green if that constant changed.
+    assert minted["max_budget_usd"] == 0.01
+    assert minted["duration"] == "10m"
+    assert minted["metadata"]["purpose"] == "judge-certification"
+    assert str(minted["alias"]).startswith(f"ge-certify-{model.gateway_alias}-")
+
+
 async def test_declare_refuses_a_revoked_endpoint() -> None:
     """A revoked endpoint cannot have a quantization declared."""
     endpoint = _public_endpoint(revoked_at=_MOMENT)
@@ -1858,6 +2138,90 @@ async def test_a_changed_sampling_is_stored_and_clears_certification() -> None:
     assert model.sampling == {"temperature": 0.2}
     assert model.judge_certified_at is None
     assert model.judge_certification_reason == "the served model changed; certify again"
+    assert session.increments.get("studio_loaded_facts_version") == 1
+
+
+async def test_a_changed_sampling_is_registered_on_the_gateway() -> None:
+    """A new sampling value is written onto the gateway deployment."""
+    # Review note, shown invalid: an unconfigured gateway is already covered.
+    # test_a_changed_sampling_is_stored_and_clears_certification passes proxy None.
+    model = _model(sampling={"temperature": 0.1})
+    endpoint = _public_endpoint()
+    endpoint.models = [model]
+    session = endpoint_session()
+    session.scalar_answers["job_gateway_routes.count"] = 0
+    proxy: Any = _SamplingProxy()
+    await endpoints.set_model_sampling(
+        session,
+        MemoryStore(),
+        _host_settings(),
+        proxy,
+        endpoint,
+        gateway_alias=model.gateway_alias,
+        sampling={"temperature": 0.2},
+        resolver=_PublicResolver(),
+    )
+    assert model.sampling == {"temperature": 0.2}
+    assert [item.alias for item in proxy.registered] == [model.gateway_alias]
+    assert proxy.registered[0].sampling == {"temperature": 0.2}
+
+
+async def test_a_refused_registration_restores_the_previous_sampling() -> None:
+    """A gateway refusal puts the stored sampling back and keeps the mark."""
+    model = _model(
+        sampling={"temperature": 0.1},
+        judge_certified_at=_MOMENT,
+        judge_certification_reason="held",
+    )
+    endpoint = _public_endpoint()
+    endpoint.models = [model]
+    session = endpoint_session()
+    session.scalar_answers["job_gateway_routes.count"] = 0
+    with pytest.raises(endpoints.EndpointRefused, match="did not confirm"):
+        await endpoints.set_model_sampling(
+            session,
+            MemoryStore(),
+            _host_settings(),
+            _SamplingProxy(refuse=True),
+            endpoint,
+            gateway_alias=model.gateway_alias,
+            sampling={"temperature": 0.2},
+            resolver=_PublicResolver(),
+        )
+    assert model.sampling == {"temperature": 0.1}
+    assert model.judge_certified_at == _MOMENT
+    assert model.disappeared_at is not None
+    assert session.increments.get("studio_loaded_facts_version") is None
+
+
+async def test_a_refused_registration_restores_an_empty_sampling() -> None:
+    """A gateway refusal puts an empty sampling back and leaves the mark."""
+    # Review note, shown invalid: an empty dict does not stay on the column,
+    # so the empty sampling this refusal restores is None.
+    model = _model(
+        sampling=None,
+        judge_certified_at=_MOMENT,
+        judge_certification_reason="held",
+    )
+    endpoint = _public_endpoint()
+    endpoint.models = [model]
+    session = endpoint_session()
+    session.scalar_answers["job_gateway_routes.count"] = 0
+    with pytest.raises(endpoints.EndpointRefused, match="did not confirm"):
+        await endpoints.set_model_sampling(
+            session,
+            MemoryStore(),
+            _host_settings(),
+            _SamplingProxy(refuse=True),
+            endpoint,
+            gateway_alias=model.gateway_alias,
+            sampling={"temperature": 0.2},
+            resolver=_PublicResolver(),
+        )
+    assert model.sampling is None
+    assert model.judge_certified_at == _MOMENT
+    assert model.disappeared_at is not None
+    assert session.increments.get("studio_loaded_facts_version") is None
 
 
 async def test_sampling_refuses_a_revoked_endpoint() -> None:

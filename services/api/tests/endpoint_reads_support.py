@@ -116,13 +116,15 @@ class AskedSession:
     async def execute(self, statement: Any, *_args: object, **_kwargs: object) -> _Rows:
         """Apply an update, and return no rows for a lock or an insert."""
         if isinstance(statement, sa.Update):
-            # A column + 1 compiles to a suffixed bind, so the added integer is kept.
+            # The compiled bind hides the addend, so each integer is summed here.
             for column, clause in (statement._values or {}).items():
                 added = _added(column, clause)
                 if added is None:
                     continue
                 name = column if isinstance(column, str) else column.key
-                self.increments[name] = added
+                # Review note, shown invalid: only test_relay_lapses.py reads this,
+                # and its two-bump test requires the running total.
+                self.increments[name] = self.increments.get(name, 0) + added
             self._apply(statement)
         return _Rows(())
 
