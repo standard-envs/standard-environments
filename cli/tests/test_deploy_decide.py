@@ -62,6 +62,7 @@ def test_an_unreadable_jobs_list_is_unknown_not_waiting(
     """A failed read leaves the answer unknown, so the caller skips the cancel."""
 
     def fail(*args: str, **kwargs: object) -> subprocess.CompletedProcess[str]:
+        """Fail as a gh call whose stderr the helper already printed."""
         raise subprocess.CalledProcessError(1, args, stderr="boom")
 
     monkeypatch.setattr(deploy_decide, "_gh", fail)
@@ -176,11 +177,12 @@ def test_cancel_older_skips_a_run_whose_jobs_it_cannot_read(
 
 
 def test_cancel_older_does_not_fail_when_the_run_list_cannot_be_read(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     """An unreadable list leaves older runs running instead of failing admission."""
 
     def fail(*args: str, **kwargs: object) -> subprocess.CompletedProcess[str]:
+        """Fail as a gh call whose stderr the helper already printed."""
         raise subprocess.CalledProcessError(1, args, stderr="boom")
 
     monkeypatch.setattr(deploy_decide, "_gh", fail)
@@ -190,9 +192,9 @@ def test_cancel_older_does_not_fail_when_the_run_list_cannot_be_read(
         "_request_build_cancel",
         lambda endpoint: cancelled.append(endpoint),
     )
-    summary = Path("/tmp/rel-admit-list.md")
+    summary = tmp_path / "summary.md"
     summary.write_text("")
-    deploy_decide._cancel_older_builds("a" * 40, "o/r", summary, cwd=Path("/tmp"))
+    deploy_decide._cancel_older_builds("a" * 40, "o/r", summary, cwd=tmp_path)
     assert cancelled == []
     assert "Could not list active Build runs" in capsys.readouterr().err
 
@@ -236,3 +238,18 @@ def test_cancel_older_notes_a_cancel_post_that_fails(
     text = summary.read_text()
     assert "left running: HTTP 502" in text
     assert "https://github.com/o/r/actions/runs/3" in text
+
+
+def test_a_malformed_run_list_is_skipped(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """Valid JSON of the wrong shape is skipped like an unreadable list."""
+    monkeypatch.setattr(
+        deploy_decide,
+        "_gh",
+        lambda *args, **kwargs: subprocess.CompletedProcess([], 0, "null", ""),
+    )
+    summary = tmp_path / "summary.md"
+    summary.write_text("")
+    deploy_decide._cancel_older_builds("a" * 40, "o/r", summary, cwd=tmp_path)
+    assert "Could not list active Build runs" in capsys.readouterr().err

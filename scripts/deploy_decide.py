@@ -143,7 +143,7 @@ def superseded(
 
 
 def _build_notice(message: str, summary: Path) -> None:
-    """Record the supersession in the job log and run summary."""
+    """Record a supersession or a run left running in the job log and run summary."""
     print(message, file=sys.stderr)
     with summary.open("a", encoding="utf-8") as output:
         print(f"- {message}", file=output)
@@ -201,6 +201,7 @@ def _cancel_older_builds(
         )
         try:
             pages = json.loads(_gh("api", endpoint, "--paginate", "--slurp").stdout)
+            runs = [run for page in pages for run in page["workflow_runs"]]
         except (subprocess.CalledProcessError, ValueError, TypeError, KeyError):
             print(
                 f"Could not list active Build runs ({status}); leaving older builds "
@@ -208,59 +209,57 @@ def _cancel_older_builds(
                 file=sys.stderr,
             )
             continue
-        for page in pages:
-            for run in page["workflow_runs"]:
-                run_id = run["id"]
-                title = BUILD_RUN_TITLE.fullmatch(run["display_title"])
-                if (
-                    not isinstance(run_id, int)
-                    or run_id < 1
-                    or run_id in seen
-                    or run["head_branch"] != "main"
-                    or run["event"] != "workflow_run"
-                    or run["status"] not in BUILD_ACTIVE_STATES
-                    or not title
-                    or not superseded(title[1], head, cwd=cwd)
-                ):
-                    continue
-                seen.add(run_id)
-                run_endpoint = f"repos/{repository}/actions/runs/{run_id}"
-                waiting = _build_job_waiting(run_endpoint)
-                if waiting is None:
-                    _build_notice(
-                        f"Could not read the jobs of Build images {title[1]} "
-                        f"https://github.com/{repository}/actions/runs/{run_id}; "
-                        "left running; Deploy still refuses a commit a newer release "
-                        "contains.",
-                        summary,
-                    )
-                    continue
-                if not waiting:
-                    continue
-                result = _request_build_cancel(run_endpoint)
-                if result.returncode and "(HTTP 409)" not in result.stderr:
-                    detail = (
-                        result.stderr.strip().splitlines()
-                        or [f"exit {result.returncode}"]
-                    )[-1]
-                    _build_notice(
-                        f"Could not cancel Build images {title[1]} "
-                        f"https://github.com/{repository}/actions/runs/{run_id}; "
-                        f"left running: {detail}",
-                        summary,
-                    )
-                    continue
-                outcome = (
-                    "cancellation requested"
-                    if result.returncode == 0
-                    else "cancellation conflicted"
-                )
+        for run in runs:
+            run_id = run["id"]
+            title = BUILD_RUN_TITLE.fullmatch(run["display_title"])
+            if (
+                not isinstance(run_id, int)
+                or run_id < 1
+                or run_id in seen
+                or run["head_branch"] != "main"
+                or run["event"] != "workflow_run"
+                or run["status"] not in BUILD_ACTIVE_STATES
+                or not title
+                or not superseded(title[1], head, cwd=cwd)
+            ):
+                continue
+            seen.add(run_id)
+            run_endpoint = f"repos/{repository}/actions/runs/{run_id}"
+            waiting = _build_job_waiting(run_endpoint)
+            if waiting is None:
                 _build_notice(
-                    f"Superseded by {head}: Build images {title[1]} "
-                    f"https://github.com/{repository}/actions/runs/{run_id} "
-                    f"({outcome}).",
+                    f"Could not read the jobs of Build images {title[1]} "
+                    f"https://github.com/{repository}/actions/runs/{run_id}; "
+                    "left running; Deploy still refuses a commit a newer release "
+                    "contains.",
                     summary,
                 )
+                continue
+            if not waiting:
+                continue
+            result = _request_build_cancel(run_endpoint)
+            if result.returncode and "(HTTP 409)" not in result.stderr:
+                detail = (
+                    result.stderr.strip().splitlines() or [f"exit {result.returncode}"]
+                )[-1]
+                _build_notice(
+                    f"Could not cancel Build images {title[1]} "
+                    f"https://github.com/{repository}/actions/runs/{run_id}; "
+                    f"left running: {detail}",
+                    summary,
+                )
+                continue
+            outcome = (
+                "cancellation requested"
+                if result.returncode == 0
+                else "cancellation conflicted"
+            )
+            _build_notice(
+                f"Superseded by {head}: Build images {title[1]} "
+                f"https://github.com/{repository}/actions/runs/{run_id} "
+                f"({outcome}).",
+                summary,
+            )
 
 
 def build_admission(
