@@ -79,6 +79,8 @@ function TraceFolderRow({ folder, userId }: { folder: TraceFolder; userId: strin
   const key = traceKeys.folder(userId, folder.folder_id);
   const detail = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchTraceFolder(folder.folder_id, signal) });
   useLiveSubjects([liveSubject.traceFolder(folder.folder_id)], key);
+  // A deleted or unshared folder answers 404 before the list's re-read drops its row.
+  if (detail.error instanceof DatasetRequestError && detail.error.status === 404) return null;
   return (
     <li aria-label={folder.name} className="px-4 py-3">
       <h3 className="mb-1.5 text-[13px] font-medium">{folder.name}</h3>

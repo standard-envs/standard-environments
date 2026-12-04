@@ -41,6 +41,8 @@ function TraceGroupBody({ groupId }: { groupId: string }) {
     );
   }
   if (!group.data) return null;
+  const converting = group.data.status === "uploaded" || group.data.status === "converting";
+  const placeholder = converting ? "Lanes play once the group is ready." : lane.isLoading ? "Loading lane…" : null;
   return (
     <div className="flex h-[calc(100dvh-3.5rem)] min-h-0 flex-col">
       <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
@@ -65,6 +67,8 @@ function TraceGroupBody({ groupId }: { groupId: string }) {
             capabilities={capabilities}
             className="h-full"
           />
+        ) : placeholder ? (
+          <p role="status" className="p-6 font-mono text-[11px] text-faint">{placeholder}</p>
         ) : null}
       </div>
     </div>

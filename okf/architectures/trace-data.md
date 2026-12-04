@@ -87,11 +87,15 @@ Neither rule reads a run lane, so both apply alike on every lane.
 The section lists the caller's own and shared folders. Under each folder, each
 group shows its label, source, lane count, upload time and status chip: grey for
 `uploaded`, blue for `converting`, green for `ready`, red for `failed`. A failed
-group also shows its `failure` text. Open goes to `/tasks/traces/<group_id>`,
+group also shows its `failure` text. A folder row whose detail answers 404, because
+the folder was deleted or unshared after the list was read, renders nothing until
+the list's re-read drops it. Open goes to `/tasks/traces/<group_id>`,
 which is behind the same switch. That page shows the lane tree from
 `GET /trace-groups/{id}`, with the lead first and each subagent under the lane
 that started it. It plays the lead lane in the trajectory viewer
-(`diagnosticsLayout`'s `trajectory` slot), or the lane the reader picks. The
+(`diagnosticsLayout`'s `trajectory` slot), or the lane the reader picks. While the
+group is `uploaded` or `converting` the viewer pane says its lanes play once it is
+ready, and while a lane's display loads it says so. The
 client decodes the lane display with the trial display's
 `createDisplayAssembler` as one finished page. A display holding fewer steps
 than its `step_count` is refused instead of played cut short. A 404 shows as not

@@ -109,6 +109,23 @@ it("keeps the section and offers a retry when the folder list fails for another 
   expect(await within(section).findByRole("alert")).toHaveTextContent("Could not load your trace folders.");
 });
 
+it("drops a folder row whose detail answers 404, as it does once the folder is deleted or unshared", async () => {
+  launchSwitch(null);
+  const gone = { ...FOLDER, folder_id: "f0000000-0000-4000-8000-000000000002", name: "Gone" };
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER, gone]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockImplementation(async (id) => {
+    if (id === gone.folder_id) throw new DatasetRequestError("Trace not found", 404);
+    return detail([group("ready")]);
+  });
+
+  renderSection();
+
+  expect(await screen.findByRole("listitem", { name: "ready session" })).toBeInTheDocument();
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve)); });
+  expect(screen.queryByRole("listitem", { name: "Gone" })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 it("re-reads a folder when its trace_folder subject changes, so a status moves without a reload", async () => {
   launchSwitch(null);
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);

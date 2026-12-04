@@ -108,6 +108,7 @@ it("shows a converting group's lanes once its folder's subject reports the conve
   renderGroup();
   expect(await screen.findByText("converting")).toBeInTheDocument();
   expect(screen.queryByRole("status", { name: "trajectory viewer" })).toBeNull();
+  expect(screen.getByText("Lanes play once the group is ready.")).toBeInTheDocument();
   await waitFor(() => expect(streamSubjects()).toContain(`trace_folder:${FOLDER_ID}`));
   await act(async () => {
     FakeSource.instances.at(-1)!.emit("ready");
@@ -119,6 +120,21 @@ it("shows a converting group's lanes once its folder's subject reports the conve
 
   expect(await screen.findByRole("status", { name: "trajectory viewer" })).toHaveTextContent("lead-session: 1 steps");
   expect(request.mock.calls.some(([url]) => String(url).includes("/trace-lanes/l-1/display"))).toBe(true);
+  expect(screen.queryByText("Lanes play once the group is ready.")).toBeNull();
+});
+
+it("says the lane is loading while its display is on the way", async () => {
+  launchSwitch(null);
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => (
+    String(url).includes("/trace-lanes/")
+      ? new Promise<Response>(() => {})
+      : new Response(JSON.stringify(group("ready", [lane("l-1")])), { status: 200 })
+  )));
+
+  renderGroup();
+
+  expect(await screen.findByText("Loading lane…")).toBeInTheDocument();
+  expect(screen.queryByRole("status", { name: "trajectory viewer" })).toBeNull();
 });
 
 it("says a group is missing when the API answers 404, as it does for a group the caller may not read", async () => {
