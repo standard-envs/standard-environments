@@ -263,6 +263,16 @@ def test_a_commit_without_trailers_takes_them_from_its_registry_row(
     )
 
 
+def test_a_registry_that_is_not_valid_toml_is_refused_by_name(tmp_path: Path) -> None:
+    """A syntax error in the registry is a refusal naming the file, not a traceback."""
+    mod = _load()
+    path = tmp_path / "trailers.toml"
+    path.write_text("[abc\npr = 9\n")
+
+    with pytest.raises(mod.UpdateError, match=r"trailers\.toml is not valid TOML"):
+        mod.registry_trailers(path)
+
+
 def test_a_registry_row_does_not_complete_a_commit_with_some_trailers(
     world: World, tmp_path: Path
 ) -> None:
@@ -696,6 +706,26 @@ def test_checkout_orders_two_at_branches_by_their_untagged_upstream_bases(
     )
 
     assert branch == "patched/at-00000000"
+
+
+def test_checkout_refuses_a_checkout_whose_upstream_remote_is_the_fork(
+    world: World, tmp_path: Path
+) -> None:
+    """`upstream` is reserved for Harbor's repository, so a checkout that gives the
+    fork that name is refused before its branch moves."""
+    mod = _load()
+    checkout = _datasets_checkout(world, tmp_path)
+    _git(checkout, "remote", "rename", "priv", "upstream")
+
+    with pytest.raises(mod.UpdateError, match="`upstream` remote is not"):
+        mod.checkout(
+            checkout,
+            fork_url=str(world.origin),
+            upstream_url=str(world.upstream),
+            sync=lambda path: None,
+        )
+
+    assert _git(checkout, "rev-parse", "--abbrev-ref", "HEAD") == "patched/v1.0.0"
 
 
 def test_checkout_refuses_a_checkout_with_uncommitted_tracked_changes(

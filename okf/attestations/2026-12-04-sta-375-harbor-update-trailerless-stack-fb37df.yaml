@@ -40,3 +40,10 @@
   status: pass
   method: "Re-read the base rule paragraphs against base_of and begin in scripts/harbor_update.py after review round 4, and against test_a_run_replays_a_patch_an_upstream_branch_holds_but_the_release_lacks; did not re-read the rest of the runbook"
   details: "An update reads the old branch's base against its target only, so a patch commit an upstream side branch holds is still replayed"
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-375-harbor-update-trailerless-stack"
+  at: "2026-12-04T21:38:29.063506Z"
+  kind: reread
+  status: pass
+  method: "Re-read the registry paragraph against registry_trailers in scripts/harbor_update.py after the late round 4 review findings; did not re-read the rest of the runbook"
+  details: "A registry that is not valid TOML is refused by name instead of escaping as a traceback"

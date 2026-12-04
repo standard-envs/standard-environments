@@ -62,7 +62,8 @@ no row. The file holds the 15 squash merges on `patched/v0.25.0`,
 harbor-patches#95 to #123. A row is refused by name when it has no full commit,
 when `pr` is not a number, or when `patch`, `why` or `proof` is missing, not text,
 blank, or longer than one line. Each value becomes a trailer, and a trailer holds
-one line.
+one line. A registry that is not valid TOML is refused, naming the file and where
+its syntax breaks.
 
 A branch's upstream base is the newest commit on its first-parent line that an
 upstream branch holds. Every commit after it is ours. A tag does not count, even

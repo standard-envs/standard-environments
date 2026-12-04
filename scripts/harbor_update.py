@@ -125,7 +125,11 @@ def registry_trailers(path: Path) -> dict[str, dict[str, str]]:
     """Each registry row as the trailers its commit was merged without; a row not
     keyed by a full commit, or missing a field or its PR number, is refused by name."""
     rows: dict[str, dict[str, str]] = {}
-    for commit, row in tomllib.loads(path.read_text()).items():
+    try:
+        table = tomllib.loads(path.read_text())
+    except tomllib.TOMLDecodeError as error:
+        raise UpdateError(f"{path.name} is not valid TOML: {error}") from error
+    for commit, row in table.items():
         if not (
             _COMMIT.fullmatch(commit)
             and isinstance(row, dict)
@@ -133,6 +137,9 @@ def registry_trailers(path: Path) -> dict[str, dict[str, str]]:
             and all(
                 isinstance(row.get(name), str)
                 and row[name].strip()
+                # Review note: one line is git's trailer format, not a cap. A raw line
+                # break ends the trailer block, so the replayed commit would lose all
+                # three trailers, as review round 3 showed.
                 and "\n" not in row[name]
                 for name in _TEXT_FIELDS
             )
