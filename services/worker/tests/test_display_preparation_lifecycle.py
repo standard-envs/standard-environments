@@ -1209,6 +1209,61 @@ async def test_relay_lapse_consumer_exit_stops_worker(lifecycle, monkeypatch):
         await asyncio.wait_for(main.run(), 2)
 
 
+@pytest.mark.parametrize(("scope", "starts"), [("control", True), ("shared", False)])
+async def test_agent_verdict_rows_are_served_by_the_control_worker(
+    lifecycle, monkeypatch, scope, starts
+):
+    """Only a control worker rebuilds stored verdicts, with the worker's own reads."""
+    lifecycle.settings.serves = [scope]
+    started = asyncio.Event()
+    startup_complete = asyncio.Event()
+
+    def started_up(*_args):
+        """Mark that the worker reached the end of its startup."""
+        startup_complete.set()
+
+    lifecycle.service.watch_supervisors.side_effect = started_up
+
+    async def consume(factory, stop, **reads):
+        """Check the injected reads and remain alive until worker shutdown."""
+        assert factory is lifecycle.sessionmaker
+        assert reads == {
+            "catalogs": lifecycle.service.model_catalogs,
+            "settings": lifecycle.services.settings,
+            "model_catalogs": lifecycle.api.credential_model_catalogs,
+            "gateway_available": False,
+        }
+        started.set()
+        await stop.wait()
+
+    consumer = AsyncMock(side_effect=consume)
+    monkeypatch.setattr(
+        "ge_api.services.agent_verdict_rows.agent_verdict_rows", consumer
+    )
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(lifecycle.entered.wait(), 2)
+        await asyncio.wait_for(startup_complete.wait(), 2)
+        if starts:
+            await asyncio.wait_for(started.wait(), 2)
+        else:
+            consumer.assert_not_called()
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 2)
+    finally:
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+
+
+async def test_agent_verdict_consumer_exit_stops_worker(lifecycle, monkeypatch):
+    """A dead verdict consumer cannot leave a healthy-looking control worker."""
+    monkeypatch.setattr(
+        "ge_api.services.agent_verdict_rows.agent_verdict_rows", AsyncMock()
+    )
+    with pytest.raises(WorkerFailFast, match="agent verdicts consumer stopped"):
+        await asyncio.wait_for(main.run(), 2)
+
+
 async def test_comparison_ask_consumer_exit_stops_worker(lifecycle, monkeypatch):
     """A dead comparison ask consumer cannot leave a healthy-looking control worker."""
     monkeypatch.setattr("ge_api.services.comparison_asks.comparison_asks", AsyncMock())

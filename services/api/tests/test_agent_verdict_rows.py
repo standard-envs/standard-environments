@@ -31,6 +31,7 @@ from ge_api.services.agent_verdict_rows import (
     SHARED_SOURCES,
     VerdictReads,
     VerdictRow,
+    deployment_fingerprint,
     mark_new_deployment,
     rebuild_agent_verdicts,
     rebuild_viewer,
@@ -733,6 +734,68 @@ async def test_a_build_with_no_known_commit_marks_every_viewer() -> None:
     await mark_new_deployment(session, None)
 
     assert _marks_every_viewer(session)
+
+
+def _fingerprint(**changes: Any) -> str | None:
+    """The deployment digest over one set of read inputs, with *changes* applied."""
+    facts: dict[str, Any] = {
+        "byok": False,
+        "versions": False,
+        "local": False,
+        "backend": IdentityBackend.DEV_HEADER,
+        "gateway": True,
+        "providers": ["openrouter"],
+        "catalog": {"provider": "openai", "models": ["a"]},
+        "registry": "registry-1",
+    } | changes
+    settings: Any = SimpleNamespace(
+        cheaperinference_byok_enabled=facts["byok"],
+        harness_versions_enabled=facts["versions"],
+        is_local_environment=facts["local"],
+        identity=SimpleNamespace(backend=facts["backend"]),
+    )
+    catalogs: Any = SimpleNamespace(providers=set(facts["providers"]))
+    model_catalogs: Any = [SimpleNamespace(model_dump=lambda **_: facts["catalog"])]
+    return deployment_fingerprint(
+        settings, catalogs, model_catalogs, facts["gateway"], facts["registry"]
+    )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"byok": True},
+        {"versions": True},
+        {"local": True},
+        {"gateway": False},
+        {"providers": ["openrouter", "openai"]},
+        {"catalog": {"provider": "openai", "models": ["a", "b"]}},
+        {"registry": "registry-2"},
+    ],
+)
+def test_the_deployment_fingerprint_moves_with_each_input_a_verdict_reads(
+    monkeypatch, change: dict[str, Any]
+) -> None:
+    """The same inputs give the same digest, and changing any one input moves it."""
+    monkeypatch.setattr(rows_service, "worker_source_commit", lambda: "commit-1")
+    base = _fingerprint()
+
+    assert base is not None and base == _fingerprint()
+    assert _fingerprint(**change) != base
+
+
+def test_the_deployment_fingerprint_needs_a_commit_and_a_registry_key(
+    monkeypatch,
+) -> None:
+    """Another commit moves the digest; an unknown commit or registry key gives None."""
+    monkeypatch.setattr(rows_service, "worker_source_commit", lambda: "commit-1")
+    first = _fingerprint()
+    monkeypatch.setattr(rows_service, "worker_source_commit", lambda: "commit-2")
+
+    assert _fingerprint() not in (first, None)
+    assert _fingerprint(registry=None) is None
+    monkeypatch.setattr(rows_service, "worker_source_commit", lambda: None)
+    assert _fingerprint() is None
 
 
 async def test_one_failing_viewer_does_not_hold_back_the_others(monkeypatch) -> None:

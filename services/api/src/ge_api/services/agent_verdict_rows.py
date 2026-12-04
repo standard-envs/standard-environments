@@ -128,6 +128,9 @@ SHARED_SOURCES: tuple[
     ],
     ...,
 ] = (
+    # Review (#3419, "bound catalog rebuild fan-out"), shown invalid: `GET /agents`
+    # reads this same stored list per request; a changed list rebuilds every viewer
+    # once, as the PR body measures, and Code rule 12 bars a budget with no incident.
     (
         "platform_catalogs",
         ("provider_id", "openrouter"),
