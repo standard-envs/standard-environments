@@ -158,6 +158,28 @@ describe("reportFallback", () => {
     reportFallback("runs.list", "no-url");
     await vi.waitFor(() => expect(warn).toHaveBeenCalledWith("Page-read report refused (401)."));
   });
+
+  it("warns, and never throws, when the fallback fetch rejects", async () => {
+    vi.mocked(navigator.sendBeacon).mockReturnValue(false);
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { reportFallback, startNavigation } = await freshModule();
+    visit("/runs");
+    startNavigation();
+    expect(() => reportFallback("runs.list", "no-url")).not.toThrow();
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith("Page-read report could not be sent."));
+  });
+
+  it("warns, and never throws, when fetch itself throws", async () => {
+    vi.mocked(navigator.sendBeacon).mockReturnValue(false);
+    vi.stubGlobal("fetch", vi.fn(() => { throw new TypeError("blocked"); }));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { reportFallback, startNavigation } = await freshModule();
+    visit("/runs");
+    startNavigation();
+    expect(() => reportFallback("runs.list", "no-url")).not.toThrow();
+    expect(warn).toHaveBeenCalledWith("Page-read report could not be sent.");
+  });
 });
 
 describe("a view switch", () => {
