@@ -21,10 +21,14 @@ it("resolves stored Zero facts in user, evidence, baseline order", /** Prefer `u
     { ...base, taskId: "t1", viewerCounts: [{ key: "audience:evidence", runCount: 5, gradedTrialCount: 6 }, { key: "user:alice", runCount: 8, gradedTrialCount: 9 }] },
     { ...base, ordinal: 1, taskId: "t2", viewerCounts: [{ key: "audience:evidence", runCount: 5, gradedTrialCount: 6 }] },
     { ...base, ordinal: 2, taskId: "t3", viewerCounts: [] },
+    { ...base, ordinal: 3, taskId: "t4", viewerCounts: [{ key: "user:alice", runCount: 0, gradedTrialCount: 0 }] },
+    { ...base, ordinal: 4, taskId: "t5", viewerCounts: [{ key: "audience:evidence", runCount: 0, gradedTrialCount: 0 }] },
   ]);
   expect(resolved?.get("t1")).toMatchObject({ runCount: 8, gradedTrialCount: 9, runReadiness: { runnable: true, admission: "accepted", reason: null } });
   expect(resolved?.get("t2")).toMatchObject({ runCount: 5, gradedTrialCount: 6 });
   expect(resolved?.get("t3")).toMatchObject({ runCount: 2, gradedTrialCount: 3 });
+  expect(resolved?.get("t4")).toMatchObject({ runCount: 0, gradedTrialCount: 0 });
+  expect(resolved?.get("t5")).toMatchObject({ runCount: 0, gradedTrialCount: 0 });
   expect(zeroPageFacts("alice", [{ ...base, runReadiness: null }])).toBeUndefined();
   expect(zeroPageFacts("alice", [{ ...base, forkedFromDigest: "sha256:parent" }])).toBeUndefined();
 });

@@ -2499,7 +2499,7 @@ describe("BenchmarkDetail runs tab", () => {
     expect(countsSpy).not.toHaveBeenCalled();
   });
 
-  it("falls back to batched counts when stored Zero readiness is absent", /** A replica row missing `runReadiness` still fetches `/tasks/counts`. */ async () => {
+  it("falls back to batched counts when stored Zero readiness is absent", /** A replica row with stored counts but missing `runReadiness` still fetches `/tasks/counts`. */ async () => {
     const first = task(1);
     vi.mocked(useZeroCanonicalMemberPage).mockReturnValue({
       items: [{
@@ -2510,10 +2510,11 @@ describe("BenchmarkDetail runs tab", () => {
         primaryCapabilityKey: first.primaryCapabilityKey ?? null, visibility: first.visibility ?? "benchmark",
         provenance: first.provenance, state: first.state, version: first.version, digest: first.digest,
         forkedFromDigest: null, createdAt: Date.parse(first.createdAt), searchText: first.title,
+        signedInRunCount: 1, signedInGradedTrialCount: 2, viewerCounts: [],
       }],
       total: 1, next: null,
     });
-    vi.spyOn(datasetApi, "fetchBenchmarkTaskCounts").mockResolvedValue([{
+    const countsSpy = vi.spyOn(datasetApi, "fetchBenchmarkTaskCounts").mockResolvedValue([{
       taskId: first.id, runCount: 3, gradedTrialCount: 5,
       runReadiness: { runnable: false, admission: "blocked", reason: "image unavailable" },
       sourceBenchmark: null, forkOrigin: null,
@@ -2525,6 +2526,7 @@ describe("BenchmarkDetail runs tab", () => {
     expect(await screen.findByRole("button", { name: "5 graded trials" })).toBeInTheDocument();
     expect(await screen.findByText(/image unavailable/)).toBeInTheDocument();
     expect(screen.queryByRole("checkbox", { name: `Select ${first.title}` })).not.toBeChecked();
+    expect(countsSpy).toHaveBeenCalledTimes(1);
   });
 
   it("keeps `/tasks/counts` when a canonical replica page includes a fork", /** A fork member still reads `forkOrigin` and `sourceBenchmark` from `/tasks/counts`. */ async () => {

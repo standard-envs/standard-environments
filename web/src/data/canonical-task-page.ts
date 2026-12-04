@@ -45,8 +45,9 @@ export function zeroPageFacts(
     if (
       typeof row.signedInRunCount !== "number"
       || typeof row.signedInGradedTrialCount !== "number"
-      || row.runReadiness == null
-      || row.forkedFromDigest != null
+      || row.runReadiness === undefined
+      || row.runReadiness === null
+      || (row.forkedFromDigest !== undefined && row.forkedFromDigest !== null)
     ) {
       return undefined;
     }
@@ -83,6 +84,7 @@ export function useCanonicalTaskPage(
   const zeroPage = zero !== undefined && typeof zero === "object" && !("zeroReadRevokedAt" in zero) ? zero : undefined;
   const revoked = zero !== undefined && typeof zero === "object" && "zeroReadRevokedAt" in zero;
   const storedFacts = useMemo(
+    /** Recompute per-task stored facts only when the active viewer or replica page changes. */
     () => (zeroPage === undefined ? undefined : zeroPageFacts(devUserId, zeroPage.items)),
     [devUserId, zeroPage],
   );

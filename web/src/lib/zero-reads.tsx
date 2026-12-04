@@ -907,10 +907,10 @@ function openCanonicalMemberPage(zero: Zero<Schema>, key: string): FileView {
     destroy() { countView.destroy(); rowsView.destroy(); },
   };
 }
-/** Copy related viewer-count rows while the composed replica page is live. */
+/** Copy related viewer-count rows into plain arrays before the composed replica page is torn down. */
 const pickCanonicalMemberPage = (page: ZeroCanonicalMemberPage): ZeroCanonicalMemberPage => ({
   ...page,
-  items: page.items.map(/** Clone each member's related viewerCounts iterable. */ (row) => ({
+  items: page.items.map((row) => ({
     ...row,
     ...(row.viewerCounts ? { viewerCounts: [...row.viewerCounts] } : {}),
   })),
