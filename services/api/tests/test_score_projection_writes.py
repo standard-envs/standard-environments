@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -145,6 +146,8 @@ async def test_stale_rows_are_deleted_by_the_values_the_projection_keeps(monkeyp
     assert (D,) in _arrays(run.deletes[JobOutcome.__tablename__])
 
 
+# Review (which clause holds the job array) is left unpinned: clause layout is SQL text,
+# barred by Tests 5, so each of the read and four deletes is held to its bound jobs.
 async def test_a_job_scoped_projection_binds_its_jobs_where_it_reads_and_deletes(
     monkeypatch,
 ):
@@ -274,6 +277,8 @@ async def test_no_jobs_have_no_lineage():
     session.scalars.assert_not_awaited()
 
 
+# Review (group_by and max unseen) is left unpinned: both are SQL text, barred by Tests
+# 5; the test pins the job-to-stamp mapping and that no scope binds without jobs.
 async def test_the_fingerprint_read_maps_each_job_to_its_latest_projection():
     """Each job in the family maps to the stamp its outcomes last got."""
     session = _db(chain=[(A, NOON), (B, NOON.replace(hour=13))])
@@ -444,11 +449,18 @@ async def test_unscored_families_leave_out_families_with_a_job_row():
 
 
 async def test_unscored_candidates_bind_each_family_org_beside_its_own_name():
-    """The candidate families go in sorted, org and name lists that line up."""
-    queued = [_queued(1, task_org="y", task_name="1"), _queued(2, task_org="x")]
+    """The candidate families go in sorted, org and name lists that line up; six of them
+    make an unsorted set's string order almost surely differ."""
+    families = [("e", "1"), ("a", "2"), ("d", "3"), ("b", "4"), ("f", "5"), ("c", "6")]
+    queued = [
+        _queued(n, task_org=o, task_name=t) for n, (o, t) in enumerate(families, 1)
+    ]
     session = _db(chain=[])
     await score_projection.unscored_families(session, queued)
-    assert _arrays(session.execute.await_args.args[0]) == {("x", "y"), ("task", "1")}
+    assert _arrays(session.execute.await_args.args[0]) == {
+        ("a", "b", "c", "d", "e", "f"),
+        ("2", "4", "6", "3", "1", "5"),
+    }
 
 
 @pytest.mark.parametrize("rows", [[], [_queued(1, A)]])
@@ -459,10 +471,19 @@ async def test_no_candidate_family_reads_nothing(rows):
     session.execute.assert_not_awaited()
 
 
+class _Descending(set[Any]):
+    """A set that iterates largest first, so a missing sort shows in what is bound."""
+
+    def __iter__(self) -> Iterator[Any]:
+        """Yield the members in descending order."""
+        return iter(sorted(set.__iter__(self), reverse=True))
+
+
 async def test_an_unscored_family_a_projector_holds_is_left_alone(monkeypatch):
     """Only the families whose lock is free are rechecked, and each one's lock is
     recorded under the score key every projection shares."""
-    asked = _unscored(monkeypatch, {("x", "2"), ("y", "1")}, {("y", "1")})
+    found = _Descending({("x", "2"), ("y", "1")})
+    asked = _unscored(monkeypatch, found, {("y", "1")})
     reached = Mock()
     monkeypatch.setattr(score_projection, "reach", reached)
     queued = [
@@ -513,7 +534,8 @@ def _skip(
         """A stand-in step that logs itself, raises its failure, or gives *result*."""
 
         async def run(_session: Any, *args: Any, **kwargs: Any) -> Any:
-            """Log the call, then fail or answer."""
+            """Log the call and add a row, then fail or answer."""
+            _session.add(name)
             log.append((name, args, kwargs))
             if name in (fail or {}):
                 raise (fail or {})[name]
@@ -589,31 +611,38 @@ async def test_a_deferred_skip_hands_the_drain_each_skipped_familys_queue_ids(
 
 
 async def test_a_failed_skip_undoes_itself_and_sends_every_row_on(monkeypatch, caplog):
-    """A step that fails leaves the later steps unrun, logs its type and message, and
-    returns every queue row for the projection."""
+    """A step that fails leaves the later steps unrun and its rows undone, logs its type
+    and message, and returns every queue row for the projection."""
     caplog.set_level(logging.WARNING, logger=score_projection.__name__)
     log = _skip(
         monkeypatch, SKIPPED, fail={"mark_round_registry": RuntimeError("boom")}
     )
-    assert await score_projection.skip_unscored(_db(), ROWS) == ROWS
+    session = _db()
+    assert await score_projection.skip_unscored(session, ROWS) == ROWS
     assert [name for name, *_ in log] == ["_dequeue", "mark_round_registry"]
+    assert session.added == []
     assert "score skip failed type=RuntimeError error=boom" in caplog.text
 
 
 async def test_a_lock_order_error_in_a_skip_is_raised_not_swallowed(
     monkeypatch, caplog
 ):
-    """A lock taken out of order is a bug no retry fixes, so the skip raises it and
-    logs no failed skip."""
+    """A lock taken out of order is a bug no retry fixes, so the skip undoes itself,
+    raises it and logs no failed skip."""
     caplog.set_level(logging.WARNING, logger=score_projection.__name__)
     _skip(monkeypatch, SKIPPED, fail={"mark_family_boards": LockOrderError("order")})
+    session = _db()
     with pytest.raises(LockOrderError):
-        await score_projection.skip_unscored(_db(), ROWS)
+        await score_projection.skip_unscored(session, ROWS)
+    assert session.added == []
     assert "score skip failed" not in caplog.text
 
 
+# Review (insert column pairing) is left unpinned: the pairing is SQL text, barred by
+# Tests 5; the test pins the table and the bound job that limits the family.
 async def test_a_parked_batch_trial_is_queued_for_a_score_refresh():
-    """Its job's family is inserted into the refresh queue, bound to that job."""
+    """A parked batch trial's job family is inserted into the refresh queue, bound to
+    that job."""
     session = _db()
     await score_projection.queue_parked_batch_trial(session, C)
     session.execute.assert_awaited_once()
