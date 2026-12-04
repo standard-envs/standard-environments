@@ -1,10 +1,10 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, liveWrapper, markReady } from "@/lib/live-events.test-support";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import * as api from "./client";
-import { useAgentRoster, useVault } from "./hooks";
+import { useAgentRoster, usePickerRoster, useVault } from "./hooks";
 
 const zero = vi.hoisted(() => ({ verdicts: vi.fn(), credentials: vi.fn(), endpoints: vi.fn(), options: vi.fn() }));
 vi.mock("@/lib/zero-reads", async (original) => ({
@@ -38,6 +38,24 @@ beforeEach(() => {
   zero.credentials.mockReturnValue([]);
   zero.endpoints.mockReturnValue([]);
   zero.options.mockReturnValue(undefined);
+});
+
+it("refreshes picked models on a platform event when verdicts come from Zero", async () => {
+  zero.verdicts.mockReturnValue([{ userId: "alice", dirtyVersion: null, verdicts: [] }]);
+  const models = vi.spyOn(api, "fetchAgentModels").mockResolvedValue({
+    name: "codex", state: "available", credentialKinds: [],
+    routing: { classification: "subscription-cli", acceptedProviders: [], credentialChannel: "undetermined", evidenceFreshness: "fresh" },
+    modelCatalog: { state: "credential_derived", choices: [] },
+  } as never);
+  const get = vi.spyOn(api, "fetchAgentVerdicts");
+  const { Wrapper, client } = liveWrapper();
+  const picker = renderHook(() => usePickerRoster("alice", [{ harness: "codex" }]), { wrapper: Wrapper });
+  try {
+    await waitFor(() => expect(models).toHaveBeenCalledTimes(1));
+    act(() => { markReady(); emitChange(["platform_models"]); });
+    await waitFor(() => expect(models).toHaveBeenCalledTimes(2));
+    expect(get).not.toHaveBeenCalled();
+  } finally { picker.unmount(); client.clear(); }
 });
 
 it("updates picker and Vault verdicts from the viewer's replica without a roster GET", () => {
@@ -106,6 +124,95 @@ it("asks once for all stale trial rows while the roster stays open", async () =>
     picker.rerender();
     expect(reprobe).toHaveBeenCalledTimes(1);
   } finally { picker.unmount(); client.clear(); }
+});
+
+it("reprobes new stale episodes but not the same endpoint staying stale", async () => {
+  let stale = ["codex"];
+  zero.verdicts.mockImplementation(() => [{ userId: "alice", dirtyVersion: null, verdicts: ["codex", "goose"].map((name, position) => ({
+    userId: "alice", context: "trial", harness: name, position, verdict: wire(name, "unavailable"), reprobeDue: stale.includes(name),
+  })) }]);
+  const reprobe = vi.spyOn(api, "reprobeAgentEndpoints").mockResolvedValue();
+  const { Wrapper, client } = liveWrapper();
+  const picker = renderHook(() => useAgentRoster("alice"), { wrapper: Wrapper });
+  try {
+    await act(async () => { await Promise.resolve(); });
+    expect(reprobe).toHaveBeenCalledTimes(1);
+    picker.rerender();
+    expect(reprobe).toHaveBeenCalledTimes(1);
+    stale = ["codex", "goose"];
+    picker.rerender();
+    await act(async () => { await Promise.resolve(); });
+    expect(reprobe).toHaveBeenCalledTimes(2);
+    stale = ["goose"];
+    picker.rerender();
+    stale = ["codex", "goose"];
+    picker.rerender();
+    await act(async () => { await Promise.resolve(); });
+    expect(reprobe).toHaveBeenCalledTimes(3);
+  } finally { picker.unmount(); client.clear(); }
+});
+
+it("reprobes a newly stale endpoint seen while a request is pending", async () => {
+  let stale = ["codex"];
+  zero.verdicts.mockImplementation(() => [{ userId: "alice", dirtyVersion: null, verdicts: ["codex", "goose"].map((name, position) => ({
+    userId: "alice", context: "trial", harness: name, position, verdict: wire(name, "unavailable"), reprobeDue: stale.includes(name),
+  })) }]);
+  let finish!: () => void;
+  const reprobe = vi.spyOn(api, "reprobeAgentEndpoints")
+    .mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; })).mockResolvedValue();
+  const { Wrapper, client } = liveWrapper();
+  const picker = renderHook(() => useAgentRoster("alice"), { wrapper: Wrapper });
+  try {
+    expect(reprobe).toHaveBeenCalledTimes(1);
+    stale = ["codex", "goose"];
+    picker.rerender();
+    expect(reprobe).toHaveBeenCalledTimes(1);
+    await act(async () => { finish(); await Promise.resolve(); });
+    expect(reprobe).toHaveBeenCalledTimes(2);
+  } finally { picker.unmount(); client.clear(); }
+});
+
+it("drops a queued stale event that clears before the request finishes", async () => {
+  let stale = ["codex"];
+  zero.verdicts.mockImplementation(() => [{ userId: "alice", dirtyVersion: null, verdicts: ["codex", "goose"].map((name, position) => ({
+    userId: "alice", context: "trial", harness: name, position, verdict: wire(name, "unavailable"), reprobeDue: stale.includes(name),
+  })) }]);
+  let finish!: () => void;
+  const reprobe = vi.spyOn(api, "reprobeAgentEndpoints").mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
+  const { Wrapper, client } = liveWrapper();
+  const picker = renderHook(() => useAgentRoster("alice"), { wrapper: Wrapper });
+  try {
+    stale = ["codex", "goose"];
+    picker.rerender();
+    stale = ["codex"];
+    picker.rerender();
+    await act(async () => { finish(); await Promise.resolve(); });
+    expect(reprobe).toHaveBeenCalledTimes(1);
+  } finally { picker.unmount(); client.clear(); }
+});
+
+it("handles a new stale event seen during the final failed attempt", async () => {
+  vi.useFakeTimers();
+  let stale = ["codex"];
+  zero.verdicts.mockImplementation(() => [{ userId: "alice", dirtyVersion: null, verdicts: ["codex", "goose"].map((name, position) => ({
+    userId: "alice", context: "trial", harness: name, position, verdict: wire(name, "unavailable"), reprobeDue: stale.includes(name),
+  })) }]);
+  let fail!: (error: Error) => void;
+  const reprobe = vi.spyOn(api, "reprobeAgentEndpoints").mockRejectedValueOnce(new Error("offline"))
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { fail = reject; })).mockResolvedValue();
+  const { Wrapper, client } = liveWrapper();
+  const picker = renderHook(() => useAgentRoster("alice"), { wrapper: Wrapper });
+  try {
+    await act(async () => { await Promise.resolve(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(reprobe).toHaveBeenCalledTimes(3);
+    stale = ["codex", "goose"];
+    picker.rerender();
+    await act(async () => { fail(new Error("offline")); await Promise.resolve(); });
+    expect(reprobe).toHaveBeenCalledTimes(4);
+  } finally { picker.unmount(); client.clear(); vi.useRealTimers(); }
 });
 
 

@@ -82,3 +82,17 @@
   status: pass
   method: "Read the call-site and drift sections against the regenerated inventory and reprobe client; other passages were not re-read."
   details: "The inventory records the roster reprobe POST caller."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-228"
+  at: "2026-12-04T23:24:32.023151Z"
+  kind: reread
+  status: pass
+  method: "Read the roster reprobe and picked-card passages against the changed hook and event tests; other passages were not re-read."
+  details: "New stale harness events trigger a fresh probe, and picked-card models retain event invalidation."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-228"
+  at: "2026-12-04T23:24:32.023151Z"
+  kind: reread
+  status: pass
+  method: "Read the roster reprobe and picked-card passages against the changed hook and event tests; other passages were not re-read."
+  details: "New stale harness events trigger a fresh probe, and picked-card models retain event invalidation."

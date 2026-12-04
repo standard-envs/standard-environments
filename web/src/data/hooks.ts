@@ -1003,7 +1003,7 @@ function agentRosterQuery(devUserId: string, pluginPicks = false) {
   };
 }
 
-// The 2026-12-04 review ruling allows three failure-only attempts per stale snapshot.
+// Review finding (PR #3475): the 2026-12-04 principal ruling requires a bounded failure-only retry sequence.
 const REPROBE_ATTEMPTS = 3;
 
 /** The viewer's verdicts from Zero, or the event-backed REST read when Zero cannot answer. */
@@ -1027,12 +1027,14 @@ export function useAgentRoster(devUserId: string, pluginPicks = false, enabled =
   const query = useQuery({ ...rosterQuery, queryKey, enabled: rest, staleTime: 60_000 });
   const marker = fromZero ? rows[0] : undefined;
   const data = useMemo(() => marker ? api.agentVerdictsFromWire(marker.verdicts.map((row) => row.verdict)) : undefined, [marker]);
-  const reprobe = useRef<{ scope: string; enabled: boolean; revokedAt?: number; active: boolean;
+  const reprobe = useRef<{ scope: string; revokedAt?: number; active: boolean;
     status: "idle" | "pending" | "done" | "exhausted"; latest: string; exhaustedAt: string; attempts: number;
+    stale: Set<string>; queued: Set<string>;
     timer?: ReturnType<typeof setTimeout> }>(null);
   useEffect(() => {
-    const state = { scope, enabled, revokedAt, active: true, status: "idle" as const,
-      latest: "", exhaustedAt: "", attempts: 0, timer: undefined as ReturnType<typeof setTimeout> | undefined };
+    const state = { scope, revokedAt, active: true, status: "idle" as const,
+      latest: "", exhaustedAt: "", attempts: 0, stale: new Set<string>(), queued: new Set<string>(),
+      timer: undefined as ReturnType<typeof setTimeout> | undefined };
     reprobe.current = state;
     return () => { state.active = false; if (state.timer !== undefined) clearTimeout(state.timer); };
   }, [scope, enabled, revokedAt]);
@@ -1041,27 +1043,35 @@ export function useAgentRoster(devUserId: string, pluginPicks = false, enabled =
     if (!marker || pluginPicks || !enabled || !state || state.scope !== scope || state.revokedAt !== revokedAt) return;
     const signature = JSON.stringify(marker.verdicts);
     state.latest = signature;
-    if (!marker.verdicts.some((row) => row.reprobeDue) || state.status === "pending" || state.status === "done"
-      || (state.status === "exhausted" && state.exhaustedAt === signature)) return;
-    state.status = "pending";
-    state.attempts = 0;
+    const stale = new Set(marker.verdicts.filter((row) => row.reprobeDue).map((row) => row.harness));
+    const newlyStale = [...stale].filter((harness) => !state.stale.has(harness));
+    state.stale = stale;
+    for (const harness of state.queued) if (!stale.has(harness)) state.queued.delete(harness);
+    if (state.status === "pending") { for (const harness of newlyStale) state.queued.add(harness); return; }
+    if (stale.size === 0 || (state.status === "done" && newlyStale.length === 0)
+      || (state.status === "exhausted" && state.exhaustedAt === signature && newlyStale.length === 0)) return;
     // polling-allowed: retry useAgentRoster.attempt 2026-12-04 ruling permits failure-only backoff.
     /** Retry only a failed request, leaving no timer after success or exhaustion. */
     const attempt = () => {
       state.attempts += 1;
       void api.reprobeAgentEndpoints().then(() => {
-        if (state.active) state.status = "done";
+        if (!state.active) return;
+        state.status = "done";
+        if (state.queued.size > 0) start();
       }).catch(() => {
         if (!state.active) return;
         if (state.attempts >= REPROBE_ATTEMPTS) {
           state.status = "exhausted";
           state.exhaustedAt = state.latest;
+          if (state.queued.size > 0) start();
           return;
         }
         state.timer = setTimeout(attempt, 1000 * 2 ** (state.attempts - 1));
       });
     };
-    attempt();
+    /** Start one request sequence for a newly observed stale event. */
+    const start = () => { state.status = "pending"; state.attempts = 0; state.queued.clear(); attempt(); };
+    start();
   }, [marker, pluginPicks, enabled, scope, revokedAt]);
   if (fromZero) return { ...query, data, error: null, status: "success" as const, isSuccess: true,
     isError: false, isPending: false, isLoading: false, isFetching: false, isFetched: true };
@@ -1131,6 +1141,8 @@ async function readCardRow(
 export function usePickerRoster(devUserId: string, picks: readonly CardPick[], pluginPicks = false) {
   const list = useAgentRoster(devUserId, pluginPicks);
   const queryClient = useQueryClient();
+  useLiveSubjects([picks.length > 0 && liveSubject.credentials(devUserId), picks.length > 0 && liveSubject.endpoints(devUserId),
+    picks.length > 0 && liveSubject.platformModels], ["agents", devUserId, "models"]);
   // Only picked cards stay observed, so a roster invalidation never re-reads
   // an agent that was loaded and then dropped (CodeRabbit, PR 554).
   const keys = useMemo(() => Array.from(new Set(picks.map(cardRowKey))).sort(), [picks]);
