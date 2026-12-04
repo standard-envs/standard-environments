@@ -320,3 +320,101 @@ def test_a_run_missing_its_id_or_title_is_skipped(
     summary = tmp_path / "summary.md"
     summary.write_text("")
     deploy_decide._cancel_older_builds("a" * 40, "o/r", summary, cwd=tmp_path)
+
+
+def test_a_failed_status_listing_does_not_stop_later_statuses(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A queued listing failure leaves the later statuses' runs still inspectable."""
+    run = {
+        "id": 7,
+        "display_title": f"Build images {'d' * 40}",
+        "head_branch": "main",
+        "event": "workflow_run",
+        "status": "pending",
+    }
+    pages = json.dumps([{"workflow_runs": [run]}])
+
+    def gh(
+        api: str, endpoint: str, *args: str, **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        """Fail the queued listing; answer the pending one."""
+        if "status=queued" in endpoint:
+            raise subprocess.CalledProcessError(1, args, stderr="boom")
+        listed = (
+            pages
+            if "status=pending" in endpoint
+            else json.dumps([{"workflow_runs": []}])
+        )
+        return subprocess.CompletedProcess([], 0, listed, "")
+
+    monkeypatch.setattr(deploy_decide, "_gh", gh)
+    monkeypatch.setattr(deploy_decide, "superseded", lambda *args, **kwargs: True)
+    monkeypatch.setattr(deploy_decide, "_build_job_waiting", lambda endpoint: True)
+    cancelled: list[str] = []
+    monkeypatch.setattr(
+        deploy_decide,
+        "_request_build_cancel",
+        lambda endpoint: (
+            cancelled.append(endpoint) or subprocess.CompletedProcess([], 0, "", "")
+        ),
+    )
+    summary = tmp_path / "summary.md"
+    summary.write_text("")
+    deploy_decide._cancel_older_builds("a" * 40, "o/r", summary, cwd=tmp_path)
+    assert cancelled == ["repos/o/r/actions/runs/7"]
+
+
+def test_a_failed_cancel_does_not_stop_the_next_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """One 502 leaves its run running; the next superseded run is still cancelled."""
+    runs = [
+        {
+            "id": 8,
+            "display_title": f"Build images {'e' * 40}",
+            "head_branch": "main",
+            "event": "workflow_run",
+            "status": "in_progress",
+        },
+        {
+            "id": 9,
+            "display_title": f"Build images {'f' * 40}",
+            "head_branch": "main",
+            "event": "workflow_run",
+            "status": "in_progress",
+        },
+    ]
+    pages = json.dumps([{"workflow_runs": runs}])
+
+    def gh(
+        api: str, endpoint: str, *args: str, **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        """List both runs only under their own status."""
+        listed = (
+            pages
+            if "status=in_progress" in endpoint
+            else json.dumps([{"workflow_runs": []}])
+        )
+        return subprocess.CompletedProcess([], 0, listed, "")
+
+    monkeypatch.setattr(deploy_decide, "_gh", gh)
+    monkeypatch.setattr(deploy_decide, "superseded", lambda *args, **kwargs: True)
+    monkeypatch.setattr(deploy_decide, "_build_job_waiting", lambda endpoint: True)
+    cancelled: list[str] = []
+
+    def cancel(endpoint: str) -> subprocess.CompletedProcess[str]:
+        """Record the request; fail the first run with a 502."""
+        cancelled.append(endpoint)
+        if endpoint.endswith("/8"):
+            return subprocess.CompletedProcess([], 1, "", "HTTP 502\n")
+        return subprocess.CompletedProcess([], 0, "", "")
+
+    monkeypatch.setattr(deploy_decide, "_request_build_cancel", cancel)
+    summary = tmp_path / "summary.md"
+    summary.write_text("")
+    deploy_decide._cancel_older_builds("a" * 40, "o/r", summary, cwd=tmp_path)
+    assert cancelled == ["repos/o/r/actions/runs/8", "repos/o/r/actions/runs/9"]
+    text = summary.read_text()
+    assert "left running: HTTP 502" in text
+    assert "cancellation requested" in text
