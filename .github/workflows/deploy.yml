@@ -144,14 +144,16 @@ jobs:
           test -n "$MAIN_VM_ZONE"
           test -n "$MAIN_VM_RELEASE_BUCKET"
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &history-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
       # This queue does not keep merge order, so an older merge arriving after a newer
       # release is skipped, and while paused so is a code-only one (it could undo a rollback).
-      - name: Skip a merge a newer release already carries
+      - &skip-superseded
+        name: Skip a merge a newer release already carries
         if: github.event_name == 'workflow_run'
         env:
           PAUSED: ${{ vars.DEPLOY_PAUSED }}
@@ -167,7 +169,8 @@ jobs:
           fi
           uv run --no-project python scripts/deploy_decide.py superseded "${args[@]}" >> "$GITHUB_ENV"
 
-      - name: Resolve the release (a fresh build, or a rollback's recorded digests)
+      - &resolve-release
+        name: Resolve the release (a fresh build, or a rollback's recorded digests)
         if: env.SUPERSEDED != 'true'
         env:
           EVENT: ${{ github.event_name }}
@@ -216,7 +219,8 @@ jobs:
           # workflow in this repo listens to deployment_status.
           scripts/retry_network.sh gh api "repos/${GITHUB_REPOSITORY}/deployments/$id/statuses" -f state=in_progress >/dev/null
 
-      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+      - &deployer-auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         if: env.SUPERSEDED != 'true'
         with:
           workload_identity_provider: ${{ env.GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER }}
@@ -287,7 +291,8 @@ jobs:
           gcloud beta run jobs update "$job" --region "$region" \
             --image "$image" --sandbox-launcher --quiet
 
-      - name: Point the billing job at the release
+      - &point-billing-job
+        name: Point the billing job at the release
         if: env.SUPERSEDED != 'true'
         run: |
           set -euo pipefail
