@@ -3,6 +3,8 @@ import { z } from "zod";
 import { API_BASE_URL } from "@/lib/api-base";
 import { redirectOnReauthRequired } from "@/lib/reauth";
 
+import { detailMessage } from "./request-detail";
+
 /** 455: the statuses an admin may purge; the API refuses any other. */
 export const PURGEABLE_STATUSES = ["failed", "cancelled"] as const;
 export type PurgeableStatus = (typeof PURGEABLE_STATUSES)[number];
@@ -106,14 +108,17 @@ function requestError(payload: unknown, status: number): RunPurgeRequestError {
       status,
     );
   }
+  // Review note: keep `detailMessage` after `errorWireSchema.safeParse` so 422
+  // validation lists keep falling back to the HTTP status message (`run-purge-client.test.ts`).
   const { detail } = parsed.data;
-  return typeof detail === "string"
-    ? new RunPurgeRequestError(detail, status)
-    : new RunPurgeRequestError(
-        detail.message ?? detail.code.replaceAll("_", " "),
-        status,
-        detail.code,
-      );
+  if (typeof detail === "string") {
+    return new RunPurgeRequestError(detailMessage(payload) ?? detail, status);
+  }
+  return new RunPurgeRequestError(
+    detailMessage(payload) ?? detail.code.replaceAll("_", " "),
+    status,
+    detail.code,
+  );
 }
 
 /** POST a run-purge endpoint as JSON, redirecting on fresh-auth refusal or throwing. */
