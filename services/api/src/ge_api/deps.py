@@ -63,7 +63,13 @@ from ge_core.adapters.model_catalogs import (
 from ge_core.config import IdentityBackend, Settings, get_settings
 from ge_core.github_app import GithubApp
 from ge_core.harbor.harness_registry import HarnessRegistryView
-from ge_core.ports.identity import Capability, Principal, Role, people_owner
+from ge_core.ports.identity import (
+    Capability,
+    Principal,
+    Role,
+    people_owner,
+    principal_has_any_role,
+)
 from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
@@ -387,7 +393,7 @@ def require_roles(*roles: Role) -> Callable[[Principal], Principal]:
     allowed = frozenset(roles)
 
     def dependency(principal: CurrentUser) -> Principal:
-        if principal.is_admin or principal.role in allowed:
+        if principal_has_any_role(principal, allowed):
             return principal
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

@@ -1,0 +1,112 @@
+- note: "okf/architectures/trace-data.md"
+  by: "agent9"
+  at: "2026-12-04T16:28:34.216903Z"
+  kind: reread
+  status: pass
+  method: "Read the added Trace uploads section against packages/ge-core/src/ge_core/trace_layout.py, services/api/src/ge_api/db/session.py, db/tables/uploads.py, routers/uploads.py, services/traces.py, and services/upload_sessions.py; verified with test_trace_layout.py (24 passed) and test_trace_uploads.py (13 passed). Retention paragraph not re-verified against live CAS sweep."
+  details: "STA-281 trace upload API: documented kind=trace_group on /uploads, folder/folder_id owner checks, copied plugin layout fixture, D4 skipping secret refusal on trace_group only, and single dispatch_wakes() wake on TraceGroup.status."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9"
+  at: "2026-12-04T16:28:35.795535Z"
+  kind: reread
+  status: pass
+  method: "Read the added paragraph (lines 2313-2326) against routers/uploads.py, services/upload_sessions.py, schemas.py, and db/tables/uploads.py; verified with test_trace_uploads.py (13 passed) and test_upload_secrets.py (5 passed). The rest of the note was not re-read."
+  details: "STA-281 trace upload API: added paragraph documenting kind=trace_group on /uploads, per-kind role checks moved into services/upload_sessions.py, and D4 secret-refusal skip scoped to trace_group only."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent9"
+  at: "2026-12-04T18:48:30.000000Z"
+  kind: reread
+  status: pass
+  method: "Read the entire note (lines 1-57) against services/api/openapi.json and regenerated web/rest-inventory.json via pnpm --dir web rest-inventory; verified pnpm --dir web rest-inventory:check passes."
+  details: "STA-281 updated /uploads OpenAPI summaries and regenerated web/rest-inventory.json; all inventory rules and the STA-280 traces note remain accurate."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent9"
+  at: "2026-12-04T16:28:40.629918Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for POST /uploads, upload_sessions, UploadSession, dispatch_wakes, trace_group, and /uploads; any hits (custom-benchmarks.md line 905, workos-auth-foundation.md lines 285-295) still hold unchanged, and no other passages were read."
+  details: "Dependency-only (STA-281): openapi.json, schemas.py, db/session.py, and db/tables/__init__.py changed only for trace_group upload sessions and TraceGroup wake registration; this note's own text was unchanged."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent9"
+  at: "2026-12-04T16:28:42.640306Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for POST /uploads, upload_sessions, UploadSession, dispatch_wakes, trace_group, and /uploads; any hits (custom-benchmarks.md line 905, workos-auth-foundation.md lines 285-295) still hold unchanged, and no other passages were read."
+  details: "Dependency-only (STA-281): openapi.json, schemas.py, db/session.py, and db/tables/__init__.py changed only for trace_group upload sessions and TraceGroup wake registration; this note's own text was unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9"
+  at: "2026-12-04T16:28:45.546449Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for POST /uploads, upload_sessions, UploadSession, dispatch_wakes, trace_group, and /uploads; any hits (custom-benchmarks.md line 905, workos-auth-foundation.md lines 285-295) still hold unchanged, and no other passages were read."
+  details: "Dependency-only (STA-281): openapi.json, schemas.py, db/session.py, and db/tables/__init__.py changed only for trace_group upload sessions and TraceGroup wake registration; this note's own text was unchanged."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agent9"
+  at: "2026-12-04T16:28:47.303692Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for POST /uploads, upload_sessions, UploadSession, dispatch_wakes, trace_group, and /uploads; any hits (custom-benchmarks.md line 905, workos-auth-foundation.md lines 285-295) still hold unchanged, and no other passages were read."
+  details: "Dependency-only (STA-281): openapi.json, schemas.py, db/session.py, and db/tables/__init__.py changed only for trace_group upload sessions and TraceGroup wake registration; this note's own text was unchanged."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent9"
+  at: "2026-12-04T16:28:52.057789Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for POST /uploads, upload_sessions, UploadSession, dispatch_wakes, trace_group, and /uploads; any hits (custom-benchmarks.md line 905, workos-auth-foundation.md lines 285-295) still hold unchanged, and no other passages were read."
+  details: "Dependency-only (STA-281): openapi.json, schemas.py, db/session.py, and db/tables/__init__.py changed only for trace_group upload sessions and TraceGroup wake registration; this note's own text was unchanged."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent9"
+  at: "2026-12-04T16:28:54.823311Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for POST /uploads, upload_sessions, UploadSession, dispatch_wakes, trace_group, and /uploads; any hits (custom-benchmarks.md line 905, workos-auth-foundation.md lines 285-295) still hold unchanged, and no other passages were read."
+  details: "Dependency-only (STA-281): openapi.json, schemas.py, db/session.py, and db/tables/__init__.py changed only for trace_group upload sessions and TraceGroup wake registration; this note's own text was unchanged."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent9"
+  at: "2026-12-04T16:28:56.744698Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for POST /uploads, upload_sessions, UploadSession, dispatch_wakes, trace_group, and /uploads; any hits (custom-benchmarks.md line 905, workos-auth-foundation.md lines 285-295) still hold unchanged, and no other passages were read."
+  details: "Dependency-only (STA-281): openapi.json, schemas.py, db/session.py, and db/tables/__init__.py changed only for trace_group upload sessions and TraceGroup wake registration; this note's own text was unchanged."
+- note: "okf/schemas/agent-roster.md"
+  by: "agent9"
+  at: "2026-12-04T16:28:59.193227Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for POST /uploads, upload_sessions, UploadSession, dispatch_wakes, trace_group, and /uploads; any hits (custom-benchmarks.md line 905, workos-auth-foundation.md lines 285-295) still hold unchanged, and no other passages were read."
+  details: "Dependency-only (STA-281): openapi.json, schemas.py, db/session.py, and db/tables/__init__.py changed only for trace_group upload sessions and TraceGroup wake registration; this note's own text was unchanged."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "agent9"
+  at: "2026-12-04T18:36:30.000000Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for principal_has_any_role, people_owner, require_roles, and ports/identity; Principal, Role, people_owner, and invite rules are unchanged, and no other passages were read."
+  details: "Dependency-only (STA-281): packages/ge-core/src/ge_core/ports/identity.py only added the pure helper principal_has_any_role moved out of ge_api.deps; this note's own text was unchanged."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "agent9"
+  at: "2026-12-04T18:36:30.000000Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for principal_has_any_role, people_owner, require_roles, and ports/identity; Principal, Role, and capability rules are unchanged, and no other passages were read."
+  details: "Dependency-only (STA-281): packages/ge-core/src/ge_core/ports/identity.py only added the pure helper principal_has_any_role moved out of ge_api.deps; this note's own text was unchanged."
+- note: "okf/architectures/live-events.md"
+  by: "agent9"
+  at: "2026-12-04T18:36:30.000000Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for principal_has_any_role, people_owner, require_roles, and ports/identity; live-event authorization and channels are unchanged, and no other passages were read."
+  details: "Dependency-only (STA-281): packages/ge-core/src/ge_core/ports/identity.py only added the pure helper principal_has_any_role moved out of ge_api.deps; this note's own text was unchanged."
+- note: "okf/architectures/organizations.md"
+  by: "agent9"
+  at: "2026-12-04T18:36:30.000000Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for principal_has_any_role, people_owner, require_roles, and ports/identity; organization roles and membership rules are unchanged, and no other passages were read."
+  details: "Dependency-only (STA-281): packages/ge-core/src/ge_core/ports/identity.py only added the pure helper principal_has_any_role moved out of ge_api.deps; this note's own text was unchanged."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent9"
+  at: "2026-12-04T18:36:30.000000Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for principal_has_any_role, people_owner, require_roles, and ports/identity; Principal, roles, capabilities, and people_owner are unchanged, and no other passages were read."
+  details: "Dependency-only (STA-281): packages/ge-core/src/ge_core/ports/identity.py only added the pure helper principal_has_any_role moved out of ge_api.deps; this note's own text was unchanged."

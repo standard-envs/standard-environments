@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "source": "trace-to-skill group_layout via subagent_sources; an app copy names the plugin commit it mirrors",
+  "plugin_commit": "b73901d79a2e5b732d271f05cb8d842569233916",
+  "groups": {
+    "claude": [
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jsonl",
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/subagents/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jsonl"
+    ],
+    "codex": [
+      "sessions/2026/12/04/rollout-lead.jsonl",
+      "sessions/2026/12/04/rollout-lane.jsonl"
+    ],
+    "agy": [
+      "brain/lead-0001/.system_generated/logs/transcript_full.jsonl",
+      "brain/lane-0002/.system_generated/logs/transcript_full.jsonl"
+    ],
+    "cursor": [
+      "projects/work-demo/agent-transcripts/0f0e0d0c-0000-4000-8000-000000000001/0f0e0d0c-0000-4000-8000-000000000001.jsonl"
+    ],
+    "harbor": [
+      "trial/trajectory.json"
+    ]
+  }
+}

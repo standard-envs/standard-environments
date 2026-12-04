@@ -7,29 +7,35 @@ import asyncio
 import io
 import logging
 import time
-from collections.abc import AsyncIterator, Iterator, Sequence
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
 from typing import IO, NamedTuple
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
     Task,
+    TraceFolder,
+    TraceGroup,
+    TraceGroupStatus,
+    TraceSource,
     UploadSession,
     UploadSessionFile,
     User,
     ValidityGateResult,
 )
+from ge_api.db.tables.uploads import UploadSessionKind
 from ge_api.schemas import (
     UploadSessionCreate,
     UploadSessionRead,
     UploadTargetPage,
     UploadTargetRead,
 )
+from ge_api.services import traces as trace_service
 from ge_api.services.authoring import MAX_TREE_ENTRIES
 from ge_api.services.bundle_stream import (
     MAX_MEMBER_PATH_BYTES,
@@ -44,6 +50,7 @@ from ge_api.services.bundles import (
     index_prepared_bundle,
     prepare_stored_bundle,
 )
+from ge_api.services.deleted_analysis_trees import remember_deleted_cas_roots
 from ge_api.services.private_versions import follow_pushed_version
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
 from ge_core.bundle import (
@@ -61,7 +68,7 @@ from ge_core.layer_manifest import (
     digest_bytes,
     encode_layer_manifest,
 )
-from ge_core.ports.identity import Principal
+from ge_core.ports.identity import Principal, Role, principal_has_any_role
 from ge_core.ports.storage import ObjectStorage
 from ge_core.secret_scan import task_toml_refusal
 from ge_core.storage_stream import (
@@ -69,6 +76,12 @@ from ge_core.storage_stream import (
     CorruptObject,
     HashingReader,
     TooLarge,
+)
+from ge_core.trace_layout import (
+    MAX_CODEX_META_LINE_BYTES,
+    TraceLayoutError,
+    validate_trace_group_links,
+    validate_trace_group_paths,
 )
 
 logger = logging.getLogger(__name__)
@@ -101,6 +114,44 @@ class UploadSessionNotFound(LookupError):
     """No open session of the caller's has this id."""
 
 
+class UploadForbidden(PermissionError):
+    """The caller's role cannot use this upload session kind."""
+
+
+class TraceUploadResult(NamedTuple):
+    """The trace group a `trace_group` finalize created or returned on repeat."""
+
+    group: TraceGroup
+    created: bool
+
+
+class _NoOpScan:
+    """No-op byte scanner for `trace_group` uploads (D4 masks at conversion)."""
+
+    def feed(self, chunk: bytes) -> None:
+        """Accept bytes without refusing credential shapes."""
+        del chunk
+
+    def close(self) -> bool:
+        """Never flag trace upload bytes as a refusal."""
+        return False
+
+
+def _require_kind_access(principal: Principal, kind: str) -> None:
+    """Enforce `Contributor` for task uploads and non-operator access for traces."""
+    if kind == UploadSessionKind.TRACE_GROUP:
+        # Review (PR 3446), declined: Role.LAB access to private trace uploads is
+        # required by STA-172/STA-280, and durable per-owner byte/group quotas
+        # require a measured incident under Code rule 12 (cf. PR 2340 below).
+        trace_service.require_trace_actor(principal)
+        return
+    if not principal_has_any_role(principal, (Role.CONTRIBUTOR,)):
+        raise UploadForbidden(
+            f"role {principal.role.value!r} may not access this resource; "
+            "requires one of ['contributor']"
+        )
+
+
 # Review finding declined (PR 2340): no per-principal open or byte budget here. The
 # removed 1,000-an-hour count was per process and reset on restart, so it never bounded
 # the open, sign, cancel loop; Code rule 12 needs a dated incident before a cap returns.
@@ -129,10 +180,18 @@ async def open_session(
     principal: Principal,
     body: UploadSessionCreate,
 ) -> UploadSessionRead:
-    """Check the file list, then record it with the files the caller must send."""
+    """Check access and the file list, then record the files the caller must send."""
+    _require_kind_access(principal, body.kind)
     _check_files(body)
+    is_trace = body.kind == UploadSessionKind.TRACE_GROUP
+    if is_trace and body.folder_id is not None:
+        await trace_service.require_owned_folder(session, principal, body.folder_id)
     now = datetime.now(UTC)
-    owned = await _owned_digests(session, storage, principal, body.task)
+    owned = (
+        set()
+        if is_trace
+        else await _owned_digests(session, storage, principal, body.task)
+    )
     # One caller's opens run one at a time, in every API process, so the cap holds.
     # Reviewed: `key_share=True` without `read` is FOR NO KEY UPDATE, not FOR KEY
     # SHARE: it conflicts with itself, so a second open waits (tested), and it leaves
@@ -182,7 +241,11 @@ async def open_session(
         )
     row = UploadSession(
         owner_id=principal.user_id,
+        kind=body.kind,
         task_name=body.task,
+        folder_name=body.folder,
+        folder_id=body.folder_id,
+        trace_label=body.label,
         allow=list(body.allow),
         expires_at=now + SESSION_TTL,
         created_at=now,
@@ -251,6 +314,12 @@ def _check_files(body: UploadSessionCreate) -> None:
         raise UploadRefused(
             f"bundle lists more than {MAX_TREE_ENTRIES} entries with its folders"
         )
+    if body.kind == UploadSessionKind.TRACE_GROUP:
+        try:
+            validate_trace_group_paths([ref.path for ref in body.files])
+        except TraceLayoutError as exc:
+            raise UploadRefused(str(exc)) from exc
+        return
     toml = next((ref for ref in body.files if ref.path == "task.toml"), None)
     if toml is None:
         raise UploadRefused("bundle has no task.toml at its root")
@@ -294,7 +363,7 @@ async def _owned_digests(
 async def _owned_session(
     session: AsyncSession, principal: Principal, session_id: UUID
 ) -> UploadSession:
-    """The caller's unexpired session, locked; anyone else's reads as not found."""
+    """The caller's unexpired session, locked and authorized for its kind."""
     row = await session.scalar(
         sa.select(UploadSession)
         .where(
@@ -303,11 +372,13 @@ async def _owned_session(
             UploadSession.expires_at > datetime.now(UTC),
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if row is None:
         raise UploadSessionNotFound(
             f"no open upload {session_id}: it expired or a newer push replaced it"
         )
+    _require_kind_access(principal, row.kind)
     return row
 
 
@@ -405,6 +476,21 @@ async def keeping_active(
         yield chunk
 
 
+async def _lock_trace_folder_for_finalize(
+    session: AsyncSession, principal: Principal, peek: UploadSession
+) -> TraceFolder:
+    """Lock the target folder before the session row to match folder deletion order."""
+    if peek.folder_id is not None:
+        return await trace_service.require_owned_folder(
+            session, principal, peek.folder_id
+        )
+    if peek.folder_name is not None:
+        return await trace_service.get_or_create_trace_folder(
+            session, principal, peek.folder_name
+        )
+    raise trace_service.TraceNotFound("trace folder not found")
+
+
 async def finalize(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -412,19 +498,61 @@ async def finalize(
     session_id: UUID,
     *,
     key_prefix: str,
-) -> IngestResult:
-    """Read every file back (staged or already held), verify and scan it, publish the
-    staged ones, then check credentials and index exactly as `POST /bundles` does."""
-    row = await _owned_session(session, principal, session_id)
-    if row.finalized_at is not None:
+) -> IngestResult | TraceUploadResult:
+    """Verify and publish listed files, then index a task or create a trace group."""
+    peek = await session.scalar(
+        sa.select(UploadSession).where(
+            UploadSession.session_id == session_id,
+            UploadSession.owner_id == principal.user_id,
+            UploadSession.expires_at > datetime.now(UTC),
+        )
+    )
+    if peek is None:
+        raise UploadSessionNotFound(
+            f"no open upload {session_id}: it expired or a newer push replaced it"
+        )
+    _require_kind_access(principal, peek.kind)
+    is_trace = peek.kind == UploadSessionKind.TRACE_GROUP
+    if peek.finalized_at is not None:
+        row = await _owned_session(session, principal, session_id)
+        if is_trace:
+            return await _finalized_trace_group(session, row)
         return await _indexed(session, row)
+    published_for_cleanup: set[str] = set()
     try:
+        folder: TraceFolder | None = None
+        if is_trace:
+            # Lock trace_folders before upload_sessions so delete_trace_folder
+            # (folder lock -> FK SET NULL on upload_sessions) cannot deadlock.
+            folder = await _lock_trace_folder_for_finalize(session, principal, peek)
+        row = await _owned_session(session, principal, session_id)
+        if row.finalized_at is not None:
+            if is_trace:
+                return await _finalized_trace_group(session, row)
+            return await _indexed(session, row)
+        if is_trace:
+            assert folder is not None
+            return await _finalize_trace_group(
+                session,
+                storage,
+                row,
+                folder=folder,
+                published_digests=published_for_cleanup,
+            )
         return await _finalize(session, storage, principal, row, key_prefix)
-    except (UploadRefused, BundleError, LegacyTarballBundle, TooLarge):
+    except (
+        UploadRefused,
+        BundleError,
+        LegacyTarballBundle,
+        TooLarge,
+        trace_service.TraceNotFound,
+    ):
         # Reviewed: every refusal ends the session, also one a later change could clear
         # (an org not yet joined, an open draft). A session is one push: `se push`
         # cancels on any failure, and its next push skips what an indexed version holds.
         await session.rollback()
+        if published_for_cleanup:
+            await remember_deleted_cas_roots(session, published_for_cleanup)
         await session.execute(
             sa.delete(UploadSession).where(
                 UploadSession.session_id == session_id,
@@ -444,17 +572,208 @@ async def close_session(
 ) -> None:
     """End the caller's open session, as a client does when its push fails, and
     delete the files it staged."""
-    closed = await session.execute(
+    row = await session.scalar(
+        sa.select(UploadSession)
+        .where(
+            UploadSession.session_id == session_id,
+            UploadSession.owner_id == principal.user_id,
+            UploadSession.finalized_at.is_(None),
+        )
+        .with_for_update()
+    )
+    if row is None:
+        raise UploadSessionNotFound(f"no open upload {session_id}")
+    _require_kind_access(principal, row.kind)
+    await session.execute(
         sa.delete(UploadSession).where(
             UploadSession.session_id == session_id,
             UploadSession.owner_id == principal.user_id,
             UploadSession.finalized_at.is_(None),
         )
     )
-    if not int(getattr(closed, "rowcount", 0) or 0):
-        raise UploadSessionNotFound(f"no open upload {session_id}")
     await session.commit()
     await _clear_staged(storage, [session_id])
+
+
+async def _read_and_publish_files(
+    storage: ObjectStorage,
+    row: UploadSession,
+    files: list[UploadSessionFile],
+    scans: Callable[[str, int], MemberScan],
+    *,
+    published_digests: set[str] | None = None,
+) -> tuple[dict[str, str], set[str]]:
+    """Read, verify, scan, and publish every session file, closing streams on error."""
+    flagged: set[str] = set()
+    staged: dict[str, str] = {}
+    for batch in _batches(files):
+        names = [staged_name(row.session_id, file.ordinal) for file in batch]
+        # Storage waits overlap; a file past the small size is alone and streams.
+        opener = _open if batch[0].size > _SMALL_FILE_BYTES else _fetch
+        outcomes = await asyncio.gather(
+            *(
+                asyncio.to_thread(opener, storage, file, name)
+                for file, name in zip(batch, names, strict=True)
+            ),
+            return_exceptions=True,
+        )
+        opened_sources = [
+            outcome for outcome in outcomes if not isinstance(outcome, BaseException)
+        ]
+        try:
+            sources = _all(outcomes)
+            # One at a time: scanning is the processor's work, under one time budget.
+            reads = [
+                await asyncio.to_thread(
+                    _check, source, file, scans(file.path, file.size)
+                )
+                for file, source in zip(batch, sources, strict=True)
+            ]
+        finally:
+            for source in opened_sources:
+                source.stream.close()
+        flagged |= {
+            file.path for file, read in zip(batch, reads, strict=True) if read.flagged
+        }
+        sent = [
+            (file, name, read)
+            for file, name, read in zip(batch, names, reads, strict=True)
+            if read.version is not None
+        ]
+        _all(
+            await asyncio.gather(
+                *(
+                    _publish(storage, file, name, read, published_digests)
+                    for file, name, read in sent
+                ),
+                return_exceptions=True,
+            )
+        )
+        staged |= {name: read.version for _, name, read in sent if read.version}
+    return staged, flagged
+
+
+def _iter_bounded_utf8_lines(raw: IO[bytes]) -> Iterator[str]:
+    """Yield UTF-8 lines from *raw*, refusing lines past `MAX_CODEX_META_LINE_BYTES`."""
+    limit = MAX_CODEX_META_LINE_BYTES + 1
+    reader: IO[bytes] = io.BufferedReader(raw) if isinstance(raw, io.RawIOBase) else raw
+    try:
+        while chunk := reader.readline(limit):
+            if len(chunk) > MAX_CODEX_META_LINE_BYTES:
+                raise TraceLayoutError(
+                    "Codex rollout line exceeds metadata record size limit"
+                )
+            yield chunk.decode("utf-8", errors="replace")
+    finally:
+        reader.close()
+
+
+async def _finalize_trace_group(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    row: UploadSession,
+    *,
+    folder: TraceFolder,
+    published_digests: set[str] | None = None,
+) -> TraceUploadResult:
+    """Verify and publish a trace_group upload to CAS and create its uploaded row."""
+    files = list(
+        await session.scalars(
+            sa.select(UploadSessionFile)
+            .where(UploadSessionFile.session_id == row.session_id)
+            .order_by(UploadSessionFile.ordinal)
+        )
+    )
+    try:
+        layout = validate_trace_group_paths([file.path for file in files])
+    except TraceLayoutError as exc:
+        raise UploadRefused(str(exc)) from exc
+    is_multi_codex = layout.source == TraceSource.CODEX.value and layout.lane_count > 1
+    by_path = {file.path: file for file in files}
+    if is_multi_codex:
+
+        def _open_staged_codex_lines(path: str) -> Iterator[str]:
+            """Stream byte-bounded UTF-8 lines from a staged Codex rollout."""
+            file = by_path[path]
+            try:
+                opened = storage.open_staged(staged_name(row.session_id, file.ordinal))
+            except FileNotFoundError as exc:
+                raise _gone(file) from exc
+            return _iter_bounded_utf8_lines(opened.stream)
+
+        try:
+            layout = await asyncio.to_thread(
+                validate_trace_group_links, layout, _open_staged_codex_lines
+            )
+        except (CorruptObject, FileNotFoundError) as exc:
+            raise UploadRefused(f"codex rollout changed during scan: {exc}") from exc
+        except TraceLayoutError as exc:
+            raise UploadRefused(str(exc)) from exc
+    # D4: trace_group bytes skip credential refusal here; conversion masks them.
+    # Review (PR 3446), declined: STA-172 D4 forbids upload-time secret refusal,
+    # and STA-280/283 store pending uploads in shared CAS then retire the root.
+    staged, _flagged = await _read_and_publish_files(
+        storage,
+        row,
+        files,
+        lambda _path, _size: _NoOpScan(),
+        published_digests=published_digests,
+    )
+    if is_multi_codex:
+
+        def _open_codex_lines(path: str) -> Iterator[str]:
+            """Stream byte-bounded UTF-8 lines from a verified Codex rollout in CAS."""
+            file = by_path[path]
+            raw = storage.open_reader(file.digest, expected_size=file.size)
+            return _iter_bounded_utf8_lines(raw)
+
+        try:
+            layout = await asyncio.to_thread(
+                validate_trace_group_links, layout, _open_codex_lines
+            )
+        except (CorruptObject, FileNotFoundError) as exc:
+            raise UploadRefused(f"codex rollout could not be re-read: {exc}") from exc
+        except TraceLayoutError as exc:
+            raise UploadRefused(str(exc)) from exc
+    entries = _layer_entries(files)
+    manifest = await storage.put_bytes(
+        encode_layer_manifest(entries), content_type=CONTENT_TYPE
+    )
+    now = datetime.now(UTC)
+    group = TraceGroup(
+        group_id=uuid4(),
+        folder_id=folder.folder_id,
+        label=row.trace_label or layout.default_label,
+        source=layout.source,
+        status=TraceGroupStatus.UPLOADED.value,
+        failure=None,
+        upload_manifest_digest=manifest.digest,
+        lead_path=layout.lead_path,
+        uploaded_at=now,
+        byte_count=sum(file.size for file in files),
+        lane_count=layout.lane_count,
+    )
+    session.add(group)
+    await session.flush()
+    row.trace_group_id = group.group_id
+    row.finalized_at = now
+    await session.commit()
+    await _drop_staged(storage, staged)
+    return TraceUploadResult(group, True)
+
+
+async def _finalized_trace_group(
+    session: AsyncSession, row: UploadSession
+) -> TraceUploadResult:
+    """Return a finalized trace_group upload's group again on repeat finalize."""
+    group = (
+        None
+        if row.trace_group_id is None
+        else await session.get(TraceGroup, row.trace_group_id)
+    )
+    if group is None:
+        raise UploadSessionNotFound(f"upload {row.session_id}'s trace group is gone")
+    return TraceUploadResult(group, False)
 
 
 async def _finalize(
@@ -473,41 +792,7 @@ async def _finalize(
         )
     )
     scans = member_scan(key_prefix, row.allow)
-    flagged: set[str] = set()
-    staged: dict[str, str] = {}
-    for batch in _batches(files):
-        names = [staged_name(row.session_id, file.ordinal) for file in batch]
-        # Storage waits overlap; a file past the small size is alone and streams.
-        opener = _open if batch[0].size > _SMALL_FILE_BYTES else _fetch
-        sources = _all(
-            await asyncio.gather(
-                *(
-                    asyncio.to_thread(opener, storage, file, name)
-                    for file, name in zip(batch, names, strict=True)
-                ),
-                return_exceptions=True,
-            )
-        )
-        # One at a time: scanning is the processor's work, under one time budget.
-        reads = [
-            await asyncio.to_thread(_check, source, file, scans(file.path, file.size))
-            for file, source in zip(batch, sources, strict=True)
-        ]
-        flagged |= {
-            file.path for file, read in zip(batch, reads, strict=True) if read.flagged
-        }
-        sent = [
-            (file, name, read)
-            for file, name, read in zip(batch, names, reads, strict=True)
-            if read.version is not None
-        ]
-        _all(
-            await asyncio.gather(
-                *(_publish(storage, file, name, read) for file, name, read in sent),
-                return_exceptions=True,
-            )
-        )
-        staged |= {name: read.version for _, name, read in sent if read.version}
+    staged, flagged = await _read_and_publish_files(storage, row, files, scans)
     entries = _layer_entries(files)
     manifest = await storage.put_bytes(
         encode_layer_manifest(entries), content_type=CONTENT_TYPE
@@ -681,7 +966,11 @@ def _check(source: _Source, file: UploadSessionFile, scan: MemberScan) -> _ReadB
 
 
 async def _publish(
-    storage: ObjectStorage, file: UploadSessionFile, name: str, read: _ReadBack
+    storage: ObjectStorage,
+    file: UploadSessionFile,
+    name: str,
+    read: _ReadBack,
+    published_digests: set[str] | None = None,
 ) -> None:
     """Publish the staged version that was read back and no other: the client can
     still write its staging object, and the copy stays until the task is indexed."""
@@ -693,6 +982,8 @@ async def _publish(
         )
     except CorruptObject as exc:
         raise UploadRefused(_changed(file)) from exc
+    if published_digests is not None:
+        published_digests.add(file.digest)
 
 
 def _layer_entries(files: list[UploadSessionFile]) -> tuple[LayerEntry, ...]:

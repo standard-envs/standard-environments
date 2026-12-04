@@ -87,7 +87,7 @@ def ask_at_commit(session: AsyncSession, jobs: Iterable[UUID]) -> None:
 def dispatch_wakes() -> dict[type, frozenset[str]]:
     """The tables the job dispatcher starts workflows for, each with the columns whose
     change it acts on; a new row always counts. A new workflow kind is one row."""
-    from ge_api.db.tables import Analysis, JobSubmission
+    from ge_api.db.tables import Analysis, JobSubmission, TraceGroup
     from ge_api.db.tables.task_qa import TaskQaSession
 
     return {
@@ -96,6 +96,7 @@ def dispatch_wakes() -> dict[type, frozenset[str]]:
         ),
         Analysis: frozenset({"status"}),
         TaskQaSession: frozenset({"status"}),
+        TraceGroup: frozenset({"status"}),
     }
 
 

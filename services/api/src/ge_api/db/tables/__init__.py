@@ -632,6 +632,7 @@ __all__ = [
     "OrgMember",
     "UploadSession",
     "UploadSessionFile",
+    "UploadSessionKind",
     "GithubInstallationGrant",
     "PromptWorkspace",
     "PromptWorkspaceDraft",
@@ -770,6 +771,10 @@ from ge_api.db.tables.task_qa import (
     TaskQaTurn,
 )
 from ge_api.db.tables.task_run_returns import TaskRunReturn
-from ge_api.db.tables.uploads import UploadSession, UploadSessionFile
+from ge_api.db.tables.uploads import (
+    UploadSession,
+    UploadSessionFile,
+    UploadSessionKind,
+)
 from ge_api.db.tables.vault_endpoint_rows import VaultEndpointRow
 from ge_api.db.tables.zero_publication import ZeroPublicationRevision
