@@ -215,6 +215,9 @@ async def _candidate_user_ids(
         Task.contributor_id.is_not(None),
     )
 
+    bm_from_benchmark_tasks = sa.select(
+        CustomBenchmarkTask.benchmark_id.label("custom_benchmark_id")
+    ).where(CustomBenchmarkTask.task_id.in_(family_tids))
     bm_from_group_tasks = (
         sa.select(RunGroup.custom_benchmark_id)
         .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
@@ -243,12 +246,15 @@ async def _candidate_user_ids(
             RunGroupAttemptExecution.task_id.in_(family_tids),
         )
     )
-    group_benchmarks = sa.union(
-        bm_from_group_tasks, bm_from_group_jobs, bm_from_executions
+    family_benchmarks = sa.union(
+        bm_from_benchmark_tasks,
+        bm_from_group_tasks,
+        bm_from_group_jobs,
+        bm_from_executions,
     ).subquery("family_benchmark_ids")
     benchmark_owners = sa.select(CustomBenchmark.owner_id.label("user_id")).where(
         CustomBenchmark.benchmark_id.in_(
-            sa.select(group_benchmarks.c.custom_benchmark_id)
+            sa.select(family_benchmarks.c.custom_benchmark_id)
         ),
         CustomBenchmark.archived_at.is_(None),
         CustomBenchmark.deletion_started_at.is_(None),
@@ -261,7 +267,7 @@ async def _candidate_user_ids(
         )
         .where(
             CustomBenchmarkShare.benchmark_id.in_(
-                sa.select(group_benchmarks.c.custom_benchmark_id)
+                sa.select(family_benchmarks.c.custom_benchmark_id)
             ),
             CustomBenchmark.archived_at.is_(None),
             CustomBenchmark.deletion_started_at.is_(None),
@@ -801,6 +807,9 @@ async def refresh_user_canonical_task_counts(
         .join(TaskShare, TaskShare.task_id == Task.task_id)
         .where(TaskShare.user_id == user_id)
     )
+    from_authored_tasks = sa.select(
+        Task.org.label("org"), Task.name.label("name")
+    ).where(Task.contributor_id == user_id)
     user_benchmarks = sa.select(CustomBenchmark.benchmark_id).where(
         sa.or_(
             CustomBenchmark.owner_id == user_id,
@@ -819,6 +828,7 @@ async def refresh_user_canonical_task_counts(
                 from_trials,
                 from_regraded_trials,
                 from_task_shares,
+                from_authored_tasks,
                 _benchmark_families_select(user_benchmarks),
             )
         )

@@ -922,6 +922,7 @@ async def test_role_change_refreshes_shared_only_families(
     assert "task_shares" in sql
     assert "custom_benchmark_shares" in sql
     assert "custom_benchmarks" in sql
+    assert "tasks.contributor_id" in sql
 
 
 def test_fork_return_and_purge_triggers_cover_remaining_write_paths() -> None:
@@ -1122,6 +1123,7 @@ async def test_candidate_user_ids_avoids_triple_outer_join() -> None:
     assert "LEFT OUTER JOIN run_group_jobs" not in stmt_sql
     assert "LEFT OUTER JOIN run_group_attempt_executions" not in stmt_sql
     assert "tasks.contributor_id" in stmt_sql
+    assert "custom_benchmark_tasks" in stmt_sql
 
 
 @pytest.mark.asyncio
