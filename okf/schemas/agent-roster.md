@@ -16,6 +16,7 @@ sources:
   - "packages/ge-core/src/ge_core/adapters/direct_openrouter_gateway.py"
   - "services/api/src/ge_api/routers/agents.py"
   - "services/api/src/ge_api/services/agents.py"
+  - "services/api/src/ge_api/services/agent_catalog_reads.py"
   - "services/api/src/ge_api/services/agent_verdict_rows.py"
   - "services/api/src/ge_api/db/tables/agent_verdicts.py"
   - "services/api/src/ge_api/services/own_key_catalogs.py"
@@ -376,7 +377,7 @@ metadata, because full OpenRouter rows legitimately omit it (two keys and no
 default: `model_catalog` stays the bare default, pinned by
 `test_several_openrouter_keys_without_a_default_offer_a_choice`). A catalog
 that carries `models` is written only by `_live_catalog` in
-`services/agents.py`, which always sets its freshness and timestamps. The
+`services/agent_catalog_reads.py`, which always sets its freshness and timestamps. The
 web tests serve two recorded rows (`web/src/data/__fixtures__/`): `junie` as
 `GET /agents?defer_models=true` returned it on 2026-09-30, and `aider` dumped
 from that server test with `model_dump(mode="json", exclude_unset=True)`, its
@@ -391,12 +392,22 @@ a codex pick now reads the stored list from `user_cli_models`.
 Every account's deferred roster is also stored, one `agent_verdicts` row per harness and
 context: `trial` is the `defer_models=true` read, and `plugin` is the same read with
 `plugin_picks=true`. Each row holds the REST row exactly as it is sent
-(`model_dump(mode="json", exclude_unset=True)`) and its place in the roster.
-`services/agent_verdict_rows.py` builds them with `list_agent_roster`, using the
-caller's owner-key flag as `may_spend_owner_keys` computes it from `users.role`. It reads
-the OpenRouter list from its stored `platform_catalogs` row. It reads the registry through
-`admitted_registry` (`services/harness_registry_rows.py`), the read `GET /agents` uses too,
-so a row past its 24 hours is rebuilt and saved before any verdict reads it. Nothing reads
+(`model_dump(mode="json", exclude_unset=True)`) and its place in the roster. A deferred
+read replaces every catalog with an empty one (`include_models=False`), so a row holds no
+catalog or price time, and a refresh that moves only the OpenRouter list's `observed_at`
+changes no row. `services/agent_verdict_rows.py` builds the rows with `list_agent_roster`, using
+the caller's owner-key flag as `may_spend_owner_keys` computes it from `users.role`. A
+rebuild reads the viewer's credentials once and hands them to both contexts and to
+`next_at` (`list_agent_roster(credentials=...)`; `GET /agents` passes none, so the roster
+reads them itself). It reads the OpenRouter list from its stored `platform_catalogs` row.
+It reads the registry through `admitted_registry` (`services/harness_registry_rows.py`),
+the read `GET /agents` uses too, so a row past its 24 hours is rebuilt and saved before
+a verdict reads it, except in the two cases below. That read serves the stored row while it is current, or while a
+failed build is inside its 30-second retry wait. A row that is due while another rebuild
+in the same process holds the lock is served as it stands (`retained_view`), with no
+wait. A build that fails saves a stale view, the last snapshot marked stale with the error,
+or, with no snapshot to keep, an unavailable view holding only the error; when another
+process wrote the row during the build, that row is served instead (STA-383). Nothing reads
 the stored verdicts yet: `GET /agents` still answers, and publishing them is STA-228's.
 
 A viewer is rebuilt when its `agent_verdict_viewers.dirty_version` is set, by triggers
@@ -432,7 +443,9 @@ Only the columns the deferred read uses are watched: a test records every column
 touches and fails when one is left out. `last_seen_at` is not watched as a column: a lapse
 is stored as a `status` write (`relay_lapses`). Reads count a relay lapsed as soon as its
 heartbeat is older than `RELAY_LIVE`, before that write, so the heartbeat that ends such a
-gap marks its owner and an ordinary heartbeat marks no one. The control worker
+gap marks its owner and an ordinary heartbeat marks no one. Both comparisons are strict
+(`effective_status` and the revival mark use `>`), so a heartbeat exactly `RELAY_LIVE`
+after the last marks no one, and no read counted that relay lapsed at that instant. The control worker
 (`agent_verdict_rows` in `ge_worker/main.py`) wakes on `queue:agent-verdicts`. For each
 marked viewer it builds the rows, then takes `FOR KEY SHARE` on the account's `users` row
 and only then locks the marker (STA-383). That is the order an account deletion takes: the

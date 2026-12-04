@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/sta-383-reads-coverage"
+  at: "2026-12-04T22:39:48.585667Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/src/ge_api/services/plugin_runs.py changed one docstring: its pointer to agents._own_key_choices now names _own_key_choices, which moved to services/agent_catalog_reads.py in a pure move. Searched both notes for _own_key_choices, own_key_model and services/agents.py: no claim names the helper or where it lives. Neither note was re-read in full."
+  details: "No behavior change in plugin_runs.py; one docstring reference updated after the helper moved."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-383-reads-coverage"
+  at: "2026-12-04T22:39:48.585667Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/src/ge_api/services/plugin_runs.py changed one docstring: its pointer to agents._own_key_choices now names _own_key_choices, which moved to services/agent_catalog_reads.py in a pure move. Searched both notes for _own_key_choices, own_key_model and services/agents.py: no claim names the helper or where it lives. Neither note was re-read in full."
+  details: "No behavior change in plugin_runs.py; one docstring reference updated after the helper moved."

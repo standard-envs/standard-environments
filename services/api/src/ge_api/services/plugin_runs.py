@@ -639,7 +639,7 @@ def picked_model(
     model: str, picked: str | None, credential: UserCredential
 ) -> PickedModel:
     """A pick as the key's own-key row names it, as a job's does (`own_key_model`); the
-    picker saves a gateway selection id (`agents._own_key_choices`). Others are kept."""
+    picker saves a gateway selection id (`_own_key_choices`). Others are kept."""
     own_key = (
         litellm_byok_provider(credential.provider)
         if credential.kind is CredentialKind.API_KEY

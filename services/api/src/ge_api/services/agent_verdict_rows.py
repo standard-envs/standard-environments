@@ -131,6 +131,10 @@ SHARED_SOURCES: tuple[
     # Review (#3419, "bound catalog rebuild fan-out"), shown invalid: `GET /agents`
     # reads this same stored list per request; a changed list rebuilds every viewer
     # once, as the PR body measures, and Code rule 12 bars a budget with no incident.
+    # Review (#3419, "watch provider_id", "watch observed_at"), shown invalid: the key
+    # `store_platform_catalog` upserts on is `provider_id`, which it never sets, and
+    # `list_agent_roster(include_models=False)` replaces every catalog, so no stored
+    # verdict holds the list's `observed_at` or a price's.
     (
         "platform_catalogs",
         ("provider_id", "openrouter"),
@@ -252,6 +256,10 @@ def _shared_triggers(
     return tuple(statements)
 
 
+# Review (#3419, "heartbeat at the liveness cutoff"), shown invalid: reads count a relay
+# lapsed only once `now - last_seen_at > RELAY_LIVE` (`effective_status`), so `>=` would
+# add just the instant at which every read still counts the relay live; the boundary
+# test pins both comparisons together.
 def _revival_trigger(lapse: timedelta) -> str:
     """A heartbeat landing over *lapse* after the last revives a relay reads counted
     as lapsed, which `relay_lapses` may not have stored as a status yet."""
@@ -329,9 +337,10 @@ async def viewer_verdicts(
     role: Role,
     *,
     endpoints: Sequence[ModelEndpoint],
+    credentials: Sequence[UserCredential],
 ) -> list[VerdictRow]:
-    """Both contexts' rows as `GET /agents?defer_models=true` serialises them; while
-    an endpoint awaits a re-probe, self-hosted trial rows ask for it."""
+    """Both contexts' rows as `GET /agents?defer_models=true` serialises them, from
+    the vault the caller read; self-hosted trial rows ask for a pending re-probe."""
     owner_keys = may_spend_owner_keys(
         Principal(user_id=user_id, role=role), reads.settings
     )
@@ -355,6 +364,7 @@ async def viewer_verdicts(
             owner_keys_routes=owner_keys,
             include_models=False,
             plugin_picks=plugin_picks,
+            credentials=credentials,
         )
         built.extend(
             VerdictRow(
@@ -434,19 +444,16 @@ async def rebuild_viewer(
     if role is None:
         return False
     endpoints = await list_endpoints(session, user_id=user_id)
+    credentials = await list_credentials(session, user_id=user_id)
     built = await viewer_verdicts(
         session,
         reads,
         user_id,
         Role(role),
         endpoints=endpoints,
+        credentials=credentials,
     )
-    deadline = verdict_deadline(
-        await list_credentials(session, user_id=user_id),
-        endpoints,
-        reads.registry,
-        now,
-    )
+    deadline = verdict_deadline(credentials, endpoints, reads.registry, now)
     # Lock the account before its marker, the order an account deletion takes, so
     # the two never deadlock; an account deleted during the build writes nothing.
     account = await session.scalar(

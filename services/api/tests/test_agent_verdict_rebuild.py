@@ -579,6 +579,49 @@ async def test_the_viewer_stores_its_first_live_probe_or_key_expiry(
     assert _params(marker)["next_at"] == NOW + deadline
 
 
+async def test_a_rebuild_reads_the_vault_once(monkeypatch) -> None:
+    """Both contexts and the deadline use the credentials one read returned."""
+    reads: list[list[Any]] = []
+    handed: list[Any] = []
+
+    async def credentials(_session, *, user_id):
+        """The viewer's vault, noting each read."""
+        reads.append(
+            [_credential(CredentialProvider.OPENROUTER, CredentialKind.API_KEY, 1)]
+        )
+        return reads[-1]
+
+    async def roster(_session, **options):
+        """No harnesses; notes the credentials each context was handed."""
+        handed.append(options.get("credentials"))
+        return []
+
+    async def catalog(_session, *, user_id, endpoints):
+        """No self-hosted models."""
+        return None
+
+    async def nothing(_session, *, user_id):
+        """No endpoints."""
+        return []
+
+    monkeypatch.setattr(rows_service, "list_credentials", credentials)
+    monkeypatch.setattr(rows_service, "list_agent_roster", roster)
+    monkeypatch.setattr(rows_service, "endpoint_catalog", catalog)
+    monkeypatch.setattr(rows_service, "list_endpoints", nothing)
+    version = uuid4()
+
+    await rebuild_viewer(
+        _rebuild_session("contributor", version, []),
+        _reads(),
+        "viewer",
+        version,
+        now=NOW,
+    )
+
+    assert len(reads) == 1
+    assert len(handed) == 2 and all(given is reads[0] for given in handed)
+
+
 @pytest.mark.parametrize(
     ("probed", "stored_due", "written"),
     [(31, False, [True]), (29, False, []), (29, True, [False])],

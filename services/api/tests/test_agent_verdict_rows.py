@@ -49,7 +49,8 @@ from ge_api.services.agent_verdict_rows import (
     verdict_trigger_sql,
     viewer_verdicts,
 )
-from ge_api.services.endpoints import reprobe_candidate
+from ge_api.services.endpoints import effective_status, reprobe_candidate
+from ge_api.services.relay_slots import RELAY_LIVE
 from ge_core.config import IdentityBackend
 from ge_core.harbor.harness_registry import (
     HarnessRegistryView,
@@ -99,22 +100,22 @@ async def test_every_column_a_deferred_verdict_reads_is_watched(monkeypatch) -> 
         _endpoint(EndpointAccess.RELAY, timedelta(hours=2), at=now),
     ]
 
-    async def held_credentials(_session, *, user_id, include_revoked=False):
-        """The viewer's live credentials."""
-        return credentials
-
     async def held_endpoints(_session, *, user_id):
         """The viewer's endpoints."""
         return endpoints
 
-    monkeypatch.setattr(agents_service, "list_credentials", held_credentials)
     monkeypatch.setattr(endpoints_service, "list_endpoints", held_endpoints)
     # Definitions and launch options come from Harbor's classes and read no row.
     monkeypatch.setattr(agents_service, "native_agent_definitions", _native_definitions)
     monkeypatch.setattr(agents_service, "user_facing_launch_options", lambda _name: ())
 
     await viewer_verdicts(
-        _ReadsOnly(), _reads(), "viewer", Role.CONTRIBUTOR, endpoints=endpoints
+        _ReadsOnly(),
+        _reads(),
+        "viewer",
+        Role.CONTRIBUTOR,
+        endpoints=endpoints,
+        credentials=credentials,
     )
 
     # Keys never change in place; insert and delete cover them. A relay's heartbeat
@@ -129,6 +130,36 @@ async def test_every_column_a_deferred_verdict_reads_is_watched(monkeypatch) -> 
     assert unwatched["endpoint_models"] <= set(MODEL_COLUMNS)
     assert "last_used_at" in read["user_credentials"]
     assert "last_probe_at" in read["model_endpoints"]
+
+
+async def test_the_roster_builds_from_the_credentials_it_is_handed(monkeypatch) -> None:
+    """Given the viewer's credentials, neither context reads the vault again."""
+
+    async def refused(_session, **_options):
+        """A second vault read, which the handed credentials make unnecessary."""
+        raise AssertionError("the roster read the vault itself")
+
+    monkeypatch.setattr(agents_service, "list_credentials", refused)
+    monkeypatch.setattr(agents_service, "native_agent_definitions", _native_definitions)
+    monkeypatch.setattr(agents_service, "user_facing_launch_options", lambda _name: ())
+    key = _credential(CredentialProvider.OPENROUTER, CredentialKind.API_KEY, 1)
+
+    rows = await viewer_verdicts(
+        _ReadsOnly(),
+        _reads(),
+        "viewer",
+        Role.CONTRIBUTOR,
+        endpoints=[],
+        credentials=[key],
+    )
+
+    offered = {
+        row.context
+        for row in rows
+        for choice in row.verdict["credential_choices"]
+        if choice["credential_id"] == str(key.credential_id)
+    }
+    assert offered == {"trial", "plugin"}
 
 
 async def test_both_contexts_read_the_roster_as_the_router_does(monkeypatch) -> None:
@@ -153,9 +184,11 @@ async def test_both_contexts_read_the_roster_as_the_router_does(monkeypatch) -> 
     reads = _reads()
 
     built = await viewer_verdicts(
-        object(), reads, "viewer", Role.CONTRIBUTOR, endpoints=[]
+        object(), reads, "viewer", Role.CONTRIBUTOR, endpoints=[], credentials=[]
     )
-    await viewer_verdicts(object(), reads, "owner", Role.ADMIN, endpoints=[])
+    await viewer_verdicts(
+        object(), reads, "owner", Role.ADMIN, endpoints=[], credentials=[]
+    )
 
     assert [(call["plugin_picks"], call["user_id"]) for call in calls] == [
         (False, "viewer"),
@@ -272,13 +305,18 @@ async def test_only_self_hosted_trial_rows_ask_for_a_reprobe(monkeypatch) -> Non
     fresh = [_endpoint(EndpointAccess.PUBLIC_URL, timedelta(minutes=10), at=now)]
 
     due = await viewer_verdicts(
-        object(), _reads(), "viewer", Role.CONTRIBUTOR, endpoints=stale
+        object(), _reads(), "viewer", Role.CONTRIBUTOR, endpoints=stale, credentials=[]
     )
     quiet = await viewer_verdicts(
-        object(), _reads(), "viewer", Role.CONTRIBUTOR, endpoints=fresh
+        object(), _reads(), "viewer", Role.CONTRIBUTOR, endpoints=fresh, credentials=[]
     )
     unrouted = await viewer_verdicts(
-        object(), gateway_down, "viewer", Role.CONTRIBUTOR, endpoints=stale
+        object(),
+        gateway_down,
+        "viewer",
+        Role.CONTRIBUTOR,
+        endpoints=stale,
+        credentials=[],
     )
 
     assert [(row.context, row.harness) for row in due if row.reprobe_due] == [
@@ -391,6 +429,27 @@ def test_a_heartbeat_marks_only_when_it_revives_a_lapsed_relay() -> None:
     ]
 
 
+def test_reads_and_the_revival_mark_share_the_liveness_cutoff() -> None:
+    """At exactly RELAY_LIVE of silence reads still count a relay live and the revival
+    mark stays quiet; one microsecond later both count it lapsed."""
+    now = datetime.now(UTC)
+
+    def relay(silent: timedelta) -> Any:
+        """A connected relay whose last heartbeat was *silent* ago."""
+        return _endpoint(
+            EndpointAccess.RELAY, timedelta(0), at=now, last_seen_at=now - silent
+        )
+
+    assert effective_status(relay(RELAY_LIVE), now) is EndpointStatus.CONNECTED
+    past = relay(RELAY_LIVE + timedelta(microseconds=1))
+    assert effective_status(past, now) is EndpointStatus.DISCONNECTED
+    (revival,) = [s for s in verdict_trigger_sql() if "UPDATE OF last_seen_at" in s]
+    assert (
+        "(NEW.last_seen_at > COALESCE(OLD.last_seen_at, '-infinity') + interval "
+        f"'{int(RELAY_LIVE.total_seconds())} seconds')"
+    ) in revival
+
+
 def _fingerprint(**changes: Any) -> str | None:
     """The deployment digest over one set of read inputs, with *changes* applied."""
     facts: dict[str, Any] = {
@@ -439,6 +498,18 @@ def test_the_deployment_fingerprint_moves_with_each_input_a_verdict_reads(
     assert _fingerprint(**change) != base
 
 
+def test_a_local_deployment_leaving_the_dev_header_backend_moves_the_digest(
+    monkeypatch,
+) -> None:
+    """A local deployment lets every viewer spend owner keys only on the dev-header
+    backend, so another identity backend there builds other verdicts."""
+    monkeypatch.setattr(rows_service, "worker_source_commit", lambda: "commit-1")
+
+    assert _fingerprint(local=True, backend=IdentityBackend.OIDC) != _fingerprint(
+        local=True
+    )
+
+
 def test_the_deployment_fingerprint_needs_a_commit_and_a_registry_key(
     monkeypatch,
 ) -> None:
@@ -451,6 +522,15 @@ def test_the_deployment_fingerprint_needs_a_commit_and_a_registry_key(
     assert _fingerprint(registry=None) is None
     monkeypatch.setattr(rows_service, "worker_source_commit", lambda: None)
     assert _fingerprint() is None
+
+
+def test_a_role_change_marks_its_account() -> None:
+    """The owner-key flag reads `users.role`, so a change of role marks the account."""
+    assert (
+        "CREATE CONSTRAINT TRIGGER agent_verdict_users_update AFTER UPDATE OF role ON"
+        " users DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (ROW(OLD.role) IS"
+        " DISTINCT FROM ROW(NEW.role)) EXECUTE FUNCTION agent_verdict_owner_changed()"
+    ) in verdict_trigger_sql()
 
 
 def test_the_migration_installs_the_triggers_this_module_states() -> None:
