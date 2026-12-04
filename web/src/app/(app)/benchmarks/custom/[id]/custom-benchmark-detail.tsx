@@ -795,12 +795,19 @@ function MemberTable({
   }
   const membersMoved = dirty && base.join() !== savedKey;
   const visibleTaskIds = order.slice(pageStart, pageStart + pageSize);
+  const unrunnableKey = `${devUserId}|${benchmark.benchmarkId}|${savedKey}`;
+  const [unrunnableState, setUnrunnableState] = useState<{
+    key: string;
+    ids: readonly string[];
+  } | null>(null);
+  const hasCachedUnrunnable = unrunnableState?.key === unrunnableKey;
   const memberCounts = useCustomBenchmarkMemberCounts(
     devUserId,
     benchmark.benchmarkId,
     visibleTaskIds,
-    fromZero && visibleTaskIds.length > 0,
+    active && fromZero && visibleTaskIds.length > 0,
     savedKey,
+    !hasCachedUnrunnable,
   );
   // Warm visible-page ready v1 task display projections in Zero while Tasks is shown.
   useZeroCustomMemberDocuments(
@@ -815,13 +822,27 @@ function MemberTable({
   useEffect(() => {
     if (countsNonAccessFailed) onCountsFallback?.();
   }, [countsNonAccessFailed, onCountsFallback]);
+  if (
+    fromZero &&
+    memberCounts.data !== undefined &&
+    !memberCounts.isPlaceholderData &&
+    memberCounts.data.unrunnableTaskIds !== null &&
+    (unrunnableState?.key !== unrunnableKey ||
+      unrunnableState.ids !== memberCounts.data.unrunnableTaskIds)
+  ) {
+    setUnrunnableState({ key: unrunnableKey, ids: memberCounts.data.unrunnableTaskIds });
+  }
   const countsById = fromZero ? memberCounts.data?.items : undefined;
+  const resolvedUnrunnableIds =
+    memberCounts.data?.unrunnableTaskIds ?? (hasCachedUnrunnable ? unrunnableState.ids : null);
   const countsReady =
     !fromZero ||
     visibleTaskIds.length === 0 ||
-    (memberCounts.data !== undefined && !memberCounts.isPlaceholderData);
+    (memberCounts.data !== undefined &&
+      !memberCounts.isPlaceholderData &&
+      resolvedUnrunnableIds !== null);
   const [countedMembership, setCountedMembership] = useState<ReadonlySet<string>>(() => new Set());
-  if (fromZero && memberCounts.data !== undefined && !memberCounts.isPlaceholderData) {
+  if (fromZero && memberCounts.data !== undefined && !memberCounts.isPlaceholderData && resolvedUnrunnableIds !== null) {
     const matchesSaved = saved.length === countedMembership.size && saved.every((id) => countedMembership.has(id));
     if (!matchesSaved) setCountedMembership(new Set(saved));
   }
@@ -929,7 +950,7 @@ function MemberTable({
     );
   }
 
-  const unrunnableSet = new Set(fromZero ? (memberCounts.data?.unrunnableTaskIds ?? []) : []);
+  const unrunnableSet = new Set(fromZero ? (resolvedUnrunnableIds ?? []) : []);
   // A blocked or not-yet-counted Zero member cannot run, so header select-all and launches exclude them.
   const runnableIds = order.filter((id) => {
     if (fromZero && (memberCounts.data === undefined || (!countsReady && !countedMembership.has(id)))) return false;

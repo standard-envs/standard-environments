@@ -8383,20 +8383,29 @@
         "additionalProperties": false,
         "description": "The visible-page member ids a custom benchmark Tasks view requests.",
         "properties": {
+          "include_unrunnable": {
+            "default": true,
+            "title": "Include Unrunnable",
+            "type": "boolean"
+          },
           "task_ids": {
             "items": {
               "format": "uuid",
               "type": "string"
             },
+            "minItems": 1,
             "title": "Task Ids",
             "type": "array"
           }
         },
+        "required": [
+          "task_ids"
+        ],
         "title": "CustomBenchmarkTaskCountsRequest",
         "type": "object"
       },
       "CustomBenchmarkTaskCountsResponse": {
-        "description": "Visible-page member viewer facts plus every unrunnable visible member id.",
+        "description": "Visible-page member viewer facts plus optional benchmark-wide unrunnable ids.",
         "properties": {
           "items": {
             "items": {
@@ -8406,12 +8415,19 @@
             "type": "array"
           },
           "unrunnable_task_ids": {
-            "items": {
-              "format": "uuid",
-              "type": "string"
-            },
-            "title": "Unrunnable Task Ids",
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unrunnable Task Ids"
           }
         },
         "required": [

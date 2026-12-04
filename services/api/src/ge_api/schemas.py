@@ -2815,7 +2815,8 @@ class CustomBenchmarkTaskCountsRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    task_ids: list[UUID] = Field(default_factory=list)
+    task_ids: list[UUID] = Field(min_length=1)
+    include_unrunnable: bool = True
 
 
 class CustomBenchmarkTaskCountRead(BaseModel):
@@ -2831,10 +2832,10 @@ class CustomBenchmarkTaskCountRead(BaseModel):
 
 
 class CustomBenchmarkTaskCountsResponse(BaseModel):
-    """Visible-page member viewer facts plus every unrunnable visible member id."""
+    """Visible-page member viewer facts plus optional benchmark-wide unrunnable ids."""
 
     items: list[CustomBenchmarkTaskCountRead]
-    unrunnable_task_ids: list[UUID] = Field(default_factory=list)
+    unrunnable_task_ids: list[UUID] | None = None
 
 
 class TaxonomyTermRead(BaseModel):

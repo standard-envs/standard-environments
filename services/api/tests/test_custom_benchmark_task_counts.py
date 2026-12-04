@@ -97,6 +97,53 @@ async def test_member_counts_service_scopes_graded_counts_and_collects_unrunnabl
 
 
 @pytest.mark.asyncio
+async def test_member_counts_page_only_filters_sql_and_skips_unrunnable_scan() -> None:
+    """include_unrunnable=False filters member_rows_query to requested task_ids and
+    returns unrunnable=None; empty task_ids is refused at schema validation."""
+    with pytest.raises(ValueError):
+        CustomBenchmarkTaskCountsRequest(task_ids=[])
+
+    benchmark_id = uuid4()
+    principal = _principal()
+    page_task = _fake_task("alpha")
+    session = AsyncMock()
+    execute_result = MagicMock()
+    execute_result.all.return_value = [(SimpleNamespace(ordinal=0), page_task, True)]
+    session.execute.return_value = execute_result
+    readiness_map = {
+        page_task.task_id: RunReadinessRead(
+            runnable=True, admission=RunAdmission.ACCEPTED
+        )
+    }
+
+    with (
+        patch.object(service_mod, "load_owned", AsyncMock()) as mock_load,
+        patch.object(
+            service_mod, "run_readiness", AsyncMock(return_value=readiness_map)
+        ) as mock_ready,
+        patch.object(
+            service_mod,
+            "graded_counts",
+            AsyncMock(return_value={("acme", "alpha"): (2, 3)}),
+        ),
+    ):
+        facts, unrunnable = await service_mod.member_counts(
+            session,
+            principal,
+            benchmark_id,
+            [page_task.task_id],
+            include_unrunnable=False,
+        )
+
+    mock_load.assert_awaited_once_with(session, principal, benchmark_id, edit=False)
+    assert unrunnable is None
+    assert list(facts.keys()) == [page_task.task_id]
+    assert list(mock_ready.call_args.args[1]) == [page_task]
+    executed_sql = str(session.execute.call_args.args[0])
+    assert "ANY" in executed_sql
+
+
+@pytest.mark.asyncio
 async def test_member_counts_service_refuses_inaccessible_benchmark() -> None:
     """member_counts enforces load_owned(edit=False) and skips member queries
     on refusal."""

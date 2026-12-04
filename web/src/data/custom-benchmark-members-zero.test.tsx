@@ -181,7 +181,7 @@ it("reads custom benchmark members and visible documents from Zero without REST 
   expect(membersSpy).not.toHaveBeenCalled();
   expect(personNamesApi.fetchPersonNames).not.toHaveBeenCalled();
   // Batched counts and visible task documents are requested for visible page task IDs only.
-  expect(countsSpy).toHaveBeenCalledWith(BENCH_ID, [TASK_A, TASK_B, TASK_C], expect.any(AbortSignal));
+  expect(countsSpy).toHaveBeenCalledWith(BENCH_ID, [TASK_A, TASK_B, TASK_C], expect.any(AbortSignal), true);
   expect(zeroMocks.memberDocuments).toHaveBeenCalledWith(BENCH_ID, [TASK_A, TASK_B, TASK_C], true);
   // Grade counts from batched counts render on the rows, and canRun=false omits Fork.
   await waitFor(() => expect(screen.getByText("5")).toBeTruthy());
@@ -502,4 +502,94 @@ it("retains Zero-backed MemberTable and unsaved order when switching from Tasks 
   fireEvent.click(screen.getByRole("tab", { name: /^Tasks/i }));
   // Unsaved order bar is still present because MemberTable never unmounted while Tasks was hidden.
   expect(screen.getByRole("button", { name: "Save order" })).toBeTruthy();
+});
+
+it("sends include_unrunnable=false on page flips and preserves unsaved order during non-access REST fallback", async () => {
+  const members = Array.from({ length: 105 }, (_, i) =>
+    zeroMember(i, `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`, `task-${i}`, `Task ${i}`),
+  );
+  const offPageBlockedId = members[102].taskId;
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockResolvedValue(benchmarkHeader(105));
+  const countsSpy = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkTaskCounts")
+    .mockResolvedValueOnce({
+      items: new Map(
+        members.slice(0, 100).map((m) => [
+          m.taskId,
+          { taskId: m.taskId, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null },
+        ]),
+      ),
+      unrunnableTaskIds: [offPageBlockedId],
+    })
+    .mockResolvedValueOnce({
+      items: new Map(
+        members.slice(100).map((m) => [
+          m.taskId,
+          { taskId: m.taskId, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: m.taskId !== offPageBlockedId, admission: m.taskId !== offPageBlockedId ? "accepted" : "no_bundle", reason: m.taskId !== offPageBlockedId ? null : "no bundle" }, sourceBenchmark: null, forkOrigin: null },
+        ]),
+      ),
+      unrunnableTaskIds: null,
+    });
+  zeroMocks.memberList.mockReturnValue({ items: members, total: 105 });
+
+  renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
+  await waitFor(() => expect(countsSpy).toHaveBeenCalledTimes(1));
+  expect(countsSpy.mock.calls[0][3]).toBe(true);
+
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  await waitFor(() => expect(countsSpy).toHaveBeenCalledTimes(2));
+  // Page 2 skips the full-benchmark unrunnable scan while keeping cached unrunnableTaskIds.
+  expect(countsSpy.mock.calls[1][3]).toBe(false);
+  expect(countsSpy.mock.calls[1][1]).toHaveLength(5);
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select every task" })).not.toBeDisabled());
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select every task" }));
+  const launch = JSON.parse(screen.getByTestId("launch").textContent ?? "{}") as { count: string };
+  expect(launch.count).toBe("104/105");
+});
+
+it("keeps MemberTable mounted with unsaved order during non-access counts fallback until REST settles", async () => {
+  let rejectSecond!: (error: Error) => void;
+  const countsSpy = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkTaskCounts")
+    .mockResolvedValueOnce({
+      items: new Map([
+        [TASK_A, { taskId: TASK_A, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null }],
+        [TASK_B, { taskId: TASK_B, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null }],
+      ]),
+      unrunnableTaskIds: [],
+    })
+    .mockImplementationOnce(() => new Promise((_, reject) => { rejectSecond = reject; }));
+  let resolveRest!: (page: customBenchmarksApi.CustomBenchmarkMemberPage) => void;
+  const membersSpy = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockImplementation(
+    () => new Promise((resolve) => { resolveRest = resolve; }),
+  );
+  zeroMocks.memberList.mockReturnValue({
+    items: [zeroMember(0, TASK_A, "alpha", "Alpha Task"), zeroMember(1, TASK_B, "beta", "Beta Task")],
+    total: 2,
+  });
+
+  renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
+  await waitFor(() => expect(countsSpy).toHaveBeenCalledTimes(1));
+  // Reordering changes visibleTaskIds order and triggers a second counts call.
+  fireEvent.click(screen.getByRole("button", { name: "Move beta up" }));
+  await waitFor(() => expect(countsSpy).toHaveBeenCalledTimes(2));
+  expect(screen.getByRole("button", { name: "Save order" })).toBeTruthy();
+
+  rejectSecond(new customBenchmarksApi.CustomBenchmarkRequestError("temporarily unavailable", 503));
+  await waitFor(() => expect(membersSpy).toHaveBeenCalledTimes(1));
+  // While REST is still in flight, MemberTable stays mounted and preserves the unsaved order!
+  expect(screen.getByRole("button", { name: "Save order" })).toBeTruthy();
+
+  resolveRest({
+    items: [
+      {
+        ordinal: 0, runCount: 0, gradedTrialCount: 0, canRun: true,
+        task: { id: TASK_A, org: "acme", name: "alpha", title: "Alpha Task", domain: null, category: null, difficulty: null, state: "accepted", version: 1, digest: "sha256:alpha", tags: [], appSlugs: [], createdAt: "2026-12-01T00:00:00Z", provenance: "contributed", visibility: "private", contributorId: "alice", isFork: false, sourceBenchmark: null, forkOrigin: null },
+      },
+      {
+        ordinal: 1, runCount: 0, gradedTrialCount: 0, canRun: true,
+        task: { id: TASK_B, org: "acme", name: "beta", title: "Beta Task", domain: null, category: null, difficulty: null, state: "accepted", version: 1, digest: "sha256:beta", tags: [], appSlugs: [], createdAt: "2026-12-01T00:00:00Z", provenance: "contributed", visibility: "private", contributorId: "alice", isFork: false, sourceBenchmark: null, forkOrigin: null },
+      },
+    ],
+    total: 2, limit: 500, offset: 0,
+  });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Save order" })).toBeTruthy());
 });

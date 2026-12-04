@@ -1056,23 +1056,28 @@ async def member_counts(
     principal: Principal,
     benchmark_id: UUID,
     task_ids: Sequence[UUID],
-) -> tuple[dict[UUID, MemberCountRow], list[UUID]]:
+    *,
+    include_unrunnable: bool = True,
+) -> tuple[dict[UUID, MemberCountRow], list[UUID] | None]:
     """Viewer-scoped counts, `runnable_to` grant, and readiness for named members,
-    plus every visible member id whose readiness currently blocks a launch."""
+    plus optional benchmark-wide unrunnable ids when `include_unrunnable` is set."""
     await load_owned(session, principal, benchmark_id, edit=False)
-    rows = (
-        await session.execute(
-            member_rows_query(benchmark_id, principal).add_columns(
-                runnable_to(principal)
-            )
-        )
-    ).all()
+    wanted = set(task_ids)
+    if not wanted:
+        return {}, [] if include_unrunnable else None
+    stmt = member_rows_query(benchmark_id, principal).add_columns(
+        runnable_to(principal)
+    )
+    if not include_unrunnable:
+        stmt = stmt.where(Task.task_id == sa.any_(uuid_array(wanted)))
+    rows = (await session.execute(stmt)).all()
     all_tasks = [task for _, task, _ in rows]
     readiness = await run_readiness(session, all_tasks)
-    unrunnable = [
-        task.task_id for task in all_tasks if not readiness[task.task_id].runnable
-    ]
-    wanted = set(task_ids)
+    unrunnable = (
+        [task.task_id for task in all_tasks if not readiness[task.task_id].runnable]
+        if include_unrunnable
+        else None
+    )
     page_rows = [
         (task, bool(can_run)) for _, task, can_run in rows if task.task_id in wanted
     ]

@@ -763,7 +763,7 @@ it("posts visible task ids to tasks/counts and maps multi-item wire facts and un
     apiUrl(`/custom-benchmarks/${BENCHMARK_ID}/tasks/counts`),
     expect.objectContaining({
       method: "POST",
-      body: JSON.stringify({ task_ids: [firstId, secondId] }),
+      body: JSON.stringify({ task_ids: [firstId, secondId], include_unrunnable: true }),
       signal,
     }),
   );

@@ -539,7 +539,11 @@ async def list_benchmark_task_counts(
     """One batched read for a custom Tasks page's viewer facts and unrunnable ids."""
     try:
         facts, unrunnable = await member_counts(
-            session, principal, benchmark_id, body.task_ids
+            session,
+            principal,
+            benchmark_id,
+            body.task_ids,
+            include_unrunnable=body.include_unrunnable,
         )
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc

@@ -417,10 +417,10 @@ export interface CustomBenchmarkTaskCount {
   readonly forkOrigin?: ForkOrigin | null;
 }
 
-/** Visible-page viewer facts plus all unrunnable member task ids on the benchmark. */
+/** Visible-page viewer facts plus optional benchmark-wide unrunnable member ids. */
 export interface CustomBenchmarkTaskCounts {
   readonly items: ReadonlyMap<string, CustomBenchmarkTaskCount>;
-  readonly unrunnableTaskIds: readonly string[];
+  readonly unrunnableTaskIds: readonly string[] | null;
 }
 
 const memberCountsWireSchema = z.object({
@@ -442,19 +442,20 @@ const memberCountsWireSchema = z.object({
       fork_origin: taskReadWireSchema.shape.fork_origin.optional(),
     }),
   ),
-  unrunnable_task_ids: z.array(z.string().uuid()).default([]),
+  unrunnable_task_ids: z.array(z.string().uuid()).nullable().optional().default(null),
 });
 
-/** Fetch batched viewer facts for one visible custom member page and unrunnable ids. */
+/** Fetch batched viewer facts for one visible custom member page and optional unrunnable ids. */
 export async function fetchCustomBenchmarkTaskCounts(
   benchmarkId: string,
   taskIds: readonly string[],
   signal?: AbortSignal,
+  includeUnrunnable = true,
 ): Promise<CustomBenchmarkTaskCounts> {
   const wire = memberCountsWireSchema.parse(
     await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/tasks/counts`, {
       method: "POST",
-      body: JSON.stringify({ task_ids: [...taskIds] }),
+      body: JSON.stringify({ task_ids: [...taskIds], include_unrunnable: includeUnrunnable }),
       signal,
     }),
   );

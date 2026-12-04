@@ -953,19 +953,19 @@ export function useCustomBenchmarkMembers(
     }
   } else if (
     retainedZero !== null &&
-    (forceRest || zeroRevoked || retainedZero.devUserId !== devUserId || retainedZero.benchmarkId !== benchmarkId)
+    (zeroRevoked ||
+      (forceRest && (rest.data !== undefined || rest.error !== null)) ||
+      retainedZero.devUserId !== devUserId ||
+      retainedZero.benchmarkId !== benchmarkId)
   ) {
     setRetainedZero(null);
   }
-  const activeZeroMembers =
-    zeroMembers ??
-    (!enabled &&
-    !forceRest &&
-    !zeroRevoked &&
-    retainedZero?.devUserId === devUserId &&
-    retainedZero.benchmarkId === benchmarkId
+  const sameRetained =
+    retainedZero?.devUserId === devUserId && retainedZero.benchmarkId === benchmarkId
       ? retainedZero.members
-      : undefined);
+      : undefined;
+  const activeZeroMembers =
+    zeroMembers ?? (!enabled && !forceRest && !zeroRevoked ? sameRetained : undefined);
   if (activeZeroMembers !== undefined) {
     return {
       ...rest,
@@ -974,6 +974,15 @@ export function useCustomBenchmarkMembers(
       isPending: false,
       isFetching: false,
       fromZero: true as const,
+    };
+  }
+  // Keep settled Zero rows mounted during a non-access REST fallback until REST answers or fails.
+  if (forceRest && !zeroRevoked && rest.data === undefined && !rest.error && sameRetained !== undefined) {
+    return {
+      ...rest,
+      data: sameRetained,
+      isPending: false,
+      fromZero: false as const,
     };
   }
   if (zeroPending) {
@@ -989,13 +998,14 @@ export function useCustomBenchmarkMembers(
   return { ...rest, fromZero: false as const };
 }
 
-/** Batched viewer facts for the visible custom member page plus off-page unrunnable ids. */
+/** Batched viewer facts for the visible custom member page plus optional unrunnable ids. */
 export function useCustomBenchmarkMemberCounts(
   devUserId: string,
   benchmarkId: string,
   taskIds: readonly string[],
   enabled = true,
   membershipKey = "",
+  includeUnrunnable = true,
 ) {
   return useQuery<CustomBenchmarkTaskCounts>({
     queryKey: customBenchmarkKeys.memberCountsForPage(devUserId, benchmarkId, taskIds, membershipKey),
@@ -1004,7 +1014,7 @@ export function useCustomBenchmarkMemberCounts(
       previousQuery?.queryKey[1] === devUserId && previousQuery?.queryKey[2] === benchmarkId
         ? previousData
         : undefined,
-    queryFn: ({ signal }) => fetchCustomBenchmarkTaskCounts(benchmarkId, taskIds, signal),
+    queryFn: ({ signal }) => fetchCustomBenchmarkTaskCounts(benchmarkId, taskIds, signal, includeUnrunnable),
   });
 }
 
