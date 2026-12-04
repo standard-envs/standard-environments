@@ -281,13 +281,15 @@ def test_the_recorded_presence_filter_refusal_matches_alerts_wal_byte_for_byte(w
 
 
 def test_a_presence_filter_on_another_field_formats_its_member_and_value(wired):
-    """Any non-label presence filter formats its own member path and value in the recorded template."""
+    """Any non-label presence filter formats its own member path and escapes its value in the recorded template."""
     answer = wired.get("alerts", {"filter": 'resource.type : "cloudsql"'})
+    escaped = wired.get("alerts", {"filter": 'resource.type : "a\\b\nc"'})
 
     assert answer.status == 400
     message = answer.body["error"]["message"]
     assert 'value: "resource"' in message and 'value: "type"' in message and 'values: "cloudsql"' in message
     assert 'Presence filtering is only supported for "metric.labels" and "resource.labels".' in message
+    assert 'values: "a\\\\b\\nc"' in escaped.body["error"]["message"]
 
 
 def test_the_reader_token_the_sign_in_fake_mints_is_the_one_it_takes(tmp_path):

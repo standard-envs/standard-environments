@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import re
 import threading
 from collections.abc import Callable, Collection, Sequence
@@ -54,7 +55,7 @@ def _alerts_filter_error(text: str) -> Answer:
             parts = "".join(f'    expressions {{\n      value: "{part}"\n    }}\n' for part in member.split("."))
             parsed = (
                 f"comparator: \t HAS\nlhs {{\n  member {{\n{parts}  }}\n}}\n"
-                f'rhs {{\n  phrase {{\n    values: "{value}"\n  }}\n}}\n'
+                f"rhs {{\n  phrase {{\n    values: {json.dumps(value)}\n  }}\n}}\n"
             )
             message = (
                 f'Field filter had an invalid value of "{parsed}": '

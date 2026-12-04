@@ -297,6 +297,14 @@ def test_the_reader_and_writer_tokens_check_documented_scopes_and_return_403_on_
         "https://www.googleapis.com/auth/stackdriver-integration",
     )
     put_body = json.dumps({**group, "resolutionStatus": "RESOLVED"}).encode()
+    wrong_writer = tokens.issue(writer_account, ["https://www.googleapis.com/auth/logging.read"])
+    refused_writer = fake.answer(
+        Call("PUT", HOST, f"/v1beta1/{GROUP}", {"authorization": f"Bearer {wrong_writer}"}, put_body)
+    )
+    assert (refused_writer.status, refused_writer.body["error"]["status"]) == (403, "PERMISSION_DENIED")
+    assert refused_writer.body["error"]["details"][0]["reason"] == "ACCESS_TOKEN_SCOPE_INSUFFICIENT"
+    assert fake.state()["groups"][GROUP]["resolutionStatus"] == "OPEN"
+
     for scope in accepted:
         reader = tokens.issue(reader_account, [scope])
         writer = tokens.issue(writer_account, [scope])
