@@ -19,3 +19,10 @@
   status: pass
   method: "Reread TM-39 against ticket minting, PTY demand and transport-close cancellation. Reviewed the mocked regressions and repeated the loopback browser proof."
   details: "Record local bootstrap authority and transport lifecycle after PR review."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/agent4"
+  at: "2026-12-04T16:14:59.024823Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against the shell runner and relay. Probed a synthetic directory outside the fixture root and verified PTY temporary files in Chromium."
+  details: "Constrain the local write grant and verify dashboard forwarding and browser lifecycle regressions."

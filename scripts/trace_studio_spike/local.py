@@ -120,9 +120,12 @@ async def local_studio(
     async with AsyncExitStack() as stack:
         home = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=scratch)))
         tmux_socket = home / "tmux.sock"
+        temporary = home / "tmp"
+        temporary.mkdir()
         child_env = {
             "PATH": "/opt/homebrew/bin:/usr/bin:/bin",
             "TERM": "xterm-256color",
+            "TMPDIR": str(temporary),
         }
         dashboard_socket = stack.enter_context(
             _loopback_socket("TRACE_SPIKE_DASHBOARD_PORT")
