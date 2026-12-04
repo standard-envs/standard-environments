@@ -414,8 +414,7 @@ async def test_share_known_reader_and_unknown_recipient_have_empty_204(
         session.execute.assert_not_awaited()
         session.flush.assert_not_awaited()
     else:
-        session.execute.assert_awaited_once()
-        grant = _sql(session.execute.await_args.args[0])
+        (grant,) = _writes(session)
         assert f"VALUES ('{FOLDER_ID}', '{SHAREE.user_id}')" in grant
         assert "ON CONFLICT (folder_id, user_id) DO NOTHING" in grant
         session.flush.assert_awaited_once_with()
