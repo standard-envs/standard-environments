@@ -19,3 +19,10 @@
   status: pass
   method: "Re-read the replay-queue paragraph and the new update <tag> paragraph against begin and read_stack in scripts/harbor_update.py after Codex round 1; did not re-read the rest of the runbook"
   details: "The replay queue leaves out commits the target holds, and update <tag> refuses a tag that is not vX.Y.Z before any branch, pointing to --at"
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-390-harbor-update-base-from-name"
+  at: "2026-12-04T22:55:12.753312Z"
+  kind: reread
+  status: pass
+  method: "Re-read the base-rule paragraph, the update <tag> paragraph, the update table row and the sources list against scripts/harbor_branches.py (declared_base, _AT_COMMIT) and begin in scripts/harbor_update.py after review round 2; did not re-read the rest of the runbook"
+  details: "The base rule now requires an upstream branch to hold the base, at- names carry the full commit, update <tag> is release-only in the table, and scripts/harbor_branches.py is a source"
