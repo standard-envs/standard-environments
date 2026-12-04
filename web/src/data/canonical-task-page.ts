@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
-import { useZeroCanonicalMemberPage, type ZeroCanonicalMember } from "@/lib/zero-reads";
+import { useZeroCanonicalMemberPage, type ZeroCanonicalMember, type ZeroCanonicalViewerCount } from "@/lib/zero-reads";
 
 import { useCorpusTasks } from "./corpus-task-hooks";
 import * as datasetApi from "./dataset-client";
@@ -34,6 +34,18 @@ export function factsCompleteFor(
   return facts !== undefined && ids.every((id) => facts.has(id));
 }
 
+/** Return the sparse viewer-count entry matching *key*, if present. */
+function findViewerCount(
+  entries: readonly ZeroCanonicalViewerCount[] | undefined,
+  key: string,
+): ZeroCanonicalViewerCount | undefined {
+  if (entries === undefined) return undefined;
+  for (const entry of entries) {
+    if (entry.key === key) return entry;
+  }
+  return undefined;
+}
+
 /** Resolve stored counts and readiness from Zero rows when present and non-fork, preferring `user:<id>` over `audience:evidence` over `signed_in`. */
 export function zeroPageFacts(
   userId: string,
@@ -52,8 +64,8 @@ export function zeroPageFacts(
       return undefined;
     }
     const override =
-      row.viewerCounts?.find((entry) => entry.key === viewerKey)
-      ?? row.viewerCounts?.find((entry) => entry.key === "audience:evidence");
+      findViewerCount(row.viewerCounts, viewerKey)
+      ?? findViewerCount(row.viewerCounts, "audience:evidence");
     out.set(row.taskId, {
       taskId: row.taskId,
       runCount: override?.runCount ?? row.signedInRunCount,

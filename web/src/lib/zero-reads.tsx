@@ -13,6 +13,7 @@ import type { ZeroOwnPick, ZeroPluginCard, ZeroRolePick, ZeroSharedPick } from "
 import type { CampaignTask } from "@/data/campaigns-client";
 import type { StoredAttemptDocument, StoredMarkup, StoredMonthIndexEntry, StoredUsageMonth } from "@/data/compute-usage-stored";
 import type { DatasetPipelineDefinition, DatasetPipelineRun, DatasetPipelinePage, PipelinePageRequest } from "@/data/dataset-pipeline-client";
+import type { RunReadiness } from "@/data/dataset-client";
 import type { Role } from "@/contracts";
 import { API_BASE_URL } from "@/lib/api-base";
 import { useIdentity } from "@/lib/identity";
@@ -857,12 +858,6 @@ export type ZeroCanonicalViewerCount = {
   readonly runCount: number;
   readonly gradedTrialCount: number;
 };
-/** Canonical benchmark member readiness from `run_admission.run_readiness`. */
-export type ZeroCanonicalReadiness = {
-  readonly runnable: boolean;
-  readonly admission: string;
-  readonly reason: string | null;
-};
 /** One canonical benchmark member, as the replica's public projection carries it. */
 export type ZeroCanonicalMember = {
   datasetId: string; ordinal: number; taskId: string; taskDigest: string; org: string; name: string; title: string;
@@ -870,7 +865,7 @@ export type ZeroCanonicalMember = {
   primaryDomainKey?: string | null; primaryCapabilityKey?: string | null; visibility: string; provenance: string;
   state: string; version: number; digest: string; forkedFromDigest?: string | null; createdAt: number; searchText: string;
   signedInRunCount?: number; signedInGradedTrialCount?: number;
-  runReadiness?: ZeroCanonicalReadiness | null;
+  runReadiness?: RunReadiness | null;
   viewerCounts?: readonly ZeroCanonicalViewerCount[];
 };
 /** One complete filtered member page, with its exact count and next ordinal cursor. */
