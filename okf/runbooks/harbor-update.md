@@ -59,8 +59,9 @@ fork pull request the commit came from, plus `patch`, `why` and `proof`. The too
 reads a row only for a commit that carries none of the three trailers. The next
 update writes the row's trailers into the replayed commit, so the new stack needs
 no row. The file holds the 15 squash merges on `patched/v0.25.0`,
-harbor-patches#95 to #123. A row without a full commit, a `pr` number, `patch`,
-`why` or `proof` is refused by name.
+harbor-patches#95 to #123. A row is refused by name when it has no full commit,
+when `pr` is not a number, or when `patch`, `why` or `proof` is missing, not text,
+or blank.
 
 A branch's upstream base is the newest commit on its first-parent line that an
 upstream branch or a `vX.Y.Z` release tag holds. Every commit after it is ours,
@@ -252,7 +253,10 @@ mise run harbor:checkout /mnt/HDD14TB/datasets/harbor
 ```
 
 The command finds the fork by URL, so it does not matter what the checkout
-calls the remote. It refuses a checkout with uncommitted changes to tracked
+calls the remote. It also adds the fetch-only `upstream` remote if the checkout
+lacks it, and fetches it. Upstream's branches hold the base of an `--at` branch,
+which has no tag, so `patched/at-*` branches are ordered by the upstream commit
+they stand on. It refuses a checkout with uncommitted changes to tracked
 files and leaves it where it is.
 
 ## The first stack

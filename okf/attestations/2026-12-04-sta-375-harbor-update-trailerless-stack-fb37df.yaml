@@ -12,3 +12,10 @@
   status: pass
   method: "Re-read the changed paragraphs against scripts/harbor_update.py after the review fixes: base_of release tags, registry_trailers pr number check, _pin upstream fetch"
   details: "The base counts only upstream branches and vX.Y.Z release tags, and a registry row needs an integer pr"
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-375-harbor-update-trailerless-stack"
+  at: "2026-12-04T20:24:26.621136Z"
+  kind: reread
+  status: pass
+  method: "Re-read the registry paragraph and Moving an editable checkout against scripts/harbor_update.py after review round 1: registry_trailers, checkout, ensure_upstream; did not re-read the rest of the runbook"
+  details: "A registry row's patch, why and proof must be non-blank text, and checkout adds and fetches the upstream remote so patched/at-* branches order by their untagged base"

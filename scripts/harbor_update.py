@@ -26,7 +26,7 @@ DEFAULT_FORK = Path.home() / "Projects" / "harbor-patches"
 TRAILERS = ("Patch", "Why", "Proof")
 #: The three trailers, plus the fork PR, for commits squash-merged without them.
 TRAILER_REGISTRY = Path(__file__).with_name("harbor_patch_trailers.toml")
-_ROW_FIELDS = ("pr", "patch", "why", "proof")
+_TEXT_FIELDS = ("patch", "why", "proof")
 STATE_FILE = "ge-harbor-update.json"
 ABSORBED = "already in upstream: every commit replayed empty"
 _RELEASE_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
@@ -144,7 +144,10 @@ def registry_trailers(path: Path) -> dict[str, dict[str, str]]:
             _COMMIT.fullmatch(commit)
             and isinstance(row, dict)
             and type(row.get("pr")) is int
-            and all(row.get(name) for name in _ROW_FIELDS)
+            and all(
+                isinstance(row.get(name), str) and row[name].strip()
+                for name in _TEXT_FIELDS
+            )
         ):
             raise UpdateError(
                 f"{path.name} row {commit} needs a full commit, a pr number, "
@@ -800,7 +803,11 @@ def _uv_sync(path: Path) -> None:
 
 
 def checkout(
-    path: Path, *, fork_url: str, sync: Callable[[Path], None] = _uv_sync
+    path: Path,
+    *,
+    fork_url: str,
+    upstream_url: str,
+    sync: Callable[[Path], None] = _uv_sync,
 ) -> str:
     """Move an editable checkout to the newest `patched/<name>` and refresh its
     environment; refuses when tracked files have uncommitted changes."""
@@ -811,6 +818,8 @@ def checkout(
         )
     remote = fork_remote(path, fork_url)
     _out(path, "fetch", "--quiet", remote)
+    # Upstream's branches give an `--at` branch its untagged base, which orders it.
+    ensure_upstream(path, upstream_url)
     newest = newest_patched(path, remote)
     if newest is None:
         raise UpdateError(f"{fork_url} has no patched/* branch yet")
@@ -966,7 +975,7 @@ def main(argv: list[str] | None = None) -> int:
             return _update(args, declared.url)
         if args.command == "pin":
             return _pin(args)
-        print(checkout(args.path, fork_url=declared.url))
+        print(checkout(args.path, fork_url=declared.url, upstream_url=UPSTREAM_URL))
         return 0
     except Conflict as stopped:
         print(stopped, file=sys.stderr)

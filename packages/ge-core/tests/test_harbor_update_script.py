@@ -238,6 +238,28 @@ def test_a_registry_row_without_its_fork_pull_request_number_is_refused(
         mod.read_stack(world.clone, "v1.0.0", "patched/v1.0.0")
 
 
+@pytest.mark.parametrize(
+    ("field", "blank"),
+    [
+        ('why = "we need delta"', 'why = " "'),
+        ('proof = "tests/test_delta.py"', "proof = 7"),
+    ],
+)
+def test_a_registry_row_with_a_blank_or_non_text_field_is_refused(
+    world: World, tmp_path: Path, field: str, blank: str
+) -> None:
+    """A blank value would be written as a trailer the next read refuses as empty."""
+    mod = _load()
+    sha = _squash_merge(world, "squash-merged fix (#9)", d__txt="d\n")
+    _registry(mod, tmp_path, delta=sha)
+    mod.TRAILER_REGISTRY.write_text(
+        mod.TRAILER_REGISTRY.read_text().replace(field, blank)
+    )
+
+    with pytest.raises(mod.UpdateError, match=sha):
+        mod.read_stack(world.clone, "v1.0.0", "patched/v1.0.0")
+
+
 def test_the_replay_writes_a_registry_row_into_the_replayed_commit(
     world: World, tmp_path: Path
 ) -> None:
@@ -579,12 +601,45 @@ def test_checkout_moves_an_editable_checkout_to_the_newest_patched_branch(
     _merged_release(mod, world)
     synced: list[Path] = []
 
-    branch = mod.checkout(checkout, fork_url=str(world.origin), sync=synced.append)
+    branch = mod.checkout(
+        checkout,
+        fork_url=str(world.origin),
+        upstream_url=str(world.upstream),
+        sync=synced.append,
+    )
 
     assert branch == "patched/v1.1.0"
     assert _git(checkout, "rev-parse", "--abbrev-ref", "HEAD") == "patched/v1.1.0"
     assert (checkout / "b.txt").read_text() == "b\nabsorbed\n"
     assert synced == [checkout]
+
+
+def test_checkout_orders_two_at_branches_by_their_untagged_upstream_bases(
+    world: World, tmp_path: Path
+) -> None:
+    """A checkout with no `upstream` remote still picks the `--at` branch on the
+    newer upstream commit, not the one whose name sorts last."""
+    mod = _load()
+    older = _commit(world.upstream, "upstream after the release", e__txt="e\n")
+    newer = _commit(world.upstream, "upstream later still", e__txt="e\nmore\n")
+    refspecs = []
+    for name, base in (("at-00000000", newer), ("at-ffffffff", older)):
+        message = _patch(f"patch on {name}", "alpha")
+        tip = _git(
+            world.upstream, "commit-tree", f"{base}^{{tree}}", "-p", base, "-m", message
+        )
+        refspecs.append(f"{tip}:refs/heads/patched/{name}")
+    _git(world.upstream, "push", "--quiet", str(world.origin), *refspecs)
+    checkout = _datasets_checkout(world, tmp_path)
+
+    branch = mod.checkout(
+        checkout,
+        fork_url=str(world.origin),
+        upstream_url=str(world.upstream),
+        sync=lambda path: None,
+    )
+
+    assert branch == "patched/at-00000000"
 
 
 def test_checkout_refuses_a_checkout_with_uncommitted_tracked_changes(
@@ -598,7 +653,12 @@ def test_checkout_refuses_a_checkout_with_uncommitted_tracked_changes(
     (checkout / "NOTES.md").write_text("untracked notes\n")
 
     with pytest.raises(mod.UpdateError, match=r"a\.txt"):
-        mod.checkout(checkout, fork_url=str(world.origin), sync=lambda path: None)
+        mod.checkout(
+            checkout,
+            fork_url=str(world.origin),
+            upstream_url=str(world.upstream),
+            sync=lambda path: None,
+        )
 
     assert _git(checkout, "rev-parse", "--abbrev-ref", "HEAD") == "patched/v1.0.0"
 
@@ -632,7 +692,12 @@ def test_a_release_whose_stack_is_still_in_its_pull_request_is_not_current(
     with pytest.raises(mod.UpdateError, match="sync/v1.1.0"):
         _begin(mod, world)
     with pytest.raises(mod.UpdateError, match="sync/v1.1.0"):
-        mod.checkout(checkout, fork_url=str(world.origin), sync=lambda path: None)
+        mod.checkout(
+            checkout,
+            fork_url=str(world.origin),
+            upstream_url=str(world.upstream),
+            sync=lambda path: None,
+        )
     report = mod.status(
         world.clone,
         fork_url=str(world.origin),
@@ -1292,7 +1357,12 @@ def test_checkout_refuses_a_branch_that_is_ahead_of_the_fork(
     _commit(checkout, "local only", z__txt="z\n")
 
     with pytest.raises(mod.UpdateError, match="ahead"):
-        mod.checkout(checkout, fork_url=str(world.origin), sync=lambda path: None)
+        mod.checkout(
+            checkout,
+            fork_url=str(world.origin),
+            upstream_url=str(world.upstream),
+            sync=lambda path: None,
+        )
 
 
 def test_an_open_pull_request_for_the_stack_is_not_opened_twice(
