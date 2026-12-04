@@ -121,6 +121,7 @@ it("keeps the section and offers a retry when the folder list fails for another 
   const alert = await within(section).findByRole("alert");
   expect(alert).toHaveTextContent("Could not load your trace folders.");
   expect(within(alert).getByRole("button", { name: "Retry" })).toHaveClass("button-secondary");
+  expect(within(section).queryByRole("list")).toBeNull();
 });
 
 it("keeps a folder whose detail fails for another reason, with a retry styled as a button", async () => {
@@ -130,9 +131,11 @@ it("keeps a folder whose detail fails for another reason, with a retry styled as
 
   renderSection();
 
-  const alert = await within(await screen.findByRole("listitem", { name: "Refactors" })).findByRole("alert");
+  const row = await screen.findByRole("listitem", { name: "Refactors" });
+  const alert = await within(row).findByRole("alert");
   expect(alert).toHaveTextContent("Could not load this folder.");
   expect(within(alert).getByRole("button", { name: "Retry" })).toHaveClass("button-secondary");
+  expect(within(row).queryByRole("list")).toBeNull();
 });
 
 it("re-reads the folder list when the viewer's trace_folders subject changes, so a shared folder appears", async () => {

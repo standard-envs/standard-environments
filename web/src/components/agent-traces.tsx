@@ -91,11 +91,11 @@ function AgentTraceFolders() {
           </button>
         </p>
       ) : null}
-      {folders.data?.length === 0 ? (
+      {!folders.data ? null : folders.data.length === 0 ? (
         <p className="px-4 py-3 font-mono text-[11px] text-faint">No trace folders yet.</p>
       ) : (
         <ul className="divide-y divide-border-soft">
-          {folders.data?.map((folder) => (
+          {folders.data.map((folder) => (
             <TraceFolderRow key={folder.folder_id} folder={folder} userId={identity.userId} />
           ))}
         </ul>
@@ -124,11 +124,11 @@ function TraceFolderRow({ folder, userId }: { folder: TraceFolder; userId: strin
           </button>
         </p>
       ) : null}
-      {detail.data?.groups.length === 0 ? (
+      {!detail.data ? null : detail.data.groups.length === 0 ? (
         <p className="font-mono text-[11px] text-faint">No uploads yet.</p>
       ) : (
         <ul className="space-y-1.5">
-          {detail.data?.groups.map((group) => <TraceGroupRow key={group.group_id} group={group} />)}
+          {detail.data.groups.map((group) => <TraceGroupRow key={group.group_id} group={group} />)}
         </ul>
       )}
     </li>
