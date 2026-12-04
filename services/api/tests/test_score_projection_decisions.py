@@ -34,11 +34,12 @@ def stages(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         held=Mock(),
         rebuild=Mock(),
         dequeue=AsyncMock(),
+        registry=AsyncMock(),
     )
     monkeypatch.setattr(sp, "project_changes", AsyncMock(return_value={FAMILY: {"d"}}))
     monkeypatch.setattr(sp, "_note_projection", Mock())
     monkeypatch.setattr(sp, "_dequeue", state.dequeue)
-    monkeypatch.setattr(completed_rounds, "mark_round_registry", AsyncMock())
+    monkeypatch.setattr(completed_rounds, "mark_round_registry", state.registry)
     monkeypatch.setattr(
         publication_ranking, "refresh_publication_run_counts", AsyncMock()
     )
@@ -57,6 +58,15 @@ async def project(plan: sp._Plan) -> None:
         plan,
         SimpleNamespace(laps={}, line=None),  # type: ignore[arg-type]
     )
+
+
+async def test_projection_marks_its_family_for_rounds(stages: SimpleNamespace) -> None:
+    """A projected family's registry mark contains its organization and task name."""
+    plan = sp._Plan([SimpleNamespace(queue_id=11, job_id=JOB)], jobs={JOB})
+
+    await project(plan)
+
+    assert stages.registry.await_args.args[1] == {("acme", "task")}
 
 
 async def test_a_score_not_still_running_requests_its_board(
@@ -105,6 +115,36 @@ async def test_a_family_change_and_run_end_combine_causes(
     await project(plan)
 
     assert stages.rebuild.call_args.kwargs["causes"] == {OWNER: expected}
+
+
+async def test_family_change_marks_now_when_another_run_is_going(
+    stages: SimpleNamespace,
+) -> None:
+    """A family-wide change marks immediately even with another run in progress."""
+    stages.mark.side_effect = [[OWNER], [OWNER]]
+    plan = sp._Plan(
+        [
+            SimpleNamespace(queue_id=11, job_id=None),
+            SimpleNamespace(queue_id=29, job_id=JOB),
+            SimpleNamespace(queue_id=37, job_id=SECOND_JOB),
+        ],
+        jobs={JOB, SECOND_JOB},
+        holds=True,
+        going=True,
+        marks_family=True,
+        removes=True,
+        closed={RUN},
+        finished={JOB},
+        ended={OTHER},
+        marks={FAMILY, OTHER},
+    )
+
+    await project(plan)
+
+    stages.held.assert_not_called()
+    assert stages.rebuild.call_args.kwargs["causes"] == {
+        OWNER: {"removal", "run_completion"}
+    }
 
 
 async def test_a_closed_run_marks_all_jobs_and_dequeues_its_rows(
