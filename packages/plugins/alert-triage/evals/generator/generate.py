@@ -339,9 +339,8 @@ def compose(b: dict[str, Any]) -> str:
     `main` runs under Docker's init, which reaps orphans, exactly when the Batch lane's `docker run` of a role does."""
     aliases = "\n".join(f"          - {host}" for host in world.hosts())
     trust, keys = sidecar.TRUST, sidecar.KEYS
-    # Review (2026-12-04): compose reads the argv the lane runs, since a separate init setting could drift from it.
-    # A new `_docker` signature raises here; a dropped or respelled `--init` fails the generator's fresh-generation
-    # test, which the pre-push hook runs on any `_docker` change because test_eval_generate imports plugin_exec.
+    # Reads the argv the lane runs, since a separate init setting could drift from it; a dropped `--init` or new
+    # signature fails the generator tests, which the pre-push hook runs on any `_docker` change.
     lane = plugin_exec._docker(["true"], home=Path("/"), env={}, image="", egress=False)
     init = "    init: true\n" if "--init" in lane else ""
     return f"""# harbor-canary GUID {b["canary"]}
