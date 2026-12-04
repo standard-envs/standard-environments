@@ -355,7 +355,7 @@ describe("the first article", () => {
   test("button styles do not apply to post prose links", () => {
     assert.equal(site.status, 0, site.log);
     const { document } = parseHTML(readBuilt(site.out, "blog/evaluation-refinement-loops/index.html"));
-    const link = [...document.querySelectorAll('.post .prose a[href="/"]')].find((a) => a.textContent === "homepage");
+    const link = [...document.querySelectorAll('.post .prose a[href="/"]')].find(/** Finds the homepage link in the post body. */ (a) => a.textContent === "homepage");
     assert.ok(link);
     link.classList.add("button");
     const action = document.querySelector(".header a.button");
@@ -364,14 +364,14 @@ describe("the first article", () => {
     assert.ok(policy);
     policy.classList.add("button");
     const selectors = styleRules(readAssets(site.out, ".css"))
-      .filter(({ body }) => /(?:background|color)\s*:\s*var\(--button(?:-fg|-hover)?\)/.test(body))
-      .flatMap(({ selectors: list }) => list)
-      .filter((selector) => selector.includes(".button"))
-      .map((selector) => selector.replace(/:hover|:focus-visible/g, ""));
+      .filter(/** Keeps rules that paint a button color or background. */ ({ body }) => /(?:background|color)\s*:\s*var\(--button(?:-fg|-hover)?\)/.test(body))
+      .flatMap(/** Expands each rule into its selectors. */ ({ selectors: list }) => list)
+      .filter(/** Keeps selectors that name the button class. */ (selector) => selector.includes(".button"))
+      .map(/** Drops hover and focus states so the base selector can match. */ (selector) => selector.replace(/:hover|:focus-visible/g, ""));
     assert.ok(selectors.length, "the built CSS has button rules");
-    assert.equal(selectors.some((selector) => link.matches(selector)), false, "post prose link receives button styles");
-    assert.equal(selectors.some((selector) => action.matches(selector)), true, "header action lost button styles");
-    assert.equal(selectors.some((selector) => policy.matches(selector)), true, "a prose link outside blog posts lost button styles");
+    assert.equal(selectors.some(/** Checks whether a button rule matches the post link. */ (selector) => link.matches(selector)), false, "post prose link receives button styles");
+    assert.equal(selectors.some(/** Checks whether a button rule matches the header action. */ (selector) => action.matches(selector)), true, "header action lost button styles");
+    assert.equal(selectors.some(/** Checks whether a button rule matches the policy page prose link. */ (selector) => policy.matches(selector)), true, "a prose link outside blog posts lost button styles");
   });
 
   test("lists every built /_astro/ file under the drafts gate, for the Worker to keep when the draft is shared", () => {
