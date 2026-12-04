@@ -67,14 +67,14 @@
   kind: reread
   status: pass
   method: "After the review round, read the reworded sentence (platform-gateway judge-key paragraph, TM-26 row) against _judge_gateway_runtime, _activate_judge_key and prepare/release in litellm_route_lifecycle.py (a key with no saved token is revoked by its alias); the rest of each note was not re-read."
-  details: "The claim is now that no key this code mints lists the judge, not that no shared key exists; a shared key an older worker had already minted would not be re-minted."
+  details: "The claim is now that no key this code mints lists a second model, not that no shared key exists; a shared key an older worker had already minted would not be re-minted."
 - note: "okf/architectures/security-threat-model.md"
   by: "claude/sta-143-remove-judge-fallback"
   at: "2026-12-04T17:23:30.111162Z"
   kind: reread
   status: pass
   method: "After the review round, read the reworded sentence (platform-gateway judge-key paragraph, TM-26 row) against _judge_gateway_runtime, _activate_judge_key and prepare/release in litellm_route_lifecycle.py (a key with no saved token is revoked by its alias); the rest of each note was not re-read."
-  details: "The claim is now that no key this code mints lists the judge, not that no shared key exists; a shared key an older worker had already minted would not be re-minted."
+  details: "The claim is now that no key this code mints lists a second model, not that no shared key exists; a shared key an older worker had already minted would not be re-minted."
 - note: "okf/architectures/platform-gateway.md"
   by: "claude/sta-143-remove-judge-fallback"
   at: "2026-12-04T17:36:21.782695Z"
@@ -89,3 +89,10 @@
   status: pass
   method: "After the ce-noslop pass, read the reworded STA-143 sentences (platform-gateway judge-key paragraph, TM-26 row) against _judge_gateway_runtime and the claim_and_launch path; the rest of each note was not re-read."
   details: "Split one long sentence into four; 'a worker from before' became 'an older worker' and 'from before' became 'from before STA-101'. No fact changed."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-143-remove-judge-fallback"
+  at: "2026-12-04T17:52:21.805245Z"
+  kind: reread
+  status: pass
+  method: "After review round 1, read the TM-26 row sentence against the judge-only key it describes (_activate_judge_key, role_route_id) and platform-gateway.md's matching sentence; the rest of the note was not re-read."
+  details: "The row said no key lists the judge, which contradicted the judge-only key described in the same row. It now says no key this code mints lists a second model, the same claim platform-gateway.md makes."
