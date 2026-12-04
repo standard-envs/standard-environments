@@ -14,6 +14,7 @@
     "@astrojs/mdx": "8.1.6",
     "@astrojs/rss": "4.0.19",
     "@astrojs/sitemap": "3.7.5",
+    "@csstools/css-tokenizer": "4.0.3",
     "@observablehq/plot": "0.6.19",
     "astro": "7.4.4",
     "linkedom": "0.18.15",

@@ -77,6 +77,12 @@ test("a rule body splits into declarations at semicolons outside strings and cal
     ["background", "url(x{y)"],
     ["content", "'harbor'"],
   ]);
+  // CSS decodes a name before it looks for `url(`, so `ur\6c(` and `\75 rl(` open that token too.
+  assert.deepEqual(declarations(String.raw`background: ur\6c(x{y); --icon: \75 rl(icon[.svg); content: 'Harbor'`), [
+    ["background", String.raw`ur\6c(x{y)`],
+    ["--icon", String.raw`\75 rl(icon[.svg)`],
+    ["content", "'harbor'"],
+  ]);
   // Only a whole `url(` name opens that token, so `image-url(` is a call that its own `)` closes.
   assert.deepEqual(declarations("--icon: image-url(var(--asset)); padding: 4px"), [
     ["--icon", "image-url(var(--asset))"],
@@ -89,6 +95,7 @@ test("a rule body splits into declarations at semicolons outside strings and cal
   ]);
   const page =["x.html", '<html><body><footer><a href="/x">x</a></footer></body></html>'];
   assert.deepEqual(footerReach(harborAim, 'footer::after { background: url(x{y); content: "Harbor" }', [page]), ["x.html: footer::after"]);
+  assert.deepEqual(footerReach(harborAim, String.raw`footer::after { background: u\72l(x{y); content: "Harbor" }`, [page]), ["x.html: footer::after"]);
   assert.deepEqual(footerReach(buttonAim, "footer a { --icon: url(icon[.svg); padding: 4px }", [page]), ["x.html: footer a"]);
   assert.deepEqual(footerReach(buttonAim, "footer a { --icon: image-url(var(--asset)); padding: 4px }", [page]), ["x.html: footer a"]);
 });
@@ -104,6 +111,10 @@ test("a brace inside a string, comment or unquoted url() leaves its rule whole",
     { selectors: ["a"], body: " background: url(x}y) " },
     { selectors: ["b"], body: " background: URL( x\\){y ) " },
     { selectors: ["c"], body: ' background: url("z)}") ' },
+  ]);
+  assert.deepEqual(styleRules(String.raw`d { background: ur\6c(x}y) } e { background: \75 rl(x}y) }`), [
+    { selectors: ["d"], body: String.raw` background: ur\6c(x}y) ` },
+    { selectors: ["e"], body: String.raw` background: \75 rl(x}y) ` },
   ]);
   const page = ["x.html", '<html><body><footer><a href="/x">x</a></footer></body></html>'];
   assert.deepEqual(footerReach(harborAim, css, [page]), ["x.html: footer::after"]);
@@ -249,11 +260,12 @@ test("a footer list marker or counter() that uses a counter style showing Harbor
   assert.deepEqual(footerReach(harborAim, css, [page]), ["x.html: footer li", "x.html: footer ul", "x.html: footer ul a::before"]);
 });
 
-/** Checks harborValue reads each counter-style descriptor that draws text, follows `extends` and `fallback`, and ends a style that extends itself. */
+/** Checks harborValue reads each counter-style descriptor that draws text, follows `extends` and `fallback` but not a `system` keyword such
+ * as `cyclic` that a style is also named, and ends a style that extends itself. */
 test("a counter style shows Harbor through each descriptor that draws text", () => {
-  const styles = Object.entries({ symbols: 'symbols: "Harbor"', additive: 'additive-symbols: 1 "Harbor"', prefix: 'prefix: "Harbor"', suffix: 'suffix: "Harbor"', negative: 'negative: "Harbor"', pad: 'pad: 2 "Harbor"', base: "system: extends symbols", backup: "fallback: symbols", loop: "system: extends loop; fallback: loop", plain: 'symbols: "*"; prefix: "Port"' });
+  const styles = Object.entries({ symbols: 'symbols: "Harbor"', additive: 'additive-symbols: 1 "Harbor"', prefix: 'prefix: "Harbor"', suffix: 'suffix: "Harbor"', negative: 'negative: "Harbor"', pad: 'pad: 2 "Harbor"', base: "system: extends symbols", backup: "fallback: symbols", loop: "system: extends loop; fallback: loop", plain: 'symbols: "*"; prefix: "Port"', cyclic: 'symbols: "Harbor"', fixed: 'symbols: "Harbor"', keyword: 'system: cyclic; symbols: "*"', first: 'system: fixed 2; symbols: "*"' });
   const harbor = harborValue(styleRules(styles.map(/** Writes one counter style. */ ([name, body]) => `@counter-style ${name} { ${body} }`).join(" ")));
-  for (const [name] of styles) assert.equal(harbor(`counter(n, ${name})`), !["loop", "plain"].includes(name), name);
+  for (const [name] of styles) assert.equal(harbor(`counter(n, ${name})`), !["loop", "plain", "keyword", "first"].includes(name), name);
 });
 
 /** Checks a counter style whose pieces spell Harbor only when joined, or with a capital written as an escape, is reported: a prefix and a symbol,
@@ -272,6 +284,10 @@ test("a counter style whose symbols and affixes spell Harbor only together is re
   assert.deepEqual(anonymous.map(/** Checks one value. */ (value) => harbor(value)), [true, true, false]);
   const page = ["x.html", '<html><body><footer><a href="/x">x</a></footer></body></html>'];
   assert.deepEqual(footerReach(harborAim, 'footer a::after { content: counter(n, symbols(alphabetic "bor" "Har")) }', [page]), ["x.html: footer a::after"]);
+  // A list marker uses an anonymous style directly, so `list-style-type: symbols(cyclic "Harbor")` draws Harbor on its own.
+  const list = ["x.html", '<html><body><footer><ul><li><a href="/x">x</a></li></ul></footer></body></html>'];
+  const markers = 'footer li { list-style-type: symbols(cyclic "Harbor") } footer ul { list-style: symbols(cyclic "Har" "bor") inside } footer ol { list-style: symbols(cyclic "*") }';
+  assert.deepEqual(footerReach(harborAim, markers, [list]), ["x.html: footer li", "x.html: footer ul"]);
 });
 
 /** Checks a `@counter-style` name written with escapes, with or without the space that ends one, and in any case, is read as the name
@@ -333,7 +349,7 @@ test("a typed attr() is read as its attribute's CSS and as its fallback", () => 
   // A typed `attr()` shows its attribute as CSS, so a counter style that CSS names, written in any case, is read.
   const marked = '@counter-style mark { system: cyclic; symbols: "Harbor" } footer a::after { content: attr(data-token type(*)) }';
   const token = /** Builds a page whose footer link carries `value`. */ (name, value) => [name, `<html><body><footer><a href="/x" data-token="${value}">x</a></footer></body></html>`];
-  assert.deepEqual(footerReach(harborAim, marked, [token("style.html", "counter(n, Mark)"), token("name.html", "counter(mark)")]), ["style.html: footer a::after"]);
+  assert.deepEqual(footerReach(harborAim, marked, [token("style.html", "counter(n, Mark)"), token("name.html", "counter(mark)"), token("upper.html", "COUNTER(mark)")]), ["style.html: footer a::after"]);
 });
 
 /** Checks footerReach reads a `::marker`, which shows generated content on a list item, and a property name written with escapes. */

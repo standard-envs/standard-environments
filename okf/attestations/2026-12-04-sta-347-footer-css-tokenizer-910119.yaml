@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-347-footer-css-tokenizer"
+  at: "2026-12-04T01:32:11.856937Z"
+  kind: reread
+  status: pass
+  method: "Reread the public site footer paragraph against landing/tests/footer-style.mjs rewritten on @csstools/css-tokenizer tokens (tokens, written, styleRules, nestedIn, inSomeState, skipped, styleNames, call, declarations, harborValue's drawn, withAttributes, valueParts), and ran footer-style.test.mjs (19 pass) and landing-build.test.mjs (50 pass); the rest of main-vm.md was not reread."
+  details: "Added that the scanner reads CSS as CSS Syntax tokens through the @csstools/css-tokenizer devDependency, so an escaped or uppercase call such as ur\\6c(x{y) or COUNTER(n) reads as the call CSS sees, and that a counter style's system is followed only to the style named after extends."
