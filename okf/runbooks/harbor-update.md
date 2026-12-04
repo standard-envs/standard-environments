@@ -73,7 +73,10 @@ Because the base comes from the name, an upstream side branch that holds one of
 our commits does not move a base or change which `patched/*` branch is newest. A
 branch is refused by name when its name has neither form, when it does not hold
 the commit its name gives, or when no upstream branch holds that commit, since a
-base must be upstream code. `status`, `pin`, `checkout` and an `update` that starts a run fetch
+base must be upstream code. A `patched/at-` name carrying only part of its commit,
+the form `update --at` wrote before, is refused the same way and must be renamed
+with the full commit; the fork has no such branch. `status`, `pin`, `checkout`
+and an `update` that starts a run fetch
 upstream's branches and tags before they read a base, and drop each branch
 upstream deleted; `update --at` checks its commit against those branches. A
 local tag that differs from upstream's tag of the same name stops that fetch,

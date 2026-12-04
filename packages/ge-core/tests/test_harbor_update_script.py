@@ -267,7 +267,10 @@ def test_a_side_branch_holding_an_old_patch_does_not_make_its_stack_newest(
     [
         ("experiment", "declares no base"),
         ("v1.1.0", "does not stand on v1.1.0"),
-        ("at-00000000", "declares no base"),
+        (
+            "at-00000000",
+            "declares no base: name it after a vX.Y.Z tag or at-<full commit>",
+        ),
         (f"at-{'0' * 40}", f"does not stand on {'0' * 40}"),
     ],
 )

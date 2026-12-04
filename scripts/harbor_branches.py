@@ -9,6 +9,9 @@ from pathlib import Path
 
 UPSTREAM = "upstream"
 _RELEASE_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+# Review note: neither the fork nor this Mac's checkout has an `at-` branch named
+# with 8 characters (checked 2026-12-04), so that old form is not read; a stray
+# local one is refused by name and told to use the full commit.
 #: How `update --at` names a branch: `at-` and its full commit.
 _AT_COMMIT = re.compile(r"^at-([0-9a-f]{40})$")
 _GITHUB = re.compile(
@@ -92,7 +95,8 @@ def declared_base(repo: Path, name: str, ref: str) -> str:
         # Review note: a stray name stops every command on purpose. Skipping it could
         # hide the newest stack, so `pin` or `update` would quietly take an older one.
         raise UpdateError(
-            f"patched/{name} declares no base: name it after a vX.Y.Z tag or at-<sha>"
+            f"patched/{name} declares no base: name it after a vX.Y.Z tag "
+            "or at-<full commit>"
         )
     base = _run(repo, "rev-parse", "-q", "--verify", f"{declared}^{{commit}}")
     found = base.stdout.strip()
