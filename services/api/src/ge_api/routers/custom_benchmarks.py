@@ -56,6 +56,9 @@ from ge_api.schemas import (
     CustomBenchmarkOrder,
     CustomBenchmarkRead,
     CustomBenchmarkRoundsPage,
+    CustomBenchmarkTaskCountRead,
+    CustomBenchmarkTaskCountsRequest,
+    CustomBenchmarkTaskCountsResponse,
     CustomBenchmarkTaskRead,
     CustomBenchmarkWrite,
     DatasetLeaderboardProgressRead,
@@ -114,6 +117,7 @@ from ge_api.services.custom_benchmarks import (
     list_owned,
     list_published,
     load_owned,
+    member_counts,
     owned_detail,
     require_live,
     require_runnable,
@@ -512,6 +516,47 @@ async def confirm_delete_benchmark(
         failed_job_ids=result.failed_job_ids,
         remaining=result.remaining,
         outcome=result.outcome,
+    )
+
+
+@router.post(
+    "/{benchmark_id}/tasks/counts",
+    response_model=CustomBenchmarkTaskCountsResponse,
+    responses=_ERRORS,
+    summary="Viewer-scoped counts and readiness for named members",
+)
+async def list_benchmark_task_counts(
+    benchmark_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    body: CustomBenchmarkTaskCountsRequest,
+) -> CustomBenchmarkTaskCountsResponse:
+    """One batched read for a custom Tasks page's viewer facts and unrunnable ids."""
+    try:
+        facts, unrunnable = await member_counts(
+            session, principal, benchmark_id, body.task_ids
+        )
+    except CustomBenchmarkNotFound as exc:
+        raise http_error(exc) from exc
+    reads = await task_reads(
+        session, (task for _, _, _, task in facts.values()), principal=principal
+    )
+    return CustomBenchmarkTaskCountsResponse(
+        items=[
+            CustomBenchmarkTaskCountRead(
+                task_id=task_id,
+                run_count=run_count,
+                graded_trial_count=graded,
+                can_run=can_run,
+                run_readiness=read.run_readiness,
+                source_benchmark=read.source_benchmark,
+                fork_origin=read.fork_origin,
+            )
+            for (task_id, (run_count, graded, can_run, _)), read in zip(
+                facts.items(), reads, strict=True
+            )
+        ],
+        unrunnable_task_ids=unrunnable,
     )
 
 

@@ -2810,6 +2810,33 @@ class CustomBenchmarkTaskRead(BaseModel):
     task: TaskRead
 
 
+class CustomBenchmarkTaskCountsRequest(BaseModel):
+    """The visible-page member ids a custom benchmark Tasks view requests."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    task_ids: list[UUID] = Field(default_factory=list)
+
+
+class CustomBenchmarkTaskCountRead(BaseModel):
+    """One custom member's viewer-scoped counts, runnable grant, and page facts."""
+
+    task_id: UUID
+    run_count: int
+    graded_trial_count: int = Field(default=0, ge=0)
+    can_run: bool = False
+    run_readiness: RunReadinessRead | None = None
+    source_benchmark: str | None = None
+    fork_origin: ForkOriginRead | None = None
+
+
+class CustomBenchmarkTaskCountsResponse(BaseModel):
+    """Visible-page member viewer facts plus every unrunnable visible member id."""
+
+    items: list[CustomBenchmarkTaskCountRead]
+    unrunnable_task_ids: list[UUID] = Field(default_factory=list)
+
+
 class TaxonomyTermRead(BaseModel):
     """One registry term a benchmark field may name."""
 

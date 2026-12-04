@@ -8,7 +8,7 @@ import { TASK_QA_PLUGIN } from "@/components/task-qa/types";
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 
 import {
   BenchmarkDeleteConfirm,
@@ -47,6 +47,7 @@ import {
   customBenchmarkKeys,
   useBehindForksSummary,
   useCustomBenchmark,
+  useCustomBenchmarkMemberCounts,
   useCustomBenchmarkMembers,
   useMembersRefreshOnSettle,
 } from "@/data/custom-benchmarks-hooks";
@@ -68,6 +69,7 @@ import { moveTo } from "@/lib/reorder";
 import { cn, formatViewerTimestamp } from "@/lib/utils";
 
 import { BenchmarkRunLauncher, MAX_SUBSET_TASKS } from "../../../runs/benchmark-run-launcher";
+import { useZeroCustomMemberDocuments } from "@/lib/zero-reads";
 import { ZeroLeaderboardPageProvider, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { useLeaderboardSort } from "@/lib/leaderboard-sort";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
@@ -150,8 +152,24 @@ function CustomBenchmarkDetailView({
   const qaWorkspace = useRef<HTMLDivElement>(null);
   const [qaOpened, setQaOpened] = useState(view === "qa");
   if (view === "qa" && !qaOpened) setQaOpened(true);
+  const [forceRestMembers, setForceRestMembers] = useState<{ key: string; active: boolean }>({
+    key: `${identity.userId}:${benchmarkId}`,
+    active: false,
+  });
+  const memberFallbackKey = `${identity.userId}:${benchmarkId}`;
+  const membersForceRest = forceRestMembers.key === memberFallbackKey && forceRestMembers.active;
+  const triggerMembersRestFallback = useCallback(
+    /** Fall back to REST member pages when batched counts fail with a non-access error. */
+    () => setForceRestMembers({ key: memberFallbackKey, active: true }),
+    [memberFallbackKey],
+  );
   // Member pages are needed only when Tasks or the Task QA evidence picker opens.
-  const members = useCustomBenchmarkMembers(identity.userId, benchmarkId, view === "tasks" || qaOpened);
+  const members = useCustomBenchmarkMembers(
+    identity.userId,
+    benchmarkId,
+    view === "tasks" || qaOpened,
+    membersForceRest,
+  );
   // Run counts move only when a run group over this benchmark settles; members are reread
   // then, never on a timer, since a reread walks every member page.
   useMembersRefreshOnSettle(identity.userId, source, benchmarkId);
@@ -630,6 +648,8 @@ function CustomBenchmarkDetailView({
                   <MemberTable
                     benchmark={data}
                     members={members.data}
+                    fromZero={members.fromZero}
+                    onCountsFallback={triggerMembersRestFallback}
                     active={view === "tasks"}
                     editable={editable}
                     canLaunch={launchable}
@@ -680,6 +700,8 @@ function MemberTable({
   active,
   benchmark,
   members,
+  fromZero = false,
+  onCountsFallback,
   editable,
   canLaunch,
   devUserId,
@@ -691,6 +713,10 @@ function MemberTable({
   active: boolean;
   benchmark: CustomBenchmark;
   members: readonly CustomBenchmarkMember[];
+  /** True when *members* came from Zero and visible-page viewer facts come from batched counts. */
+  fromZero?: boolean;
+  /** Called when batched counts fail with a non-access error so the view falls back to REST. */
+  onCountsFallback?: () => void;
   editable: boolean;
   /** Whether the reader may select members and launch runs over them. */
   canLaunch: boolean;
@@ -767,7 +793,52 @@ function MemberTable({
   }
   const membersMoved = dirty && base.join() !== savedKey;
   const visibleTaskIds = order.slice(pageStart, pageStart + pageSize);
-  const gradedTaskIds = visibleTaskIds.filter((id) => (byId.get(id)?.gradedTrialCount ?? 0) > 0);
+  const memberCounts = useCustomBenchmarkMemberCounts(
+    devUserId,
+    benchmark.benchmarkId,
+    visibleTaskIds,
+    fromZero && visibleTaskIds.length > 0,
+  );
+  // Warm visible-page ready v1 task display projections in Zero while Tasks is shown.
+  useZeroCustomMemberDocuments(
+    benchmark.benchmarkId,
+    visibleTaskIds,
+    active && fromZero && visibleTaskIds.length > 0,
+  );
+  const countsAccessError = fromZero && memberCounts.error && accessFailure(memberCounts.error)
+    ? memberCounts.error
+    : null;
+  const countsNonAccessFailed = fromZero && memberCounts.error !== null && !countsAccessError;
+  useEffect(() => {
+    if (countsNonAccessFailed) onCountsFallback?.();
+  }, [countsNonAccessFailed, onCountsFallback]);
+  const countsById = fromZero ? memberCounts.data?.items : undefined;
+  const countsReady = !fromZero || visibleTaskIds.length === 0 || memberCounts.data !== undefined;
+  const pageRows = visibleTaskIds.flatMap((id, offset) => {
+    const member = byId.get(id);
+    if (!member) return [];
+    const fact = countsById?.get(id);
+    const task: CorpusTask = fact
+      ? {
+          ...member.task,
+          ...(fact.runReadiness !== undefined ? { runReadiness: fact.runReadiness } : {}),
+          ...(fact.sourceBenchmark !== undefined ? { sourceBenchmark: fact.sourceBenchmark } : {}),
+          ...(fact.forkOrigin !== undefined ? { forkOrigin: fact.forkOrigin } : {}),
+        }
+      : member.task;
+    return [
+      {
+        task,
+        runCount: fact ? fact.runCount : member.runCount,
+        gradedTrialCount: fact ? fact.gradedTrialCount : member.gradedTrialCount,
+        canRun: fact ? fact.canRun : member.canRun === true,
+        index: pageStart + offset,
+      },
+    ];
+  });
+  const gradedTaskIds = pageRows
+    .filter((row) => (row.gradedTrialCount ?? 0) > 0)
+    .map((row) => row.task.id);
   const graded = useGradedRunExpansion(devUserId, gradedTaskIds, visibleTaskIds, active);
   const people = usePersonNames(visibleTaskIds.flatMap((id) => byId.get(id)?.task.org ?? []));
 
@@ -827,6 +898,10 @@ function MemberTable({
     }
   }
 
+  if (countsAccessError) {
+    return <LoadError error={countsAccessError} onRetry={() => void memberCounts.refetch()} />;
+  }
+
   if (members.length === 0 && !launching) {
     // Forks cannot reach a benchmark this reader cannot edit (archived, or read-only).
     if (!editable) {
@@ -843,12 +918,10 @@ function MemberTable({
     );
   }
 
-  const pageRows = order.slice(pageStart, pageStart + pageSize).flatMap((id, offset) => {
-    const member = byId.get(id);
-    return member ? [{ task: member.task, runCount: member.runCount, gradedTrialCount: member.gradedTrialCount, canRun: member.canRun === true, index: pageStart + offset }] : [];
-  });
+  const unrunnableSet = new Set(fromZero ? (memberCounts.data?.unrunnableTaskIds ?? []) : []);
   // A blocked member cannot run, so selecting every runnable task is a subset launch (capped) and the header toggles over the runnable ids only.
   const runnableIds = order.filter((id) => {
+    if (unrunnableSet.has(id)) return false;
     const row = byId.get(id);
     return !row || isSelectable(row.task);
   });
@@ -991,7 +1064,7 @@ function MemberTable({
                     label: "Select every task",
                     checked: allRunnableSelected,
                     indeterminate: selected.size > 0 && !allRunnableSelected,
-                    disabled: (runnableIds.length === 0 && selected.size === 0) || headerCannotFit,
+                    disabled: !countsReady || (runnableIds.length === 0 && selected.size === 0) || headerCannotFit,
                     title: headerCannotFit
                       ? `Selecting every runnable task would exceed the ${MAX_SUBSET_TASKS}-task subset limit.`
                       : undefined,

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
-import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts, useZeroCampaignCards, useZeroCampaignTasks, useZeroCanonicalMemberPage, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints, useZeroPluginCards, useZeroPluginPicks, useZeroPluginSettings, useZeroPluginRoleSettings, useZeroPluginSources } from "./zero-reads";
+import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts, useZeroCampaignCards, useZeroCampaignTasks, useZeroCanonicalMemberPage, useZeroCustomMemberDocuments, useZeroCustomMemberList, useZeroCustomMemberPage, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints, useZeroPluginCards, useZeroPluginPicks, useZeroPluginSettings, useZeroPluginRoleSettings, useZeroPluginSources } from "./zero-reads";
 import { connectTo, openRows, pickRow, resetSync, runRow, sync } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
@@ -963,4 +963,97 @@ it("offers REST for an initially missing source snapshot, decodes checks, and wi
   expect(screen.getByTestId("sources")).toHaveTextContent("zeroReadRevokedAt");
   expect(screen.getByTestId("sources")).not.toHaveTextContent("sender@example.com");
   expect(request).toHaveBeenCalledTimes(1);
+});
+
+it("composes a custom benchmark member page from the count and keyset window", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
+  /** Render one custom member page result. */
+  function Probe() {
+    const page = useZeroCustomMemberPage({ benchmarkId: "11111111-1111-4111-8111-111111111111", limit: 2 }, true);
+    return <span data-testid="custom-members">{JSON.stringify(page)}</span>;
+  }
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(2));
+  expect(sync.queries[0]).toEqual({ customMemberCount: { benchmarkId: "11111111-1111-4111-8111-111111111111", limit: 2 } });
+  expect(sync.queries[1]).toEqual({ customMembers: { benchmarkId: "11111111-1111-4111-8111-111111111111", limit: 2 } });
+  act(() => sync.listeners[0](3, "complete"));
+  act(() => sync.listeners[1]([
+    { ordinal: 0, taskId: "a", name: "alpha" },
+    { ordinal: 1, taskId: "b", name: "beta" },
+    { ordinal: 2, taskId: "c", name: "gamma" },
+  ], "complete"));
+  await waitFor(() => expect(screen.getByTestId("custom-members")).toHaveTextContent('"total":3'));
+  expect(screen.getByTestId("custom-members")).toHaveTextContent('"next":1');
+  expect(screen.getByTestId("custom-members")).not.toHaveTextContent('"taskId":"c"');
+});
+
+it("chains 500-row custom member keyset windows without capping large benchmarks", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
+  // The server query applies limit + 1 (501 rows) as the lookahead for a next window.
+  const firstWindow = Array.from({ length: 501 }, (_, ordinal) => ({ ordinal, taskId: `t-${ordinal}`, tags: [], appSlugs: [] }));
+  const secondWindow = [{ ordinal: 500, taskId: "t-500", tags: [], appSlugs: [] }, { ordinal: 501, taskId: "t-501", tags: [], appSlugs: [] }];
+  /** Render the chained member count and last member id. */
+  function Probe() {
+    const list = useZeroCustomMemberList("11111111-1111-4111-8111-111111111111", true);
+    const label = list === ZERO_PENDING ? "pending" : list === undefined ? "rest" : "items" in list ? `${list.total}:${list.items.length}:${list.items.at(-1)?.taskId}` : "revoked";
+    return <span data-testid="custom-list">{label}</span>;
+  }
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(2));
+  act(() => sync.listeners[0](502, "complete"));
+  act(() => sync.listeners[1](firstWindow, "complete"));
+  // Still pending until the chained second window completes.
+  expect(screen.getByTestId("custom-list")).toHaveTextContent("pending");
+  await waitFor(() => expect(sync.listeners).toHaveLength(3));
+  expect(sync.queries[2]).toEqual({ customMembers: { benchmarkId: "11111111-1111-4111-8111-111111111111", after: 499, limit: 500 } });
+  act(() => sync.listeners[2](secondWindow, "complete"));
+  await waitFor(() => expect(screen.getByTestId("custom-list")).toHaveTextContent("502:502:t-501"));
+});
+
+it("keeps a complete chained custom member list when the next window fires synchronously from cache", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
+  const firstWindow = Array.from({ length: 501 }, (_, ordinal) => ({ ordinal, taskId: `t-${ordinal}`, tags: [], appSlugs: [] }));
+  const secondWindow = [{ ordinal: 500, taskId: "t-500", tags: [], appSlugs: [] }, { ordinal: 501, taskId: "t-501", tags: [], appSlugs: [] }];
+  const originalPush = sync.listeners.push.bind(sync.listeners);
+  const pushSpy = vi.spyOn(sync.listeners, "push").mockImplementation((...items) => {
+    const length = originalPush(...items);
+    // Deliver window 2 synchronously upon listener registration, matching a warm local replica.
+    if (length === 3) items[0](secondWindow, "complete");
+    return length;
+  });
+  /** Render the chained member count and last member id. */
+  function Probe() {
+    const list = useZeroCustomMemberList("11111111-1111-4111-8111-111111111111", true);
+    const label = list === ZERO_PENDING ? "pending" : list === undefined ? "rest" : "items" in list ? `${list.total}:${list.items.length}:${list.items.at(-1)?.taskId}` : "revoked";
+    return <span data-testid="custom-list-sync">{label}</span>;
+  }
+  try {
+    render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.listeners).toHaveLength(2));
+    act(() => sync.listeners[0](502, "complete"));
+    act(() => sync.listeners[1](firstWindow, "complete"));
+    await waitFor(() => expect(screen.getByTestId("custom-list-sync")).toHaveTextContent("502:502:t-501"));
+  } finally {
+    pushSpy.mockRestore();
+  }
+});
+
+it("warms visible custom member task documents only for non-empty task id lists", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
+  /** Render the warmed document count for the visible page ids. */
+  function Probe({ taskIds }: { taskIds: string[] }) {
+    const docs = useZeroCustomMemberDocuments("11111111-1111-4111-8111-111111111111", taskIds, true);
+    return <span data-testid="docs">{Array.isArray(docs) ? String(docs.length) : docs === ZERO_PENDING ? "pending" : "rest"}</span>;
+  }
+  const view = render(<ZeroReadProvider><Probe taskIds={[]} /></ZeroReadProvider>);
+  expect(sync.queries).toHaveLength(0);
+  view.rerender(<ZeroReadProvider><Probe taskIds={["t1", "t2"]} /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  expect(sync.queries[0]).toEqual({ customMemberDocuments: { benchmarkId: "11111111-1111-4111-8111-111111111111", taskIds: ["t1", "t2"] } });
+  act(() => sync.listeners[0]([{ taskId: "t1", ordinal: 0, tags: [], appSlugs: [], document: { taskId: "t1", projectorVersion: 1, state: "ready", payload: {} } }], "complete"));
+  expect(screen.getByTestId("docs")).toHaveTextContent("1");
 });

@@ -3,6 +3,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
+import { ZERO_PENDING } from "@/lib/zero-connection";
+import { isZeroRevoked, useZeroCustomMemberPage } from "@/lib/zero-reads";
 import {
   fetchCustomBenchmark,
   fetchCustomBenchmarks,
@@ -549,6 +551,7 @@ function RevisionCard({
   );
   const [tasks, setTasks] = useState<string[]>([]);
   const [taskOffset, setTaskOffset] = useState(0);
+  const [taskCursors, setTaskCursors] = useState<readonly (number | undefined)[]>([undefined]);
   const taskPageSize = 100;
   const [busy, setBusy] = useState(false);
   const [revising, setRevising] = useState(false);
@@ -586,13 +589,47 @@ function RevisionCard({
   );
   const selectedBenchmark = eligibleBenchmarks?.some((item) => item.benchmarkId === evaluationBenchmark)
     ? evaluationBenchmark : "";
-  const members = useQuery({
+  const pickerEnabled = ready && !!selectedBenchmark && !revision.experiment;
+  const pageIndex = Math.floor(taskOffset / taskPageSize);
+  const pageCursor = taskCursors[pageIndex];
+  const hasZeroCursor = pageIndex === 0 || pageCursor !== undefined;
+  const zeroMembers = useZeroCustomMemberPage(
+    selectedBenchmark && hasZeroCursor
+      ? { benchmarkId: selectedBenchmark, after: pageCursor, limit: taskPageSize }
+      : undefined,
+    pickerEnabled && hasZeroCursor,
+  );
+  const zeroMemberPage =
+    zeroMembers !== undefined && zeroMembers !== ZERO_PENDING && !isZeroRevoked(zeroMembers)
+      ? zeroMembers
+      : undefined;
+  const zeroMembersPending = zeroMembers === ZERO_PENDING;
+  const restMembers = useQuery({
     queryKey: ["refinement-eval-tasks", base, selectedBenchmark, taskOffset],
-    enabled: ready && !!selectedBenchmark && !revision.experiment,
+    enabled: pickerEnabled && (zeroMembers === undefined || isZeroRevoked(zeroMembers)),
     queryFn: ({ signal }) => fetchCustomBenchmarkMembers(
       selectedBenchmark, { offset: taskOffset, limit: taskPageSize }, signal,
     ),
   });
+  const members = zeroMemberPage !== undefined
+    ? {
+        data: {
+          items: zeroMemberPage.items.map((row) => ({ task: { id: row.taskId, name: row.name } })),
+          total: zeroMemberPage.total,
+          next: zeroMemberPage.next,
+        },
+        isFetching: false,
+        error: null as Error | null,
+      }
+    : zeroMembersPending
+      ? { data: undefined, isFetching: true, error: null as Error | null }
+      : {
+          data: restMembers.data
+            ? { items: restMembers.data.items, total: restMembers.data.total, next: null as number | null }
+            : undefined,
+          isFetching: restMembers.isFetching,
+          error: restMembers.error,
+        };
 
   /** Read the revision again after a storage failure hid its retained artifacts. */
   async function retryArtifacts() {
@@ -786,6 +823,7 @@ function RevisionCard({
                 setEvaluationBenchmark(event.target.value);
                 setTasks([]);
                 setTaskOffset(0);
+                setTaskCursors([undefined]);
               }}
             >
               <option value="">Choose evaluation tasks</option>
@@ -825,8 +863,16 @@ function RevisionCard({
               </button>
               <span>{tasks.length} / 200 selected · Page {Math.floor(taskOffset / taskPageSize) + 1}</span>
               <button className="button-secondary"
-                disabled={members.isFetching || !members.data || taskOffset + taskPageSize >= members.data.total}
-                onClick={() => setTaskOffset((offset) => offset + taskPageSize)}>
+                disabled={members.isFetching || !members.data || (zeroMemberPage !== undefined ? zeroMemberPage.next === null : taskOffset + taskPageSize >= members.data.total)}
+                onClick={() => {
+                  const nextCursor = members.data?.next ?? undefined;
+                  setTaskCursors((current) => {
+                    const next = [...current.slice(0, pageIndex + 1)];
+                    next[pageIndex + 1] = nextCursor;
+                    return next;
+                  });
+                  setTaskOffset((offset) => offset + taskPageSize);
+                }}>
                 Next tasks
               </button>
             </div>

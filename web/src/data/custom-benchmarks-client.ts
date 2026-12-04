@@ -1,10 +1,10 @@
 import { z } from "zod";
 
-import type { BehindFork, ForkUpdatePlan, TaskState } from "@/contracts";
+import type { BehindFork, ForkOrigin, ForkUpdatePlan, TaskState } from "@/contracts";
 import { API_BASE_URL } from "@/lib/api-base";
 
-import { requestErrorDetail, taskReadWireSchema } from "./client";
-import { corpusTaskFromWire, type CorpusTask } from "./dataset-client";
+import { forkOriginFromWire, requestErrorDetail, taskReadWireSchema } from "./client";
+import { corpusTaskFromWire, type CorpusTask, type RunReadiness } from "./dataset-client";
 import { normalizeTaxonomyRegistry, taxonomyWireSchema, type TaxonomyAxis, type TaxonomyRegistry } from "./taxonomy-registry";
 
 /** Tasks per `POST /forks`; the server caps a request at 50. */
@@ -403,6 +403,79 @@ export async function fetchCustomBenchmarkMembers(
     total: wire.total,
     limit: wire.limit,
     offset: wire.offset,
+  };
+}
+
+/** One visible custom member's viewer-scoped counts, runnable grant, and page facts. */
+export interface CustomBenchmarkTaskCount {
+  readonly taskId: string;
+  readonly runCount: number;
+  readonly gradedTrialCount: number;
+  readonly canRun: boolean;
+  readonly runReadiness?: RunReadiness;
+  readonly sourceBenchmark?: string | null;
+  readonly forkOrigin?: ForkOrigin | null;
+}
+
+/** Visible-page viewer facts plus all unrunnable member task ids on the benchmark. */
+export interface CustomBenchmarkTaskCounts {
+  readonly items: ReadonlyMap<string, CustomBenchmarkTaskCount>;
+  readonly unrunnableTaskIds: readonly string[];
+}
+
+const memberCountsWireSchema = z.object({
+  items: z.array(
+    z.object({
+      task_id: z.string().uuid(),
+      run_count: z.number().int().nonnegative(),
+      graded_trial_count: z.number().int().nonnegative(),
+      can_run: z.boolean(),
+      run_readiness: z
+        .object({
+          runnable: z.boolean(),
+          admission: z.string(),
+          reason: z.string().nullable(),
+        })
+        .nullable()
+        .optional(),
+      source_benchmark: z.string().nullable().optional(),
+      fork_origin: taskReadWireSchema.shape.fork_origin.optional(),
+    }),
+  ),
+  unrunnable_task_ids: z.array(z.string().uuid()).default([]),
+});
+
+/** Fetch batched viewer facts for one visible custom member page and unrunnable ids. */
+export async function fetchCustomBenchmarkTaskCounts(
+  benchmarkId: string,
+  taskIds: readonly string[],
+  signal?: AbortSignal,
+): Promise<CustomBenchmarkTaskCounts> {
+  const wire = memberCountsWireSchema.parse(
+    await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/tasks/counts`, {
+      method: "POST",
+      body: JSON.stringify({ task_ids: [...taskIds] }),
+      signal,
+    }),
+  );
+  return {
+    items: new Map(
+      wire.items.map((row) => [
+        row.task_id,
+        {
+          taskId: row.task_id,
+          runCount: row.run_count,
+          gradedTrialCount: row.graded_trial_count,
+          canRun: row.can_run,
+          runReadiness: row.run_readiness ?? undefined,
+          sourceBenchmark: row.source_benchmark ?? null,
+          forkOrigin: row.fork_origin
+            ? forkOriginFromWire(row.fork_origin as Parameters<typeof forkOriginFromWire>[0])
+            : null,
+        },
+      ]),
+    ),
+    unrunnableTaskIds: wire.unrunnable_task_ids,
   };
 }
 

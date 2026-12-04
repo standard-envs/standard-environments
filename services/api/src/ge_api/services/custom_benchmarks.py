@@ -1039,6 +1039,39 @@ async def list_members(
     )
 
 
+async def member_counts(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID,
+    task_ids: Sequence[UUID],
+) -> tuple[dict[UUID, tuple[int, int, bool, Task]], list[UUID]]:
+    """Viewer-scoped counts and `runnable_to` grant for named members, plus every
+    visible member id whose readiness currently blocks a launch."""
+    await load_owned(session, principal, benchmark_id, edit=False)
+    rows = (
+        await session.execute(
+            member_rows_query(benchmark_id, principal).add_columns(
+                runnable_to(principal)
+            )
+        )
+    ).all()
+    all_tasks = [task for _, task, _ in rows]
+    readiness = await run_readiness(session, all_tasks)
+    unrunnable = [
+        task.task_id for task in all_tasks if not readiness[task.task_id].runnable
+    ]
+    wanted = set(task_ids)
+    page_rows = [
+        (task, bool(can_run)) for _, task, can_run in rows if task.task_id in wanted
+    ]
+    counts = await graded_counts(session, principal, (task for task, _ in page_rows))
+    facts = {
+        task.task_id: (*counts.get((task.org, task.name), (0, 0)), can_run, task)
+        for task, can_run in page_rows
+    }
+    return facts, unrunnable
+
+
 async def _owned_versions(
     session: AsyncSession, owner_id: str, references: Sequence[tuple[UUID, str]]
 ) -> list[Task]:

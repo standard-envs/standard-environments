@@ -946,6 +946,190 @@ export function useZeroCanonicalMemberPage(query: ZeroCanonicalMemberQuery | und
   const result = Array.isArray(answer) ? answer[0] ?? ZERO_PENDING : answer;
   return useZeroPendingDeadline(result, deadlineKey, false, "canonicalBenchmarks.tasks");
 }
+/** One custom benchmark member row replicated in `custom_benchmark_task_members`. */
+export type ZeroCustomMember = {
+  benchmarkId: string; ordinal: number; taskId: string; taskDigest: string; contributorId: string;
+  org: string; name: string; title: string; domain?: string | null; category?: string | null;
+  difficulty?: string | null; tags: readonly string[]; appSlugs: readonly string[];
+  primaryDomainKey?: string | null; primaryCapabilityKey?: string | null; visibility: string;
+  provenance: string; state: string; version: number; digest: string;
+  forkedFromDigest?: string | null; createdAt: number;
+};
+/** One custom member row with its ready v1 task display document. */
+export type ZeroCustomMemberDocumentRow = ZeroCustomMember & {
+  document?: Row<Schema["tables"]["taskDisplay"]> | null;
+};
+/** One complete custom benchmark member page, with its exact total and next ordinal cursor. */
+export type ZeroCustomMemberPage = { items: ZeroCustomMember[]; total: number; next: number | null };
+/** The complete ordered member list of one custom benchmark, composed from keyset replica windows. */
+export type ZeroCustomMemberList = { items: ZeroCustomMember[]; total: number };
+/** A keyset page request for one custom benchmark's members. */
+export type ZeroCustomMemberQuery = { benchmarkId: string; after?: number; limit: number };
+/** Open one custom benchmark's count and keyset member window as a single atomic view. */
+function openCustomMemberPage(zero: Zero<Schema>, key: string): FileView {
+  const query = JSON.parse(key) as ZeroCustomMemberQuery;
+  const countView = zero.materialize(queries.customBenchmarks.memberCount(query), { ttl: 60 }) as FileView;
+  const rowsView = zero.materialize(queries.customBenchmarks.members(query), { ttl: 60 }) as FileView;
+  let total: number | undefined;
+  let rows: ZeroCustomMember[] | undefined;
+  return {
+    /** Publish only once both the count and the member window are complete. */
+    addListener(listener) {
+      const emit = /** Share the composed custom member page. */ () => {
+        if (total === undefined || rows === undefined) { listener([], "unknown"); return; }
+        const items = rows.slice(0, query.limit);
+        const next = items.length > 0 && rows.length > query.limit ? items[items.length - 1].ordinal : null;
+        listener([{ items, total, next }], "complete");
+      };
+      const stopCount = countView.addListener(/** Take the visible member count. */ (value, resultType) => {
+        total = resultType === "complete" && typeof value === "number" ? value : undefined;
+        emit();
+      });
+      const stopRows = rowsView.addListener(/** Take the keyset member window. */ (value, resultType) => {
+        rows = resultType === "complete" && Array.isArray(value) ? value as ZeroCustomMember[] : undefined;
+        emit();
+      });
+      return /** Unsubscribe both views. */ () => { stopCount(); stopRows(); };
+    },
+    /** Release both views. */
+    destroy() { countView.destroy(); rowsView.destroy(); },
+  };
+}
+/** Copy custom member page arrays into plain arrays before the view updates. */
+const pickCustomMemberPage = (page: ZeroCustomMemberPage): ZeroCustomMemberPage => ({
+  ...page,
+  items: page.items.map(/** Clone mutable tag and appSlug lists. */ (row) => ({
+    ...row, tags: [...(row.tags ?? [])], appSlugs: [...(row.appSlugs ?? [])],
+  })),
+});
+/** One keyset custom benchmark member page from Zero, falling back to REST when absent. */
+export function useZeroCustomMemberPage(
+  query: ZeroCustomMemberQuery | undefined,
+  enabled: boolean,
+): ZeroCustomMemberPage | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  const key = query === undefined ? undefined : JSON.stringify(query);
+  const deadlineKey = useDeadlineKey(key);
+  const { answer } = useZeroRowsAnswer(key, deadlineKey, openCustomMemberPage, pickCustomMemberPage, enabled, {
+    emptyIsAnswer: true, fallbackOnDisconnect: true, read: "customBenchmarks.members",
+  });
+  const result = Array.isArray(answer) ? answer[0] ?? ZERO_PENDING : answer;
+  return useZeroPendingDeadline(result, deadlineKey, false, "customBenchmarks.members");
+}
+/** Chain 500-row keyset windows over the local replica so full-order editing makes zero REST walks. */
+function openCustomMemberList(zero: Zero<Schema>, benchmarkId: string): FileView {
+  const WINDOW = 500;
+  const countView = zero.materialize(queries.customBenchmarks.memberCount({ benchmarkId }), { ttl: 60 }) as FileView;
+  type PageSlot = { after: number | undefined; view: FileView; stop?: () => void; rows: ZeroCustomMember[] | undefined };
+  const slots: PageSlot[] = [];
+  let total: number | undefined;
+  let activeListener: ((value: unknown, resultType: string) => void) | null = null;
+  /** Tear down trailing keyset windows from *start* onward. */
+  const dropFrom = (start: number) => {
+    for (let i = slots.length - 1; i >= start; i -= 1) {
+      slots[i].stop?.();
+      slots[i].view.destroy();
+      slots.pop();
+    }
+  };
+  /** Emit only when the total and every chained window settle consistently. */
+  const emit = () => {
+    if (!activeListener) return;
+    if (total === undefined || slots.length === 0) { activeListener([], "unknown"); return; }
+    const collected: ZeroCustomMember[] = [];
+    for (let i = 0; i < slots.length; i += 1) {
+      const rows = slots[i].rows;
+      if (rows === undefined) { activeListener([], "unknown"); return; }
+      const pageItems = rows.slice(0, WINDOW);
+      collected.push(...pageItems);
+      if (rows.length > WINDOW) {
+        const nextAfter = pageItems[pageItems.length - 1]?.ordinal;
+        if (nextAfter === undefined) { activeListener([], "unknown"); return; }
+        if (slots[i + 1]?.after !== nextAfter) {
+          dropFrom(i + 1);
+          activeListener([], "unknown");
+          openSlot(i + 1, nextAfter);
+          return;
+        }
+      } else {
+        if (slots.length > i + 1) dropFrom(i + 1);
+      }
+    }
+    if (collected.length !== total) { activeListener([], "unknown"); return; }
+    activeListener([{ items: collected, total }], "complete");
+  };
+  /** Materialize window *index* starting after *after*. */
+  const openSlot = (index: number, after: number | undefined) => {
+    const query = after === undefined ? { benchmarkId, limit: WINDOW } : { benchmarkId, after, limit: WINDOW };
+    const slot: PageSlot = { after, view: zero.materialize(queries.customBenchmarks.members(query), { ttl: 60 }) as FileView, rows: undefined };
+    slots[index] = slot;
+    slot.stop = slot.view.addListener(/** Store this window's rows and re-check completeness. */ (value, resultType) => {
+      slot.rows = resultType === "complete" && Array.isArray(value) ? value as ZeroCustomMember[] : undefined;
+      emit();
+    });
+  };
+  return {
+    /** Subscribe to the total and first window, expanding on demand past 500 members. */
+    addListener(listener) {
+      activeListener = listener;
+      const stopCount = countView.addListener(/** Take the visible member total. */ (value, resultType) => {
+        total = resultType === "complete" && typeof value === "number" ? value : undefined;
+        emit();
+      });
+      openSlot(0, undefined);
+      return /** Unsubscribe the total and every open keyset window. */ () => {
+        activeListener = null;
+        stopCount();
+        dropFrom(0);
+      };
+    },
+    /** Destroy the total view and all open keyset windows. */
+    destroy() {
+      activeListener = null;
+      dropFrom(0);
+      countView.destroy();
+    },
+  };
+}
+/** Copy chained custom member list arrays into plain arrays. */
+const pickCustomMemberList = (list: ZeroCustomMemberList): ZeroCustomMemberList => ({
+  total: list.total,
+  items: list.items.map(/** Clone mutable tag and appSlug lists. */ (row) => ({
+    ...row, tags: [...(row.tags ?? [])], appSlugs: [...(row.appSlugs ?? [])],
+  })),
+});
+/** Every visible member of one custom benchmark in ordinal order from Zero. */
+export function useZeroCustomMemberList(
+  benchmarkId: string | undefined,
+  enabled: boolean,
+): ZeroCustomMemberList | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  const deadlineKey = useDeadlineKey(benchmarkId);
+  const { answer } = useZeroRowsAnswer(benchmarkId, deadlineKey, openCustomMemberList, pickCustomMemberList, enabled, {
+    emptyIsAnswer: true, fallbackOnDisconnect: true, read: "customBenchmarks.members",
+  });
+  const result = Array.isArray(answer) ? answer[0] ?? ZERO_PENDING : answer;
+  return useZeroPendingDeadline(result, deadlineKey, false, "customBenchmarks.members");
+}
+/** Open visible-page custom member task documents in the local Zero replica. */
+function openCustomMemberDocuments(zero: Zero<Schema>, key: string): FileView {
+  const query = JSON.parse(key) as { benchmarkId: string; taskIds: string[] };
+  return zero.materialize(queries.customBenchmarks.memberDocuments(query), { ttl: 60 }) as FileView;
+}
+/** Clone a member document row before the view updates. */
+const pickCustomMemberDocument = (row: ZeroCustomMemberDocumentRow): ZeroCustomMemberDocumentRow => ({
+  ...row, tags: [...(row.tags ?? [])], appSlugs: [...(row.appSlugs ?? [])],
+});
+/** Sync visible-page custom member task documents (`state = 'ready'`, v1) through Zero. */
+export function useZeroCustomMemberDocuments(
+  benchmarkId: string | undefined,
+  taskIds: readonly string[],
+  enabled: boolean,
+): ZeroCustomMemberDocumentRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  const key = benchmarkId && taskIds.length > 0 ? JSON.stringify({ benchmarkId, taskIds }) : undefined;
+  return useZeroRows<ZeroCustomMemberDocumentRow>(
+    key, openCustomMemberDocuments, pickCustomMemberDocument, enabled && key !== undefined,
+    { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "customBenchmarks.memberDocuments" },
+  );
+}
 /** Open the shared published benchmark list in the replica. */
 const openCommunityBenchmarks = (zero: Zero<Schema>) => zero.materialize(queries.customBenchmarks.community({}), { ttl: 60 }) as FileView;
 /** Copy the related viewer rows while the replica view is live. */

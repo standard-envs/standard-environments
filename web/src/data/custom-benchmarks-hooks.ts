@@ -7,7 +7,14 @@ import { benchmarkFlags, isAdminRole } from "../../../services/zero/src/benchmar
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { isZeroRevoked, useZeroCommunityBenchmarks, useZeroCustomBenchmark, type ZeroCustomBenchmark } from "@/lib/zero-reads";
+import {
+  isZeroRevoked,
+  useZeroCommunityBenchmarks,
+  useZeroCustomBenchmark,
+  useZeroCustomMemberList,
+  type ZeroCustomBenchmark,
+  type ZeroCustomMember,
+} from "@/lib/zero-reads";
 
 import { behindForksKeys, useBehindForksSummary } from "./behind-forks-hooks";
 import { communitySearchTooLongError, normalizeCommunitySearch } from "./community-search";
@@ -15,11 +22,13 @@ import {
   fetchCommunityBenchmarks,
   fetchCustomBenchmark,
   fetchCustomBenchmarkMembers,
+  fetchCustomBenchmarkTaskCounts,
   fetchCustomBenchmarks,
   fetchSharedCustomBenchmarks,
   type CommunityFilters,
   type CustomBenchmark,
   type CustomBenchmarkMember,
+  type CustomBenchmarkTaskCounts,
 } from "./custom-benchmarks-client";
 import { fetchCustomBenchmarkRounds } from "./custom-benchmark-rounds-client";
 import { usePersonNames } from "./person-names-hooks";
@@ -36,6 +45,10 @@ export const customBenchmarkKeys = {
   detail: (devUserId: string, benchmarkId: string) => ["custom-benchmarks", devUserId, benchmarkId] as const,
   members: (devUserId: string, benchmarkId: string) =>
     ["custom-benchmarks", devUserId, benchmarkId, "members"] as const,
+  memberCounts: (devUserId: string, benchmarkId: string) =>
+    ["custom-benchmarks", devUserId, benchmarkId, "member-counts"] as const,
+  memberCountsForPage: (devUserId: string, benchmarkId: string, taskIds: readonly string[]) =>
+    ["custom-benchmarks", devUserId, benchmarkId, "member-counts", ...taskIds] as const,
   behindForks: behindForksKeys.list,
   behindForksSummary: behindForksKeys.summary,
   rounds: (devUserId: string, benchmarkId: string) =>
@@ -850,15 +863,56 @@ export function useCustomBenchmark(devUserId: string, benchmarkId: string, readE
 
 export { useBehindForksSummary };
 
-/** Every member, paged through: saving an order posts the full list. */
+/** Map one replicated custom member row into the `CustomBenchmarkMember` UI shape. */
+export function customMemberFromZero(row: ZeroCustomMember): CustomBenchmarkMember {
+  return {
+    ordinal: row.ordinal,
+    runCount: 0,
+    gradedTrialCount: undefined,
+    canRun: false,
+    task: {
+      id: row.taskId,
+      org: row.org,
+      name: row.name,
+      title: row.title,
+      domain: row.domain ?? null,
+      category: row.category ?? null,
+      difficulty: row.difficulty ?? null,
+      state: row.state as CustomBenchmarkMember["task"]["state"],
+      version: row.version,
+      digest: row.digest,
+      tags: row.tags,
+      appSlugs: row.appSlugs,
+      createdAt: new Date(row.createdAt).toISOString(),
+      provenance: row.provenance as CustomBenchmarkMember["task"]["provenance"],
+      primaryDomainKey: row.primaryDomainKey ?? null,
+      primaryCapabilityKey: row.primaryCapabilityKey ?? null,
+      visibility: row.visibility as CustomBenchmarkMember["task"]["visibility"],
+      contributorId: row.contributorId,
+      isFork: row.forkedFromDigest !== null && row.forkedFromDigest !== undefined,
+      sourceBenchmark: null,
+      forkOrigin: null,
+    },
+  };
+}
+
+/** Every member in saved order from Zero when live, falling back to REST page walks. */
 export function useCustomBenchmarkMembers(
   devUserId: string,
   benchmarkId: string,
   enabled = true,
+  forceRest = false,
 ) {
-  return useQuery({
+  const zero = useZeroCustomMemberList(benchmarkId, enabled && !forceRest);
+  const zeroList =
+    !forceRest && zero !== undefined && zero !== ZERO_PENDING && !isZeroRevoked(zero)
+      ? zero
+      : undefined;
+  const zeroPending = !forceRest && zero === ZERO_PENDING;
+  const restEnabled = enabled && (forceRest || zero === undefined || isZeroRevoked(zero));
+  const rest = useQuery({
     queryKey: customBenchmarkKeys.members(devUserId, benchmarkId),
-    enabled,
+    enabled: restEnabled,
     queryFn: async ({ signal }) => {
       const members: CustomBenchmarkMember[] = [];
       for (;;) {
@@ -871,6 +925,46 @@ export function useCustomBenchmarkMembers(
         if (page.items.length === 0 || members.length >= page.total) return members;
       }
     },
+  });
+  const zeroMembers = useMemo(
+    /** Map replicated Zero member rows into `CustomBenchmarkMember` objects. */
+    () => (zeroList === undefined ? undefined : zeroList.items.map(customMemberFromZero)),
+    [zeroList],
+  );
+  if (zeroMembers !== undefined) {
+    return {
+      ...rest,
+      data: zeroMembers,
+      error: null,
+      isPending: false,
+      isFetching: false,
+      fromZero: true as const,
+    };
+  }
+  if (zeroPending) {
+    return {
+      ...rest,
+      data: undefined,
+      error: null,
+      isPending: true,
+      isFetching: true,
+      fromZero: false as const,
+    };
+  }
+  return { ...rest, fromZero: false as const };
+}
+
+/** Batched viewer facts for the visible custom member page plus off-page unrunnable ids. */
+export function useCustomBenchmarkMemberCounts(
+  devUserId: string,
+  benchmarkId: string,
+  taskIds: readonly string[],
+  enabled = true,
+) {
+  return useQuery<CustomBenchmarkTaskCounts>({
+    queryKey: customBenchmarkKeys.memberCountsForPage(devUserId, benchmarkId, taskIds),
+    enabled: enabled && taskIds.length > 0,
+    queryFn: ({ signal }) => fetchCustomBenchmarkTaskCounts(benchmarkId, taskIds, signal),
   });
 }
 
@@ -895,6 +989,7 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
   const refresh = useCallback(() => {
     const filters: QueryFilters[] = [
       { queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) },
+      { queryKey: customBenchmarkKeys.memberCounts(devUserId, benchmarkId) },
       { queryKey: customBenchmarkKeys.members(devUserId, benchmarkId), exact: true },
       { queryKey: customBenchmarkKeys.rounds(devUserId, benchmarkId), exact: true },
     ];
