@@ -1,0 +1,628 @@
+"""Sandboxed per-lane native trace conversion to D4-masked native and ATIF copies."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import codecs
+import io
+import json
+import logging
+import os
+import shutil
+import stat
+import sys
+import tempfile
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path, PurePosixPath
+from typing import Any
+from uuid import UUID, uuid4
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from ge_core import plugin_atif
+from ge_core.file_scrub import READ_BYTES, scrubbed_text_chunks
+from ge_core.gcp_batch.objects import NamedObjectStore
+from ge_core.layer_manifest import LayerEntry, decode_layer_manifest
+from ge_core.pinned_clis import PluginRun
+from ge_core.plugin_atif import AtifLimitExceeded
+from ge_core.plugin_exec import (
+    SANDBOX_PATH,
+    Launcher,
+    harbor_conversion,
+    sandbox_launcher,
+    sandboxed,
+)
+from ge_core.ports.storage import ObjectStorage
+from ge_core.scrubber import scrub
+from ge_core.trace_layout import (
+    MAX_CODEX_META_LINE_BYTES,
+    TraceGroupLayout,
+    TraceLayoutError,
+    codex_thread_links,
+    validate_trace_group_paths,
+)
+
+logger = logging.getLogger(__name__)
+
+#: Environment variable carrying a JSON `TraceConvertOrder` into `ge-plugin-run`.
+TRACE_CONVERT_ORDER_ENV = "GE_TRACE_CONVERT_ORDER"
+#: Sandbox-writable root under `/work` (matches `plugin_exec.WORK_DIR`).
+WORK_DIR = Path("/work/trace-convert")
+
+
+def trace_conversion_workflow_id(group_id: UUID | str) -> str:
+    """Deterministic Temporal workflow ID for one trace group's conversion."""
+    return f"trace-conversion-{group_id}"
+
+
+def result_name(group_id: UUID | str) -> str:
+    """Named-store object path holding one conversion's `TraceConvertResult` JSON."""
+    return f"trace-conversions/{group_id}/result.json"
+
+
+class TraceConvertOrder(BaseModel):
+    """Input payload passed to `ge-plugin-run` to convert one uploaded trace group."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    group_id: UUID
+    source: str
+    upload_manifest_digest: str
+    lead_path: str | None = None
+    cas_bucket: str
+    cas_project: str
+
+
+class ConvertedLane(BaseModel):
+    """One converted lane's masked CAS addresses, tree link, and ATIF summary."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    lane_id: UUID
+    parent_lane_id: UUID | None = None
+    agent_id: str | None = None
+    harness: str
+    native_digest: str
+    atif_digest: str | None = None
+    event_count: int = 0
+    started_at: datetime | None = None
+    ended_at: datetime | None = None
+    depth: int = 0
+
+
+class TraceConvertResult(BaseModel):
+    """Outcome written by the trusted parent and filed by `trace_conversion_finish`."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    ok: bool
+    lanes: list[ConvertedLane] = Field(default_factory=list)
+    error: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _PlannedLane:
+    """One validated lane scheduled for isolated sandbox conversion."""
+
+    index: int
+    lane_id: UUID
+    parent_lane_id: UUID | None
+    agent_id: str | None
+    harness: str
+    depth: int
+    path: str
+    digest: str
+    size: int
+
+
+def _read_regular_file(path: Path) -> bytes:
+    """Read *path* using `O_NOFOLLOW` and require a regular file."""
+    flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(path, flags), "rb") as incoming:
+        if not stat.S_ISREG(os.fstat(incoming.fileno()).st_mode):
+            raise ValueError(f"sandbox output is not a regular file: {path.name}")
+        return incoming.read()
+
+
+def _parse_iso_utc(raw: object) -> datetime | None:
+    """Parse an ISO-8601 timestamp string into a UTC datetime, or None."""
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+def _atif_summary(data: dict[str, Any]) -> tuple[int, str | None, str | None]:
+    """Return `(event_count, started_at_iso, ended_at_iso)` from an ATIF object."""
+    steps = data.get("steps")
+    if not isinstance(steps, list):
+        raise ValueError("ATIF trajectory is missing steps list")
+    timestamps = [
+        ts
+        for step in steps
+        if isinstance(step, dict)
+        and (ts := _parse_iso_utc(step.get("timestamp"))) is not None
+    ]
+    if not timestamps:
+        return len(steps), None, None
+    started = min(timestamps)
+    ended = max(max(timestamps), started)
+    return len(steps), started.isoformat(), ended.isoformat()
+
+
+def _mask_native_file(source: Path, dest: Path) -> None:
+    """Stream *source* through D4 credential scrubbing into *dest*."""
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+
+    def _chunks() -> Iterator[str]:
+        """Yield decoded UTF-8 chunks from *source*."""
+        with source.open("rb") as handle:
+            while raw := handle.read(READ_BYTES):
+                yield decoder.decode(raw, final=False)
+        tail = decoder.decode(b"", final=True)
+        if tail:
+            yield tail
+
+    with dest.open("wb") as outgoing:
+        for clean in scrubbed_text_chunks(_chunks()):
+            outgoing.write(clean.encode("utf-8"))
+
+
+def _normalize_cursor_transcript(source: Path, dest: Path, session_id: str) -> None:
+    """Normalize Cursor IDE `role`-keyed lines into `cursor-cli` event records."""
+    with (
+        source.open("r", encoding="utf-8", errors="replace") as incoming,
+        dest.open("w", encoding="utf-8") as outgoing,
+    ):
+        for raw_line in incoming:
+            stripped = raw_line.strip()
+            if not stripped:
+                continue
+            try:
+                record = json.loads(stripped)
+            except ValueError:
+                outgoing.write(raw_line)
+                continue
+            if (
+                isinstance(record, dict)
+                and "type" not in record
+                and record.get("role") in ("user", "assistant")
+            ):
+                role = record["role"]
+                message = record.get("message")
+                if isinstance(message, dict) and "role" not in message:
+                    message = {"role": role, **message}
+                normalized: dict[str, Any] = {
+                    **record,
+                    "type": role,
+                    "message": message,
+                    "session_id": record.get("session_id") or session_id,
+                }
+                outgoing.write(json.dumps(normalized) + "\n")
+            else:
+                outgoing.write(raw_line)
+
+
+def _harbor_run_for(harness: str) -> PluginRun | None:
+    """Return the `PluginRun` mapping telling Harbor how to convert *harness*."""
+    if harness == "claude-code":
+        return PluginRun(
+            skills_dir="",
+            argv=(),
+            harbor_agent="claude-code",
+            harbor_logs="sessions/projects/plugin",
+        )
+    if harness == "codex":
+        return PluginRun(
+            skills_dir="",
+            argv=(),
+            harbor_agent="codex",
+            harbor_logs="sessions/run",
+        )
+    if harness == "antigravity":
+        return PluginRun(
+            skills_dir="",
+            argv=(),
+            harbor_agent="antigravity-cli",
+            harbor_logs="",
+            harbor_filename="antigravity-cli.trajectory.jsonl",
+        )
+    if harness == "cursor":
+        return PluginRun(
+            skills_dir="",
+            argv=(),
+            harbor_agent="cursor-cli",
+            harbor_logs="",
+            harbor_filename="cursor-cli.txt",
+        )
+    return None
+
+
+def _convert_one_lane(
+    in_path: Path, out_dir: Path, *, harness: str, agent_id: str, scratch: Path
+) -> dict[str, Any]:
+    """Mask native bytes and optionally convert one isolated lane to masked ATIF."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    _mask_native_file(in_path, out_dir / "native.bin")
+    atif_out = out_dir / "atif.json"
+    lane_scratch = Path(tempfile.mkdtemp(prefix="lane-", dir=scratch))
+    converted_dir: Path | None = None
+    try:
+        if harness == "harbor":
+            parsed = json.loads(plugin_atif.atif_bytes(in_path))
+            if not isinstance(parsed, dict) or not isinstance(
+                parsed.get("steps"), list
+            ):
+                raise ValueError("Harbor trajectory must be an ATIF object with steps")
+            with atif_out.open("w", encoding="utf-8") as handle:
+                plugin_atif.mask_trajectory(in_path, handle, ())
+        else:
+            run = _harbor_run_for(harness)
+            if run is None:
+                return {"has_atif": False, "event_count": 0}
+            convert_source = in_path
+            if harness == "cursor":
+                convert_source = lane_scratch / "cursor-cli.txt"
+                _normalize_cursor_transcript(in_path, convert_source, agent_id)
+            info = convert_source.stat()
+            converted = harbor_conversion(
+                convert_source,
+                (info.st_dev, info.st_ino),
+                run=run,
+                model="unknown",
+                scratch=lane_scratch,
+            )
+            if converted is None or converted.trajectory is None:
+                return {"has_atif": False, "event_count": 0}
+            converted_dir = converted.trajectory.parent
+            with atif_out.open("w", encoding="utf-8") as handle:
+                plugin_atif.mask_trajectory(converted.trajectory, handle, ())
+        masked_data = json.loads(atif_out.read_text(encoding="utf-8"))
+        event_count, started_at, ended_at = _atif_summary(masked_data)
+        return {
+            "has_atif": True,
+            "event_count": event_count,
+            "started_at": started_at,
+            "ended_at": ended_at,
+        }
+    except (AtifLimitExceeded, ValueError, OSError, RuntimeError) as exc:
+        logger.warning(
+            "lane %s ATIF conversion skipped: %s", agent_id, type(exc).__name__
+        )
+        atif_out.unlink(missing_ok=True)
+        return {"has_atif": False, "event_count": 0}
+    finally:
+        if converted_dir is not None:
+            shutil.rmtree(converted_dir, ignore_errors=True)
+        shutil.rmtree(lane_scratch, ignore_errors=True)
+
+
+def convert_sandbox_dir(work_dir: Path) -> None:
+    """Run inside the offline sandbox: mask and convert each planned lane alone."""
+    plan = json.loads((work_dir / "plan.json").read_text(encoding="utf-8"))
+    scratch = work_dir / "scratch"
+    scratch.mkdir(parents=True, exist_ok=True)
+    summaries: list[dict[str, Any]] = []
+    for item in plan["lanes"]:
+        idx = int(item["index"])
+        in_path = work_dir / "in" / str(idx) / str(item["filename"])
+        out_dir = work_dir / "out" / str(idx)
+        info = _convert_one_lane(
+            in_path,
+            out_dir,
+            harness=str(item["harness"]),
+            agent_id=str(item["agent_id"] or f"lane-{idx}"),
+            scratch=scratch,
+        )
+        summaries.append({"index": idx, **info})
+    (work_dir / "summary.json").write_text(
+        json.dumps({"lanes": summaries}), encoding="utf-8"
+    )
+
+
+def _plan_lanes(
+    layout: TraceGroupLayout,
+    by_path: dict[str, LayerEntry],
+    storage: ObjectStorage,
+) -> list[_PlannedLane]:
+    """Build topologically ordered parent-linked lanes from *layout*."""
+    if layout.source == "codex":
+
+        def _open_lines(path: str) -> Iterator[str]:
+            """Stream byte-bounded UTF-8 lines of a Codex rollout from CAS."""
+            entry = by_path[path]
+            assert entry.digest is not None and entry.size is not None
+            raw = storage.open_reader(entry.digest, expected_size=entry.size)
+            reader = io.BufferedReader(raw) if isinstance(raw, io.RawIOBase) else raw
+            limit = MAX_CODEX_META_LINE_BYTES + 1
+            total = 0
+            try:
+                while True:
+                    remaining = entry.size - total
+                    if remaining < 0:
+                        raise TraceLayoutError(
+                            "Codex rollout exceeds declared file size"
+                        )
+                    chunk = reader.readline(min(limit, remaining + 1))
+                    if not chunk:
+                        break
+                    if len(chunk) > MAX_CODEX_META_LINE_BYTES:
+                        raise TraceLayoutError(
+                            "Codex rollout line exceeds metadata record size limit"
+                        )
+                    total += len(chunk)
+                    if total > entry.size:
+                        raise TraceLayoutError(
+                            "Codex rollout exceeds declared file size"
+                        )
+                    yield chunk.decode("utf-8", errors="replace")
+            finally:
+                reader.close()
+
+        meta = codex_thread_links(layout, _open_lines)
+        by_thread = {tid: path for path, (tid, _parent) in meta.items()}
+        depths: dict[str, int] = {}
+
+        def _depth(path: str) -> int:
+            """Compute tree depth for *path* by walking validated `parent_thread_id`."""
+            if path in depths:
+                return depths[path]
+            _tid, parent_tid = meta[path]
+            depths[path] = (
+                0 if parent_tid is None else 1 + _depth(by_thread[parent_tid])
+            )
+            return depths[path]
+
+        ordered = sorted(meta, key=lambda p: (_depth(p), p))
+        lane_ids = {path: uuid4() for path in ordered}
+        planned: list[_PlannedLane] = []
+        for idx, path in enumerate(ordered):
+            entry = by_path[path]
+            assert entry.digest is not None and entry.size is not None
+            tid, parent_tid = meta[path]
+            parent_id = None if parent_tid is None else lane_ids[by_thread[parent_tid]]
+            planned.append(
+                _PlannedLane(
+                    index=idx,
+                    lane_id=lane_ids[path],
+                    parent_lane_id=parent_id,
+                    agent_id=tid,
+                    harness=layout.source,
+                    depth=_depth(path),
+                    path=path,
+                    digest=entry.digest,
+                    size=entry.size,
+                )
+            )
+        return planned
+
+    lead_id = uuid4()
+    all_paths = [layout.lead_path, *layout.lane_paths]
+    planned = []
+    for idx, path in enumerate(all_paths):
+        entry = by_path[path]
+        assert entry.digest is not None and entry.size is not None
+        parts = PurePosixPath(path).parts
+        if layout.source == "claude-code":
+            agent_id = PurePosixPath(path).stem
+        elif layout.source == "antigravity":
+            agent_id = parts[1]
+        elif layout.source == "cursor":
+            agent_id = parts[3]
+        else:
+            agent_id = parts[0]
+        planned.append(
+            _PlannedLane(
+                index=idx,
+                lane_id=lead_id if idx == 0 else uuid4(),
+                parent_lane_id=None if idx == 0 else lead_id,
+                agent_id=agent_id,
+                harness=layout.source,
+                depth=0 if idx == 0 else 1,
+                path=path,
+                digest=entry.digest,
+                size=entry.size,
+            )
+        )
+    return planned
+
+
+async def _run_sandboxed(
+    argv: list[str],
+    *,
+    home: Path,
+    env: dict[str, str],
+    launcher: Launcher,
+    egress: bool,
+) -> int:
+    """Execute *argv* inside the offline sandbox and return its exit code."""
+    launch = sandboxed(argv, home=home, env=env, launcher=launcher, egress=egress)
+    proc = await asyncio.create_subprocess_exec(
+        *launch,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    _stdout, stderr = await proc.communicate()
+    if proc.returncode != 0:
+        logger.warning(
+            "trace conversion sandbox exited %s: %s",
+            proc.returncode,
+            scrub(stderr.decode("utf-8", errors="replace")[-1024:]),
+        )
+    return int(proc.returncode or 0)
+
+
+def _read_cas_object(storage: ObjectStorage, digest: str, expected_size: int) -> bytes:
+    """Read and verify a complete CAS object by digest and byte size."""
+    with storage.open_reader(digest, expected_size=expected_size) as reader:
+        return reader.read()
+
+
+async def run_conversion(
+    order: TraceConvertOrder,
+    *,
+    storage: ObjectStorage,
+    named: NamedObjectStore,
+    work: Path = WORK_DIR,
+    launcher: Launcher | None = None,
+) -> TraceConvertResult:
+    """Trusted parent: stage CAS inputs, run offline sandbox, publish masked outputs."""
+    work.mkdir(parents=True, exist_ok=True)
+    run_dir = Path(tempfile.mkdtemp(prefix=f"trace-{order.group_id}-", dir=work))
+    try:
+        manifest_size = await storage.stat(order.upload_manifest_digest)
+        manifest_bytes = await asyncio.to_thread(
+            _read_cas_object, storage, order.upload_manifest_digest, manifest_size
+        )
+        entries = decode_layer_manifest(manifest_bytes)
+        file_entries = [
+            entry
+            for entry in entries
+            if not entry.directory and entry.digest is not None
+        ]
+        by_path = {entry.path: entry for entry in file_entries}
+        ordered_paths = list(by_path)
+        if order.lead_path is not None and order.lead_path in by_path:
+            ordered_paths = [
+                order.lead_path,
+                *(path for path in ordered_paths if path != order.lead_path),
+            ]
+        layout = await asyncio.to_thread(validate_trace_group_paths, ordered_paths)
+        planned = await asyncio.to_thread(_plan_lanes, layout, by_path, storage)
+        if not planned:
+            raise ValueError("trace group upload manifest contains no lanes")
+
+        for lane in planned:
+            lane_dir = run_dir / "in" / str(lane.index)
+            lane_dir.mkdir(parents=True, exist_ok=True)
+            target = lane_dir / PurePosixPath(lane.path).name
+            raw_bytes = await asyncio.to_thread(
+                _read_cas_object, storage, lane.digest, lane.size
+            )
+            await asyncio.to_thread(target.write_bytes, raw_bytes)
+
+        plan_payload = {
+            "lanes": [
+                {
+                    "index": lane.index,
+                    "harness": lane.harness,
+                    "filename": PurePosixPath(lane.path).name,
+                    "agent_id": lane.agent_id,
+                }
+                for lane in planned
+            ]
+        }
+        (run_dir / "plan.json").write_text(json.dumps(plan_payload), encoding="utf-8")
+
+        exit_code = await _run_sandboxed(
+            [
+                sys.executable,
+                "-m",
+                "ge_core.trace_convert",
+                "--sandbox-convert",
+                str(run_dir),
+            ],
+            home=run_dir,
+            env={
+                "HOME": str(run_dir),
+                "PATH": SANDBOX_PATH,
+                "PYTHONDONTWRITEBYTECODE": "1",
+            },
+            launcher=launcher or sandbox_launcher(),
+            egress=False,
+        )
+        if exit_code != 0:
+            raise RuntimeError(f"trace conversion sandbox failed (exit {exit_code})")
+
+        summary = json.loads(_read_regular_file(run_dir / "summary.json"))
+        by_index = {int(item["index"]): item for item in summary["lanes"]}
+        converted_lanes: list[ConvertedLane] = []
+        for lane in planned:
+            info = by_index[lane.index]
+            out_dir = run_dir / "out" / str(lane.index)
+            native_bytes = await asyncio.to_thread(
+                _read_regular_file, out_dir / "native.bin"
+            )
+            native_obj = await storage.put_bytes(
+                native_bytes, content_type="application/octet-stream"
+            )
+            atif_digest: str | None = None
+            if info.get("has_atif"):
+                atif_bytes = await asyncio.to_thread(
+                    _read_regular_file, out_dir / "atif.json"
+                )
+                atif_obj = await storage.put_bytes(
+                    atif_bytes, content_type="application/json"
+                )
+                atif_digest = atif_obj.digest
+            converted_lanes.append(
+                ConvertedLane(
+                    lane_id=lane.lane_id,
+                    parent_lane_id=lane.parent_lane_id,
+                    agent_id=lane.agent_id,
+                    harness=lane.harness,
+                    native_digest=native_obj.digest,
+                    atif_digest=atif_digest,
+                    event_count=int(info.get("event_count") or 0),
+                    started_at=_parse_iso_utc(info.get("started_at")),
+                    ended_at=_parse_iso_utc(info.get("ended_at")),
+                    depth=lane.depth,
+                )
+            )
+        result = TraceConvertResult(ok=True, lanes=converted_lanes)
+    except Exception as exc:
+        logger.warning("trace conversion %s failed: %s", order.group_id, exc)
+        result = TraceConvertResult(
+            ok=False, error=scrub(str(exc) or type(exc).__name__)
+        )
+    finally:
+        shutil.rmtree(run_dir, ignore_errors=True)
+
+    await named.write(
+        result_name(order.group_id),
+        result.model_dump_json(exclude_none=True).encode(),
+    )
+    return result
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Entrypoint for both trusted Cloud Run parent and `--sandbox-convert` child."""
+    parser = argparse.ArgumentParser(prog="ge-trace-convert")
+    parser.add_argument("--work", type=Path, default=WORK_DIR)
+    parser.add_argument("--sandbox-convert", type=Path, default=None)
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr)
+
+    if args.sandbox_convert is not None:
+        convert_sandbox_dir(args.sandbox_convert)
+        return 0
+
+    from ge_core.adapters.gcs_storage import GcsStorage
+    from ge_core.gcp_batch.objects import GcsNamedObjectStore
+
+    order = TraceConvertOrder.model_validate_json(
+        os.environ.pop(TRACE_CONVERT_ORDER_ENV)
+    )
+    storage = GcsStorage(order.cas_bucket, project=order.cas_project)
+    named = GcsNamedObjectStore(order.cas_bucket, project=order.cas_project)
+    result = asyncio.run(
+        run_conversion(
+            order,
+            storage=storage,
+            named=named,
+            work=args.work,
+            launcher=sandbox_launcher(),
+        )
+    )
+    logger.info("trace conversion %s ok=%s", order.group_id, result.ok)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

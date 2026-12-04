@@ -125,6 +125,12 @@ class TraceGroup(Base):
     lane_count: Mapped[int] = mapped_column(
         sa.Integer, nullable=False, server_default=sa.text("0")
     )
+    #: Stack deployment owning conversion; NULL until claimed by a worker pass.
+    deployment: Mapped[str | None] = mapped_column(sa.Text)
+    #: Cloud Run execution name running conversion; matched by `RUN_EVENTS`.
+    execution: Mapped[str | None] = mapped_column(sa.Text)
+    #: Next wake timestamp written by provider events and drained by the dispatcher.
+    look_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
 
 class TraceLane(Base):

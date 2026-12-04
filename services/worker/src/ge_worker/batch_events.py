@@ -22,7 +22,13 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.analysis_targets import AnalysisStatus
-from ge_api.db.tables import Analysis, GatewayCallRecord, JobSubmission
+from ge_api.db.tables import (
+    Analysis,
+    GatewayCallRecord,
+    JobSubmission,
+    TraceGroup,
+    TraceGroupStatus,
+)
 from ge_api.db.tables.gateway_routes import GatewayCallDeletion
 from ge_api.db.tables.identity import Identity
 from ge_api.db.tables.task_qa import TaskQaSession
@@ -34,7 +40,13 @@ from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.live_relay import relay_notice, relay_subject
 from ge_core.ports.runner import RunStatus
 from ge_core.scrubber import scrub
-from ge_worker.activities import JOBS, PLUGIN_RUNS, TASK_QA, WakeTable
+from ge_worker.activities import (
+    JOBS,
+    PLUGIN_RUNS,
+    TASK_QA,
+    TRACE_CONVERSIONS,
+    WakeTable,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -452,6 +464,11 @@ RUN_EVENTS = Route(
             TASK_QA,
             TaskQaSession.execution,
             (TaskQaSession.status.in_(("starting", "running")),),
+        ),
+        (
+            TRACE_CONVERSIONS,
+            TraceGroup.execution,
+            (TraceGroup.status == TraceGroupStatus.CONVERTING.value,),
         ),
     ),
 )

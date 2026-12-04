@@ -22,7 +22,7 @@ from temporalio.service import RPCError, RPCStatusCode
 
 from ge_api.db.batch_handle_sql import batch_handle_parked, current_batch_handle
 from ge_api.db.session import wake_dispatcher_on_commit
-from ge_api.db.tables import Analysis, JobSubmission, PreparationBuild
+from ge_api.db.tables import Analysis, JobSubmission, PreparationBuild, TraceGroup
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.pass_timing import pass_count, pass_lap, timed_row
 from ge_api.services.run_group_retries import automatic_retry_due
@@ -33,6 +33,7 @@ from ge_core.lanes import task_queue_for
 from ge_core.ports.runner import RunStatus
 from ge_core.scrubber import scrub
 from ge_core.task_qa import task_qa_workflow_id
+from ge_core.trace_convert import trace_conversion_workflow_id
 from ge_worker import orphan_reconcile
 from ge_worker.activity_heartbeat import heartbeating
 from ge_worker.plugin_runs import plugin_run_workflow_id
@@ -196,7 +197,13 @@ TASK_QA = WakeTable(
     lambda key: task_qa_workflow_id(*key),
     lambda deployment: (TaskQaSession.deployment == deployment,),
 )
-WAKE_TABLES = (JOBS, PLUGIN_RUNS, TASK_QA)
+TRACE_CONVERSIONS = WakeTable(
+    TraceGroup,
+    (TraceGroup.group_id,),
+    trace_conversion_workflow_id,
+    lambda deployment: (TraceGroup.deployment == deployment,),
+)
+WAKE_TABLES = (JOBS, PLUGIN_RUNS, TASK_QA, TRACE_CONVERSIONS)
 
 
 class JobActivities:

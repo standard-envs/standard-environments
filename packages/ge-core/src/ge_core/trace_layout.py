@@ -321,13 +321,14 @@ def _codex_thread_meta(lines: Iterable[str]) -> tuple[str | None, str | None]:
     return None, None
 
 
-def validate_trace_group_links(
+def codex_thread_links(
     layout: TraceGroupLayout, open_lines: Callable[[str], Iterable[str]]
-) -> TraceGroupLayout:
-    """Verify Codex multi-rollout groups chain every `parent_thread_id` to one lead."""
-    if layout.source != "codex" or layout.lane_count <= 1:
-        return layout
+) -> dict[str, tuple[str, str | None]]:
+    """Return validated `{path: (thread_id, parent_thread_id)}` links for Codex."""
     all_paths = [layout.lead_path, *layout.lane_paths]
+    if len(all_paths) == 1:
+        tid, _parent = _codex_thread_meta(open_lines(all_paths[0]))
+        return {all_paths[0]: (tid or PurePosixPath(all_paths[0]).stem, None)}
     meta: dict[str, tuple[str, str | None]] = {}
     by_thread: dict[str, str] = {}
     retained_id_bytes = 0
@@ -387,6 +388,18 @@ def validate_trace_group_links(
                 f"Codex rollout {path} does not chain to lead thread {lead_thread!r}"
             )
         verified.update(seen)
+    return meta
+
+
+def validate_trace_group_links(
+    layout: TraceGroupLayout, open_lines: Callable[[str], Iterable[str]]
+) -> TraceGroupLayout:
+    """Verify Codex multi-rollout groups chain every `parent_thread_id` to one lead."""
+    if layout.source != "codex" or layout.lane_count <= 1:
+        return layout
+    meta = codex_thread_links(layout, open_lines)
+    lead_path = next(path for path, (_tid, parent) in meta.items() if parent is None)
+    all_paths = [layout.lead_path, *layout.lane_paths]
     lane_paths = tuple(sorted(p for p in all_paths if p != lead_path))
     return TraceGroupLayout(
         source=layout.source,

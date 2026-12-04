@@ -1,0 +1,520 @@
+"""Unit tests for zero-polling trace conversion dispatch, workflow, and retention."""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.ext.asyncio import AsyncSession
+from temporalio import workflow
+
+from ge_api.db.tables import (
+    TraceFolder,
+    TraceGroup,
+    TraceGroupStatus,
+    TraceLane,
+    TraceSource,
+)
+from ge_api.services.worker_wakes import LIVE_CHANNEL
+from ge_core.adapters.cloud_run_jobs import ExecutionState, ExecutionView
+from ge_core.trace_convert import (
+    TRACE_CONVERT_ORDER_ENV,
+    ConvertedLane,
+    TraceConvertOrder,
+    TraceConvertResult,
+    result_name,
+    trace_conversion_workflow_id,
+)
+from ge_worker.activities import TRACE_CONVERSIONS, WAKE_TABLES
+from ge_worker.batch_events import RUN_EVENTS
+from ge_worker.plugin_runs import Seen
+from ge_worker.trace_conversions import TraceConversionActivities
+from ge_worker.workflows.dispatcher import PASS_ACTIVITIES
+from ge_worker.workflows.trace_conversion import TraceConversionWorkflow
+
+FOLDER_ID = UUID(int=10)
+GROUP_ID = UUID(int=20)
+LEAD_ID = UUID(int=30)
+CHILD_ID = UUID(int=31)
+GRAND_ID = UUID(int=32)
+MANIFEST_DIGEST = "sha256:" + "a" * 64
+NATIVE_1 = "sha256:" + "1" * 64
+ATIF_1 = "sha256:" + "2" * 64
+NATIVE_2 = "sha256:" + "3" * 64
+NATIVE_3 = "sha256:" + "4" * 64
+EXECUTION = "projects/p/locations/us/jobs/ge-plugin-run/executions/exec-1"
+NOW = datetime(2026, 12, 4, 17, 0, tzinfo=UTC)
+_MIGRATION_PATH = (
+    Path(__file__).resolve().parents[2]
+    / "api"
+    / "migrations"
+    / "versions"
+    / "20261204_trace_conversion_columns.py"
+)
+
+
+def _sql(statement: Any) -> str:
+    """Compile a SQLAlchemy statement into normalized PostgreSQL SQL."""
+    compiled = statement.compile(
+        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+    )
+    return " ".join(str(compiled).split())
+
+
+def _session_factory(session: AsyncMock) -> Any:
+    """Wrap a mock `AsyncSession` in an async context-manager factory."""
+
+    @asynccontextmanager
+    async def factory() -> Any:
+        """Yield the mocked session."""
+        yield session
+
+    return factory
+
+
+def _group(
+    *,
+    status: TraceGroupStatus = TraceGroupStatus.UPLOADED,
+    deployment: str | None = "dev",
+    execution: str | None = None,
+    manifest: str | None = MANIFEST_DIGEST,
+) -> TraceGroup:
+    """Build a `TraceGroup` ORM instance for mocked worker unit tests."""
+    return TraceGroup(
+        group_id=GROUP_ID,
+        folder_id=FOLDER_ID,
+        label="Sprint run",
+        source=TraceSource.CODEX.value,
+        status=status,
+        failure=None,
+        upload_manifest_digest=manifest,
+        uploaded_at=NOW,
+        byte_count=512,
+        lane_count=2,
+        deployment=deployment,
+        execution=execution,
+        look_at=None,
+    )
+
+
+class _FakeNamed:
+    """Minimal in-memory `NamedObjectStore` for worker finish tests."""
+
+    def __init__(self, files: dict[str, bytes] | None = None) -> None:
+        """Store initial named objects."""
+        self.files: dict[str, bytes] = dict(files or {})
+        self.deleted: list[str] = []
+
+    async def read(self, name: str) -> bytes:
+        """Read *name* or raise `FileNotFoundError`."""
+        if name not in self.files:
+            raise FileNotFoundError(name)
+        return self.files[name]
+
+    async def delete(self, name: str) -> None:
+        """Record deletion and remove *name*."""
+        self.deleted.append(name)
+        self.files.pop(name, None)
+
+
+def test_dispatcher_wake_table_and_run_events_wiring() -> None:
+    """Trace conversion is wired into dispatcher, `WAKE_TABLES`, and `RUN_EVENTS`."""
+    assert "dispatch_trace_conversions" in PASS_ACTIVITIES
+    assert TRACE_CONVERSIONS in WAKE_TABLES
+    assert TRACE_CONVERSIONS.model is TraceGroup
+    assert TRACE_CONVERSIONS.workflow_id(GROUP_ID) == trace_conversion_workflow_id(
+        GROUP_ID
+    )
+    assert any(table is TRACE_CONVERSIONS for table, _col, _cond in RUN_EVENTS.columns)
+
+
+async def test_dispatch_claims_uploaded_groups_and_starts_workflows() -> None:
+    """Dispatcher claims unowned uploaded groups and starts idempotent workflows."""
+    group = _group(status=TraceGroupStatus.UPLOADED.value, deployment="dev")
+    session = AsyncMock(spec=AsyncSession)
+    session.begin = MagicMock(return_value=_session_factory(session)())
+    session.scalars.return_value = [group]
+
+    client = AsyncMock()
+    deps = SimpleNamespace(
+        sessions=_session_factory(session),
+        jobs=AsyncMock(),
+        named=_FakeNamed(),
+        cas_bucket="test-bucket",
+        cas_project="test-project",
+    )
+    activities = TraceConversionActivities(
+        deps, client, "ge-control", "dev", _session_factory(session)
+    )
+    with patch("ge_worker.trace_conversions.activity.heartbeat"):
+        started = await activities.dispatch()
+
+    assert started == 1
+    assert group.status == TraceGroupStatus.CONVERTING.value
+    client.start_workflow.assert_awaited_once()
+    call = client.start_workflow.await_args
+    assert call is not None
+    assert call.args[0] == "TraceConversionWorkflow"
+    assert call.kwargs["id"] == trace_conversion_workflow_id(GROUP_ID)
+
+
+async def test_launch_starts_cloud_run_execution_and_cancels_on_db_error() -> None:
+    """Launch sends `GE_TRACE_CONVERT_ORDER`, saves execution, cancels on vanish."""
+    group = _group(status=TraceGroupStatus.CONVERTING.value)
+    folder = TraceFolder(
+        folder_id=FOLDER_ID, owner_id="owner-1", name="Demo", created_at=NOW
+    )
+    session = AsyncMock(spec=AsyncSession)
+    session.begin = MagicMock(side_effect=lambda: _session_factory(session)())
+    session.get.side_effect = [group, folder, group]
+
+    jobs = AsyncMock()
+    jobs.run.return_value = EXECUTION
+    deps = SimpleNamespace(
+        sessions=_session_factory(session),
+        jobs=jobs,
+        named=_FakeNamed(),
+        cas_bucket="test-bucket",
+        cas_project="test-project",
+    )
+    activities = TraceConversionActivities(
+        deps, AsyncMock(), "ge-control", "dev", _session_factory(session)
+    )
+    execution = await activities.launch(str(GROUP_ID))
+    assert execution == EXECUTION
+    assert group.execution == EXECUTION
+
+    env = jobs.run.await_args.args[0]
+    order = TraceConvertOrder.model_validate_json(env[TRACE_CONVERT_ORDER_ENV])
+    assert order.group_id == GROUP_ID
+    assert order.upload_manifest_digest == MANIFEST_DIGEST
+    assert order.cas_bucket == "test-bucket"
+
+    # If the group vanished before execution was persisted, launch cancels the job.
+    jobs.cancel.reset_mock()
+    session.get.side_effect = [group, folder, None]
+    assert await activities.launch(str(GROUP_ID)) == ""
+    jobs.cancel.assert_awaited_once_with(EXECUTION)
+
+
+async def test_poll_cancels_execution_when_group_was_deleted() -> None:
+    """If the trace group was deleted mid-conversion, poll cancels its Cloud Run job."""
+    session = AsyncMock(spec=AsyncSession)
+    session.get.return_value = None
+    jobs = AsyncMock()
+    deps = SimpleNamespace(
+        sessions=_session_factory(session),
+        jobs=jobs,
+        named=_FakeNamed(),
+        cas_bucket="test-bucket",
+        cas_project="test-project",
+    )
+    activities = TraceConversionActivities(
+        deps, AsyncMock(), "ge-control", "dev", _session_factory(session)
+    )
+    seen = await activities.poll(str(GROUP_ID), EXECUTION)
+    assert seen.state is ExecutionState.CANCELLED
+    jobs.cancel.assert_awaited_once_with(EXECUTION)
+
+
+async def test_finish_inserts_lanes_retires_manifest_and_notifies() -> None:
+    """Finish inserts lanes topologically, retires raw manifest, notifies folder."""
+    # Deliberately supply child before lead in JSON to verify topological ordering.
+    result = TraceConvertResult(
+        ok=True,
+        lanes=[
+            ConvertedLane(
+                lane_id=GRAND_ID,
+                parent_lane_id=CHILD_ID,
+                agent_id="t-grand",
+                harness="codex",
+                native_digest=NATIVE_3,
+                atif_digest=None,
+                event_count=0,
+                started_at=None,
+                ended_at=None,
+                depth=2,
+            ),
+            ConvertedLane(
+                lane_id=CHILD_ID,
+                parent_lane_id=LEAD_ID,
+                agent_id="t-child",
+                harness="codex",
+                native_digest=NATIVE_2,
+                atif_digest=None,
+                event_count=0,
+                started_at=None,
+                ended_at=None,
+                depth=1,
+            ),
+            ConvertedLane(
+                lane_id=LEAD_ID,
+                parent_lane_id=None,
+                agent_id="t-lead",
+                harness="codex",
+                native_digest=NATIVE_1,
+                atif_digest=ATIF_1,
+                event_count=4,
+                started_at=NOW,
+                ended_at=NOW,
+                depth=0,
+            ),
+        ],
+    )
+    named = _FakeNamed({result_name(GROUP_ID): result.model_dump_json().encode()})
+    group = _group(status=TraceGroupStatus.CONVERTING.value, execution=EXECUTION)
+    session = AsyncMock(spec=AsyncSession)
+    session.begin = MagicMock(return_value=_session_factory(session)())
+    session.get.return_value = group
+
+    added: list[TraceLane] = []
+    session.add.side_effect = lambda obj: (
+        added.append(obj) if isinstance(obj, TraceLane) else None
+    )
+    session.add_all.side_effect = lambda objs: added.extend(
+        obj for obj in objs if isinstance(obj, TraceLane)
+    )
+
+    jobs = AsyncMock()
+    jobs.get.return_value = ExecutionView(
+        name=EXECUTION, state=ExecutionState.SUCCEEDED
+    )
+    deps = SimpleNamespace(
+        sessions=_session_factory(session),
+        jobs=jobs,
+        named=named,
+        cas_bucket="test-bucket",
+        cas_project="test-project",
+    )
+    activities = TraceConversionActivities(
+        deps, AsyncMock(), "ge-control", "dev", _session_factory(session)
+    )
+    with (
+        patch(
+            "ge_worker.trace_conversions.remember_deleted_cas_roots",
+            new=AsyncMock(),
+        ) as remember_roots,
+        patch(
+            "ge_worker.trace_conversions.close_cloud_run", new=AsyncMock()
+        ) as close_meter,
+    ):
+        await activities.finish(
+            str(GROUP_ID), Seen(state=ExecutionState.SUCCEEDED), EXECUTION
+        )
+
+    assert group.status == TraceGroupStatus.READY.value
+    assert group.failure is None
+    assert group.lane_count == 3
+    assert group.upload_manifest_digest is None
+    assert group.execution is None
+    assert group.look_at is None
+    # Lanes inserted in strict parent-before-child topological order.
+    assert [lane.lane_id for lane in added] == [LEAD_ID, CHILD_ID, GRAND_ID]
+    assert [lane.depth for lane in added] == [0, 1, 2]
+    # Raw upload manifest retired for CAS sweep (D4).
+    remember_roots.assert_awaited_once()
+    assert remember_roots.await_args.args[1] == {MANIFEST_DIGEST}
+    # Live event emitted through the shared `notify_trace_folder` helper.
+    from ge_api.services import live_changes
+    from ge_worker import trace_conversions
+
+    assert trace_conversions.notify_trace_folder is live_changes.notify_trace_folder
+    notifies = [
+        _sql(call.args[0])
+        for call in session.execute.await_args_list
+        if "pg_notify" in _sql(call.args[0])
+    ]
+    assert len(notifies) == 1
+    assert LIVE_CHANNEL in notifies[0]
+    assert f"trace_folder:{FOLDER_ID}" in notifies[0]
+    assert "trace_folders:" in notifies[0]
+    assert f"trace_group:{GROUP_ID}" not in notifies[0]
+    close_meter.assert_awaited_once()
+
+
+async def test_finish_on_deleted_group_retains_published_lane_digests() -> None:
+    """If the group was deleted mid-run, finish retains published lane CAS roots."""
+    result = TraceConvertResult(
+        ok=True,
+        lanes=[
+            ConvertedLane(
+                lane_id=LEAD_ID,
+                parent_lane_id=None,
+                agent_id="lead",
+                harness="harbor",
+                native_digest=NATIVE_1,
+                atif_digest=ATIF_1,
+                event_count=1,
+                started_at=None,
+                ended_at=None,
+                depth=0,
+            )
+        ],
+    )
+    named = _FakeNamed({result_name(GROUP_ID): result.model_dump_json().encode()})
+    session = AsyncMock(spec=AsyncSession)
+    session.begin = MagicMock(return_value=_session_factory(session)())
+    session.get.return_value = None
+    deps = SimpleNamespace(
+        sessions=_session_factory(session),
+        jobs=AsyncMock(),
+        named=named,
+        cas_bucket="test-bucket",
+        cas_project="test-project",
+    )
+    activities = TraceConversionActivities(
+        deps, AsyncMock(), "ge-control", "dev", _session_factory(session)
+    )
+    with (
+        patch(
+            "ge_worker.trace_conversions.remember_deleted_cas_roots",
+            new=AsyncMock(),
+        ) as remember_roots,
+        patch("ge_worker.trace_conversions.close_cloud_run", new=AsyncMock()),
+    ):
+        await activities.finish(
+            str(GROUP_ID), Seen(state=ExecutionState.SUCCEEDED), EXECUTION
+        )
+    remember_roots.assert_awaited_once()
+    assert remember_roots.await_args.args[1] == {NATIVE_1, ATIF_1}
+
+
+async def test_workflow_waits_without_timers_until_woken() -> None:
+    """`TraceConversionWorkflow` polls once, waits without timers, then finishes."""
+    wf = TraceConversionWorkflow()
+    calls: list[str] = []
+    polls = iter(
+        [Seen(state=ExecutionState.RUNNING), Seen(state=ExecutionState.SUCCEEDED)]
+    )
+    waited_timeouts: list[object] = []
+
+    async def fake_execute_activity(name: str, *args: Any, **kwargs: Any) -> Any:
+        """Script workflow activities without a Temporal server."""
+        del args, kwargs
+        calls.append(name)
+        if name == "trace_conversion_launch":
+            return EXECUTION
+        if name == "trace_conversion_poll":
+            return next(polls)
+        if name == "trace_conversion_finish":
+            return None
+        raise AssertionError(f"unexpected activity {name}")
+
+    async def fake_wait_condition(pred: Any, *, timeout: Any = None) -> None:
+        """Record timeout (must be None) and trigger `wake()` once."""
+        waited_timeouts.append(timeout)
+        assert not pred()
+        wf.wake()
+        assert pred()
+
+    with (
+        patch.object(workflow, "execute_activity", side_effect=fake_execute_activity),
+        patch.object(workflow, "wait_condition", side_effect=fake_wait_condition),
+    ):
+        await wf.run(str(GROUP_ID))
+
+    assert calls == [
+        "trace_conversion_launch",
+        "trace_conversion_poll",
+        "trace_conversion_poll",
+        "trace_conversion_finish",
+    ]
+    assert waited_timeouts == [None]
+
+
+async def test_finish_failure_marks_group_failed_retires_manifest_and_notifies() -> (
+    None
+):
+    """On failed conversion, finish scrubs failure, retires manifest, and notifies."""
+    raw_secret = "ghp_1234567890abcdef1234567890abcdef1234"
+    result = TraceConvertResult(ok=False, error=f"bad manifest token={raw_secret}")
+    named = _FakeNamed({result_name(GROUP_ID): result.model_dump_json().encode()})
+    group = _group(status=TraceGroupStatus.CONVERTING.value, execution=EXECUTION)
+    session = AsyncMock(spec=AsyncSession)
+    session.begin = MagicMock(side_effect=lambda: _session_factory(session)())
+    session.get.return_value = group
+    deps = SimpleNamespace(
+        sessions=_session_factory(session),
+        jobs=AsyncMock(),
+        named=named,
+        cas_bucket="test-bucket",
+        cas_project="test-project",
+    )
+    activities = TraceConversionActivities(
+        deps, AsyncMock(), "ge-control", "dev", _session_factory(session)
+    )
+    with (
+        patch(
+            "ge_worker.trace_conversions.remember_deleted_cas_roots",
+            new=AsyncMock(),
+        ) as remember_roots,
+        patch("ge_worker.trace_conversions.close_cloud_run", new=AsyncMock()),
+    ):
+        await activities.finish(
+            str(GROUP_ID), Seen(state=ExecutionState.SUCCEEDED), EXECUTION
+        )
+    assert group.status == TraceGroupStatus.FAILED.value
+    assert group.failure is not None
+    assert raw_secret not in group.failure
+    assert group.upload_manifest_digest is None
+    assert group.execution is None
+    remember_roots.assert_awaited_once()
+    assert remember_roots.await_args.args[1] == {MANIFEST_DIGEST}
+    notifies = [
+        _sql(call.args[0])
+        for call in session.execute.await_args_list
+        if "pg_notify" in _sql(call.args[0])
+    ]
+    assert len(notifies) == 1
+    assert f"trace_folder:{FOLDER_ID}" in notifies[0]
+
+
+def test_trace_group_ddl_and_conversion_migration_on_sta_281() -> None:
+    """`TraceGroup` table and migration add nullable deployment, execution, look_at."""
+    cols = TraceGroup.__table__.columns
+    for name in ("deployment", "execution", "look_at"):
+        assert name in cols
+        assert cols[name].nullable is True
+    assert isinstance(cols["deployment"].type, sa.Text)
+    assert isinstance(cols["execution"].type, sa.Text)
+    assert isinstance(cols["look_at"].type, sa.DateTime)
+    assert cols["look_at"].type.timezone is True
+
+    spec = importlib.util.spec_from_file_location(
+        "migration_20261204_trace_conversion_columns", _MIGRATION_PATH
+    )
+    assert spec is not None and spec.loader is not None
+    module: ModuleType = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.down_revision == "7e37fc4bba18"
+
+    added: list[tuple[str, str]] = []
+    dropped: list[tuple[str, str]] = []
+    fake_op = MagicMock()
+    fake_op.add_column.side_effect = lambda t, c: added.append((t, c.name))
+    fake_op.drop_column.side_effect = lambda t, c: dropped.append((t, c))
+    with patch.object(module, "op", fake_op):
+        module.upgrade()
+        module.downgrade()
+    assert added == [
+        ("trace_groups", "deployment"),
+        ("trace_groups", "execution"),
+        ("trace_groups", "look_at"),
+    ]
+    assert dropped == [
+        ("trace_groups", "look_at"),
+        ("trace_groups", "execution"),
+        ("trace_groups", "deployment"),
+    ]
+    assert not fake_op.execute.called
+    # Verify async event loop sanity without real DB.
+    assert asyncio.get_event_loop_policy() is not None

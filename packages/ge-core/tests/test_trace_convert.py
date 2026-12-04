@@ -1,0 +1,640 @@
+"""Unit tests for sandboxed per-lane trace conversion and D4 masking."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
+from unittest.mock import patch
+from uuid import UUID
+
+import pytest
+
+from ge_core import plugin_atif, plugin_exec
+from ge_core.layer_manifest import LayerEntry, digest_bytes, encode_layer_manifest
+from ge_core.plugin_atif import AtifLimitExceeded
+from ge_core.ports.storage import ObjectStorage, StoredObject
+from ge_core.trace_convert import (
+    TRACE_CONVERT_ORDER_ENV,
+    ConvertedLane,
+    TraceConvertOrder,
+    TraceConvertResult,
+    convert_sandbox_dir,
+    result_name,
+    run_conversion,
+)
+
+GROUP_ID = UUID(int=101)
+RAW_SECRET = "ghp_1234567890abcdef1234567890abcdef1234"
+
+
+class _MemoryCas:
+    """Minimal in-memory `ObjectStorage` double for trace conversion unit tests."""
+
+    def __init__(self, objects: dict[str, bytes] | None = None) -> None:
+        """Seed CAS map with pre-stored blobs."""
+        self.objects: dict[str, bytes] = dict(objects or {})
+
+    def put_raw(self, data: bytes) -> str:
+        """Store *data* synchronously and return its sha256 digest."""
+        digest = digest_bytes(data)
+        self.objects[digest] = data
+        return digest
+
+    def open_reader(
+        self, digest: str, *, expected_size: int | None = None
+    ) -> io.BytesIO:
+        """Open a byte stream for *digest* or raise `FileNotFoundError`."""
+        del expected_size
+        if digest not in self.objects:
+            raise FileNotFoundError(digest)
+        return io.BytesIO(self.objects[digest])
+
+    async def stat(self, digest: str) -> int:
+        """Return byte length of *digest* or raise `FileNotFoundError`."""
+        if digest not in self.objects:
+            raise FileNotFoundError(digest)
+        return len(self.objects[digest])
+
+    async def put_bytes(self, data: bytes, *, content_type: str = "") -> StoredObject:
+        """Store *data* and return a `StoredObject`."""
+        del content_type
+        digest = self.put_raw(data)
+        return StoredObject(digest=digest, size_bytes=len(data))
+
+
+class _MemoryNamedStore:
+    """Minimal in-memory `NamedObjectStore` double for conversion result handoff."""
+
+    def __init__(self) -> None:
+        """Initialize named-object map."""
+        self.files: dict[str, bytes] = {}
+
+    async def write(self, name: str, data: bytes) -> None:
+        """Write *data* under *name*."""
+        self.files[name] = data
+
+    async def read(self, name: str) -> bytes:
+        """Read *name* or raise `FileNotFoundError`."""
+        if name not in self.files:
+            raise FileNotFoundError(name)
+        return self.files[name]
+
+    async def delete(self, name: str) -> None:
+        """Delete *name* if present."""
+        self.files.pop(name, None)
+
+
+def _upload_manifest(cas: _MemoryCas, files: dict[str, bytes]) -> str:
+    """Store *files* and their layer manifest in *cas*, returning manifest digest."""
+    entries = [
+        LayerEntry(path=path, digest=cas.put_raw(data), size=len(data))
+        for path, data in sorted(files.items())
+    ]
+    return cas.put_raw(encode_layer_manifest(entries))
+
+
+def _fake_harbor_trajectory(
+    step_text: str, ts: str = "2026-12-04T12:00:00Z"
+) -> dict[str, Any]:
+    """Build a minimal valid ATIF trajectory dictionary."""
+    return {
+        "schema_version": "ATIF-v1.5",
+        "session_id": "sess-1",
+        "steps": [
+            {"step_id": 1, "source": "user", "message": step_text, "timestamp": ts},
+            {
+                "step_id": 2,
+                "source": "agent",
+                "message": "done",
+                "timestamp": "2026-12-04T12:05:00Z",
+            },
+        ],
+    }
+
+
+def _run_sandbox_inline(
+    argv: list[str],
+    *,
+    home: Path,
+    env: dict[str, str],
+    launcher: Any,
+    egress: bool = True,
+) -> list[str]:
+    """Capture sandboxed invocation arguments without executing Cloud Run launcher."""
+    del home, env, launcher, egress
+    return argv
+
+
+async def test_claude_code_converts_lead_and_subagent_separately_and_masks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Claude lead and subagent convert in separate calls, keeping masked copies."""
+    lead_path = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jsonl"
+    lane_path = (
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/subagents/"
+        "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jsonl"
+    )
+    lead_bytes = (
+        json.dumps({"type": "user", "message": f"lead token={RAW_SECRET}"}) + "\n"
+    ).encode()
+    lane_bytes = (
+        json.dumps({"type": "user", "message": f"sub token={RAW_SECRET}"}) + "\n"
+    ).encode()
+    cas = _MemoryCas()
+    manifest_digest = _upload_manifest(
+        cas, {lead_path: lead_bytes, lane_path: lane_bytes}
+    )
+    named = _MemoryNamedStore()
+    seen_calls: list[tuple[str, str, list[str]]] = []
+
+    def fake_harbor_conversion(
+        path: Path,
+        identity: tuple[int, int],
+        *,
+        run: Any,
+        model: str,
+        scratch: Path,
+        **kwargs: Any,
+    ) -> Any:
+        """Record isolated per-lane call and emit an ATIF containing the raw secret."""
+        del identity, model, kwargs
+        siblings = sorted(p.name for p in path.parent.iterdir())
+        seen_calls.append((run.harbor_agent or "", path.name, siblings))
+        out_dir = scratch / f"out-{path.stem}"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        traj = out_dir / "trajectory.json"
+        traj.write_text(json.dumps(_fake_harbor_trajectory(f"seen {RAW_SECRET}")))
+        return plugin_exec.Converted(traj)
+
+    egress_flags: list[bool] = []
+
+    async def run_local_sandbox(
+        argv: list[str], *, home: Path, env: dict[str, str], launcher: Any, egress: bool
+    ) -> int:
+        """Run sandbox-convert locally in-process while verifying `egress=False`."""
+        del home, env, launcher
+        egress_flags.append(egress)
+        idx = argv.index("--sandbox-convert")
+        convert_sandbox_dir(Path(argv[idx + 1]))
+        return 0
+
+    monkeypatch.setattr(
+        "ge_core.trace_convert.harbor_conversion", fake_harbor_conversion
+    )
+    monkeypatch.setattr("ge_core.trace_convert._run_sandboxed", run_local_sandbox)
+
+    order = TraceConvertOrder(
+        group_id=GROUP_ID,
+        source="claude-code",
+        upload_manifest_digest=manifest_digest,
+        cas_bucket="test-bucket",
+        cas_project="test-project",
+    )
+    result = await run_conversion(
+        order,
+        storage=cast(ObjectStorage, cas),
+        named=named,
+        work=tmp_path,
+        launcher=Path("/bin/true"),
+    )
+    assert result.ok is True
+    assert egress_flags == [False]
+    assert len(result.lanes) == 2
+    assert len(seen_calls) == 2
+    assert all(agent == "claude-code" for agent, _, _ in seen_calls)
+    # Each lane was isolated in its own directory so Harbor could not fold subagents.
+    assert all(len(siblings) == 1 for _, _, siblings in seen_calls)
+
+    lead, child = result.lanes
+    assert lead.parent_lane_id is None
+    assert lead.depth == 0
+    assert child.parent_lane_id == lead.lane_id
+    assert child.depth == 1
+    assert lead.event_count == 2
+    assert child.event_count == 2
+    assert lead.atif_digest is not None
+    assert child.atif_digest is not None
+    # D4: neither masked native nor masked ATIF may retain raw secret bytes.
+    for lane in result.lanes:
+        assert RAW_SECRET.encode() not in cas.objects[lane.native_digest]
+        assert lane.atif_digest is not None
+        assert RAW_SECRET.encode() not in cas.objects[lane.atif_digest]
+    stored_result = TraceConvertResult.model_validate_json(
+        named.files[result_name(GROUP_ID)]
+    )
+    assert stored_result.ok is True
+
+
+async def test_codex_builds_three_level_tree_from_parent_thread_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex multi-rollout builds depth 0 -> 1 -> 2 from `parent_thread_id`."""
+    p_lead = "sessions/2026/12/04/rollout-lead.jsonl"
+    p_child = "sessions/2026/12/04/rollout-child.jsonl"
+    p_grand = "sessions/2026/12/04/rollout-grand.jsonl"
+    files = {
+        p_lead: (
+            json.dumps({"type": "session_meta", "payload": {"id": "t-lead"}}) + "\n"
+        ).encode(),
+        p_child: (
+            json.dumps(
+                {
+                    "type": "session_meta",
+                    "payload": {"id": "t-child", "parent_thread_id": "t-lead"},
+                }
+            )
+            + "\n"
+        ).encode(),
+        p_grand: (
+            json.dumps(
+                {
+                    "type": "session_meta",
+                    "payload": {"id": "t-grand", "parent_thread_id": "t-child"},
+                }
+            )
+            + "\n"
+        ).encode(),
+    }
+    cas = _MemoryCas()
+    manifest_digest = _upload_manifest(cas, files)
+    named = _MemoryNamedStore()
+
+    def fake_harbor(path: Path, identity: tuple[int, int], **kwargs: Any) -> Any:
+        """Emit valid ATIF for each Codex rollout."""
+        del identity
+        out_dir = kwargs["scratch"] / f"out-{path.stem}"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        traj = out_dir / "trajectory.json"
+        traj.write_text(json.dumps(_fake_harbor_trajectory(path.stem)))
+        return plugin_exec.Converted(traj)
+
+    async def run_local(
+        argv: list[str], *, home: Path, env: dict[str, str], launcher: Any, egress: bool
+    ) -> int:
+        """Run sandbox conversion inline."""
+        del home, env, launcher, egress
+        convert_sandbox_dir(Path(argv[argv.index("--sandbox-convert") + 1]))
+        return 0
+
+    monkeypatch.setattr("ge_core.trace_convert.harbor_conversion", fake_harbor)
+    monkeypatch.setattr("ge_core.trace_convert._run_sandboxed", run_local)
+
+    order = TraceConvertOrder(
+        group_id=GROUP_ID,
+        source="codex",
+        upload_manifest_digest=manifest_digest,
+        cas_bucket="test-bucket",
+        cas_project="test-project",
+    )
+    result = await run_conversion(
+        order,
+        storage=cast(ObjectStorage, cas),
+        named=named,
+        work=tmp_path,
+        launcher=Path("/bin/true"),
+    )
+    assert result.ok is True
+    by_agent = {lane.agent_id: lane for lane in result.lanes}
+    assert by_agent["t-lead"].depth == 0
+    assert by_agent["t-lead"].parent_lane_id is None
+    assert by_agent["t-child"].depth == 1
+    assert by_agent["t-child"].parent_lane_id == by_agent["t-lead"].lane_id
+    assert by_agent["t-grand"].depth == 2
+    assert by_agent["t-grand"].parent_lane_id == by_agent["t-child"].lane_id
+
+
+async def test_cursor_ide_transcript_normalizes_and_converts_through_harbor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cursor IDE `role`-keyed transcripts normalize to cursor-cli events for Harbor."""
+    cursor_path = (
+        "projects/work-demo/agent-transcripts/"
+        "0f0e0d0c-0000-4000-8000-000000000001/"
+        "0f0e0d0c-0000-4000-8000-000000000001.jsonl"
+    )
+    cursor_bytes = (
+        json.dumps(
+            {
+                "role": "user",
+                "message": {"content": [{"type": "text", "text": f"hi {RAW_SECRET}"}]},
+            }
+        )
+        + "\n"
+        + json.dumps(
+            {
+                "role": "assistant",
+                "message": {"content": [{"type": "text", "text": "hello back"}]},
+            }
+        )
+        + "\n"
+    ).encode()
+    cas = _MemoryCas()
+    manifest_digest = _upload_manifest(cas, {cursor_path: cursor_bytes})
+    named = _MemoryNamedStore()
+
+    seen_normalized: list[list[dict[str, Any]]] = []
+
+    def fake_cursor_harbor(
+        path: Path,
+        identity: tuple[int, int],
+        *,
+        run: Any,
+        model: str,
+        scratch: Path,
+        **kwargs: Any,
+    ) -> Any:
+        """Verify Cursor IDE records were normalized to cursor-cli events for Harbor."""
+        del identity, model, kwargs
+        assert run.harbor_agent == "cursor-cli"
+        assert run.harbor_filename == "cursor-cli.txt"
+        records = [json.loads(line) for line in path.read_text().splitlines() if line]
+        seen_normalized.append(records)
+        out_dir = scratch / "out-cursor"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        traj = out_dir / "trajectory.json"
+        traj.write_text(json.dumps(_fake_harbor_trajectory(f"hi {RAW_SECRET}")))
+        return plugin_exec.Converted(traj)
+
+    async def run_local(
+        argv: list[str], *, home: Path, env: dict[str, str], launcher: Any, egress: bool
+    ) -> int:
+        """Run sandbox conversion inline."""
+        del home, env, launcher, egress
+        convert_sandbox_dir(Path(argv[argv.index("--sandbox-convert") + 1]))
+        return 0
+
+    monkeypatch.setattr("ge_core.trace_convert.harbor_conversion", fake_cursor_harbor)
+    monkeypatch.setattr("ge_core.trace_convert._run_sandboxed", run_local)
+
+    order = TraceConvertOrder(
+        group_id=GROUP_ID,
+        source="cursor",
+        upload_manifest_digest=manifest_digest,
+        cas_bucket="test-bucket",
+        cas_project="test-project",
+    )
+    result = await run_conversion(
+        order,
+        storage=cast(ObjectStorage, cas),
+        named=named,
+        work=tmp_path,
+        launcher=Path("/bin/true"),
+    )
+    assert result.ok is True
+    assert len(result.lanes) == 1
+    assert len(seen_normalized) == 1
+    assert seen_normalized[0][0]["type"] == "user"
+    assert seen_normalized[0][0]["message"]["role"] == "user"
+    assert seen_normalized[0][0]["session_id"] == "0f0e0d0c-0000-4000-8000-000000000001"
+    assert seen_normalized[0][1]["type"] == "assistant"
+    assert seen_normalized[0][1]["message"]["role"] == "assistant"
+    lane = result.lanes[0]
+    assert lane.atif_digest is not None
+    assert lane.event_count == 2
+    assert RAW_SECRET.encode() not in cas.objects[lane.native_digest]
+    assert RAW_SECRET.encode() not in cas.objects[lane.atif_digest]
+
+
+async def test_harbor_passthrough_and_atif_limit_keeps_masked_native(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Harbor ATIF masks cleanly; over-limit lanes keep masked native without ATIF."""
+    traj_bytes = json.dumps(_fake_harbor_trajectory(f"secret {RAW_SECRET}")).encode()
+    cas = _MemoryCas()
+    manifest_digest = _upload_manifest(cas, {"trial/trajectory.json": traj_bytes})
+    named = _MemoryNamedStore()
+
+    async def run_local(
+        argv: list[str], *, home: Path, env: dict[str, str], launcher: Any, egress: bool
+    ) -> int:
+        """Run sandbox conversion inline."""
+        del home, env, launcher, egress
+        convert_sandbox_dir(Path(argv[argv.index("--sandbox-convert") + 1]))
+        return 0
+
+    monkeypatch.setattr("ge_core.trace_convert._run_sandboxed", run_local)
+
+    # 1. Normal Harbor ATIF succeeds with masked native and masked ATIF.
+    order = TraceConvertOrder(
+        group_id=GROUP_ID,
+        source="harbor",
+        upload_manifest_digest=manifest_digest,
+        cas_bucket="test-bucket",
+        cas_project="test-project",
+    )
+    ok_result = await run_conversion(
+        order,
+        storage=cast(ObjectStorage, cas),
+        named=named,
+        work=tmp_path / "ok",
+        launcher=Path("/bin/true"),
+    )
+    assert ok_result.ok is True
+    assert ok_result.lanes[0].atif_digest is not None
+    assert ok_result.lanes[0].event_count == 2
+    assert RAW_SECRET.encode() not in cas.objects[ok_result.lanes[0].atif_digest]
+
+    # 2. Exceeding `MAX_ATIF_BYTES` keeps masked native with `atif_digest=None`.
+    monkeypatch.setattr(plugin_atif, "MAX_ATIF_BYTES", 16)
+    limited_result = await run_conversion(
+        order,
+        storage=cast(ObjectStorage, cas),
+        named=named,
+        work=tmp_path / "limited",
+        launcher=Path("/bin/true"),
+    )
+    assert limited_result.ok is True
+    lane = limited_result.lanes[0]
+    assert lane.atif_digest is None
+    assert lane.event_count == 0
+    assert RAW_SECRET.encode() not in cas.objects[lane.native_digest]
+
+
+async def test_antigravity_and_harbor_conversion_error_keep_masked_native(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When Harbor fails on a lane, it keeps masked native with `atif_digest=None`."""
+    lead = "brain/lead-0001/.system_generated/logs/transcript_full.jsonl"
+    lane = "brain/lane-0002/.system_generated/logs/transcript_full.jsonl"
+    cas = _MemoryCas()
+    manifest_digest = _upload_manifest(
+        cas,
+        {
+            lead: f'{{"step_index":0,"content":"{RAW_SECRET}"}}\n'.encode(),
+            lane: b'{"step_index":0,"content":"child"}\n',
+        },
+    )
+    named = _MemoryNamedStore()
+
+    def failing_harbor(*args: Any, **kwargs: Any) -> Any:
+        """Simulate a Harbor converter limit failure."""
+        del args, kwargs
+        raise AtifLimitExceeded("too large")
+
+    async def run_local(
+        argv: list[str], *, home: Path, env: dict[str, str], launcher: Any, egress: bool
+    ) -> int:
+        """Run sandbox conversion inline."""
+        del home, env, launcher, egress
+        convert_sandbox_dir(Path(argv[argv.index("--sandbox-convert") + 1]))
+        return 0
+
+    monkeypatch.setattr("ge_core.trace_convert.harbor_conversion", failing_harbor)
+    monkeypatch.setattr("ge_core.trace_convert._run_sandboxed", run_local)
+
+    order = TraceConvertOrder(
+        group_id=GROUP_ID,
+        source="antigravity",
+        upload_manifest_digest=manifest_digest,
+        cas_bucket="test-bucket",
+        cas_project="test-project",
+    )
+    result = await run_conversion(
+        order,
+        storage=cast(ObjectStorage, cas),
+        named=named,
+        work=tmp_path,
+        launcher=Path("/bin/true"),
+    )
+    assert result.ok is True
+    assert len(result.lanes) == 2
+    assert all(item.atif_digest is None for item in result.lanes)
+    assert RAW_SECRET.encode() not in cas.objects[result.lanes[0].native_digest]
+
+
+async def test_trusted_parent_refuses_symlink_outputs_from_sandbox(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Trusted parent reads sandbox outputs with O_NOFOLLOW and fails on symlinks."""
+    cas = _MemoryCas()
+    manifest_digest = _upload_manifest(
+        cas,
+        {"trial/trajectory.json": json.dumps(_fake_harbor_trajectory("ok")).encode()},
+    )
+    named = _MemoryNamedStore()
+    secret_target = tmp_path / "host-secret.txt"
+    secret_target.write_text("do-not-read")
+
+    async def malicious_sandbox(
+        argv: list[str], *, home: Path, env: dict[str, str], launcher: Any, egress: bool
+    ) -> int:
+        """Replace sandbox output file with a symlink pointing outside the sandbox."""
+        del home, env, launcher, egress
+        work_dir = Path(argv[argv.index("--sandbox-convert") + 1])
+        out_dir = work_dir / "out" / "0"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        os.symlink(secret_target, out_dir / "native.bin")
+        (work_dir / "summary.json").write_text(
+            json.dumps({"lanes": [{"index": 0, "has_atif": False, "event_count": 0}]})
+        )
+        return 0
+
+    monkeypatch.setattr("ge_core.trace_convert._run_sandboxed", malicious_sandbox)
+
+    order = TraceConvertOrder(
+        group_id=GROUP_ID,
+        source="harbor",
+        upload_manifest_digest=manifest_digest,
+        cas_bucket="test-bucket",
+        cas_project="test-project",
+    )
+    result = await run_conversion(
+        order,
+        storage=cast(ObjectStorage, cas),
+        named=named,
+        work=tmp_path / "run",
+        launcher=Path("/bin/true"),
+    )
+    assert result.ok is False
+    assert result.error
+
+
+def test_plugin_exec_main_dispatches_trace_convert_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`plugin_exec.main()` hands `GE_TRACE_CONVERT_ORDER` to `trace_convert.main()`."""
+    monkeypatch.setenv(TRACE_CONVERT_ORDER_ENV, "{}")
+    with patch("ge_core.trace_convert.main", return_value=7) as mock_main:
+        assert plugin_exec.main([]) == 7
+    mock_main.assert_called_once_with()
+    assert isinstance(
+        ConvertedLane(
+            lane_id=UUID(int=1),
+            parent_lane_id=None,
+            agent_id="a",
+            harness="harbor",
+            native_digest="sha256:" + "a" * 64,
+            atif_digest=None,
+            event_count=0,
+            started_at=None,
+            ended_at=None,
+            depth=0,
+        ),
+        ConvertedLane,
+    )
+
+
+async def test_antigravity_preserves_order_lead_path_across_sorted_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Multi-file Antigravity conversion keeps `order.lead_path` as depth-0 lead."""
+    lead_path = "brain/lead-0001/.system_generated/logs/transcript_full.jsonl"
+    lane_path = "brain/lane-0002/.system_generated/logs/transcript_full.jsonl"
+    cas = _MemoryCas()
+    manifest_digest = _upload_manifest(
+        cas,
+        {
+            lane_path: b'{"role":"user","text":"lane"}\n',
+            lead_path: b'{"role":"user","text":"lead"}\n',
+        },
+    )
+    named = _MemoryNamedStore()
+
+    def fake_harbor_conversion(agent_name: str, source_dir: Path, **kwargs: Any) -> Any:
+        """Emit minimal valid ATIF for each isolated Antigravity lane."""
+        del agent_name, source_dir, kwargs
+        out_dir = Path(tempfile.mkdtemp(dir=tmp_path))
+        traj = out_dir / "trajectory.json"
+        traj.write_text(json.dumps(_fake_harbor_trajectory("ok")), encoding="utf-8")
+        return SimpleNamespace(trajectory=traj)
+
+    async def run_local(
+        argv: list[str], *, home: Path, env: dict[str, str], launcher: Any, egress: bool
+    ) -> int:
+        """Run sandbox conversion inline."""
+        del home, env, launcher, egress
+        convert_sandbox_dir(Path(argv[argv.index("--sandbox-convert") + 1]))
+        return 0
+
+    monkeypatch.setattr(
+        "ge_core.trace_convert.harbor_conversion", fake_harbor_conversion
+    )
+    monkeypatch.setattr("ge_core.trace_convert._run_sandboxed", run_local)
+
+    order = TraceConvertOrder(
+        group_id=GROUP_ID,
+        source="antigravity",
+        upload_manifest_digest=manifest_digest,
+        lead_path=lead_path,
+        cas_bucket="test-bucket",
+        cas_project="test-project",
+    )
+    result = await run_conversion(
+        order,
+        storage=cast(ObjectStorage, cas),
+        named=named,
+        work=tmp_path / "work",
+        launcher=Path("/bin/true"),
+    )
+    assert result.ok is True
+    assert [(lane.agent_id, lane.depth) for lane in result.lanes] == [
+        ("lead-0001", 0),
+        ("lane-0002", 1),
+    ]
+    assert result.lanes[0].parent_lane_id is None
+    assert result.lanes[1].parent_lane_id == result.lanes[0].lane_id

@@ -1,0 +1,333 @@
+"""Durable zero-polling Cloud Run conversion for uploaded trace groups."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from temporalio import activity
+from temporalio.client import Client
+from temporalio.common import WorkflowIDConflictPolicy
+
+from ge_api.db.tables import (
+    TraceFolder,
+    TraceGroup,
+    TraceGroupStatus,
+    TraceLane,
+)
+from ge_api.services.deleted_analysis_trees import remember_deleted_cas_roots
+from ge_api.services.live_changes import notify_trace_folder
+from ge_core.adapters.cloud_run_jobs import ExecutionState
+from ge_core.scrubber import scrub
+from ge_core.trace_convert import (
+    TRACE_CONVERT_ORDER_ENV,
+    ConvertedLane,
+    TraceConvertOrder,
+    TraceConvertResult,
+    result_name,
+    trace_conversion_workflow_id,
+)
+from ge_worker.metering import (
+    close_cloud_run,
+    cloud_run_recorder,
+    trace_conversion_attempt_key,
+)
+from ge_worker.plugin_runs import PluginRunDeps, Seen
+
+logger = logging.getLogger(__name__)
+
+_NO_JOB = "this deployment has no plugin run job (GE_WORKER_PLUGIN_RUN_PROJECT)"
+_CONVERSION_TIMEOUT_SECONDS = 1800
+_PASS_LIMIT = 100
+
+
+def _lane_digests(result: TraceConvertResult | None) -> set[str]:
+    """Collect every CAS digest published by a conversion result."""
+    if result is None:
+        return set()
+    return {
+        digest
+        for lane in result.lanes
+        for digest in (lane.native_digest, lane.atif_digest)
+        if digest
+    }
+
+
+def _topological_lanes(lanes: list[ConvertedLane]) -> list[tuple[ConvertedLane, int]]:
+    """Validate single-root lane tree and order parents strictly before children."""
+    if not lanes:
+        raise ValueError("conversion result contains no lanes")
+    by_id: dict[UUID, ConvertedLane] = {}
+    for lane in lanes:
+        if lane.lane_id in by_id:
+            raise ValueError(f"duplicate lane id {lane.lane_id}")
+        by_id[lane.lane_id] = lane
+
+    roots = [lane for lane in lanes if lane.parent_lane_id is None]
+    if len(roots) != 1:
+        raise ValueError("conversion result must have exactly one lead lane")
+
+    depths: dict[UUID, int] = {}
+
+    def _depth(lane_id: UUID, visiting: set[UUID]) -> int:
+        """Compute validated depth from *lane_id* back to the single lead."""
+        if lane_id in depths:
+            return depths[lane_id]
+        if lane_id in visiting:
+            raise ValueError("conversion result contains a cyclic lane parent link")
+        lane = by_id[lane_id]
+        if lane.parent_lane_id is None:
+            depths[lane_id] = 0
+            return 0
+        if lane.parent_lane_id not in by_id:
+            raise ValueError(f"lane {lane_id} references unknown parent")
+        visiting.add(lane_id)
+        depths[lane_id] = 1 + _depth(lane.parent_lane_id, visiting)
+        visiting.remove(lane_id)
+        return depths[lane_id]
+
+    for lane in lanes:
+        _depth(lane.lane_id, set())
+
+    ordered = sorted(
+        enumerate(lanes),
+        key=lambda item: (depths[item[1].lane_id], item[0]),
+    )
+    return [(lane, depths[lane.lane_id]) for _idx, lane in ordered]
+
+
+class TraceConversionActivities:
+    """Dispatch, launch, follow, and file sandboxed trace-group conversions."""
+
+    def __init__(
+        self,
+        deps: PluginRunDeps | None,
+        client: Client,
+        queue: str,
+        deployment: str,
+        sessions: Any,
+    ) -> None:
+        """Reuse plugin Cloud Run infrastructure for offline trace conversion."""
+        self.deps = deps
+        self.client = client
+        self.queue = queue
+        self.deployment = deployment
+        self.sessions = sessions
+
+    def all(self) -> list[Any]:
+        """Return every Temporal activity method exposed by this holder."""
+        return [self.dispatch, self.launch, self.poll, self.finish]
+
+    @activity.defn(name="dispatch_trace_conversions")
+    async def dispatch(self) -> int:
+        """Claim uploaded trace groups and start idempotent conversion workflows."""
+        pending: list[str] = []
+        async with self.sessions() as db, db.begin():
+            await db.execute(
+                sa.update(TraceGroup)
+                .where(
+                    TraceGroup.status == TraceGroupStatus.UPLOADED,
+                    TraceGroup.deployment.is_(None),
+                )
+                .values(deployment=self.deployment)
+            )
+            rows = list(
+                await db.scalars(
+                    sa.select(TraceGroup)
+                    .where(
+                        TraceGroup.deployment == self.deployment,
+                        sa.or_(
+                            TraceGroup.status == TraceGroupStatus.UPLOADED,
+                            sa.and_(
+                                TraceGroup.status == TraceGroupStatus.CONVERTING,
+                                TraceGroup.execution.is_(None),
+                            ),
+                        ),
+                    )
+                    .with_for_update(skip_locked=True)
+                    .limit(_PASS_LIMIT)
+                )
+            )
+            for row in rows:
+                if self.deps is None:
+                    old_manifest = row.upload_manifest_digest
+                    row.status = TraceGroupStatus.FAILED
+                    row.failure = _NO_JOB
+                    row.upload_manifest_digest = None
+                    row.execution = None
+                    row.look_at = None
+                    if old_manifest:
+                        await remember_deleted_cas_roots(db, {old_manifest})
+                    await notify_trace_folder(db, row.folder_id)
+                    continue
+                if row.status == TraceGroupStatus.UPLOADED:
+                    row.status = TraceGroupStatus.CONVERTING
+                    row.execution = None
+                    row.look_at = None
+                pending.append(str(row.group_id))
+        for group_id in pending:
+            activity.heartbeat()
+            await self.client.start_workflow(
+                "TraceConversionWorkflow",
+                args=[group_id],
+                id=trace_conversion_workflow_id(group_id),
+                task_queue=self.queue,
+                id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+            )
+        return len(pending)
+
+    @activity.defn(name="trace_conversion_launch")
+    async def launch(self, group_id: str) -> str:
+        """Launch one offline `ge-plugin-run` execution to convert *group_id*."""
+        assert self.deps is not None
+        deps = self.deps
+        gid = UUID(group_id)
+        async with deps.sessions() as db, db.begin():
+            row = await db.get(TraceGroup, gid, with_for_update=True)
+            if (
+                row is None
+                or row.status != TraceGroupStatus.CONVERTING
+                or row.deployment != self.deployment
+                or not row.upload_manifest_digest
+            ):
+                return ""
+            folder = await db.get(TraceFolder, row.folder_id)
+            if folder is None:
+                return ""
+            owner_id = folder.owner_id
+            order = TraceConvertOrder(
+                group_id=gid,
+                source=row.source,
+                upload_manifest_digest=row.upload_manifest_digest,
+                lead_path=row.lead_path,
+                cas_bucket=deps.cas_bucket,
+                cas_project=deps.cas_project,
+            )
+        execution = await deps.jobs.run(
+            {TRACE_CONVERT_ORDER_ENV: order.model_dump_json(exclude_defaults=True)},
+            timeout_seconds=_CONVERSION_TIMEOUT_SECONDS,
+            record=cloud_run_recorder(
+                deps.sessions,
+                attempt_key=trace_conversion_attempt_key(group_id),
+                user_id=owner_id,
+                feature="trace_conversion",
+                subject_kind="trace_group",
+                subject_id=group_id,
+            ),
+        )
+        try:
+            async with deps.sessions() as db, db.begin():
+                row = await db.get(TraceGroup, gid, with_for_update=True)
+                if row is None or row.status != TraceGroupStatus.CONVERTING:
+                    await deps.jobs.cancel(execution)
+                    return ""
+                row.execution = execution
+        except BaseException:
+            await deps.jobs.cancel(execution)
+            raise
+        return execution
+
+    @activity.defn(name="trace_conversion_poll")
+    async def poll(self, group_id: str, execution: str) -> Seen:
+        """Check execution status, cancelling if the group was deleted mid-run."""
+        assert self.deps is not None
+        deps = self.deps
+        async with deps.sessions() as db:
+            row = await db.get(TraceGroup, UUID(group_id))
+        if row is None or row.status != TraceGroupStatus.CONVERTING:
+            await deps.jobs.cancel(execution)
+            return Seen(state=ExecutionState.CANCELLED)
+        view = await deps.jobs.get(execution)
+        if view is None:
+            return Seen(
+                state=ExecutionState.FAILED,
+                message="trace conversion execution not found",
+            )
+        return Seen(state=view.state, message=view.message)
+
+    @activity.defn(name="trace_conversion_finish")
+    async def finish(self, group_id: str, seen: Seen, execution: str) -> None:
+        """File masked lanes or failure, retire raw manifest, and notify folder."""
+        assert self.deps is not None
+        deps = self.deps
+        gid = UUID(group_id)
+        object_name = result_name(gid)
+        result: TraceConvertResult | None = None
+        read_error: str | None = None
+        try:
+            raw = await deps.named.read(object_name)
+            result = TraceConvertResult.model_validate_json(raw)
+        except FileNotFoundError:
+            read_error = seen.message or "trace conversion produced no result"
+        except ValueError as exc:
+            read_error = f"invalid trace conversion result: {exc}"
+
+        async with deps.sessions() as db, db.begin():
+            row = await db.get(TraceGroup, gid, with_for_update=True)
+            if row is None:
+                published = _lane_digests(result)
+                if published:
+                    await remember_deleted_cas_roots(db, published)
+            else:
+                old_manifest = row.upload_manifest_digest
+                row.upload_manifest_digest = None
+                row.execution = None
+                row.look_at = None
+                try:
+                    if seen.state is not ExecutionState.SUCCEEDED:
+                        raise ValueError(
+                            seen.message or f"conversion {seen.state.value}"
+                        )
+                    if result is None:
+                        raise ValueError(
+                            read_error or "trace conversion produced no result"
+                        )
+                    if not result.ok:
+                        raise ValueError(result.error or "trace conversion failed")
+                    ordered = _topological_lanes(result.lanes)
+                except ValueError as exc:
+                    row.status = TraceGroupStatus.FAILED
+                    row.failure = scrub(str(exc))
+                    retire = _lane_digests(result)
+                    if old_manifest:
+                        retire.add(old_manifest)
+                    if retire:
+                        await remember_deleted_cas_roots(db, retire)
+                else:
+                    await db.execute(
+                        sa.delete(TraceLane).where(TraceLane.group_id == gid)
+                    )
+                    db.add_all(
+                        [
+                            TraceLane(
+                                lane_id=lane.lane_id,
+                                group_id=gid,
+                                parent_lane_id=lane.parent_lane_id,
+                                agent_id=lane.agent_id,
+                                harness=lane.harness,
+                                native_digest=lane.native_digest,
+                                atif_digest=lane.atif_digest,
+                                event_count=lane.event_count,
+                                started_at=lane.started_at,
+                                ended_at=lane.ended_at,
+                                depth=depth,
+                            )
+                            for lane, depth in ordered
+                        ]
+                    )
+                    row.status = TraceGroupStatus.READY
+                    row.failure = None
+                    row.lane_count = len(ordered)
+                    if old_manifest:
+                        await remember_deleted_cas_roots(db, {old_manifest})
+                await notify_trace_folder(db, row.folder_id)
+
+        if execution:
+            await close_cloud_run(
+                deps.sessions,
+                deps.jobs,
+                trace_conversion_attempt_key(group_id),
+                execution,
+            )
