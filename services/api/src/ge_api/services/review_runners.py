@@ -528,8 +528,8 @@ class RunnerShape:
             service_account=self.service_account,
             machine_type=self.machine_type,
             max_run_seconds=MAX_RUN_SECONDS,
-            # No `ge-user` (#1796): a review job names a repository and an installation,
-            # never a platform user.
+            # No `ge-user` (#1796) or `ge-organization` (STA-65): a review job names a
+            # repository and installation, never a platform user or billing org.
             labels={**POOL_LABEL, INSTALLATION_LABEL: str(job.installation_id)},
             region=self.region,
             network=self.network,

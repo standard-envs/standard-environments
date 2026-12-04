@@ -78,7 +78,9 @@ class _Attempt:
         payer = self.close.payer if self.close is not None else Payer.USER
         if self.row.user_id is None:
             payer = Payer.PLATFORM
-        return account_for(payer, self.row.user_id or "")
+        return account_for(
+            payer, self.row.user_id or "", organization_id=self.row.organization_id
+        )
 
     @property
     def service(self) -> str:

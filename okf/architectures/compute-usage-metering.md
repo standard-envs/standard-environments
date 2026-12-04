@@ -78,8 +78,9 @@ covers:
 
 Users bring their own model keys, so the platform's own cost is compute. These books
 record every compute attempt the platform pays for, give it three numbers, and tie
-the month to Google's invoice. Nothing is charged yet: amounts post to `user:<id>`
-and `platform:compute`, the account names `ledger_entries` uses, so a later wallet or
+the month to Google's invoice. Nothing is charged yet: amounts post to `organization:<id>`
+(falling back to `user:<id>` when an attempt has no `organization_id`) and
+`platform:compute`, the account names `ledger_entries` uses, so a later wallet or
 starting credit reads them without a change to the records.
 
 ## The books
@@ -412,33 +413,36 @@ The eligible-session query joins the current generation's recorded start by atte
 The terminal timestamp supplies the end when present, with heartbeat as the legacy fallback.
 Existing closes are preserved, including a provider report that the execution never started.
 
-## Spend by user in Google billing (#1796)
+## Spend by user and organization in Google billing (#1796, STA-65)
 
-Every Batch VM started for a user carries the label `ge-user`, that user's `User.user_id`, so
-Google's own billing tools can show spend by user without these books. `BatchJobRequest.user_id`
-is the one place it is set. `GoogleBatchClient` writes it as `USER_LABEL` on the job and its
-allocation policy, and Batch copies allocation labels onto each VM and disk. Trial phases take
-the job's `submitted_by` (kept on the handle, `two-vm-gcp-batch.md`), and `gcpbatch`-lane
-plugin runs take their launcher, whom their usage attempt also names (the credential owner
-pays only the model gateway's tokens). The value is the UUID,
-never an email: label values cannot hold `@` or `.`, and the export would carry personal data.
+Every Batch VM started for a user carries `ge-user` (`User.user_id`) and, since
+STA-65 PR C, `ge-organization` (`Organization.organization_id`), so Google's own
+billing tools can show spend by user or billing organization without these books.
+`BatchJobRequest.user_id` and `BatchJobRequest.organization_id` are the one place
+they are set. `GoogleBatchClient` writes them as `USER_LABEL` and `ORGANIZATION_LABEL`
+on the job and its allocation policy, and Batch copies allocation labels onto each VM
+and disk. Trial phases take the job's `submitted_by` and `organization_id` (kept on
+the handle, `two-vm-gcp-batch.md`), and `gcpbatch`-lane plugin runs take their
+launcher and `analysis.organization_id`, whom their usage attempt also names (the
+credential owner pays only the model gateway's tokens). The values are UUIDs,
+never emails: label values cannot hold `@` or `.`, and the export would carry personal data.
 An id outside `[a-z0-9_-]{1,63}` (only a CLI-made id can be) is left off with a warning. That
 is the ASCII part of Google's label rule, which also allows international lowercase letters;
-they are not attempted, because Batch refuses the whole job over a label it rejects. The label names who the
-VM ran for and does not apply "Who pays": a preempted attempt these books give the platform
-still carries its user. The rollout cutoff differs by lane. A trial carries it only when it was
-submitted after this shipped, because a trial handle saved before has no `submitted_by` and its
+they are not attempted, because Batch refuses the whole job over a label it rejects. The labels name who the
+VM ran for and do not apply "Who pays": a preempted attempt these books give the platform
+still carries its user and organization. The rollout cutoff differs by lane. A trial carries them only when it was
+submitted after this shipped, because an earlier trial handle lacks those fields and its
 later phases start unlabelled.
 
 No test reaches Google, so the first labelled job after deploy is the proof:
-`gcloud batch jobs describe` shows `ge-user` on the job, `gcloud compute instances describe` and
-`gcloud compute disks describe` show it on its VM and boot disk while they run, and the export's
-rows for that VM carry it within about a day.
+`gcloud batch jobs describe` shows `ge-user` and `ge-organization` on the job, `gcloud compute instances describe` and
+`gcloud compute disks describe` show them on its VM and boot disk while they run, and the export's
+rows for that VM carry them within about a day.
 
-To read it, open Cloud Billing → Reports, filter Labels to the key `ge-user` and group by that
+To read it, open Cloud Billing → Reports, filter Labels to `ge-user` or `ge-organization` and group by that
 label. For a month's totals per user, query the resource-level export the `ge-billing` job
 imports (`GE_WORKER_BILLING_EXPORT_TABLE`), then match each id to its email in the `users`
-table. The query nets credits and prunes partitions as the import's `INVOICE_QUERY` does
+table (or swap `l.key = 'ge-organization'` to group by billing organization). The query nets credits and prunes partitions as the import's `INVOICE_QUERY` does
 (`billing_export.py`), so its totals match Reports' net cost:
 
 ```sql
@@ -455,7 +459,7 @@ GROUP BY user_id
 ORDER BY net_cost DESC
 ```
 
-Three kinds of compute carry no `ge-user`:
+Three kinds of compute carry neither `ge-user` nor `ge-organization`:
 
 - Cloud Run executions: plugin runs on the default lane and every Task QA generation. A `:run`
   can override env, task count and timeout but not labels, so every execution of the one

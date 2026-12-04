@@ -117,6 +117,8 @@ TERMINAL_STATES = frozenset({SUCCEEDED, FAILED, CANCELLED})
 LIVE_STATES = frozenset({QUEUED, SCHEDULED, RUNNING, CANCELLATION_IN_PROGRESS})
 #: Names the user a job runs for (#1796), so Google billing can group VM spend by it.
 USER_LABEL = "ge-user"
+#: Names the billing organization a job runs for (STA-65), for Google billing reports.
+ORGANIZATION_LABEL = "ge-organization"
 #: The ASCII part of Google's label-value rule; sign-in ids (UUIDs) meet it.
 # Review finding shown invalid: Google also allows international lowercase letters,
 # but Batch refuses a whole job over a label it rejects and no test reaches Google,
@@ -186,6 +188,9 @@ class BatchJobRequest:
     # Review finding shown invalid: every caller passes keywords, so placing this field
     # before `network` moves no argument any caller sends.
     user_id: str | None = None
+    #: Billing `Organization.organization_id`, written as `ORGANIZATION_LABEL` when it
+    #: matches `_LABEL_VALUE`; otherwise omitted so Batch never refuses the job.
+    organization_id: str | None = None
     network: str | None = None
     subnetwork: str | None = None
     #: The VM takes a temporary public address instead of leaving through Cloud NAT.
@@ -353,15 +358,20 @@ class GoogleBatchClient:
         """The Batch job for `request`: one container on one VM, using the request's
         own Docker options and volumes when it gives them."""
         labels = dict(request.labels)
-        if request.user_id is not None and _LABEL_VALUE.fullmatch(request.user_id):
-            labels[USER_LABEL] = request.user_id
-        elif request.user_id is not None:
-            # Batch refuses a whole job over a label it rejects, so this id is left off.
-            logger.warning(
-                "%s carries no %s: its user id is outside the ASCII label pattern",
-                request.job_id,
-                USER_LABEL,
-            )
+        for label_name, value, kind in (
+            (USER_LABEL, request.user_id, "user"),
+            (ORGANIZATION_LABEL, request.organization_id, "organization"),
+        ):
+            if value is not None and _LABEL_VALUE.fullmatch(value):
+                labels[label_name] = value
+            elif value is not None:
+                # Batch refuses a job over a rejected label, so invalid ids are omitted.
+                logger.warning(
+                    "%s carries no %s: its %s id is outside the ASCII label pattern",
+                    request.job_id,
+                    label_name,
+                    kind,
+                )
         container = batch_v1.Runnable.Container(
             image_uri=request.image,
             commands=list(request.args),

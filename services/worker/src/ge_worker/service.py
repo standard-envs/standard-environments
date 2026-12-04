@@ -2937,6 +2937,9 @@ class JobService:
             environment=job.environment,
             environment_kwargs=environment_kwargs,
             submitted_by=job.submitted_by,
+            organization_id=(
+                str(job.organization_id) if job.organization_id is not None else None
+            ),
             litellm_key=job.litellm_key,
             gateway_runtime=gateway_runtime,
             judge_gateway_runtime=judge_gateway_runtime,

@@ -275,6 +275,15 @@ def test_the_job_cannot_become_root_in_its_container() -> None:
     assert users[-1] == "USER runner"
 
 
+def test_review_runner_request_omits_user_and_organization_labels() -> None:
+    """Review runners run for a GitHub installation, never a user or billing org."""
+    req = SHAPE.request(JOB, "jit-token")
+    assert req.user_id is None
+    assert req.organization_id is None
+    assert "ge-user" not in req.labels
+    assert "ge-organization" not in req.labels
+
+
 def _stubbed_entrypoint(tmp_path: Path) -> Path:
     """The entrypoint with `run.sh` swapped for a stub that records args and env."""
     text = _ENTRYPOINT.read_text()

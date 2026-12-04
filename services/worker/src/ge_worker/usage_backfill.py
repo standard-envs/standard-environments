@@ -130,6 +130,11 @@ async def backfill_jobs(session: AsyncSession, since: datetime, now: datetime) -
             Launch(
                 attempt_key=phase.external_job_name.rsplit("/", 1)[-1],
                 user_id=job.submitted_by,
+                organization_id=(
+                    str(job.organization_id)
+                    if job.organization_id is not None
+                    else None
+                ),
                 feature=feature_of(job),
                 lane=job.environment,
                 subject_kind="job",
@@ -190,6 +195,11 @@ async def backfill_analyses(
             Launch(
                 attempt_key=key,
                 user_id=analysis.submitted_by,
+                organization_id=(
+                    str(analysis.organization_id)
+                    if analysis.organization_id is not None
+                    else None
+                ),
                 feature=analysis.producer.partition("@")[0],
                 lane=RunnerEnvironment.GCPBATCH.value if on_batch else CLOUD_RUN_LANE,
                 subject_kind="analysis",
