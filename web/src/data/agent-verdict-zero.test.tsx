@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { emitChange, installFakeEventSource, liveWrapper, markReady } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import * as api from "./client";
 import { useAgentRoster, usePickerRoster, useVault } from "./hooks";
@@ -55,6 +55,19 @@ it("refreshes picked models on a platform event when verdicts come from Zero", a
     act(() => { markReady(); emitChange(["platform_models"]); });
     await waitFor(() => expect(models).toHaveBeenCalledTimes(2));
     expect(get).not.toHaveBeenCalled();
+  } finally { picker.unmount(); client.clear(); }
+});
+
+it("invalidates cached models on a platform event even when no card is picked", async () => {
+  zero.verdicts.mockReturnValue([{ userId: "alice", dirtyVersion: null, verdicts: [] }]);
+  const { Wrapper, client } = liveWrapper();
+  const key = ["agents", "alice", "models", "codex", "", ""];
+  client.setQueryData(key, { name: "codex" });
+  const picker = renderHook(() => usePickerRoster("alice", []), { wrapper: Wrapper });
+  try {
+    await waitFor(() => expect(streamSubjects()).toContain("platform_models"));
+    act(() => { markReady(); emitChange(["platform_models"]); });
+    expect(client.getQueryState(key)?.isInvalidated).toBe(true);
   } finally { picker.unmount(); client.clear(); }
 });
 

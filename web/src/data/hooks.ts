@@ -1141,8 +1141,8 @@ async function readCardRow(
 export function usePickerRoster(devUserId: string, picks: readonly CardPick[], pluginPicks = false) {
   const list = useAgentRoster(devUserId, pluginPicks);
   const queryClient = useQueryClient();
-  useLiveSubjects([picks.length > 0 && liveSubject.credentials(devUserId), picks.length > 0 && liveSubject.endpoints(devUserId),
-    picks.length > 0 && liveSubject.platformModels], ["agents", devUserId, "models"]);
+  useLiveSubjects([liveSubject.credentials(devUserId), liveSubject.endpoints(devUserId), liveSubject.platformModels],
+    ["agents", devUserId, "models"]);
   // Only picked cards stay observed, so a roster invalidation never re-reads
   // an agent that was loaded and then dropped (CodeRabbit, PR 554).
   const keys = useMemo(() => Array.from(new Set(picks.map(cardRowKey))).sort(), [picks]);
