@@ -359,7 +359,7 @@ def test_upload_session_ddl_and_migration_chain_on_sta_280() -> None:
     assert spec is not None and spec.loader is not None
     module: ModuleType = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    assert module.down_revision == "df449a680077"
+    assert module.down_revision == "b8c3d5e7f901"
 
     actions: list[tuple[str, tuple[object, ...]]] = []
     fake_op = MagicMock()

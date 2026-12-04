@@ -270,6 +270,16 @@ def validate_trace_group_paths(paths: Sequence[str]) -> TraceGroupLayout:
     )
 
 
+def _raw_codex_parent(payload: dict[str, object]) -> object:
+    """Return raw `parent_thread_id` from top-level payload or nested thread_spawn."""
+    if payload.get("parent_thread_id") is not None:
+        return payload["parent_thread_id"]
+    source = payload.get("source")
+    subagent = source.get("subagent") if isinstance(source, dict) else None
+    spawn = subagent.get("thread_spawn") if isinstance(subagent, dict) else None
+    return spawn.get("parent_thread_id") if isinstance(spawn, dict) else None
+
+
 def _codex_thread_meta(lines: Iterable[str]) -> tuple[str | None, str | None]:
     """Extract `(thread_id, parent_thread_id)` from a Codex rollout's `session_meta`."""
     it = iter(lines)
@@ -295,35 +305,14 @@ def _codex_thread_meta(lines: Iterable[str]) -> tuple[str | None, str | None]:
             if not isinstance(payload, dict):
                 continue
             thread_id = payload.get("id")
-            parent_id: object = None
-            if (
-                "parent_thread_id" in payload
-                and payload["parent_thread_id"] is not None
+            raw_parent = _raw_codex_parent(payload)
+            if raw_parent is not None and (
+                not isinstance(raw_parent, str) or not raw_parent
             ):
-                raw_parent = payload["parent_thread_id"]
-                if not isinstance(raw_parent, str) or not raw_parent:
-                    raise TraceLayoutError("Codex rollout has invalid parent_thread_id")
-                parent_id = raw_parent
-            else:
-                source = payload.get("source")
-                if isinstance(source, dict):
-                    subagent = source.get("subagent")
-                    if isinstance(subagent, dict):
-                        spawn = subagent.get("thread_spawn")
-                        if (
-                            isinstance(spawn, dict)
-                            and "parent_thread_id" in spawn
-                            and spawn["parent_thread_id"] is not None
-                        ):
-                            raw_parent = spawn["parent_thread_id"]
-                            if not isinstance(raw_parent, str) or not raw_parent:
-                                raise TraceLayoutError(
-                                    "Codex rollout has invalid parent_thread_id"
-                                )
-                            parent_id = raw_parent
+                raise TraceLayoutError("Codex rollout has invalid parent_thread_id")
             return (
                 str(thread_id) if isinstance(thread_id, str) and thread_id else None,
-                parent_id if isinstance(parent_id, str) else None,
+                raw_parent if isinstance(raw_parent, str) else None,
             )
     finally:
         close = getattr(it, "close", None)
