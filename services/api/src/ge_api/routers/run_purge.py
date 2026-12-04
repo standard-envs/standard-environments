@@ -58,6 +58,7 @@ async def run_purge_route(
     live_relay_store: LiveRelays,
     body: RunPurgeRequest,
 ) -> RunPurgeRead:
+    """Execute a previewed run purge for an admin with a fresh OIDC sign-in."""
     try:
         purge = await execute_purge(
             session,

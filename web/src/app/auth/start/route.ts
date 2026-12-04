@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { authConfiguration, safeReturnPath, workosEnabled } from "@/lib/auth-config";
 
+/** Redirect to WorkOS AuthKit sign-in, requesting `maxAge: 0` when `reauth=1`. */
 export async function GET(request: NextRequest) {
   if (!workosEnabled()) return new Response(null, { status: 404 });
   const reauth = request.nextUrl.searchParams.get("reauth") === "1";

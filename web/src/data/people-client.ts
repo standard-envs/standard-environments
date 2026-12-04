@@ -67,6 +67,7 @@ export class PeopleRequestError extends Error {
   }
 }
 
+/** Fetch a People admin route as JSON, redirecting on fresh-auth refusal or throwing. */
 async function peopleJson(path: string, init?: RequestInit): Promise<unknown> {
   const result = await fetch(`${API_BASE_URL}/admin/people${path}`, init);
   const payload: unknown = await result.json().catch(() => null);

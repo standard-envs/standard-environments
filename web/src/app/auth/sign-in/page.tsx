@@ -6,6 +6,7 @@ import { safeReturnPath, workosEnabled } from "@/lib/auth-config";
 import { cn } from "@/lib/utils";
 import { SITE_NAME, TERMS_URL } from "@/lib/site";
 
+/** Render the WorkOS sign-in screen, preserving safe `returnTo` and step-up `reauth=1`. */
 export default async function SignIn({
   searchParams,
 }: {

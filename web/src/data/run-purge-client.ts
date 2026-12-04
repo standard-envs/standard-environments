@@ -97,6 +97,7 @@ export class RunPurgeRequestError extends Error {
   }
 }
 
+/** Convert a run-purge refusal payload and HTTP status into a `RunPurgeRequestError`. */
 function requestError(payload: unknown, status: number): RunPurgeRequestError {
   const parsed = errorWireSchema.safeParse(payload);
   if (!parsed.success) {
@@ -115,6 +116,7 @@ function requestError(payload: unknown, status: number): RunPurgeRequestError {
       );
 }
 
+/** POST a run-purge endpoint as JSON, redirecting on fresh-auth refusal or throwing. */
 async function purgeJson(path: string, body: unknown): Promise<unknown> {
   const result = await fetch(`${API_BASE_URL}${path}`, {
     method: "POST",
