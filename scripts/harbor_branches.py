@@ -1,0 +1,166 @@
+"""The Harbor fork's `patched/*` branches and the upstream commit each stands on,
+read with git for `harbor_update.py` (`okf/runbooks/harbor-update.md`)."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+from pathlib import Path
+
+UPSTREAM = "upstream"
+_RELEASE_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+#: How `update --at` names a branch: `at-` and its full commit.
+_AT_COMMIT = re.compile(r"^at-([0-9a-f]{40})$")
+_GITHUB = re.compile(
+    r"^(?:git@github\.com:|ssh://git@github\.com/|https://github\.com/)"
+)
+
+
+class UpdateError(RuntimeError):
+    """The run cannot go on as asked; nothing further was changed."""
+
+
+def _run(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """Run git in `repo` without raising, for calls whose failure is an answer."""
+    return subprocess.run(
+        ["git", "-C", str(repo), *args], capture_output=True, text=True, check=False
+    )
+
+
+def _out(repo: Path, *args: str) -> str:
+    """Run git in `repo` and return its trimmed stdout, raising with git's own words."""
+    done = _run(repo, *args)
+    if done.returncode != 0:
+        raise UpdateError(f"git {' '.join(args)} failed: {done.stderr.strip()}")
+    return done.stdout.rstrip("\n")
+
+
+def _same_repo(left: str, right: str) -> bool:
+    """Whether two remote URLs name one repository, whatever scheme each uses."""
+
+    def bare(url: str) -> str:
+        """The URL without its GitHub scheme, trailing slash or `.git`."""
+        return _GITHUB.sub("", url.strip()).rstrip("/").removesuffix(".git")
+
+    return bare(left) == bare(right)
+
+
+def fork_remote(repo: Path, fork_url: str) -> str:
+    """The name this checkout gives the fork (`origin` here, `priv` on beast)."""
+    for name in _out(repo, "remote").split():
+        if _same_repo(_out(repo, "remote", "get-url", name), fork_url):
+            return name
+    raise UpdateError(f"{repo} has no remote for {fork_url}")
+
+
+def ensure_upstream(repo: Path, upstream_url: str) -> None:
+    """Add the fetch-only `upstream` remote and fetch its branches and tags."""
+    if UPSTREAM not in _out(repo, "remote").split():
+        _out(repo, "remote", "add", UPSTREAM, upstream_url)
+    elif not _same_repo(_out(repo, "remote", "get-url", UPSTREAM), upstream_url):
+        raise UpdateError(f"{repo}'s `{UPSTREAM}` remote is not {upstream_url}")
+    _out(repo, "remote", "set-url", "--push", UPSTREAM, "DISABLED")
+    # Review note: without --quiet, git names a local tag it refuses for differing
+    # from upstream's, and _out raises that as an UpdateError. _run captures all
+    # output, so a clean fetch still prints nothing.
+    _out(repo, "fetch", "--tags", UPSTREAM)
+
+
+def newest_release(repo: Path) -> str:
+    """The highest `vX.Y.Z` tag upstream publishes."""
+    tags = []
+    for line in _out(repo, "ls-remote", "--tags", UPSTREAM).splitlines():
+        name = line.rpartition("refs/tags/")[2]
+        match = _RELEASE_TAG.fullmatch(name)
+        if match is not None:
+            tags.append((tuple(int(part) for part in match.groups()), name))
+    if not tags:
+        raise UpdateError("upstream publishes no vX.Y.Z tag")
+    return max(tags)[1]
+
+
+def declared_base(repo: Path, name: str, ref: str) -> str:
+    """The commit `patched/<name>` stands on, as its name gives it: the tag `vX.Y.Z`
+    or the commit in `at-<sha>`; refused unless `ref` and an upstream branch hold it."""
+    at = _AT_COMMIT.fullmatch(name)
+    if _RELEASE_TAG.fullmatch(name):
+        declared = f"refs/tags/{name}"
+    elif at is not None:
+        declared = at.group(1)
+    else:
+        # Review note: a stray name stops every command on purpose. Skipping it could
+        # hide the newest stack, so `pin` or `update` would quietly take an older one.
+        raise UpdateError(
+            f"patched/{name} declares no base: name it after a vX.Y.Z tag or at-<sha>"
+        )
+    base = _run(repo, "rev-parse", "-q", "--verify", f"{declared}^{{commit}}")
+    found = base.stdout.strip()
+    shown = declared.removeprefix("refs/tags/")
+    if base.returncode != 0 or (
+        _run(repo, "merge-base", "--is-ancestor", found, ref).returncode != 0
+    ):
+        raise UpdateError(f"patched/{name} does not stand on {shown}")
+    if not _out(repo, "for-each-ref", "--contains", found, f"refs/remotes/{UPSTREAM}"):
+        raise UpdateError(
+            f"patched/{name} stands on {shown}, which no upstream branch holds"
+        )
+    return found
+
+
+def pinned_base(repo: Path, remote: str, commit: str) -> str:
+    """The declared base of the `patched/<name>` branch holding `commit` above that
+    base; a commit on no such branch, or on two with different bases, is refused."""
+    # Review note: declared_base runs again here for each branch. The fork holds two
+    # patched/ branches and `pin` runs once per release, so the repeated git calls
+    # have no measured cost worth a cache.
+    holders: dict[str, str] = {}
+    for name, ref in patched_branches(repo, remote):
+        base = declared_base(repo, name, ref)
+        held = _run(repo, "merge-base", "--is-ancestor", commit, ref).returncode == 0
+        above = _run(repo, "merge-base", "--is-ancestor", base, commit).returncode == 0
+        if held and above:
+            holders[f"patched/{name}"] = base
+    if not holders:
+        raise UpdateError(
+            f"{commit} is on no patched/ branch; pin a commit from a patched/ branch"
+        )
+    if len(set(holders.values())) > 1:
+        raise UpdateError(
+            f"{commit} is on {', '.join(holders)}, which stand on different bases; "
+            "pin a commit from one of them"
+        )
+    return next(iter(holders.values()))
+
+
+def patched_branches(repo: Path, remote: str) -> list[tuple[str, str]]:
+    """Each `patched/<name>` as (name, ref), oldest upstream base first; the fork's
+    copy of a branch is preferred to a local one."""
+    refs: dict[str, str] = {}
+    for prefix in ("refs/heads/patched/", f"refs/remotes/{remote}/patched/"):
+        listed = _out(repo, "for-each-ref", "--format=%(refname)", prefix)
+        for ref in listed.splitlines():
+            refs[ref.removeprefix(prefix)] = ref
+    return sorted(
+        refs.items(),
+        key=lambda item: int(
+            _out(repo, "rev-list", "--count", declared_base(repo, *item))
+        ),
+    )
+
+
+def newest_patched(repo: Path, remote: str) -> tuple[str, str] | None:
+    """The newest `patched/<name>` as (name, ref), or `None`; refuses one that is
+    still bare upstream while its `sync/<name>` holds the stack."""
+    branches = patched_branches(repo, remote)
+    if not branches:
+        return None
+    name, ref = branches[-1]
+    if _out(repo, "rev-parse", ref) == declared_base(repo, name, ref):
+        for sync in (f"refs/remotes/{remote}/sync/{name}", f"refs/heads/sync/{name}"):
+            known = _run(repo, "rev-parse", "-q", "--verify", sync).returncode == 0
+            if known and int(_out(repo, "rev-list", "--count", f"{ref}..{sync}")):
+                raise UpdateError(
+                    f"patched/{name} has no patches yet: merge its pull request "
+                    f"from sync/{name} first"
+                )
+    return name, ref

@@ -13,6 +13,7 @@ timestamp: "2026-10-13T16:30:00Z"
 status: stable
 sources:
   - "scripts/harbor_update.py"
+  - "scripts/harbor_branches.py"
   - "scripts/build_batch_runner_image.py"
   - "mise.toml"
 related:
@@ -66,12 +67,13 @@ one line. A registry that is not valid TOML is refused, naming the file and wher
 its syntax breaks.
 
 A branch's upstream base is the commit its name gives. `patched/vX.Y.Z` stands
-on upstream's tag `vX.Y.Z`, and `patched/at-<sha>` stands on the commit whose
-first 8 characters are `<sha>`. Every commit after that base is ours. No upstream
-branch is read, so an upstream side branch that holds one of our commits
-does not move a base or change which `patched/*` branch is newest. A branch whose
-name has neither form, or that does not hold the commit its name gives, is refused
-by name. `status`, `pin`, `checkout` and an `update` that starts a run fetch
+on upstream's tag `vX.Y.Z`, and `patched/at-<sha>` stands on the commit `<sha>`,
+written in full as `update --at` names it. Every commit after that base is ours.
+Because the base comes from the name, an upstream side branch that holds one of
+our commits does not move a base or change which `patched/*` branch is newest. A
+branch is refused by name when its name has neither form, when it does not hold
+the commit its name gives, or when no upstream branch holds that commit, since a
+base must be upstream code. `status`, `pin`, `checkout` and an `update` that starts a run fetch
 upstream's branches and tags before they read a base; `update --at` checks its
 commit against those branches. A local tag that differs from upstream's
 tag of the same name stops that fetch, and git's refusal names the tag.
@@ -102,7 +104,7 @@ unless `--fork <dir>` is given.
 | Task | What it does |
 |---|---|
 | `mise run harbor:status` | Prints the newest upstream tag, the fork's newest `patched/*` and our pin. Exits 3 when the newest `patched/*` is not based on that tag or a later upstream commit, or when our pin is not its tip. |
-| `mise run harbor:update [<tag>]` | Re-patches onto the newest upstream tag, or the one named. `--at <sha>` targets a commit on an upstream branch instead (a tag and `--at` together are refused); `--no-push` rehearses, and the run stays a rehearsal through every later `--continue` and `--drop`. A run refuses to start when its worktree path already exists, and one that cannot record itself removes the worktree and branches it made. |
+| `mise run harbor:update [<tag>]` | Re-patches onto the newest upstream `vX.Y.Z` tag, or the one named. `--at <sha>` targets a commit on an upstream branch instead (a tag and `--at` together are refused); `--no-push` rehearses, and the run stays a rehearsal through every later `--continue` and `--drop`. A run refuses to start when its worktree path already exists, and one that cannot record itself removes the worktree and branches it made. |
 | `mise run harbor:update --continue` | Resumes after a conflict has been re-patched and staged. |
 | `mise run harbor:update --drop <slug> --reason "..."` | Leaves every queued commit of a patch out of the new stack, recording why. Commits of that patch already replayed earlier in the stack stay, and the pull request says so. |
 | `mise run harbor:update --abort` | Removes the worktree and the two local branches of a run that has not been pushed; refuses once the refs are on the fork. |

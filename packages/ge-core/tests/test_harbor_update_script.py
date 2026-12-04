@@ -233,7 +233,7 @@ def test_an_at_branch_stands_on_the_upstream_commit_its_name_gives(
         message,
     )
 
-    assert mod.declared_base(world.clone, f"at-{untagged[:8]}", tip) == untagged
+    assert mod.declared_base(world.clone, f"at-{untagged}", tip) == untagged
 
 
 def test_a_side_branch_holding_an_old_patch_does_not_make_its_stack_newest(
@@ -267,7 +267,8 @@ def test_a_side_branch_holding_an_old_patch_does_not_make_its_stack_newest(
     [
         ("experiment", "declares no base"),
         ("v1.1.0", "does not stand on v1.1.0"),
-        ("at-00000000", "does not stand on 00000000"),
+        ("at-00000000", "declares no base"),
+        (f"at-{'0' * 40}", f"does not stand on {'0' * 40}"),
     ],
 )
 def test_a_patched_branch_whose_name_gives_no_base_under_it_is_refused(
@@ -281,6 +282,26 @@ def test_a_patched_branch_whose_name_gives_no_base_under_it_is_refused(
     _git(world.clone, "fetch", "--quiet", "origin")
 
     with pytest.raises(mod.UpdateError, match=f"patched/{name} {refused}"):
+        mod.newest_patched(world.clone, "origin")
+
+
+@pytest.mark.parametrize("form", ["release", "at"])
+def test_a_patched_branch_whose_base_no_upstream_branch_holds_is_refused(
+    world: World, form: str
+) -> None:
+    """A base must be upstream code: naming one of our commits as the base would keep
+    the patches under it out of every replay, so the branch is refused."""
+    mod = _load()
+    ours = _git(world.clone, "rev-parse", "patched/v1.0.0~1")
+    name = "v1.2.0" if form == "release" else f"at-{ours}"
+    if form == "release":
+        _git(world.clone, "tag", name, ours)
+    refspec = f"patched/v1.0.0:refs/heads/patched/{name}"
+    _git(world.clone, "push", "--quiet", "origin", refspec)
+    mod.ensure_upstream(world.clone, str(world.upstream))
+    _git(world.clone, "fetch", "--quiet", "origin")
+
+    with pytest.raises(mod.UpdateError, match="which no upstream branch holds"):
         mod.newest_patched(world.clone, "origin")
 
 
@@ -767,7 +788,7 @@ def test_checkout_orders_two_at_branches_by_their_untagged_upstream_bases(
     older = _commit(world.upstream, "upstream after the release", e__txt="e\n")
     newer = _commit(world.upstream, "upstream later still", e__txt="e\nmore\n")
     refspecs = []
-    for name, base in ((f"at-{newer[:8]}", newer), (f"at-{older[:8]}", older)):
+    for name, base in ((f"at-{newer}", newer), (f"at-{older}", older)):
         message = _patch(f"patch on {name}", "alpha")
         tip = _git(
             world.upstream, "commit-tree", f"{base}^{{tree}}", "-p", base, "-m", message
@@ -783,7 +804,7 @@ def test_checkout_orders_two_at_branches_by_their_untagged_upstream_bases(
         sync=lambda path: None,
     )
 
-    assert branch == f"patched/at-{newer[:8]}"
+    assert branch == f"patched/at-{newer}"
 
 
 def test_checkout_refuses_a_checkout_whose_upstream_remote_is_the_fork(
@@ -967,7 +988,7 @@ def test_an_upstream_commit_target_names_the_branch_by_sha_and_pushes_no_tag(
     """`--at` reaches a commit that has no release tag."""
     mod = _load()
     state = _begin(mod, world, at=world.v110[:12])
-    assert (state["name"], state["tag"]) == (f"at-{world.v110[:8]}", None)
+    assert (state["name"], state["tag"]) == (f"at-{world.v110}", None)
     with pytest.raises(mod.Conflict):
         mod.advance(world.clone)
     mod.drop(world.clone, "beta", "upstream #1 covers it")
@@ -975,7 +996,7 @@ def test_an_upstream_commit_target_names_the_branch_by_sha_and_pushes_no_tag(
     mod.finish(world.clone, push=True, gate=lambda worktree, base: None, open_pr=None)
 
     refs = _git(world.origin, "for-each-ref", "--format=%(refname)").split()
-    assert f"refs/heads/patched/at-{world.v110[:8]}" in refs
+    assert f"refs/heads/patched/at-{world.v110}" in refs
     assert "refs/tags/v1.1.0" not in refs
 
 
@@ -1290,7 +1311,7 @@ def test_the_pin_names_the_branches_that_give_a_commit_two_bases(
         "-m",
         _patch("patch on that patch", "beta"),
     )
-    at_old = f"patched/at-{world.v100[:8]}"
+    at_old = f"patched/at-{world.v100}"
     refspecs = [f"{shared}:refs/heads/patched/v1.1.0", f"{stacked}:refs/heads/{at_old}"]
     _git(world.upstream, "push", "--quiet", str(world.origin), *refspecs)
     manifest, locked = _pinned_at(mod, world, tmp_path, monkeypatch, old)
@@ -1388,7 +1409,7 @@ def test_a_start_that_fails_leaves_an_existing_sync_branch_alone(world: World) -
 def test_a_fork_based_past_the_newest_release_is_up_to_date(world: World) -> None:
     """An `--at` branch is named by sha, so its name never equals the release tag."""
     mod = _load()
-    name = f"at-{world.v110[:8]}"
+    name = f"at-{world.v110}"
     _begin(mod, world, at=world.v110[:12])
     with pytest.raises(mod.Conflict):
         mod.advance(world.clone)
