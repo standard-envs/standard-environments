@@ -908,9 +908,8 @@ def _another_reader(
 ) -> bool:
     """Whether *principal* is not *benchmark*'s owner: their gaps are never folded, and
     `benchmark_read_evidence` logs each `viewer`, which sizes STA-363."""
-    # Review (a conversion reads live for anyone, so logging it `viewer` inflates those
-    # counts) shown invalid: STA-363's ruling (2026-12-04) is that every live read by a
-    # viewer logs `viewer`, conversions included.
+    # A campaign conversion by such a reader reads live too and logs `viewer`, so
+    # STA-363's counts include conversions.
     return benchmark is not None and getattr(principal, "user_id", None) != (
         benchmark.owner_id
     )

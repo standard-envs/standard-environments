@@ -638,7 +638,8 @@ a benchmark, every slot a run launched, since a saved group keeps a task the ben
 on a dataset, every member family and returned fork, which queues under its own family), reads
 live instead, logged `round_gap`, since a fold taken while a run's totals land could offer an
 already-covered task. Converting a round into a
-campaign always reads live. The `reason=preview` log that preceded a 409 for an unsaved
+campaign always reads live; another reader's conversion logs `viewer`, so STA-363's counts
+include conversions. The `reason=preview` log that preceded a 409 for an unsaved
 group is gone too, and the groups summary's fallback, which scores nothing, logs nothing.
 
 Building (2026-11-07, KD2 of the zero-first-reads plan): a mark on any board of the group,

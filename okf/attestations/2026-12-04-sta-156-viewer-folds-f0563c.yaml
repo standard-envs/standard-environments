@@ -26,3 +26,10 @@
   status: pass
   method: "Read the edited round-gap passage only, against round_completion._fold_answers and leaderboard_totals._dataset_queued; the rest of the note was not re-read."
   details: "STA-156b review fix: a dataset round gap reads live while any member family or returned fork is queued or failed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-156-viewer-folds"
+  at: "2026-12-04T17:12:32.772715Z"
+  kind: reread
+  status: pass
+  method: "Read the edited round-gap passage only, against round_completion._another_reader and _fold_answers; the rest of the note was not re-read."
+  details: "STA-156b review follow-up: says another reader's campaign conversion logs viewer."
