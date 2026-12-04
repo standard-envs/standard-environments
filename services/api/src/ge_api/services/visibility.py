@@ -366,10 +366,14 @@ async def set_visibility(
     if visibility is not TaskVisibility.PRIVATE:
         await _require_security_approval(session, task.task_id)
     changed = task.visibility != visibility
-    task.visibility = visibility
     if changed:
+        from ge_api.services.canonical_task_counts import lock_canonical_members
+
+        # Lock canonical member rows before the tasks UPDATE trigger touches them.
+        await lock_canonical_members(session, families=[(task.org, task.name)])
         # Queue family projection so score-family locks precede publication locks.
         session.add(ScoreRefreshQueue(task_org=task.org, task_name=task.name))
+    task.visibility = visibility
     await session.flush()
     return task
 
@@ -396,6 +400,7 @@ async def grant_share(
         )
 
     share = await session.get(TaskShare, (task.task_id, user_id))
+    created = share is None
     if share is None:
         share = TaskShare(
             task_id=task.task_id,
@@ -407,6 +412,8 @@ async def grant_share(
     else:
         share.can_edit = can_edit
         share.granted_by = principal.user_id
+    if created:
+        session.add(ScoreRefreshQueue(task_org=task.org, task_name=task.name))
     await session.flush()
     return share
 
@@ -425,8 +432,16 @@ async def revoke_share(
             TaskShare.task_id == task.task_id, TaskShare.user_id == user_id
         )
     )
+    revoked = bool(cast(CursorResult[Any], result).rowcount)
+    if revoked:
+        from ge_api.services.canonical_task_counts import invalidate_viewer_overrides
+
+        session.add(ScoreRefreshQueue(task_org=task.org, task_name=task.name))
+        await invalidate_viewer_overrides(
+            session, user_id, families=[(task.org, task.name)]
+        )
     await session.flush()
-    return bool(cast(CursorResult[Any], result).rowcount)
+    return revoked
 
 
 async def _require_security_approval(session: AsyncSession, task_id: UUID) -> None:

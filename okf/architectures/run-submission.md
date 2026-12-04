@@ -2790,7 +2790,10 @@ on main; the "timeless language" line is a plugin checklist, not a repo rule. --
 Two of these statements pin their plan with `plan_as` (`ge_api/db/plan_mode.py`,
 2026-11-17), so a connection's sixth run no longer moves them to a slower plan. The
 graded-count statement of `task_graded_counts` runs under `force_custom_plan` for every
-caller: the benchmark members list (`GET /custom-benchmarks/{id}/tasks`), dataset reads
+caller (`audience_graded_counts` shares `_graded_counts_for_clauses` for the identity-free
+`"signed_in"` and `"evidence"` baselines used by `canonical_task_counts` in
+[Zero display sync](zero-display-sync.md)): the benchmark members list
+(`GET /custom-benchmarks/{id}/tasks`), dataset reads
 and catalog search, which since 2026-11-18 reach it as the live fallback of
 `graded_counts` ("Member counts" below). The `candidate_runs` page statement of `POST /runs/by-tasks` runs
 under `force_generic_plan`, because its custom plan scans every stored run once per asked

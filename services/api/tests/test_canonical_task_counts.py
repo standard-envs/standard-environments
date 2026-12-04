@@ -1,0 +1,660 @@
+"""Stored-count reconciliation, migration SQL, and visibility unit tests."""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
+from uuid import uuid4
+
+import pytest
+import sqlalchemy as sa
+
+from ge_api.db.tables import CanonicalDatasetTaskMember, CanonicalTaskViewerCount
+from ge_api.services import canonical_task_counts, task_runtime_backfill
+from ge_core.ports.identity import Principal, Role
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_MIGRATION = (
+    _REPO_ROOT
+    / "services"
+    / "api"
+    / "migrations"
+    / "versions"
+    / "20261203_canonical_task_counts.py"
+)
+
+
+def _load_migration():
+    """Load the STA-307 Alembic migration module directly."""
+    spec = importlib.util.spec_from_file_location(
+        "canonical_task_counts_migration", _MIGRATION
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _scalars_result(items: list[object]) -> MagicMock:
+    """Return a mock Result whose .all()/.scalars() yield *items*."""
+    result = MagicMock()
+    result.all.return_value = items
+    result.scalars.return_value = items
+    return result
+
+
+def test_migration_adds_count_columns_viewer_table_and_backfill() -> None:
+    """Upgrade adds the member columns/checks, viewer override table, and backfill."""
+    module = _load_migration()
+    op = MagicMock()
+    op.f = lambda name: name
+    with patch.object(module, "op", op):
+        module.upgrade()
+
+    added_cols = {call.args[1].name for call in op.add_column.call_args_list}
+    assert added_cols == {
+        "signed_in_run_count",
+        "signed_in_graded_trial_count",
+        "public_run_count",
+        "public_graded_trial_count",
+        "run_readiness",
+    }
+    assert any(
+        call.args[0] == "canonical_task_viewer_counts"
+        for call in op.create_table.call_args_list
+    )
+    executed = "\n".join(call.args[0] for call in op.execute.call_args_list)
+    assert "UPDATE canonical_dataset_task_members m" in executed
+    assert "INSERT INTO canonical_task_viewer_counts" in executed
+    # Backfill excludes additional-grade jobs and aligns run_admission branches.
+    assert "authoritative_counted_trials" in executed
+    assert "complete_grade_trials" in executed
+    assert "visitor_trial" in executed
+    assert "js.grading_purpose IS DISTINCT FROM 'additional'" in executed
+    assert (
+        "WHEN t.visibility IN ('private', 'shared', 'collaborative') THEN "
+        "jsonb_build_object(\n                'runnable', false,\n"
+        "                'admission', 'needs_trust'"
+    ) in executed
+    assert "WHEN t.generated_origin IS NOT NULL THEN" in executed
+    assert "validity_gate_results vgr" in executed
+    assert "bt.generated_origin IS DISTINCT FROM 'unapproved'" in executed
+
+
+@pytest.mark.asyncio
+async def test_refresh_canonical_task_counts_stores_shared_and_sparse_overrides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Shared counts go on member rows; viewer table stores ONLY diffs from baseline."""
+    did = uuid4()
+    tid = uuid4()
+    member = CanonicalDatasetTaskMember(
+        dataset_id=did,
+        ordinal=0,
+        task_id=tid,
+        task_digest="sha256:" + "0" * 64,
+        org="o",
+        name="t",
+        title="Task",
+        tags=[],
+        app_slugs=[],
+        visibility="benchmark",
+        provenance="benchmark_reference",
+        state="accepted",
+        version=1,
+        digest="sha256:" + "0" * 64,
+        created_at=SimpleNamespace(),  # type: ignore[arg-type]
+        search_text="t task",
+        signed_in_run_count=0,
+        signed_in_graded_trial_count=0,
+        public_run_count=0,
+        public_graded_trial_count=0,
+        run_readiness=None,
+    )
+    stale_a = CanonicalTaskViewerCount(
+        key="user:stale_a",
+        task_org="o",
+        task_name="t",
+        run_count=1,
+        graded_trial_count=1,
+    )
+    stale_b = CanonicalTaskViewerCount(
+        key="user:stale_b",
+        task_org="o",
+        task_name="t",
+        run_count=1,
+        graded_trial_count=1,
+    )
+    session = AsyncMock()
+    session.scalars.side_effect = [
+        _scalars_result([member]),
+        _scalars_result([SimpleNamespace(task_id=tid)]),
+        _scalars_result([stale_a, stale_b]),
+    ]
+    session.execute.side_effect = [
+        _scalars_result([("alice", Role.CONTRIBUTOR), ("bob", Role.CONTRIBUTOR)]),
+        SimpleNamespace(rowcount=2),  # single set-based delete for both stale rows
+        SimpleNamespace(rowcount=2),  # upsert audience:evidence + user:alice
+    ]
+    monkeypatch.setattr(
+        canonical_task_counts,
+        "_resolve_target_families",
+        AsyncMock(return_value=[("o", "t")]),
+    )
+    monkeypatch.setattr(
+        canonical_task_counts,
+        "audience_graded_counts",
+        AsyncMock(
+            side_effect=[
+                {("o", "t"): (1, 1)},  # signed_in
+                {("o", "t"): (2, 2)},  # evidence
+                {("o", "t"): (1, 1)},  # public
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        canonical_task_counts,
+        "run_readiness",
+        AsyncMock(
+            return_value={
+                tid: SimpleNamespace(runnable=True, admission="accepted", reason=None)
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        canonical_task_counts,
+        "_candidate_user_ids",
+        AsyncMock(return_value={"alice", "bob"}),
+    )
+    monkeypatch.setattr(
+        canonical_task_counts,
+        "_viewer_access_signatures",
+        AsyncMock(
+            return_value={
+                "alice": (False, "alice", (), (), ()),
+                "bob": (False, "", (), (), ()),
+            }
+        ),
+    )
+    # Alice sees 3 (owner_only + private); Bob matches baseline 1 (not written!).
+    monkeypatch.setattr(
+        canonical_task_counts,
+        "batch_task_graded_counts",
+        AsyncMock(
+            return_value={
+                "alice": {("o", "t"): (3, 3)},
+                "bob": {("o", "t"): (1, 1)},
+            }
+        ),
+    )
+
+    changed = await canonical_task_counts.refresh_canonical_task_counts(
+        session, families=[("o", "t")]
+    )
+
+    assert changed > 0
+    assert (member.signed_in_run_count, member.signed_in_graded_trial_count) == (1, 1)
+    assert (member.public_run_count, member.public_graded_trial_count) == (1, 1)
+    assert member.run_readiness == {
+        "runnable": True,
+        "admission": "accepted",
+        "reason": None,
+    }
+    # Verify the pg_insert upsert wrote ONLY audience:evidence and user:alice,
+    # NOT user:bob.
+    upsert_stmt = session.execute.await_args_list[-1].args[0]
+    compiled = upsert_stmt.compile()
+    params_text = repr(compiled.params)
+    assert "audience:evidence" in params_text
+    assert "user:alice" in params_text
+    assert "user:bob" not in params_text
+    delete_sql = str(session.execute.await_args_list[1].args[0])
+    assert "DELETE FROM canonical_task_viewer_counts" in delete_sql
+    assert "unnest" in delete_sql.lower()
+
+
+@pytest.mark.asyncio
+async def test_backfill_task_runtime_refreshes_canonical_member_readiness(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Runtime backfill refreshes stored readiness for updated canonical tasks."""
+    tid = uuid4()
+    task = SimpleNamespace(
+        task_id=tid,
+        qualified_name="o/t",
+        archive_digest="sha256:" + "a" * 64,
+        runtime_verifier_environment_mode=None,
+        runtime_has_explicit_steps=None,
+        runtime_image_references=None,
+        runtime_image_policy=None,
+        runtime_index_revision=None,
+        case_key=None,
+    )
+    session = AsyncMock()
+    session.scalars.return_value = [task]
+    runtime = SimpleNamespace(
+        verifier_environment_mode="isolated",
+        has_explicit_steps=False,
+        image_references=["python:3.12"],
+        image_policy="prebuilt",
+        declared_limits=SimpleNamespace(retain=Mock()),
+    )
+    monkeypatch.setattr(
+        task_runtime_backfill,
+        "facts_from_storage",
+        AsyncMock(return_value=(runtime, None)),
+    )
+    readiness = AsyncMock(return_value=1)
+    monkeypatch.setattr(
+        canonical_task_counts, "refresh_canonical_member_readiness", readiness
+    )
+
+    report = await task_runtime_backfill.backfill_task_runtime(session, storage=Mock())
+    assert report.updated == 1
+    readiness.assert_awaited_once_with(session, [tid])
+
+
+@pytest.mark.asyncio
+async def test_candidate_user_ids_avoids_triple_outer_join() -> None:
+    """Benchmark candidate lookup unions disjoint tables instead of triple outerjoin."""
+    session = AsyncMock()
+    session.scalars.return_value = _scalars_result([])
+    await canonical_task_counts._candidate_user_ids(session, [("o", "t")])
+    stmt_sql = str(session.scalars.await_args.args[0])
+    assert "LEFT OUTER JOIN run_group_tasks" not in stmt_sql
+    assert "LEFT OUTER JOIN run_group_jobs" not in stmt_sql
+    assert "LEFT OUTER JOIN run_group_attempt_executions" not in stmt_sql
+    assert "tasks.contributor_id" in stmt_sql
+    assert "custom_benchmark_tasks" in stmt_sql
+    assert "archived_at" not in stmt_sql
+    assert "deletion_started_at" not in stmt_sql
+
+
+@pytest.mark.asyncio
+async def test_startup_scan_covers_family_versions_and_returned_forks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Startup drift scan checks whole task family & returned forks, not task_id."""
+    monkeypatch.setattr(
+        canonical_task_counts,
+        "run_startup_reconcile_pass",
+        AsyncMock(return_value=0),
+    )
+    executed: list[str] = []
+
+    class _Session:
+        """Minimal async session context stub for startup scan SQL tests."""
+
+        async def __aenter__(self):
+            """Enter the stub async context."""
+            return self
+
+        async def __aexit__(self, *_a):
+            """Exit the stub async context."""
+            return False
+
+        async def execute(self, stmt):
+            """Record *stmt* SQL and return an empty scalar result."""
+            executed.append(str(stmt))
+            result = MagicMock()
+            result.scalars.return_value = _scalars_result([])
+            return result
+
+        async def rollback(self):
+            """No-op rollback stub."""
+            return None
+
+        async def commit(self):
+            """No-op commit stub."""
+            return None
+
+    await canonical_task_counts.refresh_all_canonical_task_counts(lambda: _Session())  # type: ignore[arg-type]
+    scan_sql = executed[0]
+    assert "LEFT OUTER JOIN job_submissions" not in scan_sql
+    assert "task_run_returns" in scan_sql
+    assert "custom_benchmark_tasks" in scan_sql
+
+
+@pytest.mark.asyncio
+async def test_queue_benchmark_families_coalesces_same_xact_and_sets_drain_only() -> (
+    None
+):
+    """queue_benchmark_families inserts drain_only=True once per tx per family."""
+    session = AsyncMock()
+    session.execute.return_value = SimpleNamespace(rowcount=2)
+    bid = uuid4()
+    count = await canonical_task_counts.queue_benchmark_families(session, bid)
+    assert count == 2
+    stmt_sql = str(session.execute.await_args.args[0])
+    assert (
+        "INSERT INTO score_refresh_queue "
+        "(task_org, task_name, queued_by_insert, drain_only)" in stmt_sql
+    )
+    assert "txid_current()" in stmt_sql
+
+
+@pytest.mark.asyncio
+async def test_lock_canonical_members_enforces_rows_before_families(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Acquiring member rows after `families` stage raises LockOrderError."""
+    from ge_api.services import lock_order
+
+    tx = SimpleNamespace(parent=None)
+
+    class _FakeSyncSession:
+        """Minimal sync session stub exposing transaction nesting checks."""
+
+        def get_nested_transaction(self):
+            """Return no savepoint transaction."""
+            return None
+
+        def get_transaction(self):
+            """Return the active root transaction token."""
+            return tx
+
+    session = SimpleNamespace(
+        info={},
+        sync_session=_FakeSyncSession(),
+        execute=AsyncMock(),
+    )
+    lock_order.reach(session, "families", "score:o/t")  # type: ignore[arg-type]
+    monkeypatch.setattr(
+        canonical_task_counts,
+        "_resolve_target_families",
+        AsyncMock(return_value=[("o", "t")]),
+    )
+    with pytest.raises(lock_order.LockOrderError):
+        await canonical_task_counts.lock_canonical_members(
+            session,
+            families=[("o", "t")],  # type: ignore[arg-type]
+        )
+
+
+@pytest.mark.asyncio
+async def test_reconcile_viewer_overrides_coalesces_benchmark_share_recipients(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Recipients with identical share signatures share one batched lookup."""
+    batch = AsyncMock(return_value={"u1": {("o", "t"): (2, 2)}})
+    monkeypatch.setattr(canonical_task_counts, "batch_task_graded_counts", batch)
+    session = AsyncMock()
+    session.scalars.return_value = _scalars_result([])
+    session.execute.side_effect = [
+        _scalars_result([("u1", Role.CONTRIBUTOR), ("u2", Role.CONTRIBUTOR)]),
+        _scalars_result(
+            [
+                ("bm_share", "u1", "bm-1"),
+                ("bm_share", "u2", "bm-1"),
+            ]
+        ),
+        SimpleNamespace(rowcount=2),
+    ]
+    changed = await canonical_task_counts._reconcile_viewer_overrides(
+        session,
+        [("o", "t")],
+        {("o", "t"): (1, 1)},
+        {("o", "t"): (2, 2)},
+        user_ids=["u1", "u2"],
+    )
+    assert changed == 2
+    assert len(batch.await_args.args[1]) == 1
+    upsert_stmt = session.execute.await_args_list[-1].args[0]
+    params_text = repr(upsert_stmt.compile().params)
+    assert "user:u1" in params_text and "user:u2" in params_text
+
+
+@pytest.mark.asyncio
+async def test_batch_task_graded_counts_executes_single_union_query() -> None:
+    """Multiple distinct principals are evaluated in one UNION ALL SQL query."""
+    from ge_api.services.run_visibility import batch_task_graded_counts
+
+    session = AsyncMock()
+    session.execute.return_value = _scalars_result(
+        [("u1", "o", "t", 2, 1), ("u2", "o", "t", 3, 2)]
+    )
+    out = await batch_task_graded_counts(
+        session,
+        [
+            Principal(user_id="u1", role=Role.CONTRIBUTOR),
+            Principal(user_id="u2", role=Role.CONTRIBUTOR),
+        ],
+        [SimpleNamespace(org="o", name="t")],
+    )
+    select_sqls = [
+        str(c.args[0])
+        for c in session.execute.await_args_list
+        if "UNION ALL" in str(c.args[0])
+    ]
+    assert len(select_sqls) == 1
+    assert len(session.execute.await_args_list) == 3  # plan_as enter + query + exit
+    assert "unnest" in select_sqls[0].lower()
+    assert out["u1"][("o", "t")] == (2, 1)
+    assert out["u2"][("o", "t")] == (3, 2)
+
+
+@pytest.mark.asyncio
+async def test_reconcile_viewer_overrides_separates_task_authors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Task authors keep distinct access signatures and never share counts."""
+    batch = AsyncMock(
+        return_value={"author1": {("o", "t"): (3, 3)}, "u2": {("o", "t"): (2, 2)}}
+    )
+    monkeypatch.setattr(canonical_task_counts, "batch_task_graded_counts", batch)
+    session = AsyncMock()
+    session.scalars.return_value = _scalars_result([])
+    session.execute.side_effect = [
+        _scalars_result([("author1", Role.CONTRIBUTOR), ("u2", Role.CONTRIBUTOR)]),
+        _scalars_result(
+            [
+                ("own", "author1", ""),
+                ("bm_share", "author1", "bm-1"),
+                ("bm_share", "u2", "bm-1"),
+            ]
+        ),
+        SimpleNamespace(rowcount=2),
+    ]
+    changed = await canonical_task_counts._reconcile_viewer_overrides(
+        session,
+        [("o", "t")],
+        {("o", "t"): (1, 1)},
+        {("o", "t"): (3, 3)},
+        user_ids=["author1", "u2"],
+    )
+    assert changed == 2
+    assert len(batch.await_args.args[1]) == 2
+    assert "tasks.contributor_id" in str(session.execute.await_args_list[1].args[0])
+
+
+@pytest.mark.asyncio
+async def test_batch_task_graded_counts_binds_arrays_not_per_family_tuples() -> None:
+    """Bind parameter count is constant in family count, well below 32k limit."""
+    from ge_api.services.run_visibility import batch_task_graded_counts
+
+    async def _param_count(num_families: int) -> int:
+        """Execute `batch_task_graded_counts` and return bound SQL param count."""
+        session = AsyncMock()
+        session.execute.return_value = _scalars_result([])
+        families = [
+            SimpleNamespace(org="o", name=f"t-{i}") for i in range(num_families)
+        ]
+        await batch_task_graded_counts(
+            session,
+            [
+                Principal(user_id="u1", role=Role.CONTRIBUTOR),
+                Principal(user_id="u2", role=Role.CONTRIBUTOR),
+                Principal(user_id="u3", role=Role.CONTRIBUTOR),
+            ],
+            families,
+        )
+        return len(session.execute.await_args_list[1].args[0].compile().params)
+
+    assert await _param_count(600) == await _param_count(10) < 500
+
+
+@pytest.mark.asyncio
+async def test_resolve_target_families_expands_run_job_ids() -> None:
+    """run_job_ids expands to all task families executing in those runs."""
+    jid = uuid4()
+    session = AsyncMock()
+    session.execute.side_effect = [
+        _scalars_result([("o", "ended")]),
+        _scalars_result([]),
+        _scalars_result([]),
+        _scalars_result([("o", "ended")]),
+    ]
+    resolved = await canonical_task_counts._resolve_target_families(
+        session, run_job_ids=[jid]
+    )
+    assert resolved == [("o", "ended")]
+    assert "run_group_attempt_executions" in str(
+        session.execute.await_args_list[0].args[0]
+    )
+
+
+@pytest.mark.asyncio
+async def test_audience_signed_in_passes_null_benchmark_id_to_shared_job(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """signed_in baseline counts pass benchmark_id=NULL to shared_job."""
+    from ge_api.services import run_visibility
+
+    called_kwargs: list[dict[str, object]] = []
+
+    def fake_shared(_principal, _col, **kwargs):
+        """Record keyword arguments passed to `shared_job`."""
+        called_kwargs.append(kwargs)
+        return sa.false()
+
+    monkeypatch.setattr(run_visibility, "shared_job", fake_shared)
+    monkeypatch.setattr(
+        run_visibility,
+        "_graded_counts_for_clauses",
+        AsyncMock(return_value={("o", "t"): (1, 1)}),
+    )
+    await run_visibility.audience_graded_counts(AsyncMock(), "signed_in", [("o", "t")])
+    assert len(called_kwargs) == 2
+    assert all(
+        "benchmark_id" in kw and kw["benchmark_id"] is not None for kw in called_kwargs
+    )
+
+
+@pytest.mark.asyncio
+async def test_batch_task_graded_counts_single_principal_accepts_generator() -> None:
+    """One-shot iterables still return counts when principals has a single item."""
+    from ge_api.services.run_visibility import batch_task_graded_counts
+
+    session = AsyncMock()
+    session.execute.return_value = _scalars_result([("o", "t", 4, 3)])
+    gen = (SimpleNamespace(org="o", name="t") for _ in range(1))
+    out = await batch_task_graded_counts(
+        session, [Principal(user_id="u1", role=Role.CONTRIBUTOR)], gen
+    )
+    assert out == {"u1": {("o", "t"): (4, 3)}}
+
+
+@pytest.mark.asyncio
+async def test_audience_graded_counts_compiles_distinct_audience_predicates() -> None:
+    """Public, signed_in, and evidence predicates compile with distinct filters."""
+    from ge_api.services import run_visibility
+
+    sql_by_audience: dict[str, str] = {}
+    for audience in ("public", "signed_in", "evidence"):
+        session = AsyncMock()
+        session.execute.return_value = _scalars_result([("o", "t", 1, 1)])
+        out = await run_visibility.audience_graded_counts(
+            session,
+            audience,
+            [("o", "t")],
+        )
+        assert out == {("o", "t"): (1, 1)}
+        sql_by_audience[audience] = str(session.execute.await_args_list[1].args[0])
+
+    assert sql_by_audience["public"] != sql_by_audience["signed_in"]
+    assert sql_by_audience["signed_in"] != sql_by_audience["evidence"]
+    assert "custom_benchmark_tasks" in sql_by_audience["signed_in"]
+    assert "owner_only" in sql_by_audience["evidence"]
+
+
+@pytest.mark.asyncio
+async def test_invalidate_viewer_overrides_targets_benchmark_and_family_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """invalidate_viewer_overrides locks canonical members before deleting rows."""
+    events: list[str] = []
+
+    async def fake_lock(_session, *, families=()):
+        """Record canonical-member lock stage before override deletion."""
+        events.append("lock_members")
+        return list(families)
+
+    monkeypatch.setattr(canonical_task_counts, "lock_canonical_members", fake_lock)
+
+    async def record_execute(stmt):
+        """Record SQL statements and return stub query/delete results."""
+        sql = str(stmt)
+        events.append("delete" if "DELETE" in sql else "select_fams")
+        res = MagicMock()
+        res.all.return_value = [("o", "t")]
+        res.rowcount = 2
+        return res
+
+    session = AsyncMock()
+    session.execute.side_effect = record_execute
+    bid = uuid4()
+    removed = await canonical_task_counts.invalidate_viewer_overrides(
+        session, "guest", benchmark_id=bid
+    )
+    assert removed == 2
+    assert events == ["select_fams", "lock_members", "delete"]
+    sql_bm = str(session.execute.await_args_list[-1].args[0])
+    assert "DELETE FROM canonical_task_viewer_counts" in sql_bm
+    assert "unnest" in sql_bm.lower()
+
+    events.clear()
+    session.execute.reset_mock()
+    removed_fam = await canonical_task_counts.invalidate_viewer_overrides(
+        session, "guest", families=[("o", "t")]
+    )
+    assert removed_fam == 2
+    assert events == ["lock_members", "delete"]
+    sql_fam = str(session.execute.await_args_list[-1].args[0])
+    assert "DELETE FROM canonical_task_viewer_counts" in sql_fam
+    assert "unnest" in sql_fam.lower()
+
+
+@pytest.mark.asyncio
+async def test_reconcile_viewer_overrides_batches_upserts_under_driver_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Large override sets split into <=5,000-row batches below asyncpg's 32k limit."""
+    families = [("o", f"t-{i}") for i in range(5005)]
+    counts = {fam: (2, 2) for fam in families}
+    monkeypatch.setattr(
+        canonical_task_counts,
+        "batch_task_graded_counts",
+        AsyncMock(return_value={"alice": counts}),
+    )
+    session = AsyncMock()
+    session.scalars.return_value = _scalars_result([])
+    session.execute.side_effect = [
+        _scalars_result([("alice", Role.CONTRIBUTOR)]),
+        _scalars_result([("own", "alice", "")]),
+        SimpleNamespace(rowcount=5000),
+        SimpleNamespace(rowcount=5),
+    ]
+    changed = await canonical_task_counts._reconcile_viewer_overrides(
+        session,
+        families,
+        {fam: (1, 1) for fam in families},
+        {fam: (2, 2) for fam in families},
+        user_ids=["alice"],
+    )
+    assert changed == 5005
+    upsert_calls = session.execute.await_args_list[2:]
+    assert len(upsert_calls) == 2
+    assert len(upsert_calls[0].args[0].compile().params) == 25000
+    assert len(upsert_calls[1].args[0].compile().params) == 25

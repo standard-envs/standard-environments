@@ -602,6 +602,9 @@ async def archive_custom_benchmark(
         await publication_changed(session)
         await close_benchmark_pages(session, benchmark_id)
     await close_listing(session, benchmark_id)
+    from ge_api.services.canonical_task_counts import queue_benchmark_families
+
+    await queue_benchmark_families(session, benchmark_id)
     await session.flush()
     return benchmark
 

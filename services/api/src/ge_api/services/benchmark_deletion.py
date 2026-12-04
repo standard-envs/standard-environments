@@ -346,6 +346,9 @@ async def delete_benchmark(
     )
     for group in groups:
         await request_group_cancel(session, group)
+    from ge_api.services.canonical_task_counts import queue_benchmark_families
+
+    await queue_benchmark_families(session, benchmark_id)
     remaining = len(await _open_jobs(session, benchmark_id))
     deleted_task_qa_workflow_ids: list[str] = []
     if remaining:

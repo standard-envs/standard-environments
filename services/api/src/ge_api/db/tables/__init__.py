@@ -77,6 +77,8 @@ from ge_api.db.tables.canonical_datasets import (
     CanonicalDatasetComponent,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
+    CanonicalDatasetTaskMember,
+    CanonicalTaskViewerCount,
     ImportAttempt,
 )
 from ge_api.db.tables.catalog import (
@@ -442,6 +444,8 @@ __all__ = [
     "CanonicalDatasetPrivateComponent",
     "CanonicalDatasetPublication",
     "CanonicalDatasetTask",
+    "CanonicalDatasetTaskMember",
+    "CanonicalTaskViewerCount",
     "BehindForkAsk",
     "CustomBenchmark",
     "CustomBenchmarkBehindForks",

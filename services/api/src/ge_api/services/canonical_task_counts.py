@@ -1,0 +1,981 @@
+"""Stored per-task run/graded counts and readiness for Zero benchmark Tasks pages."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import InstrumentedAttribute
+
+from ge_api.db.base import in_arrays, text_array, uuid_array
+from ge_api.db.tables import (
+    CanonicalDatasetTask,
+    CanonicalDatasetTaskMember,
+    CanonicalTaskViewerCount,
+    CustomBenchmark,
+    JobSubmission,
+    RunGroup,
+    RunGroupAttemptExecution,
+    RunGroupJob,
+    RunGroupTask,
+    ScoreRefreshQueue,
+    Task,
+    TaskRunReturn,
+    TaskShare,
+    Trial,
+    User,
+)
+from ge_api.db.tables.custom_benchmarks import (
+    CustomBenchmarkShare,
+    CustomBenchmarkTask,
+)
+from ge_api.services.run_admission import run_readiness
+from ge_api.services.run_visibility import (
+    AUDIENCES,
+    EVIDENCE_KEY,
+    HARBOR_RUN_KIND,
+    audience_graded_counts,
+    batch_task_graded_counts,
+)
+from ge_api.services.startup_reconcile import run_startup_reconcile_pass
+from ge_core.ports.identity import ADMIN_ROLES, Principal
+
+Family = tuple[str, str]
+CountPair = tuple[int, int]
+
+
+@dataclass(frozen=True)
+class _FamilyRef:
+    """Lightweight `(org, name)` carrier for `task_graded_counts`."""
+
+    org: str
+    name: str
+
+
+async def _resolve_target_families(
+    session: AsyncSession,
+    *,
+    families: Iterable[Family] = (),
+    task_ids: Iterable[UUID] = (),
+    dataset_ids: Iterable[UUID] = (),
+    run_job_ids: Iterable[UUID] = (),
+) -> list[Family]:
+    """Resolve affected canonical `(org, name)` families, expanding returned forks."""
+    seed: set[Family] = set(families)
+    task_list = sorted(set(task_ids))
+    if task_list:
+        rows = await session.execute(
+            sa.select(Task.org, Task.name)
+            .where(Task.task_id == sa.any_(uuid_array(task_list)))
+            .distinct()
+        )
+        seed.update((org, name) for org, name in rows.all())
+
+    dataset_list = sorted(set(dataset_ids))
+    if dataset_list:
+        member_rows = await session.execute(
+            sa.select(CanonicalDatasetTaskMember.org, CanonicalDatasetTaskMember.name)
+            .where(
+                CanonicalDatasetTaskMember.dataset_id
+                == sa.any_(uuid_array(dataset_list))
+            )
+            .distinct()
+        )
+        seed.update((org, name) for org, name in member_rows.all())
+        task_rows = await session.execute(
+            sa.select(Task.org, Task.name)
+            .join(CanonicalDatasetTask, CanonicalDatasetTask.task_id == Task.task_id)
+            .where(CanonicalDatasetTask.dataset_id == sa.any_(uuid_array(dataset_list)))
+            .distinct()
+        )
+        seed.update((org, name) for org, name in task_rows.all())
+
+    run_job_list = sorted(set(run_job_ids))
+    if run_job_list:
+        target_runs = (
+            sa.select(RunGroupAttemptExecution.group_id)
+            .where(RunGroupAttemptExecution.job_id == sa.any_(uuid_array(run_job_list)))
+            .distinct()
+        )
+        run_fam_rows = await session.execute(
+            sa.select(Task.org, Task.name)
+            .join(
+                RunGroupAttemptExecution,
+                RunGroupAttemptExecution.task_id == Task.task_id,
+            )
+            .where(RunGroupAttemptExecution.group_id.in_(target_runs))
+            .distinct()
+        )
+        seed.update((org, name) for org, name in run_fam_rows.all())
+
+    if not seed:
+        return []
+
+    ordered = sorted(seed)
+    orgs = text_array(org for org, _ in ordered)
+    names = text_array(name for _, name in ordered)
+    fork = sa.orm.aliased(Task)
+    expanded: set[Family] = set(ordered)
+
+    via_fork = await session.execute(
+        sa.select(TaskRunReturn.parent_org, TaskRunReturn.parent_name)
+        .join(fork, fork.task_id == TaskRunReturn.fork_task_id)
+        .where(in_arrays((fork.org, fork.name), orgs, names))
+        .distinct()
+    )
+    expanded.update((org, name) for org, name in via_fork.all())
+
+    via_child = await session.execute(
+        sa.select(fork.org, fork.name)
+        .join(TaskRunReturn, TaskRunReturn.fork_task_id == fork.task_id)
+        .where(
+            in_arrays(
+                (TaskRunReturn.parent_org, TaskRunReturn.parent_name), orgs, names
+            )
+        )
+        .distinct()
+    )
+    expanded.update((org, name) for org, name in via_child.all())
+
+    exp_ordered = sorted(expanded)
+    exp_orgs = text_array(org for org, _ in exp_ordered)
+    exp_names = text_array(name for _, name in exp_ordered)
+    canonical_rows = await session.execute(
+        sa.select(CanonicalDatasetTaskMember.org, CanonicalDatasetTaskMember.name)
+        .where(
+            in_arrays(
+                (CanonicalDatasetTaskMember.org, CanonicalDatasetTaskMember.name),
+                exp_orgs,
+                exp_names,
+            )
+        )
+        .distinct()
+    )
+    return sorted({(org, name) for org, name in canonical_rows.all()})
+
+
+def _family_task_ids_select(
+    families: Sequence[Family],
+) -> sa.CompoundSelect[tuple[UUID]]:
+    """Select all task IDs belonging directly or via returned fork to *families*."""
+    orgs = text_array(org for org, _ in families)
+    names = text_array(name for _, name in families)
+    direct = sa.select(Task.task_id).where(
+        in_arrays((Task.org, Task.name), orgs, names)
+    )
+    returned = sa.select(TaskRunReturn.fork_task_id).where(
+        in_arrays((TaskRunReturn.parent_org, TaskRunReturn.parent_name), orgs, names)
+    )
+    return sa.union(direct, returned)
+
+
+async def _candidate_user_ids(
+    session: AsyncSession, families: Sequence[Family]
+) -> set[str]:
+    """Return every user who owns/authors/shares a non-baseline run, trial, or
+    canonical task on *families*, or currently holds an override row for *families*."""
+    orgs = text_array(org for org, _ in families)
+    names = text_array(name for _, name in families)
+    family_tasks = _family_task_ids_select(families).cte("family_task_ids")
+    family_tids = sa.select(family_tasks.c.task_id)
+
+    non_public_submitters = sa.select(
+        JobSubmission.submitted_by.label("user_id")
+    ).where(
+        JobSubmission.kind == HARBOR_RUN_KIND,
+        JobSubmission.task_id.in_(family_tids),
+        JobSubmission.submitted_by.is_not(None),
+        ~AUDIENCES["signed_in"](),
+    )
+    owner_only_trial_submitters = sa.select(Trial.submitted_by.label("user_id")).where(
+        Trial.task_id.in_(family_tids),
+        Trial.submitted_by.is_not(None),
+        Trial.owner_only.is_(True),
+    )
+    parent_trial = sa.orm.aliased(Trial)
+    regraded_owners = (
+        sa.select(parent_trial.submitted_by.label("user_id"))
+        .join(JobSubmission, JobSubmission.retry_of_trial_id == parent_trial.trial_id)
+        .where(
+            JobSubmission.adds_grade.is_(True),
+            JobSubmission.task_id.in_(family_tids),
+            parent_trial.submitted_by.is_not(None),
+        )
+    )
+    task_sharees = sa.select(TaskShare.user_id.label("user_id")).where(
+        TaskShare.task_id.in_(family_tids)
+    )
+    task_authors = sa.select(Task.contributor_id.label("user_id")).where(
+        Task.task_id.in_(family_tids),
+        Task.contributor_id.is_not(None),
+    )
+
+    family_benchmarks = _benchmark_task_edges(task_ids=family_tids).subquery(
+        "family_benchmark_ids"
+    )
+    benchmark_owners = sa.select(CustomBenchmark.owner_id.label("user_id")).where(
+        CustomBenchmark.benchmark_id.in_(sa.select(family_benchmarks.c.benchmark_id))
+    )
+    benchmark_sharees = sa.select(CustomBenchmarkShare.user_id.label("user_id")).where(
+        CustomBenchmarkShare.benchmark_id.in_(
+            sa.select(family_benchmarks.c.benchmark_id)
+        )
+    )
+    existing_overrides = sa.select(
+        sa.func.substr(CanonicalTaskViewerCount.key, 6).label("user_id")
+    ).where(
+        CanonicalTaskViewerCount.key.like("user:%"),
+        in_arrays(
+            (CanonicalTaskViewerCount.task_org, CanonicalTaskViewerCount.task_name),
+            orgs,
+            names,
+        ),
+    )
+    rows = await session.scalars(
+        sa.union(
+            non_public_submitters,
+            owner_only_trial_submitters,
+            regraded_owners,
+            task_sharees,
+            task_authors,
+            benchmark_owners,
+            benchmark_sharees,
+            existing_overrides,
+        )
+    )
+    return {uid for uid in rows.all() if uid}
+
+
+def _readiness_payload(read: Any) -> dict[str, Any]:
+    """Serialize RunReadinessRead to JSONB shape."""
+    return {
+        "runnable": bool(read.runnable),
+        "admission": str(getattr(read.admission, "value", read.admission)),
+        "reason": read.reason,
+    }
+
+
+async def _update_member_rows(
+    session: AsyncSession,
+    members: Sequence[CanonicalDatasetTaskMember],
+    signed_in_counts: dict[Family, CountPair],
+    public_counts: dict[Family, CountPair],
+    readiness_by_task: dict[UUID, dict[str, Any]] | None,
+) -> int:
+    """Apply changed shared count and readiness values onto locked member rows."""
+    changed = 0
+    for member in members:
+        fam = (member.org, member.name)
+        si_runs, si_trials = signed_in_counts.get(fam, (0, 0))
+        pub_runs, pub_trials = public_counts.get(fam, (0, 0))
+        next_readiness = (
+            readiness_by_task.get(member.task_id)
+            if readiness_by_task is not None
+            else member.run_readiness
+        )
+        if (
+            member.signed_in_run_count == si_runs
+            and member.signed_in_graded_trial_count == si_trials
+            and member.public_run_count == pub_runs
+            and member.public_graded_trial_count == pub_trials
+            and member.run_readiness == next_readiness
+        ):
+            continue
+        member.signed_in_run_count = si_runs
+        member.signed_in_graded_trial_count = si_trials
+        member.public_run_count = pub_runs
+        member.public_graded_trial_count = pub_trials
+        if readiness_by_task is not None:
+            member.run_readiness = next_readiness
+        changed += 1
+    return changed
+
+
+async def _viewer_access_signatures(
+    session: AsyncSession, user_rows: Sequence[tuple[str, Any]]
+) -> dict[str, tuple[Any, ...]]:
+    """Map active users to visibility-equivalence keys to coalesce shared counts."""
+    uids = text_array(sorted(uid for uid, _ in user_rows))
+    own_jobs = (
+        sa.select(
+            sa.literal("own").label("kind"),
+            JobSubmission.submitted_by.label("uid"),
+            sa.literal("").label("ref"),
+        )
+        .where(JobSubmission.submitted_by == sa.any_(uids))
+        .distinct()
+    )
+    own_trials = (
+        sa.select(
+            sa.literal("own").label("kind"),
+            Trial.submitted_by.label("uid"),
+            sa.literal("").label("ref"),
+        )
+        .where(Trial.submitted_by == sa.any_(uids))
+        .distinct()
+    )
+    authored_tasks = (
+        sa.select(
+            sa.literal("own").label("kind"),
+            Task.contributor_id.label("uid"),
+            sa.literal("").label("ref"),
+        )
+        .where(Task.contributor_id == sa.any_(uids))
+        .distinct()
+    )
+    task_shares = sa.select(
+        sa.literal("task").label("kind"),
+        TaskShare.user_id.label("uid"),
+        sa.cast(TaskShare.task_id, sa.Text).label("ref"),
+    ).where(TaskShare.user_id == sa.any_(uids))
+    bm_own = sa.select(
+        sa.literal("bm_own").label("kind"),
+        CustomBenchmark.owner_id.label("uid"),
+        sa.cast(CustomBenchmark.benchmark_id, sa.Text).label("ref"),
+    ).where(CustomBenchmark.owner_id == sa.any_(uids))
+    bm_share = sa.select(
+        sa.literal("bm_share").label("kind"),
+        CustomBenchmarkShare.user_id.label("uid"),
+        sa.cast(CustomBenchmarkShare.benchmark_id, sa.Text).label("ref"),
+    ).where(CustomBenchmarkShare.user_id == sa.any_(uids))
+    grant_rows: Sequence[Any] = (
+        await session.execute(
+            sa.union_all(
+                own_jobs, own_trials, authored_tasks, task_shares, bm_own, bm_share
+            )
+        )
+    ).all()
+    by_user: dict[str, dict[str, set[str]]] = {}
+    for kind, uid, ref in grant_rows:
+        if uid is not None:
+            by_user.setdefault(uid, {}).setdefault(kind, set()).add(ref)
+    sigs: dict[str, tuple[Any, ...]] = {}
+    for uid, role in user_rows:
+        info = by_user.get(uid, {})
+        is_admin = role in ADMIN_ROLES
+        own_key = uid if info.get("own") else ""
+        sigs[uid] = (
+            is_admin,
+            own_key,
+            tuple(sorted(info.get("task", ()))),
+            tuple(sorted(info.get("bm_own", ()))),
+            tuple(sorted(info.get("bm_share", ()))),
+        )
+    return sigs
+
+
+async def _reconcile_viewer_overrides(
+    session: AsyncSession,
+    families: Sequence[Family],
+    signed_in_counts: dict[Family, CountPair],
+    evidence_counts: dict[Family, CountPair],
+    *,
+    user_ids: Iterable[str] | None = None,
+) -> int:
+    """Recompute and reconcile `canonical_task_viewer_counts` for *families*."""
+    orgs = text_array(org for org, _ in families)
+    names = text_array(name for _, name in families)
+    scoped_users = None if user_ids is None else sorted(set(user_ids))
+
+    existing_stmt = (
+        sa.select(CanonicalTaskViewerCount)
+        .where(
+            in_arrays(
+                (CanonicalTaskViewerCount.task_org, CanonicalTaskViewerCount.task_name),
+                orgs,
+                names,
+            )
+        )
+        .order_by(
+            CanonicalTaskViewerCount.key.asc(),
+            CanonicalTaskViewerCount.task_org.asc(),
+            CanonicalTaskViewerCount.task_name.asc(),
+        )
+        .with_for_update()
+    )
+    if scoped_users is not None:
+        scoped_keys = [f"user:{uid}" for uid in scoped_users]
+        if not scoped_keys:
+            return 0
+        existing_stmt = existing_stmt.where(
+            CanonicalTaskViewerCount.key == sa.any_(text_array(scoped_keys))
+        )
+
+    existing_rows = list((await session.scalars(existing_stmt)).all())
+    existing_map: dict[tuple[str, str, str], CountPair] = {
+        (r.key, r.task_org, r.task_name): (r.run_count, r.graded_trial_count)
+        for r in existing_rows
+    }
+
+    desired: dict[tuple[str, str, str], CountPair] = {}
+    if scoped_users is None:
+        for fam in families:
+            ev_pair = evidence_counts.get(fam, (0, 0))
+            if ev_pair != signed_in_counts.get(fam, (0, 0)):
+                desired[(EVIDENCE_KEY, fam[0], fam[1])] = ev_pair
+        candidate_ids = await _candidate_user_ids(session, families)
+    else:
+        candidate_ids = set(scoped_users)
+
+    if candidate_ids:
+        user_rows = (
+            await session.execute(
+                sa.select(User.user_id, User.role).where(
+                    User.user_id == sa.any_(text_array(sorted(candidate_ids))),
+                    User.is_active.is_(True),
+                )
+            )
+        ).all()
+        active_users = sorted(
+            ((uid, role) for uid, role in user_rows), key=lambda row: row[0]
+        )
+        if active_users:
+            sigs = await _viewer_access_signatures(session, active_users)
+            principals_by_id = {
+                uid: Principal(user_id=uid, role=role) for uid, role in active_users
+            }
+            groups: dict[tuple[Any, ...], list[str]] = {}
+            for uid, _role in active_users:
+                groups.setdefault(sigs[uid], []).append(uid)
+            reps = [principals_by_id[uids[0]] for uids in groups.values()]
+            sample_tasks = [_FamilyRef(org=org, name=name) for org, name in families]
+            batched = await batch_task_graded_counts(session, reps, sample_tasks)
+            for uids in groups.values():
+                rep = principals_by_id[uids[0]]
+                viewer_counts = batched.get(rep.user_id, {})
+                baseline = evidence_counts if rep.is_admin else signed_in_counts
+                for fam in families:
+                    actual = viewer_counts.get(fam, (0, 0))
+                    if actual != baseline.get(fam, (0, 0)):
+                        for uid in uids:
+                            desired[(f"user:{uid}", fam[0], fam[1])] = actual
+
+    changed = 0
+    to_delete = sorted(set(existing_map) - set(desired))
+    if to_delete:
+        delete_result = await session.execute(
+            sa.delete(CanonicalTaskViewerCount).where(
+                in_arrays(
+                    (
+                        CanonicalTaskViewerCount.key,
+                        CanonicalTaskViewerCount.task_org,
+                        CanonicalTaskViewerCount.task_name,
+                    ),
+                    text_array(k for k, _o, _n in to_delete),
+                    text_array(o for _k, o, _n in to_delete),
+                    text_array(n for _k, _o, n in to_delete),
+                )
+            )
+        )
+        changed += int(getattr(delete_result, "rowcount", 0) or 0)
+
+    to_upsert = [
+        {
+            "key": k[0],
+            "task_org": k[1],
+            "task_name": k[2],
+            "run_count": pair[0],
+            "graded_trial_count": pair[1],
+        }
+        for k, pair in sorted(desired.items())
+        if existing_map.get(k) != pair
+    ]
+    # Five bind parameters per row: batch under asyncpg's 32,767-argument limit.
+    upsert_batch_size = 5000
+    for start in range(0, len(to_upsert), upsert_batch_size):
+        chunk = to_upsert[start : start + upsert_batch_size]
+        stmt = pg_insert(CanonicalTaskViewerCount).values(chunk)
+        stmt = stmt.on_conflict_do_update(
+            index_elements=["key", "task_org", "task_name"],
+            set_={
+                "run_count": stmt.excluded.run_count,
+                "graded_trial_count": stmt.excluded.graded_trial_count,
+            },
+        )
+        await session.execute(stmt)
+        changed += len(chunk)
+    return changed
+
+
+async def refresh_canonical_task_counts(
+    session: AsyncSession,
+    *,
+    families: Iterable[Family] = (),
+    task_ids: Iterable[UUID] = (),
+    dataset_ids: Iterable[UUID] = (),
+    include_readiness: bool = True,
+    user_ids: Iterable[str] | None = None,
+) -> int:
+    """Recompute and store shared counts, readiness, and viewer overrides."""
+    target_families = await _resolve_target_families(
+        session, families=families, task_ids=task_ids, dataset_ids=dataset_ids
+    )
+    if not target_families:
+        return 0
+
+    orgs = text_array(org for org, _ in target_families)
+    names = text_array(name for _, name in target_families)
+    locked_members = list(
+        (
+            await session.scalars(
+                sa.select(CanonicalDatasetTaskMember)
+                .where(
+                    in_arrays(
+                        (
+                            CanonicalDatasetTaskMember.org,
+                            CanonicalDatasetTaskMember.name,
+                        ),
+                        orgs,
+                        names,
+                    )
+                )
+                .order_by(
+                    CanonicalDatasetTaskMember.dataset_id.asc(),
+                    CanonicalDatasetTaskMember.ordinal.asc(),
+                )
+                .with_for_update()
+            )
+        ).all()
+    )
+    if not locked_members:
+        return 0
+
+    signed_in_counts = await audience_graded_counts(
+        session, "signed_in", target_families
+    )
+    evidence_counts = await audience_graded_counts(session, "evidence", target_families)
+    changed = 0
+    if user_ids is None:
+        public_counts = await audience_graded_counts(session, "public", target_families)
+        readiness_by_task: dict[UUID, dict[str, Any]] | None = None
+        if include_readiness:
+            member_task_ids = sorted({m.task_id for m in locked_members})
+            tasks = list(
+                (
+                    await session.scalars(
+                        sa.select(Task).where(
+                            Task.task_id == sa.any_(uuid_array(member_task_ids))
+                        )
+                    )
+                ).all()
+            )
+            readiness_map = await run_readiness(session, tasks)
+            readiness_by_task = {
+                tid: _readiness_payload(read) for tid, read in readiness_map.items()
+            }
+        changed += await _update_member_rows(
+            session, locked_members, signed_in_counts, public_counts, readiness_by_task
+        )
+
+    changed += await _reconcile_viewer_overrides(
+        session,
+        target_families,
+        signed_in_counts,
+        evidence_counts,
+        user_ids=user_ids,
+    )
+    return changed
+
+
+async def lock_canonical_members(
+    session: AsyncSession,
+    *,
+    families: Iterable[Family] = (),
+    task_ids: Iterable[UUID] = (),
+    dataset_ids: Iterable[UUID] = (),
+    run_job_ids: Iterable[UUID] = (),
+) -> list[Family]:
+    """Lock `CanonicalDatasetTaskMember` rows before `lock_families`."""
+    from ge_api.services.lock_order import reach
+
+    target_families = await _resolve_target_families(
+        session,
+        families=families,
+        task_ids=task_ids,
+        dataset_ids=dataset_ids,
+        run_job_ids=run_job_ids,
+    )
+    if not target_families:
+        return []
+    for org, name in target_families:
+        reach(session, "rows", f"canonical_members:{org}/{name}")
+    orgs = text_array(org for org, _ in target_families)
+    names = text_array(name for _, name in target_families)
+    await session.execute(
+        sa.select(
+            CanonicalDatasetTaskMember.dataset_id, CanonicalDatasetTaskMember.ordinal
+        )
+        .where(
+            in_arrays(
+                (CanonicalDatasetTaskMember.org, CanonicalDatasetTaskMember.name),
+                orgs,
+                names,
+            )
+        )
+        .order_by(
+            CanonicalDatasetTaskMember.dataset_id.asc(),
+            CanonicalDatasetTaskMember.ordinal.asc(),
+        )
+        .with_for_update()
+    )
+    return target_families
+
+
+async def refresh_canonical_member_readiness(
+    session: AsyncSession, task_ids: Iterable[UUID]
+) -> int:
+    """Refresh stored `run_readiness` JSONB for canonical members of *task_ids*."""
+    ordered_ids = sorted(set(task_ids))
+    if not ordered_ids:
+        return 0
+    await lock_canonical_members(session, task_ids=ordered_ids)
+    members = list(
+        (
+            await session.scalars(
+                sa.select(CanonicalDatasetTaskMember)
+                .where(
+                    CanonicalDatasetTaskMember.task_id
+                    == sa.any_(uuid_array(ordered_ids))
+                )
+                .order_by(
+                    CanonicalDatasetTaskMember.dataset_id.asc(),
+                    CanonicalDatasetTaskMember.ordinal.asc(),
+                )
+                .with_for_update()
+            )
+        ).all()
+    )
+    if not members:
+        return 0
+    tasks = list(
+        (
+            await session.scalars(
+                sa.select(Task).where(
+                    Task.task_id
+                    == sa.any_(uuid_array(sorted({m.task_id for m in members})))
+                )
+            )
+        ).all()
+    )
+    readiness_map = await run_readiness(session, tasks)
+    changed = 0
+    for member in members:
+        if (read := readiness_map.get(member.task_id)) is None:
+            continue
+        payload = _readiness_payload(read)
+        if member.run_readiness != payload:
+            member.run_readiness = payload
+            changed += 1
+    return changed
+
+
+def _benchmark_task_edges(
+    *,
+    benchmark_ids: sa.Select[tuple[UUID]] | UUID | None = None,
+    task_ids: sa.Select[tuple[UUID]] | None = None,
+) -> sa.CompoundSelect[tuple[UUID, UUID]]:
+    """Return `(benchmark_id, task_id)` links across membership and runs."""
+
+    def _preds(
+        bm_col: InstrumentedAttribute[Any], task_col: InstrumentedAttribute[Any]
+    ) -> list[sa.ColumnElement[bool]]:
+        """Filter directly per association branch so scans stay indexed."""
+        clauses: list[sa.ColumnElement[bool]] = []
+        if isinstance(benchmark_ids, UUID):
+            clauses.append(bm_col == benchmark_ids)
+        elif benchmark_ids is not None:
+            clauses.append(bm_col.in_(benchmark_ids))
+        else:
+            clauses.append(bm_col.is_not(None))
+        if task_ids is not None:
+            clauses.append(task_col.in_(task_ids))
+        return clauses
+
+    from_tasks = sa.select(
+        CustomBenchmarkTask.benchmark_id.label("benchmark_id"),
+        CustomBenchmarkTask.task_id.label("task_id"),
+    ).where(*_preds(CustomBenchmarkTask.benchmark_id, CustomBenchmarkTask.task_id))
+    from_group_tasks = (
+        sa.select(
+            RunGroup.custom_benchmark_id.label("benchmark_id"),
+            RunGroupTask.task_id.label("task_id"),
+        )
+        .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
+        .where(*_preds(RunGroup.custom_benchmark_id, RunGroupTask.task_id))
+    )
+    from_group_jobs = (
+        sa.select(
+            RunGroup.custom_benchmark_id.label("benchmark_id"),
+            JobSubmission.task_id.label("task_id"),
+        )
+        .join(RunGroupJob, RunGroupJob.group_id == RunGroup.group_id)
+        .join(JobSubmission, JobSubmission.job_id == RunGroupJob.job_id)
+        .where(*_preds(RunGroup.custom_benchmark_id, JobSubmission.task_id))
+    )
+    from_executions = (
+        sa.select(
+            RunGroup.custom_benchmark_id.label("benchmark_id"),
+            RunGroupAttemptExecution.task_id.label("task_id"),
+        )
+        .join(
+            RunGroupAttemptExecution,
+            RunGroupAttemptExecution.group_id == RunGroup.group_id,
+        )
+        .where(*_preds(RunGroup.custom_benchmark_id, RunGroupAttemptExecution.task_id))
+    )
+    return sa.union(from_tasks, from_group_tasks, from_group_jobs, from_executions)
+
+
+def _benchmark_families_select(
+    benchmark_ids: sa.Select[tuple[UUID]] | UUID,
+) -> sa.Select[tuple[str, str]]:
+    """Select `(org, name)` families touched by members or runs of *benchmark_ids*."""
+    edges = _benchmark_task_edges(benchmark_ids=benchmark_ids).subquery(
+        "benchmark_task_edges"
+    )
+    return (
+        sa.select(Task.org.label("org"), Task.name.label("name"))
+        .join(edges, edges.c.task_id == Task.task_id)
+        .distinct()
+    )
+
+
+async def invalidate_viewer_overrides(
+    session: AsyncSession,
+    user_id: str,
+    *,
+    benchmark_id: UUID | None = None,
+    families: Sequence[Family] = (),
+) -> int:
+    """Lock canonical members then delete `user:<id>` overrides on revoked scope."""
+    target_families: list[Family]
+    if benchmark_id is not None:
+        fam_rows = (
+            await session.execute(_benchmark_families_select(benchmark_id))
+        ).all()
+        target_families = [(org, name) for org, name in fam_rows]
+    else:
+        target_families = list(families)
+    locked = await lock_canonical_members(session, families=target_families)
+    if not locked:
+        return 0
+    result = await session.execute(
+        sa.delete(CanonicalTaskViewerCount).where(
+            CanonicalTaskViewerCount.key == f"user:{user_id}",
+            in_arrays(
+                (CanonicalTaskViewerCount.task_org, CanonicalTaskViewerCount.task_name),
+                text_array(org for org, _ in locked),
+                text_array(name for _, name in locked),
+            ),
+        )
+    )
+    return int(getattr(result, "rowcount", 0) or 0)
+
+
+async def queue_benchmark_families(session: AsyncSession, benchmark_id: UUID) -> int:
+    """Queue `(org, name)` families touched by runs or members of *benchmark_id*."""
+    fams = _benchmark_families_select(benchmark_id).subquery("benchmark_families")
+    already_queued_in_tx = sa.exists().where(
+        ScoreRefreshQueue.task_org == fams.c.org,
+        ScoreRefreshQueue.task_name == fams.c.name,
+        ScoreRefreshQueue.job_id.is_(None),
+        ScoreRefreshQueue.failed_at.is_(None),
+        ScoreRefreshQueue.xact_id == sa.func.txid_current(),
+    )
+    stmt = sa.insert(ScoreRefreshQueue).from_select(
+        ("task_org", "task_name", "queued_by_insert", "drain_only"),
+        sa.select(fams.c.org, fams.c.name, sa.literal(True), sa.literal(True)).where(
+            ~already_queued_in_tx
+        ),
+    )
+    result = await session.execute(stmt)
+    return int(getattr(result, "rowcount", 0) or 0)
+
+
+async def refresh_user_canonical_task_counts(
+    session: AsyncSession, user_id: str
+) -> int:
+    """Recompute stored `user:<user_id>` overrides when account role changes."""
+    from_existing = sa.select(
+        CanonicalTaskViewerCount.task_org.label("org"),
+        CanonicalTaskViewerCount.task_name.label("name"),
+    ).where(CanonicalTaskViewerCount.key == f"user:{user_id}")
+    from_jobs = (
+        sa.select(Task.org.label("org"), Task.name.label("name"))
+        .join(JobSubmission, JobSubmission.task_id == Task.task_id)
+        .where(
+            JobSubmission.kind == HARBOR_RUN_KIND,
+            JobSubmission.submitted_by == user_id,
+        )
+    )
+    from_trials = (
+        sa.select(Task.org.label("org"), Task.name.label("name"))
+        .join(Trial, Trial.task_id == Task.task_id)
+        .where(Trial.submitted_by == user_id)
+    )
+    parent_trial = sa.orm.aliased(Trial)
+    from_regraded_trials = (
+        sa.select(Task.org.label("org"), Task.name.label("name"))
+        .join(JobSubmission, JobSubmission.task_id == Task.task_id)
+        .join(parent_trial, parent_trial.trial_id == JobSubmission.retry_of_trial_id)
+        .where(
+            JobSubmission.adds_grade.is_(True),
+            parent_trial.submitted_by == user_id,
+        )
+    )
+    from_task_shares = (
+        sa.select(Task.org.label("org"), Task.name.label("name"))
+        .join(TaskShare, TaskShare.task_id == Task.task_id)
+        .where(TaskShare.user_id == user_id)
+    )
+    from_authored_tasks = sa.select(
+        Task.org.label("org"), Task.name.label("name")
+    ).where(Task.contributor_id == user_id)
+    user_benchmarks = sa.select(CustomBenchmark.benchmark_id).where(
+        sa.or_(
+            CustomBenchmark.owner_id == user_id,
+            CustomBenchmark.benchmark_id.in_(
+                sa.select(CustomBenchmarkShare.benchmark_id).where(
+                    CustomBenchmarkShare.user_id == user_id
+                )
+            ),
+        )
+    )
+    rows = (
+        await session.execute(
+            sa.union(
+                from_existing,
+                from_jobs,
+                from_trials,
+                from_regraded_trials,
+                from_task_shares,
+                from_authored_tasks,
+                _benchmark_families_select(user_benchmarks),
+            )
+        )
+    ).all()
+    if not rows:
+        return 0
+    return await refresh_canonical_task_counts(
+        session,
+        families={(org, name) for org, name in rows},
+        include_readiness=False,
+        user_ids=[user_id],
+    )
+
+
+async def refresh_all_canonical_task_counts(
+    sessions: async_sessionmaker[AsyncSession],
+) -> int:
+    """Reconcile missing readiness or drifted counts at startup, one dataset per tx."""
+    from ge_api.services.lock_order import lock_families
+    from ge_api.services.publication_ranking import returned_fork_families
+
+    member = CanonicalDatasetTaskMember
+    drift_stmt = (
+        sa.select(member.dataset_id)
+        .where(member.run_readiness.is_(None))
+        .distinct()
+        .order_by(member.dataset_id.asc())
+    )
+
+    async def _repair_dataset(session: AsyncSession, dataset_id: UUID) -> int:
+        """Lock canonical members then score families in canonical order and refresh."""
+        fam_rows = (
+            await session.execute(
+                sa.select(member.org, member.name)
+                .where(member.dataset_id == dataset_id)
+                .distinct()
+            )
+        ).all()
+        families = {(org, name) for org, name in fam_rows}
+        if families:
+            fork_families = await returned_fork_families(session, families)
+            await lock_canonical_members(session, families=families | fork_families)
+            await lock_families(session, families | fork_families)
+        return await refresh_canonical_task_counts(session, dataset_ids=[dataset_id])
+
+    repaired = await run_startup_reconcile_pass(
+        sessions,
+        caller="refresh_all_canonical_task_counts",
+        lock_name="ge.canonical_task_counts.startup",
+        drift_stmt=drift_stmt,
+        repair=_repair_dataset,
+    )
+    family_task_match = sa.or_(
+        sa.and_(Task.org == member.org, Task.name == member.name),
+        sa.exists().where(
+            TaskRunReturn.fork_task_id == Task.task_id,
+            TaskRunReturn.parent_org == member.org,
+            TaskRunReturn.parent_name == member.name,
+        ),
+    )
+    async with sessions() as session:
+        private_rows = (
+            (
+                await session.execute(
+                    sa.select(member.dataset_id)
+                    .where(
+                        sa.or_(
+                            sa.exists().where(
+                                Task.task_id == JobSubmission.task_id,
+                                family_task_match,
+                                JobSubmission.kind == HARBOR_RUN_KIND,
+                                JobSubmission.purged_at.is_(None),
+                                ~AUDIENCES["signed_in"](),
+                            ),
+                            sa.exists().where(
+                                Task.task_id == Trial.task_id,
+                                family_task_match,
+                                Trial.owner_only.is_(True),
+                            ),
+                            sa.exists().where(
+                                Task.task_id == TaskShare.task_id,
+                                family_task_match,
+                            ),
+                            sa.exists().where(
+                                Task.task_id == CustomBenchmarkTask.task_id,
+                                family_task_match,
+                                CustomBenchmark.benchmark_id
+                                == CustomBenchmarkTask.benchmark_id,
+                                CustomBenchmark.archived_at.is_(None),
+                                CustomBenchmark.deletion_started_at.is_(None),
+                                sa.or_(
+                                    CustomBenchmark.visibility != "public",
+                                    sa.exists().where(
+                                        CustomBenchmarkShare.benchmark_id
+                                        == CustomBenchmark.benchmark_id
+                                    ),
+                                ),
+                            ),
+                        )
+                    )
+                    .distinct()
+                    .order_by(member.dataset_id.asc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        await session.rollback()
+    for dataset_id in private_rows:
+        async with sessions() as session:
+            repaired += await _repair_dataset(session, dataset_id)
+            await session.commit()
+    async with sessions() as session:
+        deleted = await session.execute(
+            sa.delete(CanonicalTaskViewerCount).where(
+                ~sa.exists().where(
+                    member.org == CanonicalTaskViewerCount.task_org,
+                    member.name == CanonicalTaskViewerCount.task_name,
+                )
+            )
+        )
+        repaired += int(getattr(deleted, "rowcount", 0) or 0)
+        await session.commit()
+    return repaired

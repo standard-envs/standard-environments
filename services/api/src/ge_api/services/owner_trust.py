@@ -126,6 +126,9 @@ async def trust_task(
     )
     trust = await session.get(TaskOwnerTrust, task.task_id, populate_existing=True)
     assert trust is not None
+    from ge_api.services.canonical_task_counts import refresh_canonical_member_readiness
+
+    await refresh_canonical_member_readiness(session, [task.task_id])
     return trust
 
 

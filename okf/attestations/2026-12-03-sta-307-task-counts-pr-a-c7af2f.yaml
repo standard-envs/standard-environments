@@ -1,0 +1,84 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent7/sta-307-task-counts-zero"
+  at: "2026-12-03T07:22:44.229825Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 13 notes with rg for canonical_task_counts|CanonicalTaskViewerCount|CanonicalDatasetTaskMember|audience_graded_counts|canonical_dataset_task_members (0 hits in all 13 notes); STA-307 PR A only adds write hooks and canonical member/viewer-count projection alongside existing service paths. Rest of notes not read."
+- note: "okf/architectures/task-qa.md"
+  by: "agent7/sta-307-task-counts-zero"
+  at: "2026-12-03T07:22:44.229825Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 13 notes with rg for canonical_task_counts|CanonicalTaskViewerCount|CanonicalDatasetTaskMember|audience_graded_counts|canonical_dataset_task_members (0 hits in all 13 notes); STA-307 PR A only adds write hooks and canonical member/viewer-count projection alongside existing service paths. Rest of notes not read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent7/sta-307-task-counts-zero"
+  at: "2026-12-03T07:22:44.229825Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 13 notes with rg for canonical_task_counts|CanonicalTaskViewerCount|CanonicalDatasetTaskMember|audience_graded_counts|canonical_dataset_task_members (0 hits in all 13 notes); STA-307 PR A only adds write hooks and canonical member/viewer-count projection alongside existing service paths. Rest of notes not read."
+- note: "okf/architectures/live-events.md"
+  by: "agent7/sta-307-task-counts-zero"
+  at: "2026-12-03T07:22:44.229825Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 13 notes with rg for canonical_task_counts|CanonicalTaskViewerCount|CanonicalDatasetTaskMember|audience_graded_counts|canonical_dataset_task_members (0 hits in all 13 notes); STA-307 PR A only adds write hooks and canonical member/viewer-count projection alongside existing service paths. Rest of notes not read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agent7/sta-307-task-counts-zero"
+  at: "2026-12-03T07:22:44.229825Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 13 notes with rg for canonical_task_counts|CanonicalTaskViewerCount|CanonicalDatasetTaskMember|audience_graded_counts|canonical_dataset_task_members (0 hits in all 13 notes); STA-307 PR A only adds write hooks and canonical member/viewer-count projection alongside existing service paths. Rest of notes not read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent7/sta-307-task-counts-zero"
+  at: "2026-12-03T07:22:44.229825Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 13 notes with rg for canonical_task_counts|CanonicalTaskViewerCount|CanonicalDatasetTaskMember|audience_graded_counts|canonical_dataset_task_members (0 hits in all 13 notes); STA-307 PR A only adds write hooks and canonical member/viewer-count projection alongside existing service paths. Rest of notes not read."
+- note: "okf/architectures/source-image-approval.md"
+  by: "agent7/sta-307-task-counts-zero"
+  at: "2026-12-03T07:22:44.229825Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 13 notes with rg for canonical_task_counts|CanonicalTaskViewerCount|CanonicalDatasetTaskMember|audience_graded_counts|canonical_dataset_task_members (0 hits in all 13 notes); STA-307 PR A only adds write hooks and canonical member/viewer-count projection alongside existing service paths. Rest of notes not read."
+- note: "okf/architectures/task-orgs.md"
+  by: "agent7/sta-307-task-counts-zero"
+  at: "2026-12-03T07:22:44.229825Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 13 notes with rg for canonical_task_counts|CanonicalTaskViewerCount|CanonicalDatasetTaskMember|audience_graded_counts|canonical_dataset_task_members (0 hits in all 13 notes); STA-307 PR A only adds write hooks and canonical member/viewer-count projection alongside existing service paths. Rest of notes not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent7/sta-307-task-counts-zero"
+  at: "2026-12-03T07:22:44.229825Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 13 notes with rg for canonical_task_counts|CanonicalTaskViewerCount|CanonicalDatasetTaskMember|audience_graded_counts|canonical_dataset_task_members (0 hits in all 13 notes); STA-307 PR A only adds write hooks and canonical member/viewer-count projection alongside existing service paths. Rest of notes not read."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "agent7/sta-307-task-counts-zero"
+  at: "2026-12-03T07:22:44.229825Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 13 notes with rg for canonical_task_counts|CanonicalTaskViewerCount|CanonicalDatasetTaskMember|audience_graded_counts|canonical_dataset_task_members (0 hits in all 13 notes); STA-307 PR A only adds write hooks and canonical member/viewer-count projection alongside existing service paths. Rest of notes not read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent7/sta-307-task-counts-zero"
+  at: "2026-12-03T07:22:44.229825Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 13 notes with rg for canonical_task_counts|CanonicalTaskViewerCount|CanonicalDatasetTaskMember|audience_graded_counts|canonical_dataset_task_members (0 hits in all 13 notes); STA-307 PR A only adds write hooks and canonical member/viewer-count projection alongside existing service paths. Rest of notes not read."
+- note: "okf/architectures/campaigns.md"
+  by: "agent7/sta-307-task-counts-zero"
+  at: "2026-12-03T07:22:44.229825Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 13 notes with rg for canonical_task_counts|CanonicalTaskViewerCount|CanonicalDatasetTaskMember|audience_graded_counts|canonical_dataset_task_members (0 hits in all 13 notes); STA-307 PR A only adds write hooks and canonical member/viewer-count projection alongside existing service paths. Rest of notes not read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent7/sta-307-task-counts-zero"
+  at: "2026-12-03T07:22:44.229825Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 13 notes with rg for canonical_task_counts|CanonicalTaskViewerCount|CanonicalDatasetTaskMember|audience_graded_counts|canonical_dataset_task_members (0 hits in all 13 notes); STA-307 PR A only adds write hooks and canonical member/viewer-count projection alongside existing service paths. Rest of notes not read."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agent7/sta-307-task-counts-zero"
+  at: "2026-12-03T23:40:09.727288Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched two-vm-gcp-batch.md with rg for canonical_task_counts|CanonicalTaskViewerCount|CanonicalDatasetTaskMember|audience_graded_counts|canonical_dataset_task_members|task_runtime_backfill|backfill_task_runtime|runtime_backfill (only frontmatter sources entry on line 18, 0 hits in body); task_runtime_backfill only calls refresh_canonical_member_readiness on updated task IDs. Rest of note not read."

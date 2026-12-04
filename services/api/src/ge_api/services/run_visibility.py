@@ -7,7 +7,7 @@ same audience rule without creating a runs <-> dataset_reads import cycle.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -15,7 +15,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from ge_api.db.base import text_array, uuid_array
+from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.plan_mode import plan_as
 from ge_api.db.tables import (
     JobSubmission,
@@ -53,6 +53,7 @@ from ge_api.services.visibility import (
     public_task_trial_clause,
     ran_a_draft,
     returned_fork,
+    trial_evidence_allowed,
     trial_visible_to,
 )
 from ge_core.models.review import ReviewState
@@ -570,26 +571,36 @@ async def graded_counts(
     return await stored(session, principal, tasks)
 
 
-async def task_graded_counts(
-    session: AsyncSession, principal: Principal | None, tasks: Iterable[Task]
-) -> dict[tuple[str, str], tuple[int, int]]:
-    """Visible completed graded runs and their authoritative trials per `org/name`, on
-    any version or returned fork, in one statement; a family with no run is absent."""
-    families = sorted({(task.org, task.name) for task in tasks})
-    if not families:
-        return {}
+def _graded_counts_select(
+    families: Sequence[tuple[str, str]],
+    job_visibility: sa.ColumnElement[bool],
+    trial_visibility: sa.ColumnElement[bool],
+    *,
+    family_arrays: tuple[Any, Any] | None = None,
+    viewer_id: str | None = None,
+    cte_prefix: str = "",
+) -> sa.Select[Any]:
+    """Build the `(org, name, run_count, trial_count)` or keyed batch select."""
+    orgs, names = (
+        family_arrays
+        if family_arrays is not None
+        else (
+            text_array(org for org, _ in families),
+            text_array(name for _, name in families),
+        )
+    )
     version = aliased(Task)
     graded = (
         JobSubmission.kind == HARBOR_RUN_KIND,
         completed_graded_run(),
         JobSubmission.purged_at.is_(None),
-        job_visible_to(principal),
+        job_visibility,
         ~replaced_by_retry(),
     )
     jobs = sa.union_all(
         sa.select(version.org, version.name, JobSubmission.job_id)
         .join_from(version, JobSubmission, JobSubmission.task_id == version.task_id)
-        .where(sa.tuple_(version.org, version.name).in_(families), *graded),
+        .where(in_arrays((version.org, version.name), orgs, names), *graded),
         sa.select(
             TaskRunReturn.parent_org, TaskRunReturn.parent_name, JobSubmission.job_id
         )
@@ -599,17 +610,17 @@ async def task_graded_counts(
             JobSubmission.task_id == TaskRunReturn.fork_task_id,
         )
         .where(
-            sa.tuple_(TaskRunReturn.parent_org, TaskRunReturn.parent_name).in_(
-                families
+            in_arrays(
+                (TaskRunReturn.parent_org, TaskRunReturn.parent_name), orgs, names
             ),
             *graded,
         ),
-    ).cte("graded_jobs")
+    ).cte(f"{cte_prefix}graded_jobs")
     family = (jobs.c.org, jobs.c.name)
     runs = (
         sa.select(*family, sa.func.count(jobs.c.job_id).label("counted"))
         .group_by(*family)
-        .subquery("graded_runs")
+        .subquery(f"{cte_prefix}graded_runs")
     )
     trials = (
         sa.select(*family, sa.func.count(Trial.trial_id).label("counted"))
@@ -617,26 +628,149 @@ async def task_graded_counts(
         .where(
             authoritative_trial(Trial),
             counted_trial(Trial),
-            trial_visible_to(principal) if principal else public_task_trial_clause(),
+            trial_visibility,
         )
         .group_by(*family)
-        .subquery("graded_trials")
+        .subquery(f"{cte_prefix}graded_trials")
     )
+    cols: list[Any] = (
+        [sa.literal(viewer_id).label("viewer_id")] if viewer_id is not None else []
+    )
+    cols.extend(
+        [
+            runs.c.org,
+            runs.c.name,
+            runs.c.counted,
+            sa.func.coalesce(trials.c.counted, 0),
+        ]
+    )
+    return sa.select(*cols).outerjoin(
+        trials,
+        sa.and_(trials.c.org == runs.c.org, trials.c.name == runs.c.name),
+    )
+
+
+async def _graded_counts_for_clauses(
+    session: AsyncSession,
+    families: Sequence[tuple[str, str]],
+    job_visibility: sa.ColumnElement[bool],
+    trial_visibility: sa.ColumnElement[bool],
+) -> dict[tuple[str, str], tuple[int, int]]:
+    """Aggregate `(org, name) -> (run_count, graded_trial_count)` under explicit
+    job and trial visibility clauses in one statement."""
+    if not families:
+        return {}
     # Its generic plan is slower than its custom plan, and `auto` moves it there from a
     # connection's sixth run (timings: okf/runbooks/cloud-sql-database-cutover.md).
     async with plan_as(session, "force_custom_plan"):
         rows = await session.execute(
-            sa.select(
-                runs.c.org,
-                runs.c.name,
-                runs.c.counted,
-                sa.func.coalesce(trials.c.counted, 0),
-            ).outerjoin(
-                trials,
-                sa.and_(trials.c.org == runs.c.org, trials.c.name == runs.c.name),
-            )
+            _graded_counts_select(families, job_visibility, trial_visibility)
         )
     return {(org, name): (run, trial) for org, name, run, trial in rows.all()}
+
+
+async def audience_graded_counts(
+    session: AsyncSession,
+    audience: Audience,
+    families: Iterable[tuple[str, str]],
+) -> dict[tuple[str, str], tuple[int, int]]:
+    """Shared graded run and trial counts for an explicit audience (`public`,
+    `signed_in`, or `evidence`), matching a baseline viewer of that audience."""
+    ordered = sorted(set(families))
+    if not ordered:
+        return {}
+    if audience == "public":
+        job_clause = job_visible_to(None)
+        trial_clause = public_task_trial_clause()
+    elif audience == "signed_in":
+        job_clause = sa.and_(
+            job_evidence_allowed(None),
+            sa.or_(
+                shared_job(None, JobSubmission.job_id, benchmark_id=sa.null()),
+                _public_task_runs(),
+            ),
+        )
+        trial_clause = sa.and_(
+            trial_evidence_allowed(None),
+            sa.or_(
+                public_task_trial_clause(),
+                shared_job(None, Trial.job_id, benchmark_id=sa.null()),
+            ),
+        )
+    else:
+        job_clause = AUDIENCES["evidence"]()
+        trial_clause = trial_evidence_allowed(None)
+    return await _graded_counts_for_clauses(session, ordered, job_clause, trial_clause)
+
+
+class _TaskFamily(Protocol):
+    """Task family fields used by graded-count queries."""
+
+    @property
+    def org(self) -> str:
+        """Return the task family's organization."""
+        ...
+
+    @property
+    def name(self) -> str:
+        """Return the task family's name."""
+        ...
+
+
+async def task_graded_counts(
+    session: AsyncSession, principal: Principal | None, tasks: Iterable[_TaskFamily]
+) -> dict[tuple[str, str], tuple[int, int]]:
+    """Visible completed graded runs and their authoritative trials per `org/name`, on
+    any version or returned fork, in one statement; a family with no run is absent."""
+    families = sorted({(task.org, task.name) for task in tasks})
+    return await _graded_counts_for_clauses(
+        session,
+        families,
+        job_visible_to(principal),
+        trial_visible_to(principal) if principal else public_task_trial_clause(),
+    )
+
+
+async def batch_task_graded_counts(
+    session: AsyncSession,
+    principals: Sequence[Principal],
+    tasks: Iterable[_TaskFamily],
+) -> dict[str, dict[tuple[str, str], tuple[int, int]]]:
+    """Compute `task_graded_counts` for all *principals* in one database query."""
+    families = sorted({(task.org, task.name) for task in tasks})
+    out: dict[str, dict[tuple[str, str], tuple[int, int]]] = {
+        p.user_id: {} for p in principals
+    }
+    if not families or not principals:
+        return out
+    if len(principals) == 1:
+        p = principals[0]
+        out[p.user_id] = await _graded_counts_for_clauses(
+            session, families, job_visible_to(p), trial_visible_to(p)
+        )
+        return out
+    family_arrays = (
+        text_array(org for org, _ in families),
+        text_array(name for _, name in families),
+    )
+    stmt = sa.union_all(
+        *(
+            _graded_counts_select(
+                families,
+                job_visible_to(p),
+                trial_visible_to(p),
+                family_arrays=family_arrays,
+                viewer_id=p.user_id,
+                cte_prefix=f"v{idx}_",
+            )
+            for idx, p in enumerate(principals)
+        )
+    )
+    async with plan_as(session, "force_custom_plan"):
+        rows = await session.execute(stmt)
+    for viewer_id, org, name, run_count, trial_count in rows.all():
+        out.setdefault(viewer_id, {})[(org, name)] = (run_count, trial_count)
+    return out
 
 
 def withheld_runs(
