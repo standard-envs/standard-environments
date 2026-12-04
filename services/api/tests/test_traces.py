@@ -8,14 +8,17 @@ from typing import cast
 from unittest.mock import AsyncMock
 from uuid import UUID
 
+import httpx
 import pytest
 import sqlalchemy as sa
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from pydantic import ValidationError
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.schema import CreateIndex, CreateTable
 
+from ge_api import deps
 from ge_api.db.tables import (
     TraceFolder,
     TraceGroup,
@@ -244,6 +247,43 @@ async def test_duplicate_folder_name_is_a_conflict(rename: bool) -> None:
     assert "uq_trace_folders_owner_id_name" not in refused.value.detail
 
 
+@pytest.mark.parametrize("rename", [False, True])
+async def test_trace_folder_name_writes_trim_whitespace(
+    rename: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Creation and rename pass the shared model's trimmed name to persistence."""
+    session = AsyncMock(spec=AsyncSession)
+    mutation = AsyncMock(return_value=_folder())
+    method = "rename_trace_folder" if rename else "create_trace_folder"
+    monkeypatch.setattr(trace_service, method, mutation)
+    body = traces.TraceFolderNameWrite(name=" \tWorkflow\n ")
+
+    if rename:
+        await traces.rename_trace_folder(OWNER, session, FOLDER_ID, body)
+        mutation.assert_awaited_once_with(session, OWNER, FOLDER_ID, "Workflow")
+    else:
+        await traces.create_trace_folder(OWNER, session, body)
+        mutation.assert_awaited_once_with(session, OWNER, "Workflow")
+
+
+@pytest.mark.parametrize("name", ["", " ", "\t\r\n", "\u2003"])
+def test_trace_folder_name_writes_refuse_empty_after_trimming(name: str) -> None:
+    """Blank folder names fail the shared create and rename request model."""
+    with pytest.raises(ValidationError) as refused:
+        traces.TraceFolderNameWrite(name=name)
+
+    assert refused.value.errors()[0]["loc"] == ("name",)
+
+
+def test_trace_folder_name_validation_preserves_the_request_schema() -> None:
+    """Whitespace validation does not add folder-specific admission limits."""
+    schema = traces.TraceFolderNameWrite.model_json_schema()
+
+    assert schema["properties"] == {"name": {"title": "Name", "type": "string"}}
+    assert schema["required"] == ["name"]
+    assert schema["additionalProperties"] is False
+
+
 async def test_create_folder_sets_owner_and_name_before_flushing() -> None:
     """A successful create persists the caller's private folder through flush."""
     session = AsyncMock(spec=AsyncSession)
@@ -304,12 +344,17 @@ async def test_delete_records_cas_roots_before_the_database_cascade(
 async def test_share_and_unshare_target_the_exact_folder_and_user() -> None:
     """Grant and revoke a reader independently from other folders and users."""
     session = AsyncMock(spec=AsyncSession)
-    session.scalar.return_value = _folder()
+    session.scalar.side_effect = [_folder(), Role.CONTRIBUTOR, _folder()]
 
     await trace_service.share_trace_folder(session, OWNER, FOLDER_ID, SHAREE.user_id)
     await trace_service.unshare_trace_folder(session, OWNER, FOLDER_ID, SHAREE.user_id)
 
-    for call in session.scalar.await_args_list:
+    owner_lookup, recipient_lookup, revoke_lookup = session.scalar.await_args_list
+    assert _sql(recipient_lookup.args[0]) == (
+        "SELECT users.role FROM users "
+        f"WHERE users.user_id = '{SHAREE.user_id}' FOR SHARE"
+    )
+    for call in (owner_lookup, revoke_lookup):
         lookup = _sql(call.args[0])
         assert f"trace_folders.owner_id = '{OWNER.user_id}'" in lookup
         assert f"trace_folders.folder_id = '{FOLDER_ID}'" in lookup
@@ -319,6 +364,103 @@ async def test_share_and_unshare_target_the_exact_folder_and_user() -> None:
     assert "ON CONFLICT (folder_id, user_id) DO NOTHING" in grant
     assert f"trace_folder_shares.folder_id = '{FOLDER_ID}'" in revoke
     assert f"trace_folder_shares.user_id = '{SHAREE.user_id}'" in revoke
+
+
+@pytest.mark.parametrize("recipient_role", [Role.CONTRIBUTOR, Role.LAB, None])
+async def test_share_known_reader_and_unknown_recipient_have_empty_204(
+    recipient_role: Role | None,
+) -> None:
+    """An unknown recipient has the reader response without inserting a grant."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.side_effect = [_folder(), recipient_role]
+    app = FastAPI()
+    app.include_router(traces.router)
+    app.dependency_overrides[deps.get_current_user] = lambda: OWNER
+    app.dependency_overrides[deps.get_session] = lambda: session
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            f"/trace-folders/{FOLDER_ID}/shares", json={"user_id": SHAREE.user_id}
+        )
+
+    assert response.status_code == 204
+    assert response.content == b""
+    assert session.scalar.await_count == 2
+    owner_lookup, recipient_lookup = (
+        _sql(call.args[0]) for call in session.scalar.await_args_list
+    )
+    assert f"trace_folders.owner_id = '{OWNER.user_id}'" in owner_lookup
+    assert f"trace_folders.folder_id = '{FOLDER_ID}'" in owner_lookup
+    assert "FOR UPDATE" in owner_lookup
+    assert recipient_lookup == (
+        "SELECT users.role FROM users "
+        f"WHERE users.user_id = '{SHAREE.user_id}' FOR SHARE"
+    )
+    if recipient_role is None:
+        session.execute.assert_not_awaited()
+        session.flush.assert_not_awaited()
+    else:
+        session.execute.assert_awaited_once()
+        grant = _sql(session.execute.await_args.args[0])
+        assert f"VALUES ('{FOLDER_ID}', '{SHAREE.user_id}')" in grant
+        assert "ON CONFLICT (folder_id, user_id) DO NOTHING" in grant
+        session.flush.assert_awaited_once_with()
+    session.commit.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "recipient",
+    [
+        OWNER,
+        Principal(user_id="admin", role=Role.ADMIN),
+        Principal(user_id="dev", role=Role.DEV),
+    ],
+)
+async def test_share_refuses_owner_and_operators_with_a_stable_conflict(
+    recipient: Principal,
+) -> None:
+    """Owners and operators cannot receive a useless or prohibited reader grant."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.side_effect = [_folder(), recipient.role]
+
+    with pytest.raises(HTTPException) as refused:
+        await traces.share_trace_folder(
+            OWNER,
+            session,
+            FOLDER_ID,
+            traces.TraceFolderShareWrite(user_id=recipient.user_id),
+        )
+
+    assert refused.value.status_code == 409
+    assert refused.value.detail == (
+        "trace folders cannot be shared with their owner or operators"
+    )
+    lookup = _sql(session.scalar.await_args_list[0].args[0])
+    assert f"trace_folders.owner_id = '{OWNER.user_id}'" in lookup
+    session.execute.assert_not_awaited()
+    session.flush.assert_not_awaited()
+
+
+@pytest.mark.parametrize("user_id", [OWNER.user_id, SHAREE.user_id, "unknown"])
+async def test_share_checks_folder_ownership_before_the_recipient(user_id: str) -> None:
+    """A missing owned folder never queries or distinguishes a recipient."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = None
+
+    with pytest.raises(HTTPException) as refused:
+        await traces.share_trace_folder(
+            OWNER, session, FOLDER_ID, traces.TraceFolderShareWrite(user_id=user_id)
+        )
+
+    assert refused.value.status_code == 404
+    session.scalar.assert_awaited_once()
+    lookup = _sql(session.scalar.await_args.args[0])
+    assert f"trace_folders.owner_id = '{OWNER.user_id}'" in lookup
+    assert f"trace_folders.folder_id = '{FOLDER_ID}'" in lookup
+    session.execute.assert_not_awaited()
+    session.flush.assert_not_awaited()
 
 
 async def test_stranger_cannot_open_lane_storage() -> None:

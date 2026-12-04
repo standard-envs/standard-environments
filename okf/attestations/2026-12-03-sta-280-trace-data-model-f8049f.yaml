@@ -75,3 +75,10 @@
   status: pass
   method: "Read the trace data note against the lane model, router, trace display and transcript projection services. Checked the PostgreSQL lead index and mocked folder and playback paths."
   details: "Records STA-283 ancestry ownership, the shared projection slot and HTTP 413. All 27 focused tests passed and six narrow regression substitutions failed as expected."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/agent4"
+  at: "2026-12-04T17:59:34.333566Z"
+  kind: reread
+  status: pass
+  method: "Reread trace-data against name validation, the owned folder and recipient role locks, and the grant and revoke branches. Compared generated trace OpenAPI before and after."
+  details: "Names are trimmed and cannot be blank. Unknown and eligible recipient IDs return 204. Owner and operator requests return 409."

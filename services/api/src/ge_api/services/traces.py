@@ -12,12 +12,12 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import TraceFolder, TraceFolderShare, TraceGroup, TraceLane
+from ge_api.db.tables import TraceFolder, TraceFolderShare, TraceGroup, TraceLane, User
 from ge_api.services.deleted_analysis_trees import remember_deleted_cas_roots
 from ge_api.services.transcript_projection import run_in_projection_slot
 from ge_api.services.trial_display import MAX_PLAYBACK_BYTES, playback_chunks
 from ge_core.layer_manifest import LayerEntry
-from ge_core.ports.identity import Principal
+from ge_core.ports.identity import ADMIN_ROLES, Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub
 from ge_core.storage_stream import CorruptObject, TooLarge, read_entry
@@ -283,8 +283,18 @@ async def delete_trace_group(
 async def share_trace_folder(
     session: AsyncSession, principal: Principal, folder_id: UUID, user_id: str
 ) -> None:
-    """Idempotently grant read access while holding the owning folder lock."""
+    """Idempotently grant a non-operator reader under folder and recipient locks."""
     await _owned_folder(session, principal, folder_id)
+    refusal = "trace folders cannot be shared with their owner or operators"
+    if user_id == principal.user_id:
+        raise TraceConflict(refusal)
+    role = await session.scalar(
+        sa.select(User.role).where(User.user_id == user_id).with_for_update(read=True)
+    )
+    if role is None:
+        return
+    if role in ADMIN_ROLES:
+        raise TraceConflict(refusal)
     try:
         await session.execute(
             pg_insert(TraceFolderShare)

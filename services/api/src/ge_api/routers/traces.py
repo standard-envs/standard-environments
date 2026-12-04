@@ -8,7 +8,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ge_api.db.tables import TraceGroupStatus, TraceLane, TraceSource
 from ge_api.deps import CurrentUser, DbSession, Storage
@@ -79,6 +79,15 @@ class TraceFolderNameWrite(BaseModel):
     # Folder writes use the shared request policy. Code rule 12 requires a measured
     # incident before adding a folder-specific length, body, rate or count limit.
     name: str
+
+    @field_validator("name")
+    @classmethod
+    def trim_name(cls, value: str) -> str:
+        """Store a visible folder name for both creation and rename."""
+        name = value.strip()
+        if not name:
+            raise ValueError("folder name must not be empty")
+        return name
 
 
 class TraceFolderShareWrite(BaseModel):

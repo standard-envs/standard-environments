@@ -39,6 +39,11 @@ folder or hold a share. Only the owner can create a folder under their account,
 rename or delete it, grant or revoke a share, or delete a group. A share gives
 no write access.
 
+Creation and rename trim surrounding whitespace and reject an empty name.
+Sharing returns an empty 204 for an eligible recipient or an unknown account.
+An unknown account creates no grant. Sharing with the folder's owner, an admin
+or a dev returns 409.
+
 Group and folder responses omit all CAS digests. The display route opens only
 the stored ATIF, after authorizing the lane's folder. It uses the trial display's
 existing read and playback limits, verifies the content address, and masks
