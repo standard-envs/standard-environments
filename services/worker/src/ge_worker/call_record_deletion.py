@@ -44,30 +44,36 @@ def delete_owner_objects(
     # Review (#3191), shown invalid: storage sets each object's time and generation and
     # the gateway sets its owner, so this list holds only objects another writer added,
     # and no measured cost backs a memory fix (Evidence rule 4).
-    refused: list[str] = []
+    refused = 0
+    first_refused: str | None = None
     for blob in bucket.list_blobs(prefix=f"users/{owner_path}/"):
         owner = (blob.metadata or {}).get("user_id")
         if not owner:
             # Skipping it would settle a request with an object left under the owner's
             # prefix, and deleting it could remove a colliding owner's record.
-            refused.append(f"object {blob.name} has no owner metadata")
+            refused += 1
+            first_refused = first_refused or f"object {blob.name} has no owner metadata"
             continue
         if owner != user_id:
             continue
         if cutoff is not None:
             if blob.time_created is None:
-                refused.append(f"object {blob.name} has no creation time")
+                refused += 1
+                first_refused = (
+                    first_refused or f"object {blob.name} has no creation time"
+                )
                 continue
             if blob.time_created > cutoff:
                 continue
         if blob.generation is None:
-            refused.append(f"object {blob.name} has no generation")
+            refused += 1
+            first_refused = first_refused or f"object {blob.name} has no generation"
             continue
         with suppress(NotFound):
             blob.delete(if_generation_match=blob.generation)
         yield str(blob.name)
     if refused:
-        raise ValueError(f"{len(refused)} object(s) refused, first: {refused[0]}")
+        raise ValueError(f"{refused} object(s) refused, first: {first_refused}")
 
 
 def _missing_indexed_objects(bucket: Any, names: list[str]) -> list[str]:
