@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import logging
 from collections.abc import Collection, Iterable, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
@@ -47,8 +46,11 @@ from ge_api.services.observability import authorize_trial_set, trial_set_readabl
 from ge_api.services.score_state import scores_state
 from ge_api.services.visibility import visible_to
 from ge_core.ports.identity import Principal
+from ge_core.process_logging import info_line
 
-logger = logging.getLogger(__name__)
+#: Its `leaderboard_live_read` and `leaderboard_building` lines are counted in
+#: production, so they reach the log under the API's WARNING root.
+logger = info_line(__name__)
 
 #: Namespaces the ids of stored pages, so a page id is reproducible from its coverage.
 PAGE_NAMESPACE = UUID("6f0b5a3e-21c4-4f0e-9d2a-5b1c7e8a4d30")

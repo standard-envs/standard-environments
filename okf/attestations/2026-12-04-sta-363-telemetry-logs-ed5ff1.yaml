@@ -1,0 +1,14 @@
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-363-telemetry-logs"
+  at: "2026-12-04T23:03:12.057313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for stored_dataset_rounds, leaderboard_building, info_line, logger and 'logs ', and read only the matched lines. The rest of the note was not read."
+  details: "stored_dataset_rounds.py changed only its logger to info_line; its scoring and storage are unchanged."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-363-telemetry-logs"
+  at: "2026-12-04T23:03:14.170496Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for stored_dataset_rounds, leaderboard_building, leaderboard_live_read, info_line and logger, and read only the matched lines. The rest of the note was not read."
+  details: "analyze-board.md changed one sentence on when its log lines start printing."
