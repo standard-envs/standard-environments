@@ -12,6 +12,7 @@ import pytest
 import sqlalchemy as sa
 from custom_benchmarks_unit_support import EARLIER, LATER, OWNER, Result
 from selected_reads_support import Reads, asked, bound
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 from test_campaigns import launch
 
@@ -759,11 +760,33 @@ async def test_a_release_reopens_one_generation_and_follows_newer_versions(
         session, here, OWNER, {a: (STAMP, 0), b: (EARLIER, 1)}, LATER
     )
 
-    params = bound(session.asked[UPDATE][0])
+    statement = session.asked[UPDATE][0]
+    params = bound(statement)
     assert [a, b] in params
     assert [STAMP, EARLIER] in params
     assert "open" in params
     assert LATER in params
+    sql = str(
+        statement.compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+    assert f"campaign_tasks.campaign_id = '{here.campaign_id}'" in sql
+    assert f"campaign_tasks.join_key = '{here.key}'" in sql
+    assert f"campaign_tasks.contributor_user_id = '{OWNER.user_id}'" in sql
+    assert "campaign_tasks.state = 'claimed'" in sql
+    assert "campaign_tasks.group_id IS NULL" in sql
+    where = sql.partition(" WHERE ")[2].partition(" RETURNING ")[0]
+    assert where == (
+        f"campaign_tasks.campaign_id = '{here.campaign_id}'"
+        f" AND campaign_tasks.join_key = '{here.key}'"
+        f" AND campaign_tasks.contributor_user_id = '{OWNER.user_id}'"
+        " AND campaign_tasks.state = 'claimed'"
+        " AND campaign_tasks.group_id IS NULL"
+        " AND (campaign_tasks.task_id, campaign_tasks.claimed_at) IN "
+        f"(SELECT unnest(ARRAY['{a}', '{b}']) AS unnest_1, "
+        f"unnest(ARRAY['{STAMP}', '{EARLIER}']) AS unnest_2)"
+    )
     assert session.log == [("follow", [(here.campaign_id, a), (here.campaign_id, b)])]
 
 

@@ -96,8 +96,12 @@ class Reads(Session):
     async def scalars(self, statement: Any) -> Scalars:
         """The values queued for what *statement* asks, else the base queue's next
         batch, keeping *statement* in `asked`."""
-        key, _ = asked(statement)
+        key, selected = asked(statement)
         self.asked[key].append(statement)
         if not self.answers.get(key):
             return await super().scalars(statement)
-        return Scalars(self.answers[key].pop(0))
+        values = self.answers[key].pop(0)
+        if isinstance(selected[0]["type"], type):
+            for value in values:
+                assert isinstance(value, selected[0]["type"])
+        return Scalars(values)
