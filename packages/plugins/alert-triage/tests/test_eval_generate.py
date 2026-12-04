@@ -21,6 +21,7 @@ from alert_triage.triage_run import run_paths
 from at_support import PLUGIN, REPO_ROOT, generator, world_module
 from harbor.models.task.config import TaskConfig
 
+from ge_core import plugin_exec
 from ge_core.harbor.task_compose import validate_task_compose
 
 generate = generator()
@@ -137,14 +138,14 @@ def test_main_runs_under_docker_init_exactly_when_the_lane_runs_a_role_under_it(
 ) -> None:
     """`main` asks Compose for Docker's init exactly when the Batch lane's `docker run` of a role passes `--init`,
     so an orphan the gate kills is reaped as it is on the lane."""
-    # Review (headless, 2026-12-04), not changed: the committed compose files and the real `_docker`'s `--init` are
-    # held by test_a_fresh_generation_is_the_committed_task_file_for_file, which failed for both tasks with it deleted.
 
     def launch(argv: list[str], **_: Any) -> list[str]:
         """A stand-in for the lane's `docker run` of *argv*, with or without `--init`."""
         return ["docker", "run", "--rm", *(["--init"] if init else []), "image", *argv[1:]]
 
-    monkeypatch.setattr("ge_core.plugin_exec._docker", launch)
+    # Review (2026-12-04): the hook's test map links only direct imports, so this patches the imported module and the
+    # hook runs this file on any `_docker` change; its fresh-generation test fails for both tasks without `--init`.
+    monkeypatch.setattr(plugin_exec, "_docker", launch)
     main = yaml.safe_load(generate.compose(tomllib.loads(generate.BUNDLE.read_text())))["services"]["main"]
     assert main.get("init", False) is init
 
