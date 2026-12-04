@@ -15,7 +15,7 @@ import { ZERO_PENDING } from "@/lib/zero-connection";
 import type { ZeroCustomMember, ZeroCustomMemberList, ZeroCustomMemberPage } from "@/lib/zero-reads";
 
 const zeroMocks = vi.hoisted(() => ({
-  memberList: vi.fn<() => ZeroCustomMemberList | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined>(),
+  memberList: vi.fn<(benchmarkId?: string, enabled?: boolean) => ZeroCustomMemberList | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined>(),
   memberPage: vi.fn<(query?: { benchmarkId: string; after?: number; limit: number }, enabled?: boolean) => ZeroCustomMemberPage | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined>(),
   memberDocuments: vi.fn(),
   benchmark: vi.fn(),
@@ -404,4 +404,102 @@ it("reads Refinement evaluation picker pages from Zero with keyset pagination an
   fireEvent.click(screen.getByRole("button", { name: "Previous tasks" }));
   await waitFor(() => expect(screen.getByText("page1-alpha")).toBeTruthy());
   expect(membersSpy).not.toHaveBeenCalled();
+});
+
+it("disables individual row and bulk selection while initial Zero counts are pending", async () => {
+  let resolveCounts!: (value: customBenchmarksApi.CustomBenchmarkTaskCounts) => void;
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkTaskCounts").mockImplementation(
+    () => new Promise((resolve) => { resolveCounts = resolve; }),
+  );
+  zeroMocks.memberList.mockReturnValue({
+    items: [zeroMember(0, TASK_A, "alpha", "Alpha Task"), zeroMember(1, TASK_B, "beta", "Beta Task")],
+    total: 2,
+  });
+
+  renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
+
+  await waitFor(() => expect(screen.getByText("Alpha Task")).toBeTruthy());
+  expect(screen.getByRole("checkbox", { name: "Select every task" })).toBeDisabled();
+  expect(screen.getByRole("checkbox", { name: "Select Alpha Task" })).toBeDisabled();
+  expect(screen.getByRole("checkbox", { name: "Select Beta Task" })).toBeDisabled();
+
+  resolveCounts({
+    items: new Map([
+      [TASK_A, { taskId: TASK_A, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null }],
+      [TASK_B, { taskId: TASK_B, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: false, admission: "no_bundle", reason: "no bundle" }, sourceBenchmark: null, forkOrigin: null }],
+    ]),
+    unrunnableTaskIds: [TASK_B],
+  });
+
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select Alpha Task" })).not.toBeDisabled());
+  expect(screen.getByRole("checkbox", { name: "Select Beta Task" })).toBeDisabled();
+  expect(screen.getByRole("checkbox", { name: "Select every task" })).not.toBeDisabled();
+});
+
+it("refreshes counts when an off-page member is appended and keeps uncounted blocked members out of select-all", async () => {
+  const pageOneMembers = Array.from({ length: 100 }, (_, i) =>
+    zeroMember(i, `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`, `task-${i}`, `Task ${i}`),
+  );
+  const appendedBlocked = zeroMember(100, "00000000-0000-4000-8000-000000000999", "task-blocked", "Blocked Offpage");
+  const pageItems = new Map(
+    pageOneMembers.map((m) => [
+      m.taskId,
+      { taskId: m.taskId, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null },
+    ]),
+  );
+  let resolveSecond!: (value: customBenchmarksApi.CustomBenchmarkTaskCounts) => void;
+  const countsSpy = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkTaskCounts")
+    .mockResolvedValueOnce({ items: pageItems, unrunnableTaskIds: [] })
+    .mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve; }));
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockResolvedValue(benchmarkHeader(100));
+  zeroMocks.memberList.mockReturnValue({ items: pageOneMembers, total: 100 });
+
+  const { rerender, client } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select every task" })).not.toBeDisabled());
+  expect(countsSpy).toHaveBeenCalledTimes(1);
+
+  // Another tab appends an off-page blocked member: Zero list updates while page-1 IDs stay identical.
+  zeroMocks.memberList.mockReturnValue({ items: [...pageOneMembers, appendedBlocked], total: 101 });
+  rerender(
+    <QueryClientProvider client={client}>
+      <CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />
+    </QueryClientProvider>,
+  );
+
+  await waitFor(() => expect(countsSpy).toHaveBeenCalledTimes(2));
+  // Header select-all stays disabled while the refreshed counts are in flight.
+  expect(screen.getByRole("checkbox", { name: "Select every task" })).toBeDisabled();
+
+  resolveSecond({ items: pageItems, unrunnableTaskIds: [appendedBlocked.taskId] });
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select every task" })).not.toBeDisabled());
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select every task" }));
+  const launch = JSON.parse(screen.getByTestId("launch").textContent ?? "{}") as { selection: { mode: string; taskIds?: string[] }; count: string };
+  expect(launch.count).toBe("100/101");
+  expect(launch.selection.mode).toBe("subset");
+  expect(launch.selection.taskIds).not.toContain(appendedBlocked.taskId);
+});
+
+it("retains Zero-backed MemberTable and unsaved order when switching from Tasks to Runs and back", async () => {
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkTaskCounts").mockResolvedValue({
+    items: new Map([
+      [TASK_A, { taskId: TASK_A, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null }],
+      [TASK_B, { taskId: TASK_B, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null }],
+    ]),
+    unrunnableTaskIds: [],
+  });
+  zeroMocks.memberList.mockImplementation((_id?: string, enabled?: boolean) =>
+    enabled === false
+      ? undefined
+      : { items: [zeroMember(0, TASK_A, "alpha", "Alpha Task"), zeroMember(1, TASK_B, "beta", "Beta Task")], total: 2 },
+  );
+
+  renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
+  await waitFor(() => expect(screen.getByText("Alpha Task")).toBeTruthy());
+  fireEvent.click(screen.getByRole("button", { name: "Move beta up" }));
+  expect(screen.getByRole("button", { name: "Save order" })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("tab", { name: /^Runs/i }));
+  fireEvent.click(screen.getByRole("tab", { name: /^Tasks/i }));
+  // Unsaved order bar is still present because MemberTable never unmounted while Tasks was hidden.
+  expect(screen.getByRole("button", { name: "Save order" })).toBeTruthy();
 });

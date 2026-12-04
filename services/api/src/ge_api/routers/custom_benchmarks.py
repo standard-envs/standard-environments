@@ -71,6 +71,7 @@ from ge_api.schemas import (
     LeaderboardGroupsWrite,
     Page,
     RoundCompletionRead,
+    TaskRead,
     TaxonomyRegistryRead,
 )
 from ge_api.services.analyze_stats import (
@@ -147,7 +148,11 @@ from ge_api.services.stored_leaderboard import (
     stored_groups_summary,
     viewer_may_read_stored_page,
 )
-from ge_api.services.task_reads import task_reads
+from ge_api.services.task_reads import (
+    attach_fork_origin,
+    attach_source_benchmark,
+    task_reads,
+)
 from ge_core.ports.identity import Principal
 from ge_core.task_taxonomy import BENCHMARK_TAXONOMY_REGISTRY
 
@@ -538,23 +543,21 @@ async def list_benchmark_task_counts(
         )
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
-    reads = await task_reads(
-        session, (task for _, _, _, task in facts.values()), principal=principal
-    )
+    reads = [TaskRead.model_validate(row.task) for row in facts.values()]
+    await attach_source_benchmark(session, reads)
+    await attach_fork_origin(session, principal, reads)
     return CustomBenchmarkTaskCountsResponse(
         items=[
             CustomBenchmarkTaskCountRead(
                 task_id=task_id,
-                run_count=run_count,
-                graded_trial_count=graded,
-                can_run=can_run,
-                run_readiness=read.run_readiness,
+                run_count=row.run_count,
+                graded_trial_count=row.graded_trial_count,
+                can_run=row.can_run,
+                run_readiness=row.run_readiness,
                 source_benchmark=read.source_benchmark,
                 fork_origin=read.fork_origin,
             )
-            for (task_id, (run_count, graded, can_run, _)), read in zip(
-                facts.items(), reads, strict=True
-            )
+            for (task_id, row), read in zip(facts.items(), reads, strict=True)
         ],
         unrunnable_task_ids=unrunnable,
     )

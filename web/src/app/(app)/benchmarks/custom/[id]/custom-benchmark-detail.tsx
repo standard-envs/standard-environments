@@ -291,6 +291,8 @@ function CustomBenchmarkDetailView({
   // Membership can change without a grant change; reread it independently of access.
   useLiveSubjects([followsGrant && liveSubject.comparisonDefinition(benchmarkId, identity.userId)],
     customBenchmarkKeys.members(identity.userId, benchmarkId));
+  useLiveSubjects([followsGrant && liveSubject.comparisonDefinition(benchmarkId, identity.userId)],
+    customBenchmarkKeys.memberCounts(identity.userId, benchmarkId));
   // Review finding shown invalid: the benchmark API makes archive permanent,
   // so a masked grant cannot return its mounted draft to active editing.
   // Archived detail masks Edit even when the underlying share did not change.
@@ -798,6 +800,7 @@ function MemberTable({
     benchmark.benchmarkId,
     visibleTaskIds,
     fromZero && visibleTaskIds.length > 0,
+    savedKey,
   );
   // Warm visible-page ready v1 task display projections in Zero while Tasks is shown.
   useZeroCustomMemberDocuments(
@@ -813,7 +816,15 @@ function MemberTable({
     if (countsNonAccessFailed) onCountsFallback?.();
   }, [countsNonAccessFailed, onCountsFallback]);
   const countsById = fromZero ? memberCounts.data?.items : undefined;
-  const countsReady = !fromZero || visibleTaskIds.length === 0 || memberCounts.data !== undefined;
+  const countsReady =
+    !fromZero ||
+    visibleTaskIds.length === 0 ||
+    (memberCounts.data !== undefined && !memberCounts.isPlaceholderData);
+  const [countedMembership, setCountedMembership] = useState<ReadonlySet<string>>(() => new Set());
+  if (fromZero && memberCounts.data !== undefined && !memberCounts.isPlaceholderData) {
+    const matchesSaved = saved.length === countedMembership.size && saved.every((id) => countedMembership.has(id));
+    if (!matchesSaved) setCountedMembership(new Set(saved));
+  }
   const pageRows = visibleTaskIds.flatMap((id, offset) => {
     const member = byId.get(id);
     if (!member) return [];
@@ -919,8 +930,9 @@ function MemberTable({
   }
 
   const unrunnableSet = new Set(fromZero ? (memberCounts.data?.unrunnableTaskIds ?? []) : []);
-  // A blocked member cannot run, so selecting every runnable task is a subset launch (capped) and the header toggles over the runnable ids only.
+  // A blocked or not-yet-counted Zero member cannot run, so header select-all and launches exclude them.
   const runnableIds = order.filter((id) => {
+    if (fromZero && (memberCounts.data === undefined || (!countsReady && !countedMembership.has(id)))) return false;
     if (unrunnableSet.has(id)) return false;
     const row = byId.get(id);
     return !row || isSelectable(row.task);
@@ -941,8 +953,8 @@ function MemberTable({
   const picksKey = JSON.stringify([...selected]);
   const nextHeld = heldLaunch(held, liveKey, picksKey, launching);
   if (nextHeld !== held) setHeld(nextHeld);
-  // A held result stays shown over the cap; the launcher itself refuses an over-cap launch.
-  const launchable = !dirty && (nextHeld !== null || (launchIds.length > 0 && !overLimit));
+  // A held result stays shown over the cap; new Zero launches wait until visible/benchmark counts settle.
+  const launchable = !dirty && (nextHeld !== null || (countsReady && launchIds.length > 0 && !overLimit));
   // Mounted on first use and hidden after, so run settings survive order edits.
   if (launchable && !launcherShown) setLauncherShown(true);
   return (
@@ -1054,11 +1066,12 @@ function MemberTable({
             canLaunch
               ? {
                   isSelected: (id) => selected.has(id),
-                  // At the cap an unpicked row is disabled unless it would complete the whole set, which a blocked member rules out.
+                  // Uncounted Zero rows and over-cap unpicked rows stay disabled until readiness settles.
                   isDisabled: (id) =>
                     !selected.has(id) &&
-                    launchIds.length >= MAX_SUBSET_TASKS &&
-                    launchIds.length + 1 < order.length,
+                    ((fromZero && (!countsReady || !countsById?.has(id))) ||
+                      (launchIds.length >= MAX_SUBSET_TASKS &&
+                        launchIds.length + 1 < order.length)),
                   onToggle: toggle,
                   header: {
                     label: "Select every task",

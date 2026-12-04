@@ -528,6 +528,39 @@ function EarlierProposal({ revision, children }: { revision: Revision; children:
   </details>;
 }
 
+/** Resolve the evaluation task picker page from Zero, pending state, or REST fallback. */
+function resolveEvalMembers(
+  zeroPage: { items: readonly { taskId: string; name: string }[]; total: number; next: number | null } | undefined,
+  zeroPending: boolean,
+  rest: {
+    data?: { items: readonly { task: { id: string; name: string } }[]; total: number };
+    isFetching: boolean;
+    error: Error | null;
+  },
+) {
+  if (zeroPage !== undefined) {
+    return {
+      data: {
+        items: zeroPage.items.map((row) => ({ task: { id: row.taskId, name: row.name } })),
+        total: zeroPage.total,
+        next: zeroPage.next,
+      },
+      isFetching: false,
+      error: null as Error | null,
+    };
+  }
+  if (zeroPending) {
+    return { data: undefined, isFetching: true, error: null as Error | null };
+  }
+  return {
+    data: rest.data
+      ? { items: rest.data.items, total: rest.data.total, next: null as number | null }
+      : undefined,
+    isFetching: rest.isFetching,
+    error: rest.error,
+  };
+}
+
 /** Keep one revision’s evidence, evaluation selection and decision state together. */
 function RevisionCard({
   revision,
@@ -611,25 +644,7 @@ function RevisionCard({
       selectedBenchmark, { offset: taskOffset, limit: taskPageSize }, signal,
     ),
   });
-  const members = zeroMemberPage !== undefined
-    ? {
-        data: {
-          items: zeroMemberPage.items.map((row) => ({ task: { id: row.taskId, name: row.name } })),
-          total: zeroMemberPage.total,
-          next: zeroMemberPage.next,
-        },
-        isFetching: false,
-        error: null as Error | null,
-      }
-    : zeroMembersPending
-      ? { data: undefined, isFetching: true, error: null as Error | null }
-      : {
-          data: restMembers.data
-            ? { items: restMembers.data.items, total: restMembers.data.total, next: null as number | null }
-            : undefined,
-          isFetching: restMembers.isFetching,
-          error: restMembers.error,
-        };
+  const members = resolveEvalMembers(zeroMemberPage, zeroMembersPending, restMembers);
 
   /** Read the revision again after a storage failure hid its retained artifacts. */
   async function retryArtifacts() {

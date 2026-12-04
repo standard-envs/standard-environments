@@ -69,6 +69,7 @@ covers:
   - "web/src/data/plugin-cards-hooks.ts"
   - "web/src/data/plugin-cards-zero.ts"
   - "web/src/data/dataset-pipeline-client.ts"
+  - "web/src/lib/zero-custom-members.ts"
   - "web/src/lib/zero-reads.tsx"
   - "web/src/lib/zero-dataset-pipelines.test.tsx"
   - "web/src/app/(app)/settings/dataset-imports.tsx"

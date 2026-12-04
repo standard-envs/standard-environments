@@ -47,8 +47,12 @@ export const customBenchmarkKeys = {
     ["custom-benchmarks", devUserId, benchmarkId, "members"] as const,
   memberCounts: (devUserId: string, benchmarkId: string) =>
     ["custom-benchmarks", devUserId, benchmarkId, "member-counts"] as const,
-  memberCountsForPage: (devUserId: string, benchmarkId: string, taskIds: readonly string[]) =>
-    ["custom-benchmarks", devUserId, benchmarkId, "member-counts", ...taskIds] as const,
+  memberCountsForPage: (
+    devUserId: string,
+    benchmarkId: string,
+    taskIds: readonly string[],
+    membershipKey = "",
+  ) => ["custom-benchmarks", devUserId, benchmarkId, "member-counts", membershipKey, ...taskIds] as const,
   behindForks: behindForksKeys.list,
   behindForksSummary: behindForksKeys.summary,
   rounds: (devUserId: string, benchmarkId: string) =>
@@ -904,12 +908,13 @@ export function useCustomBenchmarkMembers(
   forceRest = false,
 ) {
   const zero = useZeroCustomMemberList(benchmarkId, enabled && !forceRest);
+  const zeroRevoked = isZeroRevoked(zero);
   const zeroList =
-    !forceRest && zero !== undefined && zero !== ZERO_PENDING && !isZeroRevoked(zero)
+    !forceRest && zero !== undefined && zero !== ZERO_PENDING && !zeroRevoked
       ? zero
       : undefined;
   const zeroPending = !forceRest && zero === ZERO_PENDING;
-  const restEnabled = enabled && (forceRest || zero === undefined || isZeroRevoked(zero));
+  const restEnabled = enabled && (forceRest || zero === undefined || zeroRevoked);
   const rest = useQuery({
     queryKey: customBenchmarkKeys.members(devUserId, benchmarkId),
     enabled: restEnabled,
@@ -931,10 +936,40 @@ export function useCustomBenchmarkMembers(
     () => (zeroList === undefined ? undefined : zeroList.items.map(customMemberFromZero)),
     [zeroList],
   );
-  if (zeroMembers !== undefined) {
+  const zeroKey =
+    zeroList === undefined
+      ? undefined
+      : `${devUserId}|${benchmarkId}|${zeroList.total}|${zeroList.items.map((r) => `${r.ordinal}:${r.taskId}:${r.digest}:${r.title}:${r.state}`).join(",")}`;
+  // Retain settled Zero rows while the Tasks tab is hidden so MemberTable keeps unsaved drafts.
+  const [retainedZero, setRetainedZero] = useState<{
+    key: string;
+    devUserId: string;
+    benchmarkId: string;
+    members: CustomBenchmarkMember[];
+  } | null>(null);
+  if (zeroMembers !== undefined && zeroKey !== undefined) {
+    if (retainedZero?.key !== zeroKey) {
+      setRetainedZero({ key: zeroKey, devUserId, benchmarkId, members: zeroMembers });
+    }
+  } else if (
+    retainedZero !== null &&
+    (forceRest || zeroRevoked || retainedZero.devUserId !== devUserId || retainedZero.benchmarkId !== benchmarkId)
+  ) {
+    setRetainedZero(null);
+  }
+  const activeZeroMembers =
+    zeroMembers ??
+    (!enabled &&
+    !forceRest &&
+    !zeroRevoked &&
+    retainedZero?.devUserId === devUserId &&
+    retainedZero.benchmarkId === benchmarkId
+      ? retainedZero.members
+      : undefined);
+  if (activeZeroMembers !== undefined) {
     return {
       ...rest,
-      data: zeroMembers,
+      data: activeZeroMembers,
       error: null,
       isPending: false,
       isFetching: false,
@@ -960,10 +995,15 @@ export function useCustomBenchmarkMemberCounts(
   benchmarkId: string,
   taskIds: readonly string[],
   enabled = true,
+  membershipKey = "",
 ) {
   return useQuery<CustomBenchmarkTaskCounts>({
-    queryKey: customBenchmarkKeys.memberCountsForPage(devUserId, benchmarkId, taskIds),
+    queryKey: customBenchmarkKeys.memberCountsForPage(devUserId, benchmarkId, taskIds, membershipKey),
     enabled: enabled && taskIds.length > 0,
+    placeholderData: /** Keep same-benchmark unrunnable ids across page flips. */ (previousData, previousQuery) =>
+      previousQuery?.queryKey[1] === devUserId && previousQuery?.queryKey[2] === benchmarkId
+        ? previousData
+        : undefined,
     queryFn: ({ signal }) => fetchCustomBenchmarkTaskCounts(benchmarkId, taskIds, signal),
   });
 }

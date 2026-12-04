@@ -47,8 +47,9 @@ async def test_member_counts_service_scopes_graded_counts_and_collects_unrunnabl
     blocked_offpage = _fake_task("beta")
     session = AsyncMock()
     execute_result = MagicMock()
+    page_membership = SimpleNamespace(ordinal=0)
     execute_result.all.return_value = [
-        (SimpleNamespace(ordinal=0), page_task, True),
+        (page_membership, page_task, True),
         (SimpleNamespace(ordinal=1), blocked_offpage, False),
     ]
     session.execute.return_value = execute_result
@@ -65,7 +66,7 @@ async def test_member_counts_service_scopes_graded_counts_and_collects_unrunnabl
     }
 
     with (
-        patch.object(service_mod, "load_owned", AsyncMock()),
+        patch.object(service_mod, "load_owned", AsyncMock()) as mock_load,
         patch.object(
             service_mod, "run_readiness", AsyncMock(return_value=readiness_map)
         ) as mock_ready,
@@ -79,13 +80,46 @@ async def test_member_counts_service_scopes_graded_counts_and_collects_unrunnabl
             session, principal, benchmark_id, [page_task.task_id]
         )
 
+    mock_load.assert_awaited_once_with(session, principal, benchmark_id, edit=False)
     assert list(facts.keys()) == [page_task.task_id]
-    assert facts[page_task.task_id] == (4, 9, True, page_task)
+    assert facts[page_task.task_id] == service_mod.MemberCountRow(
+        task=page_task,
+        run_count=4,
+        graded_trial_count=9,
+        can_run=True,
+        run_readiness=readiness_map[page_task.task_id],
+    )
     assert unrunnable == [blocked_offpage.task_id]
     # Off-page tasks stay out of graded_counts; readiness checks all visible members.
     graded_tasks = list(mock_graded.call_args.args[2])
     assert graded_tasks == [page_task]
     assert list(mock_ready.call_args.args[1]) == [page_task, blocked_offpage]
+
+
+@pytest.mark.asyncio
+async def test_member_counts_service_refuses_inaccessible_benchmark() -> None:
+    """member_counts enforces load_owned(edit=False) and skips member queries
+    on refusal."""
+    benchmark_id = uuid4()
+    principal = _principal()
+    session = AsyncMock()
+
+    with (
+        patch.object(
+            service_mod,
+            "load_owned",
+            AsyncMock(side_effect=service_mod.CustomBenchmarkNotFound(benchmark_id)),
+        ) as mock_load,
+        patch.object(service_mod, "run_readiness", AsyncMock()) as mock_ready,
+        patch.object(service_mod, "graded_counts", AsyncMock()) as mock_graded,
+        pytest.raises(service_mod.CustomBenchmarkNotFound),
+    ):
+        await service_mod.member_counts(session, principal, benchmark_id, [uuid4()])
+
+    mock_load.assert_awaited_once_with(session, principal, benchmark_id, edit=False)
+    session.execute.assert_not_called()
+    mock_ready.assert_not_called()
+    mock_graded.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -101,19 +135,52 @@ async def test_list_benchmark_task_counts_route_serializes_facts_and_404s_missin
     blocked_id = uuid4()
     readiness = RunReadinessRead(runnable=True, admission=RunAdmission.ACCEPTED)
     origin = ForkOriginRead(version=1, latest_version=2, can_update=True)
+
+    async def _attach_source(_session: object, reads: list[SimpleNamespace]) -> None:
+        """Populate source_benchmark without touching the database."""
+        for read in reads:
+            read.source_benchmark = "Terminal-Bench"
+
+    async def _attach_origin(
+        _session: object, _principal: object, reads: list[SimpleNamespace]
+    ) -> None:
+        """Populate fork_origin without touching the database."""
+        for read in reads:
+            read.fork_origin = origin
+
     fake_read = SimpleNamespace(
-        run_readiness=readiness,
-        source_benchmark="Terminal-Bench",
-        fork_origin=origin,
+        task_id=task.task_id,
+        source_benchmark=None,
+        fork_origin=None,
     )
 
     with (
         patch.object(
             router_mod,
             "member_counts",
-            AsyncMock(return_value=({task.task_id: (3, 7, False, task)}, [blocked_id])),
+            AsyncMock(
+                return_value=(
+                    {
+                        task.task_id: service_mod.MemberCountRow(
+                            task=task,
+                            run_count=3,
+                            graded_trial_count=7,
+                            can_run=False,
+                            run_readiness=readiness,
+                        )
+                    },
+                    [blocked_id],
+                )
+            ),
         ),
-        patch.object(router_mod, "task_reads", AsyncMock(return_value=[fake_read])),
+        patch.object(router_mod.TaskRead, "model_validate", return_value=fake_read),
+        patch.object(
+            router_mod, "attach_source_benchmark", AsyncMock(side_effect=_attach_source)
+        ),
+        patch.object(
+            router_mod, "attach_fork_origin", AsyncMock(side_effect=_attach_origin)
+        ),
+        patch.object(router_mod, "task_reads", AsyncMock()) as mock_task_reads,
     ):
         response = await router_mod.list_benchmark_task_counts(
             benchmark_id=benchmark_id,
@@ -121,6 +188,9 @@ async def test_list_benchmark_task_counts_route_serializes_facts_and_404s_missin
             session=session,
             body=CustomBenchmarkTaskCountsRequest(task_ids=[task.task_id]),
         )
+
+    # Reuse readiness from member_counts without re-running task_reads.
+    mock_task_reads.assert_not_called()
 
     assert len(response.items) == 1
     item = response.items[0]
