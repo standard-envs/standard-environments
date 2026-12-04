@@ -717,7 +717,7 @@ export function useZeroPluginRoleSettings(enabled: boolean) {
 /** One admin-authorized plugin source list; null means its initial display needs repair. */
 export type ZeroPluginSources = { plugin: string; revision: number; view: SourcesView | null };
 
-/** Read stored provider checks without falling back to a provider-backed GET. */
+/** Read stored provider checks with the shared pending and unavailable states. */
 export function useZeroPluginSources(plugin: string, enabled: boolean) {
   const materialize = useCallback(/** Keep an initial missing display distinct from a withdrawn answer. */ (zero: Zero<Schema>): DisplayView => {
     const view = zero.materialize(queries.plugins.sources({ plugin }), { ttl: 60 });

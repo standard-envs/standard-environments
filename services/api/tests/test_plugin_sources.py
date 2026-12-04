@@ -201,7 +201,14 @@ async def test_recheck_observes_once_then_rejects_a_stale_revision(
 async def test_save_commits_verified_view_and_state_together(source_runtime) -> None:
     """Save reuses its verified view and commits state with the snapshot."""
     run = source_runtime
-    run.session.scalar.side_effect = [4, 5]
+
+    async def commit_revision(statement):
+        """Return the upsert revision and reject a display-revision read."""
+        sql = str(statement.compile(dialect=postgresql.dialect()))
+        assert "SELECT plugin_source_displays.revision" not in sql
+        return 5
+
+    run.session.scalar.side_effect = commit_revision
     run.save.return_value = SourcesSaved(
         {"mail-sources": '[{"address":"saved@example.com"}]'},
         SourcesView(
@@ -230,6 +237,7 @@ async def test_save_commits_verified_view_and_state_together(source_runtime) -> 
     )
 
     assert result.revision == 5 and result.rows[0].checks[0].detail == "Saved subject"
+    run.session.scalar.assert_awaited_once()
     run.save.assert_called_once_with(run.context, [{"address": "saved@example.com"}])
     run.read.assert_not_called()
     run.store.assert_awaited_once_with(

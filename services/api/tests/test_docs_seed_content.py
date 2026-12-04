@@ -45,7 +45,7 @@ def test_plugins_guide_names_the_saved_mail_source_checks():
     assert "whether the Gmail label exists" in text
     assert "whether a filter applies it to that sender" in text
     assert "whether the sender has mail" in text
-    assert "newest subject" in text
+    assert "Hover over the passing mail check to see the newest subject." in text
     assert "failed sign-in check" in text
     assert "Recheck" in text
     assert "Find senders" in text

@@ -12,7 +12,6 @@ import {
   SourceRefusal,
   type SourceValues,
   type SourcesSaved,
-  type SourcesView,
   type SourceSuggestion,
 } from "@/data/plugin-sources-client";
 import type { PluginSourceField, PluginSources } from "@/data/plugin-settings-client";
@@ -52,34 +51,55 @@ export function PluginSourcesSection({ plugin, spec }: { plugin: string; spec: P
   const snapshot = useZeroPluginSources(plugin, capabilities.isAdmin);
   if (!capabilities.isAdmin) return null;
   const scope = JSON.stringify([identity.userId, identity.role, plugin]);
-  if (snapshot === undefined) return <RestSources key={scope} plugin={plugin} spec={spec} scope={scope} />;
-  if (snapshot === ZERO_PENDING || !("view" in snapshot)) {
-    const pending = snapshot === ZERO_PENDING;
-    const message = pending ? "Reading the sources…" : "Access to the saved sources was withdrawn.";
-    return (
-      <section aria-label={spec.title} className="space-y-2 border-t border-border pt-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <h3 className="font-mono text-[10.5px] text-faint">{spec.title.toLowerCase()}</h3>
-          <Button type="button" variant="ghost" disabled>Add a source</Button>
-          <Button type="button" variant="ghost" disabled>Find senders</Button>
-          <Button type="button" variant="ghost" disabled>Recheck</Button>
-        </div>
-        <p role={pending ? "status" : "alert"} className="text-[12px] text-muted">{message}</p>
-      </section>
-    );
+  if (snapshot !== undefined && snapshot !== ZERO_PENDING && !("view" in snapshot)) {
+    return <SourcesPending spec={spec} withdrawn />;
   }
-  return <SourcesEditor key={scope} plugin={plugin} spec={spec} snapshot={snapshot} />;
+  return <AuthorizedSources key={scope} plugin={plugin} spec={spec} scope={scope} snapshot={snapshot} />;
 }
 
-/** Read the retained saved list once for this viewer while Zero cannot answer. */
-function RestSources({ plugin, spec, scope }: { plugin: string; spec: PluginSources; scope: string }) {
+/** Explain a read in progress or an explicitly withdrawn authorized view. */
+function SourcesPending({ spec, withdrawn = false }: { spec: PluginSources; withdrawn?: boolean }) {
+  return (
+    <section aria-label={spec.title} className="space-y-2 border-t border-border pt-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <h3 className="font-mono text-[10.5px] text-faint">{spec.title.toLowerCase()}</h3>
+        <Button type="button" variant="ghost" disabled>Add a source</Button>
+        <Button type="button" variant="ghost" disabled>Find senders</Button>
+        <Button type="button" variant="ghost" disabled>Recheck</Button>
+      </div>
+      <p role={withdrawn ? "alert" : "status"} className="text-[12px] text-muted">
+        {withdrawn ? "Access to the saved sources was withdrawn." : "Reading the sources…"}
+      </p>
+    </section>
+  );
+}
+
+/** Retain committed revisions and requests across reader changes within one authorized scope. */
+function AuthorizedSources({ plugin, spec, scope, snapshot }: {
+  plugin: string; spec: PluginSources; scope: string;
+  snapshot: ZeroPluginSources | typeof ZERO_PENDING | undefined;
+}) {
   const client = useQueryClient();
   const queryKey = ["settings", "plugin-sources", scope] as const;
+  const [committed, setCommitted] = useState<SourcesSaved>();
   const [denied, setDenied] = useState<Error>();
+  /** A refusal closes this authorized scope across every reader transition. */
+  const refuse = (failure: Error) => {
+    setDenied(failure);
+    setCommitted(undefined);
+    client.removeQueries({ queryKey, exact: true });
+  };
   const rest = useQuery({
     queryKey,
-    queryFn: /** The endpoint checks this viewer's admin access. */ ({ signal }) => fetchSources(plugin, signal),
-    enabled: !denied,
+    queryFn: /** A fallback read cannot supersede a write confirmed after it started. */ async ({ signal }) => {
+      const revision = committed?.revision ?? 0;
+      try { return { revision, view: await fetchSources(plugin, signal) }; }
+      catch (cause) {
+        if (!signal.aborted && refusedAccess(cause)) refuse(cause instanceof Error ? cause : new Error(String(cause)));
+        throw cause;
+      }
+    },
+    enabled: snapshot === undefined && !denied,
     retry: false,
     staleTime: Infinity,
     refetchOnMount: false,
@@ -87,25 +107,27 @@ function RestSources({ plugin, spec, scope }: { plugin: string; spec: PluginSour
     refetchOnReconnect: false,
     refetchInterval: false,
   });
-  useEffect(/** Forget private answers and cancel the scoped read when this fallback leaves. */ () => {
+  useEffect(/** Cancel fallback reads and discard private cache when the live reader takes over. */ () => {
+    if (snapshot !== undefined) client.removeQueries({ queryKey: ["settings", "plugin-sources", scope], exact: true });
+  }, [client, scope, snapshot]);
+  useEffect(/** Forget private answers and cancel the scoped read when authorization leaves. */ () => {
     return () => client.removeQueries({ queryKey: ["settings", "plugin-sources", scope], exact: true });
   }, [client, scope]);
-  /** A refused editor cannot leave its earlier REST answer in the query cache. */
-  const refuse = (failure: Error) => {
-    setDenied(failure);
-    client.removeQueries({ queryKey, exact: true });
-  };
-  if (denied || rest.error) return <p role="alert" className="text-[12px] text-err">{(denied ?? rest.error)?.message}</p>;
-  if (!rest.data) return <p role="status" className="text-[12px] text-muted">Reading the sources…</p>;
-  return <SourcesEditor plugin={plugin} spec={spec} snapshot={{ plugin, revision: 0, view: rest.data }}
-    onCommitted={/** Use the committed body without reading the saved list again. */ (saved) => client.setQueryData<SourcesView>(queryKey, saved)}
-    onRefused={refuse} />;
+  if (denied) return <p role="alert" className="text-[12px] text-err">{denied.message}</p>;
+  const fallback = rest.data && rest.data.revision >= (committed?.revision ?? 0) ? rest.data.view : committed;
+  const reading = snapshot === ZERO_PENDING || (snapshot === undefined && !rest.data);
+  const current = snapshot !== undefined && snapshot !== ZERO_PENDING ? snapshot
+    : { plugin, revision: committed?.revision ?? 0, view: reading ? null : fallback ?? null };
+  return <SourcesEditor plugin={plugin} spec={spec} snapshot={current} reading={reading}
+    readError={snapshot === undefined ? rest.error ?? undefined : undefined}
+    committedRevision={committed?.revision} onCommitted={setCommitted} onRefused={refuse} />;
 }
 
 /** Edit one list, using committed REST answers or waiting for their live replica revision. */
-function SourcesEditor({ plugin, spec, snapshot, onCommitted, onRefused }: {
+function SourcesEditor({ plugin, spec, snapshot, reading, readError, committedRevision, onCommitted, onRefused }: {
   plugin: string; spec: PluginSources; snapshot: ZeroPluginSources;
-  onCommitted?: (saved: SourcesSaved) => void; onRefused?: (failure: Error) => void;
+  reading: boolean; readError?: Error; committedRevision?: number;
+  onCommitted: (saved: SourcesSaved) => void; onRefused: (failure: Error) => void;
 }) {
   const scope = useRef<AbortController>(undefined);
   useEffect(/** Stop outstanding requests when the viewer or authorized list leaves. */ () => {
@@ -118,14 +140,12 @@ function SourcesEditor({ plugin, spec, snapshot, onCommitted, onRefused }: {
   const [finding, setFinding] = useState(false);
   const [saving, setSaving] = useState(false);
   const [rechecking, setRechecking] = useState(false);
-  const [waitingRevision, setWaitingRevision] = useState<number>();
   const [error, setError] = useState<Error>();
   const [suggestionError, setSuggestionError] = useState<Error>();
-  const [denied, setDenied] = useState(false);
   const loaded = snapshot.view !== null;
   const view = snapshot.view ?? { rows: [], needs_sign_in: false, sign_in: false };
   const rows = view.rows.map((row) => row.values);
-  const observing = saving || rechecking || (waitingRevision !== undefined && snapshot.revision < waitingRevision);
+  const observing = saving || rechecking || (committedRevision !== undefined && snapshot.revision < committedRevision);
   const busy = !loaded || observing;
   const savedKeys = new Set(rows.map((row) => String(row[spec.key])));
   const offered = suggestions?.filter((item) => !savedKeys.has(String(item.values[spec.key])));
@@ -140,8 +160,7 @@ function SourcesEditor({ plugin, spec, snapshot, onCommitted, onRefused }: {
       controller.abort();
       setDraft(null);
       setSuggestions(undefined);
-      setDenied(true);
-      onRefused?.(failure);
+      onRefused(failure);
     }
     if (suggestion) setSuggestionError(failure);
     else setError(failure);
@@ -162,14 +181,16 @@ function SourcesEditor({ plugin, spec, snapshot, onCommitted, onRefused }: {
   const commit = async (index: number | null, values: SourceValues | null) => {
     const controller = scope.current;
     if (!controller || busy || controller.signal.aborted) return;
+    // Whole-list PUTs retain the existing last-commit-wins contract between admins.
+    // STA-232 adds replica checks while preserving the whole-list save contract.
+    // test_save_after_an_observation_advances_the_current_revision holds that behavior.
     const next = rows.filter((_, at) => at !== index || values !== null).map((row, at) => (at === index && values ? values : row));
     setSaving(true);
     setError(undefined);
     try {
       const saved = await saveSources(plugin, index === null && values ? [...next, values] : next, controller.signal);
       if (!controller.signal.aborted) {
-        if (onCommitted) onCommitted(saved);
-        else setWaitingRevision(saved.revision);
+        onCommitted(saved);
         setDraft(null);
       }
     } catch (cause) { failed(cause, controller); }
@@ -184,13 +205,13 @@ function SourcesEditor({ plugin, spec, snapshot, onCommitted, onRefused }: {
     try {
       const checked = await recheckSources(plugin, controller.signal);
       if (!controller.signal.aborted) {
-        if (onCommitted) onCommitted(checked);
-        else setWaitingRevision(checked.revision);
+        onCommitted(checked);
       }
     } catch (cause) { failed(cause, controller); }
     finally { if (!controller.signal.aborted) setRechecking(false); }
   };
-  if (denied) return <p role="alert" className="text-[12px] text-err">{(error ?? suggestionError)?.message}</p>;
+  if (readError) return <p role="alert" className="text-[12px] text-err">{readError.message}</p>;
+  if (reading) return <SourcesPending spec={spec} />;
 
   return (
     <section aria-label={spec.title} className="space-y-2 border-t border-border pt-3">
@@ -204,6 +225,7 @@ function SourcesEditor({ plugin, spec, snapshot, onCommitted, onRefused }: {
         </Button>
         <Button type="button" variant="ghost" disabled={observing} onClick={() => void recheck()}>Recheck</Button>
       </div>
+      {!loaded ? <p role="status" className="text-[12px] text-muted">Saved source checks are unavailable.</p> : null}
       {view.needs_sign_in ? (
         <p role="status" className="font-mono text-[11px] text-warn">
           Saving needs a permission the stored sign-in does not grant.{" "}

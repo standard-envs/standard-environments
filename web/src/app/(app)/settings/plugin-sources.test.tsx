@@ -1,5 +1,5 @@
 import { StrictMode, type ReactNode } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { defaultScheduler, focusManager, notifyManager, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -61,12 +61,18 @@ function snapshot(
     ] })), needs_sign_in: needsSignIn, sign_in: true },
   };
 }
+/** A control observer proves the focus stimulus reaches TanStack Query. */
+function FocusControl({ read }: { read: () => Promise<string> }) {
+  useQuery({ queryKey: ["focus-control"], queryFn: read, refetchOnWindowFocus: "always" });
+  return null;
+}
+
 /** Mount the section as Settings does, over a fresh query cache. */
-function show() {
+function show(focusProbe?: () => Promise<string>) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const mounted = render(<PluginSourcesSection plugin="alert-triage" spec={SPEC} />, {
     /** Preserve the same cache when a test changes the plugin. */
-    wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{focusProbe ? <FocusControl read={focusProbe} /> : null}{children}</QueryClientProvider>,
   });
   return { ...mounted, client };
 }
@@ -77,6 +83,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllGlobals();
+  focusManager.setFocused(undefined);
+  notifyManager.setScheduler(defaultScheduler);
   identityStore.setIdentity(identityStore.PRESETS.contributor);
 });
 
@@ -219,7 +227,7 @@ it.each(["identity", "withdrawal", "plugin"])("ignores a late suggestion after %
 it("keeps explicit requests working through the development effect cleanup", async () => {
   const request = vi.fn(async () => new Response("[]"));
   vi.stubGlobal("fetch", request);
-  render(<StrictMode><PluginSourcesSection plugin="alert-triage" spec={SPEC} /></StrictMode>);
+  render(<StrictMode><QueryClientProvider client={new QueryClient()}><PluginSourcesSection plugin="alert-triage" spec={SPEC} /></QueryClientProvider></StrictMode>);
   await userEvent.click(screen.getByRole("button", { name: "Find senders" }));
   expect(request).toHaveBeenCalledTimes(1);
 });
@@ -231,10 +239,24 @@ it("lets an authorized missing projection recover through an explicit Recheck", 
   show();
   expect(screen.getByRole("button", { name: "Add a source" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Find senders" })).toBeDisabled();
+  expect(screen.getByRole("status")).toHaveTextContent("Saved source checks are unavailable.");
+  expect(screen.getByRole("button", { name: "Recheck" })).toBeEnabled();
+  expect(request).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole("button", { name: "Recheck" }));
   expect(request).toHaveBeenCalledTimes(1);
   act(() => replica.commit(snapshot()));
   expect(screen.getByText("hello@aikido.dev")).toBeInTheDocument();
+});
+
+it("keeps a loaded empty list distinct from an unavailable projection", () => {
+  const request = vi.fn();
+  vi.stubGlobal("fetch", request);
+  replica.commit(snapshot(1, []));
+  show();
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Add a source" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Find senders" })).toBeEnabled();
+  expect(request).not.toHaveBeenCalled();
 });
 
 it.each(["identity", "withdrawal", "plugin"])("ignores a late save after %s changes", async (change) => {
@@ -310,13 +332,14 @@ it("reads the saved list once when Zero cannot answer and uses committed fallbac
     return new Response(JSON.stringify(snapshot().view));
   });
   vi.stubGlobal("fetch", request);
-  show();
+  const focusProbe = vi.fn(async () => "focused");
+  show(focusProbe);
   expect(await screen.findByText("hello@aikido.dev")).toBeInTheDocument();
   expect(request).toHaveBeenCalledTimes(1);
   expect(request.mock.calls[0]?.[0]).toMatch(/\/plugin-events\/alert-triage\/sources$/);
   expect(request.mock.calls[0]?.[1]?.method).toBeUndefined();
-  fireEvent.focus(window);
-  await act(async () => {});
+  await act(async () => { focusManager.setFocused(false); focusManager.setFocused(true); });
+  expect(focusProbe).toHaveBeenCalledTimes(2);
   expect(request).toHaveBeenCalledTimes(1);
 
   fireEvent.click(screen.getByRole("button", { name: "Edit" }));
@@ -349,11 +372,12 @@ it.each([403, 502])("does not retry a failed fallback read (%s)", async (status)
   replica.commit(undefined);
   const request = vi.fn(async () => new Response(JSON.stringify({ detail: "Cannot read sources" }), { status }));
   vi.stubGlobal("fetch", request);
-  const mounted = show();
+  const focusProbe = vi.fn(async () => "focused");
+  const mounted = show(focusProbe);
   expect(await screen.findByRole("alert")).toHaveTextContent("Cannot read sources");
   mounted.rerender(<PluginSourcesSection plugin="alert-triage" spec={SPEC} />);
-  fireEvent.focus(window);
-  await act(async () => {});
+  await act(async () => { focusManager.setFocused(false); focusManager.setFocused(true); });
+  expect(focusProbe).toHaveBeenCalledTimes(2);
   expect(request).toHaveBeenCalledTimes(1);
   expect(screen.queryByText("hello@aikido.dev")).not.toBeInTheDocument();
 });
@@ -410,4 +434,216 @@ it.each(["identity", "plugin", "withdrawal", "role"])("drops a cached fallback a
   expect(screen.queryByText("hello@aikido.dev")).not.toBeInTheDocument();
   expect(mounted.client.getQueryCache().getAll().every((query) => query.state.data === undefined)).toBe(true);
   expect(request).toHaveBeenCalledTimes(["identity", "plugin"].includes(change) ? 2 : 1);
+});
+
+it.each(["Remove", "Recheck"])("carries a confirmed fallback %s across stale Zero, pending, and recovery", async (action) => {
+  replica.commit(undefined);
+  const saved = snapshot(4, ["committed@example.com"]);
+  let reads = 0;
+  const request = vi.fn<typeof fetch>(async (_url, options) => new Response(JSON.stringify(options?.method
+    ? { ...saved.view, revision: saved.revision } : reads++ ? saved.view : snapshot().view)));
+  vi.stubGlobal("fetch", request);
+  show();
+  await screen.findByText("hello@aikido.dev");
+  fireEvent.click(screen.getByRole("button", { name: action }));
+  await screen.findByText("committed@example.com");
+  act(() => replica.commit(snapshot(2)));
+  expect(screen.getByRole("button", { name: "Add a source" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  expect(request).toHaveBeenCalledTimes(2);
+  act(() => replica.commit(ZERO_PENDING));
+  expect(screen.queryByText("committed@example.com")).not.toBeInTheDocument();
+  expect(request).toHaveBeenCalledTimes(2);
+  act(() => replica.commit(undefined));
+  expect(await screen.findByText("committed@example.com")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Add a source" })).toBeEnabled();
+  expect(request).toHaveBeenCalledTimes(3);
+  act(() => replica.commit(snapshot(3)));
+  expect(screen.getByRole("button", { name: "Add a source" })).toBeDisabled();
+  act(() => replica.commit(saved));
+  expect(screen.getByRole("button", { name: "Add a source" })).toBeEnabled();
+  expect(screen.getByText("committed@example.com")).toBeInTheDocument();
+  expect(request).toHaveBeenCalledTimes(3);
+});
+
+it.each(["Remove", "Recheck"])("keeps an in-flight fallback %s busy when Zero starts answering", async (action) => {
+  replica.commit(undefined);
+  let finish!: (response: Response) => void;
+  const request = vi.fn<typeof fetch>((_url, options) => options?.method
+    ? new Promise<Response>((resolve) => { finish = resolve; })
+    : Promise.resolve(new Response(JSON.stringify(snapshot().view))));
+  vi.stubGlobal("fetch", request);
+  show();
+  await screen.findByText("hello@aikido.dev");
+  fireEvent.click(screen.getByRole("button", { name: action }));
+  act(() => replica.commit(snapshot(2)));
+  expect(screen.getByRole("button", { name: "Add a source" })).toBeDisabled();
+  expect(request.mock.calls[1]?.[1]?.signal?.aborted).toBe(false);
+  act(() => replica.commit(ZERO_PENDING));
+  await act(async () => finish(new Response(JSON.stringify({ ...snapshot(4, []).view, revision: 4 }))));
+  act(() => replica.commit(snapshot(3)));
+  expect(screen.getByRole("button", { name: "Add a source" })).toBeDisabled();
+  act(() => replica.commit(snapshot(4, [])));
+  expect(screen.getByRole("button", { name: "Add a source" })).toBeEnabled();
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+it.each(["identity", "plugin", "role"])("does not carry a committed revision into another %s scope", async (change) => {
+  replica.commit(undefined);
+  const request = vi.fn<typeof fetch>(async (_url, options) => new Response(JSON.stringify(options?.method
+    ? { ...snapshot(99, ["private@example.com"]).view, revision: 99 } : snapshot().view)));
+  vi.stubGlobal("fetch", request);
+  const mounted = show();
+  await screen.findByText("hello@aikido.dev");
+  fireEvent.click(screen.getByRole("button", { name: "Recheck" }));
+  await screen.findByText("private@example.com");
+  act(() => replica.commit(snapshot(2)));
+  if (change === "identity") act(() => identityStore.setIdentity({ ...identityStore.PRESETS.admin, userId: "another-admin" }));
+  else if (change === "role") act(() => identityStore.setIdentity({ ...identityStore.PRESETS.admin, role: "dev" }));
+  else mounted.rerender(<PluginSourcesSection plugin="other-plugin" spec={SPEC} />);
+  expect(screen.queryByText("private@example.com")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Add a source" })).toBeEnabled();
+});
+
+it("forgets the committed fallback body when Zero withdraws access", async () => {
+  replica.commit(undefined);
+  const request = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(JSON.stringify(snapshot().view)))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ ...snapshot(99, ["private@example.com"]).view, revision: 99 })))
+    .mockImplementation(() => new Promise<Response>(() => {}));
+  vi.stubGlobal("fetch", request);
+  show();
+  await screen.findByText("hello@aikido.dev");
+  fireEvent.click(screen.getByRole("button", { name: "Recheck" }));
+  await screen.findByText("private@example.com");
+  act(() => replica.commit({ zeroReadRevokedAt: 8 }));
+  expect(screen.queryByText("private@example.com")).not.toBeInTheDocument();
+  expect(request).toHaveBeenCalledTimes(2);
+  act(() => replica.commit(undefined));
+  expect(screen.getByRole("status")).toHaveTextContent("Reading the sources…");
+  expect(screen.queryByText("private@example.com")).not.toBeInTheDocument();
+  expect(request).toHaveBeenCalledTimes(3);
+});
+
+it.each([false, true])("reads once for a new unavailable episode after a committed live revision (refusal=%s)", async (refused) => {
+  const own = snapshot(4, ["own@example.com"]);
+  const external = snapshot(5, ["external@example.com"]);
+  const request = vi.fn<typeof fetch>(async (_url, options) => options?.method
+    ? new Response(JSON.stringify({ ...own.view, revision: 4 }))
+    : new Response(JSON.stringify(refused ? { detail: "Admin access withdrawn" } : external.view), { status: refused ? 403 : 200 }));
+  vi.stubGlobal("fetch", request);
+  show();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Recheck" })));
+  act(() => replica.commit(own));
+  act(() => replica.commit(external));
+  expect(request).toHaveBeenCalledTimes(1);
+  await act(async () => replica.commit(undefined));
+  expect(request).toHaveBeenCalledTimes(2);
+  if (refused) {
+    expect(await screen.findByRole("alert")).toHaveTextContent("Admin access withdrawn");
+    expect(screen.queryByText("own@example.com")).not.toBeInTheDocument();
+    act(() => replica.commit(external));
+    expect(screen.queryByText("external@example.com")).not.toBeInTheDocument();
+  } else {
+    expect(await screen.findByText("external@example.com")).toBeInTheDocument();
+    expect(screen.queryByText("own@example.com")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add a source" })).toBeEnabled();
+    await act(async () => { focusManager.setFocused(false); focusManager.setFocused(true); });
+    expect(request).toHaveBeenCalledTimes(2);
+  }
+});
+
+it.each([false, true])("waits for a fresh fallback GET after a newer live list supersedes our commit (failure=%s)", async (failure) => {
+  let finish!: (response: Response) => void;
+  const own = snapshot(4, ["own@example.com"]);
+  const external = snapshot(5, ["external@example.com"]);
+  const request = vi.fn<typeof fetch>((_url, options) => options?.method
+    ? Promise.resolve(new Response(JSON.stringify({ ...own.view, revision: 4 })))
+    : new Promise<Response>((resolve) => { finish = resolve; }));
+  vi.stubGlobal("fetch", request);
+  show();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Recheck" })));
+  act(() => replica.commit(external));
+  act(() => replica.commit(undefined));
+  expect(screen.getByRole("status")).toHaveTextContent("Reading the sources…");
+  expect(screen.queryByText("own@example.com")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Add a source" })).toBeDisabled();
+  await act(async () => finish(new Response(JSON.stringify(failure ? { detail: "Provider unavailable" } : external.view), { status: failure ? 502 : 200 })));
+  if (failure) {
+    expect(await screen.findByRole("alert")).toHaveTextContent("Provider unavailable");
+    expect(screen.queryByText("own@example.com")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
+  } else {
+    expect(await screen.findByText("external@example.com")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add a source" })).toBeEnabled();
+  }
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+it("does not let a fallback GET replace a live write confirmed while that GET was in flight", async () => {
+  notifyManager.setScheduler(queueMicrotask);
+  let finishRead!: (response: Response) => void;
+  let finishWrite!: (response: Response) => void;
+  const request = vi.fn<typeof fetch>((_url, options) => options?.method
+    ? new Promise<Response>((resolve) => { finishWrite = resolve; })
+    : new Promise<Response>((resolve) => { finishRead = resolve; }));
+  vi.stubGlobal("fetch", request);
+  show();
+  fireEvent.click(screen.getByRole("button", { name: "Recheck" }));
+  act(() => replica.commit(undefined));
+  await act(async () => finishWrite(new Response(JSON.stringify({ ...snapshot(4, ["committed@example.com"]).view, revision: 4 }))));
+  expect(request.mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
+  expect(screen.getByRole("button", { name: "Add a source" })).toBeDisabled();
+  await act(async () => finishRead(new Response(JSON.stringify(snapshot().view))));
+  expect(screen.getByText("committed@example.com")).toBeInTheDocument();
+  expect(screen.queryByText("hello@aikido.dev")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Add a source" })).toBeEnabled();
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+it("keeps a crossing live write alive when the fresh fallback GET fails", async () => {
+  let finishRead!: (response: Response) => void;
+  let finishWrite!: (response: Response) => void;
+  const request = vi.fn<typeof fetch>((_url, options) => options?.method
+    ? new Promise<Response>((resolve) => { finishWrite = resolve; })
+    : new Promise<Response>((resolve) => { finishRead = resolve; }));
+  vi.stubGlobal("fetch", request);
+  show();
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  act(() => replica.commit(undefined));
+  await act(async () => finishRead(new Response(JSON.stringify({ detail: "Provider unavailable" }), { status: 502 })));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Provider unavailable");
+  expect(request.mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
+  await act(async () => finishWrite(new Response(JSON.stringify({ ...snapshot(4, []).view, revision: 4 }))));
+  expect(screen.getByRole("alert")).toHaveTextContent("Provider unavailable");
+  act(() => replica.commit(snapshot(3)));
+  expect(screen.getByRole("button", { name: "Add a source" })).toBeDisabled();
+  act(() => replica.commit(snapshot(4, [])));
+  expect(screen.getByRole("button", { name: "Add a source" })).toBeEnabled();
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+it.each(["Find senders", "Recheck"])("shows the access refusal from %s after earlier validation and suggestion errors", async (action) => {
+  let stage = "validation";
+  const request = vi.fn(async () => new Response(JSON.stringify({ detail: stage === "validation"
+    ? { message: "Invalid sender", field: "address" } : stage === "suggestion" ? "Temporary provider failure" : "Admin access withdrawn" }),
+  { status: stage === "validation" ? 422 : stage === "suggestion" ? 502 : 403 }));
+  vi.stubGlobal("fetch", request);
+  show();
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save source" }));
+  await screen.findByText("Invalid sender");
+  stage = "suggestion";
+  fireEvent.click(screen.getByRole("button", { name: "Find senders" }));
+  await screen.findByText("Could not read recent mail: Temporary provider failure");
+  stage = "denied";
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: action })));
+  expect(screen.getByRole("alert")).toHaveTextContent("Admin access withdrawn");
+  expect(screen.queryByText("Invalid sender")).not.toBeInTheDocument();
+  const requestsAtRefusal = request.mock.calls.length;
+  act(() => replica.commit(undefined));
+  expect(request).toHaveBeenCalledTimes(requestsAtRefusal);
+  expect(screen.getByRole("alert")).toHaveTextContent("Admin access withdrawn");
+  expect(screen.queryByRole("button", { name: "Add a source" })).not.toBeInTheDocument();
 });

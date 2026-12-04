@@ -111,9 +111,9 @@ async def commit_sources(
     payload = view.model_dump(mode="json")
     statement: Insert | Update
     if state is not None:
-        # Saves already changed the provider. Commit their matching state and
-        # display together, even when a read-only Recheck finishes first.
-        # test_save_after_an_observation_advances_the_current_revision covers this race.
+        # Provider changes precede PUT's transaction. State and display commit
+        # together even if Recheck finished first. Concurrent PUTs still use
+        # the existing last-commit-wins order.
         saved = insert(PluginSourceDisplay).values(
             plugin=name, view=payload, revision=1
         )
