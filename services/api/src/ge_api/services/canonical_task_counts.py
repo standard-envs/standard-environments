@@ -34,7 +34,6 @@ from ge_api.db.tables.custom_benchmarks import (
     CustomBenchmarkShare,
     CustomBenchmarkTask,
 )
-from ge_api.services.publication_ranking import _run_startup_reconcile_pass
 from ge_api.services.run_admission import run_readiness
 from ge_api.services.run_visibility import (
     AUDIENCES,
@@ -43,6 +42,7 @@ from ge_api.services.run_visibility import (
     audience_graded_counts,
     batch_task_graded_counts,
 )
+from ge_api.services.startup_reconcile import run_startup_reconcile_pass
 from ge_core.ports.identity import ADMIN_ROLES, Principal
 
 Family = tuple[str, str]
@@ -493,15 +493,22 @@ async def _reconcile_viewer_overrides(
 
     changed = 0
     to_delete = sorted(set(existing_map) - set(desired))
-    for key, org, name in to_delete:
-        await session.execute(
+    if to_delete:
+        delete_result = await session.execute(
             sa.delete(CanonicalTaskViewerCount).where(
-                CanonicalTaskViewerCount.key == key,
-                CanonicalTaskViewerCount.task_org == org,
-                CanonicalTaskViewerCount.task_name == name,
+                in_arrays(
+                    (
+                        CanonicalTaskViewerCount.key,
+                        CanonicalTaskViewerCount.task_org,
+                        CanonicalTaskViewerCount.task_name,
+                    ),
+                    text_array(k for k, _o, _n in to_delete),
+                    text_array(o for _k, o, _n in to_delete),
+                    text_array(n for _k, _o, n in to_delete),
+                )
             )
         )
-        changed += 1
+        changed += int(getattr(delete_result, "rowcount", 0) or 0)
 
     to_upsert = [
         {
@@ -740,6 +747,40 @@ def _benchmark_families_select(
     return sa.union(from_tasks, from_group_tasks, from_group_jobs, from_executions)
 
 
+async def invalidate_viewer_overrides(
+    session: AsyncSession,
+    user_id: str,
+    *,
+    benchmark_id: UUID | None = None,
+    families: Sequence[Family] = (),
+) -> int:
+    """Fail-closed delete of stored `user:<id>` overrides on revoked scope until
+    the queued refresh recomputes any remaining non-baseline access."""
+    fam_match: sa.ColumnElement[bool]
+    if benchmark_id is not None:
+        fams = _benchmark_families_select(benchmark_id).subquery(
+            "revoked_benchmark_families"
+        )
+        fam_match = sa.tuple_(
+            CanonicalTaskViewerCount.task_org, CanonicalTaskViewerCount.task_name
+        ).in_(sa.select(fams.c.org, fams.c.name))
+    elif families:
+        fam_match = in_arrays(
+            (CanonicalTaskViewerCount.task_org, CanonicalTaskViewerCount.task_name),
+            text_array(org for org, _ in families),
+            text_array(name for _, name in families),
+        )
+    else:
+        return 0
+    result = await session.execute(
+        sa.delete(CanonicalTaskViewerCount).where(
+            CanonicalTaskViewerCount.key == f"user:{user_id}",
+            fam_match,
+        )
+    )
+    return int(getattr(result, "rowcount", 0) or 0)
+
+
 async def queue_benchmark_families(session: AsyncSession, benchmark_id: UUID) -> int:
     """Queue `(org, name)` families touched by runs or members of *benchmark_id*."""
     fams = _benchmark_families_select(benchmark_id).subquery("benchmark_families")
@@ -863,7 +904,7 @@ async def refresh_all_canonical_task_counts(
             await lock_families(session, families | fork_families)
         return await refresh_canonical_task_counts(session, dataset_ids=[dataset_id])
 
-    repaired = await _run_startup_reconcile_pass(
+    repaired = await run_startup_reconcile_pass(
         sessions,
         caller="refresh_all_canonical_task_counts",
         lock_name="ge.canonical_task_counts.startup",

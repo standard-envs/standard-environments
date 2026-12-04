@@ -215,6 +215,7 @@ open_shared_lineage AS (
                      SELECT 1 FROM custom_benchmark_tasks cbt
                      JOIN custom_benchmarks cb ON cb.benchmark_id = cbt.benchmark_id
                      WHERE cbt.task_id = bt.task_id
+                       AND bt.generated_origin IS DISTINCT FROM 'unapproved'
                        AND cb.visibility = 'public'
                        AND cb.archived_at IS NULL
                        AND cb.deletion_started_at IS NULL

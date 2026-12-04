@@ -434,7 +434,12 @@ async def revoke_share(
     )
     revoked = bool(cast(CursorResult[Any], result).rowcount)
     if revoked:
+        from ge_api.services.canonical_task_counts import invalidate_viewer_overrides
+
         session.add(ScoreRefreshQueue(task_org=task.org, task_name=task.name))
+        await invalidate_viewer_overrides(
+            session, user_id, families=[(task.org, task.name)]
+        )
     await session.flush()
     return revoked
 

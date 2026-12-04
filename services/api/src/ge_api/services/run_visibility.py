@@ -745,7 +745,9 @@ async def batch_task_graded_counts(
         return out
     if len(principals) == 1:
         p = principals[0]
-        out[p.user_id] = await task_graded_counts(session, p, tasks)
+        out[p.user_id] = await _graded_counts_for_clauses(
+            session, families, job_visible_to(p), trial_visible_to(p)
+        )
         return out
     family_arrays = (
         text_array(org for org, _ in families),
