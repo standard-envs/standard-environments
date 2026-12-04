@@ -1711,8 +1711,8 @@ removed row, a viewer who does not see everything the page covers, or a page whi
 replica will answer read over REST; that read answers from the stored page, else scores the
 owner's folded totals behind admission: a retained older revision, or a stored page with
 damaged evidence parts or an older page schema (STA-125, 2026-11-30; live until STA-156,
-2026-12-03). A reader other than the owner, whose scope may be narrower, computes live until
-STA-156b, and so does an owner with no totals rows yet; a disconnect keeps
+2026-12-03). A reader other than the owner, whose scope may be narrower, computes live
+(STA-363), and so does an owner with no totals rows yet; a disconnect keeps
 the page on screen until Zero reconnects (2026-11-06). A saved group with no stored page yet,
 or one whose definition just changed, answers Building and computes nothing until its build
 lands (2026-11-07, `okf/architectures/analyze-board.md`). Since STA-125 a page a build replaced between the read's two looks answers Building, and a
@@ -1892,13 +1892,16 @@ read from `GET .../round-gap` only when the list opens, so a panel at rest makes
 (`kind` names a dataset audience). The Standard route finds the row and its round in the
 saved group's stored page when that page is built and settled for the caller (2026-11-27,
 `private_round_gap`; "Round completion on a Standard saved group" in
-`okf/architectures/analyze-board.md`), and otherwise recomputes the view live. The model-group
+`okf/architectures/analyze-board.md`), and otherwise scores the view anew: the owner from
+the folded totals while the board and its scores are settled, else live (STA-156b). The model-group
 routes (`model_group_round_gap`, on a benchmark and a dataset alike) read the setup's stored
 model page (`_model_gap_page` through `_stored_model_page`, with `task_keys` from
-`setup_families`) under the same settled and reader rules (2026-11-28), and recompute live
-when the board is unbuilt, building, updating, stale, refused to the caller, or scored over
-a different task count or evidence key set than the caller's current families
-(`services/round_completion.py`). A Codex or Grok sign-in remains selectable after its access token
+`setup_families`) while it is settled for the caller (2026-11-28), and score the setup anew
+when it is unbuilt, building, updating, stale, refused to the caller, or scored over
+a different task count or evidence key set than the caller's current families: the benchmark's
+owner or a dataset reader from the folded totals while nothing is updating, stale, queued or
+failed, else live, and a benchmark's other readers live (STA-156b,
+`services/round_completion.py`). A Codex or Grok sign-in remains selectable after its access token
 expires; submission refreshes it and refuses an expired token that cannot be renewed.
 It then plans the way the public completion does: it replays the
 newest replayable run among the row's stored config digests on the caller's own credentials,
@@ -2227,7 +2230,7 @@ trial and task it covers and sees exactly the runs the owner's page was built fr
 (every run it names in any partition, and none the owner does not see). A named `revision`, the unsaved-group preview, a
 partition or group with no stored page yet, and the legacy read with `group_id` omitted score
 the owner's folded totals (STA-156), with no `computed_at`; anyone else gets the live
-computation until STA-156b; nobody is refused. `scores_updating` and `scores_stale` are read when the
+computation (STA-363); nobody is refused. `scores_updating` and `scores_stale` are read when the
 page is read, and `scores_updating` stays on until the rebuild has stored the new scores
 (a queued change or a stale mark on the board, held in the stored row by triggers, so a Zero-served page shows it too). A stored page is not recalculated per viewer, so a viewer who sees a run the owner does
 not (their own owner-only or draft run), or cannot see a run the page names in another
@@ -2254,8 +2257,8 @@ the benchmark's stored totals folded back into attempts (`leaderboard_totals.
 folded_evidence`, in `okf/architectures/analyze-board.md`) in place of the live evidence;
 the matcher then reads each attempt's task digest, job and task name from that evidence
 instead of joining `trials`. Since STA-156 a GET read the store does not answer scores
-those folded totals too, apart from a reader other than the owner and the round-gap GETs,
-which read live until STA-156b.
+those folded totals too, apart from a reader other than the owner, who reads live
+(STA-363); since STA-156b the round-gap GETs score them too once nothing is queued.
 Serialization stays inside admission. Saved comparisons filter, partition and count
 their evidence in SQL too, with the exclusion reasons in this precedence: run group,
 task family, version range, harness, harness version, model ("Model not allowed",

@@ -624,12 +624,22 @@ page's rule; a fold holds its last drain's trials, as a page does, so a trial ma
 since stays in it until that drain), or a setup read names no reader. Most of these last only
 from a deploy until the score worker's start pass stores the owner, or until a drain catches
 up; a few stay: a creator's preview with no saved custom group or setup, and a dataset whose
-community pool has no attempts while a creator's has some. Two more read live until STA-156b: a custom
-benchmark reader other than its owner, logged `viewer`, whose scope may be narrower than the
-owner's per run, trial and task (custom benchmark Standard, legacy and setup pages); and the
-round-gap GETs, logged `round_gap`, which read live whenever
-the board is marked, updating or stale, since a fold taken while a run's totals land could
-offer an already-covered task. The `reason=preview` log that preceded a 409 for an unsaved
+community pool has no attempts while a creator's has some. A custom benchmark reader other than
+its owner still reads live, logged `viewer`, on Standard, legacy and setup pages and on their
+round gaps: their scope may be narrower than the owner's or hold rows it lacks. Filtering the
+owner's totals to a viewer's access was measured no faster and dropped (2026-12-04); STA-363
+stores viewer rows, sized from those logs.
+
+Since STA-156b (2026-12-04) the round-gap helpers, serving a benchmark's Standard round-gap
+and completion GETs and the model-group ones on benchmarks and datasets, score the fold when the
+stored page does not answer, for a benchmark's owner and for dataset reads. A page that says
+updating or stale, or a queued or failed score it counts (`round_completion._fold_answers`: on
+a benchmark, every slot a run launched, since a saved group keeps a task the benchmark dropped;
+on a dataset, every member family and returned fork, which queues under its own family), reads
+live instead, logged `round_gap`, since a fold taken while a run's totals land could offer an
+already-covered task. Converting a round into a
+campaign reads the settled stored page as a GET does, else live, never the fold; another
+reader's live conversion logs `viewer`, so STA-363's counts include it. The `reason=preview` log that preceded a 409 for an unsaved
 group is gone too, and the groups summary's fallback, which scores nothing, logs nothing.
 
 Building (2026-11-07, KD2 of the zero-first-reads plan): a mark on any board of the group,
@@ -1315,10 +1325,11 @@ Round completion on a Standard saved group reads that group's stored page in
 page's `task_keys`, through `stored_leaderboard_page` with no limit, while the page is
 built and settled for the caller. It is not Building, no change is queued or marked for it
 (`scores_updating`), no score projection has failed (`scores_stale`), and it holds
-`task_keys`. Any other state builds the page live as before, so a marked board never plans
-a round from old rows. A gap read from the stored page therefore still lists as missing a
+`task_keys`. Any other state scores the page anew (the owner's fold once settled, else live,
+above), so a marked board never plans a round from old rows. A gap read from the stored page therefore still lists as missing a
 task covered only by a regrade on a version the owner cannot read. A marked, updating or
-unbuilt board reads live and counts that regrade for a reader who may read the version. On
+unbuilt board is scored anew, live for anyone but the owner, so it counts that regrade for a
+reader who may read the version. On
 production (read-only, main 419993ebef, 2026-11-27, 3 warm runs each) that stored read
 took a median 0.19 s and the live build 5.21 s on the 258-task saved group 277101e1 of
 benchmark 5253b9ff. `task_keys` is a field of `BenchmarkLeaderboardPage` that no response
@@ -1339,12 +1350,11 @@ benchmark model-group campaign conversion (`round_completion._model_gap_page`, 2
 read their setup's stored model page whole (`_stored_model_page`, `limit=ALL_ROWS`, with
 `task_keys` from `setup_families`) while the page is settled (`not (building or
 scores_updating or scores_stale)`), readable (`reads_stored_setup`), and matches the
-caller's current task count and evidence keys, falling back to the live build otherwise.
-Six existing GETs log `reason=round_gap` when their stored page falls back to live
-scoring: the custom benchmark Standard round-gap and completion routes, and the
-custom/dataset model-group round-gap and completion routes. Dataset Standard
-completion uses a separate live-scoring path and logs the same reason at
-`round_completion` (STA-364). Custom and dataset groups are both scored by `group_page`,
+caller's current task count and evidence keys, else scoring the setup anew (fold or live,
+above). The custom benchmark Standard round-gap and completion routes and the custom/dataset
+model-group ones log `reason=round_gap` when they score live (a benchmark's other readers log
+`viewer`). Dataset Standard completion uses a separate live-scoring path and logs
+`round_gap` at `round_completion` (STA-364). Custom and dataset groups are both scored by `group_page`,
 so every row of either lists evidence in the group's saved task order. `_keep_page` marks
 each page it stores with `saved_order`. A custom or dataset group page without that key may
 still list its keys and evidence in task id order, so `backfill_board_sections` has it
