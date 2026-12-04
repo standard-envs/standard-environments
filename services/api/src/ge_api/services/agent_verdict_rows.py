@@ -110,9 +110,6 @@ MODEL_COLUMNS = (
     "declared_quantization",
     "disappeared_at",
 )
-#: Catalog and price times a stored row leaves out: a list refresh that moves only
-#: them marks no viewer, so the row's reader takes them from the catalog row.
-CATALOG_TIMES = frozenset({"observed_at", "fresh_until", "stale_until"})
 #: Tables whose rows name their owner in `user_id`.
 OWNER_SOURCES = (
     ("user_credentials", CREDENTIAL_COLUMNS),
@@ -332,19 +329,6 @@ class VerdictRow:
     reprobe_due: bool = False
 
 
-def _without_catalog_times(value: Any) -> Any:
-    """*value*, a dumped roster row, with every key in CATALOG_TIMES left out."""
-    if isinstance(value, dict):
-        return {
-            key: _without_catalog_times(item)
-            for key, item in value.items()
-            if key not in CATALOG_TIMES
-        }
-    if isinstance(value, list):
-        return [_without_catalog_times(item) for item in value]
-    return value
-
-
 async def viewer_verdicts(
     session: AsyncSession,
     reads: VerdictReads,
@@ -386,7 +370,7 @@ async def viewer_verdicts(
                 context,
                 row.name,
                 position,
-                _without_catalog_times(row.model_dump(mode="json", exclude_unset=True)),
+                row.model_dump(mode="json", exclude_unset=True),
                 # The roster's own condition for offering self-hosted models.
                 reprobe
                 and not plugin_picks

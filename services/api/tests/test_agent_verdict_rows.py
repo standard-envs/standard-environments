@@ -9,7 +9,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, get_args
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
@@ -23,7 +23,6 @@ from agent_verdict_support import (
 )
 from alembic.operations import Operations
 from alembic.runtime.migration import MigrationContext
-from pydantic import BaseModel
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.schema import CreateTable
 
@@ -35,12 +34,10 @@ from ge_api.db.tables import (
     ModelEndpoint,
     UserCredential,
 )
-from ge_api.schemas import AgentRosterRead
 from ge_api.services import agent_verdict_rows as rows_service
 from ge_api.services import agents as agents_service
 from ge_api.services import endpoints as endpoints_service
 from ge_api.services.agent_verdict_rows import (
-    CATALOG_TIMES,
     CREDENTIAL_COLUMNS,
     ENDPOINT_COLUMNS,
     MODEL_COLUMNS,
@@ -215,88 +212,6 @@ async def test_both_contexts_read_the_roster_as_the_router_does(monkeypatch) -> 
         VerdictRow(
             "plugin", "codex", 1, {"dump": {"mode": "json", "exclude_unset": True}}
         ),
-    ]
-
-
-async def test_a_stored_row_leaves_out_every_catalog_and_price_time(
-    monkeypatch,
-) -> None:
-    """A list refresh that moves only its time marks no viewer, so the row holds no
-    catalog or price time to go stale; its reader takes them from the catalog row."""
-
-    def catalog(at: str) -> dict[str, Any]:
-        """A catalog dump stamped *at*, as the roster serialises one."""
-        return {
-            "state": "gateway_proven",
-            "freshness": "fresh",
-            "choices": ["openrouter/a"],
-            "models": [{"id": "a", "price": {"input": "0.1", "observed_at": at}}],
-            "observed_at": at,
-            "fresh_until": at,
-            "stale_until": at,
-        }
-
-    async def roster(_session, **_options):
-        """One harness whose catalogs carry the stored list's time."""
-        dump = {
-            "name": "aider",
-            "model_catalog": catalog("2026-12-04T09:00:00Z"),
-            "model_routes": [{"funding_route": "platform", "catalog": catalog("x")}],
-        }
-        return [SimpleNamespace(name="aider", model_dump=lambda **_dump: dump)]
-
-    async def no_models(_session, *, user_id, endpoints):
-        """No self-hosted models."""
-        return None
-
-    monkeypatch.setattr(rows_service, "list_agent_roster", roster)
-    monkeypatch.setattr(rows_service, "endpoint_catalog", no_models)
-
-    (trial, _plugin) = await viewer_verdicts(
-        object(), _reads(), "viewer", Role.ADMIN, endpoints=[], credentials=[]
-    )
-
-    untimed = {
-        "state": "gateway_proven",
-        "freshness": "fresh",
-        "choices": ["openrouter/a"],
-        "models": [{"id": "a", "price": {"input": "0.1"}}],
-    }
-    assert trial.verdict == {
-        "name": "aider",
-        "model_catalog": untimed,
-        "model_routes": [{"funding_route": "platform", "catalog": untimed}],
-    }
-
-
-def test_only_catalog_and_price_reads_carry_the_times_a_row_leaves_out() -> None:
-    """Leaving a time out by name is safe only while no other part of the row has
-    that name, so a new field named like one fails here first."""
-    owners: dict[str, set[str]] = {}
-
-    def walk(model: type[BaseModel]) -> None:
-        """Note which read model owns each field named in CATALOG_TIMES."""
-        for name, field in model.model_fields.items():
-            if name in CATALOG_TIMES:
-                owners.setdefault(name, set()).add(model.__name__)
-            for arg in _nested(field.annotation):
-                if isinstance(arg, type) and issubclass(arg, BaseModel):
-                    walk(arg)
-
-    walk(AgentRosterRead)
-
-    assert owners == {
-        "observed_at": {"AgentModelCatalogRead", "AgentModelPriceRead"},
-        "fresh_until": {"AgentModelCatalogRead"},
-        "stale_until": {"AgentModelCatalogRead"},
-    }
-
-
-def _nested(annotation: Any) -> list[Any]:
-    """*annotation* and every type argument inside it, at any depth."""
-    return [
-        annotation,
-        *(arg for inner in get_args(annotation) for arg in _nested(inner)),
     ]
 
 
