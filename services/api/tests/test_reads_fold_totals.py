@@ -432,7 +432,7 @@ async def test_a_setup_read_with_no_reader_reads_live(monkeypatch, caplog, store
     ]
 
 
-def _gap(monkeypatch, model, stored_page, reader=OWNER):
+def _gap(monkeypatch, model, stored_page, reader=OWNER, dataset=True):
     """A round-gap read over a mocked store and scorer: its caller, the scorer and the
     owner as logged. The evidence providers are real, over the `stored` fixture."""
     from ge_api.services import round_completion
@@ -446,7 +446,7 @@ def _gap(monkeypatch, model, stored_page, reader=OWNER):
     own = reader is OWNER
     context = _setup(
         ModelGroupOwner(uuid4(), OWNER, None, "public")
-        if own
+        if own and dataset
         else ModelGroupOwner(benchmark.benchmark_id, reader, benchmark)
     )
     families = {("org", "family"): str(uuid4())}
@@ -469,7 +469,7 @@ def _gap(monkeypatch, model, stored_page, reader=OWNER):
 
     owner = (
         f"kind=dataset owner={context.owner.owner_id}"
-        if model and own
+        if model and own and dataset
         else f"kind=benchmark owner={benchmark.benchmark_id}"
     )
     return SimpleNamespace(read=read, scorer=scorer, owner=owner, session=session)
@@ -558,6 +558,27 @@ async def test_a_dataset_round_gap_asks_its_queue_forks_included(
     sql = " ".join(str(asked.compile(dialect=postgresql.dialect())).split())
     assert "JOIN task_run_returns" in sql and "score_refresh_queue" in sql
     assert _folded(gap, True) is not queued
+
+
+@pytest.mark.parametrize("flags", [(True, False), (False, True), (False, False)])
+async def test_a_benchmark_setups_gap_asks_about_its_setup_tasks(
+    monkeypatch, stored, flags
+):
+    """A benchmark owner's model gap folds only while its setup's tasks have no queued
+    or failed score."""
+    from ge_api.services import round_completion
+
+    gap = _gap(monkeypatch, True, None, dataset=False)
+    task_id = uuid4()
+    families = {("org", "family"): str(task_id)}
+    monkeypatch.setattr(round_completion, "setup_families", lambda _: families)
+    state = AsyncMock(return_value=flags)
+    monkeypatch.setattr(round_completion, "scores_state", state)
+
+    await gap.read()
+
+    assert state.await_args.args[1] == [task_id]
+    assert _folded(gap, True) is (flags == (False, False))
 
 
 @pytest.mark.parametrize("model", [False, True])
