@@ -115,10 +115,13 @@ preserving objects that another live record or its manifest still references.
 ## Agent traces on My tasks
 
 `/tasks` shows the Agent traces section (`web/src/components/agent-traces.tsx`)
-only when `traceAccessOpen` holds: `useChatAccess("trace-to-skill")` is `shown`
-and not `closed`, so only the plugin's launch switch admits a caller. Saved
+only when `traceAccess` answers `open`: `useChatAccess("trace-to-skill")` is `shown`
+and not `keptOut`, so only the plugin's launch switch admits a caller. Saved
 trace-to-skill conversations keep a chat readable for a caller the switch keeps
-out, but they open no trace section or group page. While no plugin has that name,
+out, but they open no trace section or group page, so `traceAccess` reads only the
+switch (`useChatAccess`'s `keptOut`): a kept-out caller whose saved-conversation read
+fails still gets no section and the group page's "not open" line, never the
+check-failed alert. While no plugin has that name,
 `/analyses/launch-options` answers 404 `unknown_plugin`, which `useChatAccess`
 reads as an answer rather than a failure, so the section is hidden from everyone
 without an error. Any other failed read of the switch shows the section with an

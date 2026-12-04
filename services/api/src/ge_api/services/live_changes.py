@@ -72,6 +72,9 @@ LIVE_KINDS: dict[
     "analysis": "rest",
     "benchmark_analyses": "rest",
     "harbor_checks": "rest",
+    # Review note: as for every `rest` and `sync` kind, access is checked at subscribe
+    # (`okf/architectures/live-events.md`): an unshared reader's open stream still hears
+    # this subject's name, never its data, until it reconnects; REST refuses the read.
     "trace_folder": "rest",
     "user": "self",
     "user_runs": "self",

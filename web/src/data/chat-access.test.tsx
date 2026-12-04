@@ -20,18 +20,18 @@ function wrapper({ children }: { children: ReactNode }) {
 }
 
 it.each([
-  [null, { known: true, shown: true, needsPick: false, closed: false, failed: false }],
-  ["not_picked", { known: true, shown: true, needsPick: true, closed: false, failed: false }],
-  ["not_set_up", { known: true, shown: true, needsPick: false, closed: false, failed: false }],
-  ["admins_only", { known: true, shown: false, needsPick: false, closed: false, failed: false }],
-  ["off", { known: true, shown: false, needsPick: false, closed: false, failed: false }],
+  [null, { known: true, shown: true, needsPick: false, closed: false, failed: false, keptOut: false }],
+  ["not_picked", { known: true, shown: true, needsPick: true, closed: false, failed: false, keptOut: false }],
+  ["not_set_up", { known: true, shown: true, needsPick: false, closed: false, failed: false, keptOut: false }],
+  ["admins_only", { known: true, shown: false, needsPick: false, closed: false, failed: false, keptOut: true }],
+  ["off", { known: true, shown: false, needsPick: false, closed: false, failed: false, keptOut: true }],
 ] as const)("reads a chat plugin's launch refusal %s as its access", async (refusal, access) => {
   const options = vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({ plugin: "benchmark-builder", version: "0.2.0", targets: [], refusal });
   vi.spyOn(qaApi, "hasSavedConversations").mockResolvedValue(false);
 
   const { result } = renderHook(() => useChatAccess("benchmark-builder"), { wrapper });
 
-  expect(result.current).toEqual({ known: false, shown: false, needsPick: false, closed: false, failed: false });
+  expect(result.current).toEqual({ known: false, shown: false, needsPick: false, closed: false, failed: false, keptOut: false });
   await waitFor(() => expect(result.current).toEqual(access));
   expect(options).toHaveBeenCalledWith(expect.anything(), "benchmark-builder");
 });
@@ -41,7 +41,7 @@ it("says the answer failed instead of staying unknown", async () => {
 
   const { result } = renderHook(() => useChatAccess("benchmark-builder"), { wrapper });
 
-  await waitFor(() => expect(result.current).toEqual({ known: false, shown: false, needsPick: false, closed: false, failed: true }));
+  await waitFor(() => expect(result.current).toEqual({ known: false, shown: false, needsPick: false, closed: false, failed: true, keptOut: false }));
 });
 
 it("reads a plugin this deployment does not ship (404) as a known answer that hides the entry point", async () => {
@@ -49,7 +49,7 @@ it("reads a plugin this deployment does not ship (404) as a known answer that hi
 
   const { result } = renderHook(() => useChatAccess("trace-to-skill"), { wrapper });
 
-  await waitFor(() => expect(result.current).toEqual({ known: true, shown: false, needsPick: false, closed: false, failed: false }));
+  await waitFor(() => expect(result.current).toEqual({ known: true, shown: false, needsPick: false, closed: false, failed: false, keptOut: false }));
 });
 
 it("keeps a caller the switch shuts out in, closed, while they have conversations to read", async () => {
@@ -58,7 +58,7 @@ it("keeps a caller the switch shuts out in, closed, while they have conversation
 
   const { result } = renderHook(() => useChatAccess("task-qa", "bench-1"), { wrapper });
 
-  await waitFor(() => expect(result.current).toEqual({ known: true, shown: true, needsPick: false, closed: true, failed: false }));
+  await waitFor(() => expect(result.current).toEqual({ known: true, shown: true, needsPick: false, closed: true, failed: false, keptOut: true }));
   expect(saved).toHaveBeenCalledWith(expect.anything(), "task-qa", "bench-1");
 });
 
@@ -78,5 +78,5 @@ it("says the check failed when a shut-out caller's saved conversations cannot be
 
   const { result } = renderHook(() => useChatAccess("task-qa"), { wrapper });
 
-  await waitFor(() => expect(result.current).toEqual({ known: false, shown: false, needsPick: false, closed: false, failed: true }));
+  await waitFor(() => expect(result.current).toEqual({ known: false, shown: false, needsPick: false, closed: false, failed: true, keptOut: true }));
 });

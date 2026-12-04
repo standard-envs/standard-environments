@@ -238,3 +238,16 @@ it.each([
   expect(within(alert).getByRole("button", { name: "Retry" })).toBeInTheDocument();
   expect(screen.getByRole("listitem", { name: "session" })).toBeInTheDocument();
 });
+
+it("shows no section to a caller the switch keeps out, even if their saved chats cannot be read", async () => {
+  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({ plugin: "trace-to-skill", version: "0.1.0", targets: [], refusal: "off" });
+  const saved = vi.spyOn(qaApi, "hasSavedConversations").mockRejectedValue(new DatasetRequestError("upstream down", 503));
+  const folders = vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+
+  renderSection();
+
+  await waitFor(() => expect(saved).toHaveBeenCalled());
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve)); });
+  expect(screen.queryByRole("region", { name: "Agent traces" })).toBeNull();
+  expect(folders).not.toHaveBeenCalled();
+});

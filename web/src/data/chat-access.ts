@@ -17,6 +17,8 @@ export interface ChatAccess {
   readonly closed: boolean;
   /** The answer could not be read, so the entry point says so instead of staying empty. */
   readonly failed: boolean;
+  /** The switch itself keeps the caller out, whatever they saved; false until it answers. */
+  readonly keptOut: boolean;
 }
 
 /** What *plugin*'s entry point shows the caller, in one workspace (a benchmark's, or none): the
@@ -48,5 +50,6 @@ export function useChatAccess(plugin: string, benchmarkId?: string): ChatAccess 
     needsPick: refusal === "not_picked",
     closed,
     failed: (options.isError && !absent) || (keptOut && saved.isError),
+    keptOut,
   };
 }

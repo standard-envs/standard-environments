@@ -324,3 +324,14 @@ it("says a group with no lanes has none, instead of an empty viewer", async () =
   expect(await screen.findByText("no events in trace")).toBeInTheDocument();
   expect(screen.getByRole("status")).toHaveTextContent("This group has no lanes.");
 });
+
+it("says traces are not open when the switch keeps the caller out, even if their saved chats cannot be read", async () => {
+  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({ plugin: "trace-to-skill", version: "0.1.0", targets: [], refusal: "off" });
+  vi.spyOn(qaApi, "hasSavedConversations").mockRejectedValue(new DatasetRequestError("upstream down", 503));
+  const request = serve({ "/trace-groups/g-1": () => group("ready", []) });
+
+  renderGroup();
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Agent traces are not open to your account.");
+  expect(request).not.toHaveBeenCalled();
+});
