@@ -2446,39 +2446,41 @@ describe("BenchmarkDetail runs tab", () => {
     expect(await screen.findByText("No tasks match this filter.")).toBeInTheDocument();
   });
 
+  /** Build one Zero canonical member fixture row with default stored counts and readiness. */
+  const canonicalMemberRow = (
+    src: ReturnType<typeof task>,
+    ordinal: number,
+    extra: Partial<Pick<ZeroCanonicalMember, "forkedFromDigest" | "signedInRunCount" | "signedInGradedTrialCount" | "runReadiness" | "viewerCounts">> = {},
+  ): ZeroCanonicalMember => ({
+    datasetId: APEX_AGENTS_ID, ordinal, taskId: src.id, taskDigest: src.digest,
+    org: src.org, name: src.name, title: src.title, domain: src.domain,
+    category: src.category, difficulty: src.difficulty, tags: [...src.tags],
+    appSlugs: [...src.appSlugs], primaryDomainKey: src.primaryDomainKey ?? null,
+    primaryCapabilityKey: src.primaryCapabilityKey ?? null, visibility: src.visibility ?? "benchmark",
+    provenance: src.provenance, state: src.state, version: src.version, digest: src.digest,
+    forkedFromDigest: null, createdAt: Date.parse(src.createdAt), searchText: src.title,
+    signedInRunCount: 0, signedInGradedTrialCount: 0,
+    runReadiness: { runnable: true, admission: "accepted", reason: null },
+    viewerCounts: [],
+    ...extra,
+  });
+
   it("renders stored Zero counts and readiness with zero counts endpoint requests", /** Stored Zero member counts and viewer overrides feed the table and blocked state without calling `/tasks/counts`. */ async () => {
     const first = task(1);
     const second = task(2);
     const third = task(3);
-    const memberRow = /** Build one Zero canonical member row with stored counts and readiness. */ (
-      src: ReturnType<typeof task>,
-      ordinal: number,
-      extra: Partial<Pick<ZeroCanonicalMember, "signedInRunCount" | "signedInGradedTrialCount" | "runReadiness" | "viewerCounts">>,
-    ) => ({
-      datasetId: APEX_AGENTS_ID, ordinal, taskId: src.id, taskDigest: src.digest,
-      org: src.org, name: src.name, title: src.title, domain: src.domain,
-      category: src.category, difficulty: src.difficulty, tags: [...src.tags],
-      appSlugs: [...src.appSlugs], primaryDomainKey: src.primaryDomainKey ?? null,
-      primaryCapabilityKey: src.primaryCapabilityKey ?? null, visibility: src.visibility ?? "benchmark",
-      provenance: src.provenance, state: src.state, version: src.version, digest: src.digest,
-      forkedFromDigest: null, createdAt: Date.parse(src.createdAt), searchText: src.title,
-      signedInRunCount: extra.signedInRunCount ?? 0,
-      signedInGradedTrialCount: extra.signedInGradedTrialCount ?? 0,
-      runReadiness: extra.runReadiness ?? { runnable: true, admission: "accepted", reason: null },
-      viewerCounts: extra.viewerCounts ?? [],
-    });
     vi.mocked(useZeroCanonicalMemberPage).mockReturnValue({
       items: [
-        memberRow(first, 0, {
+        canonicalMemberRow(first, 0, {
           signedInRunCount: 1, signedInGradedTrialCount: 2,
           runReadiness: { runnable: false, admission: "blocked", reason: "image unavailable" },
           viewerCounts: [{ key: `user:${identityStore.PRESETS.contributor.userId}`, runCount: 3, gradedTrialCount: 5 }],
         }),
-        memberRow(second, 1, {
+        canonicalMemberRow(second, 1, {
           signedInRunCount: 2, signedInGradedTrialCount: 4,
           viewerCounts: [{ key: "audience:evidence", runCount: 6, gradedTrialCount: 7 }],
         }),
-        memberRow(third, 2, { signedInRunCount: 1, signedInGradedTrialCount: 1 }),
+        canonicalMemberRow(third, 2, { signedInRunCount: 1, signedInGradedTrialCount: 1 }),
       ],
       total: 3, next: null,
     });
@@ -2498,16 +2500,7 @@ describe("BenchmarkDetail runs tab", () => {
   it("falls back to batched counts when stored Zero readiness is absent", /** A replica row with stored counts but missing `runReadiness` still fetches `/tasks/counts`. */ async () => {
     const first = task(1);
     vi.mocked(useZeroCanonicalMemberPage).mockReturnValue({
-      items: [{
-        datasetId: APEX_AGENTS_ID, ordinal: 0, taskId: first.id, taskDigest: first.digest,
-        org: first.org, name: first.name, title: first.title, domain: first.domain,
-        category: first.category, difficulty: first.difficulty, tags: [...first.tags],
-        appSlugs: [...first.appSlugs], primaryDomainKey: first.primaryDomainKey ?? null,
-        primaryCapabilityKey: first.primaryCapabilityKey ?? null, visibility: first.visibility ?? "benchmark",
-        provenance: first.provenance, state: first.state, version: first.version, digest: first.digest,
-        forkedFromDigest: null, createdAt: Date.parse(first.createdAt), searchText: first.title,
-        signedInRunCount: 1, signedInGradedTrialCount: 2, viewerCounts: [],
-      }],
+      items: [canonicalMemberRow(first, 0, { signedInRunCount: 1, signedInGradedTrialCount: 2, runReadiness: undefined })],
       total: 1, next: null,
     });
     const countsSpy = vi.spyOn(datasetApi, "fetchBenchmarkTaskCounts").mockResolvedValue([{
@@ -2528,16 +2521,7 @@ describe("BenchmarkDetail runs tab", () => {
   it("falls back to batched counts when stored Zero counts are absent", /** A replica row with `runReadiness` present but missing stored counts still fetches `/tasks/counts`. */ async () => {
     const first = task(1);
     vi.mocked(useZeroCanonicalMemberPage).mockReturnValue({
-      items: [{
-        datasetId: APEX_AGENTS_ID, ordinal: 0, taskId: first.id, taskDigest: first.digest,
-        org: first.org, name: first.name, title: first.title, domain: first.domain,
-        category: first.category, difficulty: first.difficulty, tags: [...first.tags],
-        appSlugs: [...first.appSlugs], primaryDomainKey: first.primaryDomainKey ?? null,
-        primaryCapabilityKey: first.primaryCapabilityKey ?? null, visibility: first.visibility ?? "benchmark",
-        provenance: first.provenance, state: first.state, version: first.version, digest: first.digest,
-        forkedFromDigest: null, createdAt: Date.parse(first.createdAt), searchText: first.title,
-        runReadiness: { runnable: true, admission: "accepted", reason: null }, viewerCounts: [],
-      }],
+      items: [canonicalMemberRow(first, 0, { signedInRunCount: undefined, signedInGradedTrialCount: undefined })],
       total: 1, next: null,
     });
     const countsSpy = vi.spyOn(datasetApi, "fetchBenchmarkTaskCounts").mockResolvedValue([{
@@ -2556,18 +2540,7 @@ describe("BenchmarkDetail runs tab", () => {
   it("keeps `/tasks/counts` when a canonical replica page includes a fork", /** A fork member still reads `forkOrigin` and `sourceBenchmark` from `/tasks/counts`. */ async () => {
     const fork = task(1);
     vi.mocked(useZeroCanonicalMemberPage).mockReturnValue({
-      items: [{
-        datasetId: APEX_AGENTS_ID, ordinal: 0, taskId: fork.id, taskDigest: fork.digest,
-        org: fork.org, name: fork.name, title: fork.title, domain: fork.domain,
-        category: fork.category, difficulty: fork.difficulty, tags: [...fork.tags],
-        appSlugs: [...fork.appSlugs], primaryDomainKey: fork.primaryDomainKey ?? null,
-        primaryCapabilityKey: fork.primaryCapabilityKey ?? null, visibility: fork.visibility ?? "benchmark",
-        provenance: fork.provenance, state: fork.state, version: fork.version, digest: fork.digest,
-        forkedFromDigest: "sha256:" + "f".repeat(64), createdAt: Date.parse(fork.createdAt), searchText: fork.title,
-        signedInRunCount: 0, signedInGradedTrialCount: 0,
-        runReadiness: { runnable: true, admission: "accepted", reason: null },
-        viewerCounts: [],
-      }],
+      items: [canonicalMemberRow(fork, 0, { forkedFromDigest: "sha256:" + "f".repeat(64) })],
       total: 1, next: null,
     });
     const countsSpy = vi.spyOn(datasetApi, "fetchBenchmarkTaskCounts").mockResolvedValue([{
