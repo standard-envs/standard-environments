@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from temporalio.exceptions import ActivityError
+
 from ge_worker.workflows import repo_snapshot
 from ge_worker.workflows.repo_snapshot import RepoSnapshotWorkflow
 
@@ -39,6 +41,34 @@ async def test_a_refresh_without_an_event_runs_one_pass(monkeypatch) -> None:
     await RepoSnapshotWorkflow().run("source-1")
 
     assert len(calls) == 1
+
+
+async def test_a_failure_with_a_pending_event_runs_another_pass(monkeypatch) -> None:
+    """A push that arrived during a failed read is not lost with the failure."""
+    calls: list[int] = []
+    refresh = RepoSnapshotWorkflow()
+
+    async def record(*_args, **_kwargs):
+        """Fail once after taking the event's ask, then succeed."""
+        calls.append(1)
+        if len(calls) == 1:
+            refresh.ask()
+            raise ActivityError(
+                "read failed",
+                scheduled_event_id=1,
+                started_event_id=2,
+                identity="test",
+                activity_type="repo_snapshot_refresh",
+                activity_id="1",
+                retry_state=None,
+            )
+        return None
+
+    monkeypatch.setattr(repo_snapshot.workflow, "execute_activity", record)
+
+    await refresh.run("source-1")
+
+    assert len(calls) == 2
 
 
 async def test_the_workflow_asks_for_the_registered_activity(monkeypatch) -> None:

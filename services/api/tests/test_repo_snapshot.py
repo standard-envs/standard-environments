@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
 
@@ -19,7 +20,7 @@ from ge_api.services.repo_sources import (
 def _source() -> SimpleNamespace:
     """A connected source with an empty snapshot and an event-marked stale time."""
     return SimpleNamespace(
-        source_id="source-1",
+        source_id=uuid4(),
         default_branch="main",
         manifest_path="se.toml",
         snapshot=None,
@@ -128,6 +129,29 @@ async def test_a_superseded_read_keeps_the_newer_snapshot(monkeypatch) -> None:
     assert source.snapshot_stale_at == newer
     assert session.executed == 1
     session.flush.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_an_unavailable_source_stores_its_status_and_reason(monkeypatch) -> None:
+    """A revoked source clears its snapshot to the refusal the page must show."""
+    source, session = _source(), _session()
+    monkeypatch.setattr(
+        repo_sources,
+        "authorize_source",
+        AsyncMock(
+            side_effect=repo_sources.SourceUnavailable("disconnected", "App removed")
+        ),
+    )
+
+    await repo_sources.read_sets(session, source, object())
+
+    assert source.snapshot == {
+        "status": "disconnected",
+        "commit": None,
+        "reason": "App removed",
+        "sets": [],
+    }
+    assert source.snapshot_stale_at is None
 
 
 def test_one_rule_decides_the_headline_and_the_reason() -> None:

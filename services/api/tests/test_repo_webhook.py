@@ -16,7 +16,7 @@ from pydantic import SecretStr
 
 from ge_api.deps import get_api_config, get_repo_snapshot_starter, get_session
 from ge_api.routers import github_repo_webhook
-from ge_api.services.repo_sources import snapshot_event_ids
+from ge_api.services.repo_sources import mark_snapshot_stale, snapshot_event_ids
 
 
 def _signature(secret: str, body: bytes) -> str:
@@ -111,13 +111,66 @@ async def test_verified_push_marks_and_starts_the_refresh(monkeypatch) -> None:
     assert order == ["commit", "start"]
 
 
+class _Scalars:
+    """The UPDATE ... RETURNING rows a fake session reads."""
+
+    def __init__(self, source_ids: list) -> None:
+        """Return these ids."""
+        self.source_ids = source_ids
+
+    def all(self) -> list:
+        """The returned source ids."""
+        return self.source_ids
+
+
+class _MarkSession:
+    """A session that records the stale-mark statement without a database."""
+
+    def __init__(self, source_ids: list) -> None:
+        """Answer with these source ids."""
+        self.source_ids = source_ids
+        self.statement = None
+
+    async def scalars(self, statement):  # noqa: ANN001, ANN201
+        """Record the update and answer its RETURNING rows."""
+        self.statement = statement
+        return _Scalars(self.source_ids)
+
+
+@pytest.mark.anyio
+async def test_mark_marks_matching_rows_and_returns_their_ids() -> None:
+    """A push filters on the repository id; installation events on its installation."""
+    source_ids = [uuid4(), uuid4()]
+    push = _MarkSession(source_ids)
+    push_payload = {
+        "repository": {"id": 7, "default_branch": "main"},
+        "ref": "refs/heads/main",
+    }
+
+    assert await mark_snapshot_stale(push, "push", push_payload) == source_ids
+    assert "github_repo_id IN" in str(push.statement)
+    assert "installation_id IN" not in str(push.statement)
+
+    installation = _MarkSession(source_ids)
+    assert (
+        await mark_snapshot_stale(
+            installation, "installation", {"installation": {"id": 99}}
+        )
+        == source_ids
+    )
+    assert "installation_id IN" in str(installation.statement)
+    assert "github_repo_id IN" not in str(installation.statement)
+
+
 def test_event_ids_cover_push_repository_and_installation() -> None:
     """Only the events that move a default branch or its repository mark rows."""
     push = {"repository": {"id": 7, "default_branch": "main"}, "ref": "refs/heads/main"}
     assert snapshot_event_ids("push", push) == ([7], [])
     assert snapshot_event_ids("push", {**push, "ref": "refs/heads/other"}) == ([], [])
-    repository = {"action": "edited", "repository": {"id": 7}}
-    assert snapshot_event_ids("repository", repository) == ([7], [])
+    for action in ("edited", "renamed", "transferred", "privatized", "deleted"):
+        assert snapshot_event_ids(
+            "repository", {"action": action, "repository": {"id": 7}}
+        ) == ([7], [])
     assert snapshot_event_ids(
         "repository", {"action": "opened", "repository": {"id": 7}}
     ) == ([], [])

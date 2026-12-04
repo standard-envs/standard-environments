@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from temporalio import workflow
+from temporalio.exceptions import ActivityError, is_cancelled_exception
 
 with workflow.unsafe.imports_passed_through():
     from ge_worker.workflows.retry import THREE_ATTEMPTS
@@ -28,12 +29,17 @@ class RepoSnapshotWorkflow:
         """Read the source's default branch until no event waits for another pass."""
         while True:
             self.asked = False
-            await workflow.execute_activity(
-                "repo_snapshot_refresh",
-                source_id,
-                start_to_close_timeout=timedelta(minutes=15),
-                retry_policy=THREE_ATTEMPTS,
-            )
+            try:
+                await workflow.execute_activity(
+                    "repo_snapshot_refresh",
+                    source_id,
+                    start_to_close_timeout=timedelta(minutes=15),
+                    retry_policy=THREE_ATTEMPTS,
+                )
+            except ActivityError as error:
+                # A cancelled run ends; a failed one serves the ask already delivered.
+                if is_cancelled_exception(error) or not self.asked:
+                    raise
             if not self.asked:
                 return
 
