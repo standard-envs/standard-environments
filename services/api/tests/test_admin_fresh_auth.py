@@ -95,6 +95,16 @@ def test_fresh_admin_allows_within_window_and_refuses_stale_or_missing_auth_time
     assert missing_exc.value.status_code == 403
     assert missing_exc.value.detail["code"] == "reauthentication_required"
 
+    future = Principal(
+        user_id="admin-1",
+        role=Role.ADMIN,
+        authenticated_at=now + timedelta(seconds=1),
+    )
+    with pytest.raises(HTTPException) as future_exc:
+        deps.require_fresh_admin(request, future)
+    assert future_exc.value.status_code == 403
+    assert future_exc.value.detail["code"] == "reauthentication_required"
+
 
 def test_fresh_owner_respects_custom_window_and_dev_header_mode(monkeypatch):
     """Custom windows govern `require_fresh_owner`, and local dev_header bypasses it."""

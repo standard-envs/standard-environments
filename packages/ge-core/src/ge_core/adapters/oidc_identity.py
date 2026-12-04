@@ -66,7 +66,7 @@ def _auth_time_claim(claims: Mapping[str, object]) -> datetime | None:
     raw = claims.get("auth_time")
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
         return None
-    if not math.isfinite(raw) or raw <= 0:
+    if (isinstance(raw, float) and not math.isfinite(raw)) or raw <= 0:
         return None
     try:
         return datetime.fromtimestamp(raw, tz=UTC)

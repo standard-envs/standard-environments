@@ -582,9 +582,12 @@ def require_fresh_auth(request: Request, principal: Principal) -> Principal:
     if identity.backend is not IdentityBackend.OIDC:
         return principal
     window = identity.admin_fresh_auth_seconds
-    if principal.authenticated_at is None or (
-        _utcnow() - principal.authenticated_at > timedelta(seconds=window)
-    ):
+    age = (
+        None
+        if principal.authenticated_at is None
+        else _utcnow() - principal.authenticated_at
+    )
+    if age is None or age < timedelta(0) or age > timedelta(seconds=window):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail={

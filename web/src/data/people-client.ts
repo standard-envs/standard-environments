@@ -57,8 +57,6 @@ export interface People {
   readonly deletionSync: DeletionSync | null;
 }
 
-const errorWireSchema = z.object({ detail: z.unknown() });
-
 export class PeopleRequestError extends Error {
   constructor(
     message: string,
@@ -74,11 +72,8 @@ async function peopleJson(path: string, init?: RequestInit): Promise<unknown> {
   const payload: unknown = await result.json().catch(() => null);
   if (!result.ok) {
     redirectOnReauthRequired(result.status, payload);
-    const parsed = errorWireSchema.safeParse(payload);
-    const detail = parsed.success ? parsed.data.detail : null;
     throw new PeopleRequestError(
-      detailMessage(payload) ??
-        (typeof detail === "string" ? detail : `People request failed with HTTP ${result.status}`),
+      detailMessage(payload) ?? `People request failed with HTTP ${result.status}`,
       result.status,
     );
   }

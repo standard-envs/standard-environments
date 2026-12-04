@@ -534,7 +534,9 @@ async def test_auth_time_claim_is_attached_to_principal_without_iat_fallback(
     assert without_auth_time.authenticated_at is None
 
 
-@pytest.mark.parametrize("bad_auth_time", [True, False, "1733328000", 0, -5, 10**20])
+@pytest.mark.parametrize(
+    "bad_auth_time", [True, False, "1733328000", 0, -5, 10**20, 10**400]
+)
 async def test_malformed_auth_time_is_ignored_and_fails_closed(
     signing_key, bad_auth_time
 ):

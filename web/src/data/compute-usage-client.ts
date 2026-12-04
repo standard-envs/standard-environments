@@ -323,8 +323,6 @@ export interface UsageAttempts {
   readonly total: number;
 }
 
-const errorWireSchema = z.object({ detail: z.unknown() });
-
 /** A compute usage request the API refused, with its status and detail. */
 export class ComputeUsageRequestError extends Error {
   /** Keep the API's *message* and the HTTP *status* it answered with. */
@@ -343,11 +341,8 @@ async function usageJson(path: string, init?: RequestInit): Promise<unknown> {
   const payload: unknown = await result.json().catch(() => null);
   if (!result.ok) {
     redirectOnReauthRequired(result.status, payload);
-    const parsed = errorWireSchema.safeParse(payload);
-    const detail = parsed.success ? parsed.data.detail : null;
     throw new ComputeUsageRequestError(
-      detailMessage(payload) ??
-        (typeof detail === "string" ? detail : `Compute usage request failed with HTTP ${result.status}`),
+      detailMessage(payload) ?? `Compute usage request failed with HTTP ${result.status}`,
       result.status,
     );
   }
