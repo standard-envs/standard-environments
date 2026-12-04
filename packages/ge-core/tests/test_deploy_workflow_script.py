@@ -929,12 +929,11 @@ def test_the_billing_job_follows_the_schema_outside_the_release_queue() -> None:
 
 
 def test_the_billing_job_holds_no_write_grant_but_the_identity_token() -> None:
-    """STA-66 review: the job reads Deployments and Actions runs and mints an OIDC
-    token; only apply opens a Deployment, so the billing job never writes one."""
+    """STA-66 review: the job reads Deployments, mints an OIDC token and calls no
+    Actions API; only apply opens a Deployment, so the billing job never writes one."""
     billing = _workflow()["jobs"]["billing"]
 
     assert billing["permissions"] == {
-        "actions": "read",
         "contents": "read",
         "deployments": "read",
         "id-token": "write",

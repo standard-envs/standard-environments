@@ -601,9 +601,8 @@ jobs:
     concurrency:
       group: billing-job-image
       cancel-in-progress: false
-    # Reads Deployments and runs; only apply opens a Deployment, so this job holds no write grant.
+    # Reads Deployments, no Actions API; only apply opens a Deployment, so no write grant.
     permissions:
-      actions: read
       contents: read
       deployments: read
       id-token: write
