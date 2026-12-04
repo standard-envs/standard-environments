@@ -17,16 +17,57 @@ from scripts.trace_studio_spike import launcher
 
 def _config(**options) -> launcher.LauncherConfig:
     """Build a synthetic trusted launcher configuration."""
-    return launcher.LauncherConfig(
-        relay_url="ws://localhost:9092/launcher/synthetic/1",
-        token="synthetic-launcher-token",
-        dashboard_origin="http://localhost:9093",
-        relay_origin="http://localhost:9092",
+    values = {
+        "relay_url": "ws://127.0.0.1:9092/launcher/synthetic/1",
+        "token": "synthetic-launcher-token",
+        "dashboard_origin": "http://localhost:9093",
+        "relay_origin": "http://relay.synthetic-run.localhost:9092",
         **options,
-    )
+    }
+    return launcher.LauncherConfig(**values)
 
 
-@pytest.mark.parametrize("outcome", ["success", "origin", "unavailable"])
+@pytest.mark.parametrize(
+    "relay_url",
+    [
+        "ws://localhost:9092/launcher/synthetic/1",
+        "ws://relay.synthetic-run.localhost:9092/launcher/synthetic/1",
+        "ws://outside.invalid:9092/launcher/synthetic/1",
+        "ws://127.0.0.2:9092/launcher/synthetic/1",
+        "ws://127.0.0.1:9094/launcher/synthetic/1",
+        "ws://user@127.0.0.1:9092/launcher/synthetic/1",
+    ],
+)
+def test_launcher_transport_requires_the_fixed_numeric_destination(
+    monkeypatch, relay_url: str
+) -> None:
+    """Browser names and mismatched ports never enter the trusted transport."""
+    connect = Mock()
+    monkeypatch.setattr(launcher, "connect", connect)
+    with pytest.raises(ValueError):
+        _config(relay_url=relay_url)
+    connect.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "relay_origin",
+    [
+        "http://localhost:9092",
+        "http://127.0.0.1:9092",
+        "http://app.synthetic-run.localhost:9092",
+        "http://relay.synthetic-run.localhost:9092/",
+        "http://relay.synthetic-run.localhost.invalid:9092",
+    ],
+)
+def test_launcher_requires_the_exact_browser_relay_origin(relay_origin: str) -> None:
+    """Dashboard Origin validation cannot inherit the numeric transport origin."""
+    with pytest.raises(ValueError):
+        _config(relay_origin=relay_origin)
+
+
+@pytest.mark.parametrize(
+    "outcome", ["success", "origin", "numeric-origin", "other-run", "unavailable"]
+)
 def test_dashboard_adapter_uses_fixed_upstream_and_maps_failures(
     monkeypatch, outcome: str
 ) -> None:
@@ -49,10 +90,12 @@ def test_dashboard_adapter_uses_fixed_upstream_and_maps_failures(
         "method": "POST",
         "path": "/api/reviews?state=pending",
         "headers": {
-            "Origin": "http://localhost:9091"
-            if outcome == "origin"
-            else "http://localhost:9092",
-            "Host": "localhost:9092",
+            "Origin": {
+                "origin": "http://app.synthetic-run.localhost:9091",
+                "numeric-origin": "http://127.0.0.1:9092",
+                "other-run": "http://relay.other-run.localhost:9092",
+            }.get(outcome, "http://relay.synthetic-run.localhost:9092"),
+            "Host": "relay.synthetic-run.localhost:9092",
             "Content-Type": "application/json",
             "X-Review-Token": "synthetic-review-token",
             "Cookie": "synthetic-browser-cookie",
@@ -65,7 +108,7 @@ def test_dashboard_adapter_uses_fixed_upstream_and_maps_failures(
 
     assert result["type"] == "dashboard_response"
     assert result["id"] == "synthetic-request-id"
-    if outcome == "origin":
+    if outcome in {"origin", "numeric-origin", "other-run"}:
         assert result == {
             "type": "dashboard_response",
             "id": "synthetic-request-id",
@@ -75,7 +118,7 @@ def test_dashboard_adapter_uses_fixed_upstream_and_maps_failures(
         }
         connect.assert_not_called()
         return
-    connect.assert_called_once_with("localhost", 9093, timeout=10)
+    connect.assert_called_once_with("127.0.0.1", 9093, timeout=10)
     connection.request.assert_called_once_with(
         "POST",
         "/api/reviews?state=pending",

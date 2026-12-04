@@ -24,6 +24,8 @@ from urllib.parse import unquote, urlsplit
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed
 
+from scripts.trace_studio_spike.browser_origins import validate_browser_origin
+
 CHILD_ENV_KEYS = frozenset(
     {"PATH", "TERM", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "SHELL", "USER", "LOGNAME"}
 )
@@ -262,9 +264,16 @@ class LauncherConfig:
     def __post_init__(self) -> None:
         """Reject non-loopback endpoints before creating a child or connection."""
         parsed = urlsplit(self.relay_url)
-        _loopback_origin(f"ws://{parsed.netloc}", scheme="ws")
-        if parsed.scheme != "ws" or parsed.query or parsed.fragment:
-            raise ValueError("relay must use a loopback ws URL")
+        if (
+            parsed.scheme != "ws"
+            or parsed.hostname != "127.0.0.1"
+            or parsed.port is None
+            or not 0 < parsed.port < 65536
+            or parsed.netloc != f"127.0.0.1:{parsed.port}"
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError("relay must use a numeric 127.0.0.1 ws URL")
         if not parsed.path.startswith("/launcher/") or not self.token:
             raise ValueError("launcher endpoint and token are required")
         object.__setattr__(
@@ -273,8 +282,12 @@ class LauncherConfig:
             _loopback_origin(self.dashboard_origin, scheme="http"),
         )
         object.__setattr__(
-            self, "relay_origin", _loopback_origin(self.relay_origin, scheme="http")
+            self,
+            "relay_origin",
+            validate_browser_origin(self.relay_origin, role="relay"),
         )
+        if parsed.port != urlsplit(self.relay_origin).port:
+            raise ValueError("relay transport and browser ports must match")
         if self.reconnect_delay < 0:
             raise ValueError("reconnect delay must be nonnegative")
 
@@ -325,7 +338,11 @@ def _dashboard_request(config: LauncherConfig, message: dict) -> dict:
         assert hostname is not None
         headers["host"] = upstream.netloc
         body = base64.b64decode(message.get("body", ""), validate=True)
-        connection = http.client.HTTPConnection(hostname, upstream.port, timeout=10)
+        connection = http.client.HTTPConnection(
+            "127.0.0.1" if hostname == "localhost" else hostname,
+            upstream.port,
+            timeout=10,
+        )
         try:
             connection.request(method, path, body=body, headers=headers)
             response = connection.getresponse()

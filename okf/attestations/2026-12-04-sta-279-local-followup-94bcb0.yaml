@@ -1,0 +1,7 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/agent4"
+  at: "2026-12-04T18:00:55.970048Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against local, relay, browser origin and launcher code. Checked synthetic origin and lifecycle units plus normal isolated Chromium."
+  details: "Separate cookie hosts within a per-run loopback site, numeric launcher transport, exact browser Host and Origin, and explicit private tmux shutdown status."

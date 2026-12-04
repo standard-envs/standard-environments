@@ -17,6 +17,8 @@ from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconn
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 
+from scripts.trace_studio_spike.browser_origins import validate_browser_origins
+
 # The loopback fixture loads both modules together, and the launcher owns the PTY
 # size format.
 from scripts.trace_studio_spike.launcher import valid_terminal_dimension
@@ -63,18 +65,7 @@ class LocalRelay:
         self, binding: Binding, app_origin: str, relay_origin: str, launcher_token: str
     ) -> None:
         """Keep trusted configuration outside all browser and shell messages."""
-        for origin in (app_origin, relay_origin):
-            parsed = urlsplit(origin)
-            if (
-                parsed.scheme not in {"http", "https"}
-                or parsed.hostname not in {"localhost", "127.0.0.1"}
-                or parsed.path
-                or parsed.query
-                or parsed.fragment
-                or parsed.username
-                or parsed.password
-            ):
-                raise ValueError("An exact loopback HTTP origin is required.")
+        validate_browser_origins(app_origin, relay_origin)
         if not launcher_token:
             raise ValueError("A launcher credential is required.")
         self.binding = binding
@@ -227,12 +218,21 @@ def create_relay(relay: LocalRelay) -> FastAPI:
         allow_headers=["content-type"],
     )
 
+    @app.middleware("http")
+    async def browser_host(request: Request, call_next):
+        """Refuse browser HTTP authority addressed to any other host or port."""
+        if request.headers.getlist("host") != [urlsplit(relay.relay_origin).netloc]:
+            return JSONResponse({"detail": "Host refused"}, status_code=403)
+        return await call_next(request)
+
     @app.websocket("/terminal/{session_id}/{generation}")
     async def terminal(socket: WebSocket, session_id: str, generation: int) -> None:
         """Reject foreign origins before upgrade or ticket consumption."""
         binding = Binding(relay.binding.user_id, session_id, generation)
-        if socket.headers.get("origin") != relay.app_origin or not relay.current(
-            binding
+        if (
+            socket.headers.getlist("host") != [urlsplit(relay.relay_origin).netloc]
+            or socket.headers.get("origin") != relay.app_origin
+            or not relay.current(binding)
         ):
             await socket.close(code=4403)
             return
@@ -489,6 +489,8 @@ def create_page_app(
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
         """Restrict the local page to its declared relay and local static assets."""
+        if request.headers.getlist("host") != [urlsplit(relay.app_origin).netloc]:
+            return JSONResponse({"detail": "Host refused"}, status_code=403)
         response = await call_next(request)
         websocket_origin = relay.relay_origin.replace("https://", "wss://").replace(
             "http://", "ws://"

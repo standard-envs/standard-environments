@@ -83,7 +83,7 @@ async def _serve(app: FastAPI, listener: socket.socket) -> AsyncIterator[None]:
 
 async def _tmux_command(
     tmux: str, address: Path, env: dict[str, str], command: str
-) -> None:
+) -> int:
     """Run a fixed control command against the fixture's private tmux server."""
     process = await asyncio.create_subprocess_exec(
         tmux,
@@ -95,7 +95,7 @@ async def _tmux_command(
         stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.DEVNULL,
     )
-    await process.wait()
+    return await process.wait()
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,8 +133,10 @@ async def local_studio(
         relay_socket = stack.enter_context(_loopback_socket("TRACE_SPIKE_RELAY_PORT"))
         app_socket = stack.enter_context(_loopback_socket("TRACE_SPIKE_APP_PORT"))
         dashboard_origin = f"http://127.0.0.1:{dashboard_socket.getsockname()[1]}"
-        relay_origin = f"http://localhost:{relay_socket.getsockname()[1]}"
-        app_origin = f"http://localhost:{app_socket.getsockname()[1]}"
+        site = f"{secrets.token_hex(16)}.localhost"
+        relay_port = relay_socket.getsockname()[1]
+        relay_origin = f"http://relay.{site}:{relay_port}"
+        app_origin = f"http://app.{site}:{app_socket.getsockname()[1]}"
         binding = Binding(
             user_id="local-owner", session_id="local-session", generation=1
         )
@@ -181,8 +183,10 @@ async def local_studio(
             await _tmux_command(tmux, tmux_socket, child_env, "refresh-client")
 
         config = LauncherConfig(
-            relay_url=relay_origin.replace("http://", "ws://")
-            + f"/launcher/{binding.session_id}/{binding.generation}",
+            relay_url=(
+                f"ws://127.0.0.1:{relay_port}/launcher/"
+                f"{binding.session_id}/{binding.generation}"
+            ),
             relay_origin=relay_origin,
             dashboard_origin=dashboard_origin,
             token=token,
@@ -196,7 +200,14 @@ async def local_studio(
             try:
                 await run_launcher(config, pty)
             finally:
-                await _tmux_command(tmux, tmux_socket, child_env, "kill-server")
+                if tmux_socket.is_socket():
+                    status = await _tmux_command(
+                        tmux, tmux_socket, child_env, "kill-server"
+                    )
+                    if status:
+                        raise RuntimeError(
+                            f"Private tmux shutdown exited with status {status}."
+                        )
                 terminal_stopped.set()
 
         launcher = asyncio.create_task(launch_terminal())

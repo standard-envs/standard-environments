@@ -14,6 +14,7 @@ import pytest
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.testclient import TestClient
+from starlette.datastructures import Headers
 from starlette.routing import WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
@@ -30,8 +31,9 @@ from scripts.trace_studio_spike.relay import (
     create_relay,
 )
 
-APP_ORIGIN = "http://localhost:9091"
-RELAY_ORIGIN = "http://localhost:9092"
+APP_ORIGIN = "http://app.synthetic-run.localhost:9091"
+RELAY_ORIGIN = "http://relay.synthetic-run.localhost:9092"
+RELAY_HOST = "relay.synthetic-run.localhost:9092"
 SESSION_ID = "local-session"
 GENERATION = 1
 SESSION_PATH = f"/{SESSION_ID}/{GENERATION}"
@@ -49,6 +51,48 @@ def test_relay_rejects_a_hosted_origin() -> None:
     binding = Binding("synthetic-owner", SESSION_ID, GENERATION)
     with pytest.raises(ValueError, match="loopback"):
         LocalRelay(binding, "https://outside.invalid", RELAY_ORIGIN, LAUNCHER_TOKEN)
+
+
+@pytest.mark.parametrize(
+    ("app_origin", "relay_origin"),
+    [
+        ("http://localhost:9091", "http://localhost:9092"),
+        ("http://127.0.0.1:9091", "http://127.0.0.1:9092"),
+        (APP_ORIGIN, "http://relay.other-run.localhost:9092"),
+        (APP_ORIGIN, APP_ORIGIN),
+        (APP_ORIGIN, "http://relay.synthetic-run.localhost"),
+        (APP_ORIGIN, RELAY_ORIGIN + "/"),
+        (APP_ORIGIN, RELAY_ORIGIN + "?extra=1"),
+        (APP_ORIGIN, RELAY_ORIGIN + "#fragment"),
+        (APP_ORIGIN, "http://user@relay.synthetic-run.localhost:9092"),
+        (APP_ORIGIN, "http://relay.synthetic-run.localhost.invalid:9092"),
+        (APP_ORIGIN, "http://relay.synthetic-run.localhost:0"),
+        (APP_ORIGIN, "https://relay.synthetic-run.localhost:9092"),
+    ],
+)
+def test_browser_origins_require_distinct_hosts_in_the_same_run(
+    app_origin: str, relay_origin: str
+) -> None:
+    """Ports alone cannot scope cookies, and sibling runs cannot share a site."""
+    with pytest.raises(ValueError):
+        LocalRelay(
+            Binding("synthetic-owner", SESSION_ID, GENERATION),
+            app_origin,
+            relay_origin,
+            LAUNCHER_TOKEN,
+        )
+
+
+def test_browser_origin_hosts_can_share_a_port() -> None:
+    """Cookie isolation comes from the per-role hosts rather than TCP ports."""
+    relay = LocalRelay(
+        Binding("synthetic-owner", SESSION_ID, GENERATION),
+        APP_ORIGIN,
+        "http://relay.synthetic-run.localhost:9091",
+        LAUNCHER_TOKEN,
+    )
+    assert relay.app_origin == "http://app.synthetic-run.localhost:9091"
+    assert relay.relay_origin == "http://relay.synthetic-run.localhost:9091"
 
 
 @pytest.mark.parametrize(
@@ -74,7 +118,11 @@ def studio() -> Iterator[tuple[LocalRelay, TestClient, TestClient]]:
             create_page_app(relay, bootstrap_token=BOOTSTRAP_TOKEN),
             base_url=APP_ORIGIN,
         ) as page,
-        TestClient(create_relay(relay), base_url=RELAY_ORIGIN) as client,
+        TestClient(
+            create_relay(relay),
+            base_url=RELAY_ORIGIN,
+            headers={"host": RELAY_HOST},
+        ) as client,
     ):
         yield relay, page, client
 
@@ -126,6 +174,58 @@ def test_page_csp_forbids_form_submission(studio, path: str) -> None:
     assert "form-action 'none'" in directives
     assert "frame-ancestors 'none'" in directives
     assert "base-uri 'none'" in directives
+    assert (
+        "connect-src 'self' http://relay.synthetic-run.localhost:9092 "
+        "ws://relay.synthetic-run.localhost:9092"
+    ) in directives
+    assert "frame-src http://relay.synthetic-run.localhost:9092" in directives
+
+
+@pytest.mark.parametrize(
+    ("surface", "path"),
+    [("page", "/tickets"), ("relay", COOKIE), ("relay", f"/dashboard{SESSION_PATH}/")],
+)
+@pytest.mark.parametrize(
+    "host", ["localhost:9092", "relay.other-run.localhost:9092", RELAY_HOST + "0"]
+)
+def test_browser_http_routes_refuse_a_different_host(
+    studio, monkeypatch, surface: str, path: str, host: str
+) -> None:
+    """Reject Host before any browser credential can mint, exchange or forward."""
+    relay, page, client = studio
+    mint = Mock()
+    consume = Mock()
+    forward = AsyncMock()
+    monkeypatch.setattr(relay, "issue_ticket", mint)
+    monkeypatch.setattr(relay, "consume_ticket", consume)
+    monkeypatch.setattr(relay, "dashboard", forward)
+
+    response = (page if surface == "page" else client).post(
+        path,
+        headers={**BOOTSTRAP_HEADERS, "host": host},
+        json={"ticket": "unused-synthetic-ticket"},
+    )
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Host refused"}
+    mint.assert_not_called()
+    consume.assert_not_called()
+    forward.assert_not_awaited()
+
+
+@pytest.mark.parametrize("origin", [APP_ORIGIN, "http://app.other-run.localhost:9091"])
+def test_browser_cors_allows_only_the_exact_app_origin(studio, origin: str) -> None:
+    """A related localhost name never broadens the credentialed CORS allowlist."""
+    _relay, _page, client = studio
+    response = client.options(
+        COOKIE,
+        headers={"origin": origin, "access-control-request-method": "POST"},
+    )
+    if origin == APP_ORIGIN:
+        assert response.headers["access-control-allow-origin"] == APP_ORIGIN
+        assert response.headers["access-control-allow-credentials"] == "true"
+    else:
+        assert "access-control-allow-origin" not in response.headers
 
 
 def test_dashboard_freezes_assets_without_bypassing_installed_checks(
@@ -271,7 +371,7 @@ def test_terminal_forwards_only_the_fixed_refresh_command(monkeypatch) -> None:
         LAUNCHER_TOKEN,
     )
     socket = Mock(spec=WebSocket)
-    socket.headers = APP_HEADERS
+    socket.headers = Headers({**APP_HEADERS, "host": RELAY_HOST})
     socket.accept = AsyncMock()
     socket.close = AsyncMock()
     socket.receive = AsyncMock(
@@ -299,6 +399,46 @@ def test_terminal_forwards_only_the_fixed_refresh_command(monkeypatch) -> None:
     forward.assert_awaited_once_with({"type": "refresh"})
     socket.accept.assert_awaited_once()
     socket.close.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "hosts",
+    [[], ["relay.other-run.localhost:9092"], [RELAY_HOST, RELAY_HOST]],
+    ids=["missing", "other-run", "duplicate"],
+)
+def test_browser_websocket_refuses_a_different_host(
+    monkeypatch, hosts: list[str]
+) -> None:
+    """A mismatched Host is refused before upgrading or reading ticket bytes."""
+    relay = LocalRelay(
+        Binding("synthetic-owner", SESSION_ID, GENERATION),
+        APP_ORIGIN,
+        RELAY_ORIGIN,
+        LAUNCHER_TOKEN,
+    )
+    socket = Mock(spec=WebSocket)
+    socket.headers = Headers(
+        raw=[(b"origin", APP_ORIGIN.encode())]
+        + [(b"host", host.encode()) for host in hosts]
+    )
+    socket.accept = AsyncMock()
+    socket.close = AsyncMock()
+    socket.receive = AsyncMock()
+    consume = Mock()
+    monkeypatch.setattr(relay, "consume_ticket", consume)
+    handler = next(
+        route.endpoint
+        for route in create_relay(relay).routes
+        if isinstance(route, WebSocketRoute)
+        and route.path == "/terminal/{session_id}/{generation}"
+    )
+
+    asyncio.run(handler(socket, SESSION_ID, GENERATION))
+
+    socket.close.assert_awaited_once_with(code=4403)
+    socket.accept.assert_not_awaited()
+    socket.receive.assert_not_awaited()
+    consume.assert_not_called()
 
 
 def test_wrong_origin_is_refused_before_the_ticket_is_consumed(studio) -> None:
@@ -342,6 +482,10 @@ def test_dashboard_exchange_ticket_is_single_use(studio) -> None:
     assert authority["domain"] == ""
     assert authority["max-age"] == str(COOKIE_SECONDS)
     assert authority.value in _relay._cookies
+    stored = next(iter(client.cookies.jar))
+    assert stored.domain == "relay.synthetic-run.localhost"
+    assert stored.domain_specified is False
+    assert stored.port is None
 
     replay = client.post(COOKIE, headers=APP_HEADERS, json={"ticket": ticket})
     assert replay.status_code == 403
