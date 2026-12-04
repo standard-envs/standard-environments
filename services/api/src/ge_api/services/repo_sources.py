@@ -551,7 +551,7 @@ def snapshot_of(reports: list[ManifestReport]) -> dict[str, Any]:
     return {
         "status": headline.report.status,
         "commit": reports[0].commit,
-        "reason": headline.reason,
+        "reason": _stored_reason(headline.reason),
         "sets": sets,
     }
 

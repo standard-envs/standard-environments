@@ -201,10 +201,11 @@ def test_a_huge_invalid_reason_is_bounded_in_the_snapshot() -> None:
         "invalid", COMMIT, reason="x" * (SNAPSHOT_REASON_LIMIT + 500), path="a/se.toml"
     )
 
-    reason = repo_sources.snapshot_of([report])["sets"][0]["reason"]
+    payload = repo_sources.snapshot_of([report])
 
-    assert len(reason) == SNAPSHOT_REASON_LIMIT
-    assert reason.endswith("…")
+    assert len(payload["reason"]) == SNAPSHOT_REASON_LIMIT
+    assert payload["reason"].endswith("…")
+    assert len(payload["sets"][0]["reason"]) == SNAPSHOT_REASON_LIMIT
 
 
 def test_one_rule_decides_the_headline_and_the_reason() -> None:

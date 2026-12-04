@@ -173,3 +173,10 @@
   status: pass
   method: "Re-read the Stored snapshot and events section against services/repo_sources.py after the storage review: snapshot_of stores path/status/reason only, and an invalid set's joined validation reason is cut to SNAPSHOT_REASON_LIMIT (2,000) before it reaches JSONB. The rest of the note was not re-read."
   details: "Validation reasons are bounded before storage."
+- note: "okf/architectures/repo-sources.md"
+  by: "pi/sta-216-repo-manifest-snapshot"
+  at: "2026-12-04T23:47:20.958379Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Stored snapshot and events section against services/repo_sources.py after the headline-reason review: both the top-level headline reason and each set's reason go through _stored_reason and are capped at 2,000 characters. The rest of the note was not re-read."
+  details: "The stored headline reason is bounded like each set's reason."
