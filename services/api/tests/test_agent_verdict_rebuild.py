@@ -68,6 +68,85 @@ async def test_an_expired_registry_row_is_rebuilt_before_a_verdict_reads_it(
     assert view.freshness == "fresh"
 
 
+def _failing_build(monkeypatch) -> None:
+    """A registry key whose rebuild is due and fails."""
+
+    def fail(**_options: Any) -> None:
+        """The registry build raising."""
+        raise RuntimeError("discovery down")
+
+    monkeypatch.setattr(
+        harness_registry_rows, "registry_identity", lambda _seed: ("key", "digest")
+    )
+    monkeypatch.setattr(harness_registry_rows, "build_harness_registry", fail)
+
+
+async def test_a_failed_build_keeps_the_row_another_process_wrote(monkeypatch) -> None:
+    """Another replica saved a good registry during this one's failed build, so
+    the failure is not written over it and the winner is served."""
+    _failing_build(monkeypatch)
+    failed = StoredRegistry(None, "older failure", NOW - timedelta(days=2))
+    winner = StoredRegistry({"freshness": "fresh", "harnesses": []}, None, NOW)
+    store = MagicMock()
+    store.load = AsyncMock(side_effect=[failed, failed, winner])
+    store.save = AsyncMock()
+    store.save_failure = AsyncMock(return_value=False)
+
+    view = await admitted_registry(store, asyncio.Lock(), None)
+
+    store.save.assert_not_awaited()
+    store.save_failure.assert_awaited_once_with(
+        "key", None, "RuntimeError: discovery down", attempted_at=ANY, loaded=failed
+    )
+    assert view.freshness == "fresh"
+
+
+class _WriteSession:
+    """A session noting each statement, as one transaction of the registry store."""
+
+    def __init__(self, written: bool) -> None:
+        """Answer the upsert's RETURNING with a row only when *written*."""
+        self.statements: list[Any] = []
+        self.written = written
+
+    async def __aenter__(self) -> _WriteSession:
+        """Open the session."""
+        return self
+
+    async def __aexit__(self, *_exc: object) -> None:
+        """Close the session."""
+
+    def begin(self) -> Any:
+        """The transaction, a no-op context."""
+        return self
+
+    async def execute(self, statement: Any) -> Any:
+        """Note *statement* and answer its RETURNING."""
+        self.statements.append(statement)
+        result = MagicMock()
+        result.scalar_one_or_none.return_value = "key" if self.written else None
+        return result
+
+
+@pytest.mark.parametrize("loaded", [None, NOW - timedelta(minutes=5)])
+async def test_a_failure_is_saved_only_over_the_row_it_loaded(loaded) -> None:
+    """The upsert names the row this process loaded, or none, so a row another
+    process wrote meanwhile is left as it is and the save reports the loss."""
+    session = _WriteSession(written=False)
+    store = harness_registry_rows.PostgresRegistrySnapshots(lambda: session)
+    row = None if loaded is None else StoredRegistry(None, "older failure", loaded)
+
+    wrote = await store.save_failure("key", None, "boom", attempted_at=NOW, loaded=row)
+
+    upsert = _sql(session.statements[0])
+    assert wrote is False
+    if loaded is None:
+        assert "ON CONFLICT (source_key) DO NOTHING" in upsert
+    else:
+        assert "WHERE harness_registry_snapshots.attempted_at = " in upsert
+        assert loaded in _params(session.statements[0]).values()
+
+
 def _registry_read(age: timedelta) -> VerdictReads:
     """Deployment reads with a fresh registry built *age* before the real clock."""
     return replace(
