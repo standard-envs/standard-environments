@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from hashlib import sha256
 from pathlib import PurePosixPath
-from typing import Any, Literal, cast
+from typing import Any, Literal, NamedTuple, cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -290,6 +290,13 @@ class ManifestReport:
         return self.manifest.generate.output if self.manifest else DEFAULT_TASKS_ROOT
 
 
+class Headline(NamedTuple):
+    """The report that headlines a read, and the reason the read repeats."""
+
+    report: ManifestReport
+    reason: str | None
+
+
 class SourceUnavailable(RuntimeError):
     """The App is gone from the repository, or its owner may no longer read it;
     `status` is the `ManifestReport` status that says so."""
@@ -507,11 +514,13 @@ async def mark_snapshot_stale(
     return list((await session.scalars(statement)).all())
 
 
-def headline_report(reports: list[ManifestReport]) -> ManifestReport:
-    """The report whose status and reason headline a read."""
+def headline_of(reports: list[ManifestReport]) -> Headline:
+    """The report and reason that headline a read: one set always shows its reason,
+    several the first found set's, else the first set's."""
     only = reports[0] if len(reports) == 1 else None
     found = next((report for report in reports if report.status == "found"), None)
-    return only or found or reports[0]
+    report = only or found or reports[0]
+    return Headline(report, report.reason if only or found is None else None)
 
 
 def snapshot_of(reports: list[ManifestReport]) -> dict[str, Any]:
@@ -528,13 +537,11 @@ def snapshot_of(reports: list[ManifestReport]) -> dict[str, Any]:
         for report in reports
         if report.path is not None
     ]
-    only = reports[0] if len(reports) == 1 else None
-    found = next((report for report in reports if report.status == "found"), None)
-    headline = headline_report(reports)
+    headline = headline_of(reports)
     return {
-        "status": headline.status,
+        "status": headline.report.status,
         "commit": reports[0].commit,
-        "reason": headline.reason if only or found is None else None,
+        "reason": headline.reason,
         "sets": sets,
     }
 
@@ -576,15 +583,9 @@ async def read_sets(
                 .values(snapshot=payload, snapshot_stale_at=None)
             ),
         )
-        source.snapshot = payload
         if cleared.rowcount:
+            source.snapshot = payload
             source.snapshot_stale_at = None
-        else:
-            await session.execute(
-                sa.update(RepoSource)
-                .where(RepoSource.source_id == source.source_id)
-                .values(snapshot=payload)
-            )
         await session.flush()
     return reports
 

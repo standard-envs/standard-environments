@@ -9,7 +9,11 @@ from unittest.mock import AsyncMock
 import pytest
 
 from ge_api.services import repo_sources
-from ge_api.services.repo_sources import ManifestReport
+from ge_api.services.repo_sources import (
+    Headline,
+    ManifestReport,
+    headline_of,
+)
 
 
 def _source() -> SimpleNamespace:
@@ -78,10 +82,12 @@ async def test_explicit_ref_read_stores_nothing(monkeypatch) -> None:
 
 
 @pytest.mark.anyio
-async def test_event_during_the_read_keeps_the_snapshot_stale(monkeypatch) -> None:
-    """A webhook that marks the row while GitHub is being read is not cleared."""
+async def test_a_superseded_read_keeps_the_newer_snapshot(monkeypatch) -> None:
+    """A conditional write that lost the marker race publishes nothing."""
     source, session = _source(), _session(rowcount=0)
     newer = datetime(2026, 12, 4, 12, 5, tzinfo=UTC)
+    newer_snapshot = {"status": "found", "commit": "newer", "sets": []}
+    source.snapshot = newer_snapshot
 
     async def read(*_args, **_kwargs):
         """Mark the row stale, as a webhook committing mid-read would."""
@@ -93,5 +99,18 @@ async def test_event_during_the_read_keeps_the_snapshot_stale(monkeypatch) -> No
 
     await repo_sources.read_sets(session, source, object())
 
-    assert source.snapshot is not None
+    assert source.snapshot is newer_snapshot
     assert source.snapshot_stale_at == newer
+    session.execute.assert_awaited_once()
+    session.flush.assert_awaited_once()
+
+
+def test_one_rule_decides_the_headline_and_the_reason() -> None:
+    """One set keeps its reason; several keep the first found set's or the first's."""
+    missing = ManifestReport("missing", "abc", reason="no se.toml", path="a/se.toml")
+    found = ManifestReport("found", "abc", path="b/se.toml")
+    invalid = ManifestReport("invalid", "abc", reason="bad toml", path="c/se.toml")
+
+    assert headline_of([missing]) == Headline(missing, "no se.toml")
+    assert headline_of([missing, found]) == Headline(found, None)
+    assert headline_of([missing, invalid]) == Headline(missing, "no se.toml")

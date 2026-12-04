@@ -398,7 +398,7 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
 
     async def start_repo_snapshot(self, source_id: UUID) -> None:
         """Refresh one source's stored snapshot on the import queue; a running
-        refresh for the same source coalesces this event into it."""
+        refresh for the same source gets this event's ask for one more pass."""
         client = await self._client()
         await client.start_workflow(
             "RepoSnapshotWorkflow",
@@ -406,6 +406,7 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
             id=f"repo-snapshot-{source_id}",
             task_queue=self._settings.import_task_queue,
             id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+            start_signal="ask",
         )
 
     async def start_analyze_rebuild(

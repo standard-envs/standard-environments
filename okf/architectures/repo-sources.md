@@ -54,16 +54,17 @@ One GitHub App, shared by every deployment whose callback it registers, configur
 `repo_sources.snapshot` holds the default branch's last eval-set read: its status, commit,
 headline reason and each set's path, status, reason and manifest. A read of the default
 branch writes it and clears `snapshot_stale_at` only when no event replaced that marker
-meanwhile; an explicit `?ref=` read never writes either column. The manifest route remains
-for explicit refs and API reads.
+meanwhile; a write that lost that race publishes nothing, and an explicit `?ref=` read never
+writes either column. The manifest route remains for explicit refs and API reads.
 
 `POST /repo-sources/github/webhook` verifies `x-hub-signature-256` with
 `GE_API_GITHUB_APP_WEBHOOK_SECRET` before any database read; with the unset secret it answers
 404. A push whose ref is the repository's default branch, a repository edit, rename, transfer,
 privatization or deletion, and installation additions or removals mark the matching rows stale
 and start one `RepoSnapshotWorkflow` per source on the import queue. Its activity rereads and
-stores the snapshot; a second event joins the running refresh, and no timer starts one. The
-route never uses the App private key.
+stores the snapshot; a second event signals the running refresh for one more pass after the
+current read, and no timer starts one. A source removed before that read is skipped, and every
+matching source is started even when one start fails. The route never uses the App private key.
 
 ## Connecting
 

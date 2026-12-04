@@ -3,6 +3,7 @@ marks the stored snapshots stale and starts their refresh."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
@@ -40,6 +41,10 @@ async def repo_source_webhook(
         session, request.headers.get("x-github-event", ""), payload
     )
     await session.commit()
-    for source_id in source_ids:
-        await start(source_id)
+    results = await asyncio.gather(
+        *(start(source_id) for source_id in source_ids), return_exceptions=True
+    )
+    failed = [result for result in results if isinstance(result, BaseException)]
+    if failed:
+        raise failed[0]
     return Response(status_code=status.HTTP_202_ACCEPTED)

@@ -24,7 +24,11 @@ from ge_api.services.repo_imports import (
     pending_paths,
     prefetch_blobs,
 )
-from ge_api.services.repo_sources import load_repo_source_by_id, read_sets
+from ge_api.services.repo_sources import (
+    RepoSourceNotFound,
+    load_repo_source_by_id,
+    read_sets,
+)
 from ge_core.github_app import GithubApp, GithubAppConfig
 from ge_core.ports.storage import ObjectStorage
 from ge_core.repo_tasks import GITHUB_READS_IN_FLIGHT
@@ -118,7 +122,10 @@ class RepoImportActivities:
         if self._github is None:
             return
         async with self._github_app() as github, self._sessionmaker() as session:
-            source = await load_repo_source_by_id(session, UUID(source_id))
+            try:
+                source = await load_repo_source_by_id(session, UUID(source_id))
+            except RepoSourceNotFound:
+                return  # disconnected since the event; nothing to refresh
             await read_sets(session, source, github)
             await session.commit()
 

@@ -1,0 +1,41 @@
+"""`RepoSnapshotWorkflow` reads again when an event arrives during a refresh."""
+
+from __future__ import annotations
+
+from ge_worker.workflows import repo_snapshot
+from ge_worker.workflows.repo_snapshot import RepoSnapshotWorkflow
+
+
+async def test_an_event_during_a_refresh_runs_one_more_pass(monkeypatch) -> None:
+    """A second push signals the running refresh; it must not be coalesced away."""
+    calls: list[int] = []
+    refresh = RepoSnapshotWorkflow()
+
+    async def record(*_args, **_kwargs):
+        """Record the pass; the first one gets the second event's ask."""
+        calls.append(1)
+        if len(calls) == 1:
+            refresh.ask()
+        return None
+
+    monkeypatch.setattr(repo_snapshot.workflow, "execute_activity", record)
+
+    await refresh.run("source-1")
+
+    assert len(calls) == 2
+
+
+async def test_a_refresh_without_an_event_runs_one_pass(monkeypatch) -> None:
+    """No ask means the run ends after its one activity."""
+    calls: list[int] = []
+
+    async def record(*_args, **_kwargs):
+        """Record the one pass."""
+        calls.append(1)
+        return None
+
+    monkeypatch.setattr(repo_snapshot.workflow, "execute_activity", record)
+
+    await RepoSnapshotWorkflow().run("source-1")
+
+    assert len(calls) == 1

@@ -24,7 +24,9 @@ def _signature(secret: str, body: bytes) -> str:
     return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
 
 
-def _client(secret: str | None, mark, start) -> AsyncClient:
+def _client(
+    secret: str | None, mark, start, *, raise_app_exceptions: bool = True
+) -> AsyncClient:
     """A FastAPI client whose route dependencies are fakes."""
     app = FastAPI()
     app.include_router(github_repo_webhook.router)
@@ -34,7 +36,10 @@ def _client(secret: str | None, mark, start) -> AsyncClient:
     )
     app.dependency_overrides[get_session] = lambda: session
     app.dependency_overrides[get_repo_snapshot_starter] = lambda: start
-    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+    return AsyncClient(
+        transport=ASGITransport(app=app, raise_app_exceptions=raise_app_exceptions),
+        base_url="http://test",
+    )
 
 
 @pytest.mark.anyio
@@ -109,6 +114,33 @@ def test_event_ids_cover_push_repository_and_installation() -> None:
     assert snapshot_event_ids("installation", installation) == ([], [99])
     assert snapshot_event_ids("installation_repositories", installation) == ([], [99])
     assert snapshot_event_ids("issues", {}) == ([], [])
+
+
+@pytest.mark.anyio
+async def test_a_failed_start_still_tries_every_source(monkeypatch) -> None:
+    """Temporal failing on one source must not strand the event's other sources."""
+    mark, start = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(github_repo_webhook, "mark_snapshot_stale", mark)
+    source_ids = [uuid4(), uuid4(), uuid4()]
+    mark.return_value = source_ids
+    start.side_effect = [RuntimeError("down"), None, RuntimeError("again")]
+    body = json.dumps(
+        {
+            "repository": {"id": 7, "default_branch": "main"},
+            "ref": "refs/heads/main",
+        }
+    ).encode()
+    async with _client("secret", mark, start, raise_app_exceptions=False) as client:
+        response = await client.post(
+            "/repo-sources/github/webhook",
+            content=body,
+            headers={
+                "x-hub-signature-256": _signature("secret", body),
+                "x-github-event": "push",
+            },
+        )
+    assert response.status_code == 500
+    assert [call.args[0] for call in start.await_args_list] == source_ids
 
 
 @pytest.mark.anyio
