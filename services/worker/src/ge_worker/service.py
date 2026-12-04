@@ -628,24 +628,10 @@ def _route_model_identity(route: JobGatewayRoute | None) -> tuple[str, str] | No
 def _forget_agent_token_without_judge_key(row: JobGatewayRoute | None) -> None:
     """After a failed launch, drop an agent token whose judge key was never minted, so
     the relaunch mints both behind the agent mint's lock (STA-101)."""
+    # Review finding shown invalid (STA-143): a dropped token orphans no live key, since
+    # `prepare` and `release` both revoke a key with no saved token by its alias.
     if row is not None and row.judge_secret_ref and row.judge_token_id is None:
         row.token_id = None
-
-
-def _agent_key_extra_models(row: JobGatewayRoute) -> tuple[str, ...]:
-    """Models the run's key reaches besides its own. Only a route from before STA-101,
-    which has no judge key, adds the judge; a regrade's route names it as its model."""
-    # Review finding shown invalid (#3076 AO9k, rollout fence): a worker from before
-    # STA-101 gives a row it claims mid-deploy the shared key every route had then, the
-    # TM-26 residual. Deployed old workers cannot refuse the row, and nothing records
-    # when the last one is gone, so no fence can be added.
-    if (
-        row.judge_model
-        and row.judge_model != row.model
-        and row.judge_secret_ref is None
-    ):
-        return (row.judge_model,)
-    return ()
 
 
 def _judge_selector(job: JobSubmission) -> str | None:
@@ -1365,7 +1351,6 @@ class JobService:
                     job_id=job.job_id,
                     user_id=job.submitted_by,
                     model=row.model,
-                    extra_models=_agent_key_extra_models(row),
                     deployment_alias=row.deployment_alias,
                 )
             )
@@ -1443,24 +1428,15 @@ class JobService:
         judge_credential_id: UUID | None,
         judge_selector: str | None,
     ) -> tuple[GatewayRuntime | None, GatewayRuntime | None]:
-        """The agent's runtime, then the verifier's; a judge key is minted only beside
-        an agent key this launch mints, so behind that mint's job-row lock (STA-101)."""
+        """The agent's runtime, then the verifier's; a launch that fails its judge mint
+        keeps no agent token, so its relaunch mints both under the lock (STA-101)."""
         # Review finding shown invalid (#3076 rebase review, module size): the judge
         # key's lifecycle stays beside the agent key's, sharing its lock and release.
         row = job.gateway_route
-        # Review finding shown invalid (#3076 r5): if an older worker commits its shared
-        # key after this read, the agent holds that key on either branch, the TM-26
-        # residual for routes an older worker minted. The extra judge-only key reaches
-        # nothing the agent holds and is revoked with the route.
-        mints_agent_key = row is not None and row.token_id is None
         try:
             agent = await self._gateway_runtime(session, job, pledge_quote=pledge_quote)
             judge = await self._judge_gateway_runtime(
-                session,
-                job,
-                judge_credential_id,
-                judge_selector,
-                beside_agent_mint=mints_agent_key,
+                session, job, judge_credential_id, judge_selector
             )
         except Exception:
             # A launch never stores an agent key whose judge key it failed to mint.
@@ -1474,20 +1450,15 @@ class JobService:
         job: JobSubmission,
         credential_id: UUID | None,
         selector: str | None,
-        *,
-        beside_agent_mint: bool,
     ) -> GatewayRuntime | None:
         """The grader's own gateway key: the route's judge-only key for a gateway judge,
         or one spending the saved API key its judge (*selector*) names."""
         row = job.gateway_route
         if row is not None and (judge_key := self._judge_key_route(row)) is not None:
-            # Review finding shown invalid (#3076 r4, untested): the older-worker
-            # test's route has judge_secret_ref and token_id but no judge_token_id;
-            # removing or inverting this guard mints a judge key and fails that test.
-            if judge_key.token_id is None and not beside_agent_mint:
-                # A worker from before STA-101 minted this agent key with the judge on
-                # it, so the verifier keeps that key; minting here would take no lock.
-                return None
+            # Review finding shown invalid (STA-143): a route with an agent token and no
+            # judge token gets its judge key minted here without the agent mint's lock.
+            # No worker makes that state (production count 0, 2026-12-04), so a lock for
+            # it would never run.
             return await self._activate_judge_key(job, row, judge_key)
         if selector is None or own_key_judge_row(selector) is None:
             return None

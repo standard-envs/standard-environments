@@ -85,7 +85,6 @@ class LiteLlmRouteLifecycle:
                     job_id=request.job_id,
                     user_id=request.user_id,
                     model=request.model,
-                    extra_models=request.extra_models,
                     aliases=(
                         {request.model: request.deployment_alias}
                         if request.deployment_alias is not None

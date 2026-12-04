@@ -352,11 +352,13 @@ its verifier (STA-101, TM-26). Submission stores that key's secret path in
 `job_gateway_routes.judge_secret_ref`, named by the job's judge role (`role_route_id`, as
 plugin role keys are). The agent's key then lists the agent's model alone. A route whose
 judge is its own model, as a regrade's is, stores none. The worker mints the judge key
-only in a launch that also mints the agent's, right after it in the same transaction, so
-behind the agent mint's job-row lock and run check, with the judge alias as its only model
+in the launch, right after the agent's in the same transaction, so behind the agent
+mint's job-row lock and run check, with the judge alias as its only model
 (`_launch_gateway_runtimes`, `_activate_judge_key`). A failed launch that minted only the
 agent key drops its token (`_forget_agent_token_without_judge_key`), so the relaunch mints
-both again under that lock. It saves the token in `judge_token_id` and passes the key to
+both again under that lock. A route holding an agent token and no judge token, which no
+worker produces any more, gets its judge key minted at its next launch without that
+lock. It saves the token in `judge_token_id` and passes the key to
 the verifier as `judge_gateway_runtime`. Ingest reads that key's logged spend, or an own-key
 judge's route key's (below), and stores it in `jobs.judge_cost_usd`, never in the agent's
 `cost_usd` (`_terminal_usage`, `_judge_cost_values`). The worker looks up an own-key judge
@@ -383,10 +385,12 @@ launch baseline. A judge on the agent's
 key is in that key's metered spend, and floors at the share when the harness reported the job's cost (`jobs.cost_measurement_source`). Release revokes the agent's key first, then the
 judge key, and tries each even when the other fails, so a judge cleanup that keeps failing
 never leaves the agent's key live; the route stays unreleased for the cleanup pass until both
-succeed. A pause hand-back drops both tokens. A route submitted before this change has no `judge_secret_ref`, so its
-one key still lists the judge through `extra_models`. A route whose agent key a worker from
-before this change minted has a `judge_secret_ref` but no judge token; that key lists the
-judge, so its verifier keeps it until the job ends and no judge key is minted for it.
+succeed. A pause hand-back drops both tokens. No key this code mints lists a second
+model. STA-143 removed the two paths that served routes from before STA-101: an agent key
+listing the judge through `extra_models`, and a verifier left on an agent key an older
+worker had minted. It did so after a production count on 2026-12-04 found no unfinished
+route needing either. A shared key an older worker had already minted would not be
+re-minted. A finished route's spend still reads as above.
 
 Before minting, `prepare` deletes any key under the alias `ge-job-<job id>`. Such a key exists
 only when a worker minted it and died before saving its token. `revoke_virtual_key_alias` first

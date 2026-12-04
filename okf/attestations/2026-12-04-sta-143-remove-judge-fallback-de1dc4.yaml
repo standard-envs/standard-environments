@@ -1,0 +1,98 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-143-remove-judge-fallback"
+  at: "2026-12-04T17:19:52.801637Z"
+  kind: reread
+  status: pass
+  method: "Read the judge-key paragraph (platform-gateway), the regrade judge-only sentence (run-submission), the REWARDKIT_JUDGE bullet and LiteLLM client row (self-hosted-model-relay) and the TM-26 row against _launch_gateway_runtimes, _judge_gateway_runtime, _activate_judge_key and _forget_agent_token_without_judge_key in services/worker/src/ge_worker/service.py, GatewayRouteRequest in ge_core/ports/gateway_route.py, VirtualKeyRequest and mint_virtual_key in litellm_proxy.py and prepare in litellm_route_lifecycle.py; the rest of each note was not re-read."
+  details: "STA-143 removes the two legacy paths for routes from before STA-101 (agent key listing the judge through extra_models, verifier left on an agent key a pre-STA-101 worker minted) and the extra_models field; a production count on 2026-12-04 found no unfinished route needing either."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-143-remove-judge-fallback"
+  at: "2026-12-04T17:19:52.801637Z"
+  kind: reread
+  status: pass
+  method: "Read the judge-key paragraph (platform-gateway), the regrade judge-only sentence (run-submission), the REWARDKIT_JUDGE bullet and LiteLLM client row (self-hosted-model-relay) and the TM-26 row against _launch_gateway_runtimes, _judge_gateway_runtime, _activate_judge_key and _forget_agent_token_without_judge_key in services/worker/src/ge_worker/service.py, GatewayRouteRequest in ge_core/ports/gateway_route.py, VirtualKeyRequest and mint_virtual_key in litellm_proxy.py and prepare in litellm_route_lifecycle.py; the rest of each note was not re-read."
+  details: "STA-143 removes the two legacy paths for routes from before STA-101 (agent key listing the judge through extra_models, verifier left on an agent key a pre-STA-101 worker minted) and the extra_models field; a production count on 2026-12-04 found no unfinished route needing either."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/sta-143-remove-judge-fallback"
+  at: "2026-12-04T17:19:52.801637Z"
+  kind: reread
+  status: pass
+  method: "Read the judge-key paragraph (platform-gateway), the regrade judge-only sentence (run-submission), the REWARDKIT_JUDGE bullet and LiteLLM client row (self-hosted-model-relay) and the TM-26 row against _launch_gateway_runtimes, _judge_gateway_runtime, _activate_judge_key and _forget_agent_token_without_judge_key in services/worker/src/ge_worker/service.py, GatewayRouteRequest in ge_core/ports/gateway_route.py, VirtualKeyRequest and mint_virtual_key in litellm_proxy.py and prepare in litellm_route_lifecycle.py; the rest of each note was not re-read."
+  details: "STA-143 removes the two legacy paths for routes from before STA-101 (agent key listing the judge through extra_models, verifier left on an agent key a pre-STA-101 worker minted) and the extra_models field; a production count on 2026-12-04 found no unfinished route needing either."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-143-remove-judge-fallback"
+  at: "2026-12-04T17:19:52.801637Z"
+  kind: reread
+  status: pass
+  method: "Read the judge-key paragraph (platform-gateway), the regrade judge-only sentence (run-submission), the REWARDKIT_JUDGE bullet and LiteLLM client row (self-hosted-model-relay) and the TM-26 row against _launch_gateway_runtimes, _judge_gateway_runtime, _activate_judge_key and _forget_agent_token_without_judge_key in services/worker/src/ge_worker/service.py, GatewayRouteRequest in ge_core/ports/gateway_route.py, VirtualKeyRequest and mint_virtual_key in litellm_proxy.py and prepare in litellm_route_lifecycle.py; the rest of each note was not re-read."
+  details: "STA-143 removes the two legacy paths for routes from before STA-101 (agent key listing the judge through extra_models, verifier left on an agent key a pre-STA-101 worker minted) and the extra_models field; a production count on 2026-12-04 found no unfinished route needing either."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-143-remove-judge-fallback"
+  at: "2026-12-04T17:19:54.421616Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md changed. Searched each body for extra_models, judge-only, judge key, judge_secret_ref, judge_token_id, beside_agent_mint, _agent_key_extra_models, shared key, older worker and before STA-101; four have no match, and worker-loop.md's one match is the pause hand-back clearing both tokens, which this change does not touch. The bodies were not otherwise re-read."
+  details: "No claim in these notes changes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-143-remove-judge-fallback"
+  at: "2026-12-04T17:19:54.421616Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md changed. Searched each body for extra_models, judge-only, judge key, judge_secret_ref, judge_token_id, beside_agent_mint, _agent_key_extra_models, shared key, older worker and before STA-101; four have no match, and worker-loop.md's one match is the pause hand-back clearing both tokens, which this change does not touch. The bodies were not otherwise re-read."
+  details: "No claim in these notes changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-143-remove-judge-fallback"
+  at: "2026-12-04T17:19:54.421616Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md changed. Searched each body for extra_models, judge-only, judge key, judge_secret_ref, judge_token_id, beside_agent_mint, _agent_key_extra_models, shared key, older worker and before STA-101; four have no match, and worker-loop.md's one match is the pause hand-back clearing both tokens, which this change does not touch. The bodies were not otherwise re-read."
+  details: "No claim in these notes changes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-143-remove-judge-fallback"
+  at: "2026-12-04T17:19:54.421616Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md changed. Searched each body for extra_models, judge-only, judge key, judge_secret_ref, judge_token_id, beside_agent_mint, _agent_key_extra_models, shared key, older worker and before STA-101; four have no match, and worker-loop.md's one match is the pause hand-back clearing both tokens, which this change does not touch. The bodies were not otherwise re-read."
+  details: "No claim in these notes changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-143-remove-judge-fallback"
+  at: "2026-12-04T17:19:54.421616Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md changed. Searched each body for extra_models, judge-only, judge key, judge_secret_ref, judge_token_id, beside_agent_mint, _agent_key_extra_models, shared key, older worker and before STA-101; four have no match, and worker-loop.md's one match is the pause hand-back clearing both tokens, which this change does not touch. The bodies were not otherwise re-read."
+  details: "No claim in these notes changes."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-143-remove-judge-fallback"
+  at: "2026-12-04T17:23:30.111162Z"
+  kind: reread
+  status: pass
+  method: "After the review round, read the reworded sentence (platform-gateway judge-key paragraph, TM-26 row) against _judge_gateway_runtime, _activate_judge_key and prepare/release in litellm_route_lifecycle.py (a key with no saved token is revoked by its alias); the rest of each note was not re-read."
+  details: "The claim is now that no key this code mints lists a second model, not that no shared key exists; a shared key an older worker had already minted would not be re-minted."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-143-remove-judge-fallback"
+  at: "2026-12-04T17:23:30.111162Z"
+  kind: reread
+  status: pass
+  method: "After the review round, read the reworded sentence (platform-gateway judge-key paragraph, TM-26 row) against _judge_gateway_runtime, _activate_judge_key and prepare/release in litellm_route_lifecycle.py (a key with no saved token is revoked by its alias); the rest of each note was not re-read."
+  details: "The claim is now that no key this code mints lists a second model, not that no shared key exists; a shared key an older worker had already minted would not be re-minted."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-143-remove-judge-fallback"
+  at: "2026-12-04T17:36:21.782695Z"
+  kind: reread
+  status: pass
+  method: "After the ce-noslop pass, read the reworded STA-143 sentences (platform-gateway judge-key paragraph, TM-26 row) against _judge_gateway_runtime and the claim_and_launch path; the rest of each note was not re-read."
+  details: "Split one long sentence into four; 'a worker from before' became 'an older worker' and 'from before' became 'from before STA-101'. No fact changed."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-143-remove-judge-fallback"
+  at: "2026-12-04T17:36:21.782695Z"
+  kind: reread
+  status: pass
+  method: "After the ce-noslop pass, read the reworded STA-143 sentences (platform-gateway judge-key paragraph, TM-26 row) against _judge_gateway_runtime and the claim_and_launch path; the rest of each note was not re-read."
+  details: "Split one long sentence into four; 'a worker from before' became 'an older worker' and 'from before' became 'from before STA-101'. No fact changed."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-143-remove-judge-fallback"
+  at: "2026-12-04T17:52:21.805245Z"
+  kind: reread
+  status: pass
+  method: "After review round 1, read the TM-26 row sentence against the judge-only key it describes (_activate_judge_key, role_route_id) and platform-gateway.md's matching sentence; the rest of the note was not re-read."
+  details: "The row said no key lists the judge, which contradicted the judge-only key described in the same row. It now says no key this code mints lists a second model, the same claim platform-gateway.md makes."

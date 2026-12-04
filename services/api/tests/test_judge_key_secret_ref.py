@@ -59,7 +59,7 @@ def test_a_gateway_judge_gets_its_own_secret_path_apart_from_the_agents() -> Non
 
 def test_a_route_whose_judge_is_its_model_gets_no_second_key() -> None:
     """A regrade route's one key already names only the judge, so a second is never
-    stored for it, as `_agent_key_extra_models` adds nothing for that shape."""
+    stored for it."""
     lifecycle = _lifecycle()
 
     clone = _clone_gateway_route(_source(JUDGE_MODEL, JUDGE_MODEL), lifecycle, uuid4())
