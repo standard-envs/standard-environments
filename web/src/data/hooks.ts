@@ -3,7 +3,7 @@
 import { useZeroDataset, useZeroDatasetFacets, useZeroDatasets, useZeroTaskDisplay } from "@/lib/zero-reads";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 
-import { useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
+import { useBenchmarkQuery } from "@/lib/benchmark-query";
 
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
 

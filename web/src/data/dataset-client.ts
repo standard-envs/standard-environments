@@ -1,4 +1,3 @@
-import { benchmarkFetch } from "@/lib/benchmark-cache/client";
 import { humanPreferenceFromWire, type HumanPreference } from "@/lib/human-preference";
 import type { UnrecordedReason } from "@/lib/leaderboard-unrecorded";
 import { retainedMetricsSchema, type RetainedMetrics } from "@/lib/retained-metrics";
@@ -96,7 +95,7 @@ export async function datasetJson(
   path: string,
   signal?: AbortSignal,
 ): Promise<unknown> {
-  const response = await benchmarkFetch(`${API_BASE_URL}${path}`, {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "GET",
     signal,
   });

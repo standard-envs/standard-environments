@@ -2,7 +2,7 @@
 
 import { BenchmarkFreshness } from "@/components/benchmark-freshness";
 import { ResultLine } from "@/components/result-line";
-import { accessFailure } from "@/lib/benchmark-cache/provider";
+import { accessFailure } from "@/lib/benchmark-query";
 
 import Link from "next/link";
 import { useMemo, useState, useSyncExternalStore } from "react";

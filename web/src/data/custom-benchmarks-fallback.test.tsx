@@ -1,12 +1,8 @@
-import { hashKey, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { BenchmarkCacheProvider } from "@/lib/benchmark-cache/provider";
-import type { CacheEntry } from "@/lib/benchmark-cache/protocol";
-import { IdentityProvider } from "@/lib/identity";
-import * as identityStore from "@/lib/identity-store";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import type { ZeroCustomBenchmark } from "@/lib/zero-reads";
 import * as customBenchmarksApi from "./custom-benchmarks-client";
@@ -14,36 +10,9 @@ import { customBenchmarkKeys, useCustomBenchmark } from "./custom-benchmarks-hoo
 import { customBenchmark, zeroCustomBenchmark } from "./custom-benchmarks.test-support";
 
 const zeroBenchmarkMock = vi.hoisted(
-  /** Allocate mutable Zero custom benchmark and cache-restore stub state for hook tests. */
+  /** Allocate mutable Zero custom benchmark state for hook tests. */
   () => ({
     value: undefined as typeof ZERO_PENDING | ZeroCustomBenchmark | { zeroReadRevokedAt: number } | undefined,
-    restore: undefined as ((key: string) => Promise<CacheEntry | undefined>) | undefined,
-  }),
-);
-
-vi.mock(
-  "@/lib/benchmark-cache/client",
-  /** Keep BenchmarkCacheProvider ready with an in-memory cache port when a test wraps with it. */
-  () => ({
-    setBenchmarkCache: /** Leave cache ownership with the test wrapper. */ () => {},
-    /** In-memory stub for browser persistence in hooks tests. */
-    BenchmarkCache: class {
-      epoch = 1;
-      /** Bind the cache stub to the active identity scope. */
-      constructor(readonly scope: string) {}
-      /** Open the cache stub cleanly without identity mismatch. */
-      async open() { return false; }
-      /** Return deferred or immediate cached entries for delayed-restore tests. */
-      async get(key: string) { return zeroBenchmarkMock.restore?.(key); }
-      /** Ignore cache persistence writes in hooks tests. */
-      async put() {}
-      /** Advance epoch on invalidation. */
-      async clear() { this.epoch += 1; }
-      /** Advance epoch on cross-tab purge synchronization. */
-      async synchronize() { this.epoch += 1; }
-      /** Release the cache stub. */
-      close() {}
-    },
   }),
 );
 
@@ -61,10 +30,9 @@ vi.mock(
 );
 
 afterEach(
-  /** Reset Zero header stub and restored globals between fallback tests. */
+  /** Reset Zero header stub and globals between fallback tests. */
   () => {
     zeroBenchmarkMock.value = undefined;
-    zeroBenchmarkMock.restore = undefined;
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   },
@@ -364,67 +332,3 @@ it("hides cached REST detail while Zero is ZERO_PENDING", /** Verify stale REST 
   expect(hook.result.current.isPending).toBe(true);
 });
 
-it("refetches when a fresh cached row is restored after Zero already settled empty", /** Verify async BenchmarkCacheProvider restore after empty Zero settlement stays masked and forces REST check. */ async () => {
-  const viewer = identityStore.getSnapshot();
-  vi.stubGlobal("Worker", class {});
-  vi.stubGlobal("navigator", { ...navigator, locks: {} });
-  const benchmarkId = "5d0c1e2f-0000-4000-8000-00000000c0de";
-  const detailKey = customBenchmarkKeys.detail(viewer.userId, benchmarkId);
-  const stale = customBenchmark({ benchmarkId, name: "Delayed Restored Stale" });
-  const fresh = customBenchmark({ benchmarkId, name: "Confirmed After Restore" });
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  let resolveFresh!: (value: typeof fresh) => void;
-  const read = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockImplementation(
-    /** Defer forced post-restore REST check so stale masking can be observed before fresh resolves. */
-    () =>
-      new Promise<typeof fresh>(/** Capture resolver for post-restore REST check. */ (resolve) => {
-        resolveFresh = resolve;
-      }),
-  );
-  let resolveRestore: ((entry: CacheEntry | undefined) => void) | undefined;
-  zeroBenchmarkMock.restore = /** Defer IndexedDB restore until after Zero settles empty. */ () =>
-    new Promise<CacheEntry | undefined>(/** Capture resolver for async cache entry lookup. */ (resolve) => {
-      resolveRestore = resolve;
-    });
-  /** Wrap test hook in IdentityProvider and BenchmarkCacheProvider so useBenchmarkQuery gates initial fetch on cache restore. */
-  function Wrapper({ children }: { children: ReactNode }) {
-    return (
-      <QueryClientProvider client={client}>
-        <IdentityProvider initialIdentity={viewer}>
-          <BenchmarkCacheProvider>{children}</BenchmarkCacheProvider>
-        </IdentityProvider>
-      </QueryClientProvider>
-    );
-  }
-
-  zeroBenchmarkMock.value = ZERO_PENDING;
-  const hook = renderHook(/** Render hook starting pending while cache restore is still in flight. */ () => useCustomBenchmark(viewer.userId, benchmarkId, 0), { wrapper: Wrapper });
-  await waitFor(/** Wait for async cache lookup to start under BenchmarkCacheProvider. */ () => expect(resolveRestore).toBeDefined());
-  expect(read).not.toHaveBeenCalled();
-
-  // Zero answers empty before async cache restore settles; REST stays idle while cache restore blocks useQuery.
-  zeroBenchmarkMock.value = undefined;
-  hook.rerender();
-  expect(read).not.toHaveBeenCalled();
-
-  // Cache restore finishes later with a <30s fresh stale entry and re-enables useQuery.
-  await act(/** Complete async cache restore with fresh-timestamped stale entry. */ async () => {
-    resolveRestore!({
-      key: hashKey(detailKey),
-      value: stale,
-      updatedAt: Date.now() - 5_000,
-      epoch: 1,
-    });
-    await Promise.resolve();
-  });
-
-  // Stale restored entry stays masked while forced REST check runs cleanly to replace it.
-  await waitFor(/** Confirm forced REST recheck runs once despite <30s cache entry. */ () => expect(read).toHaveBeenCalledTimes(1));
-  expect(hook.result.current.data).toBeUndefined();
-
-  await act(/** Settle fresh post-restore REST confirmation. */ async () => {
-    resolveFresh(fresh);
-    await Promise.resolve();
-  });
-  await waitFor(/** Wait for confirmed REST payload after delayed restore. */ () => expect(hook.result.current.data?.name).toBe("Confirmed After Restore"));
-});

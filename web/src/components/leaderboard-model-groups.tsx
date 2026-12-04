@@ -3,7 +3,7 @@
 import { useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { CustomBenchmarkEditReset } from "@/lib/custom-benchmark-edit-reset";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
+import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
 import { useLeaderboardGrouping } from "@/lib/leaderboard-grouping";
 import { useLeaderboardSort } from "@/lib/leaderboard-sort";
 import { groupChangedAt, pageReadResult, useRefreshComparisonMetadata, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
