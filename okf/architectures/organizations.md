@@ -11,10 +11,16 @@ related:
 depends_on: []
 covers:
   - "services/api/migrations/versions/20261203_organizations.py"
+  - "services/api/migrations/versions/20261203_organizations_launch_cols.py"
   - "services/api/tests/test_organizations_identity.py"
+  - "services/api/tests/test_organizations_launch_cols.py"
 sources:
   - resource: "packages/ge-core/src/ge_core/ports/identity.py"
   - resource: "services/api/src/ge_api/db/tables/identity.py"
+  - resource: "services/api/src/ge_api/db/tables/run_groups.py"
+  - resource: "services/api/src/ge_api/db/tables/jobs.py"
+  - resource: "services/api/src/ge_api/db/tables/analyses.py"
+  - resource: "services/api/src/ge_api/db/tables/compute_usage.py"
   - resource: "services/api/src/ge_api/services/identity.py"
 ---
 
@@ -78,14 +84,45 @@ There is no separate `billing` role (principal decision, 2026-12-03).
   current `users.role`, and step 3 adds membership management. All four backfill
   statements are idempotent (`WHERE NOT EXISTS` / `ON CONFLICT DO NOTHING`).
 
-## Rollout boundary (steps 2–3)
+## Launch attribution and backfill (step 2, PR B)
 
-This first step creates only the tables, enums, backfill, and first-sign-in
-provisioning; no request body accepts `organization_id` (ID-01 holds).
-Step 2 adds `organization_id` to launch tables and `compute_usage_attempts`
-(retaining `user_id` beside `organization_id` so multi-user organization
-invoices can itemize by user name), writes the `ge-organization` Batch label,
-and posts ledger amounts to `organization:<id>`. Step 3 adds `/organizations`
-management routes, the launch chooser, organization-visible runs in v1,
-Settings → Compute usage grouping by organization, and disambiguation of the
-existing `settings?section=organizations` tab for task orgs.
+Migration `20261203_organizations_launch_cols.py` (`d9f4a2b8c1e7`) adds nullable
+`organization_id` to `run_groups`, `job_submissions`, and `analyses` (`UUID`,
+`FOREIGN KEY` to `organizations.organization_id` `ON DELETE RESTRICT`, indexed)
+and soft-referenced `organization_id` (`TEXT`, no FK, indexed with `started_at`
+via `ix_compute_usage_attempts_org_started`) to `compute_usage_attempts`,
+keeping `user_id` beside `organization_id` so multi-user organization invoices
+can itemize by user name.
+
+- **Single SQL resolution (`launch_organization(p_user_id text)` and `attempt_organization(p_subject_kind text, p_subject_id text, p_user_id text)`):**
+  `launch_organization` returns `NULL` for platform launches (`p_user_id IS NULL`),
+  the singleton `internal` organization (`Standard Environments`) for
+  `users.role IN ('admin', 'dev')`, and the user's `personal` organization
+  (`created_by = p_user_id`) otherwise. `attempt_organization` first copies the
+  saved `organization_id` from the parent `job_submissions` (`subject_kind = 'job'`)
+  or `analyses` (`subject_kind = 'analysis'`) row when `subject_id` is a valid
+  UUID, falling back to `launch_organization(p_user_id)` only when no saved
+  launch organization applies (e.g. `task_qa_session` or a deleted launch), so a
+  post-submission role change never splits a job and its attempts across
+  different organizations.
+- **Fill-on-insert triggers:** `BEFORE INSERT` triggers on all four tables
+  (`trg_run_groups_fill_organization`, `trg_job_submissions_fill_organization`,
+  `trg_analyses_fill_organization`, `trg_compute_usage_attempts_fill_organization`)
+  populate `NEW.organization_id` only when `NEW.organization_id IS NULL` and the
+  launcher column (`submitted_by` / `user_id`) is non-null, covering every
+  existing and future writer while preserving explicit `organization_id` values
+  passed by step 3's launch chooser or PR C.
+- **Historical backfill:** updates all four tables in the same migration
+  transaction, disabling and re-enabling `trg_compute_usage_attempts_append_only`
+  inside that transaction (same pattern as `20260821_0000_108_draft_gate_subject.py`).
+  `campaigns` carries no `organization_id` because campaigns have no launcher
+  column and their runs live in `job_submissions`.
+
+## Rollout boundary (PR C and step 3)
+
+No request body accepts `organization_id` yet (ID-01 holds). PR C wires the
+`ge-organization` Batch label, `Launch.organization_id`, and `organization:<id>`
+ledger accounts. Step 3 adds `/organizations` management routes, the launch
+chooser, organization-visible runs in v1, Settings → Compute usage grouping by
+organization, per-user invoice line items, and disambiguation of the existing
+`settings?section=organizations` tab for task orgs.

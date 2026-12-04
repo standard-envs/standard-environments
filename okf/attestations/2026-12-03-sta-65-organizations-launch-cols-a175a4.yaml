@@ -1,0 +1,48 @@
+- note: "okf/architectures/organizations.md"
+  by: "agent9/sta-65-organizations-launch-cols"
+  at: "2026-12-03T23:35:05.829206Z"
+  kind: reread
+  status: pass
+  method: "Read the added organization_id, launch_organization, BEFORE INSERT fill trigger, and append-only backfill sections against run_groups.py, jobs.py, analyses.py, compute_usage.py, 20261203_organizations_launch_cols.py, and test_organizations_launch_cols.py."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/sta-65-organizations-launch-cols"
+  at: "2026-12-03T23:35:05.829206Z"
+  kind: reread
+  status: pass
+  method: "Read the added organization_id, launch_organization, BEFORE INSERT fill trigger, and append-only backfill sections against run_groups.py, jobs.py, analyses.py, compute_usage.py, 20261203_organizations_launch_cols.py, and test_organizations_launch_cols.py."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent9/sta-65-organizations-launch-cols"
+  at: "2026-12-03T23:35:05.829206Z"
+  kind: reread
+  status: pass
+  method: "Read the added organization_id, launch_organization, BEFORE INSERT fill trigger, and append-only backfill sections against run_groups.py, jobs.py, analyses.py, compute_usage.py, 20261203_organizations_launch_cols.py, and test_organizations_launch_cols.py."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-65-organizations-launch-cols"
+  at: "2026-12-03T23:35:07.622107Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched campaigns.md, human-review-artifacts.md, task-qa.md, temporal-orchestration.md, and worker-loop.md for organization_id, launch_organization, fill_launch_organization, and fill_attempt_organization (0 matches); PR B only adds nullable organization_id columns and BEFORE INSERT fill triggers on run_groups, job_submissions, analyses, and compute_usage_attempts with no route, workflow, or campaign schema change. The rest of those notes was not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent9/sta-65-organizations-launch-cols"
+  at: "2026-12-03T23:35:07.622107Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched campaigns.md, human-review-artifacts.md, task-qa.md, temporal-orchestration.md, and worker-loop.md for organization_id, launch_organization, fill_launch_organization, and fill_attempt_organization (0 matches); PR B only adds nullable organization_id columns and BEFORE INSERT fill triggers on run_groups, job_submissions, analyses, and compute_usage_attempts with no route, workflow, or campaign schema change. The rest of those notes was not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9/sta-65-organizations-launch-cols"
+  at: "2026-12-03T23:35:07.622107Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched campaigns.md, human-review-artifacts.md, task-qa.md, temporal-orchestration.md, and worker-loop.md for organization_id, launch_organization, fill_launch_organization, and fill_attempt_organization (0 matches); PR B only adds nullable organization_id columns and BEFORE INSERT fill triggers on run_groups, job_submissions, analyses, and compute_usage_attempts with no route, workflow, or campaign schema change. The rest of those notes was not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent9/sta-65-organizations-launch-cols"
+  at: "2026-12-03T23:35:07.622107Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched campaigns.md, human-review-artifacts.md, task-qa.md, temporal-orchestration.md, and worker-loop.md for organization_id, launch_organization, fill_launch_organization, and fill_attempt_organization (0 matches); PR B only adds nullable organization_id columns and BEFORE INSERT fill triggers on run_groups, job_submissions, analyses, and compute_usage_attempts with no route, workflow, or campaign schema change. The rest of those notes was not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent9/sta-65-organizations-launch-cols"
+  at: "2026-12-03T23:35:07.622107Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched campaigns.md, human-review-artifacts.md, task-qa.md, temporal-orchestration.md, and worker-loop.md for organization_id, launch_organization, fill_launch_organization, and fill_attempt_organization (0 matches); PR B only adds nullable organization_id columns and BEFORE INSERT fill triggers on run_groups, job_submissions, analyses, and compute_usage_attempts with no route, workflow, or campaign schema change. The rest of those notes was not re-read."

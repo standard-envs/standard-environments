@@ -458,6 +458,16 @@ merged beside #1896's `b5e81d0c4a37`; both revised `e9cb8dc66a24`, so main's mig
 43753669719) refused the two heads. #1973 put `c7d2e5a19f43` after `b5e81d0c4a37` but left the
 file at `b5e81d0c4a37`; it now names `c7d2e5a19f43`.
 
+## Billing organization attribution
+
+Since 2026-12-03 (`20261203_organizations_launch_cols.py`, STA-65 PR B), `run_groups`,
+`job_submissions`, and `analyses` carry a nullable UUID `organization_id` (`ON DELETE RESTRICT`
+to `organizations.organization_id`, indexed; see `okf/architectures/organizations.md`). A
+`BEFORE INSERT` trigger on each table fills `NULL` `organization_id` via
+`launch_organization(NEW.submitted_by)` (`admin`/`dev` to `Standard Environments`, others to
+their personal organization), while preserving explicit `organization_id` values once step 3's
+chooser supplies them; no request body accepts `organization_id` yet (ID-01).
+
 ## Inline launch presentation
 
 The benchmark launcher and single-task setup group controls into Agent, Grading, and Execution. Every applicable control stays visible inline, including rounds, concurrency, retries, and execution lane where supported; grouping adds no wizard steps or hidden advanced settings. Submission payloads, defaults, readiness checks, and lane authorization are unchanged.
