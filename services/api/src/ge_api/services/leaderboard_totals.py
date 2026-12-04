@@ -354,7 +354,7 @@ async def stored_owners(session: AsyncSession, owners: Iterable[Owner]) -> set[O
     }
 
 
-def _dataset_queued(dataset_id: Any) -> sa.ColumnElement[bool]:
+def _dataset_queued(dataset_id: sa.SQLColumnExpression[UUID]) -> sa.ColumnElement[bool]:
     """Whether *dataset_id* holds a member family, or a returned fork's parent, with a
     pending or failed row in `score_refresh_queue`."""
     member = aliased(Task, name="queued_member_task")

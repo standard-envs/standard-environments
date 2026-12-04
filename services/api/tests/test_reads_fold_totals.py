@@ -503,11 +503,19 @@ async def test_a_new_private_trial_between_drains_never_yields_a_folded_page_mis
             )
         ).split()
     )
-    assert "AND NOT ((EXISTS (SELECT 1 FROM score_refresh_queue" in sql
-    assert ") OR (EXISTS (SELECT 1 FROM score_refresh_queue" in sql
+    assert (
+        "AND NOT ((EXISTS (SELECT 1 FROM score_refresh_queue JOIN tasks AS"
+        " queued_member_task ON queued_member_task.org = score_refresh_queue.task_org"
+        " AND queued_member_task.name = score_refresh_queue.task_name" in sql
+    )
+    assert (
+        ") OR (EXISTS (SELECT 1 FROM score_refresh_queue JOIN tasks AS"
+        " queued_fork_task ON queued_fork_task.org = score_refresh_queue.task_org"
+        " AND queued_fork_task.name = score_refresh_queue.task_name" in sql
+    )
     assert (
         "canonical_dataset_tasks.dataset_id = leaderboard_totals_creators.dataset_id"
-        in sql
+        " AND canonical_dataset_tasks.task_id = queued_member_task.task_id" in sql
     )
     assert (
         "JOIN task_run_returns ON task_run_returns.fork_task_id"
