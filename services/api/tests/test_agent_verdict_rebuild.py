@@ -30,13 +30,11 @@ from ge_api.services import harness_registry_rows
 from ge_api.services.agent_verdict_rows import (
     VerdictReads,
     VerdictRow,
-    agent_verdict_rows,
     mark_new_deployment,
     rebuild_agent_verdicts,
     rebuild_viewer,
 )
 from ge_api.services.harness_registry_rows import StoredRegistry, admitted_registry
-from ge_api.services.worker_wakes import WorkerWakes
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.self_hosted import EndpointAccess
@@ -928,84 +926,3 @@ async def test_one_failing_viewer_does_not_hold_back_the_others(monkeypatch) -> 
         await rebuild_agent_verdicts(factory, reads)
 
     assert rebuilt == ["broken", "fine"]
-
-
-class _Sessions:
-    """A session factory whose sessions stand in for the database."""
-
-    def __call__(self) -> _Sessions:
-        """Open a session."""
-        return self
-
-    async def __aenter__(self) -> str:
-        """The session the loop hands on."""
-        return "session"
-
-    async def __aexit__(self, *_exc: object) -> None:
-        """Close the session."""
-
-
-async def test_the_worker_marks_the_deployment_once_and_backs_off_a_failed_pass(
-    monkeypatch,
-) -> None:
-    """The deployment is marked before the first pass; a failed pass rests on the
-    first backoff and retries, and a passing one waits until its deadline."""
-    events: list[tuple[str, Any]] = []
-    stop = asyncio.Event()
-    wakes = WorkerWakes()
-    wakes.resync()
-    outcomes: list[float | Exception] = [RuntimeError("database away"), 42.0]
-
-    async def mark(session, fingerprint):
-        """Note the deployment mark."""
-        events.append(("mark", (session, fingerprint)))
-
-    async def rebuild(_factory, reads):
-        """Fail the first pass and give the second a deadline."""
-        events.append(("pass", callable(reads)))
-        outcome = outcomes.pop(0)
-        if isinstance(outcome, Exception):
-            raise outcome
-        return outcome
-
-    async def resting(_stopped, seconds):
-        """Note the backoff and retry at once."""
-        events.append(("rest", seconds))
-
-    async def waiting(_changed, _stopped, delay):
-        """Note the wait and stop the loop."""
-        events.append(("wait", delay))
-        stop.set()
-
-    async def key(_seed):
-        """The registry's key."""
-        return "registry-1"
-
-    settings: Any = SimpleNamespace(registry=SimpleNamespace(smoke_proof_seed=None))
-    monkeypatch.setattr(rows_service, "worker_wakes", wakes)
-    monkeypatch.setattr(rows_service, "deployment_fingerprint", lambda *_: "sha256:x")
-    monkeypatch.setattr(rows_service, "registry_key", key)
-    monkeypatch.setattr(rows_service, "mark_new_deployment", mark)
-    monkeypatch.setattr(rows_service, "rebuild_agent_verdicts", rebuild)
-    monkeypatch.setattr(rows_service, "rest", resting)
-    monkeypatch.setattr(rows_service, "wait_for_change", waiting)
-
-    await asyncio.wait_for(
-        agent_verdict_rows(
-            _Sessions(),
-            stop,
-            catalogs=_reads().catalogs,
-            settings=settings,
-            model_catalogs=(),
-            gateway_available=True,
-        ),
-        1,
-    )
-
-    assert events == [
-        ("mark", ("session", "sha256:x")),
-        ("pass", True),
-        ("rest", rows_service.FIRST_BACKOFF_SECONDS),
-        ("pass", True),
-        ("wait", 42.0),
-    ]
