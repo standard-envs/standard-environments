@@ -447,6 +447,16 @@ async def rebuild_viewer(
         reads.registry,
         now,
     )
+    # Lock the account before its marker, the order an account deletion takes, so
+    # the two never deadlock; an account deleted during the build writes nothing.
+    account = await session.scalar(
+        sa.select(User.user_id)
+        .where(User.user_id == user_id)
+        .with_for_update(read=True, key_share=True)
+    )
+    if account is None:
+        await session.rollback()
+        return False
     held = await session.scalar(
         sa.select(AgentVerdictViewer.dirty_version)
         .where(AgentVerdictViewer.user_id == user_id)

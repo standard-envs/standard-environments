@@ -273,10 +273,26 @@ def _params(statement: Any) -> dict[str, Any]:
     return statement.compile(dialect=postgresql.dialect()).params
 
 
-def _rebuild_session(role: str | None, held: object, stored: list[tuple]) -> Any:
-    """A session answering the role, the held marker and the stored rows in turn."""
+def _sql(statement: Any) -> str:
+    """A statement as PostgreSQL would receive it."""
+    return str(statement.compile(dialect=postgresql.dialect()))
+
+
+def _rebuild_session(
+    role: str | None, held: object, stored: list[tuple], *, account: bool = True
+) -> Any:
+    """A session answering the role, the account's key-share lock (gone unless
+    *account*), the held marker and the stored rows."""
+
+    async def scalar(statement: Any) -> object:
+        """Answer each read by the row it selects or locks."""
+        sql = _sql(statement)
+        if "FOR KEY SHARE" in sql:
+            return "viewer" if account else None
+        return held if "agent_verdict_viewers" in sql else role
+
     session = MagicMock()
-    session.scalar = AsyncMock(side_effect=[role, held])
+    session.scalar = AsyncMock(side_effect=scalar)
     result = MagicMock()
     result.all.return_value = stored
     session.execute = AsyncMock(return_value=result)
@@ -484,6 +500,41 @@ async def test_a_deleted_account_writes_nothing(monkeypatch) -> None:
 
     assert await rebuild_viewer(session, _reads(), "gone", uuid4(), now=NOW) is False
     assert _statements(session) == []
+
+
+def _locks(session: Any, table: str, mode: str) -> list[int]:
+    """The positions of the session's reads that lock *table* in *mode*."""
+    reads = [_sql(call.args[0]) for call in session.scalar.await_args_list]
+    return [i for i, sql in enumerate(reads) if f"FROM {table}" in sql and mode in sql]
+
+
+async def test_the_account_is_locked_before_its_marker(monkeypatch) -> None:
+    """An account deletion locks the user row and then its marker; the rebuild takes
+    the same order, so the two never deadlock."""
+    _built_rows(monkeypatch, [VerdictRow("trial", "aider", 0, {"state": "available"})])
+    version = uuid4()
+    session = _rebuild_session("contributor", version, [])
+
+    assert await rebuild_viewer(session, _reads(), "viewer", version, now=NOW) is True
+
+    account = _locks(session, "users", "FOR KEY SHARE")
+    marker = _locks(session, "agent_verdict_viewers", "FOR UPDATE")
+    assert account and marker and account[0] < marker[0]
+
+
+async def test_an_account_deleted_during_the_build_writes_nothing(monkeypatch) -> None:
+    """Once the deletion commits there is no user row to lock, so the marker is
+    never taken and nothing is written."""
+    _built_rows(monkeypatch, [VerdictRow("trial", "aider", 0, {"state": "available"})])
+    version = uuid4()
+    session = _rebuild_session("contributor", version, [], account=False)
+
+    assert await rebuild_viewer(session, _reads(), "viewer", version, now=NOW) is False
+
+    assert _locks(session, "agent_verdict_viewers", "FOR UPDATE") == []
+    assert _statements(session) == []
+    session.rollback.assert_awaited_once()
+    session.commit.assert_not_awaited()
 
 
 def _start_session(stored: str | None) -> Any:
