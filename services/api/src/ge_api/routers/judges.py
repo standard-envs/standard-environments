@@ -16,11 +16,16 @@ from fastapi import APIRouter, BackgroundTasks, Request
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.session import get_sessionmaker
 from ge_api.db.tables import UserCredential
-from ge_api.deps import CoreServices, CurrentUser, DbSession, ModelCatalogs
+from ge_api.deps import (
+    CoreServices,
+    CurrentUser,
+    DbSession,
+    ModelCatalogs,
+    reprobe_after_response,
+)
 from ge_api.services.credentials import credential_health, list_credentials
-from ge_api.services.endpoints import endpoint_catalog, reprobe_stale_endpoints
+from ge_api.services.endpoints import endpoint_catalog
 from ge_api.services.model_catalogs import (
     borrowed_catalog,
     credential_scope,
@@ -202,18 +207,7 @@ async def judge_model_catalogs(
 ) -> JudgeCatalogRead:
     """Each judge source's catalog; stale public endpoints are re-probed only after
     the response is sent."""
-    sessions = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
-    await reprobe_stale_endpoints(
-        session,
-        services.secrets,
-        services.settings,
-        services.litellm_proxy,
-        user_id=principal.user_id,
-        defer=background.add_task,
-        sessions=sessions,
-        transport=getattr(request.app.state, "endpoint_transport", None),
-        resolver=getattr(request.app.state, "endpoint_resolver", None),
-    )
+    await reprobe_after_response(principal, session, services, request, background)
     credentials = await list_credentials(session, user_id=principal.user_id)
     scope = credential_scope(catalogs.providers, credentials)
     # 441: gateway-billed judges list the platform rows, so their account

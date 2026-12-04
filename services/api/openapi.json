@@ -36238,6 +36238,21 @@
         ]
       }
     },
+    "/agents/reprobe": {
+      "post": {
+        "description": "Sent once by a reader holding a `reprobe_due` verdict; each re-probe's commit\nre-marks the viewer, and the rebuild clears the flag.",
+        "operationId": "reprobeEndpoints",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Re-probe the caller's stale public endpoints after the response",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
     "/analyses": {
       "get": {
         "description": "One target's or benchmark's analyses the caller may read, newest first.",

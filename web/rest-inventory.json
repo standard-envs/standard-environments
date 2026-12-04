@@ -20,6 +20,7 @@
     {"method":"GET","path":"/agents","tag":"agents","summary":"List native Harbor agents and caller-specific availability","kind":"page-read","files":["src/data/client.ts"]},
     {"method":"GET","path":"/agents/catalog","tag":"agents","summary":"List agent provenance and integration status","kind":"page-read","files":["src/data/agent-catalog-client.ts"]},
     {"method":"GET","path":"/agents/openrouter/models","tag":"agents","summary":"Search the caller's full retained OpenRouter model catalog","kind":"page-read","files":["src/data/client.ts"]},
+    {"method":"POST","path":"/agents/reprobe","tag":"agents","summary":"Re-probe the caller's stale public endpoints after the response","kind":"write","files":[]},
     {"method":"GET","path":"/analyses","tag":"datasets","summary":"A target's or benchmark's published analyses, newest first","kind":"page-read","files":["src/data/analyses-client.ts"]},
     {"method":"POST","path":"/analyses","tag":"datasets","summary":"Publish an analysis of a round, a run group or chosen jobs","kind":"write","files":["src/data/analyses-client.ts"]},
     {"method":"POST","path":"/analyses/launch","tag":"datasets","summary":"Run an in-app plugin over a round, a run group or chosen jobs","kind":"write","files":["src/data/analyses-client.ts"]},

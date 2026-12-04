@@ -9,6 +9,7 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 
+from ge_api import deps
 from ge_api.deps import get_current_user
 from ge_api.routers import agents
 from ge_api.schemas import (
@@ -271,7 +272,7 @@ async def test_list_agents_freeze_versions_and_errors(monkeypatch) -> None:
         agents, "native_agent_definitions", lambda: (_named_agent("codex"),)
     )
     monkeypatch.setattr(agents, "harness_release", lambda name: object())
-    monkeypatch.setattr(agents, "get_sessionmaker", lambda: "default-maker")
+    monkeypatch.setattr(deps, "get_sessionmaker", lambda: "default-maker")
 
     seen_freeze: dict[str, object] = {}
 
@@ -310,7 +311,7 @@ async def test_list_agents_freeze_versions_and_errors(monkeypatch) -> None:
         return [_roster_entry("codex")]
 
     monkeypatch.setattr(agents, "freeze_harness_versions", fake_freeze)
-    monkeypatch.setattr(agents, "reprobe_stale_endpoints", fake_reprobe)
+    monkeypatch.setattr(deps, "reprobe_stale_endpoints", fake_reprobe)
     monkeypatch.setattr(agents, "may_spend_owner_keys", lambda p, s: False)
     monkeypatch.setattr(agents, "endpoint_catalog", fake_endpoint_catalog)
     monkeypatch.setattr(agents, "list_agent_roster", fake_roster)
@@ -408,6 +409,102 @@ async def test_list_agents_freeze_versions_and_errors(monkeypatch) -> None:
     assert listing_refused.value.detail == "pinned release refused"
 
 
+async def test_the_reprobe_post_queues_only_the_callers_endpoints(monkeypatch) -> None:
+    """`POST /agents/reprobe` hands the caller's id and the response's background tasks
+    to the shared re-probe, so it starts after a 204 and never for another account."""
+    recorded: dict[str, object] = {}
+    maker = object()
+
+    async def fake_reprobe(
+        sess, secrets, cfg, proxy, *, user_id, defer, sessions, transport, resolver
+    ):
+        """Record what the route forwarded."""
+        del secrets, cfg, proxy, transport, resolver
+        recorded.update(sess=sess, user_id=user_id, defer=defer, sessions=sessions)
+
+    monkeypatch.setattr(deps, "reprobe_stale_endpoints", fake_reprobe)
+    background = BackgroundTasks()
+
+    answered = await agents.reprobe_endpoints(
+        _agent_principal("owner-1"),
+        "db",
+        _agent_services(),
+        _agent_request(sessionmaker=maker),
+        background,
+    )
+
+    assert answered is None
+    assert recorded == {
+        "sess": "db",
+        "user_id": "owner-1",
+        "defer": background.add_task,
+        "sessions": maker,
+    }
+    (route,) = [r for r in agents.router.routes if r.path == "/agents/reprobe"]
+    assert (route.methods, route.status_code) == ({"POST"}, 204)
+
+
+@pytest.mark.parametrize(
+    ("path", "refused"), [("/agents/reprobe", False), ("/runs", True)]
+)
+def test_a_nameless_account_may_ask_for_a_reprobe(monkeypatch, path, refused) -> None:
+    """The re-probe POST creates nothing, so the profile gate lets a nameless OIDC
+    account send it, as it lets it read the roster; other POSTs stay refused."""
+    oidc = SimpleNamespace(
+        settings=SimpleNamespace(identity=SimpleNamespace(backend="oidc"))
+    )
+    monkeypatch.setattr(deps, "get_services", lambda request: oidc)
+    nameless = Principal(user_id="u-1", role=Role.CONTRIBUTOR, profile_complete=False)
+    request = SimpleNamespace(method="POST", url=SimpleNamespace(path=path))
+
+    if refused:
+        with pytest.raises(HTTPException) as gate:
+            deps.require_complete_profile(request, nameless)
+        assert gate.value.status_code == 403
+    else:
+        assert deps.require_complete_profile(request, nameless) is None
+
+
+@pytest.mark.parametrize(("caller", "answered"), [(None, 401), ("u-1", 204)])
+def test_the_reprobe_route_needs_an_identity_and_no_name(
+    monkeypatch, caller, answered
+) -> None:
+    """Through FastAPI's real identity dependency, a request with no identity is 401 and
+    queues nothing; a nameless OIDC account gets the 204 and queues only its own."""
+    nameless = caller and Principal(
+        user_id=caller, role=Role.CONTRIBUTOR, profile_complete=False
+    )
+
+    async def authenticate(_headers):
+        """The provider's answer for this request."""
+        return nameless
+
+    services = SimpleNamespace(
+        identity=SimpleNamespace(authenticate=authenticate),
+        settings=SimpleNamespace(identity=SimpleNamespace(backend="oidc")),
+        secrets=object(),
+        litellm_proxy=None,
+    )
+    queued: list[str] = []
+
+    async def fake_reprobe(_session, *_args, user_id, **_kwargs):
+        """Record whose endpoints the route queued."""
+        queued.append(user_id)
+
+    app = FastAPI()
+    app.include_router(agents.router)
+    app.state.sessionmaker = object()
+    app.dependency_overrides[deps.get_services] = lambda: services
+    app.dependency_overrides[deps.get_session] = lambda: "db"
+    monkeypatch.setattr(deps, "get_services", lambda request: services)
+    monkeypatch.setattr(deps, "reprobe_stale_endpoints", fake_reprobe)
+
+    response = TestClient(app).post("/agents/reprobe")
+
+    assert response.status_code == answered
+    assert queued == ([caller] if caller else [])
+
+
 async def test_list_agents_gateway_models_paging_compact_and_defer(
     monkeypatch,
 ) -> None:
@@ -462,7 +559,7 @@ async def test_list_agents_gateway_models_paging_compact_and_defer(
         third = _roster_entry("nop", model_count=2)
         return [shared, second, third]
 
-    monkeypatch.setattr(agents, "reprobe_stale_endpoints", fake_reprobe)
+    monkeypatch.setattr(deps, "reprobe_stale_endpoints", fake_reprobe)
     monkeypatch.setattr(agents, "may_spend_owner_keys", lambda p, s: True)
     monkeypatch.setattr(
         agents, "gateway_providers", lambda: ("openrouter", "cheaperinference")
@@ -471,7 +568,7 @@ async def test_list_agents_gateway_models_paging_compact_and_defer(
     monkeypatch.setattr(agents, "endpoint_catalog", fake_endpoint_catalog)
     monkeypatch.setattr(agents, "list_agent_roster", fake_roster)
     monkeypatch.setattr(
-        agents,
+        deps,
         "get_sessionmaker",
         lambda: pytest.fail("get_sessionmaker called with app.state.sessionmaker set"),
     )
@@ -569,9 +666,9 @@ async def test_list_agents_skips_platform_gateway_when_gated_off(
         seen_kw.update(kwargs)
         return [_roster_entry("nop", model_count=0)]
 
-    monkeypatch.setattr(agents, "get_sessionmaker", lambda: "maker")
+    monkeypatch.setattr(deps, "get_sessionmaker", lambda: "maker")
     monkeypatch.setattr(
-        agents, "reprobe_stale_endpoints", lambda *a, **kw: _async_val(None)
+        deps, "reprobe_stale_endpoints", lambda *a, **kw: _async_val(None)
     )
     monkeypatch.setattr(agents, "may_spend_owner_keys", lambda p, s: owner_keys)
     monkeypatch.setattr(agents, "stored_gateway_models", no_stored)
