@@ -162,6 +162,12 @@ async def transition(
     if submission.task_id is not None and previous_state != target:
         from ge_api.services.canonical_task_counts import lock_canonical_members
 
+        # Lock Task before canonical member rows to match visibility.set_visibility.
+        await session.execute(
+            sa.select(Task.task_id)
+            .where(Task.task_id == submission.task_id)
+            .with_for_update()
+        )
         await lock_canonical_members(session, task_ids=[submission.task_id])
     if submission.task_id is not None:
         await session.execute(

@@ -547,8 +547,18 @@ async def test_review_transition_queues_family_and_refreshes_readiness(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Review state change queues refresh on ACCEPTED edge and updates readiness."""
+    events: list[str] = []
+
+    async def _exec(stmt):
+        events.append(str(stmt))
+        return _scalars_result([])
+
+    async def _lock_members(*_a, **_k):
+        events.append("lock_members")
+        return [("o", "n")]
+
     readiness = AsyncMock(return_value=1)
-    member_lock = AsyncMock(return_value=[("o", "n")])
+    member_lock = AsyncMock(side_effect=_lock_members)
     monkeypatch.setattr(canonical_task_counts, "lock_canonical_members", member_lock)
     monkeypatch.setattr(
         canonical_task_counts, "refresh_canonical_member_readiness", readiness
@@ -561,6 +571,7 @@ async def test_review_transition_queues_family_and_refreshes_readiness(
         decided_at=None,
     )
     session = AsyncMock()
+    session.execute.side_effect = _exec
     await review.transition(
         session,
         sub,  # type: ignore[arg-type]
@@ -568,10 +579,9 @@ async def test_review_transition_queues_family_and_refreshes_readiness(
     )
     member_lock.assert_awaited_once_with(session, task_ids=[task_id])
     readiness.assert_awaited_once_with(session, [task_id])
-    inserted = any(
-        "score_refresh_queue" in str(call.args[0])
-        for call in session.execute.await_args_list
-    )
+    assert "FOR UPDATE" in events[0]
+    assert events.index("lock_members") > 0
+    inserted = any("score_refresh_queue" in ev for ev in events)
     assert inserted
 
 

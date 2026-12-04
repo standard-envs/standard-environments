@@ -480,8 +480,10 @@ async def test_visibility_and_review_writers_queue_score_refresh_for_lock_order(
         submission,  # type: ignore[arg-type]
         ReviewState.ACCEPTED,
     )
-    assert rev_session.execute.await_count == 2
-    queue_sql = _compile(rev_session.execute.await_args_list[1].args[0])
+    assert rev_session.execute.await_count == 3
+    lock_sql = _compile(rev_session.execute.await_args_list[0].args[0])
+    assert "FROM tasks" in lock_sql and "FOR UPDATE" in lock_sql
+    queue_sql = _compile(rev_session.execute.await_args_list[2].args[0])
     assert "INSERT INTO score_refresh_queue (task_org, task_name)" in queue_sql
     assert str(task_id) in queue_sql
 
