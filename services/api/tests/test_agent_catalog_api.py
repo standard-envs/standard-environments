@@ -465,6 +465,46 @@ def test_a_nameless_account_may_ask_for_a_reprobe(monkeypatch, path, refused) ->
         assert deps.require_complete_profile(request, nameless) is None
 
 
+@pytest.mark.parametrize(("caller", "answered"), [(None, 401), ("u-1", 204)])
+def test_the_reprobe_route_needs_an_identity_and_no_name(
+    monkeypatch, caller, answered
+) -> None:
+    """Through FastAPI's real identity dependency, a request with no identity is 401 and
+    queues nothing; a nameless OIDC account gets the 204 and queues only its own."""
+    nameless = caller and Principal(
+        user_id=caller, role=Role.CONTRIBUTOR, profile_complete=False
+    )
+
+    async def authenticate(_headers):
+        """The provider's answer for this request."""
+        return nameless
+
+    services = SimpleNamespace(
+        identity=SimpleNamespace(authenticate=authenticate),
+        settings=SimpleNamespace(identity=SimpleNamespace(backend="oidc")),
+        secrets=object(),
+        litellm_proxy=None,
+    )
+    queued: list[str] = []
+
+    async def fake_reprobe(_session, *_args, user_id, **_kwargs):
+        """Record whose endpoints the route queued."""
+        queued.append(user_id)
+
+    app = FastAPI()
+    app.include_router(agents.router)
+    app.state.sessionmaker = object()
+    app.dependency_overrides[deps.get_services] = lambda: services
+    app.dependency_overrides[deps.get_session] = lambda: "db"
+    monkeypatch.setattr(deps, "get_services", lambda request: services)
+    monkeypatch.setattr(agents, "reprobe_stale_endpoints", fake_reprobe)
+
+    response = TestClient(app).post("/agents/reprobe")
+
+    assert response.status_code == answered
+    assert queued == ([caller] if caller else [])
+
+
 async def test_list_agents_gateway_models_paging_compact_and_defer(
     monkeypatch,
 ) -> None:
