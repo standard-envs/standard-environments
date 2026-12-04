@@ -13,6 +13,9 @@ template = true
 # Parent of PR 3248's first branch commit (9784e3203d); all six lockfiles lock cross-spawn 7.0.6 here.
 [repository]
 commit = "9f918bcbbdcd1e050c5b298a7841e4c277407645"
+# One commit on top holds PR 3452's interrupt test, which takes its pipe's EOF as proof the probe exited. This
+# commit's test asks whether PID 1 has reaped the probe yet and went red in the trial's `main` container (STA-366).
+on_top = ["tests/data/gate/interrupt-test-after-3452.patch"]
 
 # Every non-OKF file PR 3248 changed: six lockfiles, five pnpm-workspace.yaml exclusions and the floor test.
 [fix]
