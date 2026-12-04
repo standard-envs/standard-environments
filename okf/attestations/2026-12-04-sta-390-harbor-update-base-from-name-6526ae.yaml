@@ -12,3 +12,10 @@
   status: pass
   method: "Re-read the base-rule paragraph, Moving this repo's pin and Moving an editable checkout against scripts/harbor_update.py after the local review: ensure_upstream, declared_base, pinned_base, begin's --at check, checkout; did not re-read the rest of the runbook"
   details: "Commands fetch upstream's branches and tags, update --at checks its commit against those branches, and pin refuses a commit two patched/ branches hold above different bases, naming both"
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-390-harbor-update-base-from-name"
+  at: "2026-12-04T22:39:00.401871Z"
+  kind: reread
+  status: pass
+  method: "Re-read the replay-queue paragraph and the new update <tag> paragraph against begin and read_stack in scripts/harbor_update.py after Codex round 1; did not re-read the rest of the runbook"
+  details: "The replay queue leaves out commits the target holds, and update <tag> refuses a tag that is not vX.Y.Z before any branch, pointing to --at"
