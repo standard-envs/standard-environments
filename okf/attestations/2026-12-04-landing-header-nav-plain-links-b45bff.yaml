@@ -1,0 +1,19 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/landing-header-nav-plain-links"
+  at: "2026-12-04T23:49:28.767049Z"
+  kind: reread
+  status: pass
+  method: "Reread the public-site paragraph (footer sentence, footer-style test paragraph) against landing/src/components/SiteFooter.astro (Blog, About, Contact, Security, Terms as plain links, blog only when a post is public), landing/src/components/Header.astro (nav links; Get early access is the one button), landing/tests/footer-style.test.mjs (header tests) and landing/tests/landing-build.test.mjs (its footerReach call runs over built footer links only). The rest of the note was not reread."
+  details: "Footer sentence: the footer is no longer the one exception to CLAUDE.md UI rule 1; the header nav links are a second plain-text exception, with Get early access the one button there. Header paragraph added: the table tests' header check, its .signIn divider exemption, and that no build check covers the header."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/landing-header-nav-plain-links"
+  at: "2026-12-04T23:49:30.623652Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because CLAUDE.md changed (UI rule 1 now names the public header nav links). Searched the note for 'UI rule', 'button' and 'text link': no matches. The rest of the note was not read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/landing-header-nav-plain-links"
+  at: "2026-12-04T23:49:33.585362Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because CLAUDE.md changed (UI rule 1 now names the public header nav links). Searched the note for 'UI rule', 'button' and 'text link': no matches. The rest of the note was not read."

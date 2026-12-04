@@ -484,6 +484,18 @@ export function harborAim(rules) {
 
 /** Lists each `<a>` in a Header.astro nav as its HTML and label, except Get early access, the one header link that may look like a button. */
 export function headerNavLinks(source) {
-  const nav = source.slice(source.indexOf("<nav"), source.indexOf("</nav>"));
-  return [...nav.matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/g)].map(([html, label]) => ({ html, label: label.trim() })).filter(({ label }) => label !== "Get early access");
+  const start = source.indexOf("<nav");
+  const end = source.indexOf("</nav>");
+  assert.ok(start >= 0 && end > start && !source.includes("<nav", start + 1), "Header.astro needs exactly one nav element");
+  return [...source.slice(start, end).matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/g)].map(([html, label]) => ({ html, label: label.trim() })).filter(({ label }) => label !== "Get early access");
+}
+
+/** Tells whether a header nav link's HTML gives it the button class, written as a literal, an Astro expression or a `class:list` array. */
+export function buttonClassed(html) {
+  return /\bclass(?::list)?\s*=\s*(?:"[^"]*|\{[^}]*)\bbutton\b/.test(html);
+}
+
+/** Takes out the `padding-left` and `border-left` declarations of each `.signIn` rule, the divider the Developer sign in link draws, which the scanner reads as a box. */
+export function dividerless(styles) {
+  return styles.replace(/\.signIn\s*\{[^}]*\}/g, (rule) => rule.replace(/\b(padding-left|border-left)\s*:[^;}]*;?/g, ""));
 }
