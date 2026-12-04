@@ -12,3 +12,10 @@
   status: pass
   method: "Reread both display notes against the trace REST routes, shared projection worker and focused tests. Compared the complete trace OpenAPI contract and a mocked response with 5,000 lanes."
   details: "Admit before the verified read and retain the permit through masking and fragmentation. Emit the same nested lane response iteratively."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/agent4"
+  at: "2026-12-04T18:49:37.907046Z"
+  kind: reread
+  status: pass
+  method: "Compared the ORM source and status mapping with the migration and retained the existing checked PostgreSQL TEXT columns. Checked typed signatures with mypy."
+  details: "Python-side enums decode the existing source and status values, and typed assignments reject arbitrary strings."

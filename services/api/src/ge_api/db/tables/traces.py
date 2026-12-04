@@ -7,6 +7,7 @@ from enum import StrEnum
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, Timestamp, created_at, digest_check
@@ -30,6 +31,22 @@ class TraceGroupStatus(StrEnum):
     CONVERTING = "converting"
     READY = "ready"
     FAILED = "failed"
+
+
+class _TraceEnumText[T: StrEnum](sa.TypeDecorator[T]):
+    """Load a typed trace enum from its existing checked TEXT column."""
+
+    impl = sa.Text
+    cache_ok = True
+
+    def __init__(self, enum_type: type[T]) -> None:
+        """Keep the enum class used to decode stored values."""
+        super().__init__()
+        self.enum_type = enum_type
+
+    def process_result_value(self, value: str | None, dialect: Dialect) -> T | None:
+        """Return the enum member corresponding to a stored text value."""
+        return None if value is None else self.enum_type(value)
 
 
 class TraceFolder(Base):
@@ -90,9 +107,13 @@ class TraceGroup(Base):
         nullable=False,
     )
     label: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    source: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    status: Mapped[str] = mapped_column(
-        sa.Text, nullable=False, server_default=TraceGroupStatus.UPLOADED.value
+    source: Mapped[TraceSource] = mapped_column(
+        _TraceEnumText(TraceSource), nullable=False
+    )
+    status: Mapped[TraceGroupStatus] = mapped_column(
+        _TraceEnumText(TraceGroupStatus),
+        nullable=False,
+        server_default=TraceGroupStatus.UPLOADED.value,
     )
     failure: Mapped[str | None] = mapped_column(sa.Text)
     upload_manifest_digest: Mapped[str | None] = mapped_column(sa.Text)

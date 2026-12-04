@@ -545,6 +545,25 @@ def test_folder_name_is_unique_per_owner_under_the_conflict_constraint() -> None
     assert "CONSTRAINT uq_trace_folders_owner_id_name UNIQUE (owner_id, name)" in ddl
 
 
+@pytest.mark.parametrize(
+    ("field", "stored", "expected"),
+    [
+        ("source", "codex", TraceSource.CODEX),
+        ("status", "ready", TraceGroupStatus.READY),
+    ],
+)
+def test_trace_group_enum_attributes_keep_text_storage(
+    field: str, stored: str, expected: TraceSource | TraceGroupStatus
+) -> None:
+    """Load typed enum attributes from the existing PostgreSQL TEXT columns."""
+    column_type = TraceGroup.__table__.c[field].type
+    dialect = postgresql.dialect()
+    assert column_type.compile(dialect=dialect) == "TEXT"
+    processor = column_type.result_processor(dialect, None)
+    assert processor is not None
+    assert processor(stored) is expected
+
+
 def test_lane_parent_foreign_key_rejects_other_groups() -> None:
     """A parent lane must exist under the very same trace group."""
     ddl = _sql(CreateTable(cast(sa.Table, TraceLane.__table__)))

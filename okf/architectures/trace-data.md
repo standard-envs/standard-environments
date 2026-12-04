@@ -27,6 +27,7 @@ covers:
 owner. `trace_folder_shares` grants one account read access to a folder and the
 groups and lanes it holds. `trace_groups` records the source, upload size, lane
 count and conversion status (`uploaded`, `converting`, `ready` or `failed`).
+The ORM loads the source and status as enums from the existing checked text columns.
 `trace_lanes` holds the lead and its subagents. A parent link can reference only
 a lane in the same group. At most one lead per group has no parent and depth zero.
 Trace conversion (STA-283) owns cross-row ancestry and cycle validation and
