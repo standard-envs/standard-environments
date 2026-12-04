@@ -333,11 +333,9 @@ async def test_finalize_skips_secret_refusal_only_for_trace_group() -> None:
     folder = TraceFolder(
         folder_id=FOLDER_ID, owner_id=OWNER.user_id, name="My Traces", created_at=NOW
     )
+    trace_row = _trace_session_row(owner=OWNER, folder_name="My Traces")
     trace_session = AsyncMock(spec=AsyncSession)
-    trace_session.scalar.side_effect = [
-        _trace_session_row(owner=OWNER, folder_name="My Traces"),
-        folder,
-    ]
+    trace_session.scalar.side_effect = [trace_row, folder, trace_row]
     trace_session.scalars.return_value = trace_files
 
     def assign_defaults(obj: object) -> None:
@@ -559,6 +557,7 @@ async def test_router_maps_role_and_trace_errors_for_all_upload_endpoints() -> N
                 trace_body, operator, AsyncMock(spec=AsyncSession), storage, None
             )
         assert exc.value.status_code == 404
+        assert exc.value.detail == "Trace folder not found"
 
 
 async def test_finalize_codex_group_checks_parent_thread_id_and_cleanup() -> None:
@@ -604,11 +603,9 @@ async def test_finalize_codex_group_checks_parent_thread_id_and_cleanup() -> Non
     folder = TraceFolder(
         folder_id=FOLDER_ID, owner_id=OWNER.user_id, name="Codex", created_at=NOW
     )
+    codex_row = _trace_session_row(owner=OWNER, folder_name="Codex", trace_label=None)
     session = AsyncMock(spec=AsyncSession)
-    session.scalar.side_effect = [
-        _trace_session_row(owner=OWNER, folder_name="Codex", trace_label=None),
-        folder,
-    ]
+    session.scalar.side_effect = [codex_row, folder, codex_row]
     session.scalars.return_value = valid_files
     result = await finalize(
         session, cast(ObjectStorage, storage), OWNER, SESSION_ID, key_prefix="ge-sk-"
@@ -617,6 +614,17 @@ async def test_finalize_codex_group_checks_parent_thread_id_and_cleanup() -> Non
     assert result.group.source == TraceSource.CODEX
     assert result.group.lane_count == 2
     assert result.group.label == "rollout-lead"
+
+    # Verify lock order matches delete_trace_folder: trace_folders FOR UPDATE
+    # precedes upload_sessions FOR UPDATE so concurrent deletes cannot deadlock.
+    locked_queries = [
+        _sql(call.args[0])
+        for call in session.scalar.await_args_list
+        if "FOR UPDATE" in _sql(call.args[0])
+    ]
+    assert len(locked_queries) == 2
+    assert "FROM trace_folders" in locked_queries[0]
+    assert "FROM upload_sessions" in locked_queries[1]
 
     # Orphaned Codex child rollout MUST be refused and clear staged files.
     orphan_files = [
@@ -637,10 +645,9 @@ async def test_finalize_codex_group_checks_parent_thread_id_and_cleanup() -> Non
             upload_sessions.staged_name(SESSION_ID, 1): orphan_bytes,
         }
     )
+    orphan_row = _trace_session_row(owner=OWNER, folder_name="Codex")
     orphan_session = AsyncMock(spec=AsyncSession)
-    orphan_session.scalar.return_value = _trace_session_row(
-        owner=OWNER, folder_name="Codex"
-    )
+    orphan_session.scalar.side_effect = [orphan_row, folder, orphan_row]
     orphan_session.scalars.return_value = orphan_files
     with pytest.raises(UploadRefused, match="parent_thread_id"):
         await finalize(
@@ -688,6 +695,7 @@ async def test_finalize_refuses_missing_or_unowned_folder_id_and_cleans_up() -> 
             None,
         )
     assert exc.value.status_code == 404
+    assert exc.value.detail == "Trace folder not found"
     assert storage.cleared == [f"{SESSION_ID.hex}-"]
 
 

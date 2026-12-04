@@ -34215,7 +34215,6 @@
           "folder": {
             "anyOf": [
               {
-                "maxLength": 200,
                 "minLength": 1,
                 "type": "string"
               },
@@ -34249,7 +34248,6 @@
           "label": {
             "anyOf": [
               {
-                "maxLength": 200,
                 "minLength": 1,
                 "type": "string"
               },
@@ -61887,7 +61885,7 @@
     },
     "/uploads/{session_id}/finalize": {
       "post": {
-        "description": "Verify listed digests, publish to CAS, and index a task or create a trace group.",
+        "description": "Verify digests, publish to CAS, and index a task or create a trace group.",
         "operationId": "finalizeUpload",
         "parameters": [
           {

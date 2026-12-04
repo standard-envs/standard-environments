@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
@@ -194,6 +194,24 @@ def _match_claude(sorted_paths: list[str]) -> TraceGroupLayout | None:
     )
 
 
+def _path_harness_hint(path: str) -> str | None:
+    """Identify the likely harness for a single relative path, or None if unknown."""
+    parts = _parts(path)
+    if parts[-1] == "trajectory.json":
+        return "harbor"
+    if len(parts) >= 3 and parts[0] == "projects" and parts[2] == "agent-transcripts":
+        return "cursor"
+    if parts[0] == "brain":
+        return "antigravity"
+    if parts[0] == "sessions":
+        return "codex"
+    if (len(parts) == 1 and _is_jsonl(path)) or (
+        len(parts) >= 2 and parts[1] == "subagents"
+    ):
+        return "claude-code"
+    return None
+
+
 def validate_trace_group_paths(paths: Sequence[str]) -> TraceGroupLayout:
     """Validate relative paths against the canonical trace group layout rules."""
     if not paths:
@@ -205,6 +223,12 @@ def validate_trace_group_paths(paths: Sequence[str]) -> TraceGroupLayout:
             )
     if len(set(paths)) != len(paths):
         raise TraceLayoutError("trace group lists a path more than once")
+    hints = {_path_harness_hint(path) for path in paths}
+    if len(hints - {None}) > 1:
+        raise TraceLayoutError(
+            "trace group mixes files from multiple harness layouts; upload one "
+            "harness group at a time"
+        )
     sorted_paths = sorted(paths)
     for matcher in (
         _match_harbor,
@@ -222,39 +246,45 @@ def validate_trace_group_paths(paths: Sequence[str]) -> TraceGroupLayout:
     )
 
 
-def _codex_thread_meta(content: str) -> tuple[str | None, str | None]:
+def _codex_thread_meta(lines: Iterable[str]) -> tuple[str | None, str | None]:
     """Extract `(thread_id, parent_thread_id)` from a Codex rollout's `session_meta`."""
-    for line in content.splitlines()[:100]:
-        if not line.strip():
-            continue
-        try:
-            record = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(record, dict) or record.get("type") != "session_meta":
-            continue
-        payload = record.get("payload")
-        if not isinstance(payload, dict):
-            continue
-        thread_id = payload.get("id")
-        parent_id = payload.get("parent_thread_id")
-        if not isinstance(parent_id, str) or not parent_id:
-            source = payload.get("source")
-            if isinstance(source, dict):
-                subagent = source.get("subagent")
-                if isinstance(subagent, dict):
-                    spawn = subagent.get("thread_spawn")
-                    if isinstance(spawn, dict):
-                        parent_id = spawn.get("parent_thread_id")
-        return (
-            str(thread_id) if isinstance(thread_id, str) and thread_id else None,
-            str(parent_id) if isinstance(parent_id, str) and parent_id else None,
-        )
+    it = iter(lines)
+    try:
+        for line in it:
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(record, dict) or record.get("type") != "session_meta":
+                continue
+            payload = record.get("payload")
+            if not isinstance(payload, dict):
+                continue
+            thread_id = payload.get("id")
+            parent_id = payload.get("parent_thread_id")
+            if not isinstance(parent_id, str) or not parent_id:
+                source = payload.get("source")
+                if isinstance(source, dict):
+                    subagent = source.get("subagent")
+                    if isinstance(subagent, dict):
+                        spawn = subagent.get("thread_spawn")
+                        if isinstance(spawn, dict):
+                            parent_id = spawn.get("parent_thread_id")
+            return (
+                str(thread_id) if isinstance(thread_id, str) and thread_id else None,
+                str(parent_id) if isinstance(parent_id, str) and parent_id else None,
+            )
+    finally:
+        close = getattr(it, "close", None)
+        if callable(close):
+            close()
     return None, None
 
 
 def validate_trace_group_links(
-    layout: TraceGroupLayout, read_text: Callable[[str], str]
+    layout: TraceGroupLayout, open_lines: Callable[[str], Iterable[str]]
 ) -> TraceGroupLayout:
     """Verify Codex multi-rollout groups chain every `parent_thread_id` to one lead."""
     if layout.source != "codex" or layout.lane_count <= 1:
@@ -263,7 +293,7 @@ def validate_trace_group_links(
     meta: dict[str, tuple[str, str | None]] = {}
     by_thread: dict[str, str] = {}
     for path in all_paths:
-        thread_id, parent_id = _codex_thread_meta(read_text(path))
+        thread_id, parent_id = _codex_thread_meta(open_lines(path))
         if thread_id is None:
             raise TraceLayoutError(
                 f"Codex rollout {path} is missing session_meta payload.id"

@@ -2411,11 +2411,11 @@ class UploadSessionCreate(BaseModel):
     #: The `org/name` being pushed; only the caller's versions of it skip files.
     task: str | None = Field(default=None, max_length=512)
     #: Target trace folder name for `kind='trace_group'` (created if missing).
-    folder: str | None = Field(default=None, min_length=1, max_length=200)
+    folder: str | None = Field(default=None, min_length=1)
     #: Target owned trace folder id for `kind='trace_group'` (owner-only).
     folder_id: UUID | None = None
     #: Optional display label for the finalized `TraceGroup`.
-    label: str | None = Field(default=None, min_length=1, max_length=200)
+    label: str | None = Field(default=None, min_length=1)
     # Review finding (STA-349, cap files or pre-parse body) shown invalid:
     # STA-349 removes the undated schema bound under Code rule 12; a new
     # pre-parse cap needs a dated incident, while open_session still enforces

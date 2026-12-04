@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
     Task,
+    TraceFolder,
     TraceGroup,
     TraceGroupStatus,
     TraceSource,
@@ -470,6 +471,21 @@ async def keeping_active(
         yield chunk
 
 
+async def _lock_trace_folder_for_finalize(
+    session: AsyncSession, principal: Principal, peek: UploadSession
+) -> TraceFolder:
+    """Lock the target folder before the session row to match folder deletion order."""
+    if peek.folder_id is not None:
+        return await trace_service.require_owned_folder(
+            session, principal, peek.folder_id
+        )
+    if peek.folder_name is not None:
+        return await trace_service.get_or_create_trace_folder(
+            session, principal, peek.folder_name
+        )
+    raise trace_service.TraceNotFound("trace folder not found")
+
+
 async def finalize(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -479,15 +495,40 @@ async def finalize(
     key_prefix: str,
 ) -> IngestResult | TraceUploadResult:
     """Verify and publish listed files, then index a task or create a trace group."""
-    row = await _owned_session(session, principal, session_id)
-    is_trace = row.kind == UploadSessionKind.TRACE_GROUP
-    if row.finalized_at is not None:
+    peek = await session.scalar(
+        sa.select(UploadSession).where(
+            UploadSession.session_id == session_id,
+            UploadSession.owner_id == principal.user_id,
+            UploadSession.expires_at > datetime.now(UTC),
+        )
+    )
+    if peek is None:
+        raise UploadSessionNotFound(
+            f"no open upload {session_id}: it expired or a newer push replaced it"
+        )
+    _require_kind_access(principal, peek.kind)
+    is_trace = peek.kind == UploadSessionKind.TRACE_GROUP
+    if peek.finalized_at is not None:
+        row = await _owned_session(session, principal, session_id)
         if is_trace:
             return await _finalized_trace_group(session, row)
         return await _indexed(session, row)
     try:
+        folder: TraceFolder | None = None
         if is_trace:
-            return await _finalize_trace_group(session, storage, principal, row)
+            # Lock trace_folders before upload_sessions so delete_trace_folder
+            # (folder lock -> FK SET NULL on upload_sessions) cannot deadlock.
+            folder = await _lock_trace_folder_for_finalize(session, principal, peek)
+        row = await _owned_session(session, principal, session_id)
+        if row.finalized_at is not None:
+            if is_trace:
+                return await _finalized_trace_group(session, row)
+            return await _indexed(session, row)
+        if is_trace:
+            assert folder is not None
+            return await _finalize_trace_group(
+                session, storage, principal, row, folder=folder
+            )
         return await _finalize(session, storage, principal, row, key_prefix)
     except (
         UploadRefused,
@@ -547,8 +588,11 @@ async def _finalize_trace_group(
     storage: ObjectStorage,
     principal: Principal,
     row: UploadSession,
+    *,
+    folder: TraceFolder,
 ) -> TraceUploadResult:
     """Verify and publish a trace_group upload to CAS and create its uploaded row."""
+    del principal
     files = list(
         await session.scalars(
             sa.select(UploadSessionFile)
@@ -593,15 +637,18 @@ async def _finalize_trace_group(
     if layout.source == TraceSource.CODEX.value and layout.lane_count > 1:
         by_path = {file.path: file for file in files}
 
-        def _read_codex_head(path: str) -> str:
-            """Read the opening bytes of a verified Codex rollout for thread meta."""
+        def _open_codex_lines(path: str) -> Iterator[str]:
+            """Stream UTF-8 lines from a verified Codex rollout in CAS."""
             file = by_path[path]
-            with storage.open_reader(file.digest, expected_size=file.size) as reader:
-                return reader.read(_SMALL_FILE_BYTES).decode("utf-8", errors="replace")
+            with (
+                storage.open_reader(file.digest, expected_size=file.size) as raw,
+                io.TextIOWrapper(raw, encoding="utf-8", errors="replace") as text,
+            ):
+                yield from text
 
         try:
             layout = await asyncio.to_thread(
-                validate_trace_group_links, layout, _read_codex_head
+                validate_trace_group_links, layout, _open_codex_lines
             )
         except TraceLayoutError as exc:
             raise UploadRefused(str(exc)) from exc
@@ -609,16 +656,6 @@ async def _finalize_trace_group(
     manifest = await storage.put_bytes(
         encode_layer_manifest(entries), content_type=CONTENT_TYPE
     )
-    if row.folder_id is not None:
-        folder = await trace_service.require_owned_folder(
-            session, principal, row.folder_id
-        )
-    elif row.folder_name is not None:
-        folder = await trace_service.get_or_create_trace_folder(
-            session, principal, row.folder_name
-        )
-    else:
-        raise trace_service.TraceNotFound("trace folder not found")
     now = datetime.now(UTC)
     group = TraceGroup(
         group_id=uuid4(),

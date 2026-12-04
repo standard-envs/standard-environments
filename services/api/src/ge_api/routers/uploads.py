@@ -77,8 +77,12 @@ def _session_errors() -> Iterator[None]:
         yield
     except UploadForbidden as exc:
         raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
-    except (UploadSessionNotFound, trace_service.TraceNotFound) as exc:
+    except UploadSessionNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    except trace_service.TraceNotFound as exc:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, str(exc) or "Trace folder not found"
+        ) from exc
     except UploadSessionLimit as exc:
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,

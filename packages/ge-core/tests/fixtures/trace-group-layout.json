@@ -1,7 +1,7 @@
 {
   "version": 1,
   "source": "trace-to-skill group_layout via subagent_sources; an app copy names the plugin commit it mirrors",
-  "plugin_commit": "c5619bf472acc0629089eb5c1286152a8b72dc20",
+  "plugin_commit": "b73901d79a2e5b732d271f05cb8d842569233916",
   "groups": {
     "claude": [
       "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jsonl",

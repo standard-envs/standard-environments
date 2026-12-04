@@ -82,7 +82,7 @@ def test_single_file_leads_for_multi_lane_sources_are_accepted() -> None:
         ),
         (["trajectory.json"], "Harbor"),
         (["trial/trajectory.json", "other/trajectory.json"], "Harbor"),
-        (["trial/trajectory.json", "lead.jsonl"], "Harbor"),
+        (["trial/trajectory.json", "lead.jsonl"], "mixes files from multiple harness"),
     ],
 )
 def test_invalid_layouts_are_refused_with_specific_reason(
@@ -101,36 +101,46 @@ def test_codex_group_requires_parent_thread_id_chain_to_lead() -> None:
         "sessions/2026/12/04/rollout-grandchild.jsonl",
     ]
     layout = validate_trace_group_paths(paths)
+    # Include >100 leading blank lines to verify no arbitrary line-count cap exists.
     contents = {
-        paths[0]: json.dumps({"type": "session_meta", "payload": {"id": "t-lead"}}),
-        paths[1]: json.dumps(
-            {
-                "type": "session_meta",
-                "payload": {"id": "t-child", "parent_thread_id": "t-lead"},
-            }
-        ),
-        paths[2]: json.dumps(
-            {
-                "type": "session_meta",
-                "payload": {
-                    "id": "t-grand",
-                    "source": {
-                        "subagent": {"thread_spawn": {"parent_thread_id": "t-child"}}
+        paths[0]: ["\n"] * 120
+        + [json.dumps({"type": "session_meta", "payload": {"id": "t-lead"}})],
+        paths[1]: [
+            json.dumps(
+                {
+                    "type": "session_meta",
+                    "payload": {"id": "t-child", "parent_thread_id": "t-lead"},
+                }
+            )
+        ],
+        paths[2]: [
+            json.dumps(
+                {
+                    "type": "session_meta",
+                    "payload": {
+                        "id": "t-grand",
+                        "source": {
+                            "subagent": {
+                                "thread_spawn": {"parent_thread_id": "t-child"}
+                            }
+                        },
                     },
-                },
-            }
-        ),
+                }
+            )
+        ],
     }
     linked = validate_trace_group_links(layout, contents.__getitem__)
     assert linked.lead_path == paths[0]
     assert linked.lane_count == 3
 
     orphan_contents = dict(contents)
-    orphan_contents[paths[2]] = json.dumps(
-        {
-            "type": "session_meta",
-            "payload": {"id": "t-orphan", "parent_thread_id": "t-unknown"},
-        }
-    )
+    orphan_contents[paths[2]] = [
+        json.dumps(
+            {
+                "type": "session_meta",
+                "payload": {"id": "t-orphan", "parent_thread_id": "t-unknown"},
+            }
+        )
+    ]
     with pytest.raises(TraceLayoutError, match="parent_thread_id"):
         validate_trace_group_links(layout, orphan_contents.__getitem__)
