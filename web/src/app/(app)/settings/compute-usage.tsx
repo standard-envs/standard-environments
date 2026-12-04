@@ -35,6 +35,7 @@ import {
   useUsageUsers,
 } from "@/data/compute-usage-hooks";
 import { usePersonNames } from "@/data/person-names-hooks";
+import { UsageClockProvider } from "@/data/usage-clock";
 
 const KINDS = ["estimate", "billed", "allocated"] as const;
 
@@ -63,8 +64,13 @@ function useDrill() {
   };
 }
 
-/** The owner's compute usage books: per-user months, lines and gap, accuracy, attempts. */
+/** The owner's compute usage books, under one page boundary clock. */
 export function ComputeUsage() {
+  return <UsageClockProvider><ComputeUsagePage /></UsageClockProvider>;
+}
+
+/** The books: per-user months, lines and gap, accuracy, attempts. */
+function ComputeUsagePage() {
   const drill = useDrill();
   const months = useUsageMonths();
   const listed = months.data?.months ?? [];

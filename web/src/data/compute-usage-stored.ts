@@ -125,11 +125,17 @@ function billMonth(at: number): string {
   return `${part("year")}-${part("month")}`;
 }
 
-/** When the bill day's next month starts after *now*: its 1st is midnight at 07:00 or 08:00 UTC. */
+/** The start of *month* in *year* on the bill day's calendar, as 07:00 or 08:00 UTC. */
+function billMonthStart(year: number, month: number): number {
+  const key = `${year}-${String(month).padStart(2, "0")}`;
+  const pdt = Date.UTC(year, month - 1, 1, 7);
+  return billMonth(pdt) === key ? pdt : Date.UTC(year, month - 1, 1, 8);
+}
+
+/** When the bill day's next month starts after *now*. */
 function nextBillMonth(now: number): number {
   const [year, month] = billMonth(now).split("-").map(Number);
-  const pdt = Date.UTC(year, month, 1, 7);
-  return billMonth(pdt) !== billMonth(pdt - 1) ? pdt : Date.UTC(year, month, 1, 8);
+  return month === 12 ? billMonthStart(year + 1, 1) : billMonthStart(year, month + 1);
 }
 
 /** The next instant the stored books read differently: a month ends or a markup starts. */
@@ -140,6 +146,19 @@ export function nextUsageBoundary(rows: readonly StoredMarkup[], now: number): n
     if (row.effectiveFrom > today) next = Math.min(next, Date.parse(`${row.effectiveFrom}T00:00:00Z`));
   }
   return next;
+}
+
+/** When the bill day's current month started. */
+function lastBillMonth(now: number): number {
+  const [year, month] = billMonth(now).split("-").map(Number);
+  return billMonthStart(year, month);
+}
+
+/** The latest instant the stored books changed: this bill month's start or the current markup's start. */
+export function lastUsageBoundary(rows: readonly StoredMarkup[], now: number): number {
+  const markup = currentMarkup(rows, now);
+  const bill = lastBillMonth(now);
+  return markup ? Math.max(bill, Date.parse(`${markup.effectiveFrom}T00:00:00Z`)) : bill;
 }
 
 /** The markup row as the REST routes send it. */
