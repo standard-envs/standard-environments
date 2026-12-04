@@ -145,22 +145,24 @@ function identName(text) {
   return text.replace(new RegExp(ESCAPE.source, "gi"), /** Decodes one escape. */ (_, hex, char) => decoded(hex, char)).toLowerCase();
 }
 
-/** Lists the names a declaration's value can use as counter styles: each name outside its strings, except the first argument of
- * `counter()` or `counters()`, which names the counter itself, so `counter(item)` uses `decimal` and not a style named `item`. */
+/** Lists the names a declaration's value can use as counter styles: each name outside its strings except a function's own name and the
+ * first argument of `counter()` or `counters()`, which names the counter, so `counter(item)` uses `decimal` and not `item` or `counter`. */
 function styleNames(value) {
-  return unquoted(value).replace(new RegExp(String.raw`(counters?\(\s*)${IDENT}`, "g"), "$1").match(new RegExp(IDENT, "g")) ?? [];
+  const bare = unquoted(value).replace(new RegExp(String.raw`(counters?\(\s*)${IDENT}`, "g"), "$1");
+  return [...bare.matchAll(new RegExp(String.raw`(${IDENT})(\()?`, "g"))].filter(/** Drops a function's name. */ ([, , call]) => !call).map(/** Reads the name. */ ([, name]) => name);
 }
 
 /** A symbol in a counter-style descriptor: a string, or a run of other text up to a space or comma. */
 const SYMBOL = /"(?:[^"\\]|\\[\s\S])*"?|'(?:[^'\\]|\\[\s\S])*'?|[^\s,"']+/g;
 
-/** Lists the text each symbol in a counter-style descriptor draws, each string decoded; `declarations()` has decoded the rest. */
+/** Lists the lowercase text each symbol in a counter-style descriptor draws, each string decoded, so `"\48 arbor"` reads
+ * `harbor`; `declarations()` has decoded and lowercased the rest. */
 function symbolTexts(value) {
-  return (value.match(SYMBOL) ?? []).map(/** Reads one symbol's text. */ (symbol) => (/^["']/.test(symbol) ? shownText(symbol) : symbol));
+  return (value.match(SYMBOL) ?? []).map(/** Reads one symbol's text. */ (symbol) => (/^["']/.test(symbol) ? shownText(symbol).toLowerCase() : symbol));
 }
 
-/** Tells whether `word` shows inside some run of `texts` joined in any order, each used any number of times; `declarations()` has
- * lowercased both. */
+/** Tells whether `word` shows inside some run of `texts` joined in any order, each used any number of times; `word` and `texts` are
+ * lowercase, as `symbolTexts()` gives them. */
 function joins(texts, word) {
   if (texts.some(/** Tells whether one text holds the word. */ (part) => part.includes(word))) return true;
   // `ends` holds each length `i` such that some run of texts can end with the word's first `i` characters.
@@ -177,8 +179,8 @@ function joins(texts, word) {
 
 /** Splits a rule body into `[property, value]` pairs, lowercased, with comments dropped, escapes outside quotes decoded and `!important` cut. */
 export function declarations(body) {
-  // A `;` ends a declaration only outside quotes and blocks, so `content: "a;b"`, `url(data:...;base64,...)` and a custom property's
-  // `{ a; b }` stay whole, and `/*` opens a comment only outside quotes, so `content: "/* x */"` stays whole too.
+  // A `;` ends a declaration only outside quotes, blocks and unquoted `url()` tokens, so `content: "a;b"`, `url(data:...;base64,...)`,
+  // `url(x{y)` and a custom property's `{ a; b }` stay whole. `/*` opens a comment only outside quotes, so `"/* x */"` stays whole too.
   const texts = [""];
   let depth = 0;
   let quote = "";
@@ -196,6 +198,14 @@ export function declarations(body) {
     if (escape) {
       texts[texts.length - 1] += decoded(escape[1], escape[2]);
       i += escape[0].length - 1;
+      continue;
+    }
+    // An unquoted `url()` is one token, so a bracket or brace inside it is text and opens no block.
+    BARE_URL.lastIndex = i;
+    if (!quote && BARE_URL.test(body)) {
+      const end = quotedEnd(body, i);
+      texts[texts.length - 1] += body.slice(i, end + 1);
+      i = end;
       continue;
     }
     if (char === ";" && !depth && !quote) texts.push("");
