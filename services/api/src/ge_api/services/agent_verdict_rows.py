@@ -316,6 +316,9 @@ class VerdictRow:
     harness: str
     position: int
     verdict: dict[str, Any]
+    # Review (#3433, "no reader observes the flag"), shown invalid: by ruling Q3 the
+    # reader is STA-228's Zero query over these rows; until then `GET /agents` keeps
+    # queuing the re-probe itself, so nothing waits on this flag.
     reprobe_due: bool = False
 
 
