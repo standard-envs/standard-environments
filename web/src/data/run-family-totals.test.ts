@@ -73,6 +73,7 @@ describe("familyTotals", () => {
   });
 
   it("holds every ladder step up to the attempts, powers and fives included", () => {
+    /** A distinct trial id for the `n`th attempt. */
     const trial = (n: number) => `44444444-4444-4444-8444-${String(n).padStart(12, "0")}`;
     const outcomes = Object.fromEntries(Array.from({ length: 8 }, (_, index) => [trial(index), outcome(index < 5)]));
     const total = familyTotals([row(1, { outcomes })]).totals.get(`${TASK} ${DIGEST}`);
@@ -142,6 +143,11 @@ describe("familyTotals", () => {
       [TRIALS[0]]: { configuration: DIGEST, eligible: true, graded: false, solved: null, reward: null, grades: [] },
     } })]);
     expect(totals.get(`${TASK} ${DIGEST}`)).toMatchObject({ trialCount: 1, gradedCount: 0, successCount: 0, passAtK: {} });
+  });
+
+  it("refuses an outcome body this bundle cannot parse instead of counting it partially", () => {
+    expect(() => familyTotals([row(1, { outcomes: { [TRIALS[0]]: { ...outcome(true), reward: "high" } } })]))
+      .toThrow("unparseable family outcome");
   });
 
   it("skips an ineligible outcome in the totals but keeps its grade count", () => {

@@ -59,7 +59,8 @@ function outcomesOf(row: ZeroRunRow): Map<string, Collected> {
   const add = (trialId: string, raw: unknown) => {
     const parsed = outcomeSchema.safeParse(raw);
     const seen = merged.get(trialId);
-    if (!parsed.success) return;
+    // A body this bundle cannot parse fails the fold, so the caller reads REST rather than partial totals.
+    if (!parsed.success) throw new Error("unparseable family outcome");
     const full = typeof raw === "object" && raw !== null && Object.keys(raw).some((key) => key !== "grades");
     const grades = new Set([...(seen?.grades ?? []), ...parsed.data.grades]);
     // A part a key opens for its grades alone carries no outcome; a body that arrives later is the trial's.
