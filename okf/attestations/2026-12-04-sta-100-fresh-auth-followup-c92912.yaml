@@ -3,5 +3,5 @@
   at: "2026-12-04T19:28:16.479330Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: only wording inside existing seeded paragraphs (custom-benchmarks-return-runs-p and settings-admin-p) changed; schema, targets, and docs-authoring mechanics are unchanged. Not re-read."
+  method: "Dependency-only: searched okf/architectures/docs-authoring.md for custom-benchmarks, settings-admin, admin_fresh_auth, reauthentication_required, return-runs, and freshness (only line 128 matched unrelated settings-admin-compute-usage-amounts-p); only wording in custom-benchmarks-return-runs-p and settings-admin-p changed, so docs-authoring.md was not re-read."
   details: "STA-100 follow-up wording updates in custom-benchmarks.json and settings-admin.json."
