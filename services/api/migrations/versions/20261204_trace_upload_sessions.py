@@ -12,7 +12,11 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    """Add trace_group columns, FKs, and kind constraints to upload_sessions."""
+    """Add trace_group upload columns, lead_path, and non-blocking constraints."""
+    op.add_column(
+        "trace_groups",
+        sa.Column("lead_path", sa.Text(), nullable=True),
+    )
     op.add_column(
         "upload_sessions",
         sa.Column(
@@ -45,6 +49,7 @@ def upgrade() -> None:
         ["folder_id"],
         ["folder_id"],
         ondelete="SET NULL",
+        postgresql_not_valid=True,
     )
     op.create_foreign_key(
         op.f("fk_upload_sessions_trace_group_id"),
@@ -53,11 +58,13 @@ def upgrade() -> None:
         ["trace_group_id"],
         ["group_id"],
         ondelete="SET NULL",
+        postgresql_not_valid=True,
     )
     op.create_check_constraint(
         op.f("ck_upload_sessions_kind_allowed"),
         "upload_sessions",
         "kind IN ('task', 'trace_group')",
+        postgresql_not_valid=True,
     )
     op.create_check_constraint(
         op.f("ck_upload_sessions_trace_fields_match_kind"),
@@ -66,7 +73,17 @@ def upgrade() -> None:
         "AND trace_label IS NULL AND trace_group_id IS NULL) OR "
         "(kind = 'trace_group' AND task_name IS NULL AND task_id IS NULL "
         "AND NOT (folder_name IS NOT NULL AND folder_id IS NOT NULL))",
+        postgresql_not_valid=True,
     )
+    # Commit NOT VALID adds first so VALIDATE runs under SHARE UPDATE EXCLUSIVE.
+    with op.get_context().autocommit_block():
+        for name in (
+            "fk_upload_sessions_folder_id",
+            "fk_upload_sessions_trace_group_id",
+            "ck_upload_sessions_kind_allowed",
+            "ck_upload_sessions_trace_fields_match_kind",
+        ):
+            op.execute(f"ALTER TABLE upload_sessions VALIDATE CONSTRAINT {name}")
 
 
 def downgrade() -> None:
@@ -96,3 +113,4 @@ def downgrade() -> None:
     op.drop_column("upload_sessions", "folder_id")
     op.drop_column("upload_sessions", "folder_name")
     op.drop_column("upload_sessions", "kind")
+    op.drop_column("trace_groups", "lead_path")

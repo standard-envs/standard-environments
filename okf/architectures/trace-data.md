@@ -94,11 +94,13 @@ sizes and SHA-256 digests and publishes the files and layer manifest to CAS,
 skipping credential-shape refusal per D4 (conversion masks before storage and
 display), whereas `kind: "task"` keeps `member_scan` and
 `check_upload_secrets`. Finalize inserts a `trace_groups` row with
-`status='uploaded'` and `upload_manifest_digest` (never returned on
-`TraceGroupRead`), waking conversion once through `dispatch_wakes()`
-(`TraceGroup: frozenset({"status"})` in `db/session.py`) with no duplicate
-`pg_notify` trigger. Repeat finalize returns HTTP 200 with the same
-`TraceGroupRead`.
+`status='uploaded'`, `upload_manifest_digest`, and `lead_path` (neither field
+is returned on `TraceGroupRead`; `lead_path` preserves uploader lead order for
+multi-file Antigravity groups across sorted CAS manifests), and registers the
+single wake path in `dispatch_wakes()` (`TraceGroup: frozenset({"status"})` in
+`db/session.py`) with no duplicate `pg_notify` trigger so the conversion worker
+(STA-283, step 5 of STA-172) consumes uploaded groups without polling. Repeat
+finalize returns HTTP 200 with the same `TraceGroupRead`.
 
 ## Retention
 

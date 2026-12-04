@@ -52,6 +52,14 @@ def test_single_file_leads_for_multi_lane_sources_are_accepted() -> None:
         assert layout.source == _SOURCE_BY_FIXTURE_KEY[key]
         assert layout.lane_count == 1
         assert layout.lane_paths == ()
+    dotfile_claude = validate_trace_group_paths([".session.jsonl"])
+    assert dotfile_claude.source == "claude-code"
+    sessions_claude = validate_trace_group_paths(
+        ["sessions.jsonl", "sessions/subagents/agent.jsonl"]
+    )
+    assert sessions_claude.source == "claude-code"
+    assert sessions_claude.lead_path == "sessions.jsonl"
+    assert sessions_claude.lane_paths == ("sessions/subagents/agent.jsonl",)
 
 
 @pytest.mark.parametrize(
@@ -59,6 +67,7 @@ def test_single_file_leads_for_multi_lane_sources_are_accepted() -> None:
     [
         ([], "at least one file"),
         (["task.toml"], "unsupported trace group layout"),
+        ([".jsonl"], "unsupported trace group layout"),
         (["../escape.jsonl"], "clean relative path"),
         (["/abs/path.jsonl"], "clean relative path"),
         (["lead/subagents/a.jsonl"], "exactly one lead"),
@@ -87,6 +96,10 @@ def test_single_file_leads_for_multi_lane_sources_are_accepted() -> None:
         (["trajectory.json"], "Harbor"),
         (["trial/trajectory.json", "other/trajectory.json"], "Harbor"),
         (["trial/trajectory.json", "lead.jsonl"], "mixes files from multiple harness"),
+        (
+            ["sessions.jsonl", "sessions/2026/12/04/rollout-a.jsonl"],
+            "mixes files from multiple harness",
+        ),
     ],
 )
 def test_invalid_layouts_are_refused_with_specific_reason(
@@ -171,3 +184,45 @@ def test_codex_group_refuses_oversized_metadata_line() -> None:
     }
     with pytest.raises(TraceLayoutError, match="limit"):
         validate_trace_group_links(layout, contents.__getitem__)
+
+
+def test_codex_group_rejects_deep_json_nesting_and_malformed_spawn_parent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Excess JSON depth and non-string spawn parents raise `TraceLayoutError`."""
+    paths = [
+        "sessions/2026/12/04/rollout-lead.jsonl",
+        "sessions/2026/12/04/rollout-child.jsonl",
+    ]
+    layout = validate_trace_group_paths(paths)
+    child_ok = json.dumps(
+        {
+            "type": "session_meta",
+            "payload": {"id": "t-child", "parent_thread_id": "t-lead"},
+        }
+    )
+
+    def _raise_recursion(_raw: str) -> object:
+        """Simulate a JSON decoder depth failure regardless of Python version."""
+        raise RecursionError("maximum recursion depth exceeded")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(json, "loads", _raise_recursion)
+        with pytest.raises(TraceLayoutError, match="nesting limit"):
+            validate_trace_group_links(
+                layout, {paths[0]: ["[]"], paths[1]: [child_ok]}.__getitem__
+            )
+
+    malformed_spawn = json.dumps(
+        {
+            "type": "session_meta",
+            "payload": {
+                "id": "t-lead",
+                "source": {"subagent": {"thread_spawn": {"parent_thread_id": 123}}},
+            },
+        }
+    )
+    with pytest.raises(TraceLayoutError, match="invalid parent_thread_id"):
+        validate_trace_group_links(
+            layout, {paths[0]: [malformed_spawn], paths[1]: [child_ok]}.__getitem__
+        )

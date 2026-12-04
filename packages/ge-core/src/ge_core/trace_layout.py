@@ -33,8 +33,8 @@ def _parts(path: str) -> tuple[str, ...]:
 
 
 def _is_jsonl(filename: str) -> bool:
-    """Return True when *filename* is a non-empty `.jsonl` file name."""
-    return filename.endswith(".jsonl") and len(PurePosixPath(filename).stem) > 0
+    """Return True when *filename* has at least one character before `.jsonl`."""
+    return filename.endswith(".jsonl") and len(filename) > len(".jsonl")
 
 
 def _is_clean_relative(path: str) -> bool:
@@ -139,7 +139,11 @@ def _match_antigravity(ordered_paths: list[str]) -> TraceGroupLayout | None:
 
 def _match_codex(sorted_paths: list[str]) -> TraceGroupLayout | None:
     """Match Codex layout: `sessions/<YYYY>/<MM>/<DD>/<rollout>.jsonl`."""
-    if not any(_parts(p)[0] == "sessions" for p in sorted_paths):
+    if not any(
+        _parts(p)[0] == "sessions"
+        and not (len(_parts(p)) >= 2 and _parts(p)[1] == "subagents")
+        for p in sorted_paths
+    ):
         return None
     for path in sorted_paths:
         parts = _parts(path)
@@ -214,12 +218,12 @@ def _path_harness_hint(path: str) -> str | None:
         return "cursor"
     if parts[0] == "brain":
         return "antigravity"
-    if parts[0] == "sessions":
-        return "codex"
     if (len(parts) == 1 and _is_jsonl(path)) or (
         len(parts) >= 2 and parts[1] == "subagents"
     ):
         return "claude-code"
+    if parts[0] == "sessions":
+        return "codex"
     return None
 
 
@@ -271,6 +275,10 @@ def _codex_thread_meta(lines: Iterable[str]) -> tuple[str | None, str | None]:
                 continue
             try:
                 record = json.loads(line)
+            except RecursionError as exc:
+                raise TraceLayoutError(
+                    "Codex rollout JSON exceeds nesting limit"
+                ) from exc
             except ValueError:
                 continue
             if not isinstance(record, dict) or record.get("type") != "session_meta":
@@ -279,18 +287,35 @@ def _codex_thread_meta(lines: Iterable[str]) -> tuple[str | None, str | None]:
             if not isinstance(payload, dict):
                 continue
             thread_id = payload.get("id")
-            parent_id = payload.get("parent_thread_id")
-            if not isinstance(parent_id, str) or not parent_id:
+            parent_id: object = None
+            if (
+                "parent_thread_id" in payload
+                and payload["parent_thread_id"] is not None
+            ):
+                raw_parent = payload["parent_thread_id"]
+                if not isinstance(raw_parent, str) or not raw_parent:
+                    raise TraceLayoutError("Codex rollout has invalid parent_thread_id")
+                parent_id = raw_parent
+            else:
                 source = payload.get("source")
                 if isinstance(source, dict):
                     subagent = source.get("subagent")
                     if isinstance(subagent, dict):
                         spawn = subagent.get("thread_spawn")
-                        if isinstance(spawn, dict):
-                            parent_id = spawn.get("parent_thread_id")
+                        if (
+                            isinstance(spawn, dict)
+                            and "parent_thread_id" in spawn
+                            and spawn["parent_thread_id"] is not None
+                        ):
+                            raw_parent = spawn["parent_thread_id"]
+                            if not isinstance(raw_parent, str) or not raw_parent:
+                                raise TraceLayoutError(
+                                    "Codex rollout has invalid parent_thread_id"
+                                )
+                            parent_id = raw_parent
             return (
                 str(thread_id) if isinstance(thread_id, str) and thread_id else None,
-                str(parent_id) if isinstance(parent_id, str) and parent_id else None,
+                parent_id if isinstance(parent_id, str) else None,
             )
     finally:
         close = getattr(it, "close", None)

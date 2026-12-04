@@ -704,6 +704,7 @@ async def _finalize_trace_group(
         status=TraceGroupStatus.UPLOADED.value,
         failure=None,
         upload_manifest_digest=manifest.digest,
+        lead_path=layout.lead_path,
         uploaded_at=now,
         byte_count=sum(file.size for file in files),
         lane_count=layout.lane_count,

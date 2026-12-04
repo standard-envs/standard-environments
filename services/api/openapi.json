@@ -34193,7 +34193,7 @@
       },
       "UploadSessionCreate": {
         "additionalProperties": false,
-        "description": "A task or trace-group file list, sent ahead of its bytes.",
+        "description": "A task or trace-group file list, sent ahead of its bytes.\n\nWhen `kind` is `'trace_group'`, exactly one of `folder` or `folder_id` is required\nand `task`/`allow` are forbidden; omit `kind` or pass `'task'` for task uploads.",
         "properties": {
           "allow": {
             "items": {

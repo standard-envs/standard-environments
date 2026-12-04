@@ -117,6 +117,7 @@ class TraceGroup(Base):
     )
     failure: Mapped[str | None] = mapped_column(sa.Text)
     upload_manifest_digest: Mapped[str | None] = mapped_column(sa.Text)
+    lead_path: Mapped[str | None] = mapped_column(sa.Text)
     uploaded_at: Mapped[datetime] = created_at()
     byte_count: Mapped[int] = mapped_column(
         sa.BigInteger, nullable=False, server_default=sa.text("0")

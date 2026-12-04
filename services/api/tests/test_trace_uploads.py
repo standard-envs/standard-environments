@@ -424,7 +424,7 @@ def test_dispatch_wakes_registers_trace_group_status() -> None:
 
 
 def test_upload_session_create_validates_kind_and_folder_exclusivity() -> None:
-    """`trace_group` requires one of `folder` or `folder_id` and forbids `task`."""
+    """`trace_group` requires folder XOR folder_id, rejects NULs, and forbids task."""
     ref = _file_ref("trajectory.json", b"{}")
     with pytest.raises(ValidationError):
         UploadSessionCreate(kind="trace_group", files=[ref])
@@ -438,6 +438,12 @@ def test_upload_session_create_validates_kind_and_folder_exclusivity() -> None:
         )
     with pytest.raises(ValidationError):
         UploadSessionCreate(kind="task", folder="A", files=[ref])
+    with pytest.raises(ValidationError, match="NUL"):
+        UploadSessionCreate(kind="trace_group", folder="bad\x00name", files=[ref])
+    with pytest.raises(ValidationError, match="NUL"):
+        UploadSessionCreate(
+            kind="trace_group", folder="Ok", label="bad\x00label", files=[ref]
+        )
 
 
 async def test_open_trace_session_for_lab_user_marks_all_files_needed() -> None:
@@ -495,12 +501,26 @@ def test_upload_session_ddl_and_migration_chain_on_sta_280() -> None:
     fake_op.add_column.side_effect = lambda t, c: actions.append(
         ("add_column", (t, c.name))
     )
-    fake_op.create_check_constraint.side_effect = lambda n, t, cond: actions.append(
-        ("check", (n, t, cond))
+    fake_op.create_check_constraint.side_effect = lambda n, t, cond, **kw: (
+        actions.append(("check", (n, t, cond, kw.get("postgresql_not_valid"))))
     )
     fake_op.create_foreign_key.side_effect = lambda n, s, r, lc, rc, **kw: (
-        actions.append(("fk", (n, s, r, tuple(lc), tuple(rc), kw.get("ondelete"))))
+        actions.append(
+            (
+                "fk",
+                (
+                    n,
+                    s,
+                    r,
+                    tuple(lc),
+                    tuple(rc),
+                    kw.get("ondelete"),
+                    kw.get("postgresql_not_valid"),
+                ),
+            )
+        )
     )
+    fake_op.execute.side_effect = lambda sql: actions.append(("execute", (str(sql),)))
     fake_op.drop_constraint.side_effect = lambda n, t, **_kw: actions.append(
         ("drop_constraint", (n, t))
     )
@@ -512,16 +532,17 @@ def test_upload_session_ddl_and_migration_chain_on_sta_280() -> None:
         module.downgrade()
     added = [args for kind, args in actions if kind == "add_column"]
     assert added == [
+        ("trace_groups", "lead_path"),
         ("upload_sessions", "kind"),
         ("upload_sessions", "folder_name"),
         ("upload_sessions", "folder_id"),
         ("upload_sessions", "trace_label"),
         ("upload_sessions", "trace_group_id"),
     ]
-    checks = [args[0] for kind, args in actions if kind == "check"]
+    checks = [(args[0], args[3]) for kind, args in actions if kind == "check"]
     assert checks == [
-        "ck_upload_sessions_kind_allowed",
-        "ck_upload_sessions_trace_fields_match_kind",
+        ("ck_upload_sessions_kind_allowed", True),
+        ("ck_upload_sessions_trace_fields_match_kind", True),
     ]
     fks = [args for kind, args in actions if kind == "fk"]
     assert fks == [
@@ -532,6 +553,7 @@ def test_upload_session_ddl_and_migration_chain_on_sta_280() -> None:
             ("folder_id",),
             ("folder_id",),
             "SET NULL",
+            True,
         ),
         (
             "fk_upload_sessions_trace_group_id",
@@ -540,7 +562,16 @@ def test_upload_session_ddl_and_migration_chain_on_sta_280() -> None:
             ("trace_group_id",),
             ("group_id",),
             "SET NULL",
+            True,
         ),
+    ]
+    validated = [args[0] for kind, args in actions if kind == "execute"]
+    prefix = "ALTER TABLE upload_sessions VALIDATE CONSTRAINT "
+    assert validated == [
+        f"{prefix}fk_upload_sessions_folder_id",
+        f"{prefix}fk_upload_sessions_trace_group_id",
+        f"{prefix}ck_upload_sessions_kind_allowed",
+        f"{prefix}ck_upload_sessions_trace_fields_match_kind",
     ]
     dropped_constraints = [
         args[0] for kind, args in actions if kind == "drop_constraint"
@@ -551,7 +582,6 @@ def test_upload_session_ddl_and_migration_chain_on_sta_280() -> None:
         "fk_upload_sessions_folder_id",
         "fk_upload_sessions_trace_group_id",
     }
-    assert not fake_op.execute.called
 
 
 async def test_router_maps_role_and_trace_errors_for_all_upload_endpoints() -> None:
@@ -963,3 +993,52 @@ async def test_read_and_publish_files_closes_opened_streams_on_failure() -> None
         )
     assert len(opened_streams) == 1
     assert opened_streams[0].closed is True
+
+
+async def test_finalize_antigravity_persists_lead_path_across_sorted_manifest() -> None:
+    """Multi-file Antigravity finalize stores uploader lead even when sorted second."""
+    lead_path = "brain/lead-0001/.system_generated/logs/transcript_full.jsonl"
+    lane_path = "brain/lane-0002/.system_generated/logs/transcript_full.jsonl"
+    lead_bytes = b'{"role":"user","text":"lead"}\n'
+    lane_bytes = b'{"role":"user","text":"lane"}\n'
+    files = [
+        UploadSessionFile(
+            session_id=SESSION_ID,
+            ordinal=0,
+            path=lead_path,
+            digest=digest_bytes(lead_bytes),
+            size=len(lead_bytes),
+            executable=False,
+            needed=True,
+        ),
+        UploadSessionFile(
+            session_id=SESSION_ID,
+            ordinal=1,
+            path=lane_path,
+            digest=digest_bytes(lane_bytes),
+            size=len(lane_bytes),
+            executable=False,
+            needed=True,
+        ),
+    ]
+    storage = _MemoryStorage(
+        {
+            upload_sessions.staged_name(SESSION_ID, 0): lead_bytes,
+            upload_sessions.staged_name(SESSION_ID, 1): lane_bytes,
+        }
+    )
+    folder = TraceFolder(
+        folder_id=FOLDER_ID, owner_id=OWNER.user_id, name="Agy", created_at=NOW
+    )
+    row = _trace_session_row(owner=OWNER, folder_name="Agy", trace_label="Custom label")
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.side_effect = [row, folder, row]
+    session.scalars.return_value = files
+
+    result = await finalize(
+        session, cast(ObjectStorage, storage), OWNER, SESSION_ID, key_prefix="ge-sk-"
+    )
+    assert isinstance(result, upload_sessions.TraceUploadResult)
+    assert result.group.source == TraceSource.ANTIGRAVITY
+    assert result.group.lead_path == lead_path
+    assert "lead_path" not in TraceGroupRead.model_fields

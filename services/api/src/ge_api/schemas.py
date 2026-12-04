@@ -2402,7 +2402,11 @@ class UploadFileRef(BaseModel):
 
 
 class UploadSessionCreate(BaseModel):
-    """A task or trace-group file list, sent ahead of its bytes."""
+    """A task or trace-group file list, sent ahead of its bytes.
+
+    When `kind` is `'trace_group'`, exactly one of `folder` or `folder_id` is required
+    and `task`/`allow` are forbidden; omit `kind` or pass `'task'` for task uploads.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -2437,11 +2441,15 @@ class UploadSessionCreate(BaseModel):
                     "trace_group uploads require exactly one of folder or folder_id"
                 )
             if self.folder is not None:
+                if "\x00" in self.folder:
+                    raise ValueError("folder name must not contain NUL bytes")
                 stripped = self.folder.strip()
                 if not stripped:
                     raise ValueError("folder name must not be blank")
                 self.folder = stripped
             if self.label is not None:
+                if "\x00" in self.label:
+                    raise ValueError("label must not contain NUL bytes")
                 stripped_label = self.label.strip()
                 if not stripped_label:
                     raise ValueError("label must not be blank")
