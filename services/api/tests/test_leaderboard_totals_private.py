@@ -82,28 +82,6 @@ async def test_private_families_group_by_creator_and_ask_nothing_when_empty():
     session.execute.assert_not_awaited()
 
 
-async def test_stored_families_lists_each_owners_family_keys():
-    """Each owner's stored family keys come from one distinct read of their rows."""
-    dataset = uuid4()
-    mine = ("dataset", dataset, "u1")
-    rows = [(*mine, "org/a"), (*mine, "org/sibling")]
-    session = SimpleNamespace(execute=AsyncMock(return_value=rows))
-
-    assert await leaderboard_totals.stored_families(session, [mine]) == {
-        mine: {"org/a", "org/sibling"}
-    }
-    sql = _sql(session.execute.await_args.args[0])
-    assert sql.startswith("SELECT DISTINCT leaderboard_task_totals.owner_kind")
-    assert (
-        "(leaderboard_task_totals.owner_kind, leaderboard_task_totals.owner_id, "
-        "leaderboard_task_totals.creator) IN (SELECT unnest(ARRAY['dataset']) AS "
-        f"unnest_1, unnest(ARRAY['{dataset}']) AS unnest_2, unnest(ARRAY['u1'])"
-    ) in sql
-    session = SimpleNamespace(execute=AsyncMock())
-    assert await leaderboard_totals.stored_families(session, []) == {}
-    session.execute.assert_not_awaited()
-
-
 async def test_a_drain_drops_creator_rows_only_in_each_datasets_asked_families(
     monkeypatch,
 ):
@@ -281,7 +259,6 @@ async def test_a_lists_size_never_changes_how_many_parameters_it_binds(monkeypat
         owners = [("dataset", dataset, f"u{i}") for i, dataset in enumerate(ids)]
         families = {("org", f"f{i}") for i in range(n)}
         private = creator_private_families([o[1:] for o in owners], families)
-        stored = await _statements(leaderboard_totals.stored_families, owners)
         state_read = await _statements(
             leaderboard_totals.stored_creators, owners, require_drained=True
         )
@@ -302,7 +279,7 @@ async def test_a_lists_size_never_changes_how_many_parameters_it_binds(monkeypat
         )
         return [
             _binds(statement)
-            for statement in (private, *stored, *state_read, *state_write, *dropped)
+            for statement in (private, *state_read, *state_write, *dropped)
         ]
 
     assert await counts(2) == await counts(40)
@@ -344,23 +321,53 @@ def test_creator_state_migration_creates_and_drops_the_table(monkeypatch):
     model_cols = LeaderboardTotalsCreator.__table__.c
     assert set(table.c.keys()) == set(model_cols.keys())
     assert isinstance(table.c.writer_version.type, sa.SmallInteger)
+    assert table.c.writer_version.nullable is False
     assert (
         table.c.writer_version.server_default.arg
         == model_cols["writer_version"].server_default.arg
         == "1"
     )
+    assert isinstance(table.c.updated_at.type, sa.DateTime)
+    assert table.c.updated_at.type.timezone is True
+    assert table.c.updated_at.nullable is False
+    assert table.c.updated_at.server_default is not None
+    assert (
+        _sql(table.c.updated_at.server_default.arg)
+        == _sql(model_cols["updated_at"].server_default.arg)
+        == "now()"
+    )
     assert [c.name for c in table.primary_key.columns] == ["dataset_id", "creator"]
     assert not table.foreign_keys
-    upgrade_sql = "\n".join(call.args[0] for call in execute.call_args_list)
+    upgrade_sql = " ".join(
+        " ".join(call.args[0].split()) for call in execute.call_args_list
+    )
     for fragment in (
-        "CREATE TRIGGER trg_leaderboard_groups_drop_creator_state",
-        "AFTER DELETE ON leaderboard_groups",
-        "CREATE TRIGGER trg_leaderboard_model_settings_drop_creator_state",
-        "AFTER DELETE ON leaderboard_model_settings",
-        "DELETE FROM leaderboard_totals_creators",
-        "CREATE TRIGGER trg_leaderboard_task_totals_drop_creator_state",
-        "AFTER DELETE ON leaderboard_task_totals",
-        "REFERENCING OLD TABLE AS deleted",
+        "CREATE TRIGGER trg_leaderboard_groups_drop_creator_state"
+        " AFTER DELETE ON leaderboard_groups FOR EACH ROW"
+        " WHEN (OLD.dataset_id IS NOT NULL AND OLD.kind = 'custom'"
+        " AND OLD.created_by IS NOT NULL)"
+        " EXECUTE FUNCTION drop_gone_creator_totals_state();",
+        "CREATE TRIGGER trg_leaderboard_model_settings_drop_creator_state"
+        " AFTER DELETE ON leaderboard_model_settings FOR EACH ROW"
+        " WHEN (OLD.dataset_id IS NOT NULL AND OLD.kind = 'custom'"
+        " AND OLD.created_by IS NOT NULL)"
+        " EXECUTE FUNCTION drop_gone_creator_totals_state();",
+        "IF NOT EXISTS ( SELECT 1 FROM leaderboard_groups"
+        " WHERE dataset_id = OLD.dataset_id AND kind = 'custom'"
+        " AND created_by = OLD.created_by )"
+        " AND NOT EXISTS ( SELECT 1 FROM leaderboard_model_settings"
+        " WHERE dataset_id = OLD.dataset_id AND kind = 'custom'"
+        " AND created_by = OLD.created_by ) THEN"
+        " DELETE FROM leaderboard_totals_creators"
+        " WHERE dataset_id = OLD.dataset_id AND creator = OLD.created_by;",
+        "DELETE FROM leaderboard_totals_creators AS c USING ("
+        " SELECT DISTINCT owner_id, creator FROM deleted"
+        " WHERE owner_kind = 'dataset' AND creator <> '' ) AS gone"
+        " WHERE c.dataset_id = gone.owner_id AND c.creator = gone.creator;",
+        "CREATE TRIGGER trg_leaderboard_task_totals_drop_creator_state"
+        " AFTER DELETE ON leaderboard_task_totals"
+        " REFERENCING OLD TABLE AS deleted FOR EACH STATEMENT"
+        " EXECUTE FUNCTION drop_deleted_creator_totals_state();",
     ):
         assert fragment in upgrade_sql, fragment
 

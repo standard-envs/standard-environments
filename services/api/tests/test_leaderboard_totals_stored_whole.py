@@ -228,7 +228,7 @@ async def test_a_creators_first_custom_group_or_setup_unstores_them(monkeypatch)
 
 def _private_store(stored: dict, fail: tuple | None = None) -> tuple:
     """A store holding each owner's family keys in *stored*, where storing *fail*
-    raises; returns its sessions, stored_families, store and lock, and their log."""
+    raises; returns its sessions, store, lock, and their log."""
     log: dict[str, list] = {"locked": [], "stored": [], "deleted": []}
 
     @asynccontextmanager
@@ -245,10 +245,6 @@ def _private_store(stored: dict, fail: tuple | None = None) -> tuple:
         """One stub session that records what it runs."""
         yield SimpleNamespace(begin=begin, execute=execute)
 
-    async def stored_families(session, owners):
-        """Each of *owners*' stored family keys."""
-        return {owner: set(stored[owner]) for owner in owners if owner in stored}
-
     async def store(session, owner, families):
         """Record a store of *families* (None for whole), or fail for *fail*."""
         if owner == fail:
@@ -261,7 +257,7 @@ def _private_store(stored: dict, fail: tuple | None = None) -> tuple:
         """Record the lock."""
         log["locked"].extend(owner_ids)
 
-    return sessions, stored_families, store, lock, log
+    return sessions, store, lock, log
 
 
 async def test_a_board_rebuild_syncs_each_creator_to_their_private_families(
@@ -274,7 +270,7 @@ async def test_a_board_rebuild_syncs_each_creator_to_their_private_families(
         ("dataset", dataset, user) for user in ("u1", "u2", "u3", "u4", "u5")
     )
     table = {broken: {FAMILY}, new: {FAMILY, SIBLING}, kept: {FAMILY}}
-    sessions, stored_families, store, lock, log = _private_store(
+    sessions, store, lock, log = _private_store(
         {new: {"org/a"}, kept: {"org/a"}, left: {"org/gone"}}, fail=broken
     )
     synced = {kept}
@@ -297,7 +293,6 @@ async def test_a_board_rebuild_syncs_each_creator_to_their_private_families(
     monkeypatch.setattr(leaderboard_totals, "stored_creators", read_synced)
     monkeypatch.setattr(leaderboard_totals, "_mark_creators_stored", mark_synced)
     monkeypatch.setattr(leaderboard_totals, "private_families", private)
-    monkeypatch.setattr(leaderboard_totals, "stored_families", stored_families)
     monkeypatch.setattr(leaderboard_totals, "store_owner_totals", store)
     monkeypatch.setattr(leaderboard_totals, "lock_owners", lock)
 
@@ -335,7 +330,7 @@ async def test_the_start_pass_stores_creators_unstored_private_families(monkeypa
         ("dataset", dataset, "u2"),
         ("dataset", dataset, "u3"),
     )
-    sessions_priv, _, store, lock, log = _private_store({})
+    sessions_priv, store, lock, log = _private_store({})
     private = AsyncMock(
         side_effect=lambda session, owners, families=None: {
             owner: {FAMILY, SIBLING} for owner in owners if owner == mine

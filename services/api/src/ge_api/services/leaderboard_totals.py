@@ -250,6 +250,10 @@ async def folded_evidence(session: AsyncSession, owner: Owner) -> sa.CTE | None:
         return None
     # A creator folds only with a current state row and no queued drain on the dataset,
     # so a new creator or a private trial landing between drains reads live (STA-326).
+    # Review finding (#3420, queue check races later fold read) does not hold: reads run
+    # READ COMMITTED like `stored_owners` and prior `_private_gaps`, and gating inside
+    # the CTE would return empty rows instead of `None` live fallback; a concurrent
+    # commit is either pre-drain (not in `trial_outcomes`) or drained (in totals).
     if creator and not await stored_creators(session, [owner], require_drained=True):
         return None
     totals = LeaderboardTaskTotals
@@ -493,35 +497,6 @@ async def private_families(
         creator_private_families(pairs, families)
     ):
         found.setdefault(("dataset", dataset_id, creator), set()).add((org, name))
-    return found
-
-
-async def stored_families(
-    session: AsyncSession, owners: Collection[Owner]
-) -> dict[Owner, set[str]]:
-    """The family keys each of *owners* has totals rows for."""
-    key = (
-        LeaderboardTaskTotals.owner_kind,
-        LeaderboardTaskTotals.owner_id,
-        LeaderboardTaskTotals.creator,
-    )
-    wanted = sorted(set(owners))
-    if not wanted:
-        return {}
-    found: dict[Owner, set[str]] = {}
-    for kind, owner_id, creator, task_key in await session.execute(
-        sa.select(*key, LeaderboardTaskTotals.task_key)
-        .where(
-            in_arrays(
-                key,
-                text_array(kind for kind, _, _ in wanted),
-                uuid_array(owner_id for _, owner_id, _ in wanted),
-                text_array(creator for _, _, creator in wanted),
-            )
-        )
-        .distinct()
-    ):
-        found.setdefault((kind, owner_id, creator), set()).add(task_key)
     return found
 
 
