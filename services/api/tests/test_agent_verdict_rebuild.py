@@ -102,6 +102,38 @@ async def test_a_failed_build_keeps_the_row_another_process_wrote(monkeypatch) -
     assert view.freshness == "fresh"
 
 
+@pytest.mark.parametrize("had_snapshot", [False, True])
+async def test_a_failed_build_saves_its_result_over_the_row_it_loaded(
+    monkeypatch, had_snapshot
+) -> None:
+    """A failure that wins its save is served and stored: the error alone when no
+    snapshot was kept, else the kept snapshot marked stale with the error."""
+    _failing_build(monkeypatch)
+    kept = {"freshness": "fresh", "harnesses": []}
+    stored = (
+        StoredRegistry(kept, None, NOW - timedelta(days=2)) if had_snapshot else None
+    )
+    store = MagicMock()
+    store.load = AsyncMock(return_value=stored)
+    store.save = AsyncMock()
+    store.save_failure = AsyncMock(return_value=True)
+
+    view = await admitted_registry(store, asyncio.Lock(), None)
+
+    store.save.assert_not_awaited()
+    store.load.assert_awaited()
+    assert store.load.await_count == 2
+    (key, snapshot, error), options = store.save_failure.await_args
+    assert key == "key" and options["loaded"] is stored
+    if had_snapshot:
+        assert (snapshot["freshness"], error) == ("stale", None)
+        assert snapshot["refresh_error"] == "RuntimeError: discovery down"
+        assert view.freshness == "stale"
+    else:
+        assert (snapshot, error) == (None, "RuntimeError: discovery down")
+        assert view.freshness == "unavailable"
+
+
 class _WriteSession:
     """A session noting each statement, as one transaction of the registry store."""
 
@@ -129,18 +161,24 @@ class _WriteSession:
         return result
 
 
+# Review note (PR 3465): no database test here, by CLAUDE.md Tests rule 5 (STA-107).
+# The compare-and-set ran against a local Postgres instead: a stale or absent loaded
+# row returned False and kept the winner, and the current row returned True and wrote.
+@pytest.mark.parametrize("written", [False, True])
 @pytest.mark.parametrize("loaded", [None, NOW - timedelta(minutes=5)])
-async def test_a_failure_is_saved_only_over_the_row_it_loaded(loaded) -> None:
+async def test_a_failure_is_saved_only_over_the_row_it_loaded(loaded, written) -> None:
     """The upsert names the row this process loaded, or none, so a row another
-    process wrote meanwhile is left as it is and the save reports the loss."""
-    session = _WriteSession(written=False)
+    process wrote meanwhile is left as it is; the save reports whether it wrote."""
+    session = _WriteSession(written=written)
     store = harness_registry_rows.PostgresRegistrySnapshots(lambda: session)
     row = None if loaded is None else StoredRegistry(None, "older failure", loaded)
 
     wrote = await store.save_failure("key", None, "boom", attempted_at=NOW, loaded=row)
 
     upsert = _sql(session.statements[0])
-    assert wrote is False
+    params = _params(session.statements[0])
+    assert wrote is written
+    assert (params["error"], params["attempted_at"]) == ("boom", NOW)
     if loaded is None:
         assert "ON CONFLICT (source_key) DO NOTHING" in upsert
     else:
@@ -148,7 +186,7 @@ async def test_a_failure_is_saved_only_over_the_row_it_loaded(loaded) -> None:
             r"WHERE harness_registry_snapshots\.attempted_at = %\((\w+)\)s", upsert
         )
         assert bound is not None
-        assert _params(session.statements[0])[bound.group(1)] == loaded
+        assert params[bound.group(1)] == loaded
 
 
 def _registry_read(age: timedelta) -> VerdictReads:
@@ -691,10 +729,20 @@ def _marker_updates(statements: list[Any]) -> list[str]:
     ]
 
 
+#: The whole condition of a mark of every viewer: the ordered lock over all of them.
+EVERY_VIEWER = (
+    "agent_verdict_viewers.user_id IN (SELECT agent_verdict_viewers.user_id \n"
+    "FROM agent_verdict_viewers ORDER BY agent_verdict_viewers.user_id FOR UPDATE)"
+)
+
+
 def _marks_every_viewer(session: Any) -> bool:
-    """Whether a statement re-marked every viewer row: its only condition, if any,
-    is the ordered lock over all of them."""
-    return any(sql.count("WHERE") <= 1 for sql in _marker_updates(_statements(session)))
+    """Whether a statement re-marked every viewer row, its condition being exactly
+    the ordered lock over all of them."""
+    return any(
+        sql.split(" WHERE ", 1)[-1] == EVERY_VIEWER
+        for sql in _marker_updates(_statements(session))
+    )
 
 
 #: How the deployment-wide trigger locks the markers, which every mark repeats.
@@ -717,7 +765,7 @@ async def test_the_same_deployment_marks_no_viewer() -> None:
 
     await mark_new_deployment(session, "sha256:same")
 
-    assert not _marks_every_viewer(session)
+    assert not _marker_updates(_statements(session))
 
 
 async def test_a_build_with_no_known_commit_marks_every_viewer() -> None:
