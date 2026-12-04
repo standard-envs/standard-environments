@@ -171,7 +171,7 @@ gives. A commit below the tip, as this repo's pin often is, is read against that
 branch's base. A commit on no `patched/*` branch is refused before any file
 changes, and the refusal names the commit. Its base could only be guessed. Pin a
 commit from a `patched/*` branch instead. A commit that shares no history with the
-current pin is refused the same way. So is a stack holding a commit with neither
+current pin is also refused before any file changes. So is a stack holding a commit with neither
 trailers nor a registry row, and the refusal names that commit. The rest is "Changing the pin" in the
 [Harbor fork chain](../architectures/harbor-fork-chain.md): the images rebuild
 their wheels from the new pin, and no image is published by hand.

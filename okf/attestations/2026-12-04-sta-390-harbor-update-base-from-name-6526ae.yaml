@@ -1,0 +1,7 @@
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-390-harbor-update-base-from-name"
+  at: "2026-12-04T22:13:11.491040Z"
+  kind: reread
+  status: pass
+  method: "Read the whole runbook against scripts/harbor_update.py on this branch: declared_base, pinned_base, patched_branches, newest_patched, begin, status, checkout, _pin, ensure_upstream and the commands that call ensure_upstream; did not re-read the fork's own code"
+  details: "The base is the commit the branch name gives (upstream's vX.Y.Z tag or the at-<sha> commit), no upstream branch is read, a name with neither or a base the branch does not hold is refused, the replay queue takes every commit after that base, only status, pin, checkout and an update that starts a run check the upstream remote, and pin refuses a commit on no patched/ branch"
