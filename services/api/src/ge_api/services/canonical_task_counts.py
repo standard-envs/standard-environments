@@ -355,6 +355,15 @@ async def _viewer_access_signatures(
         .where(Trial.submitted_by == sa.any_(uids))
         .distinct()
     )
+    authored_tasks = (
+        sa.select(
+            sa.literal("own").label("kind"),
+            Task.contributor_id.label("uid"),
+            sa.literal("").label("ref"),
+        )
+        .where(Task.contributor_id == sa.any_(uids))
+        .distinct()
+    )
     task_shares = sa.select(
         sa.literal("task").label("kind"),
         TaskShare.user_id.label("uid"),
@@ -372,7 +381,9 @@ async def _viewer_access_signatures(
     ).where(CustomBenchmarkShare.user_id == sa.any_(uids))
     grant_rows: Sequence[Any] = (
         await session.execute(
-            sa.union_all(own_jobs, own_trials, task_shares, bm_own, bm_share)
+            sa.union_all(
+                own_jobs, own_trials, authored_tasks, task_shares, bm_own, bm_share
+            )
         )
     ).all()
     by_user: dict[str, dict[str, set[str]]] = {}

@@ -1270,8 +1270,67 @@ async def test_batch_task_graded_counts_executes_single_union_query() -> None:
     ]
     assert len(select_sqls) == 1
     assert len(session.execute.await_args_list) == 3  # plan_as enter + query + exit
+    assert "unnest" in select_sqls[0].lower()
     assert out["u1"][("o", "t")] == (2, 1)
     assert out["u2"][("o", "t")] == (3, 2)
+
+
+@pytest.mark.asyncio
+async def test_reconcile_viewer_overrides_separates_task_authors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Task authors keep distinct access signatures and never share counts."""
+    batch = AsyncMock(
+        return_value={"author1": {("o", "t"): (3, 3)}, "u2": {("o", "t"): (2, 2)}}
+    )
+    monkeypatch.setattr(canonical_task_counts, "batch_task_graded_counts", batch)
+    session = AsyncMock()
+    session.scalars.return_value = _scalars_result([])
+    session.execute.side_effect = [
+        _scalars_result([("author1", Role.CONTRIBUTOR), ("u2", Role.CONTRIBUTOR)]),
+        _scalars_result(
+            [
+                ("own", "author1", ""),
+                ("bm_share", "author1", "bm-1"),
+                ("bm_share", "u2", "bm-1"),
+            ]
+        ),
+        SimpleNamespace(rowcount=2),
+    ]
+    changed = await canonical_task_counts._reconcile_viewer_overrides(
+        session,
+        [("o", "t")],
+        {("o", "t"): (1, 1)},
+        {("o", "t"): (3, 3)},
+        user_ids=["author1", "u2"],
+    )
+    assert changed == 2
+    assert len(batch.await_args.args[1]) == 2
+
+
+@pytest.mark.asyncio
+async def test_batch_task_graded_counts_binds_arrays_not_per_family_tuples() -> None:
+    """Bind parameter count is constant in family count, well below 32k limit."""
+    from ge_api.services.run_visibility import batch_task_graded_counts
+
+    async def _param_count(num_families: int) -> int:
+        session = AsyncMock()
+        session.execute.return_value = _scalars_result([])
+        families = [
+            SimpleNamespace(org="o", name=f"t-{i}") for i in range(num_families)
+        ]
+        await batch_task_graded_counts(
+            session,
+            [
+                Principal(user_id="u1", role=Role.CONTRIBUTOR),
+                Principal(user_id="u2", role=Role.CONTRIBUTOR),
+                Principal(user_id="u3", role=Role.CONTRIBUTOR),
+            ],
+            families,
+        )
+        return len(session.execute.await_args_list[1].args[0].compile().params)
+
+    assert await _param_count(600) == await _param_count(10) < 500
 
 
 @pytest.mark.asyncio

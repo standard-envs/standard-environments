@@ -15,7 +15,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from ge_api.db.base import text_array, uuid_array
+from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.plan_mode import plan_as
 from ge_api.db.tables import (
     JobSubmission,
@@ -576,10 +576,19 @@ def _graded_counts_select(
     job_visibility: sa.ColumnElement[bool],
     trial_visibility: sa.ColumnElement[bool],
     *,
+    family_arrays: tuple[Any, Any] | None = None,
     viewer_id: str | None = None,
     cte_prefix: str = "",
 ) -> sa.Select[Any]:
     """Build the `(org, name, run_count, trial_count)` or keyed batch select."""
+    orgs, names = (
+        family_arrays
+        if family_arrays is not None
+        else (
+            text_array(org for org, _ in families),
+            text_array(name for _, name in families),
+        )
+    )
     version = aliased(Task)
     graded = (
         JobSubmission.kind == HARBOR_RUN_KIND,
@@ -591,7 +600,7 @@ def _graded_counts_select(
     jobs = sa.union_all(
         sa.select(version.org, version.name, JobSubmission.job_id)
         .join_from(version, JobSubmission, JobSubmission.task_id == version.task_id)
-        .where(sa.tuple_(version.org, version.name).in_(families), *graded),
+        .where(in_arrays((version.org, version.name), orgs, names), *graded),
         sa.select(
             TaskRunReturn.parent_org, TaskRunReturn.parent_name, JobSubmission.job_id
         )
@@ -601,8 +610,8 @@ def _graded_counts_select(
             JobSubmission.task_id == TaskRunReturn.fork_task_id,
         )
         .where(
-            sa.tuple_(TaskRunReturn.parent_org, TaskRunReturn.parent_name).in_(
-                families
+            in_arrays(
+                (TaskRunReturn.parent_org, TaskRunReturn.parent_name), orgs, names
             ),
             *graded,
         ),
@@ -732,12 +741,17 @@ async def batch_task_graded_counts(
         p = principals[0]
         out[p.user_id] = await task_graded_counts(session, p, tasks)
         return out
+    family_arrays = (
+        text_array(org for org, _ in families),
+        text_array(name for _, name in families),
+    )
     stmt = sa.union_all(
         *(
             _graded_counts_select(
                 families,
                 job_visible_to(p),
                 trial_visible_to(p),
+                family_arrays=family_arrays,
                 viewer_id=p.user_id,
                 cte_prefix=f"v{idx}_",
             )
