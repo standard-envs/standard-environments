@@ -30,6 +30,8 @@ SCORED, ERRORED = str(RewardStatus.SCORED), str(RewardStatus.ERRORED)
 #: A session the stubbed reads never touch.
 _NO_SESSION: Any = object()
 #: The columns `_family_statement` selects, so a fixture row carries all of them.
+# Review finding (import-time call fails collection) does not hold: a changed
+# signature must stop this file, whose fixtures mirror that statement's columns.
 COLUMNS = tuple(
     str(column.key)
     for column in score_projection._family_statement("o", "n", None).selected_columns
@@ -209,6 +211,8 @@ def test_a_whole_family_scope_binds_no_job_array():
 
 def test_the_family_scope_ranks_every_run_in_the_family_pool():
     """The scope's round pool is the literal `family`, so no run ranks in another."""
+    # Review finding (pins the implementation's literal) does not hold: that literal
+    # is the pool every run ranks in, and a `'other'` pool fails this assert.
     pool = score_projection._family_scope("org", "name", None).round_pool
     assert str(pool.compile(dialect=postgresql.dialect())) == "'family'"
 
@@ -260,6 +264,8 @@ async def test_a_family_wide_read_turns_nested_loops_off_around_the_read():
 @pytest.mark.parametrize("setting", ["on", "off"])
 async def test_a_family_wide_read_restores_whatever_value_it_found(setting: str):
     """The value found before the read is the one put back, not a fixed default."""
+    # Review finding (the off case adds no coverage) does not hold: each case fails a
+    # restore hard-coded to the other value, and together they pin the found one.
     session = _reading([A], setting=setting)
     statement: Any = sa.select(Trial.trial_id)
     await score_projection._read_family(session, statement, family_wide=True)
@@ -620,12 +626,28 @@ async def test_a_scored_eligible_trial_projects_its_ids_flags_score_and_run_fact
         rewards=[_reward(trial_id=A)],
     )
     outcome = run.projection.outcomes[A]
-    fields = score_projection.RETAINED_METRIC_FIELDS
-    labels = score_projection.RETAINED_METRIC_LABELS
-    assert {k: v for k, v in outcome.items() if k.startswith("retained_")} == {
-        f"retained_{key}": retained.get(key) for key in (*fields, *labels)
-    }
-    assert retained.get("total_trajectories") == outcome["retained_total_trajectories"]
+    keys = [
+        "total_trajectories",
+        "observed_trajectories",
+        "estimated_trajectories",
+        "estimated_cost_usd",
+        "known_prompt_tokens",
+        "prompt_tokens_covered_trajectories",
+        "known_cached_tokens",
+        "cached_tokens_covered_trajectories",
+        "known_completion_tokens",
+        "completion_tokens_covered_trajectories",
+        "known_cost_usd",
+        "cost_usd_covered_trajectories",
+        "pricing_basis",
+        "recorded_cost_scope",
+        "missing_trajectory_inventory",
+    ]
+    expected = {f"retained_{key}": retained.get(key) for key in keys}
+    assert {k: v for k, v in outcome.items() if k.startswith("retained_")} == expected
+    assert outcome["retained_total_trajectories"] == 7
+    assert outcome["retained_pricing_basis"] == "list"
+    assert outcome["retained_known_cost_usd"] is None
     assert {k: v for k, v in outcome.items() if not k.startswith("retained_")} == {
         "trial_id": A,
         "job_id": C,
@@ -734,6 +756,23 @@ async def test_an_unscored_sentinel_without_agent_output_moves_to_ungraded(
     assert outcome["display_reward"] is None
     assert outcome["root_trial_id"] == B
     assert run.projection.grades[A]["counted"] is False
+
+
+async def test_an_unscored_sentinel_on_a_trial_that_never_ranked_is_not_ungraded(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A sentinel with no output on a trial in neither ranked set invents no ranked
+    row: it is not ungraded, and its root comes from the regrade chain."""
+    trial = _loaded(A, n_output_tokens=0, harbor_payload=None, retry_of_trial_id=B)
+    run = await _compute(
+        monkeypatch,
+        [trial],
+        rewards=[_reward(value=-1.0, trial_id=A)],
+        rule=RewardMapRow(sentinel=-1.0),
+    )
+    outcome = run.projection.outcomes[A]
+    assert (outcome["eligible"], outcome["ungraded"]) == (False, False)
+    assert (outcome["score_reward"], outcome["root_trial_id"]) == (None, B)
 
 
 @pytest.mark.parametrize(
