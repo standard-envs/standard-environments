@@ -65,6 +65,10 @@ class Result:
         """The same rows, which a test queues as dicts when the code reads by column."""
         return self
 
+    def tuples(self) -> Result:
+        """The same rows, which a test queues as tuples when the code unpacks them."""
+        return self
+
     def all(self) -> list[Any]:
         """Every row."""
         return list(self.rows)

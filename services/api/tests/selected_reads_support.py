@@ -86,6 +86,9 @@ class Reads(Session):
         if not self.answers.get(key):
             return await super().scalar(statement)
         value = self.answers[key].pop(0)
+        # Review finding shown invalid: SQLAlchemy 2.0's `scalar()` raises
+        # ResourceClosedError on a write with no RETURNING, so an answer queued for one
+        # is a broken test, and the IndexError below fails it as it should.
         if value is not None and isinstance(selected[0]["type"], type):
             assert isinstance(value, selected[0]["type"])
         return value

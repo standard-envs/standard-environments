@@ -488,7 +488,7 @@ async def test_a_starting_campaign_claims_and_binds_without_returned_checks(
     ]
 
 
-async def test_held_claims_read_one_join_s_tasks() -> None:
+async def test_held_claims_read_one_joins_tasks() -> None:
     """A join's held claims are read for that campaign, key and person."""
     a, campaign_id = uuid4(), uuid4()
     session = Reads({("task_id", "ordinal"): [[(a, 2)]]})
