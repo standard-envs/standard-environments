@@ -194,6 +194,39 @@ async def _owned_folder(
     return folder
 
 
+def require_trace_actor(principal: Principal) -> None:
+    """Refuse operators before querying or mutating private trace records."""
+    _require_reader(principal)
+
+
+async def require_owned_folder(
+    session: AsyncSession, principal: Principal, folder_id: UUID
+) -> TraceFolder:
+    """Lock and return *folder_id* only when owned by non-operator *principal*."""
+    return await _owned_folder(session, principal, folder_id)
+
+
+async def get_or_create_trace_folder(
+    session: AsyncSession, principal: Principal, name: str
+) -> TraceFolder:
+    """Get or idempotently create the caller's own trace folder named *name*."""
+    _require_reader(principal)
+    await session.execute(
+        pg_insert(TraceFolder)
+        .values(owner_id=principal.user_id, name=name)
+        .on_conflict_do_nothing(index_elements=[TraceFolder.owner_id, TraceFolder.name])
+    )
+    folder = await session.scalar(
+        sa.select(TraceFolder)
+        .where(TraceFolder.owner_id == principal.user_id, TraceFolder.name == name)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if folder is None:
+        raise TraceNotFound
+    return folder
+
+
 async def create_trace_folder(
     session: AsyncSession, principal: Principal, name: str
 ) -> TraceFolder:

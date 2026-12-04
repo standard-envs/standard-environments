@@ -2310,6 +2310,19 @@ file streams by itself, and a group's publishes run together, so a task of many 
 does not pay a serial round trip per file. Every refusal at finalize ends the session, a 409
 for the task's org or an open draft included: a session is one push.
 
+`POST /uploads` also accepts `kind: "trace_group"` (with `folder` or
+`folder_id` and optional `label`, reusing the existing bundle caps and signed
+staging targets). All five `/uploads` routes authenticate with `CurrentUser`
+and enforce per-kind access in `services/upload_sessions.py`: `kind: "task"`
+preserves `Contributor` role enforcement (403 for `Role.LAB`), while
+`kind: "trace_group"` admits signed-in non-operators and refuses `admin`/`dev`
+operators with 404. Only `kind: "trace_group"` skips credential-shape refusal
+at finalize (D4 masks traces at conversion) and returns `TraceGroupRead` after
+inserting an `uploaded` `trace_groups` row; `kind: "task"` continues to run
+`member_scan` and `check_upload_secrets` and returns `BundleIngestResponse`.
+See `okf/architectures/trace-data.md` for trace layout validation and
+`dispatch_wakes()` wake details.
+
 The API runs `se push`'s credential check (`ge_core.secret_scan`, shared with the CLI) on
 what it stored, before anything indexes it (`services/upload_secrets.py`). `POST /bundles`
 and `POST /skill-overlays` take `allow` globs; repository imports and analyses (of a round, a run group or jobs) take

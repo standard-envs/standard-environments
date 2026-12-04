@@ -1,0 +1,136 @@
+"""Unit tests for the trace group upload layout validator against the copied fixture."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from ge_core.trace_layout import (
+    TraceLayoutError,
+    validate_trace_group_links,
+    validate_trace_group_paths,
+)
+
+_FIXTURE_PATH = Path(__file__).resolve().parent / "fixtures" / "trace-group-layout.json"
+
+_SOURCE_BY_FIXTURE_KEY = {
+    "claude": "claude-code",
+    "codex": "codex",
+    "agy": "antigravity",
+    "cursor": "cursor",
+    "harbor": "harbor",
+}
+
+
+def _fixture_groups() -> list[tuple[str, list[str]]]:
+    """Load all canonical trace-group layout cases from the copied plugin fixture."""
+    payload = json.loads(_FIXTURE_PATH.read_text(encoding="utf-8"))
+    assert payload["version"] == 1
+    assert len(payload["plugin_commit"]) == 40
+    return [(name, list(files)) for name, files in payload["groups"].items()]
+
+
+@pytest.mark.parametrize(("name", "files"), _fixture_groups(), ids=lambda v: str(v))
+def test_fixture_layouts_are_accepted(name: str, files: list[str]) -> None:
+    """Every canonical group in the copied plugin fixture passes path validation."""
+    layout = validate_trace_group_paths(files)
+    assert layout.source == _SOURCE_BY_FIXTURE_KEY[name]
+    assert layout.lane_count == len(files)
+    assert layout.lead_path in files
+
+
+def test_single_file_leads_for_multi_lane_sources_are_accepted() -> None:
+    """A single lead without lanes is valid for Claude, Codex, and Antigravity."""
+    fixture = dict(_fixture_groups())
+    for key in ("claude", "codex", "agy"):
+        layout = validate_trace_group_paths([fixture[key][0]])
+        assert layout.source == _SOURCE_BY_FIXTURE_KEY[key]
+        assert layout.lane_count == 1
+        assert layout.lane_paths == ()
+
+
+@pytest.mark.parametrize(
+    ("paths", "expected_fragment"),
+    [
+        ([], "at least one file"),
+        (["task.toml"], "unsupported trace group layout"),
+        (["../escape.jsonl"], "clean relative path"),
+        (["/abs/path.jsonl"], "clean relative path"),
+        (["lead/subagents/a.jsonl"], "exactly one lead"),
+        (["lead.jsonl", "other/subagents/a.jsonl"], "matching lead"),
+        (["lead.jsonl", "lead/subagents/nested/a.jsonl"], "subagents"),
+        (["a.jsonl", "b.jsonl"], "exactly one lead"),
+        (["sessions/2026/12/bad/rollout.jsonl"], "Codex"),
+        (["sessions/2026/12/04/rollout.txt"], "Codex"),
+        (["brain/lead-0001/transcript_full.jsonl"], "Antigravity"),
+        (
+            [
+                "brain/lead-0001/.system_generated/logs/transcript_full.jsonl",
+                "brain/lead-0001/.system_generated/logs/transcript.jsonl",
+            ],
+            "twice",
+        ),
+        (["projects/work/agent-transcripts/c1/c2.jsonl"], "Cursor"),
+        (
+            [
+                "projects/work/agent-transcripts/c1/c1.jsonl",
+                "projects/work/agent-transcripts/c2/c2.jsonl",
+            ],
+            "Cursor",
+        ),
+        (["trajectory.json"], "Harbor"),
+        (["trial/trajectory.json", "other/trajectory.json"], "Harbor"),
+        (["trial/trajectory.json", "lead.jsonl"], "Harbor"),
+    ],
+)
+def test_invalid_layouts_are_refused_with_specific_reason(
+    paths: list[str], expected_fragment: str
+) -> None:
+    """Unsupported or mismatched paths fail with a message naming the broken rule."""
+    with pytest.raises(TraceLayoutError, match=expected_fragment):
+        validate_trace_group_paths(paths)
+
+
+def test_codex_group_requires_parent_thread_id_chain_to_lead() -> None:
+    """Every child Codex rollout must chain via `parent_thread_id` back to the lead."""
+    paths = [
+        "sessions/2026/12/04/rollout-lead.jsonl",
+        "sessions/2026/12/04/rollout-child.jsonl",
+        "sessions/2026/12/04/rollout-grandchild.jsonl",
+    ]
+    layout = validate_trace_group_paths(paths)
+    contents = {
+        paths[0]: json.dumps({"type": "session_meta", "payload": {"id": "t-lead"}}),
+        paths[1]: json.dumps(
+            {
+                "type": "session_meta",
+                "payload": {"id": "t-child", "parent_thread_id": "t-lead"},
+            }
+        ),
+        paths[2]: json.dumps(
+            {
+                "type": "session_meta",
+                "payload": {
+                    "id": "t-grand",
+                    "source": {
+                        "subagent": {"thread_spawn": {"parent_thread_id": "t-child"}}
+                    },
+                },
+            }
+        ),
+    }
+    linked = validate_trace_group_links(layout, contents.__getitem__)
+    assert linked.lead_path == paths[0]
+    assert linked.lane_count == 3
+
+    orphan_contents = dict(contents)
+    orphan_contents[paths[2]] = json.dumps(
+        {
+            "type": "session_meta",
+            "payload": {"id": "t-orphan", "parent_thread_id": "t-unknown"},
+        }
+    )
+    with pytest.raises(TraceLayoutError, match="parent_thread_id"):
+        validate_trace_group_links(layout, orphan_contents.__getitem__)

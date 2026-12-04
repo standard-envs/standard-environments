@@ -1,0 +1,312 @@
+"""Group layout validation for uploaded native traces against the plugin fixture."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+
+
+class TraceLayoutError(ValueError):
+    """A trace group's file paths or thread links break the layout contract."""
+
+
+@dataclass(frozen=True, slots=True)
+class TraceGroupLayout:
+    """Validated relative-path layout of one uploaded trace group."""
+
+    source: str
+    lead_path: str
+    lane_paths: tuple[str, ...]
+    lane_count: int
+    default_label: str
+
+
+def _parts(path: str) -> tuple[str, ...]:
+    """Return normalized POSIX path segments."""
+    return PurePosixPath(path).parts
+
+
+def _is_jsonl(filename: str) -> bool:
+    """Return True when *filename* is a non-empty `.jsonl` file name."""
+    return filename.endswith(".jsonl") and len(PurePosixPath(filename).stem) > 0
+
+
+def _is_clean_relative(path: str) -> bool:
+    """Return True when *path* is a clean relative POSIX path without traversals."""
+    if not path or path.startswith("/") or "\\" in path or "\x00" in path:
+        return False
+    raw_segments = path.split("/")
+    return all(seg not in ("", ".", "..") for seg in raw_segments)
+
+
+def _match_harbor(sorted_paths: list[str]) -> TraceGroupLayout | None:
+    """Match Harbor single-lead layout: `<trial>/trajectory.json`."""
+    if not any(_parts(p)[-1] == "trajectory.json" for p in sorted_paths):
+        return None
+    if len(sorted_paths) != 1:
+        raise TraceLayoutError(
+            "Harbor trace group must contain exactly one <trial>/trajectory.json file"
+        )
+    parts = _parts(sorted_paths[0])
+    if len(parts) != 2 or parts[1] != "trajectory.json":
+        raise TraceLayoutError(
+            f"Harbor trace path must match <trial>/trajectory.json: {sorted_paths[0]}"
+        )
+    return TraceGroupLayout(
+        source="harbor",
+        lead_path=sorted_paths[0],
+        lane_paths=(),
+        lane_count=1,
+        default_label=parts[0],
+    )
+
+
+def _match_cursor(sorted_paths: list[str]) -> TraceGroupLayout | None:
+    """Match Cursor layout: `projects/<project>/agent-transcripts/<id>/<id>.jsonl`."""
+    if not any(
+        len(_parts(p)) >= 3
+        and _parts(p)[0] == "projects"
+        and _parts(p)[2] == "agent-transcripts"
+        for p in sorted_paths
+    ):
+        return None
+    if len(sorted_paths) != 1:
+        raise TraceLayoutError(
+            "Cursor trace group must contain exactly one lead transcript under "
+            "projects/<project>/agent-transcripts/<id>/<id>.jsonl"
+        )
+    parts = _parts(sorted_paths[0])
+    if (
+        len(parts) != 5
+        or parts[0] != "projects"
+        or parts[2] != "agent-transcripts"
+        or not _is_jsonl(parts[4])
+        or PurePosixPath(parts[4]).stem != parts[3]
+    ):
+        raise TraceLayoutError(
+            "Cursor trace path must match "
+            f"projects/<project>/agent-transcripts/<id>/<id>.jsonl: {sorted_paths[0]}"
+        )
+    return TraceGroupLayout(
+        source="cursor",
+        lead_path=sorted_paths[0],
+        lane_paths=(),
+        lane_count=1,
+        default_label=parts[3],
+    )
+
+
+def _match_antigravity(sorted_paths: list[str]) -> TraceGroupLayout | None:
+    """Match Antigravity `brain/<id>/.system_generated/logs/transcript*.jsonl`."""
+    if not any(_parts(p)[0] == "brain" for p in sorted_paths):
+        return None
+    seen_convs: set[str] = set()
+    for path in sorted_paths:
+        parts = _parts(path)
+        if (
+            len(parts) != 5
+            or parts[0] != "brain"
+            or parts[2] != ".system_generated"
+            or parts[3] != "logs"
+            or parts[4] not in ("transcript_full.jsonl", "transcript.jsonl")
+        ):
+            raise TraceLayoutError(
+                "Antigravity trace path must match "
+                f"brain/<id>/.system_generated/logs/transcript_full.jsonl: {path}"
+            )
+        if parts[1] in seen_convs:
+            raise TraceLayoutError(
+                f"Antigravity trace group lists conversation {parts[1]!r} twice"
+            )
+        seen_convs.add(parts[1])
+    lead = sorted_paths[0]
+    return TraceGroupLayout(
+        source="antigravity",
+        lead_path=lead,
+        lane_paths=tuple(sorted_paths[1:]),
+        lane_count=len(sorted_paths),
+        default_label=_parts(lead)[1],
+    )
+
+
+def _match_codex(sorted_paths: list[str]) -> TraceGroupLayout | None:
+    """Match Codex layout: `sessions/<YYYY>/<MM>/<DD>/<rollout>.jsonl`."""
+    if not any(_parts(p)[0] == "sessions" for p in sorted_paths):
+        return None
+    for path in sorted_paths:
+        parts = _parts(path)
+        if (
+            len(parts) != 5
+            or parts[0] != "sessions"
+            or not (len(parts[1]) == 4 and parts[1].isascii() and parts[1].isdigit())
+            or not (len(parts[2]) == 2 and parts[2].isascii() and parts[2].isdigit())
+            or not (len(parts[3]) == 2 and parts[3].isascii() and parts[3].isdigit())
+            or not _is_jsonl(parts[4])
+        ):
+            raise TraceLayoutError(
+                "Codex trace path must match "
+                f"sessions/<YYYY>/<MM>/<DD>/<file>.jsonl: {path}"
+            )
+    lead = sorted_paths[0]
+    return TraceGroupLayout(
+        source="codex",
+        lead_path=lead,
+        lane_paths=tuple(sorted_paths[1:]),
+        lane_count=len(sorted_paths),
+        default_label=PurePosixPath(lead).stem,
+    )
+
+
+def _match_claude(sorted_paths: list[str]) -> TraceGroupLayout | None:
+    """Match Claude Code `<session>.jsonl` plus `<session>/subagents/<lane>.jsonl`."""
+    root_jsonl = [p for p in sorted_paths if len(_parts(p)) == 1 and _is_jsonl(p)]
+    nested = [p for p in sorted_paths if len(_parts(p)) > 1]
+    if not root_jsonl and not any(
+        len(_parts(p)) >= 2 and _parts(p)[1] == "subagents" for p in nested
+    ):
+        return None
+    if len(root_jsonl) != 1:
+        raise TraceLayoutError(
+            "Claude Code trace group requires exactly one lead <session>.jsonl at root"
+        )
+    lead = root_jsonl[0]
+    session = PurePosixPath(lead).stem
+    lanes: list[str] = []
+    for path in nested:
+        parts = _parts(path)
+        if len(parts) != 3 or parts[1] != "subagents" or not _is_jsonl(parts[2]):
+            raise TraceLayoutError(
+                f"Claude Code lane must match {session}/subagents/<lane>.jsonl: {path}"
+            )
+        if parts[0] != session:
+            raise TraceLayoutError(
+                f"Claude Code lane {path} has no matching lead {parts[0]}.jsonl"
+            )
+        lanes.append(path)
+    return TraceGroupLayout(
+        source="claude-code",
+        lead_path=lead,
+        lane_paths=tuple(lanes),
+        lane_count=1 + len(lanes),
+        default_label=session,
+    )
+
+
+def validate_trace_group_paths(paths: Sequence[str]) -> TraceGroupLayout:
+    """Validate relative paths against the canonical trace group layout rules."""
+    if not paths:
+        raise TraceLayoutError("trace group must contain at least one file")
+    for path in paths:
+        if not _is_clean_relative(path):
+            raise TraceLayoutError(
+                f"trace group path is not a clean relative path: {path!r}"
+            )
+    if len(set(paths)) != len(paths):
+        raise TraceLayoutError("trace group lists a path more than once")
+    sorted_paths = sorted(paths)
+    for matcher in (
+        _match_harbor,
+        _match_cursor,
+        _match_antigravity,
+        _match_codex,
+        _match_claude,
+    ):
+        found = matcher(sorted_paths)
+        if found is not None:
+            return found
+    raise TraceLayoutError(
+        "unsupported trace group layout; expected Claude Code, Codex, Antigravity, "
+        "Cursor, or Harbor trace paths"
+    )
+
+
+def _codex_thread_meta(content: str) -> tuple[str | None, str | None]:
+    """Extract `(thread_id, parent_thread_id)` from a Codex rollout's `session_meta`."""
+    for line in content.splitlines()[:100]:
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(record, dict) or record.get("type") != "session_meta":
+            continue
+        payload = record.get("payload")
+        if not isinstance(payload, dict):
+            continue
+        thread_id = payload.get("id")
+        parent_id = payload.get("parent_thread_id")
+        if not isinstance(parent_id, str) or not parent_id:
+            source = payload.get("source")
+            if isinstance(source, dict):
+                subagent = source.get("subagent")
+                if isinstance(subagent, dict):
+                    spawn = subagent.get("thread_spawn")
+                    if isinstance(spawn, dict):
+                        parent_id = spawn.get("parent_thread_id")
+        return (
+            str(thread_id) if isinstance(thread_id, str) and thread_id else None,
+            str(parent_id) if isinstance(parent_id, str) and parent_id else None,
+        )
+    return None, None
+
+
+def validate_trace_group_links(
+    layout: TraceGroupLayout, read_text: Callable[[str], str]
+) -> TraceGroupLayout:
+    """Verify Codex multi-rollout groups chain every `parent_thread_id` to one lead."""
+    if layout.source != "codex" or layout.lane_count <= 1:
+        return layout
+    all_paths = [layout.lead_path, *layout.lane_paths]
+    meta: dict[str, tuple[str, str | None]] = {}
+    by_thread: dict[str, str] = {}
+    for path in all_paths:
+        thread_id, parent_id = _codex_thread_meta(read_text(path))
+        if thread_id is None:
+            raise TraceLayoutError(
+                f"Codex rollout {path} is missing session_meta payload.id"
+            )
+        if thread_id in by_thread:
+            raise TraceLayoutError(
+                f"Codex rollouts share duplicate thread id {thread_id!r}"
+            )
+        meta[path] = (thread_id, parent_id)
+        by_thread[thread_id] = path
+
+    roots = [path for path, (_tid, parent) in meta.items() if parent is None]
+    if len(roots) != 1:
+        raise TraceLayoutError(
+            "Codex trace group must have one lead rollout without parent_thread_id"
+        )
+    lead_path = roots[0]
+    lead_thread = meta[lead_path][0]
+    for path, (thread_id, parent_id) in meta.items():
+        if path == lead_path:
+            continue
+        seen = {thread_id}
+        cursor = parent_id
+        while cursor is not None and cursor != lead_thread:
+            if cursor in seen:
+                raise TraceLayoutError(
+                    f"Codex rollout {path} has a cyclic parent_thread_id chain"
+                )
+            if cursor not in by_thread:
+                raise TraceLayoutError(
+                    f"Codex rollout {path} names unknown parent_thread_id {cursor!r}"
+                )
+            seen.add(cursor)
+            cursor = meta[by_thread[cursor]][1]
+        if cursor != lead_thread:
+            raise TraceLayoutError(
+                f"Codex rollout {path} does not chain to lead thread {lead_thread!r}"
+            )
+    lane_paths = tuple(sorted(p for p in all_paths if p != lead_path))
+    return TraceGroupLayout(
+        source=layout.source,
+        lead_path=lead_path,
+        lane_paths=lane_paths,
+        lane_count=layout.lane_count,
+        default_label=PurePosixPath(lead_path).stem,
+    )

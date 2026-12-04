@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Final, cast
@@ -377,6 +377,11 @@ ModelCatalogs = Annotated[ModelCatalogService, Depends(get_model_catalogs)]
 HarnessRegistry = Annotated[HarnessRegistryView, Depends(get_harness_registry)]
 
 
+def principal_has_any_role(principal: Principal, roles: Collection[Role]) -> bool:
+    """Return True when *principal* is an admin or holds one of *roles*."""
+    return principal.is_admin or principal.role in roles
+
+
 def require_roles(*roles: Role) -> Callable[[Principal], Principal]:
     """Allow only these roles. Admin always passes.
 
@@ -387,7 +392,7 @@ def require_roles(*roles: Role) -> Callable[[Principal], Principal]:
     allowed = frozenset(roles)
 
     def dependency(principal: CurrentUser) -> Principal:
-        if principal.is_admin or principal.role in allowed:
+        if principal_has_any_role(principal, allowed):
             return principal
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

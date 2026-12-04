@@ -2402,12 +2402,20 @@ class UploadFileRef(BaseModel):
 
 
 class UploadSessionCreate(BaseModel):
-    """A task's file list, sent ahead of its bytes."""
+    """A task or trace-group file list, sent ahead of its bytes."""
 
     model_config = ConfigDict(extra="forbid")
 
+    #: Upload target kind: `task` (default) or `trace_group` (STA-281).
+    kind: Literal["task", "trace_group"] = "task"
     #: The `org/name` being pushed; only the caller's versions of it skip files.
     task: str | None = Field(default=None, max_length=512)
+    #: Target trace folder name for `kind='trace_group'` (created if missing).
+    folder: str | None = Field(default=None, min_length=1, max_length=200)
+    #: Target owned trace folder id for `kind='trace_group'` (owner-only).
+    folder_id: UUID | None = None
+    #: Optional display label for the finalized `TraceGroup`.
+    label: str | None = Field(default=None, min_length=1, max_length=200)
     # Review finding (STA-349, cap files or pre-parse body) shown invalid:
     # STA-349 removes the undated schema bound under Code rule 12; a new
     # pre-parse cap needs a dated incident, while open_session still enforces
@@ -2417,6 +2425,37 @@ class UploadSessionCreate(BaseModel):
     allow: list[Annotated[str, StringConstraints(max_length=MAX_ALLOW_GLOB_CHARS)]] = (
         Field(default_factory=list, max_length=MAX_ALLOW_GLOBS)
     )
+
+    @model_validator(mode="after")
+    def _check_kind_fields(self) -> UploadSessionCreate:
+        """Keep task-only and trace_group-only fields mutually exclusive."""
+        if self.kind == "trace_group":
+            if (self.folder is None) == (self.folder_id is None):
+                raise ValueError(
+                    "trace_group uploads require exactly one of folder or folder_id"
+                )
+            if self.folder is not None:
+                stripped = self.folder.strip()
+                if not stripped:
+                    raise ValueError("folder name must not be blank")
+                self.folder = stripped
+            if self.label is not None:
+                stripped_label = self.label.strip()
+                if not stripped_label:
+                    raise ValueError("label must not be blank")
+                self.label = stripped_label
+            if self.task is not None or self.allow:
+                raise ValueError("trace_group uploads do not accept task or allow")
+        else:
+            if (
+                self.folder is not None
+                or self.folder_id is not None
+                or self.label is not None
+            ):
+                raise ValueError(
+                    "task uploads do not accept folder, folder_id, or label"
+                )
+        return self
 
 
 class UploadSessionRead(BaseModel):

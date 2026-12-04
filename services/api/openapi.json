@@ -34193,7 +34193,7 @@
       },
       "UploadSessionCreate": {
         "additionalProperties": false,
-        "description": "A task's file list, sent ahead of its bytes.",
+        "description": "A task or trace-group file list, sent ahead of its bytes.",
         "properties": {
           "allow": {
             "items": {
@@ -34211,6 +34211,53 @@
             "minItems": 1,
             "title": "Files",
             "type": "array"
+          },
+          "folder": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder"
+          },
+          "folder_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder Id"
+          },
+          "kind": {
+            "default": "task",
+            "enum": [
+              "task",
+              "trace_group"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
           },
           "task": {
             "anyOf": [
@@ -61569,7 +61616,7 @@
     },
     "/uploads": {
       "post": {
-        "description": "Check the list against the bundle caps and record which files must be sent:\nevery one the caller's own versions of the task do not already hold.",
+        "description": "Check access, layout, and bundle caps, then record which files must be sent.",
         "operationId": "createUpload",
         "requestBody": {
           "content": {
@@ -61591,6 +61638,42 @@
               }
             },
             "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The caller's role may not use this upload session kind"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "No open upload or owned trace folder of the caller's has this id"
           },
           "422": {
             "content": {
@@ -61621,7 +61704,7 @@
             "description": "Too many uploads open or in flight; retry after the stated seconds"
           }
         },
-        "summary": "Open a task upload from its file list",
+        "summary": "Open a task or trace-group upload from its file list",
         "tags": [
           "bundles"
         ]
@@ -61647,6 +61730,24 @@
           "204": {
             "description": "Successful Response"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The caller's role may not use this upload session kind"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -61663,7 +61764,7 @@
                 }
               }
             },
-            "description": "No open upload of the caller's has this id"
+            "description": "No open upload or owned trace folder of the caller's has this id"
           },
           "422": {
             "content": {
@@ -61713,6 +61814,24 @@
           "204": {
             "description": "Successful Response"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The caller's role may not use this upload session kind"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -61729,7 +61848,7 @@
                 }
               }
             },
-            "description": "No open upload of the caller's has this id"
+            "description": "No open upload or owned trace folder of the caller's has this id"
           },
           "422": {
             "content": {
@@ -61768,7 +61887,7 @@
     },
     "/uploads/{session_id}/finalize": {
       "post": {
-        "description": "Read each file back against its listed sha256 and size, run the credential\ncheck, publish and index; a repeat answers with the same task (200).",
+        "description": "Verify listed digests, publish to CAS, and index a task or create a trace group.",
         "operationId": "finalizeUpload",
         "parameters": [
           {
@@ -61787,21 +61906,55 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BundleIngestResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BundleIngestResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TraceGroupRead"
+                    }
+                  ],
+                  "title": "Response 200 Finalizeupload"
                 }
               }
             },
-            "description": "Already finalized: the same task again"
+            "description": "Already finalized: the same task or trace group again"
           },
           "201": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BundleIngestResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BundleIngestResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TraceGroupRead"
+                    }
+                  ],
+                  "title": "Response Finalizeupload"
                 }
               }
             },
             "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The caller's role may not use this upload session kind"
           },
           "404": {
             "content": {
@@ -61819,7 +61972,7 @@
                 }
               }
             },
-            "description": "No open upload of the caller's has this id"
+            "description": "No open upload or owned trace folder of the caller's has this id"
           },
           "409": {
             "content": {
@@ -61868,7 +62021,7 @@
             "description": "Too many uploads open or in flight; retry after the stated seconds"
           }
         },
-        "summary": "Verify the upload's files and index the task",
+        "summary": "Verify the upload's files and index the task or create the trace group",
         "tags": [
           "bundles"
         ]
@@ -61925,6 +62078,24 @@
             },
             "description": "Successful Response"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The caller's role may not use this upload session kind"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -61941,7 +62112,7 @@
                 }
               }
             },
-            "description": "No open upload of the caller's has this id"
+            "description": "No open upload or owned trace folder of the caller's has this id"
           },
           "422": {
             "content": {

@@ -4,6 +4,7 @@ puts straight into object storage; the API verifies and indexes them at finalize
 from __future__ import annotations
 
 from datetime import datetime
+from enum import StrEnum
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -13,18 +14,53 @@ from sqlalchemy.orm import Mapped, mapped_column
 from ge_api.db.base import Base, created_at, digest_check
 
 
+class UploadSessionKind(StrEnum):
+    """What an upload session finalizes into: a task version or a trace group."""
+
+    TASK = "task"
+    TRACE_GROUP = "trace_group"
+
+
 class UploadSession(Base):
-    """One task upload, finalized once its files are verified and indexed."""
+    """One upload session, finalized into a task version or a private trace group."""
 
     __tablename__ = "upload_sessions"
-    __table_args__ = (sa.Index("ix_upload_sessions_owner", "owner_id", "expires_at"),)
+    __table_args__ = (
+        sa.Index("ix_upload_sessions_owner", "owner_id", "expires_at"),
+        sa.CheckConstraint(
+            "kind IN ('task', 'trace_group')",
+            name="kind_allowed",
+        ),
+        sa.CheckConstraint(
+            "(kind = 'task' AND folder_name IS NULL AND folder_id IS NULL "
+            "AND trace_label IS NULL AND trace_group_id IS NULL) OR "
+            "(kind = 'trace_group' AND task_name IS NULL AND task_id IS NULL "
+            "AND NOT (folder_name IS NOT NULL AND folder_id IS NOT NULL))",
+            name="trace_fields_match_kind",
+        ),
+    )
 
     session_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid4)
     owner_id: Mapped[str] = mapped_column(
         sa.Text, sa.ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False
     )
+    #: `task` (default) or `trace_group` (STA-281).
+    kind: Mapped[str] = mapped_column(
+        sa.Text,
+        nullable=False,
+        default=UploadSessionKind.TASK.value,
+        server_default=sa.text("'task'"),
+    )
     #: The `org/name` the client says it pushes; it only narrows the skipped files.
     task_name: Mapped[str | None] = mapped_column(sa.Text)
+    #: Target trace folder name for `kind='trace_group'` (owner get-or-create).
+    folder_name: Mapped[str | None] = mapped_column(sa.Text)
+    #: Existing owned trace folder id for `kind='trace_group'` (owner-only).
+    folder_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("trace_folders.folder_id", ondelete="SET NULL")
+    )
+    #: Optional user-supplied label for the created `TraceGroup`.
+    trace_label: Mapped[str | None] = mapped_column(sa.Text)
     #: `se push --allow` globs, applied by the credential check at finalize.
     allow: Mapped[list[str]] = mapped_column(
         ARRAY(sa.Text), nullable=False, server_default="{}"
@@ -35,6 +71,10 @@ class UploadSession(Base):
     #: The version finalize indexed; a repeated finalize answers with it.
     task_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid, sa.ForeignKey("tasks.task_id", ondelete="SET NULL")
+    )
+    #: The trace group finalize created; a repeated finalize answers with it.
+    trace_group_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("trace_groups.group_id", ondelete="SET NULL")
     )
     finalized_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     #: When the client last read targets or sent a file; an idle one may be replaced.

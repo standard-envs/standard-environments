@@ -11,21 +11,28 @@ related:
   - "okf/architectures/prepared-display-reads.md"
 depends_on: []
 sources:
+  - resource: "packages/ge-core/src/ge_core/trace_layout.py"
+  - resource: "services/api/src/ge_api/db/session.py"
   - resource: "services/api/src/ge_api/db/tables/traces.py"
+  - resource: "services/api/src/ge_api/db/tables/uploads.py"
   - resource: "services/api/src/ge_api/routers/traces.py"
+  - resource: "services/api/src/ge_api/routers/uploads.py"
   - resource: "services/api/src/ge_api/services/traces.py"
   - resource: "services/api/src/ge_api/services/transcript_projection.py"
+  - resource: "services/api/src/ge_api/services/upload_sessions.py"
   - resource: "services/api/src/ge_api/services/deleted_analysis_trees.py"
   - resource: "web/src/components/agent-traces.tsx"
   - resource: "web/src/data/traces-client.ts"
   - resource: "web/src/app/(app)/tasks/traces/[groupId]/trace-group.tsx"
 covers:
+  - "packages/ge-core/tests/test_trace_layout.py"
   - "services/api/tests/test_traces.py"
   - "services/api/tests/test_trace_display_projection.py"
   - "services/api/tests/test_trace_lane_tree.py"
   - "web/src/components/agent-traces.test.tsx"
   - "web/src/data/traces-client.test.ts"
   - "web/src/app/(app)/tasks/traces/[groupId]/trace-group.test.tsx"
+  - "services/api/tests/test_trace_uploads.py"
 ---
 
 # Uploaded trace data
@@ -63,6 +70,35 @@ then parsing, masking and fragmentation. A cancelled request holds its slot unti
 an active storage read or projection thread finishes. The route uses the trial
 display's existing limits. A lane without readable ATIF returns 404. An oversized
 playback returns 413.
+
+## Trace uploads
+
+Private trace groups reuse the existing `/uploads` session endpoints with
+`kind: "trace_group"` and either `folder` (owner get-or-create by name) or
+`folder_id` (an existing folder owned by the caller; sharees, strangers, and
+operators receive 404), plus an optional `label`. All five `/uploads` routes
+authenticate via `CurrentUser` and enforce per-kind authorization in
+`services/upload_sessions.py`: `kind: "task"` retains `Contributor` access
+(403 for `Role.LAB`), while `kind: "trace_group"` permits signed-in
+non-operators (`contributor`, `lab`) and refuses `admin`/`dev` with 404.
+
+File lists are held to the existing bundle entry, path, tree, and decompressed
+size caps with no new caps, and relative paths are validated by
+`ge_core.trace_layout` against the copied plugin fixture
+(`packages/ge-core/tests/fixtures/trace-group-layout.json`). Multi-file Codex
+uploads also verify at finalize that every child rollout's `parent_thread_id`
+chains to one lead rollout.
+
+At `POST /uploads/{id}/finalize`, `kind: "trace_group"` verifies exact byte
+sizes and SHA-256 digests and publishes the files and layer manifest to CAS,
+skipping credential-shape refusal per D4 (conversion masks before storage and
+display), whereas `kind: "task"` keeps `member_scan` and
+`check_upload_secrets`. Finalize inserts a `trace_groups` row with
+`status='uploaded'` and `upload_manifest_digest` (never returned on
+`TraceGroupRead`), waking conversion once through `dispatch_wakes()`
+(`TraceGroup: frozenset({"status"})` in `db/session.py`) with no duplicate
+`pg_notify` trigger. Repeat finalize returns HTTP 200 with the same
+`TraceGroupRead`.
 
 ## Retention
 
