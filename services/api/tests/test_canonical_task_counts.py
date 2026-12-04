@@ -1121,6 +1121,7 @@ async def test_candidate_user_ids_avoids_triple_outer_join() -> None:
     assert "LEFT OUTER JOIN run_group_tasks" not in stmt_sql
     assert "LEFT OUTER JOIN run_group_jobs" not in stmt_sql
     assert "LEFT OUTER JOIN run_group_attempt_executions" not in stmt_sql
+    assert "tasks.contributor_id" in stmt_sql
 
 
 @pytest.mark.asyncio
@@ -1306,6 +1307,7 @@ async def test_reconcile_viewer_overrides_separates_task_authors(
     )
     assert changed == 2
     assert len(batch.await_args.args[1]) == 2
+    assert "tasks.contributor_id" in str(session.execute.await_args_list[1].args[0])
 
 
 @pytest.mark.asyncio

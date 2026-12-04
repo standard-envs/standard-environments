@@ -177,8 +177,8 @@ def _family_task_ids_select(
 async def _candidate_user_ids(
     session: AsyncSession, families: Sequence[Family]
 ) -> set[str]:
-    """Return every user who owns/shares a non-baseline run/trial on *families*
-    or currently holds an override row for *families*."""
+    """Return every user who owns/authors/shares a non-baseline run, trial, or
+    canonical task on *families*, or currently holds an override row for *families*."""
     orgs = text_array(org for org, _ in families)
     names = text_array(name for _, name in families)
     family_tasks = _family_task_ids_select(families).cte("family_task_ids")
@@ -209,6 +209,10 @@ async def _candidate_user_ids(
     )
     task_sharees = sa.select(TaskShare.user_id.label("user_id")).where(
         TaskShare.task_id.in_(family_tids)
+    )
+    task_authors = sa.select(Task.contributor_id.label("user_id")).where(
+        Task.task_id.in_(family_tids),
+        Task.contributor_id.is_not(None),
     )
 
     bm_from_group_tasks = (
@@ -279,6 +283,7 @@ async def _candidate_user_ids(
             owner_only_trial_submitters,
             regraded_owners,
             task_sharees,
+            task_authors,
             benchmark_owners,
             benchmark_sharees,
             existing_overrides,
