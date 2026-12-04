@@ -398,7 +398,8 @@ single head so two migration PRs conflict on that file. Before then a revision s
 `test_migrations_report.py` and the owned `test_migrations.py`, and neither reads the file.
 Since 2026-12-04 (`STA-307`), a revision change also selects
 `services/api/tests/test_migration_dml_guard.py` via `SHARED_GUARD_INPUTS` so unmarked DML,
-`while` loops, and dynamic SQL in `.execute(...)` fail pre-push even without schema changes.
+`while` loops, and dynamic SQL fail pre-push even without schema changes (while pre-existing
+revisions in `_DATED_MIGRATION_DML_ALLOWLIST` remain pinned by their total violation count).
 A file under an `OWNED_TREES` row is owned by that row's test: the run-analysis eval
 tasks, and since 2026-12-02 (STA-191) the alert-triage eval tasks (`test_eval_generate.py`), by the
 test that rebuilds and compares them, migrations by
