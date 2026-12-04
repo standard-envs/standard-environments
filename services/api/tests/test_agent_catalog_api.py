@@ -9,6 +9,7 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 
+from ge_api import deps
 from ge_api.deps import get_current_user
 from ge_api.routers import agents
 from ge_api.schemas import (
@@ -441,6 +442,27 @@ async def test_the_reprobe_post_queues_only_the_callers_endpoints(monkeypatch) -
     }
     (route,) = [r for r in agents.router.routes if r.path == "/agents/reprobe"]
     assert (route.methods, route.status_code) == ({"POST"}, 204)
+
+
+@pytest.mark.parametrize(
+    ("path", "refused"), [("/agents/reprobe", False), ("/runs", True)]
+)
+def test_a_nameless_account_may_ask_for_a_reprobe(monkeypatch, path, refused) -> None:
+    """The re-probe POST creates nothing, so the profile gate lets a nameless OIDC
+    account send it, as it lets it read the roster; other POSTs stay refused."""
+    oidc = SimpleNamespace(
+        settings=SimpleNamespace(identity=SimpleNamespace(backend="oidc"))
+    )
+    monkeypatch.setattr(deps, "get_services", lambda request: oidc)
+    nameless = Principal(user_id="u-1", role=Role.CONTRIBUTOR, profile_complete=False)
+    request = SimpleNamespace(method="POST", url=SimpleNamespace(path=path))
+
+    if refused:
+        with pytest.raises(HTTPException) as gate:
+            deps.require_complete_profile(request, nameless)
+        assert gate.value.status_code == 403
+    else:
+        assert deps.require_complete_profile(request, nameless) is None
 
 
 async def test_list_agents_gateway_models_paging_compact_and_defer(
