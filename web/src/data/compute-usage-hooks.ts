@@ -119,8 +119,11 @@ function useBoundaryRefresh(queryKey: QueryKey, source: Source, clock: UsageCloc
   const boundary = useRef({ last: clock.last, crossed: clock.crossed });
   const initialFetching = useRef(false);
   const fetchStartedAt = useRef(0);
-  useEffect(/** Reset the mount-time in-flight flag for a new query key. */ () => {
-    initialFetching.current = client.getQueryState(JSON.parse(key) as QueryKey)?.fetchStatus === "fetching";
+  const queued = useRef<Promise<unknown> | undefined>(undefined);
+  useEffect(/** Reset the per-key in-flight facts when the query key changes. */ () => {
+    const state = client.getQueryState(JSON.parse(key) as QueryKey);
+    initialFetching.current = state?.fetchStatus === "fetching";
+    fetchStartedAt.current = initialFetching.current ? Date.now() : 0;
   }, [client, key]);
   useEffect(/** Record when this query starts reading. */ () => {
     const parsed = JSON.parse(key) as QueryKey;
@@ -150,7 +153,16 @@ function useBoundaryRefresh(queryKey: QueryKey, source: Source, clock: UsageCloc
     boundary.current = { last: clock.last, crossed: clock.crossed };
     /** Reread the query after any read under way settles. */
     const again = () => client.invalidateQueries({ queryKey: parsed, exact: true });
-    void (under?.state.fetchStatus === "fetching" && under.promise ? under.promise.then(again, again) : again());
+    const inFlight = under?.state.fetchStatus === "fetching" ? under.promise : undefined;
+    if (!inFlight) {
+      again();
+      return;
+    }
+    if (queued.current === inFlight) return;
+    queued.current = inFlight;
+    void inFlight.then(again, again).finally(/** Release the queued promise once it settles. */ () => {
+      if (queued.current === inFlight) queued.current = undefined;
+    });
   }, [client, clock.crossed, clock.knownAt, clock.last, enabled, key, source]);
 }
 

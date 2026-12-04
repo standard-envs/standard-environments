@@ -269,6 +269,7 @@ it("refreshes every page section from the shared clock at a bill boundary", /** 
   });
   const accuracy = vi.spyOn(api, "fetchUsageAccuracy").mockResolvedValue([]);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  const timeouts = vi.spyOn(globalThis, "setTimeout");
   /** The page's shared clock around the hooks. */
   function Wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={client}><UsageClockProvider>{children}</UsageClockProvider></QueryClientProvider>;
@@ -276,6 +277,7 @@ it("refreshes every page section from the shared clock at a bill boundary", /** 
   renderHook(/** Mount the usage hooks. */ () => ({ months: useUsageMonths(), accuracy: useUsageAccuracy("2026-11") }), { wrapper: Wrapper });
   await act(/** Flush the pending work. */ async () => undefined);
   expect([months.mock.calls.length, accuracy.mock.calls.length]).toEqual([1, 1]);
+  expect(timeouts.mock.calls.filter(([, delay]) => typeof delay === "number" && delay > 3_600_000)).toHaveLength(1);
 
   act(/** Cross the bill-day boundary. */ () => vi.advanceTimersByTime(20 * 60 * 60 * 1000 + 1000));
 
@@ -473,4 +475,66 @@ it("resets the in-flight flag when the query key changes", /** A new key already
   await act(/** Flush the reread. */ async () => undefined);
 
   expect(month.mock.calls.filter(([selected]) => selected === "2026-12")).toHaveLength(1);
+});
+
+
+it("queues one reread when two events meet one in-flight GET", /** Two follow-ups on the same promise would cancel and restart the first read. */ async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-01T07:59:50Z"));
+  replica.state = undefined as never;
+  replica.markups = undefined as never;
+  let answer!: (value: UsageMonths) => void;
+  const held = new Promise<UsageMonths>(/** Retain the refetch. */ (resolve) => { answer = resolve; });
+  const months = vi.spyOn(api, "fetchUsageMonths")
+    .mockResolvedValueOnce({ months: [], markup: null })
+    .mockImplementationOnce(/** Hold the refetch open. */ () => held)
+    .mockResolvedValue({ months: [], markup: null });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  /** The retained client around the hooks. */
+  function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
+  const hook = renderHook(/** Mount the usage hooks. */ () => useUsageMonths(), { wrapper: Wrapper });
+  await act(/** Flush the pending work. */ async () => undefined);
+  void client.refetchQueries({ queryKey: computeUsageKeys.months });
+  await act(/** Flush the held refetch start. */ async () => undefined);
+  expect(months).toHaveBeenCalledTimes(2);
+
+  act(/** Cross the bill boundary. */ () => vi.advanceTimersByTime(10_000));
+  vi.setSystemTime(new Date("2026-12-01T08:00:01Z"));
+  replica.markups = stored.markups;
+  hook.rerender();
+  await act(/** Flush the schedule change. */ async () => undefined);
+  await act(/** Settle the held refetch. */ async () => { answer({ months: [], markup: null }); });
+  await act(/** Flush the single follow-up. */ async () => undefined);
+
+  expect(months).toHaveBeenCalledTimes(3);
+  hook.unmount();
+});
+
+
+it("does not carry a previous key's fetch start onto a new query", /** A fresh key cache after the schedule is known must not be invalidated by the old start. */ async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-01T07:59:50Z"));
+  replica.state = undefined as never;
+  replica.markups = undefined as never;
+  replica.month = undefined as never;
+  const held = new Promise<UsageMonth>(/** Hold the first key's read. */ () => undefined);
+  const month = vi.spyOn(api, "fetchUsageMonth").mockImplementationOnce(/** Hold the first key's read. */ () => held).mockResolvedValue({} as UsageMonth);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  /** The retained client around the hooks. */
+  function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
+  const hook = renderHook(/** Mount the usage hooks. */ ({ month: selected }) => useUsageMonth(selected), { wrapper: Wrapper, initialProps: { month: "2026-11" } });
+  await act(/** Flush the pending work. */ async () => undefined);
+
+  vi.setSystemTime(new Date("2026-12-01T08:00:00Z"));
+  replica.markups = stored.markups;
+  hook.rerender({ month: "2026-11" });
+  await act(/** Establish the known schedule. */ async () => undefined);
+
+  vi.setSystemTime(new Date("2026-12-01T08:00:01Z"));
+  client.setQueryData(computeUsageKeys.month("2026-12"), {} as UsageMonth);
+  vi.setSystemTime(new Date("2026-12-01T08:00:02Z"));
+  hook.rerender({ month: "2026-12" });
+  await act(/** Flush the key change. */ async () => undefined);
+
+  expect(month.mock.calls.filter(([selected]) => selected === "2026-12")).toHaveLength(0);
 });
