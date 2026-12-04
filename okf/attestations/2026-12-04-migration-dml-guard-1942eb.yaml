@@ -1,7 +1,7 @@
 - note: "okf/runbooks/approved-database-migrations.md"
   by: "agent7/migration-dml-guard"
-  at: "2026-12-04T17:29:26.165333Z"
+  at: "2026-12-04T17:40:33.409541Z"
   kind: reread
   status: pass
-  method: "Re-read the added backfill-guard paragraph and covers entry against services/api/tests/test_migrations.py (_DATED_MIGRATION_DML_ALLOWLIST, _migration_dml_violations, test_migrations_require_bounded_dml, test_migration_dml_allowlist_is_dated, plus unit tests failing before and passing after on execute, exec_driver_sql, bulk_insert, DO blocks, unresolvable args, and while loops). The rest of the runbook was not re-read."
-  details: "Document and cover the fail-closed migration DML/while-loop guard preventing unbounded backfills after the 2026-12-04 e3b7a9d41c20 incident."
+  method: "Re-read the added backfill-guard paragraph and covers entry against services/api/tests/test_migration_dml_guard.py (_DATED_MIGRATION_DML_ALLOWLIST, _migration_dml_violations, test_migrations_require_bounded_dml, test_migration_dml_allowlist_is_dated, plus unit tests failing before and passing after on execute, exec_driver_sql, bulk_insert, DO blocks, unresolvable args, and while loops). The rest of the runbook was not re-read."
+  details: "Document and cover the standalone fail-closed migration DML/while-loop guard preventing unbounded backfills after the 2026-12-04 e3b7a9d41c20 incident."

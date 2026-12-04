@@ -23,7 +23,7 @@ covers:
   - "infra/main-vm/require-migration-head.sh"
   - "packages/ge-core/tests/test_migration_head_guard.py"
   - "packages/ge-core/tests/test_migration_ci_query.py"
-  - "services/api/tests/test_migrations.py"
+  - "services/api/tests/test_migration_dml_guard.py"
 verified:
   by: "migrate-in-process-fixes"
   at: "2026-09-30T23:13:43Z"
@@ -268,8 +268,8 @@ Keep migrations bounded to schema and small data changes. Run large backfills
 as resumable application jobs before or after the schema migration rather than
 holding the migration runner indefinitely (on `2026-12-04`, revision `e3b7a9d41c20`
 ran in Migrate `47280581305` from `06:21` to `08:00` UTC).
-`services/api/tests/test_migrations.py` (`test_migrations_require_bounded_dml` and
-`test_migration_dml_allowlist_is_dated`) enforces this statically on every file
+`services/api/tests/test_migration_dml_guard.py` (`test_migrations_require_bounded_dml`
+and `test_migration_dml_allowlist_is_dated`) enforces this statically on every file
 under `services/api/migrations/versions/`: `while` loops are banned, any top-level
 DML (`INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE`, `COPY`, `DO`, or
 `op.bulk_insert`) or unresolvable dynamic SQL in `.execute(...)` or
