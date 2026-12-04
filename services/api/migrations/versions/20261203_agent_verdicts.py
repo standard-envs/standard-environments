@@ -60,9 +60,9 @@ MODEL_COLUMNS = (
     "declared_quantization",
     "disappeared_at",
 )
-#: Tables whose rows name their owner in `user_id`.
 #: `relay_slots.RELAY_LIVE` when this migration was written.
 RELAY_LIVE = timedelta(minutes=3)
+#: Tables whose rows name their owner in `user_id`.
 OWNER_SOURCES = (
     ("user_credentials", CREDENTIAL_COLUMNS),
     ("model_endpoints", ENDPOINT_COLUMNS),
@@ -98,6 +98,8 @@ SHARED_SOURCES: tuple[
     ),
 )
 _NOTIFY = f"PERFORM pg_notify('ge_worker_queues', '{AGENT_VERDICT_SUBJECT}');"
+#: Every mark runs at commit, so no marker lock outlives a write's network calls.
+_AT_COMMIT = "DEFERRABLE INITIALLY DEFERRED FOR EACH ROW"
 _MARK = f"""CREATE FUNCTION agent_verdict_mark(owner text) RETURNS void
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -110,7 +112,11 @@ $$"""
 _SHARED = f"""CREATE FUNCTION agent_verdict_shared_changed() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-    UPDATE agent_verdict_viewers SET dirty_version = gen_random_uuid();
+    -- Locked in one order, so two deployment-wide marks never deadlock.
+    UPDATE agent_verdict_viewers SET dirty_version = gen_random_uuid()
+    WHERE user_id IN (
+        SELECT user_id FROM agent_verdict_viewers ORDER BY user_id FOR UPDATE
+    );
     {_NOTIFY}
     RETURN NULL;
 END;
@@ -161,12 +167,12 @@ def _changed(
 def _triggers(table: str, function: str, columns: Sequence[str]) -> tuple[str, ...]:
     """Insert and delete always fire; an update fires when a watched column moved."""
     return (
-        f"CREATE TRIGGER agent_verdict_{table}_insert_delete "
+        f"CREATE CONSTRAINT TRIGGER agent_verdict_{table}_insert_delete "
         f"AFTER INSERT OR DELETE ON {table} "
-        f"FOR EACH ROW EXECUTE FUNCTION {function}()",
-        f"CREATE TRIGGER agent_verdict_{table}_update "
+        f"{_AT_COMMIT} EXECUTE FUNCTION {function}()",
+        f"CREATE CONSTRAINT TRIGGER agent_verdict_{table}_update "
         f"AFTER UPDATE OF {', '.join(columns)} ON {table} "
-        f"FOR EACH ROW WHEN ({_changed(columns)}) EXECUTE FUNCTION {function}()",
+        f"{_AT_COMMIT} WHEN ({_changed(columns)}) EXECUTE FUNCTION {function}()",
     )
 
 
@@ -188,8 +194,8 @@ def _shared_triggers(
             conditions.append(_changed(columns, dropped))
         when = f"WHEN ({' AND '.join(conditions)}) " if conditions else ""
         statements.append(
-            f"CREATE TRIGGER agent_verdict_{table}_{event.lower()} "
-            f"AFTER {event}{of} ON {table} FOR EACH ROW {when}"
+            f"CREATE CONSTRAINT TRIGGER agent_verdict_{table}_{event.lower()} "
+            f"AFTER {event}{of} ON {table} {_AT_COMMIT} {when}"
             "EXECUTE FUNCTION agent_verdict_shared_changed()"
         )
     return tuple(statements)
@@ -199,8 +205,8 @@ def _revival_trigger(lapse: timedelta) -> str:
     """A heartbeat landing over *lapse* after the last revives a relay reads counted
     as lapsed, which `relay_lapses` may not have stored as a status yet."""
     return (
-        "CREATE TRIGGER agent_verdict_model_endpoints_revival "
-        "AFTER UPDATE OF last_seen_at ON model_endpoints FOR EACH ROW WHEN "
+        "CREATE CONSTRAINT TRIGGER agent_verdict_model_endpoints_revival "
+        f"AFTER UPDATE OF last_seen_at ON model_endpoints {_AT_COMMIT} WHEN "
         "(NEW.last_seen_at > COALESCE(OLD.last_seen_at, '-infinity') "
         f"+ interval '{int(lapse.total_seconds())} seconds') "
         "EXECUTE FUNCTION agent_verdict_owner_changed()"

@@ -372,7 +372,7 @@ def test_a_registry_rebuild_of_the_same_harnesses_marks_no_viewer() -> None:
     assert _compared(_registry_snapshot(NOW + timedelta(days=1))) == _compared(fresh)
     assert _compared(retried) == _compared(stale)
     assert _compared(stale) != _compared(fresh)
-    assert [statement.split()[2] for statement in registry] == [
+    assert [statement.split()[3] for statement in registry] == [
         "agent_verdict_harness_registry_snapshots_insert",
         "agent_verdict_harness_registry_snapshots_update",
     ]
@@ -418,8 +418,9 @@ def test_a_heartbeat_marks_only_when_it_revives_a_lapsed_relay() -> None:
     revival = [s for s in verdict_trigger_sql() if "UPDATE OF last_seen_at" in s]
 
     assert revival == [
-        "CREATE TRIGGER agent_verdict_model_endpoints_revival AFTER UPDATE OF "
-        "last_seen_at ON model_endpoints FOR EACH ROW WHEN (NEW.last_seen_at > "
+        "CREATE CONSTRAINT TRIGGER agent_verdict_model_endpoints_revival AFTER UPDATE "
+        "OF last_seen_at ON model_endpoints DEFERRABLE INITIALLY DEFERRED FOR EACH ROW "
+        "WHEN (NEW.last_seen_at > "
         "COALESCE(OLD.last_seen_at, '-infinity') + interval '180 seconds') "
         "EXECUTE FUNCTION agent_verdict_owner_changed()"
     ]
@@ -787,7 +788,20 @@ def test_the_migration_installs_the_triggers_this_module_states() -> None:
     assert ran[len(stated) :] == [migration.SEED]
 
 
-def test_the_migration_names_the_test_that_holds_its_copy_equal() -> None:
-    """A reader of the frozen copy finds its guard by the name the migration gives."""
-    guard = test_the_migration_installs_the_triggers_this_module_states
-    assert f"`{guard.__name__}`" in MIGRATION.read_text()
+def test_every_mark_runs_at_commit_and_the_shared_mark_locks_in_order() -> None:
+    """A mark inside a write held the viewer's row across that write's gateway calls,
+    and two deployment-wide marks taking rows in no set order could deadlock."""
+    statements = verdict_trigger_sql()
+    triggers = [s for s in statements if not s.startswith("CREATE FUNCTION")]
+    (shared,) = [s for s in statements if "agent_verdict_shared_changed() RETURNS" in s]
+
+    assert len(triggers) == 14
+    assert all(
+        trigger.startswith("CREATE CONSTRAINT TRIGGER ")
+        and " DEFERRABLE INITIALLY DEFERRED FOR EACH ROW " in trigger
+        for trigger in triggers
+    )
+    assert (
+        "WHERE user_id IN (\n        SELECT user_id FROM agent_verdict_viewers "
+        "ORDER BY user_id FOR UPDATE\n    );"
+    ) in shared

@@ -410,6 +410,13 @@ from migration `df449a680077`:
   `endpoint` or `models`, and a `harness_registry_snapshots` insert or a change of `error`
   or of `snapshot` outside its `generated_at`, `refresh_attempted_at` and `digest`.
 
+Every trigger is a deferred constraint trigger (`DEFERRABLE INITIALLY DEFERRED`), so its
+mark runs at the writing transaction's commit. A write that holds its transaction open
+across network calls, such as `refresh_endpoint` flushing `last_probe_at` before it asks
+the gateway for models, holds no marker lock meanwhile, and a mark for every viewer never
+waits on it. The mark for every viewer locks the markers in `user_id` order, so two such
+marks committing at once queue rather than deadlock.
+
 The OpenRouter row is written at each worker start, on the admin Refresh, and by a launch
 once the stored list is past `PRICE_MAX_AGE` (24 hours). A refresh of an unchanged list
 stores equal JSON, because each price's time is dropped when it is the row's time, so it
