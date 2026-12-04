@@ -30,6 +30,8 @@ _TEXT_FIELDS = ("patch", "why", "proof")
 STATE_FILE = "ge-harbor-update.json"
 ABSORBED = "already in upstream: every commit replayed empty"
 _RELEASE_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+#: How `update --at` names a branch: `at-` and the first 8 characters of its commit.
+_AT_COMMIT = re.compile(r"^at-([0-9a-f]{8})$")
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
 _GITHUB = re.compile(
     r"^(?:git@github\.com:|ssh://git@github\.com/|https://github\.com/)"
@@ -95,7 +97,8 @@ def ensure_upstream(repo: Path, upstream_url: str) -> None:
     elif not _same_repo(_out(repo, "remote", "get-url", UPSTREAM), upstream_url):
         raise UpdateError(f"{repo}'s `{UPSTREAM}` remote is not {upstream_url}")
     _out(repo, "remote", "set-url", "--push", UPSTREAM, "DISABLED")
-    _out(repo, "fetch", "--quiet", "--tags", UPSTREAM)
+    # Without --quiet, git names a local tag it refuses for differing from upstream's.
+    _out(repo, "fetch", "--tags", UPSTREAM)
 
 
 def newest_release(repo: Path) -> str:
@@ -111,14 +114,44 @@ def newest_release(repo: Path) -> str:
     return max(tags)[1]
 
 
-def base_of(repo: Path, ref: str, within: str = f"--remotes={UPSTREAM}") -> str:
-    """The upstream commit a patched branch stands on: the newest commit in its
-    first-parent history that `within` holds (any upstream branch, by default)."""
-    ours = _out(repo, "rev-list", "--count", "--first-parent", ref, "--not", within)
-    base = _run(repo, "rev-parse", "-q", "--verify", f"{ref}~{ours}^{{commit}}")
-    if base.returncode != 0:
-        raise UpdateError(f"{ref} shares no history with an upstream branch")
-    return base.stdout.strip()
+def declared_base(repo: Path, name: str, ref: str) -> str:
+    """The commit `patched/<name>` stands on, as its name gives it: the tag `vX.Y.Z`
+    or the commit in `at-<sha>`; refused unless `ref` holds that commit."""
+    at = _AT_COMMIT.fullmatch(name)
+    if _RELEASE_TAG.fullmatch(name):
+        declared = f"refs/tags/{name}"
+    elif at is not None:
+        declared = at.group(1)
+    else:
+        raise UpdateError(
+            f"patched/{name} declares no base: name it after a vX.Y.Z tag or at-<sha>"
+        )
+    base = _run(repo, "rev-parse", "-q", "--verify", f"{declared}^{{commit}}")
+    found = base.stdout.strip()
+    if base.returncode != 0 or (
+        _run(repo, "merge-base", "--is-ancestor", found, ref).returncode != 0
+    ):
+        shown = declared.removeprefix("refs/tags/")
+        raise UpdateError(f"patched/{name} does not stand on {shown}")
+    return found
+
+
+def pinned_base(repo: Path, remote: str, commit: str) -> str:
+    """The declared base of the `patched/<name>` branch holding `commit` above that
+    base; a commit on no such branch is refused, since its base would be a guess."""
+    bases = set()
+    for name, ref in patched_branches(repo, remote):
+        base = declared_base(repo, name, ref)
+        held = _run(repo, "merge-base", "--is-ancestor", commit, ref).returncode == 0
+        above = _run(repo, "merge-base", "--is-ancestor", base, commit).returncode == 0
+        if held and above:
+            bases.add(base)
+    if len(bases) != 1:
+        raise UpdateError(
+            f"{commit} is on no patched/ branch, or on several with different bases; "
+            "pin a commit from one patched/ branch"
+        )
+    return bases.pop()
 
 
 def registry_trailers(path: Path) -> dict[str, dict[str, str]]:
@@ -139,7 +172,7 @@ def registry_trailers(path: Path) -> dict[str, dict[str, str]]:
                 and row[name].strip()
                 # Review note: one line is git's trailer format, not a cap. A raw line
                 # break ends the trailer block, so the replayed commit would lose all
-                # three trailers, as review round 3 showed.
+                # three trailers.
                 and "\n" not in row[name]
                 for name in _TEXT_FIELDS
             )
@@ -162,7 +195,9 @@ def patched_branches(repo: Path, remote: str) -> list[tuple[str, str]]:
             refs[ref.removeprefix(prefix)] = ref
     return sorted(
         refs.items(),
-        key=lambda item: int(_out(repo, "rev-list", "--count", base_of(repo, item[1]))),
+        key=lambda item: int(
+            _out(repo, "rev-list", "--count", declared_base(repo, *item))
+        ),
     )
 
 
@@ -173,7 +208,7 @@ def newest_patched(repo: Path, remote: str) -> tuple[str, str] | None:
     if not branches:
         return None
     name, ref = branches[-1]
-    if _out(repo, "rev-parse", ref) == base_of(repo, ref):
+    if _out(repo, "rev-parse", ref) == declared_base(repo, name, ref):
         for sync in (f"refs/remotes/{remote}/sync/{name}", f"refs/heads/sync/{name}"):
             known = _run(repo, "rev-parse", "-q", "--verify", sync).returncode == 0
             if known and int(_out(repo, "rev-list", "--count", f"{ref}..{sync}")):
@@ -297,9 +332,8 @@ def begin(
     newest = newest_patched(repo, remote)
     if newest is not None:
         old_name, old_ref = newest
-        # Only the target marks what is upstream, so no other upstream branch can
-        # hold a patch commit and keep it out of the replay.
-        old_base = base_of(repo, old_ref, within=target)
+        # A patch the target already holds replays empty and is marked absorbed.
+        old_base = declared_base(repo, old_name, old_ref)
         previous = {"name": old_name, "base": old_base}
         queue = [
             {
@@ -698,7 +732,8 @@ def status(repo: Path, *, fork_url: str, upstream_url: str, pin_commit: str) -> 
     else:
         if newest is not None:
             name, tip = newest[0], _out(repo, "rev-parse", newest[1])
-            release, base = f"refs/tags/{tag}^{{commit}}", base_of(repo, newest[1])
+            release = f"refs/tags/{tag}^{{commit}}"
+            base = declared_base(repo, *newest)
             behind = _run(repo, "merge-base", "--is-ancestor", release, base)
             current = behind.returncode == 0
     return {
@@ -815,7 +850,7 @@ def checkout(
         )
     remote = fork_remote(path, fork_url)
     _out(path, "fetch", "--quiet", remote)
-    # Upstream's branches give an `--at` branch its untagged base, which orders it.
+    # Upstream's tags give each `patched/vX.Y.Z` branch the base it is ordered by.
     ensure_upstream(path, upstream_url)
     newest = newest_patched(path, remote)
     if newest is None:
@@ -897,9 +932,9 @@ def _pin(args: argparse.Namespace) -> int:
     pin = harbor_fork_pin()
     assert pin.url is not None and pin.commit is not None
     remote = fork_remote(args.fork, pin.url)
-    # Review note: the fetch is deliberate. An `--at` branch's base is an untagged
-    # upstream commit that base_of finds only through the upstream remote, and the
-    # fork fetch below needs the network anyway; a wrong `upstream` URL is named.
+    # Review note: the fetch is deliberate. A `patched/vX.Y.Z` branch stands on
+    # upstream's tag of that name, and the fork fetch below needs the network
+    # anyway; a wrong `upstream` URL is named.
     ensure_upstream(args.fork, UPSTREAM_URL)
     _out(args.fork, "fetch", "--quiet", remote)
     if args.commit is None:
@@ -914,8 +949,8 @@ def _pin(args: argparse.Namespace) -> int:
             _uv_lock(REPO_ROOT)
         print(f"GE already pins {new}.")
         return 0
-    # Bases first: a commit on unrelated history is refused before any file moves.
-    new_base = base_of(args.fork, new)
+    # Bases first: a commit on no patched/ branch is refused before any file moves.
+    new_base = pinned_base(args.fork, remote, new)
     # A commit with neither trailers nor a registry row is refused here, by name.
     read_stack(args.fork, new_base, new)
     old_base = _out(args.fork, "merge-base", pin.commit, new_base)
@@ -950,7 +985,9 @@ def main(argv: list[str] | None = None) -> int:
     pin = commands.add_parser(
         "pin", parents=[fork], help="move GE's pin to a fork commit"
     )
-    pin.add_argument("commit", nargs="?", help="default: newest patched/* tip")
+    pin.add_argument(
+        "commit", nargs="?", help="a patched/* commit; default the newest tip"
+    )
     move = commands.add_parser(
         "checkout", parents=[fork], help="move an editable Harbor checkout"
     )

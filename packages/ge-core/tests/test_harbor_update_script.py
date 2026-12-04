@@ -193,28 +193,32 @@ def _registry(mod, tmp_path: Path, **rows: str) -> None:
 
 
 def test_a_trailerless_tip_still_stands_on_its_upstream_base(world: World) -> None:
-    """The base is found by ancestry, so a squash-merged tip is not read as upstream."""
+    """The base comes from the branch name, so a squash-merged tip is not read as
+    the upstream base."""
     mod = _load()
     _squash_merge(world, "squash-merged fix (#9)", d__txt="d\n")
     mod.ensure_upstream(world.clone, str(world.upstream))
 
-    assert mod.base_of(world.clone, "patched/v1.0.0") == world.v100
+    assert mod.declared_base(world.clone, "v1.0.0", "patched/v1.0.0") == world.v100
 
 
-@pytest.mark.parametrize("tag", ["v1.0.0-patched", "v9.9.9"])
-def test_a_local_tag_on_a_patch_is_not_read_as_upstream(world: World, tag: str) -> None:
-    """Only upstream's branches mark the base, so a tag in the fork moves nothing."""
-    mod = _load()
-    _git(world.clone, "tag", tag, "patched/v1.0.0")
-    mod.ensure_upstream(world.clone, str(world.upstream))
-
-    assert mod.base_of(world.clone, "patched/v1.0.0") == world.v100
-
-
-def test_an_untagged_upstream_commit_is_the_base_of_a_branch_built_on_it(
+def test_a_local_release_tag_that_differs_from_upstream_stops_the_fetch(
     world: World,
 ) -> None:
-    """An upstream branch, not only a release tag, marks where our patches start."""
+    """A branch's base is the tag its name gives, so a local tag of that name moved
+    onto a patch stops the upstream fetch instead of moving the base."""
+    mod = _load()
+    _git(world.clone, "tag", "--force", "v1.0.0", "patched/v1.0.0")
+
+    with pytest.raises(mod.UpdateError, match="would clobber existing tag"):
+        mod.ensure_upstream(world.clone, str(world.upstream))
+
+
+def test_an_at_branch_stands_on_the_upstream_commit_its_name_gives(
+    world: World,
+) -> None:
+    """An `--at` branch has no tag, so the commit in its name marks where our
+    patches start."""
     mod = _load()
     untagged = _commit(world.upstream, "upstream after the release", e__txt="e\n")
     mod.ensure_upstream(world.clone, str(world.upstream))
@@ -229,7 +233,55 @@ def test_an_untagged_upstream_commit_is_the_base_of_a_branch_built_on_it(
         message,
     )
 
-    assert mod.base_of(world.clone, tip) == untagged
+    assert mod.declared_base(world.clone, f"at-{untagged[:8]}", tip) == untagged
+
+
+def test_a_side_branch_holding_an_old_patch_does_not_make_its_stack_newest(
+    world: World,
+) -> None:
+    """An upstream side branch that holds an old stack's commit cannot rank that
+    stack past a newer release, because each branch's base comes from its name."""
+    mod = _load()
+    message = _patch("alpha on the release", "alpha")
+    tip = _git(
+        world.upstream,
+        "commit-tree",
+        f"{world.v110}^{{tree}}",
+        "-p",
+        world.v110,
+        "-m",
+        message,
+    )
+    stack = f"{tip}:refs/heads/patched/v1.1.0"
+    _git(world.upstream, "push", "--quiet", str(world.origin), stack)
+    side = "patched/v1.0.0~1:refs/heads/side"
+    _git(world.clone, "push", "--quiet", str(world.upstream), side)
+    mod.ensure_upstream(world.clone, str(world.upstream))
+    _git(world.clone, "fetch", "--quiet", "origin")
+
+    assert mod.newest_patched(world.clone, "origin")[0] == "v1.1.0"
+
+
+@pytest.mark.parametrize(
+    ("name", "refused"),
+    [
+        ("experiment", "declares no base"),
+        ("v1.1.0", "does not stand on v1.1.0"),
+        ("at-00000000", "does not stand on 00000000"),
+    ],
+)
+def test_a_patched_branch_whose_name_gives_no_base_under_it_is_refused(
+    world: World, name: str, refused: str
+) -> None:
+    """Only its name gives a branch its base, so a branch whose name declares none,
+    or that does not hold the base its name gives, is refused by name."""
+    mod = _load()
+    _git(world.clone, "push", "--quiet", "origin", f"patched/v1.0.0:patched/{name}")
+    mod.ensure_upstream(world.clone, str(world.upstream))
+    _git(world.clone, "fetch", "--quiet", "origin")
+
+    with pytest.raises(mod.UpdateError, match=f"patched/{name} {refused}"):
+        mod.newest_patched(world.clone, "origin")
 
 
 def test_a_run_replays_a_patch_an_upstream_branch_holds_but_the_release_lacks(
@@ -683,13 +735,13 @@ def test_checkout_moves_an_editable_checkout_to_the_newest_patched_branch(
 def test_checkout_orders_two_at_branches_by_their_untagged_upstream_bases(
     world: World, tmp_path: Path
 ) -> None:
-    """A checkout with no `upstream` remote still picks the `--at` branch on the
-    newer upstream commit, not the one whose name sorts last."""
+    """A checkout with no `upstream` remote picks the `--at` branch whose name gives
+    the newer upstream commit."""
     mod = _load()
     older = _commit(world.upstream, "upstream after the release", e__txt="e\n")
     newer = _commit(world.upstream, "upstream later still", e__txt="e\nmore\n")
     refspecs = []
-    for name, base in (("at-00000000", newer), ("at-ffffffff", older)):
+    for name, base in ((f"at-{newer[:8]}", newer), (f"at-{older[:8]}", older)):
         message = _patch(f"patch on {name}", "alpha")
         tip = _git(
             world.upstream, "commit-tree", f"{base}^{{tree}}", "-p", base, "-m", message
@@ -705,7 +757,7 @@ def test_checkout_orders_two_at_branches_by_their_untagged_upstream_bases(
         sync=lambda path: None,
     )
 
-    assert branch == "patched/at-00000000"
+    assert branch == f"patched/at-{newer[:8]}"
 
 
 def test_checkout_refuses_a_checkout_whose_upstream_remote_is_the_fork(
@@ -1125,6 +1177,61 @@ def test_the_pin_refuses_a_commit_with_no_trailers_and_no_registry_row(
     assert mod.main(["pin", "--fork", str(world.clone)]) == 1
 
     assert "squash-merged fix (#9)" in capsys.readouterr().err
+    assert locked == []
+    assert old in manifest.read_text()
+
+
+def _pinned_at(
+    mod, world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, old: str
+) -> tuple[Path, list[Path]]:
+    """Point `pin` at a GE root that pins the fixture fork at `old`; returns that
+    root's ge-core manifest and the list each relock is recorded in."""
+    url = str(world.origin)
+    root = _ge_root(tmp_path / "ge")
+    manifest = root / "packages/ge-core/pyproject.toml"
+    manifest.write_text(manifest.read_text().replace(_URL, url).replace(_OLD, old))
+    pin = mod.harbor_fork_pin().__class__(kind="git", version=None, url=url, commit=old)
+    locked: list[Path] = []
+    monkeypatch.setattr(mod, "harbor_fork_pin", lambda: pin)
+    monkeypatch.setattr(mod, "REPO_ROOT", root)
+    monkeypatch.setattr(mod, "UPSTREAM_URL", str(world.upstream))
+    monkeypatch.setattr(mod, "_uv_lock", locked.append)
+    return manifest, locked
+
+
+def test_the_pin_takes_a_commit_under_a_patched_tip(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A commit below its branch's tip, as GE's pin often is, pins against the base
+    that branch's name gives."""
+    mod = _load()
+    old = _git(world.clone, "rev-parse", "patched/v1.0.0~3")
+    new = _git(world.clone, "rev-parse", "patched/v1.0.0~1")
+    manifest, locked = _pinned_at(mod, world, tmp_path, monkeypatch, old)
+
+    assert mod.main(["pin", "--fork", str(world.clone), new]) == 0
+
+    assert locked == [manifest.parents[2]]
+    assert new in manifest.read_text() and old not in manifest.read_text()
+
+
+def test_the_pin_refuses_a_commit_on_no_patched_branch(
+    world: World,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A described commit that no `patched/*` branch holds has no declared base, so
+    it is refused before any pin line moves."""
+    mod = _load()
+    old = _git(world.clone, "rev-parse", "patched/v1.0.0")
+    _git(world.clone, "switch", "--quiet", "-c", "wip", "patched/v1.0.0")
+    stray = _commit(world.clone, _patch("not merged yet", "delta"), d__txt="d\n")
+    manifest, locked = _pinned_at(mod, world, tmp_path, monkeypatch, old)
+
+    assert mod.main(["pin", "--fork", str(world.clone), stray]) == 1
+
+    assert f"{stray} is on no patched/ branch" in capsys.readouterr().err
     assert locked == []
     assert old in manifest.read_text()
 

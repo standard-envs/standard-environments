@@ -65,24 +65,27 @@ blank, or longer than one line. Each value becomes a trailer, and a trailer hold
 one line. A registry that is not valid TOML is refused, naming the file and where
 its syntax breaks.
 
-A branch's upstream base is the newest commit on its first-parent line that an
-upstream branch holds. Every commit after it is ours. A tag does not count, even
-a `vX.Y.Z` one, so a tag made in the fork on a patch commit does not move the
-base. Upstream's release tags already sit on its `main`. Every command fetches
-upstream before it reads a base.
+A branch's upstream base is the commit its name gives. `patched/vX.Y.Z` stands
+on upstream's tag `vX.Y.Z`, and `patched/at-<sha>` stands on the commit whose
+first 8 characters are `<sha>`. Every commit after that base is ours. No upstream
+branch is read, so an upstream side branch that holds one of our commits
+does not move a base or change which `patched/*` branch is newest. A branch whose
+name has neither form, or that does not hold the commit its name gives, is refused
+by name. `status`, `pin`, `checkout` and an `update` that starts a run fetch
+upstream's tags before they read a base. A local tag that differs from upstream's
+tag of the same name stops that fetch, and git's refusal names the tag.
 
-When an update builds its replay queue, it reads the old branch's base against
-the release or `--at` commit it moves to, not every upstream branch. A patch
-commit that an upstream side branch holds, or that upstream merged after that
-release, is still replayed. Only a target that holds the exact commit skips
-it. If the target does not hold the old base, for example a move from an `--at`
-commit on a side branch that upstream then squash-merged, the update stops and
-names the upstream commits it cannot read as patches.
+When an update builds its replay queue, it takes every commit after the old
+branch's base. A patch commit that upstream already holds, on a side branch or
+merged after the release, is still queued. A patch whose change the target
+already holds replays empty and is dropped as already in upstream.
 
 The name `upstream` is reserved for Harbor's own repository. In a checkout where
-`upstream` names another remote, such as the fork, every command stops with
-"`upstream` remote is not https://github.com/harbor-framework/harbor.git"
-before it changes anything. Rename that remote, then run the command again.
+`upstream` names another remote, such as the fork, `status`, `pin`, `checkout` and
+an `update` that starts a run stop with "`upstream` remote is not
+https://github.com/harbor-framework/harbor.git" before they change anything.
+`update --continue`, `--drop` and `--abort` act on the run already recorded and do
+not check that remote. Rename the remote, then run the command again.
 
 ## Commands
 
@@ -96,7 +99,7 @@ unless `--fork <dir>` is given.
 | `mise run harbor:update --continue` | Resumes after a conflict has been re-patched and staged. |
 | `mise run harbor:update --drop <slug> --reason "..."` | Leaves every queued commit of a patch out of the new stack, recording why. Commits of that patch already replayed earlier in the stack stay, and the pull request says so. |
 | `mise run harbor:update --abort` | Removes the worktree and the two local branches of a run that has not been pushed; refuses once the refs are on the fork. |
-| `mise run harbor:pin [<commit>]` | Moves this checkout's pin to a fork commit, by default the newest `patched/*` tip, and runs `uv lock`. If the lock fails, the pin lines go back. |
+| `mise run harbor:pin [<commit>]` | Moves this checkout's pin to a commit on a `patched/*` branch, by default the newest `patched/*` tip, and runs `uv lock`. If the lock fails, the pin lines go back. |
 | `mise run harbor:checkout <path>` | Moves an editable Harbor checkout to the newest `patched/*` and runs `uv sync`. |
 
 ## What an update does
@@ -163,9 +166,13 @@ It fetches upstream's branches and tags as `update` does, rewrites every
 `pyproject.toml` line that pins the fork at the old commit, runs `uv lock`, and
 prints the breaking entries upstream's `CHANGELOG.md` gained between the two
 bases. Put those entries in the pull request's "Rules this sets for users" box.
-A commit that shares no history with the current pin is refused before any file
-changes. So is a stack holding a commit with neither trailers nor a registry row,
-and the refusal names that commit. The rest is "Changing the pin" in the
+The new commit must sit on a `patched/*` branch, above the base that branch's name
+gives. A commit below the tip, as this repo's pin often is, is read against that
+branch's base. A commit on no `patched/*` branch is refused before any file
+changes, and the refusal names the commit. Its base could only be guessed. Pin a
+commit from a `patched/*` branch instead. A commit that shares no history with the
+current pin is refused the same way. So is a stack holding a commit with neither
+trailers nor a registry row, and the refusal names that commit. The rest is "Changing the pin" in the
 [Harbor fork chain](../architectures/harbor-fork-chain.md): the images rebuild
 their wheels from the new pin, and no image is published by hand.
 
@@ -272,9 +279,9 @@ mise run harbor:checkout /mnt/HDD14TB/datasets/harbor
 The command finds the fork by URL, so the fork's remote can have any name
 except `upstream`, which is reserved (see above). It also adds the fetch-only
 `upstream` remote if the checkout
-lacks it, and fetches it. Upstream's branches hold the base of an `--at` branch,
-which has no tag, so `patched/at-*` branches are ordered by the upstream commit
-they stand on. It refuses a checkout with uncommitted changes to tracked
+lacks it, and fetches its tags, which give each `patched/vX.Y.Z` branch its base.
+Branches are ordered by the base their names give, so a `patched/at-*` branch is
+placed by the upstream commit in its name. It refuses a checkout with uncommitted changes to tracked
 files and leaves it where it is.
 
 ## The first stack
