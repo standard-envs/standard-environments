@@ -19,11 +19,7 @@ from ge_core.harbor.harness_registry import (
     smoke_provider_for,
 )
 from ge_core.pinned_clis import UPDATE_OFF, judge_minimum_env
-from ge_core.ports.gateway_route import (
-    GatewayProtocol,
-    GatewayRouteRequest,
-    GatewayRuntime,
-)
+from ge_core.ports.gateway_route import GatewayProtocol, GatewayRuntime
 from ge_core.ports.runner import JobSpec
 
 #: Every CLI's update switch; the runner gives the verifier all of them.
@@ -121,23 +117,6 @@ def test_a_retained_self_hosted_proof_admits_any_alias_for_that_harness(
     # The OpenRouter route stays fail-closed: a self-hosted proof is not one.
     with pytest.raises(ValueError):
         view.platform_litellm_plan(("goose",), "openrouter/openai/gpt-4.1")
-
-
-def test_route_request_carries_extra_models_for_the_judge() -> None:
-    request = GatewayRouteRequest(
-        job_id=uuid4(),
-        user_id="dev",
-        model=ALIAS,
-        extra_models=("sh-deadbeef-judge",),
-    )
-    assert request.extra_models == ("sh-deadbeef-judge",)
-    with pytest.raises(ValueError):
-        GatewayRouteRequest(
-            job_id=uuid4(),
-            user_id="dev",
-            model=ALIAS,
-            extra_models=("",),
-        )
 
 
 def _spec(**overrides: object) -> JobSpec:

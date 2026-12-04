@@ -1775,8 +1775,7 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   and `judge_model` both the judge alias, its own key, validated by
   `_gateway_judge_intent` exactly as a fresh submit validates it, funded `platform`,
   with no key budget; one judge trial
-  (`estimate_task_job_usd`) still raises the spend-ceiling estimate for a platform-billed judge. The worker sends no
-  `extra_models` when the two aliases are equal. A credentialed judge gets no route,
+  (`estimate_task_job_usd`) still raises the spend-ceiling estimate for a platform-billed judge. A credentialed judge gets no route,
   so an agent's self-hosted model need not be loaded to grade, and a gateway judge
   drops the source's judge credential. No gateway, an unserved or uncertified alias,
   a judge over the copied settings budget or whose GGUF build is unknown,

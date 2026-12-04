@@ -192,17 +192,12 @@ class GatewayRouteRequest:
     user_id: str
     #: The model name the run asks for; on an own-key route it is the real model.
     model: str
-    #: Further gateway models the same key may reach: a judge, on a route from
-    #: before STA-101 gave the verifier a judge-only key.
-    extra_models: tuple[str, ...] = ()
     #: An own-key route's gateway entry; the key serves `model` from it.
     deployment_alias: str | None = None
 
     def __post_init__(self) -> None:
         if not self.user_id or not self.model:
             raise ValueError("gateway route user and model must be nonempty")
-        if any(not model for model in self.extra_models):
-            raise ValueError("gateway route extra models must be nonempty")
         # Review (own-key routing PR): a route admitted before 2026-10-05 names
         # `ge-ci-<job id>` as both model and entry and is refused here. The principal
         # chose not to carry such runs over: one existed, a throwaway, already released.

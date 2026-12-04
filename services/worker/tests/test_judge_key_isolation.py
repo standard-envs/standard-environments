@@ -26,24 +26,7 @@ from ge_core.ports.gateway_route import (
 )
 from ge_core.run_plugins import JUDGE_ROLE, role_route_id
 from ge_worker import store
-from ge_worker.service import (
-    _agent_key_extra_models,
-    _forget_agent_token_without_judge_key,
-)
-
-
-def test_the_agent_key_lists_no_judge_once_the_route_carries_a_judge_key() -> None:
-    """A fresh run's agent key reaches only its own model; an older shared-key route
-    keeps the judge on it, and a regrade route, whose model is the judge, adds none."""
-    gateway = KeyMinter()
-    job_id = uuid4()
-
-    assert _agent_key_extra_models(_route(gateway, job_id)) == ()
-    assert _agent_key_extra_models(_route(gateway, job_id, judge_key=False)) == (
-        JUDGE_MODEL,
-    )
-    regrade = _route(gateway, job_id, judge_key=False, model=JUDGE_MODEL)
-    assert _agent_key_extra_models(regrade) == ()
+from ge_worker.service import _forget_agent_token_without_judge_key
 
 
 async def test_the_verifier_gets_a_judge_only_key_minted_beside_the_agents() -> None:
@@ -55,7 +38,7 @@ async def test_the_verifier_gets_a_judge_only_key_minted_beside_the_agents() -> 
     judge_id = role_route_id(job_id, JUDGE_ROLE)
 
     runtime = await _service(gateway)._judge_gateway_runtime(
-        None, _job(route), None, None, beside_agent_mint=True
+        None, _job(route), None, None
     )
 
     assert gateway.prepared == [
@@ -77,7 +60,7 @@ async def test_a_relaunch_reuses_the_minted_judge_key() -> None:
     route = _route(gateway, job_id, judge_token_id=f"token-{judge_id}")
 
     runtime = await _service(gateway)._judge_gateway_runtime(
-        None, _job(route), None, None, beside_agent_mint=True
+        None, _job(route), None, None
     )
 
     assert gateway.prepared == []
@@ -99,9 +82,7 @@ async def test_a_judge_key_minted_under_another_name_is_revoked_and_refused() ->
     route = _route(gateway, uuid4())
 
     try:
-        await _service(gateway)._judge_gateway_runtime(
-            None, _job(route), None, None, beside_agent_mint=True
-        )
+        await _service(gateway)._judge_gateway_runtime(None, _job(route), None, None)
     except RuntimeError as exc:
         assert "disagreed" in str(exc)
     else:
@@ -111,12 +92,12 @@ async def test_a_judge_key_minted_under_another_name_is_revoked_and_refused() ->
 
 
 async def test_a_route_without_a_judge_key_gives_the_verifier_none() -> None:
-    """An older shared-key route keeps its verifier on the agent's key."""
+    """A route that names no judge key gets no judge-only key minted for it."""
     gateway = KeyMinter()
     route = _route(gateway, uuid4(), judge_key=False)
 
     runtime = await _service(gateway)._judge_gateway_runtime(
-        None, _job(route), None, None, beside_agent_mint=True
+        None, _job(route), None, None
     )
 
     assert runtime is None
@@ -249,7 +230,7 @@ async def _launch(service: Any, job: SimpleNamespace, session: Any) -> Any:
 
 async def test_a_launch_mints_the_judge_key_behind_the_agent_mints_lock() -> None:
     """A fresh route takes the job-row lock, then mints the agent's key and the
-    judge's in that one transaction; the agent's lists no judge."""
+    judge's in that one transaction."""
     events: list[str] = []
     gateway = OrderedMinter(events)
     job_id = uuid4()
@@ -260,7 +241,6 @@ async def test_a_launch_mints_the_judge_key_behind_the_agent_mints_lock() -> Non
     agent, judge = await _launch(_service(gateway), job, _locking_session(job, events))
 
     assert events == ["lock", "read", f"mint {job_id}", f"mint {judge_id}"]
-    assert gateway.prepared[0].extra_models == ()
     assert agent.key == f"sk-{job_id}"
     assert judge.key == f"sk-{judge_id}"
     assert job.gateway_route.token_id == f"token-{job_id}"
@@ -294,21 +274,22 @@ async def test_a_failed_judge_mint_never_leaves_a_launch_on_the_fallback() -> No
     assert judge is not None and judge.key == f"sk-{judge_id}"
 
 
-async def test_a_route_an_older_worker_launched_judges_on_its_agent_key() -> None:
-    """The in-flight fallback: an agent key minted before STA-101 lists the judge, so
-    the verifier keeps it, and no judge key is minted outside the lock."""
+async def test_a_route_with_an_agent_key_and_no_judge_key_gets_the_judge_key() -> None:
+    """A route naming a judge key it holds none of gets that key minted, never a
+    verifier left on the agent's key."""
     events: list[str] = []
     gateway = OrderedMinter(events)
     route = _route(gateway, uuid4(), protocol="openai_compatible")
+    judge_id = role_route_id(route.job_id, JUDGE_ROLE)
     job = _job(route)
     job.workflow_run_id = "run-owner"
 
     agent, judge = await _launch(_service(gateway), job, _locking_session(job, events))
 
     assert agent.key == f"sk-{route.job_id}"
-    assert judge is None
-    assert events == []
-    assert route.judge_token_id is None
+    assert judge is not None and judge.key == f"sk-{judge_id}"
+    assert events == [f"mint {judge_id}"]
+    assert route.judge_token_id == f"token-{judge_id}"
 
 
 async def test_a_partial_release_is_finished_by_the_next_release() -> None:

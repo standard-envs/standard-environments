@@ -117,7 +117,6 @@ class VirtualKeyRequest(BaseModel):
     #: ceiling would need 32 days, but the longest task declares 24 h (258 run-group
     #: tasks, checked 2026-10-29).
     duration: str = Field(default=f"{VIRTUAL_KEY_DAYS}d", min_length=1)
-    extra_models: tuple[str, ...] = ()
     #: Requested name -> gateway entry: the key asks for the real model and the
     #: gateway serves it from the login's own entry (measured on 1.97.0).
     aliases: Mapping[str, str] = Field(default_factory=dict)
@@ -370,7 +369,7 @@ class LiteLlmProxyClient:
             metadata["trial_id"] = str(request.trial_id)
         return await self.mint_scoped_key(
             alias=alias,
-            models=(request.model, *request.extra_models),
+            models=(request.model,),
             max_budget_usd=None,
             duration=request.duration,
             metadata=metadata,
