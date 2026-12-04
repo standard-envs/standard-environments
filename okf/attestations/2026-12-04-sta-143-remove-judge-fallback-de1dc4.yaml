@@ -61,3 +61,17 @@
   status: unknown
   method: "Dependency-only: named only because run-submission.md changed. Searched each body for extra_models, judge-only, judge key, judge_secret_ref, judge_token_id, beside_agent_mint, _agent_key_extra_models, shared key, older worker and before STA-101; four have no match, and worker-loop.md's one match is the pause hand-back clearing both tokens, which this change does not touch. The bodies were not otherwise re-read."
   details: "No claim in these notes changes."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-143-remove-judge-fallback"
+  at: "2026-12-04T17:23:30.111162Z"
+  kind: reread
+  status: pass
+  method: "After the review round, read the reworded sentence (platform-gateway judge-key paragraph, TM-26 row) against _judge_gateway_runtime, _activate_judge_key and prepare/release in litellm_route_lifecycle.py (a key with no saved token is revoked by its alias); the rest of each note was not re-read."
+  details: "The claim is now that no key this code mints lists the judge, not that no shared key exists; a shared key an older worker had already minted would not be re-minted."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-143-remove-judge-fallback"
+  at: "2026-12-04T17:23:30.111162Z"
+  kind: reread
+  status: pass
+  method: "After the review round, read the reworded sentence (platform-gateway judge-key paragraph, TM-26 row) against _judge_gateway_runtime, _activate_judge_key and prepare/release in litellm_route_lifecycle.py (a key with no saved token is revoked by its alias); the rest of each note was not re-read."
+  details: "The claim is now that no key this code mints lists the judge, not that no shared key exists; a shared key an older worker had already minted would not be re-minted."

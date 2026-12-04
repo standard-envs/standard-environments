@@ -628,6 +628,8 @@ def _route_model_identity(route: JobGatewayRoute | None) -> tuple[str, str] | No
 def _forget_agent_token_without_judge_key(row: JobGatewayRoute | None) -> None:
     """After a failed launch, drop an agent token whose judge key was never minted, so
     the relaunch mints both behind the agent mint's lock (STA-101)."""
+    # Review finding shown invalid (STA-143): a dropped token orphans no live key, since
+    # `prepare` and `release` both revoke a key with no saved token by its alias.
     if row is not None and row.judge_secret_ref and row.judge_token_id is None:
         row.token_id = None
 
@@ -1453,6 +1455,9 @@ class JobService:
         or one spending the saved API key its judge (*selector*) names."""
         row = job.gateway_route
         if row is not None and (judge_key := self._judge_key_route(row)) is not None:
+            # Review finding shown invalid (STA-143): a route with an agent token and no
+            # judge token mints here without the agent mint's lock. No worker makes that
+            # state (production count 0, 2026-12-04), so a lock for it would never run.
             return await self._activate_judge_key(job, row, judge_key)
         if selector is None or own_key_judge_row(selector) is None:
             return None
