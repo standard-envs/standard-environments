@@ -20,6 +20,7 @@ _TOP_LEVEL_DML = re.compile(
     r"|ALTER\s+TABLE\b.*\bUSING\b"
     r"|SELECT\b.*(?:\bINTO\b|\b[A-Za-z_]\w*\s*\()"
     r"|EXPLAIN\b.*\bANALYZE\b"
+    r"|PREPARE\b|EXECUTE\b"
     r"|WITH\b.*\b(?:INSERT|UPDATE|DELETE|MERGE|"
     r"SELECT\b.*(?:\bINTO\b|\b[A-Za-z_]\w*\s*\()))",
     re.IGNORECASE | re.DOTALL,
@@ -31,8 +32,7 @@ _CHECKED_METHODS = frozenset(
     {"execute", "exec_driver_sql", "bulk_insert", "scalar", "scalars"}
 )
 
-# Pre-existing applied migrations from on/before 2026-12-04 (recorded after STA-307
-# e3b7a9d41c20 ran 99 min in Migrate 47280581305 on 2026-12-04 06:21-08:00 UTC).
+# Pre-existing migrations from on/before 2026-12-04 pinned by exact count.
 _DATED_MIGRATION_DML_ALLOWLIST: dict[str, tuple[str, int]] = {
     "20260817_2200_007_task_visibility_and_lineage.py": ("2026-12-04", 1),
     "20260818_0130_017_image_origin.py": ("2026-12-04", 3),
@@ -104,7 +104,7 @@ _DATED_MIGRATION_DML_ALLOWLIST: dict[str, tuple[str, int]] = {
     "20261008_round_identity_without_judge.py": ("2026-12-04", 4),
     "20261010_analyses_targets.py": ("2026-12-04", 4),
     "20261011_plugin_runs.py": ("2026-12-04", 1),
-    "20261011_task_listing_indexes.py": ("2026-12-04", 2),
+    "20261011_task_listing_indexes.py": ("2026-12-04", 1),
     "20261012_analysis_previous.py": ("2026-12-04", 1),
     "20261012_draft_delete_triggers.py": ("2026-12-04", 4),
     "20261014_skill_refinement.py": ("2026-12-04", 1),
@@ -186,11 +186,11 @@ _DATED_MIGRATION_DML_ALLOWLIST: dict[str, tuple[str, int]] = {
     "20261116_cursor_provider.py": ("2026-12-04", 1),
     "20261117_draft_source_harbor_content.py": ("2026-12-04", 2),
     "20261117_user_cli_model_groups.py": ("2026-12-04", 2),
-    "20261119_gateway_call_record_trace_fields.py": ("2026-12-04", 2),
+    "20261119_gateway_call_record_trace_fields.py": ("2026-12-04", 1),
     "20261119_se_key_access_minted_at.py": ("2026-12-04", 1),
     "20261120_muse_provider.py": ("2026-12-04", 1),
     "20261121_skill2env_retire_live_jobs.py": ("2026-12-04", 4),
-    "20261121_user_cli_models_per_key.py": ("2026-12-04", 2),
+    "20261121_user_cli_models_per_key.py": ("2026-12-04", 1),
     "20261122_live_credentials.py": ("2026-12-04", 2),
     "20261122_replacement_failure_messages.py": ("2026-12-04", 2),
     "20261122_restore_owner_failure_messages.py": ("2026-12-04", 2),
@@ -295,13 +295,18 @@ def _strip_sql_non_top_level(sql: str) -> str | None:
             out.append(" ")
             continue
         if sql[idx] in {"'", '"'}:
-            span_end = _scan_quoted_span(sql, idx, sql[idx])
+            quote = sql[idx]
+            span_end = _scan_quoted_span(sql, idx, quote)
             if span_end is None:
                 return None
             idx = span_end
-            out.append(" ")
+            out.append(" _ident_ " if quote == '"' else " ")
             continue
-        if sql[idx] == "$" and (tag_m := _DOLLAR_TAG.match(sql, idx)):
+        if (
+            sql[idx] == "$"
+            and (idx == 0 or not (sql[idx - 1].isalnum() or sql[idx - 1] in {"_", "$"}))
+            and (tag_m := _DOLLAR_TAG.match(sql, idx))
+        ):
             tag = tag_m.group(0)
             close = sql.find(tag, tag_m.end())
             if close == -1:
@@ -475,7 +480,7 @@ def _eval_sql_call(node: ast.Call, env: dict[str, str]) -> str | None:
         if func.attr == "join" and len(node.args) == 1 and not node.keywords:
             sep = _eval_sql_expr(func.value, env)
             seq = node.args[0]
-            if sep is None or not isinstance(seq, (ast.List, ast.Tuple, ast.Set)):
+            if sep is None or not isinstance(seq, (ast.List, ast.Tuple)):
                 return None
             parts = [_eval_sql_expr(elt, env) for elt in seq.elts]
             return (
@@ -511,16 +516,45 @@ def _eval_sql_call(node: ast.Call, env: dict[str, str]) -> str | None:
     return None
 
 
-def _stmt_nodes(node: ast.AST) -> Iterator[ast.AST]:
-    """Yield AST nodes owned directly by `node`, stopping at nested definitions."""
-    stack = [node]
+def _stmt_nodes_scoped(
+    node: ast.AST,
+) -> Iterator[tuple[ast.AST, frozenset[str]]]:
+    """Yield `(node, shadowed_names)` within `node`, tracking lambda/comp scopes."""
+    stack: list[tuple[ast.AST, frozenset[str]]] = [(node, frozenset())]
     while stack:
-        current = stack.pop()
-        yield current
+        current, shadows = stack.pop()
+        yield current, shadows
+        if isinstance(current, ast.Lambda):
+            for d in [*current.args.defaults, *current.args.kw_defaults]:
+                if d is not None:
+                    stack.append((d, shadows))
+            stack.append((current.body, shadows | _arg_names(current.args)))
+            continue
+        if isinstance(
+            current, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
+        ):
+            comp_shadows = set(shadows)
+            for gen_idx, gen in enumerate(current.generators):
+                gen_shadows = shadows if gen_idx == 0 else frozenset(comp_shadows)
+                stack.append((gen.iter, gen_shadows))
+                _collect_target_names(gen.target, comp_shadows)
+                for cond in gen.ifs:
+                    stack.append((cond, frozenset(comp_shadows)))
+            body_shadows = frozenset(comp_shadows)
+            for child in ast.iter_child_nodes(current):
+                if not isinstance(child, ast.comprehension):
+                    stack.append((child, body_shadows))
+            continue
         for child in ast.iter_child_nodes(current):
             if isinstance(child, (ast.stmt, ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
-            stack.append(child)
+            stack.append((child, shadows))
+
+
+def _stmt_nodes(node: ast.AST) -> Iterator[ast.AST]:
+    """Yield AST nodes owned directly by `node`, stopping at nested definitions."""
+    for child, _ in _stmt_nodes_scoped(node):
+        yield child
 
 
 def _arg_names(args: ast.arguments) -> set[str]:
@@ -622,17 +656,30 @@ def _mutated_names(nodes: list[ast.stmt]) -> set[str]:
 
 
 def _exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
-    """Return checked DB method name when `node` references or aliases one."""
+    """Return checked DB method name when `node` names, aliases, or getattr's one."""
     if isinstance(node, ast.Attribute) and node.attr in _CHECKED_METHODS:
         return node.attr
     if isinstance(node, ast.Name) and node.id in aliases:
         return aliases[node.id]
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "getattr"
+        and len(node.args) >= 2
+        and isinstance(node.args[1], ast.Constant)
+        and isinstance(node.args[1].value, str)
+        and node.args[1].value in _CHECKED_METHODS
+    ):
+        return node.args[1].value
     return None
 
 
 def _checked_call_method(call: ast.Call, aliases: dict[str, str]) -> str | None:
     """Return checked DB method called directly or via alias, else None."""
-    return _exec_alias_method(call.func, aliases)
+    method = _exec_alias_method(call.func, aliases)
+    if method in {"scalar", "scalars"} and not call.args and not call.keywords:
+        return None
+    return method
 
 
 def _merge_aliases(dst: dict[str, str], src: dict[str, str]) -> None:
@@ -805,8 +852,8 @@ def _file_checked_call_line_counts(tree: ast.AST) -> dict[int, int]:
             and getattr(node, "value", None) is not None
         ):
             val = node.value
-            if (isinstance(val, ast.Attribute) and val.attr in _CHECKED_METHODS) or (
-                isinstance(val, ast.Name)
+            if val is not None and (
+                _exec_alias_method(val, {}) is not None or isinstance(val, ast.Name)
             ):
                 targets = (
                     node.targets if isinstance(node, ast.Assign) else [node.target]
@@ -817,10 +864,9 @@ def _file_checked_call_line_counts(tree: ast.AST) -> dict[int, int]:
             candidate_aliases.add(node.target.id)
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             for name, default in _param_default_pairs(node.args):
-                if (
-                    isinstance(default, ast.Attribute)
-                    and default.attr in _CHECKED_METHODS
-                ) or isinstance(default, ast.Name):
+                if _exec_alias_method(default, {}) is not None or isinstance(
+                    default, ast.Name
+                ):
                     candidate_aliases.add(name)
     dummy_aliases = {name: "execute" for name in candidate_aliases}
     counts: dict[int, int] = {}
@@ -852,23 +898,28 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
     def check_stmt_calls(
         stmt: ast.stmt, env: dict[str, str], aliases: dict[str, str]
     ) -> None:
+        """Flag forbidden while loops and unmarked or dynamic DB execution calls."""
         if isinstance(stmt, ast.While):
             violations.append(
                 f"{filename}:{stmt.lineno}: while loop is forbidden in migrations"
             )
         checked = [
-            (call, method)
-            for node in _stmt_nodes(stmt)
+            (node, method, shadows)
+            for node, shadows in _stmt_nodes_scoped(stmt)
             if isinstance(node, ast.Call)
-            and (call := node) is not None
-            and (method := _checked_call_method(call, aliases)) is not None
+            and (method := _checked_call_method(node, aliases)) is not None
         ]
-        for call, method in checked:
+        for call, method, shadows in checked:
             if method == "bulk_insert":
                 needs_marker = True
             else:
+                call_env = (
+                    {k: v for k, v in env.items() if k not in shadows}
+                    if shadows
+                    else env
+                )
                 arg = _execute_sql_arg(call)
-                sql = None if arg is None else _eval_sql_expr(arg, env)
+                sql = None if arg is None else _eval_sql_expr(arg, call_env)
                 needs_marker = sql is None or _has_top_level_dml(sql)
             if needs_marker and not _call_has_bounded_marker(
                 call,
@@ -1022,8 +1073,12 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
             check_stmt_calls(top, mod_env, mod_aliases)
     for name in _global_decl_names(tree):
         mod_env.pop(name, None)
+    for def_node in top_defs:
+        if hasattr(def_node, "name"):
+            mod_env.pop(def_node.name, None)
+            mod_aliases.pop(def_node.name, None)
     mod_env.update(_collect_helper_returns(tree, mod_env))
 
-    # Pass 2: walk every function entrypoint with the finalized module bindings.
+    # Pass 2: walk every function and class entrypoint with finalized bindings.
     walk_stmts(top_defs, mod_env, mod_aliases)
     return violations

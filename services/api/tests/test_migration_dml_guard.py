@@ -339,6 +339,49 @@ def test_dml_guard_rejects_unbounded_dml_and_while_loops() -> None:
         "    for sql in statements:\n"
         "        op.execute(sql)\n"
     )
+    comp_shadow = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    sql = "SELECT 1"\n'
+        '    [op.execute(sql) for sql in ("UPDATE t SET x=1",)]\n'
+    )
+    lambda_shadow = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    sql = "SELECT 1"\n'
+        '    (lambda sql: op.execute(sql))("DELETE FROM t")\n'
+    )
+    dollar_inside_ident = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute("SELECT 1 AS foo$tag$; DELETE FROM t; SELECT 1 AS bar$tag$")\n'
+    )
+    set_join = (
+        "from alembic import op\n"
+        'def upgrade():\n    op.execute("".join({"DEL", "ETE FROM t"}))\n'
+    )
+    redefined_helper_var = (
+        "from alembic import op\n"
+        'helper = "SELECT 1"\n'
+        "def helper():\n"
+        "    return load_sql()\n"
+        "def upgrade():\n"
+        "    op.execute(helper())\n"
+    )
+    prepare_execute = (
+        "from alembic import op\n"
+        'def upgrade():\n    op.execute("PREPARE p AS DELETE FROM t")\n'
+    )
+    quoted_fn_call = (
+        "from alembic import op\n"
+        "def upgrade():\n    op.execute('SELECT \"refresh_permissions\"()')\n"
+    )
+    getattr_alias = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    execute = getattr(op, "execute")\n'
+        '    execute("DELETE FROM t")\n'
+    )
     for bad in (
         unmarked,
         const_dml,
@@ -390,6 +433,14 @@ def test_dml_guard_rejects_unbounded_dml_and_while_loops() -> None:
         late_closure_global,
         class_helper_dml,
         mutated_list_collection,
+        comp_shadow,
+        lambda_shadow,
+        dollar_inside_ident,
+        set_join,
+        redefined_helper_var,
+        prepare_execute,
+        quoted_fn_call,
+        getattr_alias,
     ):
         assert len(migration_dml_violations(bad, "m.py")) == 1
     assert len(migration_dml_violations(shared_line, "m.py")) == 2
@@ -425,12 +476,16 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         '    op.execute("UPDATE seed SET ok = true")\n'
     )
     safe_generated = (
+        "import sqlalchemy as sa\n"
         "from alembic import op\n"
         "def upgrade():\n"
         '    op.execute("CREATE TABLE t (c int GENERATED ALWAYS AS (1) STORED)")\n'
         '    sql = "DELETE FROM old"\n'
         '    sql = "{stmt}".format(stmt="SELECT %s" % "1")\n'
         "    op.execute(sql)\n"
+        '    n = op.get_bind().execute(sa.text("SELECT 1")).scalar()\n'
+        '    _ = op.get_bind().execute(sa.text("UPDATE seed SET ok=1")).scalar()'
+        "  # bounded: 1 row\n"
     )
     assert migration_dml_violations(trigger_fn, "m.py") == []
     assert migration_dml_violations(inline_marked, "m.py") == []

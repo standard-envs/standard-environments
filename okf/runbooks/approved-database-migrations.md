@@ -272,17 +272,17 @@ ran in Migrate `47280581305` from `06:21` to `08:00` UTC).
 `services/api/tests/test_migration_dml_guard.py` (backed by
 `services/api/tests/migration_dml_guard_support.py`, with `test_migrations_require_bounded_dml`
 and `test_migration_dml_allowlist_is_dated`) enforces this statically on every file
-under `services/api/migrations/versions/`: `while` loops are banned, and outside the
-dated allowlist (`_DATED_MIGRATION_DML_ALLOWLIST`) any top-level DML or executing
-statement (`INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE`, `COPY`, `DO`, `CALL`,
-`REFRESH MATERIALIZED`, `CREATE TABLE ... AS SELECT/WITH/VALUES/TABLE`,
-`SELECT ... INTO`, `SELECT <fn>(...)` (including behind `WITH` CTEs), `ALTER TABLE ... USING`,
-`EXPLAIN ... ANALYZE`, or `op.bulk_insert`) or unresolvable dynamic SQL in `.execute(...)`,
-`.exec_driver_sql(...)`, `.scalar(...)`, `.scalars(...)`, or aliases thereof outside
-trigger/function/view DDL requires an unambiguous inline or immediately preceding
-`# bounded: <why>` Python comment. Pure constant `SELECT` statements without `INTO` or
-function calls and `CREATE INDEX` DDL inside `.execute(...)` are not flagged
-statically. The test enforces only marker presence rather than verifying the stated
-bound; pre-existing allowlisted revisions from on or before `2026-12-04` are pinned by
-total violation count per file rather than per-statement checks, while pre-existing
-revisions outside the allowlist are checked per statement.
+under `services/api/migrations/versions/`: outside the dated allowlist
+(`_DATED_MIGRATION_DML_ALLOWLIST`), `while` loops are banned and any top-level DML or
+executing statement (`INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE`, `COPY`, `DO`,
+`CALL`, `REFRESH MATERIALIZED`, `CREATE TABLE ... AS SELECT/WITH/VALUES/TABLE`,
+`SELECT ... INTO`, `SELECT <fn>(...)` including behind `WITH` CTEs, `ALTER TABLE ... USING`,
+`EXPLAIN ... ANALYZE`, `PREPARE`, `EXECUTE`, or `op.bulk_insert`) or unresolvable dynamic SQL
+in `.execute(...)`, `.exec_driver_sql(...)`, `.scalar(stmt)`, `.scalars(stmt)`, or aliases
+thereof outside trigger/function/view DDL requires an unambiguous inline or immediately
+preceding `# bounded: <why>` Python comment. Pure constant `SELECT` statements without `INTO`
+or function calls and `CREATE INDEX` DDL inside `.execute(...)` are not flagged statically.
+The test enforces only marker presence rather than verifying the stated bound; pre-existing
+allowlisted revisions from on or before `2026-12-04` are pinned by total violation count per
+file rather than per-statement or standalone `while`-loop checks, while pre-existing
+revisions outside the allowlist are checked per statement and for `while` loops.
