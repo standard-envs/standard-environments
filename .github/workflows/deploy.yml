@@ -326,6 +326,9 @@ jobs:
           mkdir -p "$state"
           exec 9>"$state/billing-job-image.lock"
           flock 9
+          # Review note (STA-66), finding shown invalid: Deploy starts only from a successful
+          # Migrate, so a migration landing after this lookup has its own billing step, which
+          # waits on this lock and writes after this one.
           result=0
           now="$(infra/main-vm/last-release.sh schema-sha "$COMMIT")" || result=$?
           # Review note (STA-66), finding shown invalid: a migration that landed before Resolve
