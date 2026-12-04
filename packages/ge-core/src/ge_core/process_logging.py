@@ -39,6 +39,14 @@ def configure_process_logging(level: int | str = logging.INFO) -> None:
         root.setLevel(level)
 
 
+def configure_api_logging() -> None:
+    """The API's setup: a WARNING root keeps libraries quiet and gives alerts a level
+    token, while both our packages print INFO, the telemetry production reads."""
+    configure_process_logging(logging.WARNING)
+    info_line("ge_api")
+    info_line("ge_core")
+
+
 def start_cpu_line(period_seconds: float = 60.0) -> threading.Event:
     """Log this process's CPU share each period, where 100 is one full core; set the
     returned event to stop. A thread, so a stalled event loop still reports."""

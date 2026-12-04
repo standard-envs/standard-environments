@@ -1807,8 +1807,8 @@ async def put_plugin_settings(
     return (await _plugin_cards(session, principal, [(load(name), row)]))[0]
 
 
-#: Under uvicorn's INFO logger: the API's own root is at WARNING and would drop the line
-#: that says who took which card's credential to which pull request.
+#: The line that says who took which card's credential to which pull request, under
+#: uvicorn's logger in the same form as `api_request`.
 _order_log = logging.getLogger("uvicorn.error.ge_api.plugin_order")
 
 
