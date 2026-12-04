@@ -39,12 +39,20 @@ class MockResponse {
 class Deferred {
   /** Create a request the test can leave in flight. */
   constructor() {
-    this.promise = new Promise(this.captureResolve.bind(this));
+    this.promise = new Promise((resolve, reject) => {
+      this.captureResolve(resolve);
+      this.captureReject(reject);
+    });
   }
 
   /** Save the promise's resolve function. */
   captureResolve(resolve) {
     this.resolve = resolve;
+  }
+
+  /** Save the promise's reject function. */
+  captureReject(reject) {
+    this.reject = reject;
   }
 }
 
@@ -221,11 +229,17 @@ function createHarness(fetchImpl) {
 }
 
 /** Return a fetch mock that serves ticket responses in request order. */
-function createFetch(detailsQueue, requests) {
+function createFetch(detailsQueue, requests, refusedUrl) {
+  let refused = false;
+
   /** Record a request and return the next ticket or cookie response. */
   async function fetchRequest(url, init) {
     const requestUrl = String(url);
     requests.push({url: requestUrl, init});
+    if (requestUrl === refusedUrl && !refused) {
+      refused = true;
+      return new MockResponse({}, false);
+    }
     if (requestUrl.startsWith("/tickets")) {
       const details = detailsQueue.shift();
       if (!details) throw new Error("Unexpected ticket request");
@@ -357,7 +371,136 @@ async function testStaleTicketResponse() {
   assert.equal(harness.elements.get("connect").disabled, false);
 }
 
+/** Verify a refused connection request resets controls and allows retry. */
+async function testConnectFailureRecovery(refusedUrl, expectedMessage) {
+  const requests = [];
+  const harness = createHarness(
+    createFetch([initialDetails, refreshedDetails], requests, refusedUrl),
+  );
+  const {elements, sockets} = harness;
+
+  await elements.get("connect").click();
+
+  assert.equal(elements.get("connection-status").textContent, expectedMessage);
+  assert.equal(elements.get("connection-status").dataset.state, "fail");
+  assert.equal(elements.get("connect").disabled, false);
+  assert.equal(elements.get("disconnect").disabled, true);
+  assert.equal(elements.get("refresh-dashboard").disabled, true);
+  assert.equal(elements.get("dashboard").hidden, true);
+  assert.equal(sockets.length, 0);
+
+  await elements.get("connect").click();
+  assert.equal(sockets.length, 1);
+  sockets[0].open();
+  assert.equal(elements.get("connection-status").textContent, "Terminal socket open");
+  assert.equal(elements.get("refresh-dashboard").disabled, false);
+}
+
+/** Verify a refused refresh leaves the terminal usable and allows retry. */
+async function testRefreshFailureRecovery(refusedUrl, expectedMessage) {
+  const requests = [];
+  const harness = createHarness(
+    createFetch(
+      [initialDetails, refreshedDetails, refreshedDetails],
+      requests,
+      refusedUrl,
+    ),
+  );
+  const {elements, sockets} = harness;
+
+  await elements.get("connect").click();
+  sockets[0].open();
+  const originalDashboard = elements.get("dashboard").src;
+
+  await elements.get("refresh-dashboard").click();
+
+  assert.equal(elements.get("connection-status").textContent, expectedMessage);
+  assert.equal(elements.get("connection-status").dataset.state, "fail");
+  assert.equal(elements.get("connect").disabled, true);
+  assert.equal(elements.get("disconnect").disabled, false);
+  assert.equal(elements.get("refresh-dashboard").disabled, false);
+  assert.equal(elements.get("dashboard").src, originalDashboard);
+  assert.equal(sockets.length, 1);
+  assert.equal(sockets[0].readyState, 1);
+
+  await elements.get("refresh-dashboard").click();
+  assert.equal(elements.get("dashboard").src, "http://relay.test/dashboard/session%2Fone/generation%202/");
+  assert.equal(elements.get("connection-status").textContent, "Terminal socket open");
+  assert.equal(elements.get("refresh-dashboard").disabled, false);
+  assert.equal(sockets[0].readyState, 1);
+}
+
+/** Verify a late refresh rejection cannot replace a socket-close status. */
+async function testRefreshRejectionAfterSocketClose() {
+  const pendingCookie = new Deferred();
+  const cookieRequestStarted = new Deferred();
+  const requests = [];
+  let cookieCount = 0;
+
+  /** Hold the refresh cookie exchange until after the terminal closes. */
+  async function fetchRequest(url, init) {
+    const requestUrl = String(url);
+    requests.push({url: requestUrl, init});
+    if (requestUrl.startsWith("/tickets")) {
+      return new MockResponse(
+        requestUrl === "/tickets" ? initialDetails : refreshedDetails,
+      );
+    }
+    cookieCount += 1;
+    if (cookieCount === 1) return new MockResponse({});
+    cookieRequestStarted.resolve();
+    return pendingCookie.promise;
+  }
+
+  const {elements, sockets} = createHarness(fetchRequest);
+  await elements.get("connect").click();
+  sockets[0].open();
+  const refreshing = elements.get("refresh-dashboard").click();
+  await cookieRequestStarted.promise;
+
+  sockets[0].close();
+  pendingCookie.reject(new Error("Dashboard authorization refused"));
+  await refreshing;
+
+  assert.equal(elements.get("connection-status").textContent, "Disconnected");
+  assert.equal(elements.get("connection-status").dataset.state, "caution");
+  assert.equal(elements.get("dashboard").hidden, true);
+  assert.equal(elements.get("connect").disabled, false);
+  assert.equal(elements.get("disconnect").disabled, true);
+  assert.equal(elements.get("refresh-dashboard").disabled, true);
+}
+
 test("connect authenticates and handles terminal readiness", testConnectFlow);
 test("dashboard refresh preserves the live terminal socket", testRefreshPreservesSocket);
 test("disconnect and reconnect use a fresh socket", testDisconnectReconnect);
 test("stale ticket response cannot reconnect after disconnect", testStaleTicketResponse);
+test(
+  "ticket refusal on connect resets controls and allows retry",
+  /** Recover after the initial ticket request is refused. */
+  () => testConnectFailureRecovery("/tickets", "Ticket request refused"),
+);
+test(
+  "cookie refusal on connect resets controls and allows retry",
+  /** Recover after the first dashboard ticket exchange is refused. */
+  () => testConnectFailureRecovery(
+    "http://relay.test/dashboard-cookie/session%2Fone/generation%201",
+    "Dashboard authorization refused",
+  ),
+);
+test(
+  "ticket refusal on refresh preserves the live socket and allows retry",
+  /** Keep the terminal connected when refresh fails to obtain a ticket. */
+  () => testRefreshFailureRecovery("/tickets?purpose=dashboard", "Ticket request refused"),
+);
+test(
+  "cookie refusal on refresh preserves the live socket and allows retry",
+  /** Keep the terminal connected when the refresh exchange is refused. */
+  () => testRefreshFailureRecovery(
+    "http://relay.test/dashboard-cookie/session%2Fone/generation%202",
+    "Dashboard authorization refused",
+  ),
+);
+test(
+  "late refresh rejection after socket close preserves Disconnected",
+  testRefreshRejectionAfterSocketClose,
+);

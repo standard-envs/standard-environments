@@ -8,16 +8,19 @@ from collections.abc import Iterator
 from http.cookies import SimpleCookie
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Literal, cast
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.testclient import TestClient
+from starlette.datastructures import Headers
 from starlette.routing import WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from scripts.trace_studio_spike import relay as relay_module
+from scripts.trace_studio_spike.browser_origins import validate_browser_origin
 from scripts.trace_studio_spike.dashboard_fixture import create_dashboard
 from scripts.trace_studio_spike.launcher import PtySession
 from scripts.trace_studio_spike.relay import (
@@ -30,8 +33,9 @@ from scripts.trace_studio_spike.relay import (
     create_relay,
 )
 
-APP_ORIGIN = "http://localhost:9091"
-RELAY_ORIGIN = "http://localhost:9092"
+APP_ORIGIN = "http://app.synthetic-run.localhost:9091"
+RELAY_ORIGIN = "http://relay.synthetic-run.localhost:9092"
+RELAY_HOST = "relay.synthetic-run.localhost:9092"
 SESSION_ID = "local-session"
 GENERATION = 1
 SESSION_PATH = f"/{SESSION_ID}/{GENERATION}"
@@ -49,6 +53,106 @@ def test_relay_rejects_a_hosted_origin() -> None:
     binding = Binding("synthetic-owner", SESSION_ID, GENERATION)
     with pytest.raises(ValueError, match="loopback"):
         LocalRelay(binding, "https://outside.invalid", RELAY_ORIGIN, LAUNCHER_TOKEN)
+
+
+def test_browser_origin_rejects_an_unknown_role_at_runtime() -> None:
+    """Keep runtime role validation for callers outside the typed interface."""
+    with pytest.raises(ValueError, match="loopback"):
+        validate_browser_origin(
+            "http://other.synthetic-run.localhost:9091",
+            role=cast(Literal["app", "relay"], "other"),
+        )
+
+
+@pytest.mark.parametrize(
+    ("app_origin", "relay_origin"),
+    [
+        ("http://localhost:9091", "http://localhost:9092"),
+        ("http://127.0.0.1:9091", "http://127.0.0.1:9092"),
+        (APP_ORIGIN, "http://relay.other-run.localhost:9092"),
+        (APP_ORIGIN, APP_ORIGIN),
+        (APP_ORIGIN, RELAY_ORIGIN + "/"),
+        (APP_ORIGIN, RELAY_ORIGIN + "?extra=1"),
+        (APP_ORIGIN, RELAY_ORIGIN + "#fragment"),
+        (APP_ORIGIN, "http://user@relay.synthetic-run.localhost:9092"),
+        (APP_ORIGIN, "http://relay.synthetic-run.localhost.invalid:9092"),
+        (APP_ORIGIN, "http://relay.synthetic-run.localhost:0"),
+        (APP_ORIGIN, "https://relay.synthetic-run.localhost:9092"),
+    ],
+)
+def test_browser_origins_require_distinct_hosts_in_the_same_run(
+    app_origin: str, relay_origin: str
+) -> None:
+    """Ports alone cannot scope cookies, and sibling runs cannot share a site."""
+    with pytest.raises(ValueError):
+        LocalRelay(
+            Binding("synthetic-owner", SESSION_ID, GENERATION),
+            app_origin,
+            relay_origin,
+            LAUNCHER_TOKEN,
+        )
+
+
+def test_browser_origin_hosts_can_share_a_port() -> None:
+    """Cookie isolation comes from the per-role hosts rather than TCP ports."""
+    relay = LocalRelay(
+        Binding("synthetic-owner", SESSION_ID, GENERATION),
+        APP_ORIGIN,
+        "http://relay.synthetic-run.localhost:9091",
+        LAUNCHER_TOKEN,
+    )
+    assert relay.app_origin == "http://app.synthetic-run.localhost:9091"
+    assert relay.relay_origin == "http://relay.synthetic-run.localhost:9091"
+
+
+@pytest.mark.parametrize("port_suffix", ["", ":80"])
+def test_default_browser_ports_use_canonical_hosts_and_cors(port_suffix: str) -> None:
+    """Accept default-port browser authorities across tickets, cookies and CORS."""
+    app_origin = "http://app.synthetic-run.localhost"
+    relay_origin = "http://relay.synthetic-run.localhost"
+    relay = LocalRelay(
+        Binding("synthetic-owner", SESSION_ID, GENERATION),
+        app_origin + port_suffix,
+        relay_origin + port_suffix,
+        LAUNCHER_TOKEN,
+    )
+    assert relay.app_origin == app_origin
+    assert relay.relay_origin == relay_origin
+    with (
+        TestClient(
+            create_page_app(relay, bootstrap_token=BOOTSTRAP_TOKEN),
+            base_url=app_origin,
+        ) as page,
+        TestClient(create_relay(relay), base_url=relay_origin) as client,
+    ):
+        issued = page.post(
+            "/tickets",
+            headers={
+                "origin": app_origin,
+                "X-Trace-Studio-Bootstrap": BOOTSTRAP_TOKEN,
+            },
+        )
+        assert issued.status_code == 200
+        assert issued.json()["relay_origin"] == relay_origin
+        cookie = client.post(
+            COOKIE,
+            headers={"origin": app_origin},
+            json={"ticket": issued.json()["dashboard_ticket"]},
+        )
+        assert cookie.status_code == 200
+        preflight = client.options(
+            COOKIE,
+            headers={"origin": app_origin, "access-control-request-method": "POST"},
+        )
+        assert preflight.headers["access-control-allow-origin"] == app_origin
+        assert preflight.headers["access-control-allow-credentials"] == "true"
+        for browser, host in (
+            (page, "app.other-run.localhost"),
+            (client, "relay.other-run.localhost"),
+        ):
+            refused = browser.get("/", headers={"host": host})
+            assert refused.status_code == 403
+            assert refused.json() == {"detail": "Host refused"}
 
 
 @pytest.mark.parametrize(
@@ -74,9 +178,18 @@ def studio() -> Iterator[tuple[LocalRelay, TestClient, TestClient]]:
             create_page_app(relay, bootstrap_token=BOOTSTRAP_TOKEN),
             base_url=APP_ORIGIN,
         ) as page,
-        TestClient(create_relay(relay), base_url=RELAY_ORIGIN) as client,
+        TestClient(
+            create_relay(relay),
+            base_url=RELAY_ORIGIN,
+            headers={"host": RELAY_HOST},
+        ) as client,
     ):
         yield relay, page, client
+
+
+async def _wait_connected(event: asyncio.Event) -> None:
+    """Fail a mocked readiness wait promptly if its handler never signals it."""
+    await asyncio.wait_for(event.wait(), timeout=0.5)
 
 
 def _tickets(page: TestClient) -> dict[str, str]:
@@ -126,6 +239,58 @@ def test_page_csp_forbids_form_submission(studio, path: str) -> None:
     assert "form-action 'none'" in directives
     assert "frame-ancestors 'none'" in directives
     assert "base-uri 'none'" in directives
+    assert (
+        "connect-src 'self' http://relay.synthetic-run.localhost:9092 "
+        "ws://relay.synthetic-run.localhost:9092"
+    ) in directives
+    assert "frame-src http://relay.synthetic-run.localhost:9092" in directives
+
+
+@pytest.mark.parametrize(
+    ("surface", "path"),
+    [("page", "/tickets"), ("relay", COOKIE), ("relay", f"/dashboard{SESSION_PATH}/")],
+)
+@pytest.mark.parametrize(
+    "host", ["localhost:9092", "relay.other-run.localhost:9092", RELAY_HOST + "0"]
+)
+def test_browser_http_routes_refuse_a_different_host(
+    studio, monkeypatch, surface: str, path: str, host: str
+) -> None:
+    """Reject Host before any browser credential can mint, exchange or forward."""
+    relay, page, client = studio
+    mint = Mock()
+    consume = Mock()
+    forward = AsyncMock()
+    monkeypatch.setattr(relay, "issue_ticket", mint)
+    monkeypatch.setattr(relay, "consume_ticket", consume)
+    monkeypatch.setattr(relay, "dashboard", forward)
+
+    response = (page if surface == "page" else client).post(
+        path,
+        headers={**BOOTSTRAP_HEADERS, "host": host},
+        json={"ticket": "unused-synthetic-ticket"},
+    )
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Host refused"}
+    mint.assert_not_called()
+    consume.assert_not_called()
+    forward.assert_not_awaited()
+
+
+@pytest.mark.parametrize("origin", [APP_ORIGIN, "http://app.other-run.localhost:9091"])
+def test_browser_cors_allows_only_the_exact_app_origin(studio, origin: str) -> None:
+    """A related localhost name never broadens the credentialed CORS allowlist."""
+    _relay, _page, client = studio
+    response = client.options(
+        COOKIE,
+        headers={"origin": origin, "access-control-request-method": "POST"},
+    )
+    if origin == APP_ORIGIN:
+        assert response.headers["access-control-allow-origin"] == APP_ORIGIN
+        assert response.headers["access-control-allow-credentials"] == "true"
+    else:
+        assert "access-control-allow-origin" not in response.headers
 
 
 def test_dashboard_freezes_assets_without_bypassing_installed_checks(
@@ -271,7 +436,7 @@ def test_terminal_forwards_only_the_fixed_refresh_command(monkeypatch) -> None:
         LAUNCHER_TOKEN,
     )
     socket = Mock(spec=WebSocket)
-    socket.headers = APP_HEADERS
+    socket.headers = Headers({**APP_HEADERS, "host": RELAY_HOST})
     socket.accept = AsyncMock()
     socket.close = AsyncMock()
     socket.receive = AsyncMock(
@@ -301,6 +466,46 @@ def test_terminal_forwards_only_the_fixed_refresh_command(monkeypatch) -> None:
     socket.close.assert_not_awaited()
 
 
+@pytest.mark.parametrize(
+    "hosts",
+    [[], ["relay.other-run.localhost:9092"], [RELAY_HOST, RELAY_HOST]],
+    ids=["missing", "other-run", "duplicate"],
+)
+def test_browser_websocket_refuses_a_different_host(
+    monkeypatch, hosts: list[str]
+) -> None:
+    """A mismatched Host is refused before upgrading or reading ticket bytes."""
+    relay = LocalRelay(
+        Binding("synthetic-owner", SESSION_ID, GENERATION),
+        APP_ORIGIN,
+        RELAY_ORIGIN,
+        LAUNCHER_TOKEN,
+    )
+    socket = Mock(spec=WebSocket)
+    socket.headers = Headers(
+        raw=[(b"origin", APP_ORIGIN.encode())]
+        + [(b"host", host.encode()) for host in hosts]
+    )
+    socket.accept = AsyncMock()
+    socket.close = AsyncMock()
+    socket.receive = AsyncMock()
+    consume = Mock()
+    monkeypatch.setattr(relay, "consume_ticket", consume)
+    handler = next(
+        route.endpoint
+        for route in create_relay(relay).routes
+        if isinstance(route, WebSocketRoute)
+        and route.path == "/terminal/{session_id}/{generation}"
+    )
+
+    asyncio.run(handler(socket, SESSION_ID, GENERATION))
+
+    socket.close.assert_awaited_once_with(code=4403)
+    socket.accept.assert_not_awaited()
+    socket.receive.assert_not_awaited()
+    consume.assert_not_called()
+
+
 def test_wrong_origin_is_refused_before_the_ticket_is_consumed(studio) -> None:
     """A valid ticket still works after a foreign-Origin upgrade is refused."""
     relay, page, client = studio
@@ -315,7 +520,7 @@ def test_wrong_origin_is_refused_before_the_ticket_is_consumed(studio) -> None:
     with client.websocket_connect(LAUNCHER) as launcher:
         launcher.send_text(LAUNCHER_TOKEN)
         assert client.portal is not None
-        client.portal.call(relay.launcher_connected.wait)
+        client.portal.call(_wait_connected, relay.launcher_connected)
         with client.websocket_connect(TERMINAL, headers=APP_HEADERS) as browser:
             browser.send_text(ticket)
             browser.send_json({"type": "input", "data": "synthetic-keystroke"})
@@ -342,6 +547,10 @@ def test_dashboard_exchange_ticket_is_single_use(studio) -> None:
     assert authority["domain"] == ""
     assert authority["max-age"] == str(COOKIE_SECONDS)
     assert authority.value in _relay._cookies
+    stored = next(iter(client.cookies.jar))
+    assert stored.domain == "relay.synthetic-run.localhost"
+    assert stored.domain_specified is False
+    assert stored.port is None
 
     replay = client.post(COOKIE, headers=APP_HEADERS, json={"ticket": ticket})
     assert replay.status_code == 403
@@ -515,7 +724,7 @@ def test_terminal_rejects_size_outside_pty_range(
     with client.websocket_connect(LAUNCHER) as launcher:
         launcher.send_text(LAUNCHER_TOKEN)
         assert client.portal is not None
-        client.portal.call(relay.launcher_connected.wait)
+        client.portal.call(_wait_connected, relay.launcher_connected)
         with client.websocket_connect(TERMINAL, headers=APP_HEADERS) as browser:
             browser.send_text(_tickets(page)["terminal_ticket"])
             size = {"cols": 80, "rows": 24}
@@ -544,7 +753,7 @@ def test_each_ticket_is_refused_by_the_other_endpoint(studio, destination: str) 
     with client.websocket_connect(TERMINAL, headers=APP_HEADERS) as writer:
         writer.send_text(tickets["terminal_ticket"])
         assert client.portal is not None
-        client.portal.call(relay.browser_connected.wait)
+        client.portal.call(_wait_connected, relay.browser_connected)
         with client.websocket_connect(TERMINAL, headers=APP_HEADERS) as browser:
             browser.send_text(tickets["dashboard_ticket"])
             with pytest.raises(WebSocketDisconnect) as rejected:
@@ -622,7 +831,7 @@ def test_revocation_closes_both_sockets_and_invalidates_dashboard_cookie(
     with client.websocket_connect(LAUNCHER) as launcher:
         launcher.send_text(LAUNCHER_TOKEN)
         assert client.portal is not None
-        client.portal.call(relay.launcher_connected.wait)
+        client.portal.call(_wait_connected, relay.launcher_connected)
         with client.websocket_connect(TERMINAL, headers=APP_HEADERS) as browser:
             browser.send_text(tickets["terminal_ticket"])
             browser.send_json({"type": "input", "data": "paired"})
@@ -636,3 +845,172 @@ def test_revocation_closes_both_sockets_and_invalidates_dashboard_cookie(
                 ).status_code
                 == 403
             )
+
+
+def test_dashboard_does_not_send_failed_pending_request_to_replacement(
+    monkeypatch,
+) -> None:
+    """A queued request failed by transport loss never reaches its replacement."""
+    relay = LocalRelay(
+        Binding("synthetic-owner", SESSION_ID, GENERATION),
+        APP_ORIGIN,
+        RELAY_ORIGIN,
+        LAUNCHER_TOKEN,
+    )
+    replacement = Mock(spec=WebSocket, send_json=AsyncMock())
+
+    async def scenario() -> None:
+        """Lose the transport after registration but before the send lock opens."""
+        queued = asyncio.Event()
+        original_send = relay._send
+
+        async def wait_to_send(message: dict) -> None:
+            """Signal that dashboard registered its future and entered sending."""
+            queued.set()
+            await original_send(message)
+
+        monkeypatch.setattr(relay, "_send", AsyncMock(side_effect=wait_to_send))
+        async with asyncio.timeout(0.5):
+            await relay._launcher_send.acquire()
+            request = asyncio.create_task(
+                relay.dashboard({"method": "GET"}, relay.binding)
+            )
+            try:
+                await queued.wait()
+                relay._fail_pending()
+                relay._launcher = replacement
+                relay._launcher_send.release()
+                with pytest.raises(HTTPException) as failed:
+                    await request
+                assert failed.value.status_code == 503
+                replacement.send_json.assert_not_awaited()
+                assert relay._pending == {}
+            finally:
+                if relay._launcher_send.locked():
+                    relay._launcher_send.release()
+                request.cancel()
+                await asyncio.gather(request, return_exceptions=True)
+
+    asyncio.run(scenario())
+
+
+def test_dashboard_observes_failed_future_when_send_also_fails(monkeypatch) -> None:
+    """A send error keeps its 503 and retrieves an already-failed future error."""
+    relay = LocalRelay(
+        Binding("synthetic-owner", SESSION_ID, GENERATION),
+        APP_ORIGIN,
+        RELAY_ORIGIN,
+        LAUNCHER_TOKEN,
+    )
+    send_error = RuntimeError("synthetic closed transport")
+
+    async def scenario() -> None:
+        """Fail pending work inside the send before raising the transport error."""
+        loop = asyncio.get_running_loop()
+        future = loop.create_future()
+        observed = Mock(wraps=future.exception)
+        monkeypatch.setattr(future, "exception", observed)
+        monkeypatch.setattr(loop, "create_future", Mock(return_value=future))
+
+        async def fail_send(message: dict) -> None:
+            """Complete the registered future before send failure is reported."""
+            relay._fail_pending()
+            raise send_error
+
+        relay._launcher = Mock(
+            spec=WebSocket, send_json=AsyncMock(side_effect=fail_send)
+        )
+        try:
+            with pytest.raises(HTTPException) as failed:
+                await relay.dashboard({"method": "GET"}, relay.binding)
+            assert failed.value.status_code == 503
+            assert failed.value.__cause__ is send_error
+            observed.assert_called_once_with()
+            assert relay._pending == {}
+        finally:
+            future.exception()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("endpoint", ["terminal", "launcher"])
+async def test_revoke_during_accept_closes_before_first_receive(endpoint: str) -> None:
+    """Close a socket revoked during acceptance before reading its first frame."""
+    relay = LocalRelay(
+        Binding("synthetic-owner", SESSION_ID, GENERATION),
+        APP_ORIGIN,
+        RELAY_ORIGIN,
+        LAUNCHER_TOKEN,
+    )
+    socket = Mock(spec=WebSocket)
+    socket.headers = Headers({**APP_HEADERS, "host": RELAY_HOST})
+    socket.accept = AsyncMock(side_effect=relay.revoke)
+    socket.close = AsyncMock()
+    socket.receive = AsyncMock(
+        return_value={"type": "websocket.disconnect", "code": 1000}
+    )
+    handler = next(
+        route.endpoint
+        for route in create_relay(relay).routes
+        if isinstance(route, WebSocketRoute)
+        and route.path == f"/{endpoint}/{{session_id}}/{{generation}}"
+    )
+
+    await handler(socket, SESSION_ID, GENERATION)
+
+    socket.accept.assert_awaited_once()
+    socket.receive.assert_not_awaited()
+    socket.close.assert_awaited_once_with(code=4403)
+
+
+@pytest.mark.parametrize("endpoint", ["terminal", "launcher"])
+def test_revoke_closes_accepted_socket_waiting_for_first_frame(endpoint: str) -> None:
+    """Revocation closes accepted sockets before either handler receives a frame."""
+    relay = LocalRelay(
+        Binding("synthetic-owner", SESSION_ID, GENERATION),
+        APP_ORIGIN,
+        RELAY_ORIGIN,
+        LAUNCHER_TOKEN,
+    )
+    socket = Mock(spec=WebSocket)
+    socket.headers = Headers({**APP_HEADERS, "host": RELAY_HOST})
+    socket.accept = AsyncMock()
+    handler = next(
+        route.endpoint
+        for route in create_relay(relay).routes
+        if isinstance(route, WebSocketRoute)
+        and route.path == f"/{endpoint}/{{session_id}}/{{generation}}"
+    )
+
+    async def scenario() -> None:
+        """Revoke after acceptance and before any authentication frame arrives."""
+        receiving = asyncio.Event()
+        disconnected = asyncio.Event()
+
+        async def receive() -> dict:
+            """Wait for the mocked close event without emitting a first frame."""
+            receiving.set()
+            await disconnected.wait()
+            return {"type": "websocket.disconnect", "code": 4403}
+
+        async def close(*, code: int) -> None:
+            """Release the blocked receive when revocation closes the socket."""
+            disconnected.set()
+
+        socket.receive = AsyncMock(side_effect=receive)
+        socket.close = AsyncMock(side_effect=close)
+        async with asyncio.timeout(0.5):
+            task = asyncio.create_task(handler(socket, SESSION_ID, GENERATION))
+            try:
+                await receiving.wait()
+                socket.accept.assert_awaited_once()
+                await relay.revoke()
+                socket.close.assert_awaited_once_with(code=4403)
+                await task
+                assert relay._browser is None
+                assert relay._launcher is None
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(scenario())

@@ -10,6 +10,7 @@ import secrets
 import shutil
 import signal
 import socket
+import sys
 import tempfile
 from collections.abc import AsyncIterator, Iterator
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
@@ -19,6 +20,7 @@ from pathlib import Path
 import uvicorn
 from fastapi import FastAPI
 
+from scripts.trace_studio_spike.browser_origins import validate_browser_origins
 from scripts.trace_studio_spike.dashboard_fixture import create_dashboard
 from scripts.trace_studio_spike.launcher import LauncherConfig, PtySession, run_launcher
 from scripts.trace_studio_spike.relay import (
@@ -27,6 +29,8 @@ from scripts.trace_studio_spike.relay import (
     create_page_app,
     create_relay,
 )
+
+LOCAL_TOOL_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 
 
 class LocalServer(uvicorn.Server):
@@ -83,7 +87,7 @@ async def _serve(app: FastAPI, listener: socket.socket) -> AsyncIterator[None]:
 
 async def _tmux_command(
     tmux: str, address: Path, env: dict[str, str], command: str
-) -> None:
+) -> int:
     """Run a fixed control command against the fixture's private tmux server."""
     process = await asyncio.create_subprocess_exec(
         tmux,
@@ -95,7 +99,7 @@ async def _tmux_command(
         stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.DEVNULL,
     )
-    await process.wait()
+    return await process.wait()
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +110,7 @@ class LocalStudio:
     browser_url: str
     relay_origin: str
     relay: LocalRelay
+    # The isolated browser proof waits for owned terminal teardown.
     terminal_stopped: asyncio.Event
 
 
@@ -114,16 +119,16 @@ async def local_studio(
     scratch: Path, *, xterm_js: Path, xterm_css: Path
 ) -> AsyncIterator[LocalStudio]:
     """Start the local dashboard, relay, browser page and one synthetic shell."""
-    tmux = shutil.which("tmux")
+    tmux = shutil.which("tmux", path=LOCAL_TOOL_PATH)
     if tmux is None:
-        raise RuntimeError("The local spike requires tmux on PATH.")
+        raise RuntimeError("Install tmux in a standard Homebrew or system directory.")
     async with AsyncExitStack() as stack:
         home = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=scratch)))
         tmux_socket = home / "tmux.sock"
         temporary = home / "tmp"
         temporary.mkdir()
         child_env = {
-            "PATH": "/opt/homebrew/bin:/usr/bin:/bin",
+            "PATH": LOCAL_TOOL_PATH,
             "TERM": "xterm-256color",
             "TMPDIR": str(temporary),
         }
@@ -133,8 +138,12 @@ async def local_studio(
         relay_socket = stack.enter_context(_loopback_socket("TRACE_SPIKE_RELAY_PORT"))
         app_socket = stack.enter_context(_loopback_socket("TRACE_SPIKE_APP_PORT"))
         dashboard_origin = f"http://127.0.0.1:{dashboard_socket.getsockname()[1]}"
-        relay_origin = f"http://localhost:{relay_socket.getsockname()[1]}"
-        app_origin = f"http://localhost:{app_socket.getsockname()[1]}"
+        site = f"{secrets.token_hex(16)}.localhost"
+        relay_port = relay_socket.getsockname()[1]
+        app_origin, relay_origin = validate_browser_origins(
+            f"http://app.{site}:{app_socket.getsockname()[1]}",
+            f"http://relay.{site}:{relay_port}",
+        )
         binding = Binding(
             user_id="local-owner", session_id="local-session", generation=1
         )
@@ -181,8 +190,10 @@ async def local_studio(
             await _tmux_command(tmux, tmux_socket, child_env, "refresh-client")
 
         config = LauncherConfig(
-            relay_url=relay_origin.replace("http://", "ws://")
-            + f"/launcher/{binding.session_id}/{binding.generation}",
+            relay_url=(
+                f"ws://127.0.0.1:{relay_port}/launcher/"
+                f"{binding.session_id}/{binding.generation}"
+            ),
             relay_origin=relay_origin,
             dashboard_origin=dashboard_origin,
             token=token,
@@ -196,8 +207,22 @@ async def local_studio(
             try:
                 await run_launcher(config, pty)
             finally:
-                await _tmux_command(tmux, tmux_socket, child_env, "kill-server")
-                terminal_stopped.set()
+                launcher_error = sys.exception()
+                try:
+                    if tmux_socket.is_socket():
+                        status = await _tmux_command(
+                            tmux, tmux_socket, child_env, "kill-server"
+                        )
+                        if status:
+                            raise RuntimeError(
+                                f"Private tmux shutdown exited with status {status}."
+                            )
+                except Exception as shutdown_error:
+                    if launcher_error is None:
+                        raise
+                    launcher_error.add_note(str(shutdown_error))
+                finally:
+                    terminal_stopped.set()
 
         launcher = asyncio.create_task(launch_terminal())
         ready = asyncio.create_task(relay.launcher_connected.wait())

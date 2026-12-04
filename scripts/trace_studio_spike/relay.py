@@ -17,6 +17,8 @@ from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconn
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 
+from scripts.trace_studio_spike.browser_origins import validate_browser_origins
+
 # The loopback fixture loads both modules together, and the launcher owns the PTY
 # size format.
 from scripts.trace_studio_spike.launcher import valid_terminal_dimension
@@ -63,18 +65,7 @@ class LocalRelay:
         self, binding: Binding, app_origin: str, relay_origin: str, launcher_token: str
     ) -> None:
         """Keep trusted configuration outside all browser and shell messages."""
-        for origin in (app_origin, relay_origin):
-            parsed = urlsplit(origin)
-            if (
-                parsed.scheme not in {"http", "https"}
-                or parsed.hostname not in {"localhost", "127.0.0.1"}
-                or parsed.path
-                or parsed.query
-                or parsed.fragment
-                or parsed.username
-                or parsed.password
-            ):
-                raise ValueError("An exact loopback HTTP origin is required.")
+        app_origin, relay_origin = validate_browser_origins(app_origin, relay_origin)
         if not launcher_token:
             raise ValueError("A launcher credential is required.")
         self.binding = binding
@@ -86,6 +77,7 @@ class LocalRelay:
         self._cookies: dict[str, _Authority] = {}
         self._browser: WebSocket | None = None
         self._launcher: WebSocket | None = None
+        self._sockets: set[WebSocket] = set()
         self._pending: dict[str, asyncio.Future[dict]] = {}
         self._launcher_send = asyncio.Lock()
         self._browser_send = asyncio.Lock()
@@ -146,7 +138,9 @@ class LocalRelay:
         self._fail_pending()
         self.launcher_connected.clear()
         self.browser_connected.clear()
-        sockets = [socket for socket in (self._browser, self._launcher) if socket]
+        sockets = self._sockets | {
+            socket for socket in (self._browser, self._launcher) if socket
+        }
         await asyncio.gather(
             *(self._close(socket, 4403) for socket in sockets), return_exceptions=True
         )
@@ -163,6 +157,10 @@ class LocalRelay:
                 raise HTTPException(403, "Session unavailable")
             if self._launcher is None:
                 raise HTTPException(503, "Launcher unavailable")
+            if message.get("type") == "dashboard_request":
+                pending = self._pending.get(message["id"])
+                if pending is None or pending.done():
+                    raise HTTPException(503, "Launcher unavailable")
             try:
                 await self._launcher.send_json(message)
             except (RuntimeError, WebSocketDisconnect) as error:
@@ -185,6 +183,8 @@ class LocalRelay:
             self._pending.pop(request_id, None)
             if not future.done():
                 future.cancel()
+            elif not future.cancelled():
+                future.exception()
 
 
 def _binding(relay: LocalRelay, session_id: str, generation: int) -> Binding:
@@ -227,17 +227,30 @@ def create_relay(relay: LocalRelay) -> FastAPI:
         allow_headers=["content-type"],
     )
 
+    @app.middleware("http")
+    async def browser_host(request: Request, call_next):
+        """Refuse browser HTTP authority addressed to any other host or port."""
+        if request.headers.getlist("host") != [urlsplit(relay.relay_origin).netloc]:
+            return JSONResponse({"detail": "Host refused"}, status_code=403)
+        return await call_next(request)
+
     @app.websocket("/terminal/{session_id}/{generation}")
     async def terminal(socket: WebSocket, session_id: str, generation: int) -> None:
         """Reject foreign origins before upgrade or ticket consumption."""
         binding = Binding(relay.binding.user_id, session_id, generation)
-        if socket.headers.get("origin") != relay.app_origin or not relay.current(
-            binding
+        if (
+            socket.headers.getlist("host") != [urlsplit(relay.relay_origin).netloc]
+            or socket.headers.get("origin") != relay.app_origin
+            or not relay.current(binding)
         ):
             await socket.close(code=4403)
             return
         await socket.accept()
+        relay._sockets.add(socket)
         try:
+            if not relay.current(binding):
+                await relay._close(socket, 4403)
+                return
             ticket = await _receive_text(socket)
             if not relay.consume_ticket(ticket, "terminal", binding):
                 await relay._close(socket, 4403)
@@ -276,6 +289,7 @@ def create_relay(relay: LocalRelay) -> FastAPI:
         except (WebSocketDisconnect, RuntimeError):
             pass
         finally:
+            relay._sockets.discard(socket)
             if relay._browser is socket:
                 relay._browser = None
                 relay.browser_connected.clear()
@@ -288,7 +302,11 @@ def create_relay(relay: LocalRelay) -> FastAPI:
             await socket.close(code=4403)
             return
         await socket.accept()
+        relay._sockets.add(socket)
         try:
+            if not relay.current(binding):
+                await relay._close(socket, 4403)
+                return
             token = await _receive_text(socket)
             if (
                 not secrets.compare_digest(
@@ -329,6 +347,7 @@ def create_relay(relay: LocalRelay) -> FastAPI:
         except (WebSocketDisconnect, RuntimeError):
             pass
         finally:
+            relay._sockets.discard(socket)
             if relay._launcher is socket:
                 relay._launcher = None
                 relay.launcher_connected.clear()
@@ -489,6 +508,8 @@ def create_page_app(
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
         """Restrict the local page to its declared relay and local static assets."""
+        if request.headers.getlist("host") != [urlsplit(relay.app_origin).netloc]:
+            return JSONResponse({"detail": "Host refused"}, status_code=403)
         response = await call_next(request)
         websocket_origin = relay.relay_origin.replace("https://", "wss://").replace(
             "http://", "ws://"

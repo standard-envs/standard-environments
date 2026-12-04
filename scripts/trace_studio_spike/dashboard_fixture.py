@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import Response
 from fastapi.routing import APIRoute
 
@@ -82,10 +82,12 @@ def create_dashboard() -> FastAPI:
     async def fixture_write(request: Request) -> dict[str, int]:
         """Exercise the actual dashboard's write middleware without saving a record."""
         nonlocal write_count
-        body = await request.json()
-        value = body.get("value")
-        if not isinstance(value, str):
-            raise ValueError("the fixture value must be a string")
+        try:
+            body = await request.json()
+        except ValueError as error:
+            raise HTTPException(400, "the fixture body must be valid JSON") from error
+        if not isinstance(body, dict) or not isinstance(body.get("value"), str):
+            raise HTTPException(400, "the fixture value must be a string")
         write_count += 1
         return {"write_count": write_count}
 
