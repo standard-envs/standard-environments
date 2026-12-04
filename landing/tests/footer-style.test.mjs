@@ -295,9 +295,12 @@ test("a counter style whose symbols and affixes spell Harbor only together is re
 test("a counter style named with escapes is matched to its use", () => {
   const css =
     '@counter-style m\\61 rk { symbols: "Harbor" } @counter-style T\\61G { symbols: "Harbor" } @counter-style b\\000061 r { symbols: "Harbor" } ' +
-    '@counter-style lead { system: extends m\\61 rk } @counter-style plain { symbols: "*" }';
+    '@counter-style lead { system: extends m\\61 rk } @counter-style plain { symbols: "*" } ' +
+    // An at-rule's name is decoded and read in any case too, so `@\63 ounter-style` and `@COUNTER-STYLE` each define a style.
+    '@\\63 ounter-style cue { symbols: "Harbor" } @COUNTER-STYLE loud { symbols: "Harbor" }';
   const harbor = harborValue(styleRules(css));
-  assert.deepEqual(["mark", "tag", "bar", "lead", "plain"].map(/** Checks one use. */ (name) => harbor(name)), [true, true, true, true, false]);
+  const names = ["mark", "tag", "bar", "lead", "plain", "cue", "loud"];
+  assert.deepEqual(names.map(/** Checks one use. */ (name) => harbor(name)), [true, true, true, true, false, true, true]);
 });
 
 /** Checks `counter()`, `counters()` and `attr()` read their first argument as a counter or attribute name, and a string as text, so
