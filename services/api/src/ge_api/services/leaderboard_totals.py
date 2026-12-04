@@ -248,12 +248,10 @@ async def folded_evidence(session: AsyncSession, owner: Owner) -> sa.CTE | None:
     kind, owner_id, creator = owner
     if not await stored_owners(session, [(kind, owner_id, "")]):
         return None
-    # A creator folds only with a current state row and no queued drain on the dataset,
-    # so a new creator or a private trial landing between drains reads live (STA-326).
-    # Review finding (#3420, queue check races later fold read) does not hold: reads run
-    # READ COMMITTED like `stored_owners` and prior `_private_gaps`, and gating inside
-    # the CTE would return empty rows instead of `None` live fallback; a concurrent
-    # commit is either pre-drain (not in `trial_outcomes`) or drained (in totals).
+    # Review finding (#3420, separate check races fold read) does not hold: reads run
+    # READ COMMITTED like `stored_owners`/prior `_private_gaps`, and CTE gating would
+    # drop rows instead of `None` live fallback; a concurrent score commit is either
+    # pre-drain (not in `trial_outcomes` either) or drained (in totals, STA-326).
     if creator and not await stored_creators(session, [owner], require_drained=True):
         return None
     totals = LeaderboardTaskTotals
