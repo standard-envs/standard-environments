@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { type QueryKey, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { usageAttemptsArgs, usageMonthArgs } from "../../../services/zero/src/queries";
-import { MAX_TIMEOUT_MS } from "@/lib/timers";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { zeroQueryStatus } from "@/lib/zero-query";
 import {
@@ -42,8 +41,6 @@ import {
   attemptsTotal,
   currentMarkup,
   emptyUsageMonth,
-  nextUsageBoundary,
-  type StoredMarkup,
   type StoredUsageMonth,
   storedAttemptsWire,
   storedFeaturesWire,
@@ -51,6 +48,7 @@ import {
   storedMonthWire,
   storedUsersWire,
 } from "./compute-usage-stored";
+import { useUsageClock, type UsageClock } from "./usage-clock";
 
 export const computeUsageKeys = {
   all: ["compute-usage"] as const,
@@ -66,6 +64,8 @@ type Source = "zero" | "pending" | "refused" | "rest";
 function sourceOf(reads: readonly unknown[]): Source {
   if (reads.some(isZeroRevoked)) return "refused";
   if (reads.some((read) => read === ZERO_PENDING)) return "pending";
+  // An account-wide revocation arrives as revokedAt for all five reads, and an empty index
+  // reads as refused below; a single cleared subscription cannot look authorized.
   return reads.every(Array.isArray) ? "zero" : "rest";
 }
 
@@ -74,6 +74,8 @@ interface StoredBooks {
   readonly source: Source;
   readonly state: ZeroComputeUsageState | undefined;
   readonly markups: readonly ZeroComputeUsageMarkup[];
+  /** Whether *markups* is an answer rather than the empty placeholder for a missing read. */
+  readonly markupsKnown: boolean;
   /** Undefined while the month has no stored view and its first one is still owed. */
   readonly document: StoredUsageMonth | undefined;
 }
@@ -102,40 +104,78 @@ function useStoredBooks(month: string | null): StoredBooks {
   let document: StoredUsageMonth | undefined;
   if (source === "zero" && month !== null && Array.isArray(view)) {
     if (view.length > 0) document = view[0].document;
+    // The index and month views commit together; a view still syncing is pending, and a rebuild
+    // sets owed, so a listed month is never briefly shown as empty.
     else if (state?.ready && !owed) document = empty;
   }
-  return { source, state, markups: Array.isArray(markups) ? markups : [], document };
+  const markupsKnown = Array.isArray(markups);
+  return { source, state, markups: markupsKnown ? markups : [], markupsKnown, document };
 }
 
-/** The time stored books are read at, moved on by one one-shot timer at each boundary
- *  (a month ending, a markup starting); none runs while REST answers. */
-function useUsageClock(markups: readonly StoredMarkup[] | undefined): number {
-  const [now, setNow] = useState(Date.now);
-  const next = markups === undefined ? undefined : nextUsageBoundary(markups, now);
-  useEffect(() => {
-    if (next === undefined) return;
-    const timer = setTimeout(() => setNow(Date.now()), Math.min(Math.max(0, next - Date.now()), MAX_TIMEOUT_MS));
-    return () => clearTimeout(timer);
-  }, [next, now]);
-  return now;
+/** Reread a REST query at a boundary, or when its cached answer predates the latest boundary. */
+function useBoundaryRefresh(queryKey: QueryKey, source: Source, clock: UsageClock, enabled: boolean): void {
+  const client = useQueryClient();
+  const key = JSON.stringify(queryKey);
+  const boundary = useRef({ last: clock.last, crossed: clock.crossed });
+  const initialFetching = useRef(false);
+  const fetchStartedAt = useRef(0);
+  useEffect(/** Reset the mount-time in-flight flag for a new query key. */ () => {
+    initialFetching.current = client.getQueryState(JSON.parse(key) as QueryKey)?.fetchStatus === "fetching";
+  }, [client, key]);
+  useEffect(/** Record when this query starts reading. */ () => {
+    const parsed = JSON.parse(key) as QueryKey;
+    if (client.getQueryState(parsed)?.fetchStatus === "fetching") fetchStartedAt.current = Date.now();
+    const hash = client.getQueryCache().find({ queryKey: parsed, exact: true })?.queryHash;
+    return client.getQueryCache().subscribe(/** Remember the latest fetch start for this query. */ (event) => {
+      if (event.type === "updated" && event.action.type === "fetch" && event.query.queryHash === hash) fetchStartedAt.current = Date.now();
+    });
+  }, [client, key]);
+  useEffect(/** Reread only when a boundary or an old in-flight answer needs it. */ () => {
+    if (!enabled || source !== "rest") return;
+    const parsed = JSON.parse(key) as QueryKey;
+    const under = client.getQueryCache().find({ queryKey: parsed, exact: true });
+    const state = under?.state;
+    const cachedBefore = state?.data !== undefined && state.dataUpdatedAt > 0 && state.dataUpdatedAt <= clock.last;
+    const staleTime = client.getDefaultOptions().queries?.staleTime;
+    const stale = under ? under.isStaleByTime(typeof staleTime === "number" ? staleTime : staleTime === "static" ? Infinity : 0) : true;
+    const pending = state?.fetchStatus === "fetching";
+    const moved = boundary.current.last !== clock.last;
+    const crossedNow = boundary.current.crossed !== clock.crossed;
+    const startedBeforeSchedule = state?.data !== undefined && fetchStartedAt.current > 0 && fetchStartedAt.current < clock.knownAt;
+    const scheduleChanged = clock.knownAt > 0 && state?.data !== undefined && (state.dataUpdatedAt <= clock.knownAt || startedBeforeSchedule);
+    const pendingBefore = pending && initialFetching.current;
+    if (!pending) initialFetching.current = false;
+    if (!(crossedNow || scheduleChanged || (cachedBefore && (!stale || moved)) || pendingBefore || (moved && !cachedBefore && pending))) return;
+    if (pendingBefore) initialFetching.current = false;
+    boundary.current = { last: clock.last, crossed: clock.crossed };
+    /** Reread the query after any read under way settles. */
+    const again = () => client.invalidateQueries({ queryKey: parsed, exact: true });
+    void (under?.state.fetchStatus === "fetching" && under.promise ? under.promise.then(again, again) : again());
+  }, [client, clock.crossed, clock.knownAt, clock.last, enabled, key, source]);
 }
 
 /** One page read: the stored books once Zero answers (none while its view is not ready), REST
  *  only when it cannot, and neither once refused; REST's copy is dropped then, so a later fallback reads again. */
-function useBooksQuery<T>(
-  queryKey: QueryKey,
-  fetch: (signal: AbortSignal) => Promise<T>,
-  enabled: boolean,
-  source: Source,
-  stored: T | undefined,
-  resetPrefix?: QueryKey,
-  refetchOnMount?: "always" | boolean,
-) {
+interface BooksQuery<T> {
+  readonly queryKey: QueryKey;
+  readonly fetch: (signal: AbortSignal) => Promise<T>;
+  readonly enabled: boolean;
+  readonly source: Source;
+  readonly stored: T | undefined;
+  readonly clock: UsageClock;
+  readonly resetPrefix?: QueryKey;
+  readonly refetchOnMount?: "always" | boolean;
+  readonly boundaryRefresh?: boolean;
+}
+
+/** One page read through the shared clock. */
+function useBooksQuery<T>({ queryKey, fetch, enabled, source, stored, clock, resetPrefix, refetchOnMount, boundaryRefresh = true }: BooksQuery<T>) {
   const answered = source === "zero";
   const fromZero = answered && stored !== undefined;
+  useBoundaryRefresh(queryKey, source, clock, boundaryRefresh);
   const rest = useQuery({
     queryKey,
-    queryFn: ({ signal }) => fetch(signal),
+    queryFn: /** Read this page's REST body. */ ({ signal }) => fetch(signal),
     enabled: enabled && source === "rest",
     ...(refetchOnMount !== undefined ? { refetchOnMount } : {}),
   });
@@ -156,49 +196,51 @@ function useBooksQuery<T>(
 /** The months with recorded compute. */
 export function useUsageMonths() {
   const books = useStoredBooks(null);
-  const now = useUsageClock(books.source === "zero" ? books.markups : undefined);
+  const clock = useUsageClock(books.markupsKnown ? books.markups : undefined);
   const { state, markups } = books;
   const stored = useMemo(
-    () => (state?.ready ? usageMonths(storedMonthsWire(state.monthIndex, markups, now)) : undefined),
-    [state, markups, now],
+    () => (state?.ready ? usageMonths(storedMonthsWire(state.monthIndex, markups, clock.now)) : undefined),
+    [state, markups, clock.now],
   );
-  return useBooksQuery(computeUsageKeys.months, fetchUsageMonths, true, books.source, stored);
+  return useBooksQuery({ queryKey: computeUsageKeys.months, fetch: fetchUsageMonths, enabled: true, source: books.source, stored, clock });
 }
 
 /** One month's books. */
 export function useUsageMonth(month: string | null) {
   const books = useStoredBooks(month);
-  const now = useUsageClock(books.source === "zero" ? books.markups : undefined);
-  const markup = currentMarkup(books.markups, now);
+  const clock = useUsageClock(books.markupsKnown ? books.markups : undefined);
+  const markup = currentMarkup(books.markups, clock.now);
   const { document } = books;
   const stored = useMemo(() => document && usageMonth(storedMonthWire(document, markup)), [document, markup]);
-  return useBooksQuery(computeUsageKeys.month(month ?? ""), (signal) => fetchUsageMonth(month!, signal), month !== null, books.source, stored);
+  return useBooksQuery({ queryKey: computeUsageKeys.month(month ?? ""), fetch: /** Read one month's books. */ (signal) => fetchUsageMonth(month!, signal), enabled: month !== null, source: books.source, stored, clock });
 }
 
 /** The people for a month. */
 export function useUsageUsers(month: string | null) {
   const books = useStoredBooks(month);
-  const now = useUsageClock(books.source === "zero" ? books.markups : undefined);
-  const markup = currentMarkup(books.markups, now);
+  const clock = useUsageClock(books.markupsKnown ? books.markups : undefined);
+  const markup = currentMarkup(books.markups, clock.now);
   const { document } = books;
   const stored = useMemo(() => document && storedUsersWire(document, markup).map(usageUser), [document, markup]);
-  return useBooksQuery([...computeUsageKeys.month(month ?? ""), "users"], (signal) => fetchUsageUsers(month!, signal), month !== null, books.source, stored);
+  return useBooksQuery({ queryKey: [...computeUsageKeys.month(month ?? ""), "users"], fetch: /** Read one month's people. */ (signal) => fetchUsageUsers(month!, signal), enabled: month !== null, source: books.source, stored, clock });
 }
 
 /** Per-lane accuracy for a month. */
 export function useUsageAccuracy(month: string | null) {
   const books = useStoredBooks(month);
+  const clock = useUsageClock(books.markupsKnown ? books.markups : undefined);
   const { document } = books;
   const stored = useMemo(() => document?.accuracy.map(usageAccuracy), [document]);
-  return useBooksQuery([...computeUsageKeys.month(month ?? ""), "accuracy"], (signal) => fetchUsageAccuracy(month!, signal), month !== null, books.source, stored);
+  return useBooksQuery({ queryKey: [...computeUsageKeys.month(month ?? ""), "accuracy"], fetch: /** Read one month's accuracy. */ (signal) => fetchUsageAccuracy(month!, signal), enabled: month !== null, source: books.source, stored, clock });
 }
 
 /** Cloud Run by day for a month. */
 export function useCloudRunDays(month: string | null) {
   const books = useStoredBooks(month);
+  const clock = useUsageClock(books.markupsKnown ? books.markups : undefined);
   const { document } = books;
   const stored = useMemo(() => document?.days.map(cloudRunDay), [document]);
-  return useBooksQuery([...computeUsageKeys.month(month ?? ""), "cloud-run-days"], (signal) => fetchCloudRunDays(month!, signal), month !== null, books.source, stored);
+  return useBooksQuery({ queryKey: [...computeUsageKeys.month(month ?? ""), "cloud-run-days"], fetch: /** Read one month's Cloud Run days. */ (signal) => fetchCloudRunDays(month!, signal), enabled: month !== null, source: books.source, stored, clock });
 }
 
 /** Resolve the combined source for a person's attempts read across month books and attempt rows. */
@@ -215,20 +257,14 @@ export function useUsageFeatures(month: string, userId: string) {
   const books = useStoredBooks(month);
   let source: Source = books.source;
   if (source !== "refused" && userId.length === 0) source = "rest";
-  const now = useUsageClock(source === "zero" ? books.markups : undefined);
-  const markup = currentMarkup(books.markups, now);
+  const clock = useUsageClock(books.markupsKnown ? books.markups : undefined);
+  const markup = currentMarkup(books.markups, clock.now);
   const { document } = books;
   const stored = useMemo(
     () => (document?.user_features !== undefined ? storedFeaturesWire(document, userId, markup).map(usageFeature) : undefined),
     [document, userId, markup],
   );
-  return useBooksQuery(
-    [...computeUsageKeys.month(month), "user", userId, "features"],
-    (signal) => fetchUsageFeatures(month, userId, signal),
-    true,
-    source,
-    stored,
-  );
+  return useBooksQuery({ queryKey: [...computeUsageKeys.month(month), "user", userId, "features"], fetch: /** Read one person's features. */ (signal) => fetchUsageFeatures(month, userId, signal), enabled: true, source, stored, clock });
 }
 
 /** Refresh an out-of-step REST attempts fallback whenever the live month view or active markup moves. */
@@ -290,8 +326,8 @@ export function useUsageAttempts(query: {
   );
   const attemptRows = useZeroComputeUsageAttempts(attemptArgs, needAttempts);
   const source = attemptsSource(books.source, validArgs, needAttempts, attemptRows);
-  const now = useUsageClock(books.source === "zero" ? books.markups : undefined);
-  const markup = currentMarkup(books.markups, now);
+  const clock = useUsageClock(books.markupsKnown ? books.markups : undefined);
+  const markup = currentMarkup(books.markups, clock.now);
   const stored = useMemo(() => {
     if (source !== "zero" || total === undefined) return undefined;
     if (!needAttempts) {
@@ -313,7 +349,7 @@ export function useUsageAttempts(query: {
     resetPrefix,
     queryKey,
   );
-  const read = useBooksQuery(queryKey, (signal) => fetchUsageAttempts(query, signal), true, source, stored, resetPrefix, "always");
+  const read = useBooksQuery({ queryKey, fetch: /** Read one page of attempts. */ (signal) => fetchUsageAttempts(query, signal), enabled: true, source, stored, clock, resetPrefix, refetchOnMount: "always", boundaryRefresh: !(source === "rest" && books.source === "zero") });
   const scope = JSON.stringify([month, userId, feature]);
   // Primitive stamp avoids re-render loops when a caller/mock returns a fresh array reference.
   const stamp = read.data === undefined
