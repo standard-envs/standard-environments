@@ -1,6 +1,7 @@
 """Exercise launcher backpressure and teardown without real terminal processes."""
 
 import asyncio
+import base64
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -21,6 +22,79 @@ def _config(**options) -> launcher.LauncherConfig:
         dashboard_origin="http://localhost:9093",
         relay_origin="http://localhost:9092",
         **options,
+    )
+
+
+@pytest.mark.parametrize("outcome", ["success", "origin", "unavailable"])
+def test_dashboard_adapter_uses_fixed_upstream_and_maps_failures(
+    monkeypatch, outcome: str
+) -> None:
+    """The HTTP adapter rewrites trusted routing and keeps only dashboard headers."""
+    response = Mock(status=202)
+    response.getheaders.return_value = [
+        ("Content-Type", "application/json"),
+        ("Cache-Control", "private"),
+        ("Set-Cookie", "upstream=synthetic"),
+    ]
+    response.read.return_value = b'{"ready":true}'
+    connection = Mock()
+    connection.getresponse.return_value = response
+    if outcome == "unavailable":
+        connection.request.side_effect = OSError("synthetic unavailable upstream")
+    connect = Mock(return_value=connection)
+    monkeypatch.setattr(launcher.http.client, "HTTPConnection", connect)
+    message = {
+        "id": "synthetic-request-id",
+        "method": "POST",
+        "path": "/api/reviews?state=pending",
+        "headers": {
+            "Origin": "http://localhost:9091"
+            if outcome == "origin"
+            else "http://localhost:9092",
+            "Host": "localhost:9092",
+            "Content-Type": "application/json",
+            "X-Review-Token": "synthetic-review-token",
+            "Cookie": "synthetic-browser-cookie",
+            "Authorization": "synthetic-browser-credential",
+        },
+        "body": base64.b64encode(b'{"review":"accepted"}').decode("ascii"),
+    }
+
+    result = launcher._dashboard_request(_config(), message)
+
+    assert result["type"] == "dashboard_response"
+    assert result["id"] == "synthetic-request-id"
+    if outcome == "origin":
+        assert result == {
+            "type": "dashboard_response",
+            "id": "synthetic-request-id",
+            "status": 400,
+            "headers": {},
+            "body": "",
+        }
+        connect.assert_not_called()
+        return
+    connect.assert_called_once_with("localhost", 9093, timeout=10)
+    connection.request.assert_called_once_with(
+        "POST",
+        "/api/reviews?state=pending",
+        body=b'{"review":"accepted"}',
+        headers={
+            "origin": "http://localhost:9093",
+            "host": "localhost:9093",
+            "content-type": "application/json",
+            "x-review-token": "synthetic-review-token",
+        },
+    )
+    connection.close.assert_called_once_with()
+    assert result["status"] == (502 if outcome == "unavailable" else 202)
+    assert result["headers"] == (
+        {}
+        if outcome == "unavailable"
+        else {"content-type": "application/json", "cache-control": "private"}
+    )
+    assert base64.b64decode(result["body"]) == (
+        b"" if outcome == "unavailable" else b'{"ready":true}'
     )
 
 

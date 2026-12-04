@@ -8,6 +8,11 @@ if [ "$#" -lt 5 ] || [ "$(uname -s)" != Darwin ]; then
 fi
 
 scratch=$(cd "$1" && pwd -P)
+user_home=$(cd ~ && pwd -P)
+case "$scratch" in
+    "$user_home"/.cache/ge-trace-studio/*) ;;
+    *) printf '%s\n' 'Use a dedicated scratch directory beneath ~/.cache/ge-trace-studio/.' >&2; exit 2 ;;
+esac
 python_env=$(cd "$2" && pwd -P)
 python_runtime=$(cd "$3" && pwd -P)
 tts_src=$(cd "$4" && pwd -P)
@@ -15,7 +20,6 @@ shift 4
 workspace=$(git rev-parse --show-toplevel)
 worktrees=$(dirname "$workspace")
 repository=$(dirname "$worktrees")
-user_home=$(cd ~ && pwd -P)
 case "$tts_src" in
     "$scratch"/*) ;;
     *) printf '%s\n' 'Stage the local TTS source inside the scratch directory.' >&2; exit 2 ;;

@@ -21,6 +21,7 @@ from scripts.trace_studio_spike.launcher import valid_terminal_dimension
 
 TICKET_SECONDS = 60
 COOKIE_SECONDS = 300
+COOKIE_NAME = "trace_dashboard"
 HOP_HEADERS = {
     "connection",
     "keep-alive",
@@ -208,11 +209,6 @@ async def _receive_text(socket: WebSocket) -> str:
     return data
 
 
-def _cookie_name(binding: Binding) -> str:
-    """Use a fixed cookie name under the exact generation's path."""
-    return "trace_dashboard"
-
-
 def _dashboard_path(binding: Binding) -> str:
     """Scope the host-only cookie to one generation's dashboard subtree."""
     return f"/dashboard/{quote(binding.session_id, safe='')}/{binding.generation}/"
@@ -361,7 +357,7 @@ def create_relay(relay: LocalRelay) -> FastAPI:
         )
         response = JSONResponse({"ready": True}, headers={"Cache-Control": "no-store"})
         response.set_cookie(
-            _cookie_name(binding),
+            COOKIE_NAME,
             cookie,
             max_age=COOKIE_SECONDS,
             path=_dashboard_path(binding),
@@ -380,7 +376,7 @@ def create_relay(relay: LocalRelay) -> FastAPI:
     ) -> Response:
         """Forward a cookie-authorized path to the launcher's fixed upstream."""
         binding = _binding(relay, session_id, generation)
-        authority = relay._cookies.get(request.cookies.get(_cookie_name(binding), ""))
+        authority = relay._cookies.get(request.cookies.get(COOKIE_NAME, ""))
         if not (
             authority
             and authority.binding == binding

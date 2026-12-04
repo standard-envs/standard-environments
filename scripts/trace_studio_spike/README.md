@@ -6,6 +6,7 @@ loopback origins. TTS reads synthetic in-memory state and retains its original
 Host, Origin and review-token checks. The adapter scopes the dashboard's asset
 URLs to the session path.
 
+Create a dedicated directory beneath `~/.cache/ge-trace-studio/` for `SCRATCH`.
 Stage the installed TTS source at `SCRATCH/tts/trace_to_skill` and the locally
 installed xterm assets at `SCRATCH/assets/xterm.js` and
 `SCRATCH/assets/xterm.css`. Use an existing repository virtual environment
@@ -29,7 +30,8 @@ The fixture binds only loopback. The sandbox grants its
 three configured TCP ports and Unix sockets inside scratch. Use
 `TRACE_SPIKE_APP_PORT`, `TRACE_SPIKE_RELAY_PORT`, and
 `TRACE_SPIKE_DASHBOARD_PORT` to select unused ports when the defaults are busy.
-The process environment contains synthetic fixture settings.
+The process environment contains synthetic fixture settings. The terminal uses
+its own temporary directory inside its scratch HOME.
 To run browser automation inside the sandbox, stage its browser binary and
 libraries inside scratch.
 
@@ -40,4 +42,10 @@ scripts/trace_studio_spike/run-isolated.sh "$SCRATCH" "$VENV" "$PYTHON_RUNTIME" 
   "$SCRATCH/tts" "$VENV/bin/python" \
   -m pytest --noconftest --confcutdir "$PWD" -p no:cacheprovider -q \
   scripts/trace_studio_spike/test_relay.py scripts/trace_studio_spike/test_launcher_transport.py
+```
+
+Run the browser client regressions with mocked browser APIs.
+
+```sh
+node --test scripts/trace_studio_spike/test_browser_client.cjs
 ```
