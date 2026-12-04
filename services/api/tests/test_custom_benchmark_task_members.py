@@ -119,11 +119,23 @@ def test_migration_installs_statement_triggers_seeds_safely_and_reverses() -> No
         < normalized.index("ON CONFLICT (benchmark_id, ordinal) DO UPDATE")
     )
     assert (
-        normalized.count("refresh_custom_benchmark_member_tasks(targets, false, true)")
+        normalized.count(
+            "refresh_custom_benchmark_member_tasks( targets, prune => false, "
+            "lock_tasks => true );"
+        )
         == 3
     )
-    assert "refresh_custom_benchmark_member_tasks(targets, false, false)" in normalized
-    assert "refresh_custom_benchmark_member_tasks(targets, true, false)" in normalized
+    assert (
+        normalized.count(
+            "refresh_custom_benchmark_member_tasks( targets, prune => false, "
+            "lock_tasks => false );"
+        )
+        == 2
+    )
+    assert (
+        "refresh_custom_benchmark_member_tasks( targets, prune => true, "
+        "lock_tasks => false );" in normalized
+    )
     assert (
         "DELETE FROM custom_benchmark_task_members m "
         "USING (SELECT DISTINCT benchmark_id, ordinal FROM old_rows) gone "
@@ -132,16 +144,37 @@ def test_migration_installs_statement_triggers_seeds_safely_and_reverses() -> No
         "WHERE c.benchmark_id = m.benchmark_id AND c.ordinal = m.ordinal );"
         in normalized
     )
-    for trigger in (
-        "custom_benchmark_member_statement_task",
-        "custom_benchmark_member_statement_taxonomy_insert",
-        "custom_benchmark_member_statement_taxonomy_update",
-        "custom_benchmark_member_statement_taxonomy_delete",
-        "custom_benchmark_member_statement_membership_insert",
-        "custom_benchmark_member_statement_membership_update",
-        "custom_benchmark_member_statement_membership_delete",
+    for trigger_spec in (
+        "CREATE TRIGGER custom_benchmark_member_statement_task "
+        "AFTER UPDATE ON tasks REFERENCING OLD TABLE AS old_rows "
+        "NEW TABLE AS new_rows FOR EACH STATEMENT "
+        "EXECUTE FUNCTION refresh_custom_benchmark_members_task_update();",
+        "CREATE TRIGGER custom_benchmark_member_statement_taxonomy_insert "
+        "AFTER INSERT ON task_taxonomy_assignments REFERENCING NEW TABLE AS new_rows "
+        "FOR EACH STATEMENT "
+        "EXECUTE FUNCTION refresh_custom_benchmark_members_taxonomy_new();",
+        "CREATE TRIGGER custom_benchmark_member_statement_taxonomy_update "
+        "AFTER UPDATE ON task_taxonomy_assignments REFERENCING OLD TABLE AS old_rows "
+        "NEW TABLE AS new_rows FOR EACH STATEMENT "
+        "EXECUTE FUNCTION refresh_custom_benchmark_members_taxonomy_changed();",
+        "CREATE TRIGGER custom_benchmark_member_statement_taxonomy_delete "
+        "AFTER DELETE ON task_taxonomy_assignments REFERENCING OLD TABLE AS old_rows "
+        "FOR EACH STATEMENT "
+        "EXECUTE FUNCTION refresh_custom_benchmark_members_taxonomy_old();",
+        "CREATE TRIGGER custom_benchmark_member_statement_membership_insert "
+        "AFTER INSERT ON custom_benchmark_tasks REFERENCING NEW TABLE AS new_rows "
+        "FOR EACH STATEMENT "
+        "EXECUTE FUNCTION refresh_custom_benchmark_members_new();",
+        "CREATE TRIGGER custom_benchmark_member_statement_membership_update "
+        "AFTER UPDATE ON custom_benchmark_tasks REFERENCING OLD TABLE AS old_rows "
+        "NEW TABLE AS new_rows FOR EACH STATEMENT "
+        "EXECUTE FUNCTION refresh_custom_benchmark_members_membership_changed();",
+        "CREATE TRIGGER custom_benchmark_member_statement_membership_delete "
+        "AFTER DELETE ON custom_benchmark_tasks REFERENCING OLD TABLE AS old_rows "
+        "FOR EACH STATEMENT "
+        "EXECUTE FUNCTION refresh_custom_benchmark_members_membership_delete();",
     ):
-        assert f"CREATE TRIGGER {trigger}" in executed
+        assert trigger_spec in normalized
     # Seed runs after triggers are live so concurrent commits are never overwritten.
     assert executed.index("CREATE TRIGGER custom_benchmark_member_statement_") < (
         executed.index("ON CONFLICT (benchmark_id, ordinal) DO NOTHING")

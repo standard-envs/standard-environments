@@ -612,11 +612,12 @@ test('a key taken from the stored list between two transforms is gone from the s
     'datasetPipelines.definitions', 'datasetPipelines.definitionCount', 'datasetPipelines.runs', 'datasetPipelines.runCount'];
   const dualKeyQueries = new Set(['customBenchmarks.members', 'customBenchmarks.memberCount', 'customBenchmarks.memberDocuments']);
   const expected = /** The keys each query opens to while the stored list is *held*. */ (held: string[]) =>
-    asked.map(query => noKeys.includes(query.name)
-      ? []
-      : dualKeyQueries.has(query.name)
-        ? [held, held]
-        : [query.name === 'runGroups.ownForSource' ? [`user:${ACCOUNT}`] : held]);
+    asked.map(query => {
+      if (noKeys.includes(query.name)) return [];
+      if (dualKeyQueries.has(query.name)) return [held, held];
+      if (query.name === 'runGroups.ownForSource') return [[`user:${ACCOUNT}`]];
+      return [held];
+    });
   const kept = ['audience:public', `user:${ACCOUNT}`];
   let stored = [...kept, `bench:${benchmarkId}`];
   const viewer = {secret: SECRET, held: /** The list as it is stored when a transform reads it. */ async () => ({keys: stored, role: 'contributor'})};

@@ -93,7 +93,9 @@ LANGUAGE plpgsql AS $$
 DECLARE targets uuid[];
 BEGIN
     SELECT array_agg(DISTINCT task_id) INTO targets FROM new_rows;
-    PERFORM refresh_custom_benchmark_member_tasks(targets, false, false);
+    PERFORM refresh_custom_benchmark_member_tasks(
+        targets, prune => false, lock_tasks => false
+    );
     RETURN NULL;
 END;
 $$;
@@ -104,7 +106,9 @@ BEGIN
     SELECT array_agg(DISTINCT task_id) INTO targets
     FROM new_rows
     WHERE axis IN ('domain', 'capability');
-    PERFORM refresh_custom_benchmark_member_tasks(targets, false, true);
+    PERFORM refresh_custom_benchmark_member_tasks(
+        targets, prune => false, lock_tasks => true
+    );
     RETURN NULL;
 END;
 $$;
@@ -115,7 +119,9 @@ BEGIN
     SELECT array_agg(DISTINCT task_id) INTO targets
     FROM old_rows
     WHERE axis IN ('domain', 'capability');
-    PERFORM refresh_custom_benchmark_member_tasks(targets, false, true);
+    PERFORM refresh_custom_benchmark_member_tasks(
+        targets, prune => false, lock_tasks => true
+    );
     RETURN NULL;
 END;
 $$;
@@ -129,7 +135,9 @@ BEGIN
         UNION
         SELECT task_id FROM old_rows WHERE axis IN ('domain', 'capability')
     ) touched;
-    PERFORM refresh_custom_benchmark_member_tasks(targets, false, true);
+    PERFORM refresh_custom_benchmark_member_tasks(
+        targets, prune => false, lock_tasks => true
+    );
     RETURN NULL;
 END;
 $$;
@@ -139,7 +147,9 @@ DECLARE targets uuid[];
 BEGIN
     SELECT array_agg(DISTINCT task_id) INTO targets
     FROM (SELECT task_id FROM new_rows UNION SELECT task_id FROM old_rows) touched;
-    PERFORM refresh_custom_benchmark_member_tasks(targets, true, false);
+    PERFORM refresh_custom_benchmark_member_tasks(
+        targets, prune => true, lock_tasks => false
+    );
     RETURN NULL;
 END;
 $$;
@@ -178,7 +188,9 @@ BEGIN
           (o.contributor_id, o.org, o.name, o.title, o.domain, o.category,
            o.difficulty, o.tags, o.app_slugs, o.visibility, o.provenance,
            o.state, o.version, o.digest, o.forked_from_digest);
-    PERFORM refresh_custom_benchmark_member_tasks(targets, false, false);
+    PERFORM refresh_custom_benchmark_member_tasks(
+        targets, prune => false, lock_tasks => false
+    );
     RETURN NULL;
 END;
 $$;
