@@ -31,6 +31,9 @@ class UploadSession(Base):
             "kind IN ('task', 'trace_group')",
             name="kind_allowed",
         ),
+        # Review (PR 3446), declined: trace_group permits both folder_name and
+        # folder_id NULL so ON DELETE SET NULL on folder_id never fails deletion;
+        # UploadSessionCreate enforces folder XOR folder_id at session creation.
         sa.CheckConstraint(
             "(kind = 'task' AND folder_name IS NULL AND folder_id IS NULL "
             "AND trace_label IS NULL AND trace_group_id IS NULL) OR "

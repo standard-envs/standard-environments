@@ -50,6 +50,7 @@ from ge_api.services.bundles import (
     index_prepared_bundle,
     prepare_stored_bundle,
 )
+from ge_api.services.deleted_analysis_trees import remember_deleted_cas_roots
 from ge_api.services.private_versions import follow_pushed_version
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
 from ge_core.bundle import (
@@ -517,6 +518,7 @@ async def finalize(
         if is_trace:
             return await _finalized_trace_group(session, row)
         return await _indexed(session, row)
+    published_for_cleanup: set[str] = set()
     try:
         folder: TraceFolder | None = None
         if is_trace:
@@ -531,7 +533,12 @@ async def finalize(
         if is_trace:
             assert folder is not None
             return await _finalize_trace_group(
-                session, storage, principal, row, folder=folder
+                session,
+                storage,
+                principal,
+                row,
+                folder=folder,
+                published_digests=published_for_cleanup,
             )
         return await _finalize(session, storage, principal, row, key_prefix)
     except (
@@ -545,6 +552,8 @@ async def finalize(
         # (an org not yet joined, an open draft). A session is one push: `se push`
         # cancels on any failure, and its next push skips what an indexed version holds.
         await session.rollback()
+        if published_for_cleanup:
+            await remember_deleted_cas_roots(session, published_for_cleanup)
         await session.execute(
             sa.delete(UploadSession).where(
                 UploadSession.session_id == session_id,
@@ -640,6 +649,21 @@ async def _read_and_publish_files(
     return staged, flagged
 
 
+def _iter_bounded_utf8_lines(raw: IO[bytes]) -> Iterator[str]:
+    """Yield UTF-8 lines from *raw*, refusing lines past `MAX_CODEX_META_LINE_BYTES`."""
+    limit = MAX_CODEX_META_LINE_BYTES + 1
+    reader: IO[bytes] = io.BufferedReader(raw) if isinstance(raw, io.RawIOBase) else raw
+    try:
+        while chunk := reader.readline(limit):
+            if len(chunk) > MAX_CODEX_META_LINE_BYTES:
+                raise TraceLayoutError(
+                    "Codex rollout line exceeds metadata record size limit"
+                )
+            yield chunk.decode("utf-8", errors="replace")
+    finally:
+        reader.close()
+
+
 async def _finalize_trace_group(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -647,6 +671,7 @@ async def _finalize_trace_group(
     row: UploadSession,
     *,
     folder: TraceFolder,
+    published_digests: set[str] | None = None,
 ) -> TraceUploadResult:
     """Verify and publish a trace_group upload to CAS and create its uploaded row."""
     del principal
@@ -661,27 +686,40 @@ async def _finalize_trace_group(
         layout = validate_trace_group_paths([file.path for file in files])
     except TraceLayoutError as exc:
         raise UploadRefused(str(exc)) from exc
+    is_multi_codex = layout.source == TraceSource.CODEX.value and layout.lane_count > 1
+    by_path = {file.path: file for file in files}
+    if is_multi_codex:
+
+        def _open_staged_codex_lines(path: str) -> Iterator[str]:
+            """Stream byte-bounded UTF-8 lines from a staged Codex rollout."""
+            file = by_path[path]
+            try:
+                opened = storage.open_staged(staged_name(row.session_id, file.ordinal))
+            except FileNotFoundError as exc:
+                raise _gone(file) from exc
+            return _iter_bounded_utf8_lines(opened.stream)
+
+        try:
+            layout = await asyncio.to_thread(
+                validate_trace_group_links, layout, _open_staged_codex_lines
+            )
+        except TraceLayoutError as exc:
+            raise UploadRefused(str(exc)) from exc
     # D4: trace_group bytes skip credential refusal here; conversion masks them.
+    # Review (PR 3446), declined: STA-172 D4 forbids upload-time secret refusal,
+    # and STA-280/283 store pending uploads in shared CAS then retire the root.
     staged, _flagged = await _read_and_publish_files(
         storage, row, files, lambda _path, _size: _NoOpScan()
     )
-    if layout.source == TraceSource.CODEX.value and layout.lane_count > 1:
-        by_path = {file.path: file for file in files}
+    if published_digests is not None:
+        published_digests.update(file.digest for file in files)
+    if is_multi_codex:
 
         def _open_codex_lines(path: str) -> Iterator[str]:
-            """Stream bounded UTF-8 lines from a verified Codex rollout in CAS."""
+            """Stream byte-bounded UTF-8 lines from a verified Codex rollout in CAS."""
             file = by_path[path]
-            limit = MAX_CODEX_META_LINE_BYTES + 1
-            with (
-                storage.open_reader(file.digest, expected_size=file.size) as raw,
-                io.TextIOWrapper(raw, encoding="utf-8", errors="replace") as text,
-            ):
-                while line := text.readline(limit):
-                    if len(line.encode("utf-8")) > MAX_CODEX_META_LINE_BYTES:
-                        raise TraceLayoutError(
-                            "Codex rollout line exceeds metadata record size limit"
-                        )
-                    yield line
+            raw = storage.open_reader(file.digest, expected_size=file.size)
+            return _iter_bounded_utf8_lines(raw)
 
         try:
             layout = await asyncio.to_thread(

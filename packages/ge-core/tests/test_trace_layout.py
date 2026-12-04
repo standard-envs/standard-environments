@@ -60,6 +60,12 @@ def test_single_file_leads_for_multi_lane_sources_are_accepted() -> None:
     assert sessions_claude.source == "claude-code"
     assert sessions_claude.lead_path == "sessions.jsonl"
     assert sessions_claude.lane_paths == ("sessions/subagents/agent.jsonl",)
+    brain_claude = validate_trace_group_paths(
+        ["brain.jsonl", "brain/subagents/agent.jsonl"]
+    )
+    assert brain_claude.source == "claude-code"
+    assert brain_claude.lead_path == "brain.jsonl"
+    assert brain_claude.lane_paths == ("brain/subagents/agent.jsonl",)
 
 
 @pytest.mark.parametrize(
@@ -98,6 +104,10 @@ def test_single_file_leads_for_multi_lane_sources_are_accepted() -> None:
         (["trial/trajectory.json", "lead.jsonl"], "mixes files from multiple harness"),
         (
             ["sessions.jsonl", "sessions/2026/12/04/rollout-a.jsonl"],
+            "mixes files from multiple harness",
+        ),
+        (
+            ["brain.jsonl", "brain/c1/.system_generated/logs/transcript_full.jsonl"],
             "mixes files from multiple harness",
         ),
     ],
@@ -161,6 +171,40 @@ def test_codex_group_requires_parent_thread_id_chain_to_lead() -> None:
     ]
     with pytest.raises(TraceLayoutError, match="parent_thread_id"):
         validate_trace_group_links(layout, orphan_contents.__getitem__)
+
+    duplicate_contents = dict(contents)
+    duplicate_contents[paths[2]] = [
+        json.dumps(
+            {
+                "type": "session_meta",
+                "payload": {"id": "t-child", "parent_thread_id": "t-lead"},
+            }
+        )
+    ]
+    with pytest.raises(TraceLayoutError, match="duplicate thread id"):
+        validate_trace_group_links(layout, duplicate_contents.__getitem__)
+
+    cyclic_contents = {
+        paths[0]: [json.dumps({"type": "session_meta", "payload": {"id": "t-lead"}})],
+        paths[1]: [
+            json.dumps(
+                {
+                    "type": "session_meta",
+                    "payload": {"id": "t-a", "parent_thread_id": "t-b"},
+                }
+            )
+        ],
+        paths[2]: [
+            json.dumps(
+                {
+                    "type": "session_meta",
+                    "payload": {"id": "t-b", "parent_thread_id": "t-a"},
+                }
+            )
+        ],
+    }
+    with pytest.raises(TraceLayoutError, match="cyclic parent_thread_id"):
+        validate_trace_group_links(layout, cyclic_contents.__getitem__)
 
 
 def test_codex_group_refuses_oversized_metadata_line() -> None:

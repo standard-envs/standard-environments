@@ -493,7 +493,7 @@ def test_upload_session_ddl_and_migration_chain_on_sta_280() -> None:
     assert spec is not None and spec.loader is not None
     module: ModuleType = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    assert module.down_revision == "a4c8e2f6b9d1"
+    assert module.down_revision == "df449a680077"
 
     actions: list[tuple[str, tuple[object, ...]]] = []
     fake_op = MagicMock()
@@ -623,7 +623,7 @@ async def test_router_maps_role_and_trace_errors_for_all_upload_endpoints() -> N
                 )
         assert exc.value.status_code == 403
 
-    # Operators (ADMIN and DEV) get HTTP 404 on trace_group uploads.
+    # Operators (ADMIN and DEV) get HTTP 404 on every trace_group upload route.
     trace_body = UploadSessionCreate(
         kind="trace_group",
         folder="Demo",
@@ -636,6 +636,35 @@ async def test_router_maps_role_and_trace_errors_for_all_upload_endpoints() -> N
             )
         assert exc.value.status_code == 404
         assert exc.value.detail == "Trace folder not found"
+
+        for call_name in ("targets", "put", "finalize", "cancel"):
+            session = AsyncMock(spec=AsyncSession)
+            session.scalar.return_value = _trace_session_row(owner=operator)
+            with pytest.raises(HTTPException) as exc:
+                if call_name == "targets":
+                    await uploads_router.list_targets(
+                        SESSION_ID, operator, session, storage, None
+                    )
+                elif call_name == "put":
+                    await uploads_router.put_upload_file(
+                        SESSION_ID, 0, MagicMock(), operator, session, storage, None
+                    )
+                elif call_name == "finalize":
+                    await uploads_router.finalize_upload(
+                        SESSION_ID,
+                        operator,
+                        session,
+                        storage,
+                        services,
+                        Response(),
+                        None,
+                    )
+                else:
+                    await uploads_router.cancel_upload(
+                        SESSION_ID, operator, session, storage
+                    )
+            assert exc.value.status_code == 404
+            assert exc.value.detail == "Trace folder not found"
 
 
 async def test_finalize_codex_group_checks_parent_thread_id_and_cleanup() -> None:
@@ -737,6 +766,8 @@ async def test_finalize_codex_group_checks_parent_thread_id_and_cleanup() -> Non
             key_prefix="ge-sk-",
         )
     assert orphan_storage.cleared == [f"{SESSION_ID.hex}-"]
+    # Invalid Codex links are rejected before publishing any blob to CAS.
+    assert orphan_storage.published == {}
 
 
 async def test_finalize_refuses_missing_or_unowned_folder_id_and_cleans_up() -> None:
@@ -881,13 +912,18 @@ async def test_trace_upload_transfer_stages_end_to_end() -> None:
     assert result.group.byte_count == len(lead) + len(lane)
 
 
-@pytest.mark.parametrize("error_kind", ["corrupt", "missing", "oversized"])
+@pytest.mark.parametrize(
+    "error_kind", ["corrupt", "missing", "oversized", "multibyte_oversized"]
+)
 async def test_finalize_codex_maps_storage_and_line_errors_to_refusal(
     error_kind: str,
 ) -> None:
     """Codex link check maps CAS read errors and oversized lines to UploadRefused."""
     if error_kind == "oversized":
         lead_bytes = b"a" * (MAX_CODEX_META_LINE_BYTES + 16)
+    elif error_kind == "multibyte_oversized":
+        # 4-byte UTF-8 emojis stay under 1M chars while exceeding 1 MiB raw bytes.
+        lead_bytes = ("🚀" * (MAX_CODEX_META_LINE_BYTES // 4 + 4)).encode("utf-8")
     else:
         lead_bytes = b'{"type":"session_meta","payload":{"id":"t-lead"}}\n'
     lane_bytes = (
@@ -1042,3 +1078,26 @@ async def test_finalize_antigravity_persists_lead_path_across_sorted_manifest() 
     assert result.group.source == TraceSource.ANTIGRAVITY
     assert result.group.lead_path == lead_path
     assert "lead_path" not in TraceGroupRead.model_fields
+
+
+async def test_get_or_create_trace_folder_upserts_and_reuses_owner_name() -> None:
+    """`get_or_create_trace_folder` issues ON CONFLICT DO NOTHING then locks the row."""
+    from ge_api.services.traces import get_or_create_trace_folder
+
+    existing = TraceFolder(
+        folder_id=FOLDER_ID, owner_id=OWNER.user_id, name="Shared Name", created_at=NOW
+    )
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = existing
+
+    first = await get_or_create_trace_folder(session, OWNER, "Shared Name")
+    second = await get_or_create_trace_folder(session, OWNER, "Shared Name")
+    assert first is existing
+    assert second is existing
+    assert session.execute.await_count == 2
+    insert_sql = _sql(session.execute.await_args_list[0].args[0])
+    assert "INSERT INTO trace_folders" in insert_sql
+    assert "ON CONFLICT (owner_id, name) DO NOTHING" in insert_sql
+    lock_stmt = session.scalar.await_args_list[0].args[0]
+    assert "FOR UPDATE" in _sql(lock_stmt)
+    assert lock_stmt.get_execution_options().get("populate_existing") is True

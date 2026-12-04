@@ -104,7 +104,11 @@ def _match_cursor(sorted_paths: list[str]) -> TraceGroupLayout | None:
 
 def _match_antigravity(ordered_paths: list[str]) -> TraceGroupLayout | None:
     """Match Antigravity `brain/<id>/.system_generated/logs/transcript*.jsonl`."""
-    if not any(_parts(p)[0] == "brain" for p in ordered_paths):
+    if not any(
+        _parts(p)[0] == "brain"
+        and not (len(_parts(p)) >= 2 and _parts(p)[1] == "subagents")
+        for p in ordered_paths
+    ):
         return None
     seen_convs: set[str] = set()
     for path in ordered_paths:
@@ -216,12 +220,12 @@ def _path_harness_hint(path: str) -> str | None:
         return "harbor"
     if len(parts) >= 3 and parts[0] == "projects" and parts[2] == "agent-transcripts":
         return "cursor"
-    if parts[0] == "brain":
-        return "antigravity"
     if (len(parts) == 1 and _is_jsonl(path)) or (
         len(parts) >= 2 and parts[1] == "subagents"
     ):
         return "claude-code"
+    if parts[0] == "brain":
+        return "antigravity"
     if parts[0] == "sessions":
         return "codex"
     return None
