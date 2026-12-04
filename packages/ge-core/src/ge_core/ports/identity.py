@@ -18,7 +18,7 @@ providers must not touch a single route (SPEC 7).
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from datetime import datetime
 from enum import StrEnum
 from typing import Protocol, runtime_checkable
@@ -85,6 +85,11 @@ ADMIN_ROLES = (Role.ADMIN, Role.DEV)
 def people_owner(principal: Principal) -> bool:
     """Who `require_owner` allows. The People replica key uses this same check."""
     return principal.role is Role.ADMIN
+
+
+def principal_has_any_role(principal: Principal, roles: Collection[Role]) -> bool:
+    """Return True when *principal* is an admin or holds one of *roles*."""
+    return principal.is_admin or principal.role in roles
 
 
 class Principal(BaseModel):

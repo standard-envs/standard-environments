@@ -7,6 +7,10 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
+#: Incident 2026-12-04 (PR 3446 Codex security probe: 1/8/32 MiB newline-free
+#: Codex rollout peaked at 2/16/64 MiB in API RAM): cap each scanned metadata line.
+MAX_CODEX_META_LINE_BYTES = 1024 * 1024
+
 
 class TraceLayoutError(ValueError):
     """A trace group's file paths or thread links break the layout contract."""
@@ -98,12 +102,12 @@ def _match_cursor(sorted_paths: list[str]) -> TraceGroupLayout | None:
     )
 
 
-def _match_antigravity(sorted_paths: list[str]) -> TraceGroupLayout | None:
+def _match_antigravity(ordered_paths: list[str]) -> TraceGroupLayout | None:
     """Match Antigravity `brain/<id>/.system_generated/logs/transcript*.jsonl`."""
-    if not any(_parts(p)[0] == "brain" for p in sorted_paths):
+    if not any(_parts(p)[0] == "brain" for p in ordered_paths):
         return None
     seen_convs: set[str] = set()
-    for path in sorted_paths:
+    for path in ordered_paths:
         parts = _parts(path)
         if (
             len(parts) != 5
@@ -121,12 +125,14 @@ def _match_antigravity(sorted_paths: list[str]) -> TraceGroupLayout | None:
                 f"Antigravity trace group lists conversation {parts[1]!r} twice"
             )
         seen_convs.add(parts[1])
-    lead = sorted_paths[0]
+    # Preserve uploader/fixture order: Antigravity transcripts carry no inline
+    # parent link, so the first listed conversation is the group's lead.
+    lead = ordered_paths[0]
     return TraceGroupLayout(
         source="antigravity",
         lead_path=lead,
-        lane_paths=tuple(sorted_paths[1:]),
-        lane_count=len(sorted_paths),
+        lane_paths=tuple(ordered_paths[1:]),
+        lane_count=len(ordered_paths),
         default_label=_parts(lead)[1],
     )
 
@@ -162,11 +168,16 @@ def _match_codex(sorted_paths: list[str]) -> TraceGroupLayout | None:
 def _match_claude(sorted_paths: list[str]) -> TraceGroupLayout | None:
     """Match Claude Code `<session>.jsonl` plus `<session>/subagents/<lane>.jsonl`."""
     root_jsonl = [p for p in sorted_paths if len(_parts(p)) == 1 and _is_jsonl(p)]
+    extra_root = [p for p in sorted_paths if len(_parts(p)) == 1 and not _is_jsonl(p)]
     nested = [p for p in sorted_paths if len(_parts(p)) > 1]
     if not root_jsonl and not any(
         len(_parts(p)) >= 2 and _parts(p)[1] == "subagents" for p in nested
     ):
         return None
+    if extra_root:
+        raise TraceLayoutError(
+            f"Claude Code trace group contains unexpected root file: {extra_root[0]}"
+        )
     if len(root_jsonl) != 1:
         raise TraceLayoutError(
             "Claude Code trace group requires exactly one lead <session>.jsonl at root"
@@ -229,15 +240,16 @@ def validate_trace_group_paths(paths: Sequence[str]) -> TraceGroupLayout:
             "trace group mixes files from multiple harness layouts; upload one "
             "harness group at a time"
         )
-    sorted_paths = sorted(paths)
-    for matcher in (
-        _match_harbor,
-        _match_cursor,
-        _match_antigravity,
-        _match_codex,
-        _match_claude,
+    ordered_paths = list(paths)
+    sorted_paths = sorted(ordered_paths)
+    for matcher, candidate in (
+        (_match_harbor, sorted_paths),
+        (_match_cursor, sorted_paths),
+        (_match_antigravity, ordered_paths),
+        (_match_codex, sorted_paths),
+        (_match_claude, sorted_paths),
     ):
-        found = matcher(sorted_paths)
+        found = matcher(candidate)
         if found is not None:
             return found
     raise TraceLayoutError(
@@ -251,6 +263,10 @@ def _codex_thread_meta(lines: Iterable[str]) -> tuple[str | None, str | None]:
     it = iter(lines)
     try:
         for line in it:
+            if len(line.encode("utf-8")) > MAX_CODEX_META_LINE_BYTES:
+                raise TraceLayoutError(
+                    "Codex rollout line exceeds metadata record size limit"
+                )
             if not line.strip():
                 continue
             try:

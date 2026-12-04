@@ -7,7 +7,7 @@ import asyncio
 import io
 import logging
 import time
-from collections.abc import AsyncIterator, Iterator, Sequence
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
@@ -29,7 +29,6 @@ from ge_api.db.tables import (
     ValidityGateResult,
 )
 from ge_api.db.tables.uploads import UploadSessionKind
-from ge_api.deps import principal_has_any_role
 from ge_api.schemas import (
     UploadSessionCreate,
     UploadSessionRead,
@@ -68,7 +67,7 @@ from ge_core.layer_manifest import (
     digest_bytes,
     encode_layer_manifest,
 )
-from ge_core.ports.identity import Principal, Role
+from ge_core.ports.identity import Principal, Role, principal_has_any_role
 from ge_core.ports.storage import ObjectStorage
 from ge_core.secret_scan import task_toml_refusal
 from ge_core.storage_stream import (
@@ -78,6 +77,7 @@ from ge_core.storage_stream import (
     TooLarge,
 )
 from ge_core.trace_layout import (
+    MAX_CODEX_META_LINE_BYTES,
     TraceLayoutError,
     validate_trace_group_links,
     validate_trace_group_paths,
@@ -368,6 +368,7 @@ async def _owned_session(
             UploadSession.expires_at > datetime.now(UTC),
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if row is None:
         raise UploadSessionNotFound(
@@ -583,6 +584,59 @@ async def close_session(
     await _clear_staged(storage, [session_id])
 
 
+async def _read_and_publish_files(
+    storage: ObjectStorage,
+    row: UploadSession,
+    files: list[UploadSessionFile],
+    scans: Callable[[str, int], MemberScan],
+) -> tuple[dict[str, str], set[str]]:
+    """Read, verify, scan, and publish every session file, closing streams on error."""
+    flagged: set[str] = set()
+    staged: dict[str, str] = {}
+    for batch in _batches(files):
+        names = [staged_name(row.session_id, file.ordinal) for file in batch]
+        # Storage waits overlap; a file past the small size is alone and streams.
+        opener = _open if batch[0].size > _SMALL_FILE_BYTES else _fetch
+        outcomes = await asyncio.gather(
+            *(
+                asyncio.to_thread(opener, storage, file, name)
+                for file, name in zip(batch, names, strict=True)
+            ),
+            return_exceptions=True,
+        )
+        opened_sources = [
+            outcome for outcome in outcomes if not isinstance(outcome, BaseException)
+        ]
+        try:
+            sources = _all(outcomes)
+            # One at a time: scanning is the processor's work, under one time budget.
+            reads = [
+                await asyncio.to_thread(
+                    _check, source, file, scans(file.path, file.size)
+                )
+                for file, source in zip(batch, sources, strict=True)
+            ]
+        finally:
+            for source in opened_sources:
+                source.stream.close()
+        flagged |= {
+            file.path for file, read in zip(batch, reads, strict=True) if read.flagged
+        }
+        sent = [
+            (file, name, read)
+            for file, name, read in zip(batch, names, reads, strict=True)
+            if read.version is not None
+        ]
+        _all(
+            await asyncio.gather(
+                *(_publish(storage, file, name, read) for file, name, read in sent),
+                return_exceptions=True,
+            )
+        )
+        staged |= {name: read.version for _, name, read in sent if read.version}
+    return staged, flagged
+
+
 async def _finalize_trace_group(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -604,52 +658,34 @@ async def _finalize_trace_group(
         layout = validate_trace_group_paths([file.path for file in files])
     except TraceLayoutError as exc:
         raise UploadRefused(str(exc)) from exc
-    staged: dict[str, str] = {}
-    for batch in _batches(files):
-        names = [staged_name(row.session_id, file.ordinal) for file in batch]
-        opener = _open if batch[0].size > _SMALL_FILE_BYTES else _fetch
-        sources = _all(
-            await asyncio.gather(
-                *(
-                    asyncio.to_thread(opener, storage, file, name)
-                    for file, name in zip(batch, names, strict=True)
-                ),
-                return_exceptions=True,
-            )
-        )
-        # D4: trace_group bytes skip credential refusal here; conversion masks them.
-        reads = [
-            await asyncio.to_thread(_check, source, file, _NoOpScan())
-            for file, source in zip(batch, sources, strict=True)
-        ]
-        sent = [
-            (file, name, read)
-            for file, name, read in zip(batch, names, reads, strict=True)
-            if read.version is not None
-        ]
-        _all(
-            await asyncio.gather(
-                *(_publish(storage, file, name, read) for file, name, read in sent),
-                return_exceptions=True,
-            )
-        )
-        staged |= {name: read.version for _, name, read in sent if read.version}
+    # D4: trace_group bytes skip credential refusal here; conversion masks them.
+    staged, _flagged = await _read_and_publish_files(
+        storage, row, files, lambda _path, _size: _NoOpScan()
+    )
     if layout.source == TraceSource.CODEX.value and layout.lane_count > 1:
         by_path = {file.path: file for file in files}
 
         def _open_codex_lines(path: str) -> Iterator[str]:
-            """Stream UTF-8 lines from a verified Codex rollout in CAS."""
+            """Stream bounded UTF-8 lines from a verified Codex rollout in CAS."""
             file = by_path[path]
+            limit = MAX_CODEX_META_LINE_BYTES + 1
             with (
                 storage.open_reader(file.digest, expected_size=file.size) as raw,
                 io.TextIOWrapper(raw, encoding="utf-8", errors="replace") as text,
             ):
-                yield from text
+                while line := text.readline(limit):
+                    if len(line.encode("utf-8")) > MAX_CODEX_META_LINE_BYTES:
+                        raise TraceLayoutError(
+                            "Codex rollout line exceeds metadata record size limit"
+                        )
+                    yield line
 
         try:
             layout = await asyncio.to_thread(
                 validate_trace_group_links, layout, _open_codex_lines
             )
+        except (CorruptObject, FileNotFoundError) as exc:
+            raise UploadRefused(f"codex rollout could not be re-read: {exc}") from exc
         except TraceLayoutError as exc:
             raise UploadRefused(str(exc)) from exc
     entries = _layer_entries(files)
@@ -708,41 +744,7 @@ async def _finalize(
         )
     )
     scans = member_scan(key_prefix, row.allow)
-    flagged: set[str] = set()
-    staged: dict[str, str] = {}
-    for batch in _batches(files):
-        names = [staged_name(row.session_id, file.ordinal) for file in batch]
-        # Storage waits overlap; a file past the small size is alone and streams.
-        opener = _open if batch[0].size > _SMALL_FILE_BYTES else _fetch
-        sources = _all(
-            await asyncio.gather(
-                *(
-                    asyncio.to_thread(opener, storage, file, name)
-                    for file, name in zip(batch, names, strict=True)
-                ),
-                return_exceptions=True,
-            )
-        )
-        # One at a time: scanning is the processor's work, under one time budget.
-        reads = [
-            await asyncio.to_thread(_check, source, file, scans(file.path, file.size))
-            for file, source in zip(batch, sources, strict=True)
-        ]
-        flagged |= {
-            file.path for file, read in zip(batch, reads, strict=True) if read.flagged
-        }
-        sent = [
-            (file, name, read)
-            for file, name, read in zip(batch, names, reads, strict=True)
-            if read.version is not None
-        ]
-        _all(
-            await asyncio.gather(
-                *(_publish(storage, file, name, read) for file, name, read in sent),
-                return_exceptions=True,
-            )
-        )
-        staged |= {name: read.version for _, name, read in sent if read.version}
+    staged, flagged = await _read_and_publish_files(storage, row, files, scans)
     entries = _layer_entries(files)
     manifest = await storage.put_bytes(
         encode_layer_manifest(entries), content_type=CONTENT_TYPE

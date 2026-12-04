@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import io
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from typing import cast
+from typing import BinaryIO, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
@@ -28,11 +30,12 @@ from ge_api.db.tables import (
     UploadSession,
     UploadSessionFile,
 )
-from ge_api.deps import principal_has_any_role, require_roles
+from ge_api.deps import require_roles
 from ge_api.routers import uploads as uploads_router
 from ge_api.routers.traces import TraceGroupRead
 from ge_api.schemas import UploadFileRef, UploadSessionCreate
 from ge_api.services import upload_sessions
+from ge_api.services.bundle_stream import staged_upload
 from ge_api.services.upload_secrets import SecretsRefused
 from ge_api.services.upload_sessions import (
     UploadForbidden,
@@ -44,8 +47,10 @@ from ge_api.services.upload_sessions import (
     upload_targets,
 )
 from ge_core.layer_manifest import digest_bytes
-from ge_core.ports.identity import Principal, Role
+from ge_core.ports.identity import Principal, Role, principal_has_any_role
 from ge_core.ports.storage import ObjectStorage, StoredObject
+from ge_core.storage_stream import CorruptObject
+from ge_core.trace_layout import MAX_CODEX_META_LINE_BYTES
 
 OWNER = Principal(user_id="owner", role=Role.CONTRIBUTOR)
 SHAREE = Principal(user_id="sharee", role=Role.CONTRIBUTOR)
@@ -89,6 +94,13 @@ class _MemoryStorage:
         if name not in self.staged:
             raise FileNotFoundError(name)
         return _OpenedStaged(self.staged[name])
+
+    async def put_staged(self, name: str, reader: BinaryIO, *, size: int) -> None:
+        """Read *size* bytes from *reader* on a thread into the staged map."""
+        data = await asyncio.to_thread(reader.read)
+        if len(data) != size:
+            raise CorruptObject(f"expected {size} bytes, got {len(data)}")
+        self.staged[name] = data
 
     async def upload_url(self, name: str, *, size: int) -> str | None:
         """Return a signed URL only when `sign_urls` is enabled."""
@@ -486,6 +498,9 @@ def test_upload_session_ddl_and_migration_chain_on_sta_280() -> None:
     fake_op.create_check_constraint.side_effect = lambda n, t, cond: actions.append(
         ("check", (n, t, cond))
     )
+    fake_op.create_foreign_key.side_effect = lambda n, s, r, lc, rc, **kw: (
+        actions.append(("fk", (n, s, r, tuple(lc), tuple(rc), kw.get("ondelete"))))
+    )
     fake_op.drop_constraint.side_effect = lambda n, t, **_kw: actions.append(
         ("drop_constraint", (n, t))
     )
@@ -503,6 +518,39 @@ def test_upload_session_ddl_and_migration_chain_on_sta_280() -> None:
         ("upload_sessions", "trace_label"),
         ("upload_sessions", "trace_group_id"),
     ]
+    checks = [args[0] for kind, args in actions if kind == "check"]
+    assert checks == [
+        "ck_upload_sessions_kind_allowed",
+        "ck_upload_sessions_trace_fields_match_kind",
+    ]
+    fks = [args for kind, args in actions if kind == "fk"]
+    assert fks == [
+        (
+            "fk_upload_sessions_folder_id",
+            "upload_sessions",
+            "trace_folders",
+            ("folder_id",),
+            ("folder_id",),
+            "SET NULL",
+        ),
+        (
+            "fk_upload_sessions_trace_group_id",
+            "upload_sessions",
+            "trace_groups",
+            ("trace_group_id",),
+            ("group_id",),
+            "SET NULL",
+        ),
+    ]
+    dropped_constraints = [
+        args[0] for kind, args in actions if kind == "drop_constraint"
+    ]
+    assert set(dropped_constraints) == {
+        "ck_upload_sessions_kind_allowed",
+        "ck_upload_sessions_trace_fields_match_kind",
+        "fk_upload_sessions_folder_id",
+        "fk_upload_sessions_trace_group_id",
+    }
     assert not fake_op.execute.called
 
 
@@ -616,15 +664,16 @@ async def test_finalize_codex_group_checks_parent_thread_id_and_cleanup() -> Non
     assert result.group.label == "rollout-lead"
 
     # Verify lock order matches delete_trace_folder: trace_folders FOR UPDATE
-    # precedes upload_sessions FOR UPDATE so concurrent deletes cannot deadlock.
-    locked_queries = [
-        _sql(call.args[0])
+    # precedes upload_sessions FOR UPDATE, and upload_sessions refreshes state.
+    locked_stmts = [
+        call.args[0]
         for call in session.scalar.await_args_list
         if "FOR UPDATE" in _sql(call.args[0])
     ]
-    assert len(locked_queries) == 2
-    assert "FROM trace_folders" in locked_queries[0]
-    assert "FROM upload_sessions" in locked_queries[1]
+    assert len(locked_stmts) == 2
+    assert "FROM trace_folders" in _sql(locked_stmts[0])
+    assert "FROM upload_sessions" in _sql(locked_stmts[1])
+    assert locked_stmts[1].get_execution_options().get("populate_existing") is True
 
     # Orphaned Codex child rollout MUST be refused and clear staged files.
     orphan_files = [
@@ -715,7 +764,7 @@ async def test_open_session_refuses_invalid_trace_group_layout() -> None:
 
 
 def test_principal_has_any_role_shared_by_require_roles() -> None:
-    """`deps.principal_has_any_role` is the single admin-or-role predicate."""
+    """`ge_core.ports.identity.principal_has_any_role` is shared without deps import."""
     dep = require_roles(Role.CONTRIBUTOR)
     for allowed in (OWNER, ADMIN_USER, DEV_USER):
         assert principal_has_any_role(allowed, (Role.CONTRIBUTOR,)) is True
@@ -724,3 +773,193 @@ def test_principal_has_any_role_shared_by_require_roles() -> None:
     with pytest.raises(HTTPException) as exc:
         dep(LAB_USER)
     assert exc.value.status_code == 403
+    assert upload_sessions.principal_has_any_role is principal_has_any_role
+    source = Path(upload_sessions.__file__).read_text(encoding="utf-8")
+    assert "ge_api.deps" not in source
+
+
+async def test_trace_upload_transfer_stages_end_to_end() -> None:
+    """`Role.LAB` runs open -> targets -> needed_file -> staged_upload -> finalize."""
+    lead = b'{"type":"user","message":{"role":"user","content":"hi"}}\n'
+    lane = b'{"type":"assistant","message":{"role":"assistant","content":"ok"}}\n'
+    body = UploadSessionCreate(
+        kind="trace_group",
+        folder="Lab runs",
+        label="E2E trace",
+        files=[
+            _file_ref("sess.jsonl", lead),
+            _file_ref("sess/subagents/agent-1.jsonl", lane),
+        ],
+    )
+    storage = _MemoryStorage()
+    added_rows: list[object] = []
+    open_db = AsyncMock(spec=AsyncSession)
+    open_db.scalar.return_value = 0
+    open_db.scalars.return_value = []
+
+    def record_add(obj: object) -> None:
+        """Assign synthetic IDs and retain added ORM rows for later stages."""
+        if isinstance(obj, UploadSession) and obj.session_id is None:
+            obj.session_id = SESSION_ID
+        added_rows.append(obj)
+
+    open_db.add.side_effect = record_add
+    open_db.add_all.side_effect = added_rows.extend
+    opened = await open_session(open_db, cast(ObjectStorage, storage), LAB_USER, body)
+    assert opened.session_id == SESSION_ID
+    session_row = next(r for r in added_rows if isinstance(r, UploadSession))
+    file_rows = [r for r in added_rows if isinstance(r, UploadSessionFile)]
+    assert len(file_rows) == 2
+
+    targets_db = AsyncMock(spec=AsyncSession)
+    targets_db.scalar.return_value = session_row
+    targets_db.scalars.return_value = file_rows
+    page = await upload_targets(
+        targets_db, cast(ObjectStorage, storage), LAB_USER, SESSION_ID, start=0
+    )
+    assert [t.ordinal for t in page.items] == [0, 1]
+    assert all(t.protocol == "put" for t in page.items)
+
+    async def _chunks(payload: bytes) -> AsyncIterator[bytes]:
+        """Yield *payload* as one async body chunk."""
+        yield payload
+
+    for file_row, payload in zip(file_rows, (lead, lane), strict=True):
+        put_db = AsyncMock(spec=AsyncSession)
+        put_db.scalar.return_value = session_row
+        put_db.get.return_value = file_row
+        name, size = await needed_file(
+            put_db, cast(ObjectStorage, storage), LAB_USER, SESSION_ID, file_row.ordinal
+        )
+        await staged_upload(
+            cast(ObjectStorage, storage), name, _chunks(payload), size=size
+        )
+
+    folder = TraceFolder(
+        folder_id=FOLDER_ID, owner_id=LAB_USER.user_id, name="Lab runs", created_at=NOW
+    )
+    fin_db = AsyncMock(spec=AsyncSession)
+    fin_db.scalar.side_effect = [session_row, folder, session_row]
+    fin_db.scalars.return_value = file_rows
+    result = await finalize(
+        fin_db, cast(ObjectStorage, storage), LAB_USER, SESSION_ID, key_prefix="ge-sk-"
+    )
+    assert isinstance(result, upload_sessions.TraceUploadResult)
+    assert result.created is True
+    assert result.group.source == TraceSource.CLAUDE_CODE
+    assert result.group.lane_count == 2
+    assert result.group.byte_count == len(lead) + len(lane)
+
+
+@pytest.mark.parametrize("error_kind", ["corrupt", "missing", "oversized"])
+async def test_finalize_codex_maps_storage_and_line_errors_to_refusal(
+    error_kind: str,
+) -> None:
+    """Codex link check maps CAS read errors and oversized lines to UploadRefused."""
+    if error_kind == "oversized":
+        lead_bytes = b"a" * (MAX_CODEX_META_LINE_BYTES + 16)
+    else:
+        lead_bytes = b'{"type":"session_meta","payload":{"id":"t-lead"}}\n'
+    lane_bytes = (
+        b'{"type":"session_meta","payload":'
+        b'{"id":"t-lane","parent_thread_id":"t-lead"}}\n'
+    )
+    files = [
+        UploadSessionFile(
+            session_id=SESSION_ID,
+            ordinal=0,
+            path="sessions/2026/12/04/rollout-lead.jsonl",
+            digest=digest_bytes(lead_bytes),
+            size=len(lead_bytes),
+            executable=False,
+            needed=True,
+        ),
+        UploadSessionFile(
+            session_id=SESSION_ID,
+            ordinal=1,
+            path="sessions/2026/12/04/rollout-lane.jsonl",
+            digest=digest_bytes(lane_bytes),
+            size=len(lane_bytes),
+            executable=False,
+            needed=True,
+        ),
+    ]
+    storage = _MemoryStorage(
+        {
+            upload_sessions.staged_name(SESSION_ID, 0): lead_bytes,
+            upload_sessions.staged_name(SESSION_ID, 1): lane_bytes,
+        }
+    )
+    if error_kind == "corrupt":
+        storage.open_reader = MagicMock(side_effect=CorruptObject("digest mismatch"))  # type: ignore[method-assign]
+    elif error_kind == "missing":
+        storage.open_reader = MagicMock(side_effect=FileNotFoundError("gone"))  # type: ignore[method-assign]
+
+    folder = TraceFolder(
+        folder_id=FOLDER_ID, owner_id=OWNER.user_id, name="Codex", created_at=NOW
+    )
+    row = _trace_session_row(owner=OWNER, folder_name="Codex")
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.side_effect = [row, folder, row]
+    session.scalars.return_value = files
+
+    with pytest.raises(UploadRefused):
+        await finalize(
+            session,
+            cast(ObjectStorage, storage),
+            OWNER,
+            SESSION_ID,
+            key_prefix="ge-sk-",
+        )
+    assert storage.cleared == [f"{SESSION_ID.hex}-"]
+
+
+async def test_read_and_publish_files_closes_opened_streams_on_failure() -> None:
+    """When one opener or check fails in a batch, every sibling stream is closed."""
+    first_bytes = b'{"type":"user"}\n'
+    second_bytes = b'{"type":"assistant"}\n'
+    files = [
+        UploadSessionFile(
+            session_id=SESSION_ID,
+            ordinal=0,
+            path="lead.jsonl",
+            digest=digest_bytes(first_bytes),
+            size=len(first_bytes),
+            executable=False,
+            needed=True,
+        ),
+        UploadSessionFile(
+            session_id=SESSION_ID,
+            ordinal=1,
+            path="lead/subagents/a.jsonl",
+            digest=digest_bytes(second_bytes),
+            size=len(second_bytes),
+            executable=False,
+            needed=True,
+        ),
+    ]
+    # Only the first staged file exists; opening the second raises UploadNotSent.
+    opened_streams: list[io.BytesIO] = []
+    storage = _MemoryStorage({upload_sessions.staged_name(SESSION_ID, 0): first_bytes})
+    real_fetch = upload_sessions._fetch
+
+    def tracking_fetch(
+        store: ObjectStorage, file: UploadSessionFile, name: str
+    ) -> upload_sessions._Source:
+        """Record every opened stream returned by `_fetch`."""
+        src = real_fetch(store, file, name)
+        opened_streams.append(cast(io.BytesIO, src.stream))
+        return src
+
+    with (
+        patch.object(upload_sessions, "_fetch", side_effect=tracking_fetch),
+        pytest.raises(UploadRefused),
+    ):
+        await upload_sessions._read_and_publish_files(
+            cast(ObjectStorage, storage),
+            _trace_session_row(owner=OWNER),
+            files,
+            lambda _path, _size: upload_sessions._NoOpScan(),
+        )
+    assert len(opened_streams) == 1
+    assert opened_streams[0].closed is True

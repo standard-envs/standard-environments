@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Collection
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Final, cast
@@ -63,7 +63,13 @@ from ge_core.adapters.model_catalogs import (
 from ge_core.config import IdentityBackend, Settings, get_settings
 from ge_core.github_app import GithubApp
 from ge_core.harbor.harness_registry import HarnessRegistryView
-from ge_core.ports.identity import Capability, Principal, Role, people_owner
+from ge_core.ports.identity import (
+    Capability,
+    Principal,
+    Role,
+    people_owner,
+    principal_has_any_role,
+)
 from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
@@ -375,11 +381,6 @@ OriginalArtifactStorage = Annotated[
 ]
 ModelCatalogs = Annotated[ModelCatalogService, Depends(get_model_catalogs)]
 HarnessRegistry = Annotated[HarnessRegistryView, Depends(get_harness_registry)]
-
-
-def principal_has_any_role(principal: Principal, roles: Collection[Role]) -> bool:
-    """Return True when *principal* is an admin or holds one of *roles*."""
-    return principal.is_admin or principal.role in roles
 
 
 def require_roles(*roles: Role) -> Callable[[Principal], Principal]:

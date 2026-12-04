@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from ge_core.trace_layout import (
+    MAX_CODEX_META_LINE_BYTES,
     TraceLayoutError,
     validate_trace_group_links,
     validate_trace_group_paths,
@@ -39,6 +40,8 @@ def test_fixture_layouts_are_accepted(name: str, files: list[str]) -> None:
     assert layout.source == _SOURCE_BY_FIXTURE_KEY[name]
     assert layout.lane_count == len(files)
     assert layout.lead_path in files
+    if name == "agy":
+        assert layout.lead_path == files[0]
 
 
 def test_single_file_leads_for_multi_lane_sources_are_accepted() -> None:
@@ -62,6 +65,7 @@ def test_single_file_leads_for_multi_lane_sources_are_accepted() -> None:
         (["lead.jsonl", "other/subagents/a.jsonl"], "matching lead"),
         (["lead.jsonl", "lead/subagents/nested/a.jsonl"], "subagents"),
         (["a.jsonl", "b.jsonl"], "exactly one lead"),
+        (["lead.jsonl", "unrelated.txt"], "unexpected root file"),
         (["sessions/2026/12/bad/rollout.jsonl"], "Codex"),
         (["sessions/2026/12/04/rollout.txt"], "Codex"),
         (["brain/lead-0001/transcript_full.jsonl"], "Antigravity"),
@@ -144,3 +148,26 @@ def test_codex_group_requires_parent_thread_id_chain_to_lead() -> None:
     ]
     with pytest.raises(TraceLayoutError, match="parent_thread_id"):
         validate_trace_group_links(layout, orphan_contents.__getitem__)
+
+
+def test_codex_group_refuses_oversized_metadata_line() -> None:
+    """A Codex rollout line exceeding `MAX_CODEX_META_LINE_BYTES` is refused."""
+    paths = [
+        "sessions/2026/12/04/rollout-lead.jsonl",
+        "sessions/2026/12/04/rollout-child.jsonl",
+    ]
+    layout = validate_trace_group_paths(paths)
+    oversized = "x" * (MAX_CODEX_META_LINE_BYTES + 1)
+    contents = {
+        paths[0]: [oversized],
+        paths[1]: [
+            json.dumps(
+                {
+                    "type": "session_meta",
+                    "payload": {"id": "t-child", "parent_thread_id": "t-lead"},
+                }
+            )
+        ],
+    }
+    with pytest.raises(TraceLayoutError, match="limit"):
+        validate_trace_group_links(layout, contents.__getitem__)

@@ -2406,6 +2406,8 @@ class UploadSessionCreate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    # Review (PR 3446), declined: user-facing in-app docs (`docs_seed/tasks.json`)
+    # ship with the Agent Traces UI in STA-172 PR 7 once the UI and CLI exist.
     #: Upload target kind: `task` (default) or `trace_group` (STA-281).
     kind: Literal["task", "trace_group"] = "task"
     #: The `org/name` being pushed; only the caller's versions of it skip files.
