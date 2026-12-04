@@ -305,6 +305,27 @@ def test_a_patched_branch_whose_base_no_upstream_branch_holds_is_refused(
         mod.newest_patched(world.clone, "origin")
 
 
+def test_a_release_upstream_withdrew_with_its_branch_is_refused(world: World) -> None:
+    """A fetched tag outlives its withdrawal upstream, so the fetch drops the deleted
+    branch that held it and the base is refused as held by no upstream branch."""
+    mod = _load()
+    rc_tree = f"{world.v110}^{{tree}}"
+    rc = _git(world.upstream, "commit-tree", rc_tree, "-p", world.v110, "-m", "rc")
+    _git(world.upstream, "update-ref", "refs/heads/rc", rc)
+    _git(world.upstream, "tag", "v1.2.0", rc)
+    mod.ensure_upstream(world.clone, str(world.upstream))
+    message = _patch("alpha on the rc", "alpha")
+    tip = _git(world.clone, "commit-tree", f"{rc}^{{tree}}", "-p", rc, "-m", message)
+    _git(world.clone, "push", "--quiet", "origin", f"{tip}:refs/heads/patched/v1.2.0")
+    _git(world.upstream, "tag", "-d", "v1.2.0")
+    _git(world.upstream, "update-ref", "-d", "refs/heads/rc")
+    mod.ensure_upstream(world.clone, str(world.upstream))
+    _git(world.clone, "fetch", "--quiet", "origin")
+
+    with pytest.raises(mod.UpdateError, match="v1.2.0, which no upstream branch holds"):
+        mod.newest_patched(world.clone, "origin")
+
+
 def test_a_run_replays_a_patch_an_upstream_branch_holds_but_the_release_lacks(
     world: World,
 ) -> None:

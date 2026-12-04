@@ -54,7 +54,8 @@ def fork_remote(repo: Path, fork_url: str) -> str:
 
 
 def ensure_upstream(repo: Path, upstream_url: str) -> None:
-    """Add the fetch-only `upstream` remote and fetch its branches and tags."""
+    """Add the fetch-only `upstream` remote and fetch its branches and tags, dropping
+    the branches upstream deleted so a base they held is no longer upstream code."""
     if UPSTREAM not in _out(repo, "remote").split():
         _out(repo, "remote", "add", UPSTREAM, upstream_url)
     elif not _same_repo(_out(repo, "remote", "get-url", UPSTREAM), upstream_url):
@@ -63,7 +64,7 @@ def ensure_upstream(repo: Path, upstream_url: str) -> None:
     # Review note: without --quiet, git names a local tag it refuses for differing
     # from upstream's, and _out raises that as an UpdateError. _run captures all
     # output, so a clean fetch still prints nothing.
-    _out(repo, "fetch", "--tags", UPSTREAM)
+    _out(repo, "fetch", "--prune", "--tags", UPSTREAM)
 
 
 def newest_release(repo: Path) -> str:
