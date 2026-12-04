@@ -1864,21 +1864,24 @@ async def test_a_failed_certification_clears_the_mark_and_revokes_the_key(
 
 
 async def test_a_judge_error_still_revokes_the_key() -> None:
-    """A probe that raises still gives the scoped key back."""
-    model = _model(judge_certified_at=None)
+    """A probe that raises still gives the key back and leaves the mark."""
+    model = _model(judge_certified_at=_MOMENT, judge_certification_reason="held")
     endpoint = _public_endpoint()
     endpoint.models = [model]
     proxy: Any = _CertifyProxy()
+    session = endpoint_session()
     with pytest.raises(RuntimeError, match="made-up judge failure"):
         await endpoints.certify_endpoint_judge(
-            endpoint_session(),
+            session,
             proxy,
             endpoint,
             gateway_alias_value=model.gateway_alias,
             transport=_RaisingJudge(),
         )
     assert proxy.revoked == ["made-up-token"]
-    assert model.judge_certified_at is None
+    assert model.judge_certified_at == _MOMENT
+    assert model.judge_certification_reason == "held"
+    assert session.increments.get("studio_loaded_facts_version") is None
 
 
 async def test_a_revoke_error_still_records_the_certification(
@@ -1903,8 +1906,8 @@ async def test_a_revoke_error_still_records_the_certification(
 
 
 async def test_certify_refuses_when_the_gateway_is_unconfigured() -> None:
-    """No gateway means no key is minted and the mark stays clear."""
-    model = _model(judge_certified_at=None)
+    """No gateway means no key is minted and an existing mark stays."""
+    model = _model(judge_certified_at=_MOMENT, judge_certification_reason="held")
     endpoint = _public_endpoint()
     endpoint.models = [model]
     with pytest.raises(endpoints.EndpointRefused, match="not configured"):
@@ -1915,12 +1918,17 @@ async def test_certify_refuses_when_the_gateway_is_unconfigured() -> None:
             gateway_alias_value=model.gateway_alias,
             transport=_PassingJudge(),
         )
-    assert model.judge_certified_at is None
+    assert model.judge_certified_at == _MOMENT
+    assert model.judge_certification_reason == "held"
 
 
 async def test_certify_refuses_an_unknown_gguf_build() -> None:
     """An unknown GGUF build is refused before a key is minted."""
-    model = _model(model_format="gguf", judge_certified_at=None)
+    model = _model(
+        model_format="gguf",
+        judge_certified_at=_MOMENT,
+        judge_certification_reason="held",
+    )
     endpoint = _public_endpoint()
     endpoint.models = [model]
     proxy: Any = _CertifyProxy()
@@ -1933,7 +1941,8 @@ async def test_certify_refuses_an_unknown_gguf_build() -> None:
             transport=_PassingJudge(),
         )
     assert proxy.minted == []
-    assert model.judge_certified_at is None
+    assert model.judge_certified_at == _MOMENT
+    assert model.judge_certification_reason == "held"
 
 
 async def test_two_fact_fence_bumps_add() -> None:
@@ -1965,6 +1974,8 @@ async def test_a_certification_mints_a_key_for_that_alias_only(
     )
     minted = proxy.minted[0]
     assert minted["models"] == (model.gateway_alias,)
+    # Review note, shown invalid: 0.01 and 10m are the pinned request.
+    # Reading the production constant would stay green if that constant changed.
     assert minted["max_budget_usd"] == 0.01
     assert minted["duration"] == "10m"
     assert minted["metadata"]["purpose"] == "judge-certification"
@@ -2146,8 +2157,14 @@ async def test_a_refused_registration_restores_the_previous_sampling() -> None:
 
 
 async def test_a_refused_registration_restores_an_empty_sampling() -> None:
-    """A gateway refusal puts an empty sampling back."""
-    model = _model(sampling=None)
+    """A gateway refusal puts an empty sampling back and leaves the mark."""
+    # Review note, shown invalid: an empty dict does not stay on the column,
+    # so the empty sampling this refusal restores is None.
+    model = _model(
+        sampling=None,
+        judge_certified_at=_MOMENT,
+        judge_certification_reason="held",
+    )
     endpoint = _public_endpoint()
     endpoint.models = [model]
     session = endpoint_session()
@@ -2164,6 +2181,8 @@ async def test_a_refused_registration_restores_an_empty_sampling() -> None:
             resolver=_PublicResolver(),
         )
     assert model.sampling is None
+    assert model.judge_certified_at == _MOMENT
+    assert session.increments.get("studio_loaded_facts_version") is None
 
 
 async def test_sampling_refuses_a_revoked_endpoint() -> None:

@@ -122,6 +122,8 @@ class AskedSession:
                 if added is None:
                     continue
                 name = column if isinstance(column, str) else column.key
+                # Review note, shown invalid: only test_relay_lapses.py reads this,
+                # and its two-bump test requires the running total.
                 self.increments[name] = self.increments.get(name, 0) + added
             self._apply(statement)
         return _Rows(())
