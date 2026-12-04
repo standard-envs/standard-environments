@@ -167,6 +167,9 @@ def test_a_commit_without_trailers_is_refused_by_name(world: World) -> None:
         mod.read_stack(world.clone, "v1.0.0", "patched/v1.0.0")
 
 
+# Review note: the ancestry and registry cases stay here, beside the `world` fixture
+# and the `_git`, `_commit` and `_patch` helpers the script's other tests share;
+# splitting them out would move that setup from under the 60 tests already here.
 def _squash_merge(world: World, subject: str, **files: str) -> str:
     """Land a commit with no trailers on `patched/v1.0.0`, as a squash merge does."""
     _git(world.clone, "switch", "--quiet", "patched/v1.0.0")
@@ -203,6 +206,27 @@ def test_a_marker_tag_on_a_patch_is_not_read_as_upstream(world: World) -> None:
     _git(world.clone, "tag", "v1.0.0-patched", "patched/v1.0.0")
 
     assert mod.base_of(world.clone, "patched/v1.0.0") == world.v100
+
+
+def test_an_untagged_upstream_commit_is_the_base_of_a_branch_built_on_it(
+    world: World,
+) -> None:
+    """An upstream branch, not only a release tag, marks where our patches start."""
+    mod = _load()
+    untagged = _commit(world.upstream, "upstream after the release", e__txt="e\n")
+    mod.ensure_upstream(world.clone, str(world.upstream))
+    message = _patch("patch on it", "alpha")
+    tip = _git(
+        world.clone,
+        "commit-tree",
+        f"{untagged}^{{tree}}",
+        "-p",
+        untagged,
+        "-m",
+        message,
+    )
+
+    assert mod.base_of(world.clone, tip) == untagged
 
 
 def test_a_commit_without_trailers_takes_them_from_its_registry_row(
