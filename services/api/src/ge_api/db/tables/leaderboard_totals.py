@@ -67,3 +67,18 @@ class LeaderboardTaskTotals(Base):
         sa.SmallInteger, nullable=False, server_default="1"
     )
     updated_at: Mapped[datetime] = created_at()
+
+
+class LeaderboardTotalsCreator(Base):
+    """A dataset creator whose private-family totals are synced and kept by the score
+    drain; `folded_evidence` reads one row here instead of scanning trials (STA-326)."""
+
+    __tablename__ = "leaderboard_totals_creators"
+
+    dataset_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    creator: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    #: Code version that wrote this row; below `CREATOR_WRITER_VERSION` reads unstored.
+    writer_version: Mapped[int] = mapped_column(
+        sa.SmallInteger, nullable=False, server_default="1"
+    )
+    updated_at: Mapped[datetime] = created_at()

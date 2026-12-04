@@ -6,10 +6,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
+import sqlalchemy as sa
 from run_group_summary_support import _migration
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import asyncpg
 
+from ge_api.db.tables import LeaderboardTotalsCreator
 from ge_api.services import leaderboard_totals
 from ge_api.services.dataset_leaderboard import creator_private_families
 
@@ -19,6 +21,11 @@ SIBLING = ("org", "sibling")
 SPARSE_MIGRATION = (
     Path(__file__).resolve().parents[1]
     / "migrations/versions/20261202_leaderboard_totals_sparse_creators.py"
+)
+#: The revision that adds the creator private-family state table (STA-326).
+CREATOR_STATE_MIGRATION = (
+    Path(__file__).resolve().parents[1]
+    / "migrations/versions/20261204_leaderboard_totals_creators.py"
 )
 
 
@@ -101,9 +108,14 @@ async def test_a_drain_drops_creator_rows_only_in_each_datasets_asked_families(
     monkeypatch,
 ):
     """The creator rows dropped are each dataset's asked families, never another
-    dataset's, and only a family the dataset asked is stored for its creator."""
+    dataset's, only a family the dataset asked is stored, and state rows refresh."""
     first, second = sorted([uuid4(), uuid4()])
     mine, theirs = ("dataset", first, "u1"), ("dataset", second, "u1")
+    monkeypatch.setattr(
+        leaderboard_totals,
+        "stored_creators",
+        AsyncMock(return_value={mine, theirs}),
+    )
     private = AsyncMock(return_value={mine: {FAMILY, SIBLING}, theirs: {FAMILY}})
     monkeypatch.setattr(leaderboard_totals, "private_families", private)
     stored = AsyncMock()
@@ -115,7 +127,7 @@ async def test_a_drain_drops_creator_rows_only_in_each_datasets_asked_families(
     )
 
     private.assert_awaited_once_with(session, [mine, theirs], {FAMILY, SIBLING})
-    sql = _sql(session.execute.await_args.args[0])
+    sql = _sql(session.execute.await_args_list[0].args[0])
     assert sql.startswith("DELETE FROM leaderboard_task_totals")
     assert "leaderboard_task_totals.creator != ''" in sql
     assert (
@@ -124,6 +136,74 @@ async def test_a_drain_drops_creator_rows_only_in_each_datasets_asked_families(
         "unnest(ARRAY['org/a', 'org/sibling'])"
     ) in sql
     assert [call.args[1:] for call in stored.await_args_list] == [(mine, {FAMILY})]
+    upsert = _sql(session.execute.await_args_list[1].args[0])
+    assert "INSERT INTO leaderboard_totals_creators" in upsert
+    assert "ON CONFLICT (dataset_id, creator) DO UPDATE" in upsert
+
+
+async def test_a_drain_syncs_an_unstored_creator_whole_and_records_their_state(
+    monkeypatch,
+):
+    """A creator without a state row in a drain is synced across all their private
+    families, dropping stale keys, and gets a state row written in the same commit."""
+    dataset = uuid4()
+    unstored = ("dataset", dataset, "u1")
+    monkeypatch.setattr(
+        leaderboard_totals, "stored_creators", AsyncMock(return_value=set())
+    )
+    monkeypatch.setattr(
+        leaderboard_totals,
+        "_private_gaps",
+        AsyncMock(return_value={unstored: ({FAMILY, SIBLING}, {"org/gone"})}),
+    )
+    stored = AsyncMock()
+    monkeypatch.setattr(leaderboard_totals, "store_owner_totals", stored)
+    session = SimpleNamespace(execute=AsyncMock())
+
+    await leaderboard_totals._store_creators(session, [unstored], {dataset: {FAMILY}})
+
+    assert [call.args[1:] for call in stored.await_args_list] == [
+        (unstored, {FAMILY, SIBLING})
+    ]
+    dropped = _sql(session.execute.await_args_list[0].args[0])
+    assert dropped.startswith("DELETE FROM leaderboard_task_totals")
+    assert "org/gone" in dropped
+    marked = _sql(session.execute.await_args_list[1].args[0])
+    assert "INSERT INTO leaderboard_totals_creators" in marked
+    assert f"ARRAY['{dataset}']" in marked and "ARRAY['u1']" in marked
+
+
+async def test_stored_creators_reads_one_pk_row_or_batches_and_checks_queue():
+    """One creator uses a PK lookup, many use `in_arrays`, both require the current
+    writer version, and `require_drained` adds the `score_refresh_queue` guard."""
+    first, second = sorted([uuid4(), uuid4()])
+    one = ("dataset", first, "u1")
+    two = ("dataset", second, "u2")
+    session = SimpleNamespace(execute=AsyncMock(return_value=[(first, "u1")]))
+
+    assert await leaderboard_totals.stored_creators(session, [one]) == {one}
+    single = _sql(session.execute.await_args.args[0])
+    assert f"leaderboard_totals_creators.dataset_id = '{first}'" in single
+    assert "leaderboard_totals_creators.creator = 'u1'" in single
+    version = leaderboard_totals.CREATOR_WRITER_VERSION
+    assert f"leaderboard_totals_creators.writer_version >= {version}" in single
+    assert "score_refresh_queue" not in single
+
+    session = SimpleNamespace(execute=AsyncMock(return_value=[(first, "u1")]))
+    assert await leaderboard_totals.stored_creators(
+        session, [one, two], require_drained=True
+    ) == {one}
+    batched = _sql(session.execute.await_args.args[0])
+    assert (
+        "(leaderboard_totals_creators.dataset_id, "
+        "leaderboard_totals_creators.creator) IN" in batched
+    )
+    assert "score_refresh_queue" in batched
+    assert "task_run_returns" in batched
+
+    empty = SimpleNamespace(execute=AsyncMock())
+    assert await leaderboard_totals.stored_creators(empty, []) == set()
+    empty.execute.assert_not_awaited()
 
 
 def _binds(statement) -> int:
@@ -134,16 +214,16 @@ def _binds(statement) -> int:
     return len(compiled.params)
 
 
-async def _statements(call, *args) -> list:
+async def _statements(call, *args, **kwargs) -> list:
     """The statements *call* sends over a session that finds nothing."""
     session = SimpleNamespace(execute=AsyncMock(return_value=[]))
-    await call(session, *args)
+    await call(session, *args, **kwargs)
     return [each.args[0] for each in session.execute.await_args_list]
 
 
 async def test_a_lists_size_never_changes_how_many_parameters_it_binds(monkeypatch):
-    """Creators, families, owners and (dataset, family) pairs each bind one array per
-    column, so a pass over many stays under asyncpg's 32767-parameter limit."""
+    """Creators, families, owners, state reads/writes and (dataset, family) pairs each
+    bind one array per column, staying under asyncpg's 32767-parameter limit."""
     monkeypatch.setattr(
         leaderboard_totals, "private_families", AsyncMock(return_value={})
     )
@@ -155,14 +235,30 @@ async def test_a_lists_size_never_changes_how_many_parameters_it_binds(monkeypat
         families = {("org", f"f{i}") for i in range(n)}
         private = creator_private_families([o[1:] for o in owners], families)
         stored = await _statements(leaderboard_totals.stored_families, owners)
+        state_read = await _statements(
+            leaderboard_totals.stored_creators, owners, require_drained=True
+        )
+        state_write = await _statements(
+            leaderboard_totals._mark_creators_stored, owners
+        )
+        monkeypatch.setattr(
+            leaderboard_totals, "stored_creators", AsyncMock(return_value=set(owners))
+        )
         dropped = await _statements(
             leaderboard_totals._store_creators,
             owners,
             {dataset: families for dataset in ids},
         )
-        return [_binds(statement) for statement in (private, *stored, *dropped)]
+        monkeypatch.undo()
+        monkeypatch.setattr(
+            leaderboard_totals, "private_families", AsyncMock(return_value={})
+        )
+        return [
+            _binds(statement)
+            for statement in (private, *stored, *state_read, *state_write, *dropped)
+        ]
 
-    assert await counts(1) == await counts(40)
+    assert await counts(2) == await counts(40)
 
 
 async def test_the_migration_drops_every_creator_row_and_keeps_the_communitys(
@@ -180,3 +276,32 @@ async def test_the_migration_drops_every_creator_row_and_keeps_the_communitys(
         execute.assert_called_once_with(
             "DELETE FROM leaderboard_task_totals WHERE creator <> ''"
         )
+
+
+def test_creator_state_migration_creates_and_drops_the_table(monkeypatch):
+    """Upgrading creates `leaderboard_totals_creators` matching the ORM model with no
+    FKs; downgrading drops the table cleanly."""
+    migration = _migration(CREATOR_STATE_MIGRATION)
+    create = Mock()
+    drop = Mock()
+    monkeypatch.setattr(migration.op, "create_table", create)
+    monkeypatch.setattr(migration.op, "drop_table", drop)
+    monkeypatch.setattr(migration.op, "f", lambda name: name)
+
+    migration.upgrade()
+    table_name, *items = create.call_args.args
+    assert table_name == LeaderboardTotalsCreator.__tablename__
+    table = sa.Table(table_name, sa.MetaData(), *items)
+    model_cols = LeaderboardTotalsCreator.__table__.c
+    assert set(table.c.keys()) == set(model_cols.keys())
+    assert isinstance(table.c.writer_version.type, sa.SmallInteger)
+    assert (
+        table.c.writer_version.server_default.arg
+        == model_cols["writer_version"].server_default.arg
+        == "1"
+    )
+    assert [c.name for c in table.primary_key.columns] == ["dataset_id", "creator"]
+    assert not table.foreign_keys
+
+    migration.downgrade()
+    drop.assert_called_once_with(LeaderboardTotalsCreator.__tablename__)

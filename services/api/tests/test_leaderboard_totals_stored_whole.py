@@ -204,13 +204,19 @@ async def test_a_creators_first_custom_group_or_setup_unstores_them(monkeypatch)
             f"{table}.created_by = 'u1'",
         }
     lock.assert_awaited_once_with(first, [dataset])
-    assert order == ["lock", "delete"]
+    assert order == ["lock", "delete", "delete"]
     assert _filters(
-        _sql(first.execute.await_args.args[0]), "leaderboard_task_totals"
+        _sql(first.execute.await_args_list[0].args[0]), "leaderboard_task_totals"
     ) == {
         "leaderboard_task_totals.owner_kind = 'dataset'",
         f"leaderboard_task_totals.owner_id = '{dataset}'",
         "leaderboard_task_totals.creator = 'u1'",
+    }
+    assert _filters(
+        _sql(first.execute.await_args_list[1].args[0]), "leaderboard_totals_creators"
+    ) == {
+        f"leaderboard_totals_creators.dataset_id = '{dataset}'",
+        "leaderboard_totals_creators.creator = 'u1'",
     }
 
     second = SimpleNamespace(scalar=AsyncMock(return_value=2), execute=AsyncMock())
@@ -261,8 +267,8 @@ def _private_store(stored: dict, fail: tuple | None = None) -> tuple:
 async def test_a_board_rebuild_syncs_each_creator_to_their_private_families(
     monkeypatch, caplog
 ):
-    """The rebuild's totals step stores a creator's private families with no rows and
-    drops their rows of other families under the owner lock, failing after the rest."""
+    """The rebuild's totals step skips creators with a state row, stores each unstored
+    creator's private families, drops stale rows, and marks them stored under lock."""
     dataset = uuid4()
     broken, new, kept, quiet, left = (
         ("dataset", dataset, user) for user in ("u1", "u2", "u3", "u4", "u5")
@@ -271,13 +277,25 @@ async def test_a_board_rebuild_syncs_each_creator_to_their_private_families(
     sessions, stored_families, store, lock, log = _private_store(
         {new: {"org/a"}, kept: {"org/a"}, left: {"org/gone"}}, fail=broken
     )
+    synced = {kept}
     creators = AsyncMock(return_value=[broken, new, kept, quiet, left])
     private = AsyncMock(
         side_effect=lambda session, owners, families=None: {
             owner: table[owner] for owner in owners if owner in table
         }
     )
+
+    async def read_synced(session, wanted, **_):
+        """Those of *wanted* with a creator state row."""
+        return set(wanted) & synced
+
+    async def mark_synced(session, owners):
+        """Record state-row upserts for *owners*."""
+        synced.update(owners)
+
     monkeypatch.setattr(leaderboard_totals, "with_creators", creators)
+    monkeypatch.setattr(leaderboard_totals, "stored_creators", read_synced)
+    monkeypatch.setattr(leaderboard_totals, "_mark_creators_stored", mark_synced)
     monkeypatch.setattr(leaderboard_totals, "private_families", private)
     monkeypatch.setattr(leaderboard_totals, "stored_families", stored_families)
     monkeypatch.setattr(leaderboard_totals, "store_owner_totals", store)
@@ -291,9 +309,10 @@ async def test_a_board_rebuild_syncs_each_creator_to_their_private_families(
 
     # No board owner is named, so the dataset's community pool is not stored here.
     assert creators.await_args.args[1:] == ([], [dataset])
-    assert private.await_args_list[0].args[1:] == ([broken, new, kept, quiet, left],)
-    assert log["locked"] == [dataset] * 3
+    # Already-synced `kept` is skipped; `quiet` (no private trial) still gets marked.
+    assert log["locked"] == [dataset] * 4
     assert log["stored"] == [(new, {SIBLING})]
+    assert synced == {kept, new, quiet, left}
     [dropped] = log["deleted"]
     assert _filters(dropped, "leaderboard_task_totals") == {
         "leaderboard_task_totals.owner_kind = 'dataset'",
@@ -308,13 +327,19 @@ async def test_a_board_rebuild_syncs_each_creator_to_their_private_families(
 
 
 async def test_the_start_pass_stores_creators_unstored_private_families(monkeypatch):
-    """The start pass stores a rowless own pool whole and a creator's unstored private
-    families, re-read under the lock so a family a drain stored meanwhile is skipped."""
+    """The start pass stores a rowless own pool whole and an unstored creator's private
+    families, re-checked under the lock so a creator synced meanwhile is skipped."""
     dataset = uuid4()
-    community, mine = ("dataset", dataset, ""), ("dataset", dataset, "u1")
+    community, mine, raced = (
+        ("dataset", dataset, ""),
+        ("dataset", dataset, "u1"),
+        ("dataset", dataset, "u2"),
+    )
     _, _, store, lock, log = _private_store({})
-    listed = AsyncMock(side_effect=[{}, {mine: {"org/sibling"}}])
+    listed = AsyncMock(return_value={mine: {"org/sibling"}})
     private = AsyncMock(return_value={mine: {FAMILY, SIBLING}})
+    synced = AsyncMock(side_effect=[set(), set(), {raced}])
+    marked = AsyncMock()
     monkeypatch.setattr(
         leaderboard_totals,
         "BOARD_OWNERS",
@@ -325,11 +350,15 @@ async def test_the_start_pass_stores_creators_unstored_private_families(monkeypa
         ],
     )
     monkeypatch.setattr(
-        leaderboard_totals, "with_creators", AsyncMock(return_value=[community, mine])
+        leaderboard_totals,
+        "with_creators",
+        AsyncMock(return_value=[community, mine, raced]),
     )
     monkeypatch.setattr(
         leaderboard_totals, "stored_owners", AsyncMock(return_value=set())
     )
+    monkeypatch.setattr(leaderboard_totals, "stored_creators", synced)
+    monkeypatch.setattr(leaderboard_totals, "_mark_creators_stored", marked)
     monkeypatch.setattr(leaderboard_totals, "private_families", private)
     monkeypatch.setattr(leaderboard_totals, "stored_families", listed)
     monkeypatch.setattr(leaderboard_totals, "store_owner_totals", store)
@@ -338,8 +367,10 @@ async def test_the_start_pass_stores_creators_unstored_private_families(monkeypa
 
     assert await leaderboard_totals.backfill_task_totals(sessions) == 2
     assert private.await_args.args[1:] == ([mine],)
+    marked.assert_awaited_once()
+    assert marked.await_args.args[1] == [mine]
     assert log == {
-        "locked": [dataset, dataset],
+        "locked": [dataset, dataset, dataset],
         "stored": [(community, None), (mine, {FAMILY})],
         "deleted": [],
     }
