@@ -630,8 +630,8 @@ round gaps: their scope may be narrower than the owner's or hold rows it lacks. 
 owner's totals to a viewer's access was measured no faster and dropped (2026-12-04); STA-363
 stores viewer rows, sized from those logs.
 
-Since STA-156b (2026-12-04) the round-gap helpers, serving the Standard round-gap and
-completion GETs and the model-group ones on benchmarks and datasets, score the fold when the
+Since STA-156b (2026-12-04) the round-gap helpers, serving a benchmark's Standard round-gap
+and completion GETs and the model-group ones on benchmarks and datasets, score the fold when the
 stored page does not answer, for a benchmark's owner and for dataset reads. A page that says
 updating or stale, or a queued or failed score it counts (`round_completion._fold_answers`: on
 a benchmark, every slot a run launched, since a saved group keeps a task the benchmark dropped;

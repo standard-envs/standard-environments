@@ -33,3 +33,10 @@
   status: pass
   method: "Read the edited round-gap passage only, against round_completion._another_reader and _fold_answers; the rest of the note was not re-read."
   details: "STA-156b review follow-up: says another reader's campaign conversion logs viewer."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-156-viewer-folds"
+  at: "2026-12-04T17:20:59.422016Z"
+  kind: reread
+  status: pass
+  method: "Read the two passages merged with #3440 against round_completion.py after the rebase; the rest of the note was not re-read."
+  details: "STA-156b rebased onto #3440 (STA-364): round_gap logging and dataset Standard completion wording."
