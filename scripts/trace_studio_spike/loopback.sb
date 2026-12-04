@@ -1,5 +1,11 @@
 (version 1)
 (allow default)
+(deny appleevent-send)
+(deny mach-lookup
+    (global-name "com.apple.coreservices.launchservicesd")
+    (global-name "com.apple.lsd.open")
+    (global-name "com.apple.lsd.openurl")
+    (global-name "com.apple.lsd.xpc"))
 (deny network*)
 (allow network-bind
     (local ip (param "APP_SOCKET"))

@@ -17,6 +17,8 @@ from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconn
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 
+# The loopback fixture loads both modules together, and the launcher owns the PTY
+# size format.
 from scripts.trace_studio_spike.launcher import valid_terminal_dimension
 
 TICKET_SECONDS = 60

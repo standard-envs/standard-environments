@@ -27,7 +27,8 @@ removes it from the address bar. Use the printed URL again after reloading the p
 connected. **Disconnect** followed by **Connect** reattaches and redraws the same
 tmux session. Ctrl-C stops the three servers and the private tmux server.
 The fixture binds only loopback. The sandbox grants its
-three configured TCP ports and Unix sockets inside scratch. Use
+three configured TCP ports and Unix sockets inside scratch. The profile refuses
+AppleEvents and the local LaunchServices lookup requests. Use
 `TRACE_SPIKE_APP_PORT`, `TRACE_SPIKE_RELAY_PORT`, and
 `TRACE_SPIKE_DASHBOARD_PORT` to select unused ports when the defaults are busy.
 The process environment contains synthetic fixture settings. The terminal uses

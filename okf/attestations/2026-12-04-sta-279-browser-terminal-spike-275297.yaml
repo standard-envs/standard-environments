@@ -33,3 +33,10 @@
   status: pass
   method: "Reread TM-39 against startup asset snapshots and launcher teardown. Ran red and green mocked regressions and the complete isolated Chromium fixture."
   details: "Record browser asset integrity, form restrictions and terminal teardown after joining transport tasks."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/agent4"
+  at: "2026-12-04T17:25:17.532757Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against the macOS profile. Queried the sandbox before and after the change, then reran the normal isolated Chromium flow."
+  details: "Document denial of AppleEvents and the named LaunchServices lookups in the fixture."
