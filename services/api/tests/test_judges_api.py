@@ -12,6 +12,7 @@ import pytest
 from fastapi import BackgroundTasks
 from starlette.requests import Request
 
+from ge_api import deps
 from ge_api.db.tables import UserCredential
 from ge_api.routers import judges
 from ge_core.models import job_env
@@ -393,13 +394,13 @@ async def test_judge_model_catalogs_shapes_sources_owners_and_selected_key(
         )
 
     monkeypatch.setattr(
-        judges,
+        deps,
         "get_sessionmaker",
         lambda: pytest.fail(
             "get_sessionmaker called when app.state.sessionmaker exists"
         ),
     )
-    monkeypatch.setattr(judges, "reprobe_stale_endpoints", fake_reprobe)
+    monkeypatch.setattr(deps, "reprobe_stale_endpoints", fake_reprobe)
     monkeypatch.setattr(
         judges,
         "list_credentials",
@@ -524,8 +525,8 @@ async def test_judge_model_catalogs_owner_platform_borrowed_and_disabled_paths(
         del sess, secrets, cfg, proxy, user_id, defer, transport, resolver
         reprobe_seen.append(sessions)
 
-    monkeypatch.setattr(judges, "get_sessionmaker", lambda: "fallback-maker")
-    monkeypatch.setattr(judges, "reprobe_stale_endpoints", record_reprobe)
+    monkeypatch.setattr(deps, "get_sessionmaker", lambda: "fallback-maker")
+    monkeypatch.setattr(deps, "reprobe_stale_endpoints", record_reprobe)
     monkeypatch.setattr(judges, "credential_scope", lambda provs, creds: "scope")
     monkeypatch.setattr(
         judges, "endpoint_catalog", lambda *a, **kw: _judge_async(_model_catalog(ci))

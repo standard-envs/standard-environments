@@ -32,7 +32,7 @@ from typing import Annotated, Final, cast
 from uuid import UUID
 
 import httpx
-from fastapi import Depends, HTTPException, Query, Request, status
+from fastapi import BackgroundTasks, Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import get_sessionmaker
@@ -41,6 +41,7 @@ from ge_api.performance import measure_stage, record_user
 from ge_api.services import blog_reviews, signed_tokens
 from ge_api.services.blog_drafts import DRAFT_ROLES
 from ge_api.services.cli_evidence_storage import build_private_evidence_storage
+from ge_api.services.endpoints import reprobe_stale_endpoints
 from ge_api.services.harness_registry_rows import (
     PostgresRegistrySnapshots,
     admitted_registry,
@@ -300,6 +301,28 @@ OptionalUser = Annotated[Principal | None, Depends(get_optional_user)]
 DbSession = Annotated[AsyncSession, Depends(get_session, scope="function")]
 Storage = Annotated[ObjectStorage, Depends(get_object_storage)]
 CoreServices = Annotated[Services, Depends(get_services)]
+
+
+async def reprobe_after_response(
+    principal: Principal,
+    session: AsyncSession,
+    services: Services,
+    request: Request,
+    background: BackgroundTasks,
+) -> None:
+    """Queue a re-probe of each of the caller's stale public endpoints to start after
+    the response, so the request never waits on a server; every route shares it."""
+    await reprobe_stale_endpoints(
+        session,
+        services.secrets,
+        services.settings,
+        services.litellm_proxy,
+        user_id=principal.user_id,
+        defer=background.add_task,
+        sessions=getattr(request.app.state, "sessionmaker", None) or get_sessionmaker(),
+        transport=getattr(request.app.state, "endpoint_transport", None),
+        resolver=getattr(request.app.state, "endpoint_resolver", None),
+    )
 
 
 def get_image_publisher(request: Request) -> ImagePublishStarter | None:

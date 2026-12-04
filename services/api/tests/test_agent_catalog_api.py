@@ -272,7 +272,7 @@ async def test_list_agents_freeze_versions_and_errors(monkeypatch) -> None:
         agents, "native_agent_definitions", lambda: (_named_agent("codex"),)
     )
     monkeypatch.setattr(agents, "harness_release", lambda name: object())
-    monkeypatch.setattr(agents, "get_sessionmaker", lambda: "default-maker")
+    monkeypatch.setattr(deps, "get_sessionmaker", lambda: "default-maker")
 
     seen_freeze: dict[str, object] = {}
 
@@ -311,7 +311,7 @@ async def test_list_agents_freeze_versions_and_errors(monkeypatch) -> None:
         return [_roster_entry("codex")]
 
     monkeypatch.setattr(agents, "freeze_harness_versions", fake_freeze)
-    monkeypatch.setattr(agents, "reprobe_stale_endpoints", fake_reprobe)
+    monkeypatch.setattr(deps, "reprobe_stale_endpoints", fake_reprobe)
     monkeypatch.setattr(agents, "may_spend_owner_keys", lambda p, s: False)
     monkeypatch.setattr(agents, "endpoint_catalog", fake_endpoint_catalog)
     monkeypatch.setattr(agents, "list_agent_roster", fake_roster)
@@ -422,7 +422,7 @@ async def test_the_reprobe_post_queues_only_the_callers_endpoints(monkeypatch) -
         del secrets, cfg, proxy, transport, resolver
         recorded.update(sess=sess, user_id=user_id, defer=defer, sessions=sessions)
 
-    monkeypatch.setattr(agents, "reprobe_stale_endpoints", fake_reprobe)
+    monkeypatch.setattr(deps, "reprobe_stale_endpoints", fake_reprobe)
     background = BackgroundTasks()
 
     answered = await agents.reprobe_endpoints(
@@ -497,7 +497,7 @@ def test_the_reprobe_route_needs_an_identity_and_no_name(
     app.dependency_overrides[deps.get_services] = lambda: services
     app.dependency_overrides[deps.get_session] = lambda: "db"
     monkeypatch.setattr(deps, "get_services", lambda request: services)
-    monkeypatch.setattr(agents, "reprobe_stale_endpoints", fake_reprobe)
+    monkeypatch.setattr(deps, "reprobe_stale_endpoints", fake_reprobe)
 
     response = TestClient(app).post("/agents/reprobe")
 
@@ -559,7 +559,7 @@ async def test_list_agents_gateway_models_paging_compact_and_defer(
         third = _roster_entry("nop", model_count=2)
         return [shared, second, third]
 
-    monkeypatch.setattr(agents, "reprobe_stale_endpoints", fake_reprobe)
+    monkeypatch.setattr(deps, "reprobe_stale_endpoints", fake_reprobe)
     monkeypatch.setattr(agents, "may_spend_owner_keys", lambda p, s: True)
     monkeypatch.setattr(
         agents, "gateway_providers", lambda: ("openrouter", "cheaperinference")
@@ -568,7 +568,7 @@ async def test_list_agents_gateway_models_paging_compact_and_defer(
     monkeypatch.setattr(agents, "endpoint_catalog", fake_endpoint_catalog)
     monkeypatch.setattr(agents, "list_agent_roster", fake_roster)
     monkeypatch.setattr(
-        agents,
+        deps,
         "get_sessionmaker",
         lambda: pytest.fail("get_sessionmaker called with app.state.sessionmaker set"),
     )
@@ -666,9 +666,9 @@ async def test_list_agents_skips_platform_gateway_when_gated_off(
         seen_kw.update(kwargs)
         return [_roster_entry("nop", model_count=0)]
 
-    monkeypatch.setattr(agents, "get_sessionmaker", lambda: "maker")
+    monkeypatch.setattr(deps, "get_sessionmaker", lambda: "maker")
     monkeypatch.setattr(
-        agents, "reprobe_stale_endpoints", lambda *a, **kw: _async_val(None)
+        deps, "reprobe_stale_endpoints", lambda *a, **kw: _async_val(None)
     )
     monkeypatch.setattr(agents, "may_spend_owner_keys", lambda p, s: owner_keys)
     monkeypatch.setattr(agents, "stored_gateway_models", no_stored)

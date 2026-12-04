@@ -8,7 +8,6 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, status
 
 from ge_api.adapters.harbor_roster import native_agent_definitions
-from ge_api.db.session import get_sessionmaker
 from ge_api.deps import (
     ApiConfig,
     CoreServices,
@@ -16,6 +15,7 @@ from ge_api.deps import (
     DbSession,
     HarnessRegistry,
     ModelCatalogs,
+    reprobe_after_response,
 )
 from ge_api.schemas import (
     AgentCatalogModelRead,
@@ -24,7 +24,7 @@ from ge_api.schemas import (
 )
 from ge_api.services.agent_catalog import list_agent_catalog
 from ge_api.services.agents import list_agent_roster
-from ge_api.services.endpoints import endpoint_catalog, reprobe_stale_endpoints
+from ge_api.services.endpoints import endpoint_catalog
 from ge_api.services.harness_releases import (
     UncatalogedHarnessVersion,
     freeze_harness_versions,
@@ -53,30 +53,6 @@ def agent_catalog(principal: CurrentUser) -> AgentCatalog:
     return list_agent_catalog()
 
 
-async def _reprobe_after_response(
-    principal: CurrentUser,
-    session: DbSession,
-    services: CoreServices,
-    request: Request,
-    background: BackgroundTasks,
-) -> None:
-    """Queue a re-probe of each of the caller's stale public endpoints to start after
-    the response, so the request never waits on a server."""
-    # The repo's one idiom for the app's maker (deps.get_session and eight routes).
-    sessions = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
-    await reprobe_stale_endpoints(
-        session,
-        services.secrets,
-        services.settings,
-        services.litellm_proxy,
-        user_id=principal.user_id,
-        defer=background.add_task,
-        sessions=sessions,
-        transport=getattr(request.app.state, "endpoint_transport", None),
-        resolver=getattr(request.app.state, "endpoint_resolver", None),
-    )
-
-
 @router.post(
     "/reprobe",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -91,7 +67,7 @@ async def reprobe_endpoints(
 ) -> None:
     """Sent once by a reader holding a `reprobe_due` verdict; each re-probe's commit
     re-marks the viewer, and the rebuild clears the flag."""
-    await _reprobe_after_response(principal, session, services, request, background)
+    await reprobe_after_response(principal, session, services, request, background)
 
 
 @router.get(
@@ -149,7 +125,7 @@ async def list_agents(
                 status.HTTP_422_UNPROCESSABLE_ENTITY,
                 f"{agent} has no release {version!r}",
             ) from exc
-    await _reprobe_after_response(principal, session, services, request, background)
+    await reprobe_after_response(principal, session, services, request, background)
     owner_keys_routes = may_spend_owner_keys(principal, services.settings)
     platform_gateway_models: list[CatalogModel] = []
     # Only the owner's platform route lists these rows; a plugin pick never does.
