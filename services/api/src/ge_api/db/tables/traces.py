@@ -121,6 +121,8 @@ class TraceLane(Base):
             name="parent_not_self",
         ),
         sa.CheckConstraint("depth >= 0", name="depth_nonnegative"),
+        # Trace conversion (STA-283) checks ancestry and derives depth.
+        # This row check enforces the lead or child shape.
         sa.CheckConstraint(
             "(parent_lane_id IS NULL AND depth = 0) OR "
             "(parent_lane_id IS NOT NULL AND depth > 0)",

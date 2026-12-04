@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -13,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import TraceFolder, TraceFolderShare, TraceGroup, TraceLane
 from ge_api.services.deleted_analysis_trees import remember_deleted_cas_roots
+from ge_api.services.transcript_projection import run_in_projection_slot
 from ge_api.services.trial_display import MAX_PLAYBACK_BYTES, playback_chunks
 from ge_core.layer_manifest import LayerEntry
 from ge_core.ports.identity import Principal
@@ -131,16 +133,22 @@ async def read_trace_lane_display(
         data = await read_entry(
             storage,
             LayerEntry(path="trajectory.json", digest=lane.atif_digest, size=size),
+            # The trace display contract reuses the established trial reader budget.
             cap=MAX_PLAYBACK_BYTES,
         )
-        document = json.loads(data)
-        if not isinstance(document, dict):
-            raise TraceNotFound
-        return playback_chunks(document, scrub)
+        return await run_in_projection_slot(partial(_trace_playback, data))
     except TooLarge as exc:
         raise TraceDisplayTooLarge from exc
     except (FileNotFoundError, CorruptObject, ValueError) as exc:
         raise TraceNotFound from exc
+
+
+def _trace_playback(data: bytes) -> tuple[dict[str, Any], list[dict[str, Any]], int]:
+    """Parse and mask verified trace bytes within the shared projection slot."""
+    document = json.loads(data)
+    if not isinstance(document, dict):
+        raise TraceNotFound
+    return playback_chunks(document, scrub)
 
 
 async def _owned_folder(

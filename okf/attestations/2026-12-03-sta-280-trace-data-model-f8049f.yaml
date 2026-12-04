@@ -68,3 +68,10 @@
   status: pass
   method: "Compared the ten generated trace operations with their OpenAPI methods and the note\u2019s kind and call-site rules."
   details: "Document the four API reads, six writes and empty web call-site lists from STA-280."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/agent4"
+  at: "2026-12-04T17:47:07.236986Z"
+  kind: reread
+  status: pass
+  method: "Read the trace data note against the lane model, router, trace display and transcript projection services. Checked the PostgreSQL lead index and mocked folder and playback paths."
+  details: "Records STA-283 ancestry ownership, the shared projection slot and HTTP 413. All 27 focused tests passed and six narrow regression substitutions failed as expected."

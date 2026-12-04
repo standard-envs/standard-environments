@@ -15,6 +15,7 @@ sources:
   - resource: "services/api/src/ge_api/services/deleted_analysis_trees.py"
 covers:
   - "services/api/tests/test_traces.py"
+  - "services/api/tests/test_trace_display_projection.py"
 ---
 
 # Uploaded trace data
@@ -25,6 +26,8 @@ groups and lanes it holds. `trace_groups` records the source, upload size, lane
 count and conversion status (`uploaded`, `converting`, `ready` or `failed`).
 `trace_lanes` holds the lead and its subagents. A parent link can reference only
 a lane in the same group. At most one lead per group has no parent and depth zero.
+Trace conversion (STA-283) owns cross-row ancestry and cycle validation and
+derives each child's depth from its parent when writing lanes.
 
 ## Routes and access
 
@@ -39,8 +42,9 @@ no write access.
 Group and folder responses omit all CAS digests. The display route opens only
 the stored ATIF, after authorizing the lane's folder. It uses the trial display's
 existing read and playback limits, verifies the content address, and masks
-credential shapes before fragmenting the steps. A lane without readable ATIF
-returns 404.
+credential shapes before fragmenting the steps. Parsing, masking and fragmentation
+run in the shared transcript projection slot after authorization and the verified
+read. A lane without readable ATIF returns 404. An oversized playback returns 413.
 
 ## Retention
 

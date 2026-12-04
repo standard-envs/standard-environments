@@ -14,7 +14,7 @@ from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.schema import CreateTable
+from sqlalchemy.schema import CreateIndex, CreateTable
 
 from ge_api.db.tables import (
     TraceFolder,
@@ -244,6 +244,35 @@ async def test_duplicate_folder_name_is_a_conflict(rename: bool) -> None:
     assert "uq_trace_folders_owner_id_name" not in refused.value.detail
 
 
+async def test_create_folder_sets_owner_and_name_before_flushing() -> None:
+    """A successful create persists the caller's private folder through flush."""
+    session = AsyncMock(spec=AsyncSession)
+
+    folder = await trace_service.create_trace_folder(session, SHAREE, "New folder")
+
+    session.add.assert_called_once_with(folder)
+    assert (folder.owner_id, folder.name) == (SHAREE.user_id, "New folder")
+    session.flush.assert_awaited_once_with()
+
+
+async def test_rename_folder_updates_the_owned_row_and_flushes() -> None:
+    """A successful rename changes the owner's row and flushes its new name."""
+    session = AsyncMock(spec=AsyncSession)
+    folder = _folder()
+    session.scalar.return_value = folder
+
+    renamed = await trace_service.rename_trace_folder(
+        session, OWNER, FOLDER_ID, "Renamed folder"
+    )
+
+    assert renamed is folder
+    assert (folder.owner_id, folder.name) == (OWNER.user_id, "Renamed folder")
+    lookup = session.scalar.await_args.args[0]
+    assert f"trace_folders.folder_id = '{FOLDER_ID}'" in _sql(lookup)
+    assert f"trace_folders.owner_id = '{OWNER.user_id}'" in _sql(lookup)
+    session.flush.assert_awaited_once_with()
+
+
 @pytest.mark.parametrize("delete_folder", [False, True])
 async def test_delete_records_cas_roots_before_the_database_cascade(
     delete_folder: bool,
@@ -354,6 +383,20 @@ async def test_display_refuses_oversized_atif_before_transfer() -> None:
     storage.get_prefix.assert_not_awaited()
 
 
+async def test_display_maps_oversized_atif_to_413() -> None:
+    """The display endpoint exposes the playback limit as an HTTP 413."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = _lane()
+    storage = AsyncMock(spec=ObjectStorage)
+    storage.stat.return_value = MAX_PLAYBACK_BYTES + 1
+
+    with pytest.raises(HTTPException) as refused:
+        await traces.get_trace_lane_display(OWNER, session, storage, LEAD_ID)
+
+    assert refused.value.status_code == 413
+    storage.get_prefix.assert_not_awaited()
+
+
 def test_folder_name_is_unique_per_owner_under_the_conflict_constraint() -> None:
     """The DDL preserves per-owner names and the constraint translated to 409."""
     ddl = _sql(CreateTable(cast(sa.Table, TraceFolder.__table__)))
@@ -366,6 +409,22 @@ def test_lane_parent_foreign_key_rejects_other_groups() -> None:
     assert (
         "FOREIGN KEY(group_id, parent_lane_id) "
         "REFERENCES trace_lanes (group_id, lane_id)" in ddl
+    )
+
+
+def test_only_one_parentless_lane_is_allowed_per_group() -> None:
+    """The actual model index is unique only for lanes without a parent."""
+    index = next(
+        index
+        for index in TraceLane.__table__.indexes
+        if index.name == "uq_trace_lanes_group_lead"
+    )
+
+    ddl = _sql(CreateIndex(index))
+    assert index.unique is True
+    assert (
+        ddl == "CREATE UNIQUE INDEX uq_trace_lanes_group_lead "
+        "ON trace_lanes (group_id) WHERE parent_lane_id IS NULL"
     )
 
 
