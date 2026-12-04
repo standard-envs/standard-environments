@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { BY_TASK, analysisContent, barsOf, byTaskPart, fixture, listing, measure, opened, section, settle, tile, values } from "./see-more-page.mjs";
 
 /** The term chip beginning with *text* under the tile. */
-const chip = (root, text) => [...section(root).querySelectorAll(".pairChips:not(.axisSwitch) .pairChip")].find(node => node.textContent.startsWith(text));
+const chip = (root, text) => [...section(root).querySelectorAll(".pairChips:not(.axisSwitch) .pairChip")].find(/** Whether *node* begins with *text*. */ node => node.textContent.startsWith(text));
 /** *numbers* least first. */
 const ascending = numbers => [...numbers].sort(/** Least first. */ (a, b) => a - b);
 /** Assert *actual* holds *expected*'s figures, least first, each within a rounding error. */
@@ -21,6 +21,15 @@ const drawn = (root, charts, title) => values(barsOf(root, charts, title).last.s
 function read(root, charts, title, button) {
   measure(root, button, title).click();
   return drawn(root, charts, title);
+}
+/** The figures *title*'s chart draws now, by the model, harness and reasoning of the bar each sits on. */
+const named = (root, charts, title) => Object.fromEntries(barsOf(root, charts, title).last.series[0].data.map(/** *bar*'s model and figure. */ bar => [`${bar.model}|${bar.harness}|${bar.reasoning}`, bar.value]));
+/** Model row *row* of *content*, as `named` keys it. */
+const who = (content, row) => `${content.models[row].model}|${content.models[row].harness}|${content.models[row].reasoning}`;
+/** Assert *actual*, figures by model, holds *expected*'s models and figures, each within a rounding error. */
+function closeBy(actual, expected, message) {
+  assert.deepEqual(Object.keys(actual).sort(), Object.keys(expected).sort(), `${message}: the models drawn`);
+  for (const [model, want] of Object.entries(expected)) assert.ok(Math.abs(actual[model] - want) <= 1e-9 * Math.max(1, Math.abs(want)), `${message}: ${model} draws ${actual[model]}, not ${want}`);
 }
 
 /** The tasks a term counts, one of them (d) not the term's. */
@@ -65,6 +74,17 @@ test("a picked term sends every See more figure to its tasks: sums for a round, 
   close(drawn(root, charts, "Score per $100"), [(0.9 / 3.5) * 100, (0.8 / 7) * 100, 6], "Score per $100");
 });
 
+test("each term figure sits on its own model", /** Fails if a figure is attached to another model than the one whose tasks it sums, takes the median of or divides. */ async () => {
+  const content = termContent();
+  const { root, charts } = await picked(content);
+  /** *figures* keyed by row number, as the same figures keyed by the row's model. */
+  const byRow = figures => Object.fromEntries(Object.entries(figures).map(/** Row *row*'s model and figure. */ ([row, figure]) => [who(content, Number(row)), figure]));
+  closeBy(named(root, charts, "Per round"), byRow({ 0: 3.5, 1: 7, 3: 10 }), "Per round Cost");
+  closeBy(named(root, charts, "Ranked"), byRow({ 0: 2000, 1: 4000, 3: 10000 }), "Ranked Input tokens");
+  closeBy(named(root, charts, "Wall time per trial"), byRow({ 0: 40, 1: 80, 3: 200 }), "Wall time per trial");
+  closeBy(named(root, charts, "Score per $100"), byRow({ 0: (0.9 / 3.5) * 100, 1: (0.8 / 7) * 100, 3: 6 }), "Score per $100");
+});
+
 test("a picked term asks for the parts its shown measures read, and All asks for By task's alone", /** Fails if opening asks for the term's parts, or a pick leaves one of the shown measures' parts unasked. */ async () => {
   const { root, more, view } = await opened(listing(undefined, termContent()));
   assert.deepEqual(new Set(more.asks), new Set(["input_tokens"]));
@@ -104,6 +124,24 @@ test("a switch to a measure whose part is pending empties the tile, so no bar sh
   view.setByTask("input_tokens", partOf("input_tokens"));
   close(drawn(root, charts, "Per round"), [7000, 14000, 20000], "the term's input tokens");
   assert.equal(per.querySelector(".barFrame").hidden, false);
+});
+
+test("a chart that cannot draw leaves its table under its own button, so a switch back keeps no other measure's table", /** Fails if a failed paint leaves the tile on the older measure, and Input tokens' table stays under Cost while Cost's part loads. */ async () => {
+  const { root, charts, view } = await opened(listing(undefined, termContent()));
+  chip(root, "Software").click();
+  view.setByTask("input_tokens", partOf("input_tokens"));
+  const per = tile(root, "Per round");
+  const error = console.error;
+  console.error = /** Keep the expected report quiet. */ () => {};
+  try {
+    charts.state.broken = true;
+    measure(root, "Input tokens", "Per round").click();
+    assert.equal(per.querySelectorAll("tbody tr").length, 3, "the table shows Input tokens' figures in place of the chart");
+    measure(root, "Cost", "Per round").click();
+  } finally {
+    console.error = error;
+  }
+  assert.equal(per.querySelectorAll("tbody tr").length, 0, "Input tokens' table does not stay under Cost");
 });
 
 test("a listing with no bytask parts hides the tiles a picked term would read, and All shows them again", /** Fails if a tile keeps the whole benchmark's figures under a term it cannot read, or All does not bring it back. */ async () => {
@@ -147,6 +185,7 @@ test("All brings the whole benchmark's figures back, and a term with no task lis
 test("By task lists only the picked term's tasks, with the names it showed before", /** Fails if the task list keeps tasks outside the term or relabels a task a term leaves one of. */ async () => {
   const { root, view } = await opened(listing(undefined, termContent()));
   view.setByTask("input_tokens", partOf("input_tokens"));
+  /** The labels of By task's task select. */
   const options = () => [...tile(root, BY_TASK).querySelectorAll(".taskSelect option")].map(/** *option*'s label. */ option => option.textContent);
   assert.equal(options().length, 4);
   chip(root, "Software").click();
@@ -162,15 +201,17 @@ test("a term holding every task draws the figures All draws, in every tile and b
   const total = (key, row) => stored.rounds.find(/** Whether *each* is *key*. */ each => each.key === key).total * (row + 1);
   /** The stored median of *key* on row *row*. */
   const median = (key, row) => stored.measures.find(/** Whether *each* is *key*. */ each => each.key === key).median * (row + 1);
+  /** The leaderboard figures of row *row*: its stored round totals. */
   const board = row => ({
     cost_per_round: total("cost_usd", row), input_tokens_per_round: total("input_tokens", row), cached_tokens_per_round: total("cached_tokens", row),
     output_tokens_per_round: total("output_tokens", row), tokens_per_round: total("input_tokens", row) + total("output_tokens", row),
   });
   const content = analysisContent();
   const keys = ["acme/x", "acme/y", "acme/z"];
+  /** Row *row*'s fixture score. */
   const scored = row => 0.5 + row / 40;
   Object.assign(content.domains[0], { tasks: 3, task_keys: keys, means: content.models.map(/** Model *row*'s mean, the board's. */ (_, row) => ({ mean: scored(row), scored: 3 })) });
-  const { root, charts, view } = await opened(listing(row => board(row), content));
+  const { root, charts, view } = await opened(listing(/** Row *row*'s leaderboard figures. */ row => board(row), content));
   const buttons = [["Per round", ["Cost", "Input tokens", "Cached tokens", "Output tokens", "Reasoning tokens", "Total tokens"]],
     ["Ranked", ["Input tokens", "Output tokens", "Cached tokens", "Reasoning tokens", "Cost"]], ["Wall time per trial", []], ["Score per $100", []]];
   /** Every figure each tile and button draws now. */

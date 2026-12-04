@@ -327,10 +327,11 @@ function barTile(doc: Document, title: string, measures: Measure[], pen: CanvasR
         bars.map(/** *bar* with its exact value as its cell. */ bar => ({ ...bar, cells: [measure.unit.exact(bar.value)] }))));
       // The chart shows before `paint` measures it, since a hidden box has no size to take.
       barFrame.hidden = !bars.length;
+      // Set before `paint`, so a chart that fails leaves `shown` on the measure whose table now stands in its place.
+      shown = bars.length ? measure : null;
       let failed = false;
       try {
         if (bars.length) paint(t, bars);
-        shown = bars.length ? measure : null;
       } catch (error) {
         console.error("The Analysis section cannot draw its further charts", error);
         failed = true;
