@@ -150,6 +150,14 @@ describe("familyTotals", () => {
       .toThrow("unparseable family outcome");
   });
 
+  it("holds a pass@1 ladder for a solved attempt with no scored reward", () => {
+    const { totals } = familyTotals([row(1, { outcomes: {
+      [TRIALS[0]]: { configuration: DIGEST, eligible: true, graded: false, solved: true, reward: null, grades: [] },
+    } })]);
+    expect(totals.get(`${TASK} ${DIGEST}`)).toMatchObject({ gradedCount: 0, successCount: 1 });
+    expect(totals.get(`${TASK} ${DIGEST}`)?.passAtK).toEqual({ "1": 1 });
+  });
+
   it("skips an ineligible outcome in the totals but keeps its grade count", () => {
     const { totals, gradeCounts } = familyTotals([row(1, { outcomes: {
       [TRIALS[0]]: { configuration: DIGEST, eligible: false, graded: true, solved: true, reward: 1, grades: ["a", "b"] },

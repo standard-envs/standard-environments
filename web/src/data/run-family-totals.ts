@@ -36,11 +36,14 @@ function eligibleKValues(maxK: number): number[] {
   return [...ks].sort((left, right) => left - right);
 }
 
-/** Harbor's ladder over one task's `graded` attempts with `successes` solved, pass@1 included. */
+/** Harbor's ladder over one task's attempts with `successes` solved, pass@1 included. */
 function binaryPassAtK(successes: number, graded: number): Record<string, number> {
-  if (graded === 0) return {};
-  const ks = [...new Set([1, ...eligibleKValues(graded), ...(graded >= 2 ? [graded] : [])])].sort((left, right) => left - right);
-  return Object.fromEntries(ks.map((k) => [String(k), passAtK(graded, successes, k)]));
+  // The server builds its sample list as successes then failures, so a solved trial without a
+  // score still holds an attempt: n is the larger count, as `[True]*c + [False]*(g-c)` is.
+  const attempts = Math.max(graded, successes);
+  if (attempts === 0) return {};
+  const ks = [...new Set([1, ...eligibleKValues(attempts), ...(attempts >= 2 ? [attempts] : [])])].sort((left, right) => left - right);
+  return Object.fromEntries(ks.map((k) => [String(k), passAtK(attempts, successes, k)]));
 }
 
 /** One trial's outcome as the reader sees it, with every grade the held keys open. */
@@ -85,7 +88,7 @@ function visibleRun(stored: ZeroRunRow, collected: Map<string, Collected>): Run 
 }
 
 /** A family's graded rows as runs, with the totals and grade counts its whole history folds to.
- *  It matches `run_totals._configuration_totals` in the API, which still serves the no-replica REST path. */
+ *  It matches `run_totals._configuration_totals` for the rows it gets; purged runs are not published. */
 export function familyTotals(rows: readonly ZeroRunRow[]): FamilyRuns {
   const runs: Run[] = [];
   const tallies = new Map<string, Tally>();

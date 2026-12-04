@@ -18,7 +18,7 @@ import { useZeroRunsByFamily } from "@/lib/zero-reads";
 
 const GRADED_RUN_PAGE_SIZE = 20;
 
-/** Expand one task's graded runs: read its family from Zero, and fall back to REST only when no replica will answer. */
+/** The page's task-expansion state: which tasks are open, the toggles, and each task's expansion row. */
 export function useGradedRunExpansion(
   userId: string, gradedTaskIds: readonly string[], visibleTaskIds: readonly string[],
   active = true,
@@ -121,6 +121,7 @@ export function TaskRunExpansion({
 }) {
   const viewport = useRef<HTMLDivElement>(null);
   const [loadAllRounds, setLoadAllRounds] = useState(false);
+  const warned = useRef<string | undefined>(undefined);
   const sentinel = useRef<HTMLDivElement>(null);
   const scrollKey = ["runs", "task-scroll", devUserId, taskId];
   const replica = useZeroRunsByFamily(family, active);
@@ -129,11 +130,17 @@ export function TaskRunExpansion({
     if (!Array.isArray(replica)) return undefined;
     try {
       return familyTotals(replica);
-    } catch (error) {
-      console.warn("A task family's rows could not be folded; reading REST.", error);
+    } catch {
       return null;
     }
   }, [replica]);
+  // A family this bundle cannot fold is logged once per family, outside render.
+  useEffect(() => {
+    if (folded === null && warned.current !== family) {
+      console.warn("A task family's rows could not be folded; reading REST.", family);
+      warned.current = family;
+    }
+  }, [folded, family]);
   const reading = replica === undefined || folded === null;
   const runs = useInfiniteQuery({
     queryKey: scrollKey,

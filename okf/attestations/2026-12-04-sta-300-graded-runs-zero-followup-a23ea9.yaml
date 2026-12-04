@@ -4,3 +4,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Dependency only: the diff edits two seeded guide texts (runs.json and custom-benchmarks.json) and names the note only through them; searched docs-authoring for runs, task expansions, graded runs and by-tasks and read no claim it makes. The note was not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent10/sta-300-graded-runs-zero"
+  at: "2026-12-04T01:18:45.870740Z"
+  kind: reread
+  status: pass
+  method: "Reread the Tasks-view paragraph after the follow-up review: added the sentence that a purged run is not published to the family, so its outcomes are not in the folded totals while REST's totals still count them on the fallback path; read runs.byFamily's purged filter and run_totals._configuration_totals. The rest of the note was not re-read."

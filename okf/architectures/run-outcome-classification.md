@@ -1601,7 +1601,8 @@ region, sized to its header and first four measured rows, with sticky column
 headers. A revoked grant shows `Graded runs unavailable.` and reads no REST, as
 the Runs list's revoked window does. A run whose stored row has not landed yet joins
 the family when it does, as every Zero run list waits for its row, and the expansion
-reads no REST for it. A fallback continuation shares requests of at most 125 tasks at
+reads no REST for it. A purged run is not published to the family, so its outcomes are
+not in these totals, while REST's totals still count them on the fallback path. A fallback continuation shares requests of at most 125 tasks at
 matching offsets, drained serially within the expanded view; loaded rows remain
 available when scrolling upward, and a failed continuation keeps those rows
 visible with a retry action. Refreshes retain the scroll viewport, and a
