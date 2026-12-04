@@ -77,7 +77,7 @@ from ge_core.source_token_channel import PullToken, SourceTokenChannel
 
 logger = logging.getLogger(__name__)
 
-_MODEL_ROUTE = TypeAdapter(ModelRoute)
+_MODEL_ROUTE: TypeAdapter[ModelRoute] = TypeAdapter(ModelRoute)
 _TERMINAL = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
 
 

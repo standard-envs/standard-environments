@@ -9,6 +9,8 @@
 # So everything is baked in here instead. A task's tests/ directory supplies only
 # its own criteria files, and verification runs offline against a pinned image.
 #
+# TAG 0.4.7 -- pydantic 2.14.0, the workspace lock's pin (STA-376); 0.4.6 stays as published
+#   until 0.4.7 is pushed by hand, and DEFAULT_VERIFIER_IMAGE moves with that push (STA-381).
 # TAG 0.4.6 -- each CLI judge from its digest-checked pinned_clis.toml artifact (asserted
 #   against JUDGE_MINIMUMS) and RewardKit holding them there; 0.4.5 stays as published.
 # TAG 0.4.5 -- ca-certificates from trixie-security (no emSign G3 root) and uv 0.13.5
@@ -117,7 +119,7 @@ RUN test -n "${REWARDKIT_WHEEL}" \
         # a range is a standing invitation to a hijacked patch release).
         "markitdown==0.1.7" \
         # ge-core runtime; local packages are installed --no-deps below
-        "pydantic==2.13.4" \
+        "pydantic==2.14.0" \
         "pydantic-settings==2.15.0" \
         "pyyaml==6.0.3" \
         # spreadsheets

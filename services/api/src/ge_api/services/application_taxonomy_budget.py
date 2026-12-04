@@ -25,7 +25,7 @@ from ge_core.task_taxonomy import (
 )
 from ge_core.taxonomy_evidence import taxonomy_evidence_digest
 
-_RESPONSE = TypeAdapter(ClassifierResponse)
+_RESPONSE: TypeAdapter[ClassifierResponse] = TypeAdapter(ClassifierResponse)
 
 
 class TaxonomyBudgetExhausted(RuntimeError):

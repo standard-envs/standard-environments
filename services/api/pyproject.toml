@@ -11,7 +11,7 @@ dependencies = [
     # anthropic-usage is the Agent SDK this service's usage check imports.
     # langgraph-runner is what a LangGraph plugin's graph imports in the plugin-run image.
     "ge-core[anthropic-usage,langgraph-runner]",
-    "fastapi==0.141.1",
+    "fastapi==0.162.0",
     "uvicorn[standard]==0.52.3",
     "sqlalchemy[asyncio]==2.0.52",
     "asyncpg==0.31.0",
@@ -19,8 +19,7 @@ dependencies = [
     "cloud-sql-python-connector==1.22.0",
     "alembic==1.19.1",
     "duckdb==1.5.5",
-    "pydantic==2.13.4; python_version < '3.15'",
-    "pydantic==2.14.0; python_version >= '3.15'",
+    "pydantic==2.14.0",
     "pydantic-settings==2.15.0",
     "python-multipart==0.0.32",
     # gitignore matching, so our bundle digest applies the same file filter
