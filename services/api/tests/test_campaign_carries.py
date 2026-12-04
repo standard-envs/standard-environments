@@ -18,16 +18,21 @@ from sqlalchemy.dialects import postgresql
 # helpers, so these follow that idiom (CLAUDE.md Code 1).
 from test_campaign_claims import join
 
-from ge_api.db.tables import Campaign, RunGroup, Trial, TrialOutcome, User
+from ge_api.db.tables import Campaign, CampaignTask, RunGroup, Trial, TrialOutcome, User
 from ge_api.schemas import CampaignJoinRead
 from ge_api.services import (
     campaigns,
     custom_benchmarks,
     score_projection,
 )
-from ge_api.services.campaign_cells import contributor_ref
+from ge_api.services.campaign_cells import (
+    CARRIED_GRADE_COLUMNS,
+    contributor_ref,
+    lost_carries,
+)
 from ge_api.services.campaign_source import CampaignSource
 from ge_api.services.evaluation_config import judge_identity
+from ge_api.services.visibility import carried_trial_clause
 from ge_core.harbor.harness_releases import UNPINNED_VERSION
 
 NOW = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
@@ -217,6 +222,53 @@ async def test_a_carry_reads_its_own_release_or_any_when_unpinned(
     sql = str(releases.compile(dialect=postgresql.dialect(), compile_kwargs=inline))
     recorded = "(trials.evaluation_config ->> 'harness_version')"
     assert sql == f"({any_release} OR {recorded} = '{version}')"
+
+
+async def test_a_carry_reads_only_trials_a_tile_may_rest_on() -> None:
+    """A carry never admits an owner-only trial, and weighs an earlier task version
+    against the campaign's own Community benchmark."""
+    task, benchmark = uuid4(), uuid4()
+    session = Reads({MEMBERS: [[(task, 0, "alpha")]], OUTCOMES: [[]]})
+    source = CampaignSource(custom_benchmark_id=benchmark)
+
+    await campaigns._carry_rows(
+        session, uuid4(), source, [(task, uuid4())], "codex", "0.156.0", {}, JUDGE
+    )
+
+    where = session.asked[OUTCOMES][0].whereclause
+    (readable,) = (c for c in where.clauses if benchmark in bound(c))
+    sql = str(readable.compile(dialect=postgresql.dialect()))
+    assert "trials.owner_only IS false" in sql
+
+
+INLINE = {"literal_binds": True}
+OPEN = sa.select(CampaignTask.campaign_id, CampaignTask.task_id).subquery()
+GRADE = {column.name: column.element for column in CARRIED_GRADE_COLUMNS}
+
+
+def inline(clause: Any) -> str:
+    """*clause* as Postgres SQL with its values written in, so one predicate reads the
+    same in every statement that uses it."""
+    return str(clause.compile(dialect=postgresql.dialect(), compile_kwargs=INLINE))
+
+
+@pytest.mark.parametrize(
+    "where",
+    [
+        pytest.param(
+            lambda: campaigns._outside_score_reads(OPEN)[0].whereclause, id="own"
+        ),
+        pytest.param(
+            lambda: campaigns._outside_score_reads(OPEN)[1].whereclause, id="fork"
+        ),
+        pytest.param(lambda: lost_carries().whereclause, id="lost"),
+        pytest.param(lambda: GRADE["graded_readable"], id="graded"),
+    ],
+)
+def test_each_carry_read_weighs_its_trial_by_the_carried_trial_rule(where: Any) -> None:
+    """Each other carry read, an outside score, a lost-carry check and a follow's grade,
+    weighs its trial by `carried_trial_clause` on the campaign's own benchmark."""
+    assert inline(carried_trial_clause(Campaign.custom_benchmark_id)) in inline(where())
 
 
 async def test_a_carry_with_no_covered_task_reads_nothing() -> None:
