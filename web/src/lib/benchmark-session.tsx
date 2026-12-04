@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { hashKey, useQueryClient, type Query, type QueryClient } from "@tanstack/react-query";
 import { useIdentity } from "@/lib/identity";
 import { getSnapshot } from "@/lib/identity-store";
+import { accessFailure } from "@/lib/benchmark-query";
 
 const SessionStatus = createContext<"ready" | "identity-changed">("ready");
 
@@ -29,17 +30,12 @@ function sharedBenchmarkKey(key: readonly unknown[]) {
 /** Apply the shared-read test to a query-cache entry. */
 function sharedBenchmarkQuery(query: Query) { return sharedBenchmarkKey(query.queryKey); }
 
-/** A refused or missing benchmark can no longer show its cached answer. */
-export function accessFailure(error: unknown): boolean {
-  return !!error && typeof error === "object" && "status" in error && [401, 403, 404].includes(Number(error.status));
-}
-
-/** The private benchmark a missing detail or member read belongs to. */
+/** The private benchmark a missing detail, member or comparison-group read belongs to. */
 function missingBenchmark(key: readonly unknown[]): readonly unknown[] | undefined {
   if (key[0] !== "custom-benchmarks") return undefined;
   const detail = key.length === 3 && key[2] !== "list" && key[2] !== "shared";
-  const persistent = key[3] === "leaderboard" && !key.includes("model-groups") && !key.includes("settings");
-  return detail || (key.length >= 4 && !persistent) ? key.slice(0, 3) : undefined;
+  const onlyThisRead = key[3] === "leaderboard" && !key.includes("groups") && !key.includes("groups-summary") && !key.includes("model-groups") && !key.includes("settings");
+  return detail || (key.length >= 4 && !onlyThisRead) ? key.slice(0, 3) : undefined;
 }
 
 /** Cancel and remove benchmark results for the current account. */
@@ -111,10 +107,15 @@ export function BenchmarkSession({ children }: { children: ReactNode }) {
       const affected = (query: Query) => benchmarkQuery(query) && (missingPrefix
         ? hashKey(query.queryKey.slice(0, missingPrefix.length)) === hashKey(missingPrefix)
         : missingQuery === undefined || query.queryHash === missingQuery);
+      /** Drop the affected rows now, then again after cancellation reverts its snapshot. */
+      const clear = () => {
+        for (const query of client.getQueryCache().findAll({ predicate: affected })) {
+          query.setState({ data: undefined, dataUpdatedAt: 0, status: "error", error: query.state.error ?? Object.assign(new Error(missingQuery ? "Benchmark result no longer exists. Refresh to check availability." : "Benchmark access changed. Refresh to check access."), { status: missingQuery ? 404 : 401, purged: true }) });
+        }
+      };
+      clear();
       await client.cancelQueries({ predicate: affected });
-      for (const query of client.getQueryCache().findAll({ predicate: affected })) {
-        query.setState({ data: undefined, dataUpdatedAt: 0, status: "error", error: query.state.error ?? Object.assign(new Error(missingQuery ? "Benchmark result no longer exists. Refresh to check availability." : "Benchmark access changed. Refresh to check access."), { status: missingQuery ? 404 : 401, purged: true }) });
-      }
+      clear();
     };
     const unsubscribe = client.getQueryCache().subscribe((event) => {
       if (event.type !== "updated" || event.action.type !== "error" || !benchmarkQuery(event.query) || !accessFailure(event.action.error)) return;

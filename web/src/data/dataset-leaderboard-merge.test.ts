@@ -18,26 +18,26 @@ function progress(building: boolean, dataUpdatedAt: number, extra: { isError?: b
 
 it("ignores a building progress read that started before the completed read", /** A reversed response cannot win over the newer read. */ () => {
   const page = completed(false);
-  expect(mergeLeaderboardSections(page, progress(true, 10), true, 100, 5, 4)).toBe(page);
+  expect(mergeLeaderboardSections(page, progress(true, 10), true, 100, { completed: 5, progress: 4 })).toBe(page);
 });
 
 it("keeps a building progress read that started after the completed read", /** The newer read still tells the page it is building. */ () => {
-  const merged = mergeLeaderboardSections(completed(false), progress(true, 10), true, 100, 4, 5);
+  const merged = mergeLeaderboardSections(completed(false), progress(true, 10), true, 100, { completed: 4, progress: 5 });
   expect(merged).toMatchObject({ building: true, items: [], total: 0 });
 });
 
 it("gives an equal start and timestamp to completed", /** Equal evidence never lets stale Building state win. */ () => {
   const page = completed(false);
-  expect(mergeLeaderboardSections(page, progress(true, 100), true, 100, 5, 5)).toBe(page);
+  expect(mergeLeaderboardSections(page, progress(true, 100), true, 100, { completed: 5, progress: 5 })).toBe(page);
 });
 
 it("keeps a completed Building page whatever progress says", /** The completed section is the authority while it is building. */ () => {
   const page = completed(true);
-  expect(mergeLeaderboardSections(page, progress(false, 200), true, 100, 4, 5)).toBe(page);
+  expect(mergeLeaderboardSections(page, progress(false, 200), true, 100, { completed: 4, progress: 5 })).toBe(page);
 });
 
 it("ignores error and placeholder progress answers", /** A failed or held progress read cannot blank a ready page. */ () => {
   const page = completed(false);
-  expect(mergeLeaderboardSections(page, progress(true, 200, { isError: true }), true, 100, 4, 5)).toBe(page);
-  expect(mergeLeaderboardSections(page, progress(true, 200, { isPlaceholderData: true }), true, 100, 4, 5)).toBe(page);
+  expect(mergeLeaderboardSections(page, progress(true, 200, { isError: true }), true, 100, { completed: 4, progress: 5 })).toBe(page);
+  expect(mergeLeaderboardSections(page, progress(true, 200, { isPlaceholderData: true }), true, 100, { completed: 4, progress: 5 })).toBe(page);
 });
