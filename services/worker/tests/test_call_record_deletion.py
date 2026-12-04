@@ -363,7 +363,7 @@ async def test_failed_storage_delete_does_not_mark_request_complete() -> None:
 
 def test_call_records_bucket_comes_from_subscription_project() -> None:
     """The subscription and bucket are created together in the gateway project."""
-    from ge_worker.call_record_deletion import bucket_name_for_subscription
+    from ge_worker.call_record_config import bucket_name_for_subscription
 
     assert (
         bucket_name_for_subscription("projects/project-a/subscriptions/calls-prod")
@@ -1058,7 +1058,7 @@ async def test_current_user_rejects_missing_identity(
 
 def test_explicit_bucket_allows_cleanup_without_a_subscription() -> None:
     """An installation may name its bucket when event indexing is disabled."""
-    from ge_worker.call_record_deletion import bucket_name_for_subscription
+    from ge_worker.call_record_config import bucket_name_for_subscription
 
     assert (
         bucket_name_for_subscription(None, "project-a-gateway-calls")

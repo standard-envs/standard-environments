@@ -48,6 +48,8 @@ _RETRY_SECONDS = 5.0
 _LIVE_JOB = (RunStatus.PENDING, RunStatus.RUNNING)
 #: Skill2Env names its jobs `ge-s2e-<32 hex>-<phase>` (`gcp_runner._batch_name`).
 _S2E_PREFIX = "ge-s2e-"
+#: Payload errors the parsers treat as permanent; anything else is a bug to retry.
+_PERMANENT_PARSE_ERRORS = (ValueError, KeyError, TypeError, UnicodeDecodeError)
 
 
 @dataclass(frozen=True)
@@ -524,7 +526,8 @@ class EventConsumer:
         for message in batch:
             try:
                 name = route.parse(message)
-            except Exception as exc:  # noqa: BLE001 -- redelivery fails the same way
+            except _PERMANENT_PARSE_ERRORS as exc:
+                # A malformed payload is permanent; a parser bug must retry.
                 logger.warning("%s event unparseable: %s", route.name, scrub(str(exc)))
                 continue
             if name is not None:

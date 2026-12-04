@@ -304,6 +304,35 @@ async def _plugin_run(  # noqa: ANN202
         return row.analysis_id
 
 
+async def test_an_unexpected_parser_error_leaves_the_batch_unacked() -> None:
+    """A parser bug is not a malformed payload: the batch is retried, not dropped."""
+    route = SimpleNamespace(
+        name="batch",
+        skips_are_normal=False,
+        parse=lambda message: (_ for _ in ()).throw(AttributeError("parser bug")),
+    )
+    subscription = FakeSubscription()
+    consumer = EventConsumer(None, DEPLOYMENT, Waker(), [])
+    with pytest.raises(AttributeError):
+        await consumer.handle(route, subscription, [Received("ack-1", {}, b"{}")])
+    assert subscription.acked == []
+    assert subscription.nacked == []
+
+
+async def test_a_malformed_payload_is_skipped_and_the_batch_acked() -> None:
+    """A ValueError is a permanent payload problem: skip that message, ack the batch."""
+    route = SimpleNamespace(
+        name="batch",
+        skips_are_normal=False,
+        parse=lambda message: (_ for _ in ()).throw(ValueError("bad payload")),
+    )
+    subscription = FakeSubscription()
+    consumer = EventConsumer(None, DEPLOYMENT, Waker(), [])
+    await consumer.handle(route, subscription, [Received("ack-1", {}, b"{}")])
+    assert subscription.acked == ["ack-1"]
+    assert subscription.nacked == []
+
+
 # -- the reconcile backstop --------------------------------------------------------
 
 

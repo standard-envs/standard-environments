@@ -220,7 +220,7 @@ class WorkerSettings(BaseSettings):
         """Expiry deletes from the call-record bucket, so retention must name one."""
         if self.gateway_calls_retention_days is None:
             return self
-        from ge_worker.call_record_deletion import bucket_name_for_subscription
+        from ge_worker.call_record_config import bucket_name_for_subscription
 
         if (
             bucket_name_for_subscription(

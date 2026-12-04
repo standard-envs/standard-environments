@@ -30,20 +30,9 @@ from ge_api.services.se_key_access import (
 )
 from ge_api.services.worker_wakes import wait_for_change, worker_wakes
 from ge_core.scrubber import scrub
+from ge_worker.call_record_config import bucket_name_for_subscription
 
 logger = logging.getLogger(__name__)
-
-
-def bucket_name_for_subscription(
-    subscription: str | None, explicit_bucket: str | None = None
-) -> str | None:
-    """The bucket and its subscription share the gateway Terraform project."""
-    if explicit_bucket:
-        return explicit_bucket
-    parts = (subscription or "").split("/")
-    if len(parts) != 4 or parts[0] != "projects" or parts[2] != "subscriptions":
-        return None
-    return f"{parts[1]}-gateway-calls" if parts[1] and parts[3] else None
 
 
 def delete_owner_objects(
@@ -337,10 +326,10 @@ def tombstoned_owners() -> sa.Select[tuple[str]]:
 
 def tombstones_requiring_recovery() -> sa.Select[tuple[str]]:
     """Recover an unasked tombstone or an indexed record left after deletion."""
-    # Review (pre-push), shown invalid: an account pass deletes each object its user_id
-    # metadata assigns to the owner, then its row, and the insert refuses a tombstoned
-    # owner. A later upload's finalize notice requeues the pass; without notices, the
-    # planned bucket lifecycle rule removes it, as this reconcile never lists storage.
+    # An account pass deletes each object its user_id metadata assigns to the owner,
+    # then its row, and the insert refuses a tombstoned owner. A later upload's finalize
+    # notice requeues the pass; with no notice and no lifecycle rule, an unindexed
+    # object stays until an operator removes it, as this never lists storage.
     request = sa.exists().where(GatewayCallDeletion.user_id == Identity.user_id)
     completed = sa.exists().where(
         GatewayCallDeletion.user_id == Identity.user_id,
