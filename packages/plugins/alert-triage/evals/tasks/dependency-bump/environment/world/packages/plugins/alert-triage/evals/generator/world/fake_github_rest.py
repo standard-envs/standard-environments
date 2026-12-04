@@ -74,7 +74,9 @@ class GithubRest:
         self._git = git
         self._rounds = Rounds(self._pulls, self._users, clock)
         reviewer = Reviewer(self._pulls, clock, self._comment) if reviews else None
-        self._gh = Gh(self._pulls, self._users, repos, git, clock, self._rounds, reviewer) if git else None
+        self._gh = (
+            Gh(self._pulls, self._users, repos, git, clock, self._rounds, self._comment, reviewer) if git else None
+        )
 
     def open_pull(
         self,

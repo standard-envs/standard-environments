@@ -18,6 +18,8 @@ Call, Log = world_module("exchange").Call, world_module("exchange").Log
 GithubRest = world_module("fake_github_rest").GithubRest
 Router = world_module("server").Router
 
+pytestmark = pytest.mark.usefixtures("github_schema")
+
 REPO = "davidbzyk/general-environments"
 OWNER = "gho_eval" + "1" * 28
 HEAD = "bot/aikido-52083655"
@@ -186,11 +188,10 @@ def test_a_closed_pull_request_keeps_its_merge_test_and_a_merged_one_reads_unkno
 
 
 @pytest.mark.parametrize(
-    ("variables", "refused"),
-    [({}, "BAD_VARIABLE"), ({"owner": "davidbzyk", "name": "general-environments", "number": 1}, "undefinedField")],
+    "variables", [{}, {"owner": "davidbzyk", "name": "general-environments", "number": 1}], ids=["none", "the-gates"]
 )
-def test_an_unnamed_query_that_is_not_the_gate_read_is_refused_not_guessed(tmp_path, variables, refused):
-    """Another unnamed query gets an error and none of what it asked for, with or without the gate's variables."""
+def test_an_unnamed_query_that_is_not_the_gate_read_is_run_against_the_schema(tmp_path, variables):
+    """Another unnamed query runs as GitHub would run it: the world holds no rate limit and GitHub's schema lets one
+    be null, so it is answered null, with or without the gate's variables, which it does not use."""
     _, router = _world(tmp_path)
-    answer = _ask(router, "{ rateLimit { remaining } }", variables)
-    assert answer["errors"][0]["type"] == refused and "rateLimit" not in (answer.get("data") or {})
+    assert _ask(router, "{ rateLimit { remaining } }", variables) == {"data": {"rateLimit": None}}

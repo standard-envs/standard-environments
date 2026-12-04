@@ -23,6 +23,14 @@ def no_pin_copy(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(world_module("world"), "pinned", lambda *_: {})
 
 
+@pytest.fixture(scope="session")
+def github_schema() -> None:
+    """GitHub's GraphQL schema, built once a run before the first test that sends the `gh` fake a document."""
+    from at_support import world_module
+
+    world_module("fake_github_gh").schema()
+
+
 @pytest.fixture
 def run_dir(tmp_path: Path) -> Path:
     """A folder for one run's files."""

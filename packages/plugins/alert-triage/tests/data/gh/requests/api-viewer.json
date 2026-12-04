@@ -1,0 +1,11 @@
+{
+ "recorded": "2026-12-04, gh 2.103.3 GH_DEBUG=api against the eval world (STA-386); request bodies only",
+ "command": "gh api graphql -f query='query { viewer { login } }'",
+ "requests": [
+  {
+   "method": "POST",
+   "path": "/graphql",
+   "query": "query { viewer { login } }"
+  }
+ ]
+}

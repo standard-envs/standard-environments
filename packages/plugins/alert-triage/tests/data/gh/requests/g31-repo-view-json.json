@@ -1,0 +1,15 @@
+{
+ "recorded": "2026-12-04, gh 2.103.3 GH_DEBUG=api against the eval world (STA-386); request bodies only",
+ "command": "gh repo view --json name,defaultBranchRef,visibility,url",
+ "requests": [
+  {
+   "method": "POST",
+   "path": "/graphql",
+   "query": "query RepositoryInfo($owner: String!, $name: String!) {\n    repository(owner: $owner, name: $name) {name,defaultBranchRef{name},visibility,url}\n  }",
+   "variables": {
+    "name": "general-environments",
+    "owner": "davidbzyk"
+   }
+  }
+ ]
+}

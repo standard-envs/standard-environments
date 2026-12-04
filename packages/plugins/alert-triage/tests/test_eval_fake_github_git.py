@@ -877,3 +877,41 @@ def test_the_fake_will_not_start_on_a_git_that_ignores_its_settings(world, monke
         build()
     monkeypatch.setattr(module, "git_version", lambda: (2, 31))
     build()
+
+
+#: What git 2.54 printed on 2026-12-04 for a branch that renamed `old.txt` with one line changed, added, deleted
+#: and modified a file and changed a binary one, while `main` added a file after the branch left it.
+PRINTED = {
+    "--name-status": "M\x00README.md\x00A\x00added.txt\x00D\x00gone.txt\x00M\x00logo.bin\x00"
+    "R087\x00old.txt\x00new.txt\x00",
+    "--numstat": "1\t1\tREADME.md\x002\t0\tadded.txt\x000\t1\tgone.txt\x00-\t-\tlogo.bin\x00"
+    "1\t1\t\x00old.txt\x00new.txt\x00",
+}
+
+
+def test_a_branchs_changes_are_counted_from_where_it_left_main_with_renames_and_binary_files(monkeypatch):
+    """What a pull request's files show, read from git's own output: a rename under its new name, and a binary file
+    with no lines, each counted from where the head left the base (`base...head`)."""
+    fake, asked = GithubGit.__new__(GithubGit), list[tuple[str, ...]]()
+
+    def read(repo: str, *args: str) -> str:
+        """git's recorded output for the command `changes` runs."""
+        asked.append((repo, *args))
+        return PRINTED[args[1]]
+
+    monkeypatch.setattr(fake, "_read", read)
+
+    changed = fake.changes(REPO, "a" * 40, "b" * 40)
+
+    span = f"{'a' * 40}...{'b' * 40}"
+    assert asked == [
+        (REPO, "diff", "--name-status", "-z", "-M", span, "--"),
+        (REPO, "diff", "--numstat", "-z", "-M", span, "--"),
+    ]
+    assert changed == [
+        {"path": "README.md", "additions": 1, "deletions": 1, "changeType": "MODIFIED"},
+        {"path": "added.txt", "additions": 2, "deletions": 0, "changeType": "ADDED"},
+        {"path": "gone.txt", "additions": 0, "deletions": 1, "changeType": "DELETED"},
+        {"path": "logo.bin", "additions": 0, "deletions": 0, "changeType": "MODIFIED"},
+        {"path": "new.txt", "additions": 1, "deletions": 1, "changeType": "RENAMED"},
+    ]

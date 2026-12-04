@@ -1,0 +1,49 @@
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/sta-386-gh-graphql-schema"
+  at: "2026-12-04T22:36:22.329924Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because pyproject.toml and uv.lock changed: the dev group gains graphql-core==3.3.2 (no dependencies), and the lock adds only that package. Searched each note for graphql, dependency-groups and --group: only pants-pilot.md line 53 names [dependency-groups], about how Pants reads the table, which one more entry does not change. The notes were not re-read whole."
+  details: "STA-386 adds graphql-core 3.3.2 to the dev dependency group for the eval world's gh fake; nothing these notes state changed."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/sta-386-gh-graphql-schema"
+  at: "2026-12-04T22:36:22.329924Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because pyproject.toml and uv.lock changed: the dev group gains graphql-core==3.3.2 (no dependencies), and the lock adds only that package. Searched each note for graphql, dependency-groups and --group: only pants-pilot.md line 53 names [dependency-groups], about how Pants reads the table, which one more entry does not change. The notes were not re-read whole."
+  details: "STA-386 adds graphql-core 3.3.2 to the dev dependency group for the eval world's gh fake; nothing these notes state changed."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/sta-386-gh-graphql-schema"
+  at: "2026-12-04T22:36:22.329924Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because pyproject.toml and uv.lock changed: the dev group gains graphql-core==3.3.2 (no dependencies), and the lock adds only that package. Searched each note for graphql, dependency-groups and --group: only pants-pilot.md line 53 names [dependency-groups], about how Pants reads the table, which one more entry does not change. The notes were not re-read whole."
+  details: "STA-386 adds graphql-core 3.3.2 to the dev dependency group for the eval world's gh fake; nothing these notes state changed."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/sta-386-gh-graphql-schema"
+  at: "2026-12-04T22:36:22.329924Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because pyproject.toml and uv.lock changed: the dev group gains graphql-core==3.3.2 (no dependencies), and the lock adds only that package. Searched each note for graphql, dependency-groups and --group: only pants-pilot.md line 53 names [dependency-groups], about how Pants reads the table, which one more entry does not change. The notes were not re-read whole."
+  details: "STA-386 adds graphql-core 3.3.2 to the dev dependency group for the eval world's gh fake; nothing these notes state changed."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/sta-386-gh-graphql-schema"
+  at: "2026-12-04T22:36:22.329924Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because pyproject.toml and uv.lock changed: the dev group gains graphql-core==3.3.2 (no dependencies), and the lock adds only that package. Searched each note for graphql, dependency-groups and --group: only pants-pilot.md line 53 names [dependency-groups], about how Pants reads the table, which one more entry does not change. The notes were not re-read whole."
+  details: "STA-386 adds graphql-core 3.3.2 to the dev dependency group for the eval world's gh fake; nothing these notes state changed."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/sta-386-gh-graphql-schema"
+  at: "2026-12-04T22:36:22.329924Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because pyproject.toml and uv.lock changed: the dev group gains graphql-core==3.3.2 (no dependencies), and the lock adds only that package. Searched each note for graphql, dependency-groups and --group: only pants-pilot.md line 53 names [dependency-groups], about how Pants reads the table, which one more entry does not change. The notes were not re-read whole."
+  details: "STA-386 adds graphql-core 3.3.2 to the dev dependency group for the eval world's gh fake; nothing these notes state changed."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/sta-386-gh-graphql-schema"
+  at: "2026-12-04T22:36:22.329924Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because pyproject.toml and uv.lock changed: the dev group gains graphql-core==3.3.2 (no dependencies), and the lock adds only that package. Searched each note for graphql, dependency-groups and --group: only pants-pilot.md line 53 names [dependency-groups], about how Pants reads the table, which one more entry does not change. The notes were not re-read whole."
+  details: "STA-386 adds graphql-core 3.3.2 to the dev dependency group for the eval world's gh fake; nothing these notes state changed."

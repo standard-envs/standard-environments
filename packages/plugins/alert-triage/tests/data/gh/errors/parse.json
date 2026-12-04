@@ -1,0 +1,21 @@
+{
+ "recorded": "2026-12-04, gh 2.103.3 api graphql --input against github.com, signed in, read-only",
+ "method": "POST",
+ "url": "https://api.github.com/graphql",
+ "status": 200,
+ "query": "query {",
+ "variables": {},
+ "answer": {
+  "errors": [
+   {
+    "message": "Expected NAME, actual: (none) (\"\") at [1, 7]",
+    "locations": [
+     {
+      "line": 1,
+      "column": 7
+     }
+    ]
+   }
+  ]
+ }
+}

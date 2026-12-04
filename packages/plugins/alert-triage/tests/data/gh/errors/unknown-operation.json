@@ -1,0 +1,16 @@
+{
+ "recorded": "2026-12-04, gh 2.103.3 api graphql --input against github.com, signed in, read-only",
+ "method": "POST",
+ "url": "https://api.github.com/graphql",
+ "status": 200,
+ "query": "query One { viewer { login } }",
+ "variables": {},
+ "operationName": "Two",
+ "answer": {
+  "errors": [
+   {
+    "message": "No operation named \"Two\""
+   }
+  ]
+ }
+}

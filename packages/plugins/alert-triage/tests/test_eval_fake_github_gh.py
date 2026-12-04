@@ -21,6 +21,8 @@ Call, Log = world_module("exchange").Call, world_module("exchange").Log
 GithubRest = world_module("fake_github_rest").GithubRest
 GithubGit = world_module("fake_github_git").GithubGit
 
+pytestmark = pytest.mark.usefixtures("github_schema")
+
 REPO = "davidbzyk/general-environments"
 OWNER = "gho_eval" + "1" * 28
 STRANGER = "gho_eval" + "2" * 28
@@ -319,19 +321,18 @@ def test_who_may_ask_and_what_they_see(world):
 
 
 def test_a_query_the_fake_cannot_answer_says_so_and_is_logged(world):
-    """An operation it does not know, a field it does not hold and a query it cannot read are errors, not guesses."""
+    """A field GitHub has not, a non-null value the world never held and a query nobody can read are errors, not
+    guesses; the value the world lacks refuses the whole answer."""
     world.fake.open_pull(REPO, 1855, head=BASE, title="t")
     by_number = recorded("view-head")
-    unknown = world.ask("query Viewer { viewer { login } }", {})
-    field = world.ask(by_number["query"].replace("headRefOid", "reviewDecision"), by_number["variables"])
+    missing = world.ask(by_number["query"].replace("headRefOid", "notAField"), by_number["variables"])
+    unheld = world.ask(by_number["query"].replace("headRefOid", "bodyHTML"), by_number["variables"])
     broken = world.ask("query PullRequestByNumber { repository {", {})
 
-    assert [answer["errors"][0]["type"] for answer in (unknown, field, broken)] == [
-        "NOT_FOUND",
-        "undefinedField",
-        "PARSE",
-    ]
-    assert [line["refused"] for line in world.logged()] == ["NOT_FOUND", "undefinedField", "PARSE"]
+    assert missing["errors"][0]["extensions"]["code"] == "undefinedField" and "data" not in missing
+    assert (unheld["data"], unheld["errors"][0]["type"]) == (None, "UNHELD")
+    assert broken["errors"][0]["message"].startswith("Expected NAME") and "data" not in broken
+    assert [line["refused"] for line in world.logged()] == ["undefinedField", "UNHELD", "PARSE"]
 
 
 def test_gh_auth_status_gets_the_front_page_and_the_scopes(world):
@@ -346,14 +347,15 @@ def test_gh_auth_status_gets_the_front_page_and_the_scopes(world):
 
 
 def test_a_create_the_fake_cannot_answer_opens_nothing(world):
-    """A mutation that selects a field the fake does not hold is an error and leaves the table as it was."""
+    """A create that selects a non-null field the world holds no value for is refused whole and opens nothing."""
     repository = world.replay("repository-info")["data"]["repository"]["id"]
     call = recorded("create-pull-request")
     sent = call["variables"]["input"] | {"repositoryId": repository}
 
-    refused = world.ask(call["query"].replace("url", "reviewDecision"), {"input": sent})
+    refused = world.ask(call["query"].replace("url", "bodyHTML"), {"input": sent})
 
-    assert refused["errors"][0]["type"] == "undefinedField" and "number" not in world.logged()[-1]
+    assert (refused["data"], refused["errors"][0]["type"]) == (None, "UNHELD")
+    assert "number" not in world.logged()[-1]
     assert world.replay("create-pull-request-for-branch")["data"]["repository"]["pullRequests"]["nodes"] == []
     assert world.replay("create-pull-request", input=sent)["data"]["createPullRequest"]["pullRequest"]["url"].endswith(
         "/pull/1"
@@ -379,17 +381,21 @@ def test_a_variable_of_the_wrong_type_is_an_error_and_not_a_crash(world, name, v
 
 
 def test_variables_that_are_no_object_and_a_fragment_nobody_defined_are_errors(world):
-    """Both are answered and logged like any other query the fake cannot run."""
+    """Both are answered and logged like any other query the fake cannot run; a fragment on an interface the
+    owner's type implements is answered, as GitHub's schema allows it."""
     call = recorded("repository-info")
     body = json.dumps({"query": call["query"], "variables": [1]}).encode()
     headers = {"authorization": f"token {OWNER}"}
+    named = "query RepositoryInfo($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { %s } }"
 
     no_object = world.fake.answer(Call("POST", "api.github.com", "/graphql", headers, body))
-    undefined = world.ask("query RepositoryInfo { repository { ...nobody } }", call["variables"])
-    interface = world.ask("query RepositoryInfo { repository { owner { ... on Actor { login } } } }", call["variables"])
+    undefined = world.ask(named % "...nobody", call["variables"])
+    interface = world.ask(named % "owner { ... on Actor { login } }", call["variables"])
 
     assert no_object.status == 200 and no_object.body["errors"]
-    assert [answer["errors"][0]["type"] for answer in (undefined, interface)] == ["undefinedField", "undefinedField"]
+    assert undefined["errors"][0]["message"] == "Unknown fragment 'nobody'." and "data" not in undefined
+    assert interface == {"data": {"repository": {"owner": {"login": "davidbzyk"}}}}
+    assert [line.get("refused") for line in world.logged()] == ["BAD_REQUEST", "INVALID", None]
 
 
 def test_a_repository_listed_but_never_seeded_cannot_be_resolved(world):
@@ -401,8 +407,11 @@ def test_a_repository_listed_but_never_seeded_cannot_be_resolved(world):
 
 
 def test_a_field_selected_twice_is_answered_with_both_selections(world):
-    """GraphQL merges two selections of one field; the cut does too."""
-    query = "query RepositoryInfo { repository { owner { login } name owner { login } defaultBranchRef { name } } }"
+    """GraphQL merges two selections of one field, and the fake runs documents as GraphQL does."""
+    query = (
+        'query RepositoryInfo { repository(owner: "davidbzyk", name: "general-environments") '
+        "{ owner { login } name owner { login } defaultBranchRef { name } } }"
+    )
     world.fake.open_pull(REPO, 1855, head=BASE, title="t")
     twice = recorded("view-head")["query"].replace("headRefOid", "headRepositoryOwner{id} headRepositoryOwner{login}")
 
@@ -627,9 +636,8 @@ def test_the_round_reads_get_the_fields_github_gave_and_no_others(world):
     theirs["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"].pop(0)
 
     assert shape(world.replay("review-threads")) == shape(theirs)
-    # Review (bot, 2026-11-14), not changed: two comments, not three. The fake applies no `first:` and
-    # cuts no list anywhere (`graphql_cut.py`, `skip_arguments`), so no count of rows is a boundary; two
-    # show the order and that none is dropped.
+    # Review (bot, 2026-11-14), not changed: two comments, not three. The read asks `first: 100`, which no
+    # seeded round comes near, so two show the order and that none is dropped.
     comments = world.replay("review-comments")
     assert shape(comments) == shape(recorded("review-comments")["answer"])
     assert [
@@ -734,16 +742,17 @@ def test_resolving_a_thread_is_answered_as_github_did_and_drops_it_from_the_open
 
     assert [node["isResolved"] for node in world.threads()] == [True]
     said = world.logged()[-2]
-    assert (said["operation"], said["thread"], said["repo"], said["number"]) == (
+    assert (said["operation"], said["threads"], said["repo"], said["number"]) == (
         "ResolveReviewThread",
-        thread,
+        [thread],
         REPO,
         1864,
     )
 
 
 def test_a_resolve_that_cannot_be_answered_resolves_nothing(world):
-    """A stranger, an id nobody holds, an id that is no string, and a selection the fake cannot fill."""
+    """A stranger, an id nobody holds, a number (GraphQL's `ID` takes one, as text), and a selection of a non-null
+    field the world never held, whose refusal takes the resolve back."""
     thread, _ = world.round()
     call = recorded("review-resolve")
 
@@ -752,9 +761,10 @@ def test_a_resolve_that_cannot_be_answered_resolves_nothing(world):
     number = world.replay("review-resolve", threadId=7)
     unfilled = world.ask(call["query"].replace("isResolved", "isResolved viewerCanUnresolve"), {"threadId": thread})
 
-    for refused in (stranger, unknown):
+    for refused in (stranger, unknown, number):
         assert refused["data"] == {"resolveReviewThread": None} and refused["errors"][0]["type"] == "NOT_FOUND"
-    assert number["errors"][0]["type"] == "BAD_VARIABLE" and unfilled["errors"][0]["type"] == "undefinedField"
+    assert (unfilled["data"], unfilled["errors"][0]["type"]) == (None, "UNHELD")
+    assert "threads" not in world.logged()[-2]
     assert [node["isResolved"] for node in world.threads()] == [False]
 
 

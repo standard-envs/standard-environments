@@ -1,0 +1,14 @@
+{
+ "recorded": "2026-12-04, gh 2.103.3 GH_DEBUG=api against the eval world (STA-386); request bodies only",
+ "command": "gh api graphql -F query=@docs/g18.graphql -f id=PRRT_eval1",
+ "requests": [
+  {
+   "method": "POST",
+   "path": "/graphql",
+   "query": "mutation ResolveReviewThread($id: ID!) {\n  resolveReviewThread(input: {threadId: $id}) {\n    thread {\n      id\n      isResolved\n      path\n      line\n    }\n  }\n}",
+   "variables": {
+    "id": "PRRT_eval1"
+   }
+  }
+ ]
+}

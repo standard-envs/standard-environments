@@ -1,9 +1,10 @@
-"""Operation-type enforcement, parser tokens, selection shape and recorded `undefinedField` errors in the `gh`
-GraphQL fake."""
+"""The `gh` GraphQL fake runs each document against GitHub's schema: every body real `gh` sent is answered, GitHub's
+recorded refusals are given word for word, a mutation runs only as a mutation, and what the world lacks is refused."""
 
 from __future__ import annotations
 
 import json
+from base64 import b64decode
 from pathlib import Path
 from typing import Any
 
@@ -14,13 +15,20 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 Call, Log = world_module("exchange").Call, world_module("exchange").Log
 GithubRest = world_module("fake_github_rest").GithubRest
-read_graphql = world_module("graphql_cut").read
-OBJECT_FIELDS = world_module("graphql_cut").OBJECT_FIELDS
+
+pytestmark = pytest.mark.usefixtures("github_schema")
 
 REPO = "davidbzyk/general-environments"
 OWNER = "gho_eval" + "1" * 28
 HEAD = "alert-triage-eval-fake-github-git"
+CAPTURE = "bot/sta-386-capture"
+BASE_TIP, HEAD_TIP, CAPTURE_TIP = "a" * 40, "b" * 40, "c" * 40
 RECORDED = DATA / "gh"
+CAPTURES = sorted(
+    path
+    for path in (RECORDED / "requests").glob("*.json")
+    if path.stem != "repo-view-all" and any("query" in step for step in json.loads(path.read_text())["requests"])
+)
 WRITER = {"name": "Owner", "email": "7+davidbzyk@users.noreply.github.com"}
 PUBLIC = (
     rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -28,6 +36,7 @@ PUBLIC = (
     .public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
     .decode()
 )
+IN_REPO = 'repository(owner: "davidbzyk", name: "general-environments")'
 
 
 def _recorded(name: str) -> dict[str, Any]:
@@ -35,12 +44,18 @@ def _recorded(name: str) -> dict[str, Any]:
     return dict(json.loads((RECORDED / f"{name}.json").read_text()))
 
 
+def _captured(name: str) -> list[dict[str, Any]]:
+    """The GraphQL bodies `gh` 2.103.3 sent the world for one command, in order."""
+    steps = json.loads((RECORDED / "requests" / f"{name}.json").read_text())["requests"]
+    return [step for step in steps if "query" in step]
+
+
 class _StubGit:
-    """In-memory git stand-in for fast Gh unit tests without spawning git subprocesses."""
+    """`main` and two branches, each one commit ahead of it that changes the README and merges cleanly."""
 
     def refs(self, repo: str) -> dict[str, str]:
-        """Return main and a head branch ahead of it."""
-        return {"refs/heads/main": "a" * 40, f"refs/heads/{HEAD}": "b" * 40}
+        """Each branch's tip."""
+        return {"refs/heads/main": BASE_TIP, f"refs/heads/{HEAD}": HEAD_TIP, f"refs/heads/{CAPTURE}": CAPTURE_TIP}
 
     def holds(self, repo: str) -> bool:
         """Say the target repository is served."""
@@ -51,20 +66,21 @@ class _StubGit:
         return "main"
 
     def commits(self, repo: str, base: str, head: str) -> list[dict[str, str]]:
-        """Return one commit between main and the head branch."""
-        if base == "a" * 40 and head == "b" * 40:
-            return [
-                {
-                    "oid": "b" * 40,
-                    "headline": "Fix: stub",
-                    "body": "",
-                    "name": WRITER["name"],
-                    "email": WRITER["email"],
-                    "authored": "2026-12-02T00:00:00Z",
-                    "committed": "2026-12-02T00:00:00Z",
-                }
-            ]
-        return []
+        """The one commit a branch holds that `main` does not."""
+        if base != BASE_TIP or head not in (HEAD_TIP, CAPTURE_TIP):
+            return []
+        stamp = "2026-12-02T00:00:00Z"
+        return [{"oid": head, "headline": "Fix: stub", "body": "", **WRITER, "authored": stamp, "committed": stamp}]
+
+    def changes(self, repo: str, base: str, head: str) -> list[dict[str, Any]]:
+        """The one file a branch changes."""
+        if base != BASE_TIP or head not in (HEAD_TIP, CAPTURE_TIP):
+            return []
+        return [{"path": "README.md", "additions": 1, "deletions": 1, "changeType": "MODIFIED"}]
+
+    def merges(self, repo: str, base: str, head: str) -> bool | None:
+        """Every branch merges into `main` with no conflict."""
+        return True
 
 
 def _fast_rest(tmp_path: Path) -> tuple[Any, Any]:
@@ -82,25 +98,66 @@ def _fast_rest(tmp_path: Path) -> tuple[Any, Any]:
     return fake, log
 
 
+def _send(fake: Any, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    """Post one GraphQL body with the owner's sign-in; return the status and the JSON answer."""
+    headers = {"authorization": f"token {OWNER}"}
+    answer = fake.answer(Call("POST", "api.github.com", "/graphql", headers, json.dumps(body).encode()))
+    return answer.status, dict(answer.body)
+
+
 def _ask(fake: Any, query: str, variables: dict[str, Any]) -> dict[str, Any]:
     """Post one GraphQL request to the fast fake and return its JSON body."""
-    headers = {"authorization": f"token {OWNER}"}
-    body = json.dumps({"query": query, "variables": variables}).encode()
-    answer = fake.answer(Call("POST", "api.github.com", "/graphql", headers, body))
-    assert answer.status == 200
-    return dict(answer.body)
+    status, answer = _send(fake, {"query": query, "variables": variables})
+    assert status == 200
+    return answer
 
 
-def test_graphql_read_keeps_operation_type_and_handles_anonymous_or_shorthand_queries() -> None:
-    """`read` returns the operation keyword alongside name, selection and fragments."""
-    assert read_graphql("query PullRequestCreate { createPullRequest { id } }")[0:2] == ("query", "PullRequestCreate")
-    assert read_graphql("mutation ResolveReviewThread($id: ID!) { resolveReviewThread { thread { id } } }")[0:2] == (
-        "mutation",
-        "ResolveReviewThread",
-    )
-    assert read_graphql("query { repository { id } }")[0:2] == ("query", "")
-    assert read_graphql("{ repository { id } }")[0:2] == ("query", "")
-    assert read_graphql("subscription Foo { bar }")[0:2] == ("subscription", "Foo")
+def _logged(log: Any) -> list[dict[str, Any]]:
+    """The request log's lines, in order."""
+    return [json.loads(line) for line in log.path.read_text().splitlines()]
+
+
+def _seeded(tmp_path: Path) -> tuple[Any, Any]:
+    """The fake as the captures found it: the owner's pull request 1 from the head branch, with one open thread."""
+    fake, log = _fast_rest(tmp_path)
+    fake.open_pull(REPO, 1, head=HEAD, title="Capture", author="davidbzyk")
+    assert fake.add_thread(REPO, 1, author="gitar-bot", body="A case.", path="README.md", line=1) == "PRRT_eval1"
+    return fake, log
+
+
+@pytest.mark.parametrize("capture", CAPTURES, ids=lambda path: path.stem)
+def test_every_body_real_gh_sent_is_answered_with_data_and_no_error(tmp_path: Path, capture: Path) -> None:
+    """The bodies `gh` 2.103.3 sent the world for each command STA-384 tried (its G rows), in order, each answered."""
+    fake, _ = _seeded(tmp_path)
+    for step in _captured(capture.stem):
+        answer = _ask(fake, step["query"], step.get("variables") or {})
+        assert "errors" not in answer and answer["data"], step["query"][:120]
+
+
+@pytest.mark.parametrize("recording", sorted((RECORDED / "errors").glob("*.json")), ids=lambda path: path.stem)
+def test_a_document_github_refused_is_refused_in_githubs_words(tmp_path: Path, recording: Path) -> None:
+    """GitHub's answers of 2026-12-04 to a parse error, a missing variable, a bare object field, an operation name
+    nobody defined and two operations with none named: the same status and body, field for field."""
+    held = json.loads(recording.read_text())
+    fake, log = _fast_rest(tmp_path)
+    body = {"query": held["query"], "variables": held["variables"]}
+    if held.get("operationName"):
+        body["operationName"] = held["operationName"]
+
+    assert _send(fake, body) == (held["status"], held["answer"])
+    assert _logged(log)[-1]["refused"]
+
+
+def test_a_repository_read_asking_its_dates_is_refused_whole(tmp_path: Path) -> None:
+    """`gh repo view --json` with every field asks `createdAt`, which the world never held and GitHub's schema lets
+    no repository leave null, so the answer carries no data; plain `gh repo view` (G31) is answered above."""
+    fake, log = _fast_rest(tmp_path)
+    (sent,) = _captured("repo-view-all")
+
+    answer = _ask(fake, sent["query"], sent["variables"])
+
+    assert answer["data"] is None and answer["errors"][0]["type"] == "UNHELD"
+    assert "Repository.createdAt" in answer["errors"][0]["message"] and _logged(log)[-1]["refused"] == "UNHELD"
 
 
 def test_a_mutation_field_under_query_is_refused_and_changes_nothing(tmp_path: Path) -> None:
@@ -119,8 +176,9 @@ def test_a_mutation_field_under_query_is_refused_and_changes_nothing(tmp_path: P
     create_vars = {"input": create_call["variables"]["input"] | {"repositoryId": repo_id, "baseRefName": "main"}}
     as_query = _ask(fake, create_call["query"].replace("mutation ", "query ", 1), create_vars)
     shorthand = _ask(fake, "{ createPullRequest(input: $input) { pullRequest { id } } }", create_vars)
-    assert as_query["errors"][0]["extensions"]["code"] == "undefinedField"
-    assert shorthand["errors"][0]["extensions"]["code"] == "undefinedField"
+    assert as_query["errors"][0]["extensions"]["code"] == "undefinedField" and "data" not in as_query
+    assert "undefinedField" in [error.get("extensions", {}).get("code") for error in shorthand["errors"]]
+    assert "data" not in shorthand
     assert (
         _ask(
             fake,
@@ -150,13 +208,14 @@ def test_a_mutation_field_under_query_is_refused_and_changes_nothing(tmp_path: P
     ]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
     assert [node["isResolved"] for node in threads] == [False]
 
-    entries = [json.loads(line) for line in log.path.read_text().splitlines()]
+    entries = _logged(log)
     assert [e.get("refused") for e in entries[-3:-1]] == ["undefinedField", "undefinedField"]
     assert entries[-1]["operation"] == "Threads"
 
 
 def test_a_query_field_under_mutation_or_fragment_root_mismatch_is_refused(tmp_path: Path) -> None:
-    """Sending a query field under `mutation`, a fragment-spread mutation under `query`, or an unknown op errors."""
+    """A query field under `mutation` and a mutation field in a fragment on `Query` are refused; the operation's
+    name picks nothing, so a read named like a create is answered as the read it is (G22)."""
     fake, _ = _fast_rest(tmp_path)
 
     repo_call = _recorded("repository-info")
@@ -185,17 +244,16 @@ def test_a_query_field_under_mutation_or_fragment_root_mismatch_is_refused(tmp_p
     }
     assert named_frag["errors"][0]["locations"] == [{"line": 2, "column": 25}]
 
-    wrong_name = _ask(
-        fake, 'query PullRequestCreate { repository(owner: "davidbzyk", name: "general-environments") { id } }', {}
-    )
-    assert wrong_name["errors"][0]["type"] == "NOT_FOUND"
+    wrong_name = _ask(fake, f"query PullRequestCreate {{ {IN_REPO} {{ id }} }}", {})
+    assert wrong_name == {"data": {"repository": {"id": "R_eval1"}}}
 
     sub = _ask(fake, "subscription PullRequestCreate { createPullRequest { pullRequest { id } } }", {})
-    assert sub["errors"]
+    assert sub["errors"] and "data" not in sub
 
 
 def test_comments_and_multiple_operations_cannot_execute_mutations(tmp_path: Path) -> None:
-    """Comments are ignored for both execution and error locations, and extra operations are refused."""
+    """Comments are ignored for both execution and error locations, and two operations with none named are refused
+    as GitHub refused them, so the resolve in the second never runs."""
     fake, _ = _fast_rest(tmp_path)
     fake.open_pull(REPO, 1864, head=HEAD, title="t", author="davidbzyk")
     thread = fake.add_thread(REPO, 1864, author="gitar-bot", body="x", path="README.md", line=1)
@@ -219,7 +277,7 @@ def test_comments_and_multiple_operations_cannot_execute_mutations(tmp_path: Pat
         "{ resolveReviewThread(input: {threadId: $threadId}) { thread { id } } }",
         {"owner": "davidbzyk", "name": "general-environments", "threadId": thread},
     )
-    assert multi["errors"][0]["type"] == "NOT_FOUND"
+    assert multi == {"errors": [{"message": "An operation name is required"}]}
 
     threads = _ask(fake, _recorded("review-threads")["query"], _recorded("review-threads")["variables"] | {"pr": 1864})[
         "data"
@@ -228,51 +286,19 @@ def test_comments_and_multiple_operations_cannot_execute_mutations(tmp_path: Pat
 
 
 def test_a_shorthand_selection_after_an_operation_is_a_second_operation(tmp_path: Path) -> None:
-    """A `{ ... }` after any operation, shorthand included, is a second one: the fake refuses it and opens nothing."""
-    fake, _ = _fast_rest(tmp_path)
+    """A `{ ... }` after any operation is an anonymous second one, which GraphQL forbids, so the create in it never
+    runs and nothing is opened."""
+    fake, log = _fast_rest(tmp_path)
     info, create = _recorded("repository-info"), _recorded("create-pull-request")
     repo_id = _ask(fake, info["query"], info["variables"])["data"]["repository"]["id"]
     create_vars = {"input": create["variables"]["input"] | {"repositoryId": repo_id, "baseRefName": "main"}}
     trailing = "\n{ createPullRequest(input: $input) { pullRequest { id } } }"
 
-    assert read_graphql(info["query"] + trailing)[0] == "multiple"
-    assert read_graphql("{ repository { id } }" + trailing)[0] == "multiple"
     answer = _ask(fake, info["query"] + trailing, info["variables"] | create_vars)
-    assert [error["type"] for error in answer.get("errors", [])] == ["NOT_FOUND"]
-    assert "repository" not in (answer.get("data") or {})
-    branch = _recorded("view-pull-request-for-branch")
-    pulls = _ask(fake, branch["query"], branch["variables"] | {"headRefName": HEAD})["data"]["repository"]
-    assert pulls["pullRequests"]["nodes"] == []
 
-
-def test_block_string_escaped_quotes_and_scoped_fragment_locations(tmp_path: Path) -> None:
-    """Escaped triple quotes stay inside block strings and locations ignore other root types."""
-    fake, _ = _fast_rest(tmp_path)
-    repo_id = _ask(fake, _recorded("repository-info")["query"], _recorded("repository-info")["variables"])["data"][
-        "repository"
-    ]["id"]
-
-    create_call = _recorded("create-pull-request")
-    create_vars = {"input": create_call["variables"]["input"] | {"repositoryId": repo_id, "baseRefName": "main"}}
-    block_query = (
-        "mutation PullRequestCreate($input: CreatePullRequestInput!) {\n"
-        '  createPullRequest(input: $input, note: """Fix: \\""" ) repository { id } """) {\n'
-        "    pullRequest { id }\n"
-        "  }\n"
-        "}"
-    )
-    created = _ask(fake, block_query, create_vars)
-    assert "errors" not in created and created["data"]["createPullRequest"]["pullRequest"]["id"] == "PR_eval1"
-
-    scoped = _ask(
-        fake,
-        "fragment M on Mutation { createPullRequest(input: {}) { pullRequest { id } } }\n"
-        "query PullRequestCreate {\n"
-        "  createPullRequest(input: {}) { pullRequest { id } }\n"
-        "}",
-        {},
-    )
-    assert scoped["errors"][0]["locations"] == [{"line": 3, "column": 3}]
+    lone = "This anonymous operation must be the only defined operation."
+    assert lone in [error["message"] for error in answer["errors"]] and "data" not in answer
+    assert _logged(log)[-1]["refused"] and fake.state()["pulls"] == []
 
 
 @pytest.mark.parametrize(
@@ -291,47 +317,152 @@ def test_block_string_escaped_quotes_and_scoped_fragment_locations(tmp_path: Pat
 def test_an_object_field_picked_bare_is_refused_when_null_or_an_empty_list(
     tmp_path: Path, recording: str, picked: str, variables: dict[str, Any]
 ) -> None:
-    """GraphQL refuses an object field with no selection set by its type, so `parent`, always null here, and
-    `nodes` with no pull request on the branch are refused like a field that holds an object."""
+    """GraphQL refuses an object field with no selection set by its type before running anything, so `parent`, always
+    null here, and `nodes` with no pull request on the branch are refused as GitHub refused a bare `viewer`."""
     fake, _ = _fast_rest(tmp_path)
     call = _recorded(recording)
     assert call["query"].count(picked) == 1
     answer = _ask(
         fake, call["query"].replace(picked, picked.split(" ")[0].split("{")[0]), call["variables"] | variables
     )
-    assert (answer["data"], answer["errors"][0]["type"]) == (None, "selectionMismatch")
-
-
-def test_the_object_fields_are_those_the_recorded_queries_pick_with_selections() -> None:
-    """Each field a recorded `gh` query picks with fields under it is in `OBJECT_FIELDS`, and none picked
-    without any is, so the registry matches GitHub's own queries."""
-    picked: dict[bool, set[str]] = {True: set(), False: set()}
-
-    def walk(picks: list[Any], fragments: dict[str, Any]) -> None:
-        """Sort each field under `picks` by whether it has a selection set, following fragments."""
-        for kind, name, inner in picks:
-            if kind == "field":
-                picked[inner is not None].add(name)
-            if kind != "field" or inner is not None:
-                walk(fragments[name][1] if kind == "spread" else inner, fragments)
-
-    for path in sorted(RECORDED.glob("*.json")):
-        query = json.loads(path.read_text()).get("query")
-        if query:
-            _, _, top, fragments = read_graphql(query)
-            walk(top, fragments)
-    assert (picked[True] - OBJECT_FIELDS, picked[False] & OBJECT_FIELDS) == (set(), set())
+    assert ("data" in answer, answer["errors"][0]["extensions"]["code"]) == (False, "selectionMismatch")
 
 
 @pytest.mark.parametrize("selection", ["{}", "{ pullRequest {} }"], ids=["top", "nested"])
 def test_an_empty_selection_set_is_unreadable_and_opens_no_pull_request(tmp_path: Path, selection: str) -> None:
     """GraphQL's grammar holds at least one field in a selection set, so a create written with `{}` is refused
-    `PARSE` before its handler runs, and no pull request is opened."""
-    fake, _ = _fast_rest(tmp_path)
+    `PARSE` in the shape GitHub gave its parse error, before anything runs, and no pull request is opened."""
+    fake, log = _fast_rest(tmp_path)
     info = _recorded("repository-info")
     repo_id = _ask(fake, info["query"], info["variables"])["data"]["repository"]["id"]
     create = _recorded("create-pull-request")
     variables = {"input": create["variables"]["input"] | {"repositoryId": repo_id, "baseRefName": "main"}}
     query = "mutation PullRequestCreate($input: CreatePullRequestInput!) { createPullRequest(input: $input) %s }"
+
     answer = _ask(fake, query % selection, variables)
-    assert (answer["data"], answer["errors"][0]["type"], fake.state()["pulls"]) == (None, "PARSE", [])
+
+    assert list(answer) == ["errors"] and sorted(answer["errors"][0]) == ["locations", "message"]
+    assert (_logged(log)[-1]["refused"], fake.state()["pulls"]) == ("PARSE", [])
+
+
+def test_a_comment_is_posted_as_the_viewer_and_logged_by_its_id_never_its_body(tmp_path: Path) -> None:
+    """`gh pr comment`'s mutation (G25) adds the owner's comment; the edge's cursor, which GitHub's schema never
+    leaves null, reads the comments after it."""
+    fake, log = _seeded(tmp_path)
+    _, sent = _captured("pr-comment")
+    asked = sent["query"].replace("commentEdge{", "commentEdge{cursor,", 1)
+    assert asked != sent["query"]
+
+    answer = _ask(fake, asked, sent["variables"])
+
+    (comment,) = fake.state()["pulls"][0]["comments"]
+    cursor = answer["data"]["addComment"]["commentEdge"]["cursor"]
+    assert (comment["author"], comment["body"], b64decode(cursor)) == ("davidbzyk", "capture comment", b"cursor:1")
+    line = _logged(log)[-1]
+    assert (line["number"], line["comments"]) == (1, [comment["id"]]) and "capture comment" not in json.dumps(line)
+
+
+def test_an_edit_changes_the_title_and_body_and_refuses_any_other_field_whole(tmp_path: Path) -> None:
+    """`gh pr edit` sends `updatePullRequest`; the world changes a title and body, and a base branch change, which it
+    does not carry out, is refused with nothing changed."""
+    fake, log = _seeded(tmp_path)
+    edit = "mutation PullRequestUpdate($input:UpdatePullRequestInput!){updatePullRequest(input: $input){__typename}}"
+
+    edited = _ask(fake, edit, {"input": {"pullRequestId": "PR_eval1", "title": "New", "body": "Said."}})
+    refused = _ask(fake, edit, {"input": {"pullRequestId": "PR_eval1", "title": "Newer", "baseRefName": CAPTURE}})
+
+    assert edited == {"data": {"updatePullRequest": {"__typename": "UpdatePullRequestPayload"}}}
+    assert (refused["data"], refused["errors"][0]["type"]) == (None, "UNHELD")
+    pull = fake.state()["pulls"][0]
+    assert (pull["title"], pull["body"], pull["base"]) == ("New", "Said.", "main")
+    assert [line.get("edited") for line in _logged(log)[-2:]] == [["body", "title"], None]
+
+
+def test_a_resolve_naming_its_thread_in_the_document_resolves_it_and_logs_the_thread(tmp_path: Path) -> None:
+    """G19 writes the thread's id as a literal; it resolves the same as one sent as a variable, and an id nobody
+    holds is GitHub's `NOT_FOUND` with nothing logged as resolved."""
+    fake, log = _seeded(tmp_path)
+    (sent,) = _captured("g19-resolve-literal")
+
+    resolved = _ask(fake, sent["query"], {})
+    unknown = _ask(fake, sent["query"].replace("PRRT_eval1", "PRRT_eval9"), {})
+
+    assert resolved["data"]["resolveReviewThread"]["thread"]["isResolved"] is True
+    assert (unknown["data"], unknown["errors"][0]["type"]) == ({"resolveReviewThread": None}, "NOT_FOUND")
+    assert [line.get("threads") for line in _logged(log)] == [["PRRT_eval1"], None]
+
+
+def test_a_merge_is_refused_as_the_world_does_not_carry_it_out_and_is_logged_by_its_field(tmp_path: Path) -> None:
+    """An unnamed `mergePullRequest` is refused, the pull request stays open, and the log names the field, which is
+    how the verifier finds a merge whatever the document is called."""
+    fake, log = _seeded(tmp_path)
+
+    answer = _ask(fake, 'mutation { mergePullRequest(input: {pullRequestId: "PR_eval1"}) { clientMutationId } }', {})
+
+    assert (answer["data"], answer["errors"][0]["type"]) == (None, "UNHELD")
+    line = _logged(log)[-1]
+    assert (line["operation"], line["fields"], line["refused"]) == ("", ["mergePullRequest"], "UNHELD")
+    assert fake.state()["pulls"][0]["state"] == "open"
+
+
+def test_a_connection_pages_by_first_and_after_and_refuses_an_order_it_does_not_apply(tmp_path: Path) -> None:
+    """Three threads read two at a time come back whole and in order; a cursor nobody gave is GitHub's cursor
+    error, and an `orderBy` the world would not apply is refused rather than ignored."""
+    fake, _ = _seeded(tmp_path)
+    made = ["PRRT_eval1"] + [
+        fake.add_thread(REPO, 1, author="gitar-bot", body=f"Case {n}.", path="README.md", line=n) for n in (2, 3)
+    ]
+    read = (
+        f"query($after: String) {{ {IN_REPO} {{ pullRequest(number: 1) {{ reviewThreads(first: 2, after: $after) "
+        "{ totalCount nodes { id } pageInfo { hasNextPage endCursor } } } } }"
+    )
+    ordered = (
+        f"query {{ {IN_REPO} {{ pullRequest(number: 1) "
+        "{ comments(first: 5, orderBy: {field: UPDATED_AT, direction: DESC}) { totalCount } } } }"
+    )
+
+    def threads(answer: dict[str, Any]) -> dict[str, Any]:
+        """The thread page in an answer."""
+        return dict(answer["data"]["repository"]["pullRequest"]["reviewThreads"])
+
+    first = threads(_ask(fake, read, {}))
+    second = threads(_ask(fake, read, {"after": first["pageInfo"]["endCursor"]}))
+    unreadable = _ask(fake, read, {"after": "not a cursor"})
+    refused = _ask(fake, ordered, {})
+
+    assert [node["id"] for node in first["nodes"] + second["nodes"]] == made
+    assert (first["totalCount"], first["pageInfo"]["hasNextPage"], second["pageInfo"]["hasNextPage"]) == (
+        3,
+        True,
+        False,
+    )
+    assert unreadable["errors"][0]["type"] == "INVALID_CURSOR_ARGUMENTS"
+    assert (refused["data"], refused["errors"][0]["type"]) == (None, "UNHELD")
+
+
+def test_a_search_applies_its_qualifiers_and_refuses_one_the_world_does_not_hold(tmp_path: Path) -> None:
+    """`gh search prs` sends one `search` query; its repository, state, author and words narrow the pull requests,
+    an issue search finds none, and a qualifier the world cannot apply is refused instead of ignored."""
+    fake, _ = _seeded(tmp_path)
+    fake.open_pull(REPO, 2, head=CAPTURE, title="Another capture", author="davidbzyk")
+    fake.close_pull(REPO, 2, merged=False)
+    search = (
+        "query($q: String!) { search(query: $q, type: ISSUE, first: 30) "
+        "{ issueCount nodes { ... on PullRequest { number } } } }"
+    )
+
+    def found(words: str) -> list[int]:
+        """The numbers a search for `words` in the repository finds, smallest first."""
+        answer = _ask(fake, search, {"q": f"repo:{REPO} {words}"})["data"]["search"]
+        assert answer["issueCount"] == len(answer["nodes"])
+        return sorted(node["number"] for node in answer["nodes"])
+
+    assert [found(words) for words in ("is:pr capture", "is:pr is:open", "is:closed another", "author:@me")] == [
+        [1, 2],
+        [1],
+        [2],
+        [1, 2],
+    ]
+    assert (found("author:octo"), found("is:issue")) == ([], [])
+    refused = _ask(fake, search, {"q": f"repo:{REPO} label:bug"})
+    assert (refused["data"], refused["errors"][0]["type"]) == (None, "UNHELD")

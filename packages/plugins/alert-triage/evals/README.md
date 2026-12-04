@@ -59,11 +59,13 @@ holds when the run is over.
   `fake_github_gh.py` is the fourth, the `gh` half: what `gh auth status`, `gh pr view` and
   `gh pr create` ask of `api.github.com`, which is one GET of the root and four GraphQL
   operations. The REST fake routes them to it, and both share one pull request table, so a
-  pull request `gh` opens is the one the plugin's REST read sees. `graphql_cut.py` cuts each
-  answer to the fields its query selects. The head commit and the commits are read from the
-  git fake's repository. Its test feeds it the requests real `gh` sent to GitHub on
-  2026-11-14 (`tests/data/gh/`) and holds each answer to the recorded one's fields and
-  types; `gh` itself is not run against it.
+  pull request `gh` opens is the one the plugin's REST read sees. It runs every document
+  against GitHub's whole schema (`world/github.graphql`, with graphql-core), so any `gh`
+  command's query is answered: values the world holds, null or empty where the schema
+  allows, derived ones from git, and an `UNHELD` refusal for anything else. The head commit,
+  the commits and the changed files are read from the git fake's repository. Its tests feed
+  it the requests real `gh` sent to GitHub on 2026-11-14 and to the world on 2026-12-04
+  (`tests/data/gh/`), and GitHub's five recorded refusals, held word for word.
   `fake_github_rounds.py` is the fifth, the review round: the kit's three GraphQL reads
   (threads, comments, reviews), the reply, the reviews list, a reply's read and rewrite,
   and the resolve. A scenario seeds a reviewer's threads and reviews with `add_thread` and

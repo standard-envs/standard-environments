@@ -28,6 +28,8 @@ HOOKS = Path(__file__).parent / "git_hooks"
 ENV_SETTINGS = (2, 31)
 #: Git's empty tree, what a branch with no commit in common with the default branch is compared to.
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+#: GitHub's name (`PatchStatus`) for each change `git diff --name-status` reports; `T` is a file whose kind changed.
+CHANGE_TYPES = {"A": "ADDED", "C": "COPIED", "D": "DELETED", "M": "MODIFIED", "R": "RENAMED", "T": "CHANGED"}
 
 
 def git_version() -> tuple[int, int]:
@@ -97,6 +99,25 @@ class GithubGit:
         # commits by id and no ref, git writes each object whole, and the trees it adds are unreachable.
         merged = self._git(repo, "merge-tree", "--write-tree", base, head, check=False).returncode
         return {0: True, 1: False}.get(merged)
+
+    def changes(self, repo: str, base: str, head: str) -> list[dict[str, Any]]:
+        """Each file commit `head` changes since it left commit `base`, as a pull request's diff shows it: its path,
+        the lines added and removed (none for a binary file) and GitHub's name for the change."""
+        span = f"{base}...{head}"
+        kinds = self._read(repo, "diff", "--name-status", "-z", "-M", span, "--").split("\x00")[:-1]
+        counts = self._read(repo, "diff", "--numstat", "-z", "-M", span, "--").split("\x00")[:-1]
+        files = []
+        while kinds:
+            status = kinds.pop(0)
+            path = kinds.pop(0)
+            if status[0] in "RC":  # a rename or copy names the old path, then the new one
+                path = kinds.pop(0)
+            added, removed, named = counts.pop(0).split("\t")
+            if not named:
+                del counts[:2]
+            lines = {"additions": int(added) if added != "-" else 0, "deletions": int(removed) if removed != "-" else 0}
+            files.append({"path": path, **lines, "changeType": CHANGE_TYPES[status[0]]})
+        return files
 
     def state(self) -> dict[str, Any]:
         """What a verifier reads: each served repository's refs and default branch, each other branch's changed
