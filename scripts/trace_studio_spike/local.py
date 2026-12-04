@@ -10,6 +10,7 @@ import secrets
 import shutil
 import signal
 import socket
+import sys
 import tempfile
 from collections.abc import AsyncIterator, Iterator
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
@@ -206,15 +207,22 @@ async def local_studio(
             try:
                 await run_launcher(config, pty)
             finally:
-                if tmux_socket.is_socket():
-                    status = await _tmux_command(
-                        tmux, tmux_socket, child_env, "kill-server"
-                    )
-                    if status:
-                        raise RuntimeError(
-                            f"Private tmux shutdown exited with status {status}."
+                launcher_error = sys.exception()
+                try:
+                    if tmux_socket.is_socket():
+                        status = await _tmux_command(
+                            tmux, tmux_socket, child_env, "kill-server"
                         )
-                terminal_stopped.set()
+                        if status:
+                            raise RuntimeError(
+                                f"Private tmux shutdown exited with status {status}."
+                            )
+                except Exception as shutdown_error:
+                    if launcher_error is None:
+                        raise
+                    launcher_error.add_note(str(shutdown_error))
+                finally:
+                    terminal_stopped.set()
 
         launcher = asyncio.create_task(launch_terminal())
         ready = asyncio.create_task(relay.launcher_connected.wait())

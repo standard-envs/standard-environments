@@ -260,11 +260,14 @@ async def test_pairing_failure_preserves_error_and_skips_absent_tmux_server(
     _assert_owned_contexts_closed(harness)
 
 
-async def test_failed_tmux_kill_propagates_without_signalling_terminal_stopped(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize("launcher_fails", [False, True], ids=["shutdown", "both"])
+async def test_failed_tmux_kill_signals_terminal_stopped_and_preserves_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, launcher_fails: bool
 ) -> None:
-    """Propagate an owned server kill failure without claiming terminal shutdown."""
+    """Signal completion and retain the launcher failure when shutdown also fails."""
     harness = _install_fakes(monkeypatch, socket_exists=True, tmux_status=17)
+    launcher_error = ValueError("synthetic launcher failure")
+    shutdown_message = "Private tmux shutdown exited with status 17."
 
     async def run_launcher(_config, _pty) -> None:
         """Pair the launcher and wait until the fixture revokes it."""
@@ -272,11 +275,13 @@ async def test_failed_tmux_kill_propagates_without_signalling_terminal_stopped(
         harness.relay.launcher_connected.set()
         try:
             await harness.relay.revoked.wait()
+            if launcher_fails:
+                raise launcher_error
         finally:
             harness.events.append("launcher-joined")
 
     monkeypatch.setattr(local, "run_launcher", run_launcher)
-    with pytest.raises(RuntimeError) as caught:
+    with pytest.raises((RuntimeError, ValueError)) as caught:
         async with local.local_studio(
             tmp_path,
             xterm_js=tmp_path / "xterm.js",
@@ -284,9 +289,14 @@ async def test_failed_tmux_kill_propagates_without_signalling_terminal_stopped(
         ) as studio:
             assert not studio.terminal_stopped.is_set()
 
-    assert str(caught.value) == "Private tmux shutdown exited with status 17."
+    if launcher_fails:
+        assert caught.value is launcher_error
+        assert caught.value.__notes__ == [shutdown_message]
+    else:
+        assert type(caught.value) is RuntimeError
+        assert str(caught.value) == shutdown_message
     assert harness.relay.revoke_count == 1
-    assert not studio.terminal_stopped.is_set()
+    assert studio.terminal_stopped.is_set()
     assert harness.events.index("revoked") < harness.events.index("launcher-joined")
     assert harness.events.index("launcher-joined") < harness.events.index(
         "tmux-wait:17"

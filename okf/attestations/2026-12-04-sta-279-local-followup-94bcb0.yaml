@@ -19,3 +19,10 @@
   status: pass
   method: "Reread TM-39 against the origin validator, local wiring and launcher. Checked mocked default-port authorities and normal isolated Chromium."
   details: "Browser origins use the canonical HTTP host spelling, including omission of port 80. Verified same-site wiring and exact role types."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/agent4"
+  at: "2026-12-04T20:09:53.596663Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against the local launcher cleanup and ran both mocked shutdown failure cases."
+  details: "Signal terminal completion after failed tmux cleanup and attach the cleanup error to any active launcher exception."
