@@ -73,11 +73,14 @@ PRICE_DIGITS = 4
 #: the full import of 2026-10-18: N2 cores alternated $0.03160 and $0.03161 (0.03%)
 #: on one day, so 4 significant figures alone still wrote a row per window.
 PRICE_TOLERANCE = Decimal("0.001")
-#: Price source precedence: bill-learned rows take precedence so existing net-rate
-#: estimates do not shift, while catalog rows immediately price unseen SKUs.
+#: Price source precedence: a `catalog` row (Google's list price) prices its part when
+#: one exists (principal, STA-66, 2026-12-03); `bill_export` rows price the rest.
+# Review note (STA-66 pre-push review): an older `catalog` row still beats a newer bill
+# row, because the bill price is a net rate, never list; a failed Catalog sync is not
+# silent, as `billing_job.run_pass` logs it with `logger.exception`.
 PRICE_SOURCE_PRECEDENCE: tuple[PriceSource, ...] = (
-    PriceSource.BILL_EXPORT,
     PriceSource.CATALOG,
+    PriceSource.BILL_EXPORT,
 )
 
 
@@ -242,6 +245,10 @@ def _price_for(
         and (row.sku == part.sku if part.exact else row.sku.startswith(part.sku))
         and (part.sku.startswith(SPOT_PREFIX) or not row.sku.startswith(SPOT_PREFIX))
     ]
+    # Review note (STA-66 pre-push review): precedence is per part, so one attempt may
+    # take a list-priced host and a bill-priced GPU, as the guide and OKF note state;
+    # one source per attempt would take an attempt off list price whenever the list
+    # lacks any one of its SKUs.
     for source in PRICE_SOURCE_PRECEDENCE:
         candidates = [(idx, row) for idx, row in matched if row.source is source]
         if candidates:

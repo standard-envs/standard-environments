@@ -21,7 +21,7 @@ class CostClass(StrEnum):
 
 
 #: Bumped whenever a row below changes; every imported bill line stores the version.
-COST_CLASS_VERSION = "2026-10-18.1"
+COST_CLASS_VERSION = "2026-12-04.1"
 
 #: Export labels that tie a Compute Engine line to one platform run.
 JOB_LABELS = frozenset({"batch-job-id", "ge-job-id"})
@@ -69,6 +69,13 @@ COST_CLASS_ROWS: tuple[CostClassRow, ...] = (
         "Compute Engine",
         CostClass.PLATFORM,
         resource=r"^ge-.+-res$",
+    ),
+    # Batch VMs that run GitHub reviews carry `batch-job-id` but belong to no attempt.
+    CostClassRow(
+        "review-runners",
+        "Compute Engine",
+        CostClass.PLATFORM,
+        resource=r"(^|/)review-runner-",
     ),
     CostClassRow("batch-vm", "Compute Engine", CostClass.RUN_COMPUTE, job_label=True),
     CostClassRow(

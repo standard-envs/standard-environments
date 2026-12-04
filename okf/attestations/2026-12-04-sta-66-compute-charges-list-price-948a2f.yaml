@@ -1,0 +1,14 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-66-compute-charges-list-price"
+  at: "2026-12-04T16:39:52.309834Z"
+  kind: reread
+  status: pass
+  method: "Re-read the price-source and payer/platform-lines paragraphs against pricing.PRICE_SOURCE_PRECEDENCE, pricing._price_for, cost_classes.COST_CLASS_ROWS and COST_CLASS_VERSION; did not re-read the allocation, month-close or Cloud Run sections, which this diff does not touch."
+  details: "Precedence is now catalog before bill_export (STA-66, 2026-12-04); a review-runners platform row claims review-runner-* Batch VM lines before batch-vm from COST_CLASS_VERSION 2026-12-04.1."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-66-compute-charges-list-price"
+  at: "2026-12-04T16:39:54.692537Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Compute usage 'three amounts' sentence against settings-admin.json settings-admin-compute-usage-amounts-p; did not re-read the rest of the note."
+  details: "The sentence now says list price wins and allocated shares leave out review runners."

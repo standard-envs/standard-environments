@@ -118,6 +118,15 @@ def test_a_reason_without_a_row_fails_the_check(monkeypatch):
             CostClass.RUN_COMPUTE,
         ),
         (
+            BillLineFacts(
+                "Compute Engine",
+                "E2 Instance Core running in Americas",
+                "projects/453345977606/instances/review-runner-1381-5b2e07c4-9dfc-4a240-group0-0-36qn",
+                True,
+            ),
+            CostClass.PLATFORM,
+        ),
+        (
             BillLineFacts("Vertex AI", "Training", None, False),
             CostClass.UNATTRIBUTED,
         ),
