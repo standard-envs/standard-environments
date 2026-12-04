@@ -423,7 +423,14 @@ async def test_a_creators_own_run_rewrites_their_pool_with_no_board_marked(monke
     monkeypatch.setattr(
         leaderboard_totals, "returned_parents", AsyncMock(return_value={})
     )
-    rows = [[(dataset, "u1")], [], [(dataset, "u1", *FAMILY)], None]
+    rows = [
+        [(dataset, "u1")],
+        [],
+        [(dataset, "u1")],
+        [(dataset, "u1", *FAMILY)],
+        None,
+        None,
+    ]
     session = SimpleNamespace(execute=AsyncMock(side_effect=rows))
 
     await leaderboard_totals.store_task_totals(session, {}, {FAMILY})
@@ -520,7 +527,14 @@ async def test_a_score_stores_the_community_once_and_only_its_private_creators(
     stored = AsyncMock()
     monkeypatch.setattr(leaderboard_totals, "store_owner_totals", stored)
     private = [(dataset, "u1", *FAMILY), (dataset, "u1", *SIBLING)]
-    rows = [[(dataset, "u1"), (dataset, "u2")], [], private, None]
+    rows = [
+        [(dataset, "u1"), (dataset, "u2")],
+        [],
+        [(dataset, "u1"), (dataset, "u2")],
+        private,
+        None,
+        None,
+    ]
     session = SimpleNamespace(execute=AsyncMock(side_effect=rows))
 
     await leaderboard_totals.store_task_totals(
@@ -533,7 +547,7 @@ async def test_a_score_stores_the_community_once_and_only_its_private_creators(
         ((*marked, ""), {SIBLING}),
         (mine, {SIBLING}),
     ]
-    dropped = session.execute.await_args_list[-1].args[0]
+    dropped = session.execute.await_args_list[-2].args[0]
     assert isinstance(dropped, sa.Delete)
 
 

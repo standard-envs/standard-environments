@@ -157,16 +157,24 @@ async def test_a_creator_folds_their_rows_else_the_communitys(monkeypatch):
     """A creator's pool is their row for each family they hold one for, and the
     community's row for every other family, never a missing row read as zero."""
     dataset_id = uuid4()
+    owner = ("dataset", dataset_id, "u1")
     monkeypatch.setattr(
         leaderboard_totals,
         "stored_owners",
         AsyncMock(return_value={("dataset", dataset_id, "")}),
     )
-    monkeypatch.setattr(leaderboard_totals, "_private_gaps", AsyncMock(return_value={}))
-
-    evidence = await leaderboard_totals.folded_evidence(
-        SimpleNamespace(), ("dataset", dataset_id, "u1")
+    monkeypatch.setattr(
+        leaderboard_totals,
+        "stored_creators",
+        AsyncMock(return_value={owner}),
     )
+    monkeypatch.setattr(
+        leaderboard_totals,
+        "private_families",
+        AsyncMock(side_effect=AssertionError("scanned trials")),
+    )
+
+    evidence = await leaderboard_totals.folded_evidence(SimpleNamespace(), owner)
 
     assert evidence is not None
     sql = " ".join(_sql(evidence).split())
@@ -181,20 +189,67 @@ async def test_a_creator_folds_their_rows_else_the_communitys(monkeypatch):
     assert "UNION ALL" in sql
 
 
-async def test_a_creator_whose_private_families_are_unstored_reads_live(monkeypatch):
-    """A creator saved after a pass's totals step, or whose step failed, has private
-    families with no rows; a fold would score them as the community's, so none is."""
+async def test_a_creator_fold_reads_one_state_row_instead_of_scanning_trials(
+    monkeypatch,
+):
+    """A creator fold reads one PK row in `leaderboard_totals_creators` (requiring no
+    queued drain for that dataset) and never scans `trial_outcomes` or `trials`."""
     owner = ("dataset", uuid4(), "u1")
     monkeypatch.setattr(
         leaderboard_totals,
         "stored_owners",
         AsyncMock(return_value={("dataset", owner[1], "")}),
     )
-    gaps = AsyncMock(return_value={owner: ({("org", "a")}, set())})
-    monkeypatch.setattr(leaderboard_totals, "_private_gaps", gaps)
+    monkeypatch.setattr(
+        leaderboard_totals,
+        "private_families",
+        AsyncMock(side_effect=AssertionError("scanned trials")),
+    )
+    session = SimpleNamespace(execute=AsyncMock(return_value=[]))
+
+    assert await leaderboard_totals.folded_evidence(session, owner) is None
+
+    statement = session.execute.await_args.args[0]
+    sql = " ".join(
+        str(
+            statement.compile(
+                dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+            )
+        ).split()
+    )
+    assert "FROM leaderboard_totals_creators" in sql
+    assert f"leaderboard_totals_creators.dataset_id = '{owner[1]}'" in sql
+    assert "leaderboard_totals_creators.creator = 'u1'" in sql
+    assert "leaderboard_totals_creators.writer_version >=" in sql
+    assert "AND NOT ((EXISTS (" in sql
+    assert ") OR (EXISTS (" in sql
+    assert (
+        "canonical_dataset_tasks.dataset_id = leaderboard_totals_creators.dataset_id"
+        in sql
+    )
+    assert (
+        "JOIN task_run_returns ON task_run_returns.fork_task_id"
+        " = queued_fork_task.task_id" in sql
+    )
+    assert "failed_at" not in sql
+    assert "trial_outcomes" not in sql and "FROM trials" not in sql
+
+
+async def test_a_creator_whose_private_families_are_unstored_reads_live(monkeypatch):
+    """A creator saved after a pass's totals step, whose step failed, or whose dataset
+    has a queued drain between drains has no fresh state row and reads live."""
+    owner = ("dataset", uuid4(), "u1")
+    monkeypatch.setattr(
+        leaderboard_totals,
+        "stored_owners",
+        AsyncMock(return_value={("dataset", owner[1], "")}),
+    )
+    checked = AsyncMock(return_value=set())
+    monkeypatch.setattr(leaderboard_totals, "stored_creators", checked)
 
     assert await leaderboard_totals.folded_evidence(SimpleNamespace(), owner) is None
-    assert gaps.await_args.args[1] == [owner]
+    assert checked.await_args.args[1] == [owner]
+    assert checked.await_args.kwargs == {"require_drained": True}
 
 
 async def test_a_benchmark_folds_only_its_own_scope(monkeypatch):

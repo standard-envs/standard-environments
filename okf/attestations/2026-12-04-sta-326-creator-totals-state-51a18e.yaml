@@ -1,0 +1,35 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "agy/sta-326-creator-totals-state"
+  at: "2026-12-04T00:48:26.626095Z"
+  kind: reread
+  status: pass
+  method: "Read the edited folded_evidence, Leaderboard totals, drain, start pass, and creator-save paragraphs in okf/architectures/analyze-board.md against db/tables/leaderboard_totals.py, services/leaderboard_totals.py, and 20261204_leaderboard_totals_creators.py; the rest of the note was not re-read."
+  details: "STA-326: added leaderboard_totals_creators state table and migration, stored_creators PK/batch lookup with score_refresh_queue freshness guard in folded_evidence, _store_creators/_sync_unstored_creators drain updates, unstore_new_creator state deletion, and store_new_creators/backfill_task_totals state checks."
+- note: "okf/architectures/campaigns.md"
+  by: "agy/sta-326-creator-totals-state"
+  at: "2026-12-04T00:48:28.184699Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes for leaderboard_totals, LeaderboardTaskTotals, LeaderboardTotalsCreator, _private_gaps, stored_creators, and tables/__init__; the only hits are covers entries for db/tables/__init__.py and prior attestations in run-submission.md. None of the four notes was re-read."
+  details: "Dependency-only: db/tables/__init__.py exports LeaderboardTotalsCreator and analyze-board.md documents STA-326 creator totals state."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agy/sta-326-creator-totals-state"
+  at: "2026-12-04T00:48:28.184699Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes for leaderboard_totals, LeaderboardTaskTotals, LeaderboardTotalsCreator, _private_gaps, stored_creators, and tables/__init__; the only hits are covers entries for db/tables/__init__.py and prior attestations in run-submission.md. None of the four notes was re-read."
+  details: "Dependency-only: db/tables/__init__.py exports LeaderboardTotalsCreator and analyze-board.md documents STA-326 creator totals state."
+- note: "okf/architectures/run-submission.md"
+  by: "agy/sta-326-creator-totals-state"
+  at: "2026-12-04T00:48:28.184699Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes for leaderboard_totals, LeaderboardTaskTotals, LeaderboardTotalsCreator, _private_gaps, stored_creators, and tables/__init__; the only hits are covers entries for db/tables/__init__.py and prior attestations in run-submission.md. None of the four notes was re-read."
+  details: "Dependency-only: db/tables/__init__.py exports LeaderboardTotalsCreator and analyze-board.md documents STA-326 creator totals state."
+- note: "okf/architectures/task-qa.md"
+  by: "agy/sta-326-creator-totals-state"
+  at: "2026-12-04T00:48:28.184699Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes for leaderboard_totals, LeaderboardTaskTotals, LeaderboardTotalsCreator, _private_gaps, stored_creators, and tables/__init__; the only hits are covers entries for db/tables/__init__.py and prior attestations in run-submission.md. None of the four notes was re-read."
+  details: "Dependency-only: db/tables/__init__.py exports LeaderboardTotalsCreator and analyze-board.md documents STA-326 creator totals state."

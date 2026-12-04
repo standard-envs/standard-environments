@@ -39,11 +39,20 @@ def _sql(evidence: sa.CTE) -> str:
 
 @pytest.fixture
 def stored(monkeypatch) -> AsyncMock:
-    """Every owner asked about holds totals rows, no creator has a private gap or lacks
-    a saved group, and the reader reads every folded trial."""
+    """Every owner asked about holds totals rows, every creator has a fresh state row
+    and saved group, and the reader reads every folded trial."""
     owners = AsyncMock(side_effect=lambda session, wanted: set(wanted))
     monkeypatch.setattr(leaderboard_totals, "stored_owners", owners)
-    monkeypatch.setattr(leaderboard_totals, "_private_gaps", AsyncMock(return_value={}))
+    monkeypatch.setattr(
+        leaderboard_totals,
+        "stored_creators",
+        AsyncMock(side_effect=lambda session, wanted, **_: set(wanted)),
+    )
+    monkeypatch.setattr(
+        leaderboard_totals,
+        "private_families",
+        AsyncMock(side_effect=AssertionError("scanned trials")),
+    )
     for name in ("_keeps_creator_rows", "_reads_folded_trials"):
         monkeypatch.setattr(stored_leaderboard, name, AsyncMock(return_value=True))
     return owners
@@ -331,7 +340,11 @@ async def test_a_creator_with_no_saved_group_or_setup_reads_live(
         "stored_owners",
         AsyncMock(side_effect=lambda session, wanted: set(wanted)),
     )
-    monkeypatch.setattr(leaderboard_totals, "_private_gaps", AsyncMock(return_value={}))
+    monkeypatch.setattr(
+        leaderboard_totals,
+        "stored_creators",
+        AsyncMock(side_effect=lambda session, wanted, **_: set(wanted)),
+    )
     creators = [("dataset", dataset_id, "")]
     if listed:
         creators.append(("dataset", dataset_id, "creator-9"))
@@ -451,3 +464,109 @@ async def test_a_round_gap_that_reads_live_logs_it(monkeypatch, caplog, model):
 
     assert page is live
     assert caplog.messages == [f"leaderboard_live_read {owner} reason=round_gap"]
+
+
+async def test_a_new_private_trial_between_drains_never_yields_a_folded_page_missing_it(
+    monkeypatch, caplog
+):
+    """While a new private trial's family (or returned fork) sits queued between drains,
+    a creator read falls back to live; once drained, it folds with that trial."""
+    dataset_id = uuid4()
+    owner = ("dataset", dataset_id, "creator-9")
+    new_family = ("org", "new-private")
+    monkeypatch.setattr(
+        leaderboard_totals,
+        "stored_owners",
+        AsyncMock(return_value={("dataset", dataset_id, "")}),
+    )
+    monkeypatch.setattr(
+        stored_leaderboard, "_keeps_creator_rows", AsyncMock(return_value=True)
+    )
+    monkeypatch.setattr(
+        stored_leaderboard, "_reads_folded_trials", AsyncMock(return_value=True)
+    )
+    caplog.set_level(logging.INFO, logger=stored_leaderboard.__name__)
+
+    # Between drains: `score_refresh_queue` holds the new family, so the freshness check
+    # returns no row and `dataset_read_evidence` refuses to fold (reads live instead).
+    between = SimpleNamespace(execute=AsyncMock(return_value=[]))
+    assert (
+        await stored_leaderboard.dataset_read_evidence(
+            between, dataset_id, "creator-9", OWNER
+        )
+        is None
+    )
+    sql = " ".join(
+        str(
+            between.execute.await_args.args[0].compile(
+                dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+            )
+        ).split()
+    )
+    direct_arm, returned_arm = sql.split(") OR (EXISTS (", 1)
+    assert (
+        "AND NOT ((EXISTS (SELECT 1 FROM score_refresh_queue JOIN tasks AS"
+        " queued_member_task ON queued_member_task.org = score_refresh_queue.task_org"
+        " AND queued_member_task.name = score_refresh_queue.task_name" in direct_arm
+    )
+    assert (
+        "SELECT 1 FROM score_refresh_queue JOIN tasks AS"
+        " queued_fork_task ON queued_fork_task.org = score_refresh_queue.task_org"
+        " AND queued_fork_task.name = score_refresh_queue.task_name" in returned_arm
+    )
+    member_join = (
+        "canonical_dataset_tasks.dataset_id = leaderboard_totals_creators.dataset_id"
+        " AND canonical_dataset_tasks.task_id = queued_member_task.task_id"
+    )
+    assert member_join in direct_arm and member_join in returned_arm
+    assert (
+        "JOIN task_run_returns ON task_run_returns.fork_task_id"
+        " = queued_fork_task.task_id" in returned_arm
+    )
+    assert (
+        "queued_member_task.org = task_run_returns.parent_org"
+        " AND queued_member_task.name = task_run_returns.parent_name" in returned_arm
+    )
+    assert "failed_at" not in sql
+    assert caplog.messages == [
+        f"leaderboard_live_read kind=dataset owner={dataset_id} reason=totals"
+    ]
+
+    # Drain runs for the new family: `_store_creators` writes the creator's new private
+    # family rows and refreshes their state row.
+    wrote = AsyncMock()
+    monkeypatch.setattr(leaderboard_totals, "store_owner_totals", wrote)
+    monkeypatch.setattr(
+        leaderboard_totals, "stored_creators", AsyncMock(return_value={owner})
+    )
+    monkeypatch.setattr(
+        leaderboard_totals,
+        "private_families",
+        AsyncMock(return_value={owner: {new_family}}),
+    )
+    drain_session = SimpleNamespace(execute=AsyncMock())
+    await leaderboard_totals._store_creators(
+        drain_session, [owner], {dataset_id: {new_family}}
+    )
+    assert [call.args[1:] for call in wrote.await_args_list] == [(owner, {new_family})]
+
+    # After drain: queue row is gone, state row matches, and the creator folds.
+    caplog.clear()
+    after = SimpleNamespace(execute=AsyncMock(return_value=[(dataset_id, "creator-9")]))
+    monkeypatch.undo()
+    monkeypatch.setattr(
+        leaderboard_totals,
+        "stored_owners",
+        AsyncMock(return_value={("dataset", dataset_id, "")}),
+    )
+    monkeypatch.setattr(
+        stored_leaderboard, "_keeps_creator_rows", AsyncMock(return_value=True)
+    )
+    monkeypatch.setattr(
+        stored_leaderboard, "_reads_folded_trials", AsyncMock(return_value=True)
+    )
+    folded = await stored_leaderboard.dataset_read_evidence(
+        after, dataset_id, "creator-9", OWNER
+    )
+    _assert_folded(folded)
+    assert caplog.messages == []

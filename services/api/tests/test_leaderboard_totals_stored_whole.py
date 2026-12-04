@@ -204,13 +204,19 @@ async def test_a_creators_first_custom_group_or_setup_unstores_them(monkeypatch)
             f"{table}.created_by = 'u1'",
         }
     lock.assert_awaited_once_with(first, [dataset])
-    assert order == ["lock", "delete"]
+    assert order == ["lock", "delete", "delete"]
     assert _filters(
-        _sql(first.execute.await_args.args[0]), "leaderboard_task_totals"
+        _sql(first.execute.await_args_list[0].args[0]), "leaderboard_task_totals"
     ) == {
         "leaderboard_task_totals.owner_kind = 'dataset'",
         f"leaderboard_task_totals.owner_id = '{dataset}'",
         "leaderboard_task_totals.creator = 'u1'",
+    }
+    assert _filters(
+        _sql(first.execute.await_args_list[1].args[0]), "leaderboard_totals_creators"
+    ) == {
+        f"leaderboard_totals_creators.dataset_id = '{dataset}'",
+        "leaderboard_totals_creators.creator = 'u1'",
     }
 
     second = SimpleNamespace(scalar=AsyncMock(return_value=2), execute=AsyncMock())
@@ -220,9 +226,9 @@ async def test_a_creators_first_custom_group_or_setup_unstores_them(monkeypatch)
     second.execute.assert_not_awaited()
 
 
-def _private_store(stored: dict, fail: tuple | None = None) -> tuple:
-    """A store holding each owner's family keys in *stored*, where storing *fail*
-    raises; returns its sessions, stored_families, store and lock, and their log."""
+def _private_store(fail: tuple | None = None) -> tuple:
+    """A stub store where storing *fail* raises; returns its sessions, store, lock,
+    and their recorded log."""
     log: dict[str, list] = {"locked": [], "stored": [], "deleted": []}
 
     @asynccontextmanager
@@ -239,47 +245,50 @@ def _private_store(stored: dict, fail: tuple | None = None) -> tuple:
         """One stub session that records what it runs."""
         yield SimpleNamespace(begin=begin, execute=execute)
 
-    async def stored_families(session, owners):
-        """Each of *owners*' stored family keys."""
-        return {owner: set(stored[owner]) for owner in owners if owner in stored}
-
     async def store(session, owner, families):
         """Record a store of *families* (None for whole), or fail for *fail*."""
         if owner == fail:
             raise RuntimeError("boom")
         log["stored"].append((owner, families))
-        keys = {leaderboard_totals.family_key(*family) for family in families or ()}
-        stored.setdefault(owner, set()).update(keys)
 
     async def lock(session, owner_ids):
         """Record the lock."""
         log["locked"].extend(owner_ids)
 
-    return sessions, stored_families, store, lock, log
+    return sessions, store, lock, log
 
 
 async def test_a_board_rebuild_syncs_each_creator_to_their_private_families(
     monkeypatch, caplog
 ):
-    """The rebuild's totals step stores a creator's private families with no rows and
-    drops their rows of other families under the owner lock, failing after the rest."""
+    """The rebuild's totals step skips creators with a state row, stores each unstored
+    creator's private families, drops stale rows, and marks them stored under lock."""
     dataset = uuid4()
     broken, new, kept, quiet, left = (
         ("dataset", dataset, user) for user in ("u1", "u2", "u3", "u4", "u5")
     )
     table = {broken: {FAMILY}, new: {FAMILY, SIBLING}, kept: {FAMILY}}
-    sessions, stored_families, store, lock, log = _private_store(
-        {new: {"org/a"}, kept: {"org/a"}, left: {"org/gone"}}, fail=broken
-    )
+    sessions, store, lock, log = _private_store(fail=broken)
+    synced = {kept}
     creators = AsyncMock(return_value=[broken, new, kept, quiet, left])
     private = AsyncMock(
         side_effect=lambda session, owners, families=None: {
             owner: table[owner] for owner in owners if owner in table
         }
     )
+
+    async def read_synced(session, wanted, **_):
+        """Those of *wanted* with a creator state row."""
+        return set(wanted) & synced
+
+    async def mark_synced(session, owners):
+        """Record state-row upserts for *owners*."""
+        synced.update(owners)
+
     monkeypatch.setattr(leaderboard_totals, "with_creators", creators)
+    monkeypatch.setattr(leaderboard_totals, "stored_creators", read_synced)
+    monkeypatch.setattr(leaderboard_totals, "_mark_creators_stored", mark_synced)
     monkeypatch.setattr(leaderboard_totals, "private_families", private)
-    monkeypatch.setattr(leaderboard_totals, "stored_families", stored_families)
     monkeypatch.setattr(leaderboard_totals, "store_owner_totals", store)
     monkeypatch.setattr(leaderboard_totals, "lock_owners", lock)
 
@@ -291,16 +300,16 @@ async def test_a_board_rebuild_syncs_each_creator_to_their_private_families(
 
     # No board owner is named, so the dataset's community pool is not stored here.
     assert creators.await_args.args[1:] == ([], [dataset])
-    assert private.await_args_list[0].args[1:] == ([broken, new, kept, quiet, left],)
-    assert log["locked"] == [dataset] * 3
-    assert log["stored"] == [(new, {SIBLING})]
-    [dropped] = log["deleted"]
-    assert _filters(dropped, "leaderboard_task_totals") == {
-        "leaderboard_task_totals.owner_kind = 'dataset'",
-        f"leaderboard_task_totals.owner_id = '{dataset}'",
-        "leaderboard_task_totals.creator = 'u5'",
-        "leaderboard_task_totals.task_key = ANY (ARRAY['org/gone'])",
-    }
+    # Already-synced `kept` is skipped; each unstored creator replaces its rows whole
+    # and `quiet` (no private trial) still gets marked.
+    assert log["locked"] == [dataset] * 4
+    assert log["stored"] == [(new, {FAMILY, SIBLING})]
+    assert synced == {kept, new, quiet, left}
+    assert len(log["deleted"]) == 4
+    assert any(
+        "DELETE FROM leaderboard_task_totals" in sql and "ARRAY['u5']" in sql
+        for sql in log["deleted"]
+    )
     assert (
         f"leaderboard totals rebuild failed kind=dataset owner={dataset} creator=u1 "
         "type=RuntimeError error=boom"
@@ -308,13 +317,23 @@ async def test_a_board_rebuild_syncs_each_creator_to_their_private_families(
 
 
 async def test_the_start_pass_stores_creators_unstored_private_families(monkeypatch):
-    """The start pass stores a rowless own pool whole and a creator's unstored private
-    families, re-read under the lock so a family a drain stored meanwhile is skipped."""
+    """The start pass stores a rowless own pool whole, replaces unstored creators'
+    private rows, skips synced creators without scanning trials, and re-checks lock."""
     dataset = uuid4()
-    community, mine = ("dataset", dataset, ""), ("dataset", dataset, "u1")
-    _, _, store, lock, log = _private_store({})
-    listed = AsyncMock(side_effect=[{}, {mine: {"org/sibling"}}])
-    private = AsyncMock(return_value={mine: {FAMILY, SIBLING}})
+    community, mine, raced, already = (
+        ("dataset", dataset, ""),
+        ("dataset", dataset, "u1"),
+        ("dataset", dataset, "u2"),
+        ("dataset", dataset, "u3"),
+    )
+    sessions_priv, store, lock, log = _private_store()
+    private = AsyncMock(
+        side_effect=lambda session, owners, families=None: {
+            owner: {FAMILY, SIBLING} for owner in owners if owner == mine
+        }
+    )
+    synced = AsyncMock(side_effect=[{already}, set(), {raced}])
+    marked = AsyncMock()
     monkeypatch.setattr(
         leaderboard_totals,
         "BOARD_OWNERS",
@@ -325,24 +344,31 @@ async def test_the_start_pass_stores_creators_unstored_private_families(monkeypa
         ],
     )
     monkeypatch.setattr(
-        leaderboard_totals, "with_creators", AsyncMock(return_value=[community, mine])
+        leaderboard_totals,
+        "with_creators",
+        AsyncMock(return_value=[community, mine, raced, already]),
     )
     monkeypatch.setattr(
         leaderboard_totals, "stored_owners", AsyncMock(return_value=set())
     )
+    monkeypatch.setattr(leaderboard_totals, "stored_creators", synced)
+    monkeypatch.setattr(leaderboard_totals, "_mark_creators_stored", marked)
     monkeypatch.setattr(leaderboard_totals, "private_families", private)
-    monkeypatch.setattr(leaderboard_totals, "stored_families", listed)
     monkeypatch.setattr(leaderboard_totals, "store_owner_totals", store)
     monkeypatch.setattr(leaderboard_totals, "lock_owners", lock)
-    sessions = _sessions({("dataset", dataset)}, set())[0]
+
+    @asynccontextmanager
+    async def sessions():
+        """Stub session supporting both scalar listing and delete execution."""
+        async with sessions_priv() as s:
+            s.scalars = AsyncMock(return_value=[dataset])
+            yield s
 
     assert await leaderboard_totals.backfill_task_totals(sessions) == 2
-    assert private.await_args.args[1:] == ([mine],)
-    assert log == {
-        "locked": [dataset, dataset],
-        "stored": [(community, None), (mine, {FAMILY})],
-        "deleted": [],
-    }
+    assert [call.args[1] for call in private.await_args_list] == [[mine]]
+    assert [call.args[1] for call in marked.await_args_list] == [[mine]]
+    assert log["locked"] == [dataset] * 3
+    assert log["stored"] == [(community, None), (mine, {FAMILY, SIBLING})]
 
 
 def _dataset_rebuild(monkeypatch) -> tuple[Any, AsyncMock]:
