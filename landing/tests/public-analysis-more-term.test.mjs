@@ -92,6 +92,41 @@ test("a tile whose parts have not arrived keeps the bars it drew, and takes the 
   assert.equal(per.querySelectorAll(".srOnly tbody tr").length, 3);
 });
 
+test("a switch to a measure whose part is pending empties the tile, so no bar shows under the wrong button", /** Fails if the old measure's bars stay under the new button, or the new measure's figures never come. */ async () => {
+  const { root, charts, view } = await opened(listing(undefined, termContent()));
+  chip(root, "Software").click();
+  view.setByTask("cost_usd", partOf("cost_usd"));
+  close(drawn(root, charts, "Per round"), [3.5, 7, 10], "the term's cost");
+  const per = tile(root, "Per round");
+  measure(root, "Input tokens", "Per round").click();
+  assert.equal(per.querySelector(".barFrame").hidden, true, "Cost's bars do not stay under Input tokens");
+  assert.equal(per.querySelectorAll(".srOnly tbody tr").length, 0, "nor does Cost's table");
+  view.setByTask("input_tokens", partOf("input_tokens"));
+  close(drawn(root, charts, "Per round"), [7000, 14000, 20000], "the term's input tokens");
+  assert.equal(per.querySelector(".barFrame").hidden, false);
+});
+
+test("a listing with no bytask parts hides the tiles a picked term would read, and All shows them again", /** Fails if a tile keeps the whole benchmark's figures under a term it cannot read, or All does not bring it back. */ async () => {
+  const { root, charts, view } = await opened(listing(undefined, termContent()));
+  const titles = ["Per round", "Ranked", "Wall time per trial", "Score per $100"];
+  chip(root, "Software").click();
+  for (const key of Object.keys(BASE)) view.setByTask(key, null);
+  for (const title of titles) assert.equal(tile(root, title).hidden, true, `${title} has no term figure to draw`);
+  chip(root, "All").click();
+  for (const title of titles) assert.equal(tile(root, title).hidden, false, `${title} is back under All`);
+  assert.equal(drawn(root, charts, "Per round").length, 10);
+});
+
+test("a page that already holds every part draws the term's figures from one pick", /** Fails if a part handed over while its tile asks for it leaves a tile on the older figures. */ async () => {
+  const { root, charts, more, view } = await opened(listing(undefined, termContent()));
+  more.asks.push = /** Hand the part over at once, as a page that holds it does. */ key => { view.setByTask(key, partOf(key)); return 0; };
+  chip(root, "Software").click();
+  close(drawn(root, charts, "Per round"), [3.5, 7, 10], "Per round");
+  close(drawn(root, charts, "Ranked"), [2000, 4000, 10000], "Ranked");
+  close(drawn(root, charts, "Wall time per trial"), [40, 80, 200], "Wall time per trial");
+  close(drawn(root, charts, "Score per $100"), [(0.9 / 3.5) * 100, (0.8 / 7) * 100, 6], "Score per $100");
+});
+
 test("All brings the whole benchmark's figures back, and a term with no task list leaves them as they were", /** Fails if pressing All keeps the term's figures, or an older analysis part makes a pick change the tiles. */ async () => {
   const { root, charts } = await picked();
   close(drawn(root, charts, "Per round"), [3.5, 7, 10], "term");

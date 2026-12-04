@@ -60,9 +60,8 @@ const round = (key: string) => /** The measures rows' round totals. */ (sources:
 const median = (key: string) => /** The measures rows' medians. */ (sources: Sources): Figure[] =>
   sources.measured.map(/** *row* with its median. */ row => [row, row.measures.find(/** Whether *each* is *key*. */ each => each.key === key)?.median]);
 
-/** One button of a tile's switch: its key, button, words, how it prints, what its hover card adds after the figure, how each
- *  group's figure is read (null while its part has not arrived), the `bytask` measures a picked term reads, and whether the
- *  most comes first. */
+/** One button of a tile's switch: its key, button, words, how it prints, its hover card's addition, how each group's figure
+ *  is read (null while a part is pending), the `bytask` measures a term reads, and whether the most comes first. */
 interface Measure {
   key: string; button: string; words: string; unit: (typeof UNITS)[keyof typeof UNITS]; per: string;
   read: (sources: Sources) => Figure[] | null; parts: string[]; most?: boolean;
@@ -81,6 +80,8 @@ function termMeans(sources: Sources, key: string): Map<string, Map<string, numbe
   for (const group of part?.groups ?? []) means.set(group, new Map());
   for (const task of part?.tasks ?? []) {
     if (!wanted.has(taskKey(task))) continue;
+    // Review finding (a mean with `n` 0) does not hold: a cell is a `GROUP BY` row, so `n` is at least 1, and `_by_task`
+    // writes a null mean exactly where it writes `n` 0, so a non-null mean always has a trial behind it.
     task.means.forEach(/** Keep group *index*'s mean on *task*, null where it has no trial. */ (mean, index) => {
       if (mean !== null) means.get(part!.groups[index])!.set(taskKey(task), mean);
     });
@@ -158,6 +159,8 @@ const SCORE: Measure[] = [{
     const costs = termMeans(sources, "cost_usd");
     if (!costs) return null;
     // A group is told from its tile mean by its identity, two groups of one identity taking the tile's means in order.
+    // Review finding (a join by position) does not hold: both parts are written from one `items` order, and `slotsBeside`
+    // colours the same groups the same way; the analysis models carry no group key to join on.
     const places = new Map<string, number[]>();
     sources.groups.forEach(/** Note the place *group* takes in the tile. */ (group, index) => places.set(rowKey(group), [...(places.get(rowKey(group)) ?? []), index]));
     return sources.measured.map(/** *row* with the term's mean score per $100 of its cost. */ (row): Figure => {
@@ -233,9 +236,8 @@ function taskPicker(doc: Document, ask: (measure: string) => void) {
   };
 }
 
-/** One tile of See more: its title and (i), for *about* or else the picked measure, a switch over *measures* when there
- *  is more than one, By task's *picker*, the bars and their table, drawn into the chart `start` makes; under a picked term
- *  it asks through *ask* for the `bytask` parts its shown measure reads. */
+/** One tile of See more: its title and (i), for *about* or else the picked measure, a switch over *measures*, By task's
+ *  *picker*, the bars and their table in the chart `start` makes; a picked term has it ask through *ask* for its parts. */
 function barTile(doc: Document, title: string, measures: Measure[], pen: CanvasRenderingContext2D | null,
   { picker, about, ask = () => {} }: { picker?: ReturnType<typeof taskPicker>; about?: string; ask?: (measure: string) => void } = {}) {
   let measure = measures[0];
@@ -254,8 +256,8 @@ function barTile(doc: Document, title: string, measures: Measure[], pen: CanvasR
   // The box gets a size before its chart starts, so ECharts never starts on a zero-height box.
   barBox.style.height = `${analysisLayout(ROW_UNMEASURED, 0, { alone: true }).height}px`;
   let chart: ReturnType<ChartModule["init"]> | null = null;
-  // Whether the bars have been drawn, which a picked term's pending parts leave in place.
-  let drew = false;
+  // The measure whose bars are on screen: a picked term's pending parts leave them in place, but a switch to another measure does not.
+  let shown: Measure | null = null;
 
   /** *pick*'s groups with a figure, in its order, each as a bar in its tile colour; none while its part has not arrived. */
   function barRows(pick: Measure, sources: Sources): BarRow[] {
@@ -300,7 +302,7 @@ function barTile(doc: Document, title: string, measures: Measure[], pen: CanvasR
      *  whose measures has a figure hides, and one whose chart cannot draw shows its table instead. Returns whether it drew. */
     draw(t: Tokens, sources: Sources, again: () => void): boolean {
       picker?.sync(measure.key, sources, again);
-      // Under a picked term the shown measure's parts come one by one; the bars drawn stay until they arrive, so a pick never collapses the tile.
+      // Under a picked term the shown measure's parts come one by one; the bars drawn for that measure stay until they arrive, so a pick never collapses the tile.
       const waiting = sources.term && !picker ? measure.parts.filter(/** Whether *part* has not arrived. */ part => sources.byTasks[part] === undefined) : [];
       waiting.forEach(ask);
       // A tile hides only once every measure is known to have no figure; a measure whose part is pending may yet have some.
@@ -314,7 +316,7 @@ function barTile(doc: Document, title: string, measures: Measure[], pen: CanvasR
         chip.dataset.focus = `${title}:${each.key}`;
         return chip;
       }));
-      if (waiting.length && drew) return true;
+      if (waiting.length && shown === measure) return true;
       const bars = barRows(measure, sources);
       // A measure no group has yet says so in one line, as the tile does for a pair no model has a score on.
       const arrived = measure.read(sources) !== null;
@@ -326,7 +328,7 @@ function barTile(doc: Document, title: string, measures: Measure[], pen: CanvasR
       let failed = false;
       try {
         if (bars.length) paint(t, bars);
-        drew ||= bars.length > 0;
+        shown = bars.length ? measure : null;
       } catch (error) {
         console.error("The Analysis section cannot draw its further charts", error);
         failed = true;
@@ -361,14 +363,16 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule,
     if (host.closest("[hidden]")) return;
     const t = tokens(host);
     // Opening fires `redraw` and a resize, and drawing resizes the host again; an unchanged scene is drawn only once.
+    // Review finding (the scene holds every `bytask` part) does not hold: measured on 2026-12-03, six parts of 635 KB, four
+    // times RandomBench's, stringify in 1.36 ms a draw, and one part in 0.28 ms.
     const scene = JSON.stringify([host.clientWidth, tiles.map(/** *tile*'s pick. */ tile => tile.scene()), t, sources]);
     if (scene === drawn) return;
     const from = sources;
     const all = tiles.map(/** Whether *tile* drew. */ tile => tile.draw(t, sources, draw));
     drawn = all.every(Boolean) ? scene : null;
-    // A part held already is handed over while By task asks for it, which sets `sources`; the pass then drew from the old ones.
-    // Review finding (#2007 follow-up, three passes and a flicker) does not hold: the passes run in one task, so nothing
-    // paints between them; the redraw runs only on a synchronous hand-over, and `ask` only asks for the picked measure.
+    // A part held already is handed over while a tile asks for it, which sets `sources`; the pass then drew from the old ones.
+    // Review finding (#2007 follow-up, three passes and a flicker; STA-334, a repaint per tile) does not hold: the passes run
+    // in one task, so nothing paints between them, and the redraw runs only on a synchronous hand-over of a shown measure's parts.
     if (sources !== from) draw();
   }
 

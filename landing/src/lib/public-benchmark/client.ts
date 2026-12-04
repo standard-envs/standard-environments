@@ -56,7 +56,7 @@ export function startPublicBenchmark(root: HTMLElement, server: string, listing:
   const runViews = new Map<number, View>();
   const byTaskViews = new Map<string, View>();
   /** Show *measure*'s per-task rows as one part once their result is complete, keeping one view per measure asked (See more
-   *  reads up to seven, and the page's measures are the only keys): a partial result may lack a chunk. */
+   *  reads six, and the page's measures are the only keys): a partial result may lack a chunk. */
   const showByTask = (measure: string) => {
     if (byTaskViews.has(measure)) return;
     const view = zero.materialize(publicQueries.publicBenchmark.bytask({ listing, measure })) as View;
