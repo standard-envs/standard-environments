@@ -35,10 +35,17 @@ def test_display_uses_rest_serializer_without_authority_or_secrets() -> None:
     row = endpoint()
     display = endpoint_display(row)
     expected = endpoint_read(row).model_dump(mode="json")
-    for field in ("endpoint_id", "created_at", "status", "last_seen_at", "revoked_at"):
+    for field in (
+        "endpoint_id",
+        "created_at",
+        "status",
+        "last_seen_at",
+        "revoked_at",
+        "label",
+    ):
         expected.pop(field)
     assert display == expected
-    assert display["label"] == "Server"
+    assert "label" not in display
     assert display["has_upstream_key"] is True
     assert "canary" not in str(display)
 
@@ -170,7 +177,7 @@ async def test_legacy_studio_prefill_keeps_display_drain_and_rest_list_available
         for call in session.execute.await_args_list
         if call.args[0].is_update
     ]
-    assert [write["display"]["label"] for write in written] == ["Server", "Healthy"]
+    assert all("label" not in write["display"] for write in written)
     assert all(write["dirty_version"] is None for write in written)
     shown = written[0]["display"]["models"][0]
     assert shown["loaded"] is True and shown["supports_tools"] is True
@@ -272,7 +279,7 @@ async def test_rebuild_cas_preserves_newer_changes_and_deletion(
     if transition == "clean":
         assert len(writes) == 1
         assert stored.display is not None
-        assert stored.display["label"] == "Server"
+        assert "label" not in stored.display
         assert writes[0]["dirty_version"] is None
     else:
         assert writes == []
@@ -313,7 +320,7 @@ async def test_revoked_source_race_skips_display_and_continues_live_rebuild() ->
         if call.args[0].is_update
     ]
     assert [write["endpoint_id_1"] for write in writes] == [live.endpoint_id]
-    assert writes[0]["display"]["label"] == "Live"
+    assert "label" not in writes[0]["display"]
     assert writes[0]["dirty_version"] is None
     history = endpoint_read(row)
     assert history.endpoint_id == row.endpoint_id
@@ -410,6 +417,118 @@ def test_label_migration_keeps_legacy_rebuild_and_restores_parent_function(
     assert restored == original_function
     operations.drop_column.assert_called_once_with("vault_endpoint_rows", "label")
     assert operations.mock_calls[-1][0] == "drop_column"
+
+
+def test_label_only_migration_keeps_the_scalar_and_strips_the_display(
+    migration_upgrade, monkeypatch
+) -> None:
+    """A rename updates the scalar without a rebuild, then the JSON copy is removed."""
+    import importlib.util
+    from pathlib import Path
+    from unittest.mock import Mock
+
+    _, parent_operations = migration_upgrade
+    parent_sql = " ".join(
+        " ".join(
+            str(call.args[0]) for call in parent_operations.execute.call_args_list
+        ).split()
+    )
+    endpoint_update = parent_sql.split("CREATE TRIGGER vault_endpoint_update", 1)[
+        1
+    ].split("EXECUTE FUNCTION", 1)[0]
+    assert "label" in endpoint_update
+
+    spec = importlib.util.spec_from_file_location(
+        "vault_endpoint_label_only_migration",
+        Path(__file__).parents[1]
+        / "migrations/versions/20261204_vault_endpoint_label_only.py",
+    )
+    assert spec is not None and spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    operations = Mock()
+    monkeypatch.setattr(migration, "op", operations)
+
+    migration.upgrade()
+
+    forward, guard, strip = [
+        " ".join(str(call.args[0]).split())
+        for call in operations.execute.call_args_list
+    ]
+    parent = forward.split("CREATE OR REPLACE FUNCTION vault_endpoint_changed()", 1)[1]
+    changed = parent.split("ELSE dirty := ", 1)[1].split("; END IF;", 1)[0]
+    assert "OLD.label" not in changed and "NEW.label" not in changed
+    assert changed.startswith("ROW(OLD.") and ") IS DISTINCT FROM ROW(NEW." in changed
+    assert "IS NOT DISTINCT FROM" not in changed
+    for field in (
+        "user_id",
+        "created_at",
+        "revoked_at",
+        "access",
+        "server_kind",
+        "public_url",
+        "upstream_key_secret_ref",
+        "anthropic_dialect",
+        "last_probe_at",
+        "probe_reason",
+    ):
+        assert f"OLD.{field}" in changed
+        assert f"NEW.{field}" in changed
+    assert "dirty_version, label)" in forward
+    assert "gen_random_uuid(), NEW.label)" in forward
+    assert "label = EXCLUDED.label," in forward
+    assert (
+        "dirty_version = CASE WHEN dirty THEN EXCLUDED.dirty_version "
+        "ELSE target.dirty_version END" in forward
+    )
+    assert "IF dirty THEN PERFORM pg_notify" in forward
+    inserted = forward.split("IF TG_OP = 'INSERT' THEN", 1)[1].split("ELSE", 1)[0]
+    assert "dirty := true" in inserted
+    revoked = forward.split("IF NEW.revoked_at IS NOT NULL THEN", 1)[1].split(
+        "END IF;", 1
+    )[0]
+    assert "DELETE FROM vault_endpoint_rows WHERE endpoint_id = NEW.endpoint_id" in revoked
+    assert "RETURN NEW" in revoked
+    assert strip == (
+        "UPDATE vault_endpoint_rows SET display = display - 'label' "
+        "WHERE display ? 'label'"
+    )
+    assert "CREATE FUNCTION vault_endpoint_display_without_label()" in guard
+    assert "NEW.display := NEW.display - 'label'" in guard
+    assert "BEFORE INSERT OR UPDATE OF display ON vault_endpoint_rows" in guard
+    assert "FOR EACH ROW WHEN (NEW.display ? 'label')" in guard
+    assert "EXECUTE FUNCTION vault_endpoint_display_without_label();" in guard
+    assert (
+        "display = CASE WHEN target.user_id IS DISTINCT FROM EXCLUDED.user_id "
+        "THEN NULL ELSE target.display END" in forward
+    )
+
+    migration.downgrade()
+
+    label_spec = importlib.util.spec_from_file_location(
+        "vault_endpoint_label_migration",
+        Path(__file__).parents[1]
+        / "migrations/versions/20261203_vault_endpoint_label.py",
+    )
+    assert label_spec is not None and label_spec.loader is not None
+    label_migration = importlib.util.module_from_spec(label_spec)
+    label_spec.loader.exec_module(label_migration)
+    dropped_trigger, dropped_function, restored, repopulate = [
+        " ".join(str(call.args[0]).split())
+        for call in operations.execute.call_args_list[-4:]
+    ]
+    assert dropped_trigger == (
+        "DROP TRIGGER vault_endpoint_display_without_label ON vault_endpoint_rows"
+    )
+    assert dropped_function == ("DROP FUNCTION vault_endpoint_display_without_label()")
+    assert restored == " ".join(
+        label_migration._endpoint_function(with_label=True).split()
+    )
+    assert repopulate == (
+        "UPDATE vault_endpoint_rows SET display = display || "
+        "jsonb_build_object('label', label) WHERE display IS NOT NULL "
+        "AND NOT (display ? 'label')"
+    )
 
 
 def test_migration_stubs_and_trigger_dependency_contract(migration_upgrade) -> None:
@@ -566,7 +685,7 @@ async def test_event_worker_retries_failed_build_without_another_wake(
         """Stop only after the successful pass reaches an event-only idle wait."""
         assert delay is None
         assert stored.dirty_version is None
-        assert stored.display is not None and stored.display["label"] == "Server"
+        assert stored.display is not None and "label" not in stored.display
         stop.set()
 
     rest, wait = AsyncMock(side_effect=backoff), AsyncMock(side_effect=idle)

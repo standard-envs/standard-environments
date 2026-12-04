@@ -22,7 +22,6 @@ from ge_api.services.worker_wakes import wait_for_change, worker_wakes
 logger = logging.getLogger(__name__)
 ENDPOINT_DISPLAY_SUBJECT = "queue:vault-endpoint-rows"
 DISPLAY_FIELDS = {
-    "label",
     "access",
     "server_kind",
     "public_url",

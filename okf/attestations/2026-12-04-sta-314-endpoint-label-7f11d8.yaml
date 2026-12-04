@@ -1,0 +1,28 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "pi/sta-314-endpoint-label-removal"
+  at: "2026-12-04T02:34:26.164447Z"
+  kind: reread
+  status: pass
+  method: "Read the Vault endpoint paragraph against vault_endpoint_rows.py (DISPLAY_FIELDS and endpoint_display), the new 20261204 trigger function, the 20261203 function it replaces, and web/src/data/vault-zero.ts; confirmed the web decoder reads the scalar, a label-only write leaves dirty_version and the wake alone, and the migration strips display->'label'. Ran test_vault_endpoint_rows.py (18 passed) and vault-zero.test.tsx (38 passed)."
+  details: "The scalar label is now the only label in the endpoint feed: a label-only edit mirrors it without a display rebuild or wake, and the removal migration strips the stored JSON labels."
+- note: "okf/architectures/campaigns.md"
+  by: "pi/sta-314-endpoint-label-removal"
+  at: "2026-12-04T02:34:29.599887Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for Vault, vault_endpoint_rows, endpoint label, and label-only; neither names any of them nor uses that projection. The rest of both notes was not re-read."
+  details: "The endpoint display no longer carries its own label; a rename updates only the scalar."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "pi/sta-314-endpoint-label-removal"
+  at: "2026-12-04T02:34:29.599887Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for Vault, vault_endpoint_rows, endpoint label, and label-only; neither names any of them nor uses that projection. The rest of both notes was not re-read."
+  details: "The endpoint display no longer carries its own label; a rename updates only the scalar."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "pi/sta-314-endpoint-label-removal"
+  at: "2026-12-04T02:52:23.710902Z"
+  kind: reread
+  status: pass
+  method: "Read the Vault endpoint paragraph against vault_endpoint_rows.py (DISPLAY_FIELDS and endpoint_display), the new 20261204 source trigger, the 20261203 function it replaces, the display-table guard and its downgrade, and web/src/data/vault-zero.ts; confirmed the web decoder reads the scalar, a label-only write leaves dirty_version and the wake alone, the guard strips a label an older worker writes, and the migration strips stored copies. Ran test_vault_endpoint_rows.py (18 passed) and vault-zero.test.tsx (38 passed), and the guard on a fresh PG18 ge_test database."
+  details: "The scalar label is now the only label in the endpoint feed; a label-only edit mirrors it without a display rebuild or wake, the removal migration strips stored JSON labels, and the display-table guard keeps an older worker from writing one back during rollout."
