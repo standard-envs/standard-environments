@@ -40,3 +40,10 @@
   status: pass
   method: "Re-read the base-rule paragraph against _AT_COMMIT and declared_base's refusal in scripts/harbor_branches.py after review round 3; did not re-read the rest of the runbook"
   details: "A patched/at- name with only part of its commit is refused and must be renamed with the full commit; the fork has no such branch"
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-390-harbor-update-base-from-name"
+  at: "2026-12-04T23:31:28.636084Z"
+  kind: reread
+  status: pass
+  method: "Re-read the base-rule and fetch paragraph against begin in scripts/harbor_update.py and upstream_holds in scripts/harbor_branches.py after review round 4; did not re-read the rest of the runbook"
+  details: "update now refuses a release tag's commit, as well as an --at commit, that no upstream branch holds, before it makes any branch"
