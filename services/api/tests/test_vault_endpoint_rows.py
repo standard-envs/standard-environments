@@ -487,7 +487,9 @@ def test_label_only_migration_keeps_the_scalar_and_strips_the_display(
     revoked = forward.split("IF NEW.revoked_at IS NOT NULL THEN", 1)[1].split(
         "END IF;", 1
     )[0]
-    assert "DELETE FROM vault_endpoint_rows WHERE endpoint_id = NEW.endpoint_id" in revoked
+    assert (
+        "DELETE FROM vault_endpoint_rows WHERE endpoint_id = NEW.endpoint_id" in revoked
+    )
     assert "RETURN NEW" in revoked
     assert strip == (
         "UPDATE vault_endpoint_rows SET display = display - 'label' "
