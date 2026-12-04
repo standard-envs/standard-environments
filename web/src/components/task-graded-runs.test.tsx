@@ -376,6 +376,10 @@ it("loads all older rounds serially from the trial disclosure", async () => {
   setup();
   fireEvent.click(await screen.findByRole("button", { name: "2 trials" }));
   await waitFor(() => expect(load).toHaveBeenCalledTimes(3));
+  for (const call of load.mock.calls) {
+    expect(call[0]).toEqual(["task"]);
+    expect(call[1]).toBe(20);
+  }
   expect(load.mock.calls[1]?.[3]).toBe(1);
   expect(load.mock.calls[2]?.[3]).toBe(2);
   // Both continuations landed: the opened group shows its two trials beside the three runs.

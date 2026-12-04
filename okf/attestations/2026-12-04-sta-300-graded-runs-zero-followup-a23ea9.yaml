@@ -10,3 +10,9 @@
   kind: reread
   status: pass
   method: "Reread the Tasks-view paragraph after the follow-up review: added the sentence that a purged run is not published to the family, so its outcomes are not in the folded totals while REST's totals still count them on the fallback path; read runs.byFamily's purged filter and run_totals._configuration_totals. The rest of the note was not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent10/sta-300-graded-runs-zero"
+  at: "2026-12-04T06:29:02.320876Z"
+  kind: reread
+  status: pass
+  method: "Reread the purged-run sentence after the review: an admin's REST fallback counts purged outcomes while trial_visible_to's unpurged predicate hides them from other readers; read run_totals._configuration_totals and visibility.trial_visible_to. The rest of the note was not re-read."
