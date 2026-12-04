@@ -65,6 +65,22 @@ def test_launcher_requires_the_exact_browser_relay_origin(relay_origin: str) -> 
         _config(relay_origin=relay_origin)
 
 
+@pytest.mark.parametrize("port_suffix", ["", ":80"])
+def test_launcher_default_browser_port_matches_numeric_transport(
+    port_suffix: str,
+) -> None:
+    """Infer HTTP port 80 while keeping the trusted numeric destination exact."""
+    relay_origin = "http://relay.synthetic-run.localhost"
+    config = _config(
+        relay_origin=relay_origin + port_suffix,
+        relay_url="ws://127.0.0.1:80/launcher/synthetic/1",
+    )
+    assert config.relay_origin == relay_origin
+    assert config.relay_url == "ws://127.0.0.1:80/launcher/synthetic/1"
+    with pytest.raises(ValueError, match="ports must match"):
+        _config(relay_origin=relay_origin + port_suffix)
+
+
 @pytest.mark.parametrize(
     "outcome", ["success", "origin", "numeric-origin", "other-run", "unavailable"]
 )

@@ -12,3 +12,10 @@
   status: pass
   method: "Reread TM-39 against relay, terminal and local fixture teardown. Checked mocked state races and the supported local Chromium flow."
   details: "Revocation closes sockets before and after pairing, stale dashboard work stays fenced, partial startup is reaped and writer failures reach teardown."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/agent4"
+  at: "2026-12-04T19:08:04.643663Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against the origin validator, local wiring and launcher. Checked mocked default-port authorities and normal isolated Chromium."
+  details: "Browser origins use the canonical HTTP host spelling, including omission of port 80. Verified same-site wiring and exact role types."

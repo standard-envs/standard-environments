@@ -286,7 +286,7 @@ class LauncherConfig:
             "relay_origin",
             validate_browser_origin(self.relay_origin, role="relay"),
         )
-        if parsed.port != urlsplit(self.relay_origin).port:
+        if parsed.port != (urlsplit(self.relay_origin).port or 80):
             raise ValueError("relay transport and browser ports must match")
         if self.reconnect_delay < 0:
             raise ValueError("reconnect delay must be nonnegative")

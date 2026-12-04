@@ -65,7 +65,7 @@ class LocalRelay:
         self, binding: Binding, app_origin: str, relay_origin: str, launcher_token: str
     ) -> None:
         """Keep trusted configuration outside all browser and shell messages."""
-        validate_browser_origins(app_origin, relay_origin)
+        app_origin, relay_origin = validate_browser_origins(app_origin, relay_origin)
         if not launcher_token:
             raise ValueError("A launcher credential is required.")
         self.binding = binding

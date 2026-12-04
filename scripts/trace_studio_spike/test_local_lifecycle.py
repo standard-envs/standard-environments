@@ -47,6 +47,8 @@ def _install_fakes(
     *,
     socket_exists: bool,
     tmux_status: int,
+    app_port: int = 30103,
+    relay_port: int = 30102,
 ) -> SimpleNamespace:
     """Replace every loopback, server, terminal, and subprocess boundary."""
     events: list[str] = []
@@ -55,8 +57,8 @@ def _install_fakes(
     socket_exits: list[str] = []
     ports = {
         "TRACE_SPIKE_DASHBOARD_PORT": 30101,
-        "TRACE_SPIKE_RELAY_PORT": 30102,
-        "TRACE_SPIKE_APP_PORT": 30103,
+        "TRACE_SPIKE_RELAY_PORT": relay_port,
+        "TRACE_SPIKE_APP_PORT": app_port,
     }
     relay = _Relay(events)
     pty = object()
@@ -114,6 +116,60 @@ def _install_fakes(
         socket_checks=socket_checks,
         socket_exits=socket_exits,
     )
+
+
+@pytest.mark.parametrize(
+    ("app_port", "relay_port"), [(30103, 30102), (80, 30102), (30103, 80)]
+)
+async def test_local_studio_wires_one_site_to_browser_and_numeric_launcher(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, app_port: int, relay_port: int
+) -> None:
+    """Pass canonical browser origins and the bound numeric port to each owner."""
+    harness = _install_fakes(
+        monkeypatch,
+        socket_exists=False,
+        tmux_status=0,
+        app_port=app_port,
+        relay_port=relay_port,
+    )
+    site = "0123456789abcdef0123456789abcdef.localhost"
+    site_token = Mock(return_value=site.removesuffix(".localhost"))
+    monkeypatch.setattr(local.secrets, "token_hex", site_token)
+    configs: list[local.LauncherConfig] = []
+
+    async def run_launcher(config: local.LauncherConfig, pty: object) -> None:
+        """Capture trusted launcher configuration and release on revocation."""
+        assert pty is harness.pty
+        configs.append(config)
+        harness.relay.launcher_connected.set()
+        await harness.relay.revoked.wait()
+
+    monkeypatch.setattr(local, "run_launcher", run_launcher)
+    app_origin = f"http://app.{site}" + (f":{app_port}" if app_port != 80 else "")
+    relay_origin = f"http://relay.{site}" + (
+        f":{relay_port}" if relay_port != 80 else ""
+    )
+    async with asyncio.timeout(0.2):
+        async with local.local_studio(
+            tmp_path, xterm_js=tmp_path / "xterm.js", xterm_css=tmp_path / "xterm.css"
+        ) as studio:
+            site_token.assert_called_once_with(16)
+            assert studio.app_origin == app_origin
+            assert studio.relay_origin == relay_origin
+            assert studio.browser_url.startswith(f"{app_origin}/#bootstrap=")
+            relay_args = local.LocalRelay.call_args.kwargs
+            assert relay_args["app_origin"] == app_origin
+            assert relay_args["relay_origin"] == relay_origin
+            assert configs[0].relay_origin == relay_origin
+            assert configs[0].relay_url == (
+                f"ws://127.0.0.1:{relay_port}/launcher/local-session/1"
+            )
+            assert configs[0].dashboard_origin == "http://127.0.0.1:30101"
+            assert configs[0].token == relay_args["launcher_token"]
+            assert local.create_relay.call_args.args == (harness.relay,)
+            assert local.create_page_app.call_args.args == (harness.relay,)
+
+    _assert_owned_contexts_closed(harness)
 
 
 def _assert_owned_contexts_closed(harness: SimpleNamespace) -> None:

@@ -19,6 +19,7 @@ from pathlib import Path
 import uvicorn
 from fastapi import FastAPI
 
+from scripts.trace_studio_spike.browser_origins import validate_browser_origins
 from scripts.trace_studio_spike.dashboard_fixture import create_dashboard
 from scripts.trace_studio_spike.launcher import LauncherConfig, PtySession, run_launcher
 from scripts.trace_studio_spike.relay import (
@@ -138,8 +139,10 @@ async def local_studio(
         dashboard_origin = f"http://127.0.0.1:{dashboard_socket.getsockname()[1]}"
         site = f"{secrets.token_hex(16)}.localhost"
         relay_port = relay_socket.getsockname()[1]
-        relay_origin = f"http://relay.{site}:{relay_port}"
-        app_origin = f"http://app.{site}:{app_socket.getsockname()[1]}"
+        app_origin, relay_origin = validate_browser_origins(
+            f"http://app.{site}:{app_socket.getsockname()[1]}",
+            f"http://relay.{site}:{relay_port}",
+        )
         binding = Binding(
             user_id="local-owner", session_id="local-session", generation=1
         )

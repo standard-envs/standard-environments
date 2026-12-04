@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from http.cookies import SimpleCookie
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Literal, cast
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -19,6 +20,7 @@ from starlette.routing import WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from scripts.trace_studio_spike import relay as relay_module
+from scripts.trace_studio_spike.browser_origins import validate_browser_origin
 from scripts.trace_studio_spike.dashboard_fixture import create_dashboard
 from scripts.trace_studio_spike.launcher import PtySession
 from scripts.trace_studio_spike.relay import (
@@ -53,6 +55,15 @@ def test_relay_rejects_a_hosted_origin() -> None:
         LocalRelay(binding, "https://outside.invalid", RELAY_ORIGIN, LAUNCHER_TOKEN)
 
 
+def test_browser_origin_rejects_an_unknown_role_at_runtime() -> None:
+    """Keep runtime role validation for callers outside the typed interface."""
+    with pytest.raises(ValueError, match="loopback"):
+        validate_browser_origin(
+            "http://other.synthetic-run.localhost:9091",
+            role=cast(Literal["app", "relay"], "other"),
+        )
+
+
 @pytest.mark.parametrize(
     ("app_origin", "relay_origin"),
     [
@@ -60,7 +71,6 @@ def test_relay_rejects_a_hosted_origin() -> None:
         ("http://127.0.0.1:9091", "http://127.0.0.1:9092"),
         (APP_ORIGIN, "http://relay.other-run.localhost:9092"),
         (APP_ORIGIN, APP_ORIGIN),
-        (APP_ORIGIN, "http://relay.synthetic-run.localhost"),
         (APP_ORIGIN, RELAY_ORIGIN + "/"),
         (APP_ORIGIN, RELAY_ORIGIN + "?extra=1"),
         (APP_ORIGIN, RELAY_ORIGIN + "#fragment"),
@@ -93,6 +103,56 @@ def test_browser_origin_hosts_can_share_a_port() -> None:
     )
     assert relay.app_origin == "http://app.synthetic-run.localhost:9091"
     assert relay.relay_origin == "http://relay.synthetic-run.localhost:9091"
+
+
+@pytest.mark.parametrize("port_suffix", ["", ":80"])
+def test_default_browser_ports_use_canonical_hosts_and_cors(port_suffix: str) -> None:
+    """Accept default-port browser authorities across tickets, cookies and CORS."""
+    app_origin = "http://app.synthetic-run.localhost"
+    relay_origin = "http://relay.synthetic-run.localhost"
+    relay = LocalRelay(
+        Binding("synthetic-owner", SESSION_ID, GENERATION),
+        app_origin + port_suffix,
+        relay_origin + port_suffix,
+        LAUNCHER_TOKEN,
+    )
+    assert relay.app_origin == app_origin
+    assert relay.relay_origin == relay_origin
+    with (
+        TestClient(
+            create_page_app(relay, bootstrap_token=BOOTSTRAP_TOKEN),
+            base_url=app_origin,
+        ) as page,
+        TestClient(create_relay(relay), base_url=relay_origin) as client,
+    ):
+        issued = page.post(
+            "/tickets",
+            headers={
+                "origin": app_origin,
+                "X-Trace-Studio-Bootstrap": BOOTSTRAP_TOKEN,
+            },
+        )
+        assert issued.status_code == 200
+        assert issued.json()["relay_origin"] == relay_origin
+        cookie = client.post(
+            COOKIE,
+            headers={"origin": app_origin},
+            json={"ticket": issued.json()["dashboard_ticket"]},
+        )
+        assert cookie.status_code == 200
+        preflight = client.options(
+            COOKIE,
+            headers={"origin": app_origin, "access-control-request-method": "POST"},
+        )
+        assert preflight.headers["access-control-allow-origin"] == app_origin
+        assert preflight.headers["access-control-allow-credentials"] == "true"
+        for browser, host in (
+            (page, "app.other-run.localhost"),
+            (client, "relay.other-run.localhost"),
+        ):
+            refused = browser.get("/", headers={"host": host})
+            assert refused.status_code == 403
+            assert refused.json() == {"detail": "Host refused"}
 
 
 @pytest.mark.parametrize(

@@ -33,6 +33,8 @@ three configured TCP ports and Unix sockets inside scratch. The profile refuses
 AppleEvents and the local LaunchServices lookup requests. Use
 `TRACE_SPIKE_APP_PORT`, `TRACE_SPIKE_RELAY_PORT`, and
 `TRACE_SPIKE_DASHBOARD_PORT` to select unused ports when the defaults are busy.
+HTTP port 80 is omitted from the printed browser origins; the launcher still
+connects to the configured numeric loopback port.
 The process environment contains synthetic fixture settings. The terminal uses
 its own temporary directory inside its scratch HOME.
 The launcher and shell use the standard Homebrew and system bin directories
