@@ -21,6 +21,8 @@ test('the reader returns the list the database stores for an account, and an emp
   const url = process.env.ZERO_TEST_DATABASE_URL;
   if (!url) {t.skip('ZERO_TEST_DATABASE_URL must name an owned ge_test database'); return;}
   assert.match(new URL(url).pathname, /^\/ge_test/);
+  // A real database on purpose: the Zero gate still builds one (okf/runbooks/pre-push-reviews.md),
+  // and no mock holds the list the schema's triggers store.
   const sql = postgres(url, {max: 1, onnotice: /** Ignore fixture database notices. */ () => {}});
   const account = `zero-permissions-${process.pid}-${Math.random().toString(16).slice(2)}`;
   t.after(/** Remove only the rows this account owns, its trigger-made organization before the user. */ async () => {
