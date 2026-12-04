@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
+import threading
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -199,7 +200,7 @@ async def test_every_column_a_deferred_verdict_reads_is_watched(monkeypatch) -> 
     await viewer_verdicts(_ReadsOnly(), _reads(), "viewer", Role.CONTRIBUTOR)
 
     # Keys never change in place; insert and delete cover them. A relay's heartbeat
-    # stays out: `relay_lapses` stores a lapse as a status write.
+    # marks only through the revival trigger.
     unwatched = {
         "user_credentials": read["user_credentials"] - {"credential_id"},
         "model_endpoints": read["model_endpoints"] - {"endpoint_id", "last_seen_at"},
@@ -411,6 +412,123 @@ async def test_an_expired_registry_row_is_rebuilt_before_a_verdict_reads_it(
     assert view.freshness == "fresh"
 
 
+def test_a_heartbeat_marks_only_when_it_revives_a_lapsed_relay() -> None:
+    """Reads count a relay lapsed past RELAY_LIVE before `relay_lapses` stores it,
+    so the heartbeat ending that gap marks its owner; an ordinary one does not."""
+    revival = [s for s in verdict_trigger_sql() if "UPDATE OF last_seen_at" in s]
+
+    assert revival == [
+        "CREATE TRIGGER agent_verdict_model_endpoints_revival AFTER UPDATE OF "
+        "last_seen_at ON model_endpoints FOR EACH ROW WHEN (NEW.last_seen_at > "
+        "COALESCE(OLD.last_seen_at, '-infinity') + interval '180 seconds') "
+        "EXECUTE FUNCTION agent_verdict_owner_changed()"
+    ]
+
+
+def _registry_read(age: timedelta) -> VerdictReads:
+    """Deployment reads with a fresh registry built *age* before the real clock."""
+    return replace(
+        _reads(),
+        registry=HarnessRegistryView(
+            rows=(), freshness="fresh", generated_at=datetime.now(UTC) - age
+        ),
+    )
+
+
+def _pass_factory(pending: list[tuple[str, Any]], ran: list[str]) -> Any:
+    """Fake sessions noting each statement's kind and answering *pending* viewers."""
+
+    @asynccontextmanager
+    async def factory():
+        """One fake session per unit of work."""
+        session = MagicMock()
+
+        async def execute(statement):
+            """Note the statement and answer the marked viewers."""
+            ran.append(statement.__visit_name__)
+            result = MagicMock()
+            result.all.return_value = pending
+            return result
+
+        session.execute = execute
+        session.scalar = AsyncMock(return_value=None)
+        session.commit = AsyncMock()
+        yield session
+
+    return factory
+
+
+async def test_a_registry_that_expires_during_the_pass_is_read_again(
+    monkeypatch,
+) -> None:
+    """Past its day the roster refuses the registry's routing proof, so a viewer
+    reached after that is built from a fresh read, not the pass's old one."""
+    _complete_discovery(monkeypatch)
+    expired, fresh = _registry_read(timedelta(days=2)), _registry_read(timedelta(0))
+    served = iter([expired, expired, fresh])
+    built_from: list[VerdictReads] = []
+
+    async def reads():
+        """The registry read by the pass, expired until it is read again."""
+        return next(served)
+
+    async def rebuild(_session, deployment, _user_id, _version, *, now):
+        """Note which read the viewer was built from."""
+        built_from.append(deployment)
+        return True
+
+    monkeypatch.setattr(rows_service, "rebuild_viewer", rebuild)
+
+    await rebuild_agent_verdicts(_pass_factory([("viewer", uuid4())], []), reads)
+
+    assert len(built_from) == 1 and built_from[0] is fresh
+
+
+async def test_a_failed_registry_build_is_retried_through_the_backoff(
+    monkeypatch,
+) -> None:
+    """The verdicts show the failure as REST does, then the pass fails so the
+    worker's backoff reads the registry again instead of settling idle."""
+    _complete_discovery(monkeypatch)
+    failed = replace(_reads(), registry=HarnessRegistryView.unavailable("OSError"))
+    rebuilt: list[str] = []
+
+    async def reads():
+        """A registry whose build failed."""
+        return failed
+
+    async def rebuild(_session, _deployment, user_id, _version, *, now):
+        """Note the viewer rebuilt."""
+        rebuilt.append(user_id)
+        return True
+
+    monkeypatch.setattr(rows_service, "rebuild_viewer", rebuild)
+
+    with pytest.raises(RuntimeError, match="harness registry is unavailable"):
+        await rebuild_agent_verdicts(_pass_factory([("viewer", uuid4())], []), reads)
+
+    assert rebuilt == ["viewer"]
+
+
+async def test_harbor_discovery_runs_off_the_event_loop(monkeypatch) -> None:
+    """A cold discovery imports every agent class, so it runs in a thread and the
+    control worker's other consumers keep their loop."""
+    on_loop: list[bool] = []
+    definitions = _native_definitions()
+
+    def discovered():
+        """Note the thread, then answer a degraded discovery to end the pass."""
+        on_loop.append(threading.current_thread() is threading.main_thread())
+        return (*definitions[1:], replace(definitions[0], discovery_fallback=True))
+
+    monkeypatch.setattr(rows_service, "native_agent_definitions", discovered)
+
+    with pytest.raises(RuntimeError, match="discovery is degraded"):
+        await rebuild_agent_verdicts(MagicMock(), AsyncMock())
+
+    assert on_loop == [False]
+
+
 def _complete_discovery(monkeypatch) -> None:
     """Serve Harbor discovery as complete, with no Harbor import."""
     monkeypatch.setattr(rows_service, "native_agent_definitions", _native_definitions)
@@ -424,24 +542,8 @@ async def test_each_marked_version_is_built_from_a_registry_read_after_it(
     _complete_discovery(monkeypatch)
     ran: list[str] = []
     built_from: list[VerdictReads] = []
-    first, second = _reads(), _reads()
-
-    @asynccontextmanager
-    async def factory():
-        """One fake session per unit of work, noting each statement's kind."""
-        session = MagicMock()
-
-        async def execute(statement):
-            """Note the statement and answer one marked viewer."""
-            ran.append(statement.__visit_name__)
-            result = MagicMock()
-            result.all.return_value = [("viewer", uuid4())]
-            return result
-
-        session.execute = execute
-        session.scalar = AsyncMock(return_value=None)
-        session.commit = AsyncMock()
-        yield session
+    first, second = _registry_read(timedelta(0)), _registry_read(timedelta(0))
+    factory = _pass_factory([("viewer", uuid4())], ran)
 
     async def reads():
         """The registry as saved before, then after, the select."""

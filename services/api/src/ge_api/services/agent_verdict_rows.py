@@ -42,6 +42,7 @@ from ge_api.services.harness_registry_rows import (
     registry_identity,
 )
 from ge_api.services.owner_key_spend import may_spend_owner_keys
+from ge_api.services.relay_slots import RELAY_LIVE
 from ge_api.services.worker_wakes import wait_for_change, worker_wakes
 from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.model_catalogs import ModelCatalogService
@@ -71,8 +72,8 @@ CREDENTIAL_COLUMNS = (
     "expires_at",
     "revoked_at",
 )
-#: `last_seen_at` stays out: `relay_lapses` stores a lapse as a status write, so a
-#: heartbeat re-marks nobody. `probe_reason` is what ends a stale endpoint's reprobe.
+#: `last_seen_at` stays out: a lapse is stored as a status write (`relay_lapses`), and
+#: only a heartbeat reviving a lapsed relay marks. `probe_reason` ends a reprobe.
 ENDPOINT_COLUMNS = (
     "user_id",
     "access",
@@ -233,6 +234,18 @@ def _shared_triggers(
     return tuple(statements)
 
 
+def _revival_trigger(lapse: timedelta) -> str:
+    """A heartbeat landing over *lapse* after the last revives a relay reads counted
+    as lapsed, which `relay_lapses` may not have stored as a status yet."""
+    return (
+        "CREATE TRIGGER agent_verdict_model_endpoints_revival "
+        "AFTER UPDATE OF last_seen_at ON model_endpoints FOR EACH ROW WHEN "
+        "(NEW.last_seen_at > COALESCE(OLD.last_seen_at, '-infinity') "
+        f"+ interval '{int(lapse.total_seconds())} seconds') "
+        "EXECUTE FUNCTION agent_verdict_owner_changed()"
+    )
+
+
 def verdict_trigger_sql() -> tuple[str, ...]:
     """Every statement that installs the marking functions and source triggers."""
     endpoint_owner = (
@@ -255,6 +268,7 @@ def verdict_trigger_sql() -> tuple[str, ...]:
             for table, columns in OWNER_SOURCES
             for statement in _triggers(table, "agent_verdict_owner_changed", columns)
         ),
+        _revival_trigger(RELAY_LIVE),
         *_triggers("endpoint_models", "agent_verdict_model_changed", MODEL_COLUMNS),
         *(
             statement
@@ -459,7 +473,7 @@ async def rebuild_agent_verdicts(
 ) -> float | None:
     """Mark viewers past their deadline, rebuild every marked viewer, and return
     the wait until the next deadline; a degraded Harbor discovery fails the pass."""
-    if discovery_degraded(native_agent_definitions()):
+    if discovery_degraded(await asyncio.to_thread(native_agent_definitions)):
         # Harbor retries a failed agent import, so the backoff retries discovery alone.
         raise RuntimeError("Harbor agent discovery is degraded; marked viewers wait")
     # The deadline is read on this process's clock, the one `endpoint_is_live` uses.
@@ -489,6 +503,10 @@ async def rebuild_agent_verdicts(
     # loses nothing, since each viewer's write is one transaction and an unwritten
     # viewer keeps its marker for the next process.
     for user_id, version in pending:
+        expiry = registry_expiry(deployment.registry)
+        if expiry is not None and expiry <= datetime.now(UTC):
+            # Past its day the roster refuses its routing proof, so read it again.
+            deployment = await reads()
         # A session per viewer, so no row a previous viewer loaded is reused.
         try:
             async with factory() as session:
@@ -501,6 +519,12 @@ async def rebuild_agent_verdicts(
     if failed:
         raise RuntimeError(
             f"agent verdict rebuild failed for {failed} of {len(pending)}"
+        )
+    registry = deployment.registry
+    if registry.freshness != "fresh":
+        # A failed registry build heals through the worker's failure backoff.
+        raise RuntimeError(
+            f"harness registry is {registry.freshness}: {registry.error}"
         )
     async with factory() as session:
         next_at = await session.scalar(

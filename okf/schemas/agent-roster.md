@@ -403,7 +403,8 @@ A viewer is rebuilt when its `agent_verdict_viewers.dirty_version` is set, by tr
 from migration `df449a680077`:
 
 - for the owner: `users.role`, and `user_credentials` and `model_endpoints` on insert,
-  delete or a change to a column the deferred read uses;
+  delete or a change to a column the deferred read uses, and a relay heartbeat that lands
+  more than `RELAY_LIVE` (3 minutes) after the one before;
 - through the endpoint's owner: `endpoint_models`;
 - for every viewer: OpenRouter's `platform_catalogs` row on insert, delete or a change of
   `endpoint` or `models`, and a `harness_registry_snapshots` insert or a change of `error`
@@ -420,8 +421,10 @@ same way moves only `refresh_attempted_at` and the digest. Deleting a registry r
 one either: `save` deletes only another image's row, a day after that row's last use.
 
 Only the columns the deferred read uses are watched: a test records every column the read
-touches and fails when one is left out. `last_seen_at` is not watched, because a relay's
-heartbeat lapse writes `status` (`relay_lapses`). The control worker
+touches and fails when one is left out. `last_seen_at` is not watched as a column: a lapse
+is stored as a `status` write (`relay_lapses`). Reads count a relay lapsed as soon as its
+heartbeat is older than `RELAY_LIVE`, before that write, so the heartbeat that ends such a
+gap marks its owner and an ordinary heartbeat marks no one. The control worker
 (`agent_verdict_rows` in `ge_worker/main.py`) wakes on `queue:agent-verdicts`. For each
 marked viewer it builds the rows, then locks the marker. When the marker changed during
 the build, the viewer is left marked. Otherwise the worker writes only new or changed
@@ -433,10 +436,14 @@ refuses its routing evidence (`retained_platform_litellm_model`). At `next_at` t
 is marked again. Each pass reads the registry once before choosing which viewers to
 rebuild, so a rebuild that changes the row marks every viewer before the pass begins, and
 again after, so a registry saved in between is no older than any marker the pass took. A
-failed registry build is retried by the next pass, not on a timer of its own. While Harbor
-discovery is degraded (an agent's class failed to import, or the pinned fallback list
-served), a pass reads no row and fails, and the worker's backoff retries discovery until it
-is complete; stored verdicts are never built from degraded rows.
+registry that reaches its expiry during a pass is read again before the next viewer is
+built. A pass that read a failed registry (stale or unavailable) stores the verdicts it
+shows, as `GET /agents` does, then fails, so the worker's failure backoff (1 s doubling to
+30 s) reads the registry again; that read rebuilds it once its 30-second retry wait ends.
+While Harbor discovery is degraded (an agent's class failed to import, or the pinned
+fallback list served), a pass reads no row and fails, and the backoff retries discovery,
+run off the event loop, until it is complete; stored verdicts are never built from
+degraded rows.
 
 The migration marks every existing account. At its first pass, each worker process also
 compares a fingerprint of its commit, registry key and the settings the verdicts read with

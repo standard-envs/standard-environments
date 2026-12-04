@@ -4,6 +4,7 @@ Revision ID: df449a680077.
 """
 
 from collections.abc import Callable, Mapping, Sequence
+from datetime import timedelta
 
 import sqlalchemy as sa
 from alembic import op
@@ -30,8 +31,8 @@ CREDENTIAL_COLUMNS = (
     "expires_at",
     "revoked_at",
 )
-#: `last_seen_at` stays out: `relay_lapses` stores a lapse as a status write, so a
-#: heartbeat re-marks nobody. `probe_reason` is what ends a stale endpoint's reprobe.
+#: `last_seen_at` stays out: a lapse is stored as a status write (`relay_lapses`), and
+#: only a heartbeat reviving a lapsed relay marks. `probe_reason` ends a reprobe.
 ENDPOINT_COLUMNS = (
     "user_id",
     "access",
@@ -60,6 +61,8 @@ MODEL_COLUMNS = (
     "disappeared_at",
 )
 #: Tables whose rows name their owner in `user_id`.
+#: `relay_slots.RELAY_LIVE` when this migration was written.
+RELAY_LIVE = timedelta(minutes=3)
 OWNER_SOURCES = (
     ("user_credentials", CREDENTIAL_COLUMNS),
     ("model_endpoints", ENDPOINT_COLUMNS),
@@ -192,6 +195,18 @@ def _shared_triggers(
     return tuple(statements)
 
 
+def _revival_trigger(lapse: timedelta) -> str:
+    """A heartbeat landing over *lapse* after the last revives a relay reads counted
+    as lapsed, which `relay_lapses` may not have stored as a status yet."""
+    return (
+        "CREATE TRIGGER agent_verdict_model_endpoints_revival "
+        "AFTER UPDATE OF last_seen_at ON model_endpoints FOR EACH ROW WHEN "
+        "(NEW.last_seen_at > COALESCE(OLD.last_seen_at, '-infinity') "
+        f"+ interval '{int(lapse.total_seconds())} seconds') "
+        "EXECUTE FUNCTION agent_verdict_owner_changed()"
+    )
+
+
 def verdict_trigger_sql() -> tuple[str, ...]:
     """Every statement that installs the marking functions and source triggers."""
     endpoint_owner = (
@@ -214,6 +229,7 @@ def verdict_trigger_sql() -> tuple[str, ...]:
             for table, columns in OWNER_SOURCES
             for statement in _triggers(table, "agent_verdict_owner_changed", columns)
         ),
+        _revival_trigger(RELAY_LIVE),
         *_triggers("endpoint_models", "agent_verdict_model_changed", MODEL_COLUMNS),
         *(
             statement
@@ -296,6 +312,7 @@ def downgrade() -> None:
             for table, _ in (*OWNER_SOURCES, ("endpoint_models", MODEL_COLUMNS))
             for event in ("insert_delete", "update")
         ),
+        ("agent_verdict_model_endpoints_revival", "model_endpoints"),
         *(
             (f"agent_verdict_{table}_{event.lower()}", table)
             for table, _, _, events, _ in SHARED_SOURCES
