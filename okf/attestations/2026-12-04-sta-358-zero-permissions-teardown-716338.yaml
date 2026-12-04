@@ -1,0 +1,6 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-358-zero-permissions-teardown"
+  at: "2026-12-04T01:52:04.948522Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/zero/tests/permissions.test.ts changed under services/zero/**. Searched the note for permissions.test, permissions.ts, teardown, run_zero_tests, ZERO_TEST_DATABASE_URL, user_permission_keys, trg_users_personal and fk_organizations, and read the passages naming permissions.ts and permissions.test.ts, which still hold: only the test's teardown and one comment changed. The rest of the note was not re-read."
