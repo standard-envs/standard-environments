@@ -17,6 +17,8 @@ from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconn
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 
+from scripts.trace_studio_spike.launcher import valid_terminal_dimension
+
 TICKET_SECONDS = 60
 COOKIE_SECONDS = 300
 HOP_HEADERS = {
@@ -258,7 +260,7 @@ def create_relay(relay: LocalRelay) -> FastAPI:
                 ):
                     command = {"type": "input", "data": message["data"]}
                 elif message.get("type") == "resize" and all(
-                    type(message.get(key)) is int and message[key] > 0
+                    valid_terminal_dimension(message.get(key))
                     for key in ("cols", "rows")
                 ):
                     command = {

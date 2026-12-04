@@ -5,3 +5,10 @@
   status: pass
   method: "Read the added Trace Studio threat row against local relay authentication, scoped transport, launcher environment and revocation. Checked the mocked regressions and browser proof with synthetic local data."
   details: "Record the relay and PTY trust boundary, with hosted metadata, credential placement, egress, and recording checks open."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/agent4"
+  at: "2026-12-04T00:55:55.725504Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against the reviewed relay and macOS profile. Ran mocked terminal resize tests and the staged Chromium fixture."
+  details: "Record PTY dimension validation before forwarding and remove the separate browser-cache grant."

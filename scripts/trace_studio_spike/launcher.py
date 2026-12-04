@@ -38,6 +38,13 @@ RESPONSE_HEADERS = frozenset(
         "x-content-type-options",
     }
 )
+# The terminal ioctl represents row and column counts as unsigned shorts.
+_MAX_WINSIZE_DIMENSION = (1 << 16) - 1
+
+
+def valid_terminal_dimension(value: object) -> bool:
+    """Check that the dimension can be stored in the terminal's winsize struct."""
+    return type(value) is int and 0 < value <= _MAX_WINSIZE_DIMENSION
 
 
 class PtySession:
@@ -165,8 +172,8 @@ class PtySession:
 
     async def resize(self, cols: int, rows: int) -> None:
         """Apply positive dimensions representable by the terminal ioctl."""
-        if type(cols) is not int or type(rows) is not int or cols <= 0 or rows <= 0:
-            raise ValueError("terminal dimensions must be positive integers")
+        if not (valid_terminal_dimension(cols) and valid_terminal_dimension(rows)):
+            raise ValueError("terminal dimensions must fit positive unsigned shorts")
         dimensions = struct.pack("HHHH", rows, cols, 0, 0)
         self.cols, self.rows = cols, rows
         if self.master_fd is not None:
