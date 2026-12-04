@@ -763,8 +763,8 @@ Clear `DEPLOY_PAUSED` once the fix is on `main`.
 
 When `main` moves mid-chain:
 
-- Migrate's `migrate` job (`production-migrate`) and Deploy's `apply` job
-  (`production-deploy`) each queue alone. GitHub keeps one waiting run per queue and cancels
+- Migrate's `migrate` job (`production-migrate`) and Deploy's `apply` (`production-deploy`)
+  and `billing` (`billing-job-image`) jobs each queue alone. GitHub keeps one waiting run per queue and cancels
   it when the next arrives, which is usually the newer merge, whose run carries everything
   since each Migrate decides on everything since the last applied run. Chains run at
   different speeds, so the arrival can be the older merge; the release healer then repairs

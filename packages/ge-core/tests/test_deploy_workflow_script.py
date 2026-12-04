@@ -945,10 +945,14 @@ def test_the_billing_job_holds_no_write_grant_but_the_identity_token() -> None:
 # this module's `_workflow`, `_repo` and `_commit`, and a split needs a support
 # module for them, so it is its own change.
 def _release_until_billing_repoint(
-    job: str, repo: Path, built: dict[str, str], schema: str
+    job: str,
+    repo: Path,
+    built: dict[str, str],
+    schema: str,
+    items: list[dict[str, str]] | None = None,
 ) -> tuple[subprocess.CompletedProcess, str, str]:
-    """Run *job* from its Resolve step to its billing repoint as Actions would, skipping
-    steps gated on SUPERSEDED once set; the last step run, GITHUB_ENV, gcloud calls."""
+    """Run *job* from Resolve to the billing repoint: GITHUB_ENV passes between steps;
+    steps gated on SUPERSEDED skip; returns the last step, GITHUB_ENV, gcloud calls."""
     lookup = repo / "infra/main-vm/last-release.sh"
     lookup.parent.mkdir(parents=True)
     lookup.write_text(
@@ -958,8 +962,10 @@ def _release_until_billing_repoint(
     bin_dir = repo.parent / "bin"
     bin_dir.mkdir()
     calls = repo.parent / "gcloud.args"
+    described = json.dumps({"metadata": {"items": items or []}})
     tools = {
-        "gcloud": f'echo "$*" >> {calls}\necho \'{{"metadata": {{"items": []}}}}\'',
+        "gcloud": f"echo \"$*\" >> {calls}\necho '{described}'",
+        "flock": "exit 0",
         "gh": "exit 1",
         "uv": 'case "$*" in *schema_revision*) echo head-b ;;\n'
         "*deploy_decide.py*) shift 4; "
@@ -980,6 +986,9 @@ def _release_until_billing_repoint(
         "PAUSED": "false",
         "GITHUB_ENV": str(env_file),
         "RUNNER_TEMP": str(repo.parent),
+        "MAIN_VM_INSTANCE": "ge-dev-main",
+        "MAIN_VM_ZONE": "us-east1-b",
+        "GE_RELEASE_STATE": str(repo.parent / "state"),
     }
     steps = _workflow()["jobs"][job]["steps"]
     names = [_step_key(step) for step in steps]
@@ -987,10 +996,14 @@ def _release_until_billing_repoint(
     stop = names.index("Point the billing job at the release")
     done = subprocess.CompletedProcess([], 0)
     for step in steps[start : stop + 1]:
-        superseded = "SUPERSEDED=true" in env_file.read_text()
+        written = env_file.read_text()
+        env.update(dict(x.split("=", 1) for x in written.splitlines() if "=" in x))
+        superseded = "SUPERSEDED=true" in written
         if superseded and "env.SUPERSEDED != 'true'" in step.get("if", ""):
             continue
-        assert "run" in step, f"{_step_key(step)} would run unguarded"
+        if "run" not in step:
+            assert not superseded, f"{_step_key(step)} would run unguarded"
+            continue
         done = subprocess.run(
             ["bash", "-c", step["run"]],
             cwd=repo,
@@ -1040,6 +1053,26 @@ def test_a_release_for_an_older_head_never_points_the_billing_job(
     assert done.returncode != 0
     assert "the database is at head-b" in done.stderr
     assert env == "" and calls == ""
+
+
+def test_resolve_hands_the_migrated_commit_to_the_billing_repoint(
+    tmp_path: Path,
+) -> None:
+    """Review (PR 3449): Resolve writes MIGRATED_SHA to GITHUB_ENV and the repoint reads
+    it, so a release at the database's head updates the job."""
+    (tmp_path / "repo").mkdir()
+    repo = _repo(tmp_path / "repo")
+    migrated = _commit(repo, "services/api/migrations/versions/b.py")
+    image = f"{REGISTRY}/control-plane@{DIGEST}"
+    built = {"commit": "a" * 40, "alembic_head": "head-b", "billing_job": image}
+
+    done, env, calls = _release_until_billing_repoint(
+        "billing", repo, built, f"echo {migrated} && exit 0", BILLING_JOB
+    )
+
+    assert done.returncode == 0, done.stderr
+    assert env == f"MIGRATED_SHA={migrated}\n"
+    assert f"run jobs update ge-billing --region us-east1 --image {image}" in calls
 
 
 def _point_billing_job(tmp_path: Path, schema: str) -> tuple[int, list[str]]:

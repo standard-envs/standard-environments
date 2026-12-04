@@ -596,8 +596,10 @@ jobs:
   # Skipped unless Build succeeded; a rollback leaves the job to apply's own repoint.
   billing:
     needs: [pending, build]
-    # Its own group, so a release in apply never holds it. The group keeps one waiting run: an
-    # older merge arriving later replaces the newer merge's run and defers, so the newer apply moves the job.
+    # Its own group, so a release in apply never holds it.
+    # Review note (STA-66), finding shown invalid: as in apply, an older merge can replace a newer
+    # one's waiting run and write its image; the release healer then releases the tip, whose apply
+    # repoints the job, and check-head holds both merges to one schema.
     concurrency:
       group: billing-job-image
       cancel-in-progress: false
