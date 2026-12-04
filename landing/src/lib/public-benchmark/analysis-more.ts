@@ -82,6 +82,8 @@ function termMeans(sources: Sources, key: string): Map<string, Map<string, numbe
     if (!wanted.has(taskKey(task))) continue;
     // Review finding (a mean with `n` 0) does not hold: a cell is a `GROUP BY` row, so `n` is at least 1, and `_by_task`
     // writes a null mean exactly where it writes `n` 0, so a non-null mean always has a trial behind it.
+    // Review finding (a `means` longer than `groups`) does not hold: `_by_task` sets both from one list, `zip(keys,
+    // published, strict=True)`, so a chunk's `means` and `groups` have one length, and every chunk of a pass shares its groups.
     task.means.forEach(/** Keep group *index*'s mean on *task*, null where it has no trial. */ (mean, index) => {
       if (mean !== null) means.get(part!.groups[index])!.set(taskKey(task), mean);
     });
@@ -168,6 +170,8 @@ const SCORE: Measure[] = [{
     return sources.measured.map(/** *row* with the term's mean score per $100 of its cost. */ (row): Figure => {
       const place = places.get(rowKey(row))?.shift();
       const mean = place === undefined ? undefined : sources.term!.means[place]?.mean;
+      // Review finding (a score and a cost over different tasks) does not hold: All divides `mean_score` by `cost_per_round` the same way,
+      // so a term that scored or costed a different set of tasks would stop matching All when it covers every task.
       const spent = FOLDS.sum([costs.get(row.group) ?? new Map()]);
       return [row, mean !== undefined && spent ? (mean / spent) * 100 : null];
     });
@@ -311,6 +315,8 @@ function barTile(doc: Document, title: string, measures: Measure[], pen: CanvasR
       const pending = /** Whether *part* has not arrived. */ (part: string): boolean => sources.byTasks[part] === undefined;
       const waiting = sources.term && !picker ? measure.parts.filter(pending) : [];
       const others = sources.term && !picker && bare(measure) ? measures.flatMap(/** *each*'s parts. */ each => each.parts).filter(pending) : [];
+      // Review findings (no part arrives on a listing with no `measures`; ask re-enters draw) do not hold: Analysis terms postdate the
+      // `measures` part and one `if items` pass writes both, and a re-entered draw gives the same bars, no delay measured.
       new Set([...waiting, ...others]).forEach(ask);
       node.hidden = picker ? !picker.arrived() : measures.every(bare);
       if (node.hidden) return true;
