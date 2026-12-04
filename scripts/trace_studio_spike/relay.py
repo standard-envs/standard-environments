@@ -21,7 +21,10 @@ from scripts.trace_studio_spike.browser_origins import validate_browser_origins
 
 # The loopback fixture loads both modules together, and the launcher owns the PTY
 # size format.
-from scripts.trace_studio_spike.launcher import valid_terminal_dimension
+from scripts.trace_studio_spike.launcher import (
+    READ_ONLY_DASHBOARD_METHODS,
+    valid_terminal_dimension,
+)
 
 TICKET_SECONDS = 60
 COOKIE_SECONDS = 300
@@ -197,7 +200,7 @@ class LocalRelay:
         future = asyncio.get_running_loop().create_future()
         self._pending[request_id] = future
         dispatch = _DashboardDispatch(
-            binding, expires, message.get("method") not in {"GET", "HEAD", "OPTIONS"}
+            binding, expires, message.get("method") not in READ_ONLY_DASHBOARD_METHODS
         )
         self._dispatches[request_id] = dispatch
         try:
@@ -457,7 +460,7 @@ def create_relay(relay: LocalRelay) -> FastAPI:
         if origin and origin != relay.relay_origin:
             raise HTTPException(403, "Origin refused")
         if (
-            request.method not in {"GET", "HEAD", "OPTIONS"}
+            request.method not in READ_ONLY_DASHBOARD_METHODS
             and origin != relay.relay_origin
         ):
             raise HTTPException(403, "Origin required")
@@ -521,7 +524,7 @@ def create_relay(relay: LocalRelay) -> FastAPI:
         except (KeyError, TypeError, ValueError, binascii.Error) as error:
             detail = (
                 "Invalid dashboard response"
-                if request.method in {"GET", "HEAD", "OPTIONS"}
+                if request.method in READ_ONLY_DASHBOARD_METHODS
                 else _WRITE_OUTCOME_UNKNOWN
             )
             raise HTTPException(502, detail) from error

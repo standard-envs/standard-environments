@@ -27,6 +27,7 @@
     (subpath (param "SCRATCH"))
     (literal "/dev/null")
     (regex #"^/dev/(ttys[0-9]+|ptmx)$"))
+(deny file-link)
 (deny file-read* (subpath (param "USER_HOME")))
 (allow file-read*
     (subpath (param "SCRATCH"))

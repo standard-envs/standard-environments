@@ -41,16 +41,13 @@ xterm_js=$(trusted_path "$5" asset)
 xterm_css=$(trusted_path "$6" asset)
 shift 6
 # realpath needs only metadata for these selected inputs' ancestor directories.
-trusted_metadata=$(env -i PATH=/usr/bin:/bin PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$workspace" \
+sandbox_profile=$(env -i PATH=/usr/bin:/bin PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$workspace" \
     "$python_env/bin/python" -c '
 import sys
 from pathlib import Path
-from scripts.trace_studio_spike.local import _sandbox_metadata
-print(_sandbox_metadata(tuple(Path(value) for value in sys.argv[1:])))
-' "$tts_src" "$xterm_js" "$xterm_css")
-sandbox_profile=$(cat "$workspace/scripts/trace_studio_spike/loopback.sb")
-sandbox_profile="$sandbox_profile
-$trusted_metadata"
+from scripts.trace_studio_spike.local import _sandbox_profile
+print(_sandbox_profile(Path(sys.argv[1]), tuple(Path(value) for value in sys.argv[2:])))
+' "$workspace/scripts/trace_studio_spike/loopback.sb" "$tts_src" "$xterm_js" "$xterm_css")
 
 umask 077
 mkdir -p "$scratch/home" "$scratch/tmp"

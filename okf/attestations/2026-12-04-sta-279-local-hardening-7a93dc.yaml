@@ -12,3 +12,10 @@
   status: pass
   method: "Read the bounded-runner contract against Makefile and ran the new local target on a single lane."
   details: "The isolated fixture has a supported mocked Python and Node target separate from manual browser verification."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/agent4"
+  at: "2026-12-04T23:58:52.493679Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against the file-link denial and generated profile. The mocked profile cases passed, and the actual compiled sandbox could still read the selected installed inputs."
+  details: "The local policy explicitly denies hard-link creation and preserves exact trusted directory metadata grants."

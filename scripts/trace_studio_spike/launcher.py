@@ -32,6 +32,7 @@ CHILD_ENV_KEYS = frozenset(
 REQUEST_HEADERS = frozenset(
     {"accept", "accept-language", "content-type", "x-review-token"}
 )
+READ_ONLY_DASHBOARD_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 RESPONSE_HEADERS = frozenset(
     {
         "content-type",
@@ -327,7 +328,7 @@ def _dashboard_request(config: LauncherConfig, message: dict) -> dict:
         origin = incoming.get("origin")
         if origin is not None and origin != config.relay_origin:
             raise ValueError("untrusted dashboard origin")
-        if method not in {"GET", "HEAD", "OPTIONS"} and origin != config.relay_origin:
+        if method not in READ_ONLY_DASHBOARD_METHODS and origin != config.relay_origin:
             raise ValueError("dashboard writes require the trusted relay origin")
         headers = {
             key: value for key, value in incoming.items() if key in REQUEST_HEADERS
@@ -345,7 +346,7 @@ def _dashboard_request(config: LauncherConfig, message: dict) -> dict:
             timeout=10,
         )
         try:
-            write_started = method not in {"GET", "HEAD", "OPTIONS"}
+            write_started = method not in READ_ONLY_DASHBOARD_METHODS
             connection.request(method, path, body=body, headers=headers)
             response = connection.getresponse()
             result = {

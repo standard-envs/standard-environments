@@ -66,6 +66,11 @@ def _sandbox_metadata(paths: tuple[Path, ...]) -> str:
     return f"(allow file-read-metadata {literals})"
 
 
+def _sandbox_profile(policy: Path, paths: tuple[Path, ...]) -> str:
+    """Append selected ancestor metadata to the trusted sandbox policy."""
+    return f"{policy.read_text()}\n{_sandbox_metadata(paths)}"
+
+
 class LocalServer(uvicorn.Server):
     """Expose Uvicorn startup as an event and leave signals to the fixture."""
 
