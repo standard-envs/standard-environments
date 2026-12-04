@@ -29,6 +29,25 @@ override_resource {
   values          = { address = "203.0.113.7" }
 }
 
+override_resource {
+  target          = module.ge_database.google_sql_database_instance.this
+  override_during = plan
+  values = {
+    connection_name = "test:us-east1:ge-dev-pg"
+  }
+}
+
+override_resource {
+  target          = module.temporal_server.google_compute_instance.server
+  override_during = plan
+  values = {
+    network_interface = {
+      network_ip = "10.0.0.2"
+      subnetwork = "projects/test/regions/us-east1/subnetworks/ge-dev-temporal"
+    }
+  }
+}
+
 # A known plugin-run account at plan, so a test can say the VM is told it.
 override_resource {
   target          = google_service_account.plugin_run
@@ -215,6 +234,23 @@ run "main_vm_security_contract" {
   assert {
     condition     = google_compute_instance.main_vm["ge-dev-main"].metadata["startup-script"] == file("${path.module}/../../main-vm/startup.sh")
     error_message = "The VM boots from this checkout's startup.sh, which writes the env files and Temporal pairs."
+  }
+
+  assert {
+    condition = (
+      toset(keys(local.main_vm_boot_metadata["ge-dev-main"])) == toset([
+        "ge-registry-host", "ge-temporal-tls-prefix", "ge-cloud-sql-instance",
+        "ge-temporal-endpoint", "ge-release-bucket", "ge-plugin-run-service-account",
+        "ge-plugin-run-job", "ge-plugin-run-region", "ge-compose", "ge-release-script",
+        "startup-script",
+      ])
+      && google_compute_instance.main_vm["ge-dev-main"].metadata["ge-startup-hash"] == sha256(jsonencode(local.main_vm_boot_metadata["ge-dev-main"]))
+      && alltrue([
+        for key, value in local.main_vm_boot_metadata["ge-dev-main"] :
+        google_compute_instance.main_vm["ge-dev-main"].metadata[key] == value
+      ])
+    )
+    error_message = "The main VM startup hash must cover every boot-read metadata value and installed file."
   }
 
   assert {

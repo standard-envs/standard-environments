@@ -213,6 +213,13 @@ def test_release_boot_waits_for_successful_metadata_provisioning() -> None:
         < text.index("touch /run/ge-startup-ready")
         < text.index("systemctl restart --no-block ge-release")
     )
+    startup_hash = 'startup_hash="$(metadata ge-startup-hash 2>/dev/null || true)"'
+    guest_hash = "/instance/guest-attributes/ge/startup-hash"
+    assert startup_hash in text
+    assert text.index(startup_hash) < text.index("rm -f /run/ge-startup-ready")
+    assert text.index("systemctl restart --no-block ge-release") < text.index(
+        guest_hash
+    )
 
 
 def test_missing_openssl_installs_a_reviewed_pin_without_downgrading_the_base() -> None:

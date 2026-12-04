@@ -216,6 +216,16 @@ jobs:
           # workflow in this repo listens to deployment_status.
           scripts/retry_network.sh gh api "repos/${GITHUB_REPOSITORY}/deployments/$id/statuses" -f state=in_progress >/dev/null
 
+      - name: Sync the main VM startup script when its metadata changed
+        if: env.SUPERSEDED != 'true'
+        run: |
+          set -euo pipefail
+          project="$(awk -F'"' '/^project_id *=/ {print $2}' infra/control-plane/dev/*.auto.tfvars)"
+          test -n "$project"
+          test -n "$MAIN_VM_INSTANCE"
+          test -n "$MAIN_VM_ZONE"
+          scripts/sync_vm_startup.sh --main "$MAIN_VM_INSTANCE" "$MAIN_VM_ZONE" "$project" < /dev/null
+
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         if: env.SUPERSEDED != 'true'
         with:

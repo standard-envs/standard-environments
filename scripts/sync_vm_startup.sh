@@ -1,16 +1,23 @@
 #!/usr/bin/env bash
-# Reruns the Zero VM startup script over IAP SSH when ge-startup-hash moves ahead of ge/startup-hash.
-# Usage: sync_vm_startup.sh <main-instance> <main-zone> <project>
+# Reruns the selected VM's startup script over IAP SSH when its boot hash changes.
+# Usage: sync_vm_startup.sh [--main] <main-instance> <main-zone> <project>
 set -euo pipefail
 
-usage="usage: sync_vm_startup.sh <main-instance> <main-zone> <project>"
+usage="usage: sync_vm_startup.sh [--main] <main-instance> <main-zone> <project>"
+target=zero
+vm_label=Zero
+if [[ "${1:-}" == "--main" ]]; then
+  target=main
+  vm_label=Main
+  shift
+fi
 main_instance="${1:?${usage}}"
 main_zone="${2:?${usage}}"
 project="${3:?${usage}}"
 
 # Emit a workflow error annotation and exit 1.
 fail() {
-  echo "::error title=Zero startup not synced::$1"
+  echo "::error title=${vm_label} startup not synced::$1"
   exit 1
 }
 
@@ -41,20 +48,27 @@ PY
 main_items="$(gcloud compute instances describe "$main_instance" --zone "$main_zone" \
   --project "$project" --format=json | jq -c '.metadata.items // []')" \
   || fail "could not read metadata from $main_instance"
-instance="$(jq -er '.[] | select(.key == "ge-zero-instance") | .value // ""' <<<"$main_items")" \
-  || fail "$main_instance metadata names no ge-zero-instance"
-if [ -z "$instance" ]; then
-  echo "sync-vm-startup: Zero is off (ge-zero-instance is empty); nothing to sync"
-  exit 0
-fi
-zone="$(jq -er '.[] | select(.key == "ge-zero-zone") | .value // ""' <<<"$main_items")" \
-  || fail "$main_instance metadata names no ge-zero-zone"
-[ -n "$zone" ] || fail "$main_instance metadata has empty ge-zero-zone for $instance"
+if [[ "$target" == main ]]; then
+  instance="$main_instance"
+  zone="$main_zone"
+  target_items="$main_items"
+else
+  instance="$(jq -er '.[] | select(.key == "ge-zero-instance") | .value // ""' <<<"$main_items")" \
+    || fail "$main_instance metadata names no ge-zero-instance"
+  if [ -z "$instance" ]; then
+    echo "sync-vm-startup: Zero is off (ge-zero-instance is empty); nothing to sync"
+    exit 0
+  fi
+  zone="$(jq -er '.[] | select(.key == "ge-zero-zone") | .value // ""' <<<"$main_items")" \
+    || fail "$main_instance metadata names no ge-zero-zone"
+  [ -n "$zone" ] || fail "$main_instance metadata has empty ge-zero-zone for $instance"
 
-zero_items="$(gcloud compute instances describe "$instance" --zone "$zone" \
-  --project "$project" --format=json | jq -c '.metadata.items // []')" \
-  || fail "could not read metadata from $instance"
-desired="$(jq -er '.[] | select(.key == "ge-startup-hash") | .value // ""' <<<"$zero_items")" \
+  target_items="$(gcloud compute instances describe "$instance" --zone "$zone" \
+    --project "$project" --format=json | jq -c '.metadata.items // []')" \
+    || fail "could not read metadata from $instance"
+fi
+
+desired="$(jq -er '.[] | select(.key == "ge-startup-hash") | .value // ""' <<<"$target_items")" \
   || fail "$instance metadata names no ge-startup-hash"
 [[ "$desired" =~ ^[0-9a-f]{64}$ ]] || fail "$instance ge-startup-hash is not a sha256: ${desired:-empty}"
 

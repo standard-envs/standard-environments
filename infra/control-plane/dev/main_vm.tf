@@ -8,6 +8,24 @@ locals {
   runtime_sa_member = "serviceAccount:${module.ge_database.runtime_service_account}"
   main_vm_env_files = var.main_vm_enabled ? toset(["control-plane", "web"]) : toset([])
   temporal_clients  = var.main_vm_enabled ? toset(["main-api", "main-worker"]) : toset([])
+  # Metadata values and delivered files that drive startup; Secret Manager versions are
+  # not hashed. Deploy reruns startup when this boot-input map changes.
+  main_vm_boot_metadata = {
+    for name in local.main_vm : name => {
+      ge-registry-host       = local.main_vm_registry
+      ge-temporal-tls-prefix = module.temporal_server.tls_secret_prefix
+      ge-cloud-sql-instance  = module.ge_database.instance_connection_name
+      ge-temporal-endpoint   = "${module.temporal_server.internal_ip}:7233"
+      ge-release-bucket      = google_storage_bucket.main_vm_release[name].name
+      # The worker launches in-app plugins as this account (deploy.env carries it).
+      ge-plugin-run-service-account = google_service_account.plugin_run.email
+      ge-plugin-run-job             = google_cloud_run_v2_job.plugin_run.name
+      ge-plugin-run-region          = google_cloud_run_v2_job.plugin_run.location
+      ge-compose                    = file("${path.module}/../../main-vm/compose.yaml")
+      ge-release-script             = file("${path.module}/../../main-vm/ge-release.sh")
+      startup-script                = file("${path.module}/../../main-vm/startup.sh")
+    }
+  }
   # Each client's certificate and key in one secret (KTD3); `tls.sh client-secret` fills it.
   temporal_client_secrets = {
     for client in local.temporal_clients :
@@ -243,30 +261,21 @@ resource "google_compute_instance" "main_vm" {
     enable_integrity_monitoring = true
   }
 
-  metadata = {
-    enable-oslogin          = "TRUE"
-    block-project-ssh-keys  = "TRUE"
-    enable-guest-attributes = "TRUE"
-    ge-registry-host        = local.main_vm_registry
-    ge-cloud-sql-instance   = module.ge_database.instance_connection_name
-    ge-temporal-endpoint    = "${module.temporal_server.internal_ip}:7233"
-    ge-temporal-tls-prefix  = module.temporal_server.tls_secret_prefix
-    ge-release-bucket       = google_storage_bucket.main_vm_release[each.key].name
-    # The worker launches in-app plugins as this account (deploy.env carries it).
-    ge-plugin-run-service-account = google_service_account.plugin_run.email
-    ge-plugin-run-job             = google_cloud_run_v2_job.plugin_run.name
-    ge-plugin-run-region          = google_cloud_run_v2_job.plugin_run.location
-    # Each release points the billing job at its control-plane image (deploy.yml).
-    ge-billing-job    = google_cloud_run_v2_job.billing[each.key].name
-    ge-billing-region = google_cloud_run_v2_job.billing[each.key].location
-    # Deploy waits on this VM's zero-cache before releasing the web; empty while Zero is off.
-    ge-zero-instance = try(google_compute_instance.zero["ge-dev-zero"].name, "")
-    ge-zero-zone     = try(google_compute_instance.zero["ge-dev-zero"].zone, "")
-    # startup.sh fixes these at boot; releases arrive through the bucket, not metadata.
-    ge-compose        = file("${path.module}/../../main-vm/compose.yaml")
-    ge-release-script = file("${path.module}/../../main-vm/ge-release.sh")
-    startup-script    = file("${path.module}/../../main-vm/startup.sh")
-  }
+  metadata = merge(
+    {
+      enable-oslogin          = "TRUE"
+      block-project-ssh-keys  = "TRUE"
+      enable-guest-attributes = "TRUE"
+      ge-startup-hash         = sha256(jsonencode(local.main_vm_boot_metadata[each.key]))
+      # Each release points the billing job at its control-plane image (deploy.yml).
+      ge-billing-job    = google_cloud_run_v2_job.billing[each.key].name
+      ge-billing-region = google_cloud_run_v2_job.billing[each.key].location
+      # Deploy waits on this VM's zero-cache before releasing the web; empty while Zero is off.
+      ge-zero-instance = try(google_compute_instance.zero["ge-dev-zero"].name, "")
+      ge-zero-zone     = try(google_compute_instance.zero["ge-dev-zero"].zone, "")
+    },
+    local.main_vm_boot_metadata[each.key],
+  )
 
   allow_stopping_for_update = true
   depends_on = [

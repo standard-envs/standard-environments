@@ -16,6 +16,8 @@ metadata() {
     "http://metadata.google.internal/computeMetadata/v1/instance/attributes/$1"
 }
 secret() { gcloud secrets versions access latest --secret="$1"; }
+# Capture the requested hash before reading files so a mid-run metadata update needs another sync.
+startup_hash="$(metadata ge-startup-hash 2>/dev/null || true)"
 
 install_docker_key() {
   # Docker's release key is checked before apt trusts it (pen test 2026-11, STA-88).
@@ -269,3 +271,10 @@ systemctl enable ge-release
 # Do not wait on a unit ordered after this startup oneshot.
 touch /run/ge-startup-ready
 systemctl restart --no-block ge-release
+if [[ -n "${startup_hash}" ]]; then
+  curl -fsS -X PUT -H "Metadata-Flavor: Google" --data "${startup_hash}" \
+    "http://metadata.google.internal/computeMetadata/v1/instance/guest-attributes/ge/startup-hash" \
+    >/dev/null
+else
+  echo "startup: ge-startup-hash metadata unavailable; ge/startup-hash not stamped" >&2
+fi

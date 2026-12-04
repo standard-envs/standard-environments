@@ -1,4 +1,4 @@
-"""scripts/sync_vm_startup.sh and deploy.yml's Zero startup-sync step (STA-197)."""
+"""scripts/sync_vm_startup.sh and Deploy's main and Zero startup-sync steps."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ HASH_B = "b" * 64
 def _run_sync(
     tmp_path: Path,
     *,
+    target: str = "zero",
     main_metadata: list[dict[str, str]],
     zero_metadata: list[dict[str, str]],
     initial_applied: str | None = None,
@@ -74,7 +75,14 @@ def _run_sync(
     )
     gcloud.chmod(gcloud.stat().st_mode | stat.S_IEXEC)
     done = subprocess.run(
-        ["bash", str(SYNC), "ge-dev-main", "us-east1-b", "proj-1"],
+        [
+            "bash",
+            str(SYNC),
+            *(["--main"] if target == "main" else []),
+            "ge-dev-main",
+            "us-east1-b",
+            "proj-1",
+        ],
         env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"},
         capture_output=True,
         text=True,
@@ -100,6 +108,93 @@ def test_matching_startup_hash_skips_ssh(tmp_path: Path) -> None:
 
     assert done.returncode == 0, done.stdout + done.stderr
     assert not any(call.startswith("compute ssh ") for call in calls)
+
+
+def test_matching_main_startup_hash_skips_ssh(tmp_path: Path) -> None:
+    """The main VM's matching boot hash needs no IAP startup rerun."""
+    done, calls = _run_sync(
+        tmp_path,
+        target="main",
+        main_metadata=[{"key": "ge-startup-hash", "value": HASH_A}],
+        zero_metadata=[],
+        initial_applied=HASH_A,
+    )
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not any(call.startswith("compute ssh ") for call in calls)
+
+
+@pytest.mark.parametrize("initial", [None, HASH_A], ids=["first-rollout", "changed"])
+def test_mismatched_main_hash_reruns_main_startup_and_verifies(
+    tmp_path: Path, initial: str | None
+) -> None:
+    """A missing or stale main guest hash reruns startup once and checks its report."""
+    done, calls = _run_sync(
+        tmp_path,
+        target="main",
+        main_metadata=[{"key": "ge-startup-hash", "value": HASH_B}],
+        zero_metadata=[],
+        initial_applied=initial,
+        post_ssh_applied=HASH_B,
+    )
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    ssh_calls = [call for call in calls if call.startswith("compute ssh ")]
+    assert len(ssh_calls) == 1
+    assert "ge-dev-main" in ssh_calls[0]
+    assert "--zone us-east1-b" in ssh_calls[0]
+    assert "--project proj-1" in ssh_calls[0]
+    assert "--tunnel-through-iap" in ssh_calls[0]
+    assert "sudo google_metadata_script_runner startup" in ssh_calls[0]
+
+
+def test_failed_main_startup_leaves_the_hash_mismatch_visible(
+    tmp_path: Path,
+) -> None:
+    """A startup runner that does not stamp the requested hash fails the sync."""
+    done, calls = _run_sync(
+        tmp_path,
+        target="main",
+        main_metadata=[{"key": "ge-startup-hash", "value": HASH_B}],
+        zero_metadata=[],
+        initial_applied=HASH_A,
+        post_ssh_applied=HASH_A,
+    )
+
+    assert done.returncode == 1
+    assert any(call.startswith("compute ssh ") for call in calls)
+    assert "::error title=Main startup not synced::" in done.stdout
+
+
+def test_missing_or_invalid_main_startup_hash_fails_without_ssh(
+    tmp_path: Path,
+) -> None:
+    """The main VM must expose a SHA-256 boot hash before startup can be skipped."""
+    done, calls = _run_sync(
+        tmp_path,
+        target="main",
+        main_metadata=[{"key": "ge-startup-hash", "value": "not-a-hash"}],
+        zero_metadata=[],
+    )
+
+    assert done.returncode == 1
+    assert not any(call.startswith("compute ssh ") for call in calls)
+    assert "::error title=Main startup not synced::" in done.stdout
+
+
+def test_main_guest_attribute_read_error_fails_without_ssh(tmp_path: Path) -> None:
+    """A transient main guest-attribute error must not force an unverified restart."""
+    done, calls = _run_sync(
+        tmp_path,
+        target="main",
+        main_metadata=[{"key": "ge-startup-hash", "value": HASH_A}],
+        zero_metadata=[],
+        read_error="ERROR: (gcloud) HTTPError 503: Service Unavailable",
+    )
+
+    assert done.returncode == 1
+    assert not any(call.startswith("compute ssh ") for call in calls)
+    assert "::error title=Main startup not synced::" in done.stdout
 
 
 @pytest.mark.parametrize("initial", [None, HASH_A], ids=["first-rollout", "changed"])
@@ -166,6 +261,21 @@ def test_failed_ssh_fails_the_sync(tmp_path: Path) -> None:
 
     assert done.returncode == 1
     assert "::error title=Zero startup not synced::" in done.stdout
+
+
+def test_failed_main_ssh_fails_the_sync(tmp_path: Path) -> None:
+    """An IAP failure on the main VM is reported with main-specific context."""
+    done, _ = _run_sync(
+        tmp_path,
+        target="main",
+        main_metadata=[{"key": "ge-startup-hash", "value": HASH_B}],
+        zero_metadata=[],
+        initial_applied=HASH_A,
+        ssh_exit=255,
+    )
+
+    assert done.returncode == 1
+    assert "::error title=Main startup not synced::" in done.stdout
 
 
 @pytest.mark.parametrize(
@@ -239,3 +349,34 @@ def test_deploy_terraform_job_syncs_zero_startup_after_apply() -> None:
     assert "scripts/sync_vm_startup.sh" in sync_step["run"]
     assert tf["env"]["MAIN_VM_INSTANCE"] == "${{ vars.MAIN_VM_INSTANCE }}"
     assert tf["env"]["MAIN_VM_ZONE"] == "${{ vars.MAIN_VM_ZONE }}"
+
+
+def test_main_startup_sync_runs_inside_apply_before_release() -> None:
+    """The main sync is serialized with production releases, ahead of release writes."""
+    jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+    apply = jobs["apply"]
+    assert apply["concurrency"]["group"] == "production-deploy"
+    names = [step.get("name", "") for step in apply["steps"]]
+    open_idx = names.index("Open the Deployment")
+    sync_idx = names.index("Sync the main VM startup script when its metadata changed")
+    release_idx = names.index("Release to the main VM and wait for its report")
+    auth_idx = next(
+        i
+        for i, step in enumerate(apply["steps"])
+        if step.get("uses", "").startswith("google-github-actions/auth@")
+    )
+
+    assert open_idx < sync_idx < auth_idx < release_idx
+    sync_step = apply["steps"][sync_idx]
+    assert sync_step["if"] == "env.SUPERSEDED != 'true'"
+    assert "scripts/sync_vm_startup.sh --main" in sync_step["run"]
+
+    terraform = jobs["terraform"]
+    terraform_names = [step.get("name", "") for step in terraform["steps"]]
+    assert (
+        "Sync the Zero VM startup script when its metadata changed" in terraform_names
+    )
+    assert (
+        "Sync the main VM startup script when its metadata changed"
+        not in terraform_names
+    )
