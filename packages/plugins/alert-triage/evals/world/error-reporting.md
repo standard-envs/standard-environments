@@ -16,10 +16,15 @@
 - One project's groups, each with `name`, `groupId`, `resolutionStatus` and optional `trackingIssues`; its events, by group name.
 - Read-only for the reader: groupStats, the group GET and events change nothing.
 - The resolver's PUT changes only `resolutionStatus`; any other field difference from the GET is a 400. A status PUT never mints, mutes or links an issue.
-- A token is checked by a function the world passes in (the sign-in fake's `allows` with `cloud-platform`, the only scope Google documents); the world refuses every update in PR 1, since the resolver account is not wired there.
+- A token is checked through `holder` (`sign_in.holder`, scoped to `reader` in `world.py`; `authorized` stays for standalone tests). Missing, expired or other-account tokens get 401. Accepted scopes per method (`SCOPES`, verified 2026-12-04):
+  - `groupStats.list` (`https://docs.cloud.google.com/error-reporting/reference/rest/v1beta1/projects.groupStats/list`): `cloud-platform`, `stackdriver-integration`.
+  - `events.list` (`https://docs.cloud.google.com/error-reporting/reference/rest/v1beta1/projects.events/list`): `cloud-platform`, `stackdriver-integration`.
+  - `groups.get` (`https://docs.cloud.google.com/error-reporting/reference/rest/v1beta1/projects.groups/get`): `cloud-platform`, `stackdriver-integration`.
+  - `groups.update` (`https://docs.cloud.google.com/error-reporting/reference/rest/v1beta1/projects.groups/update`): `cloud-platform`, `stackdriver-integration`.
+  A live allowed-account token lacking those scopes gets 403 `PERMISSION_DENIED` (`ACCESS_TOKEN_SCOPE_INSUFFICIENT`); the world refuses every update in PR 1, since the resolver account is not wired there.
 
 ## What the fake answers
-`generator/world/fake_error_reporting.py` holds one project's groups and events. `firstSeenTime` and `lastSeenTime` are the earliest and latest `eventTime` by instant. Times compare by their whole second first, then by their fraction at any length. An event whose `eventTime` is missing, empty, not a string or not RFC 3339 is refused with `ValueError` when the fake is built. The response returns the stored string. It answers the four calls above; another project, another verb or host is a 401/403/404 as the API gives. A missing group is `Requested entity was not found.`; the update body must carry exactly `name`, `groupId`, `resolutionStatus` and `trackingIssues`, and its other fields must equal the GET's.
+`generator/world/fake_error_reporting.py` holds one project's groups and events. `firstSeenTime` and `lastSeenTime` are the earliest and latest `eventTime` by instant. Times compare by their whole second first, then by their fraction at any length. An event whose `eventTime` is missing, empty, not a string or not RFC 3339 is refused with `ValueError` when the fake is built. The response returns the stored string. It answers the four calls above; another verb or path is 404 before scope and project checks, another host is 404, and another project is 403 as the API gives. A missing group is `Requested entity was not found.`; the update body must carry exactly `name`, `groupId`, `resolutionStatus` and `trackingIssues`, and its other fields must equal the GET's.
 
 ## What a verifier can read back
 - The group read, its stats and every returned event, in the fake's `state()`.

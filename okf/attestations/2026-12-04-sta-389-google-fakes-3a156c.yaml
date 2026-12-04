@@ -1,0 +1,7 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "gemini/sta-389-google-fakes"
+  at: "2026-12-04T21:59:48.403908Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/alert-triage.md against exchange.py, fake_monitoring.py, fake_logging.py, fake_error_reporting.py, fake_secret_manager.py, world.py, and evals/world/*.md; did not re-read unrelated plugin runtime sections."
+  details: "Updated eval fake descriptions for per-method Google OAuth scopes, 403 ACCESS_TOKEN_SCOPE_INSUFFICIENT, Monitoring alerts-wal.json 400 text, and numbered Secret Manager versions (STA-389)."
