@@ -59,11 +59,12 @@ fork pull request the commit came from, plus `patch`, `why` and `proof`. The too
 reads a row only for a commit that carries none of the three trailers. The next
 update writes the row's trailers into the replayed commit, so the new stack needs
 no row. The file holds the 15 squash merges on `patched/v0.25.0`,
-harbor-patches#95 to #123. A row without a full commit or one of its four
-fields is refused by name.
+harbor-patches#95 to #123. A row without a full commit, a `pr` number, `patch`,
+`why` or `proof` is refused by name.
 
 A branch's upstream base is the newest commit on its first-parent line that an
-upstream branch or tag holds; everything after it is ours.
+upstream branch or a `vX.Y.Z` release tag holds. Every commit after it is ours,
+so a marker tag on a patch commit does not move the base.
 
 ## Commands
 

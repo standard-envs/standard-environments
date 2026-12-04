@@ -113,7 +113,12 @@ def newest_release(repo: Path) -> str:
 
 def base_of(repo: Path, ref: str) -> str:
     """The upstream commit a patched branch stands on: the newest commit in its
-    first-parent history that an upstream branch or a tag holds."""
+    first-parent history that an upstream branch or a `vX.Y.Z` release tag holds."""
+    releases = [
+        f"refs/tags/{name}"
+        for name in _out(repo, "tag", "--list", "v*").splitlines()
+        if _RELEASE_TAG.fullmatch(name)
+    ]
     ours = _out(
         repo,
         "rev-list",
@@ -122,7 +127,7 @@ def base_of(repo: Path, ref: str) -> str:
         ref,
         "--not",
         f"--remotes={UPSTREAM}",
-        "--tags",
+        *releases,
     )
     base = _run(repo, "rev-parse", "-q", "--verify", f"{ref}~{ours}^{{commit}}")
     if base.returncode != 0:
@@ -132,17 +137,18 @@ def base_of(repo: Path, ref: str) -> str:
 
 def registry_trailers(path: Path) -> dict[str, dict[str, str]]:
     """Each registry row as the trailers its commit was merged without; a row not
-    keyed by a full commit, or missing a field, is refused by name."""
+    keyed by a full commit, or missing a field or its PR number, is refused by name."""
     rows: dict[str, dict[str, str]] = {}
     for commit, row in tomllib.loads(path.read_text()).items():
         if not (
             _COMMIT.fullmatch(commit)
             and isinstance(row, dict)
+            and type(row.get("pr")) is int
             and all(row.get(name) for name in _ROW_FIELDS)
         ):
             raise UpdateError(
-                f"{path.name} row {commit} needs a full commit and "
-                + ", ".join(_ROW_FIELDS)
+                f"{path.name} row {commit} needs a full commit, a pr number, "
+                "and patch, why and proof"
             )
         rows[commit] = {key: str(row[key.lower()]) for key in TRAILERS}
     return rows
@@ -181,9 +187,8 @@ def newest_patched(repo: Path, remote: str) -> tuple[str, str] | None:
 
 
 def read_stack(repo: Path, base: str, tip: str) -> list[Patch]:
-    """Our patches between `base` and `tip` in commit order, each needing all three
-    trailers, or a registry row when it has none; a slug's later commit joins it
-    unless a patch in between shares a file."""
+    """Our patches from `base` to `tip` in order, each with three trailers or a row;
+    a slug's later commit joins it unless a patch in between shares a file."""
     raw = _out(
         repo,
         "log",
@@ -432,6 +437,9 @@ def _settle(repo: Path, state: dict, worktree: Path, item: dict) -> None:
     commit, _, named = head.partition("\t")
     if commit != item["start"] and not named.strip():
         # A registry-described commit gets its trailers, so the new stack needs no row.
+        # Review note: a fold keeps only its first commit's message for every patch, so
+        # a later registry commit's why is dropped as any later commit's is; read_stack
+        # admits only described commits, so a HEAD with no Patch trailer needs this.
         values = (item["slug"], item["why"], item["proof"])
         _out(
             worktree,
@@ -883,6 +891,9 @@ def _pin(args: argparse.Namespace) -> int:
     pin = harbor_fork_pin()
     assert pin.url is not None and pin.commit is not None
     remote = fork_remote(args.fork, pin.url)
+    # Review note: the fetch is deliberate. An `--at` branch's base is an untagged
+    # upstream commit that base_of finds only through the upstream remote, and the
+    # fork fetch below needs the network anyway; a wrong `upstream` URL is named.
     ensure_upstream(args.fork, UPSTREAM_URL)
     _out(args.fork, "fetch", "--quiet", remote)
     if args.commit is None:

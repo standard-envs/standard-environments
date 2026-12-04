@@ -197,6 +197,14 @@ def test_a_trailerless_tip_still_stands_on_its_upstream_base(world: World) -> No
     assert mod.base_of(world.clone, "patched/v1.0.0") == world.v100
 
 
+def test_a_marker_tag_on_a_patch_is_not_read_as_upstream(world: World) -> None:
+    """Only upstream branches and `vX.Y.Z` release tags mark the base."""
+    mod = _load()
+    _git(world.clone, "tag", "v1.0.0-patched", "patched/v1.0.0")
+
+    assert mod.base_of(world.clone, "patched/v1.0.0") == world.v100
+
+
 def test_a_commit_without_trailers_takes_them_from_its_registry_row(
     world: World, tmp_path: Path
 ) -> None:
@@ -214,15 +222,16 @@ def test_a_commit_without_trailers_takes_them_from_its_registry_row(
     )
 
 
-def test_a_registry_row_without_its_fork_pull_request_is_refused(
-    world: World, tmp_path: Path
+@pytest.mark.parametrize("pr", ["", 'pr = "nine"\n'])
+def test_a_registry_row_without_its_fork_pull_request_number_is_refused(
+    world: World, tmp_path: Path, pr: str
 ) -> None:
-    """Every row names the fork PR it came from, so a reviewer can check it."""
+    """Every row names the fork PR number it came from, so a reviewer can check it."""
     mod = _load()
     sha = _squash_merge(world, "squash-merged fix (#9)", d__txt="d\n")
     _registry(mod, tmp_path, delta=sha)
     mod.TRAILER_REGISTRY.write_text(
-        mod.TRAILER_REGISTRY.read_text().replace("pr = 9\n", "")
+        mod.TRAILER_REGISTRY.read_text().replace("pr = 9\n", pr)
     )
 
     with pytest.raises(mod.UpdateError, match=sha):
