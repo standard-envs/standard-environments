@@ -112,7 +112,7 @@ class GithubGit:
             path = kinds.pop(0)
             if status[0] in "RC":  # a rename or copy names the old path, then the new one
                 path = kinds.pop(0)
-            added, removed, named = counts.pop(0).split("\t")
+            added, removed, named = counts.pop(0).split("\t", 2)
             if not named:
                 del counts[:2]
             lines = {"additions": int(added) if added != "-" else 0, "deletions": int(removed) if removed != "-" else 0}

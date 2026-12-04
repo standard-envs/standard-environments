@@ -414,7 +414,8 @@ def test_issue_search_answers_from_pulls_in_the_recorded_shape(wired):
 
 
 def test_issue_search_scope_quoted_values_and_unsupported_qualifiers(wired):
-    """Free text searches title/body/comments (not head), qualifier values unquote, and unknown qualifiers 422."""
+    """Free text searches title/body/comments (not head), qualifier values unquote, unknown qualifiers 422, and
+    `review-requested:` matches none, since the world never holds a review request."""
     token = wired.app().token(REPO, READ)
     headers = {"authorization": f"Bearer {token}"}
     wired.fake.open_pull(REPO, 12, head="bot/aikido-90000259", title="Upgrade cross-spawn", body="", author="octo")
@@ -437,10 +438,15 @@ def test_issue_search_scope_quoted_values_and_unsupported_qualifiers(wired):
         Call("GET", "api.github.com", "/search/issues", headers, b"", "q=cross-spawn+label:security")
     )
     assert unsupported.status == 422
+    requested = wired.fake.answer(
+        Call("GET", "api.github.com", "/search/issues", headers, b"", "q=cross-spawn+review-requested:octo")
+    )
+    assert requested.status == 200 and requested.body["items"] == []
 
 
 def test_issue_search_hash_terms_sort_and_oauth_user_scope(wired):
-    """Hash terms stay searchable, `sort:` orders or refuses unknown values, and OAuth tokens see only owner repos."""
+    """Hash terms stay searchable, `sort:` orders or refuses unknown values, OAuth tokens see only owner repos, and
+    `@me` is the signed-in user, refused for an App token, which signs in no user."""
     token = wired.app().token(REPO, READ)
     headers = {"authorization": f"Bearer {token}"}
     wired.fake.open_pull(REPO, 20, head="bot/a", title="Fixes #3248 first", author="octo")
@@ -472,6 +478,11 @@ def test_issue_search_hash_terms_sort_and_oauth_user_scope(wired):
         Call("GET", "api.github.com", "/search/issues", {"authorization": f"Bearer {OAUTH}"}, b"", "q=%233248")
     )
     assert oauth_hit.status == 200 and [row["number"] for row in oauth_hit.body["items"]] == [1]
+    oauth_mine = wired.fake.answer(
+        Call("GET", "api.github.com", "/search/issues", {"authorization": f"Bearer {OAUTH}"}, b"", "q=author:@me")
+    )
+    app_mine = wired.fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", "q=author:@me"))
+    assert [row["number"] for row in oauth_mine.body["items"]] == [1] and app_mine.status == 422
 
     wired.now += 60
     wired.fake.add_comment(REPO, 20, author="octo", body="Updated older PR")

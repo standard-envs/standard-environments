@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import copy
 import re
-import shlex
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -15,6 +14,7 @@ import jwt
 from exchange import Access, Answer, Call, Log, path_number, stamp
 from fake_github_gh import SCOPES, Gh, Git, new_pull
 from fake_github_rounds import INVALID, WRITES, Reviewer, Rounds
+from fake_github_search import matches, parse_query, sort_key, updated_at
 
 # Review (headless, 2026-11-14), not changed: this is no cap of ours. It is GitHub's rule for an
 # assertion ("The time must be no more than 10 minutes into the future", its JWT page), the one
@@ -349,201 +349,26 @@ class GithubRest:
         else:
             login = str(user["login"])
         try:
-            parsed = _parse_query(q)
+            parsed = parse_query(q, login)
         except ValueError as error:
             return entry, Answer(422, {**INVALID, "message": str(error)})
-        matches = [
+        found = [
             (repo, number, row)
             for (repo, number), row in sorted(self._pulls.items())
-            if (repo.split("/")[0] == login if login is not None else repo in allowed)
-            and _matches_parsed(repo, row, parsed)
+            if (repo.split("/")[0] == login if login is not None else repo in allowed) and matches(repo, row, parsed)
         ]
         if parsed[4] is not None:
             field, reverse = parsed[4]
-            matches.sort(key=lambda hit: _sort_key(field, hit[2]), reverse=reverse)
-        items = [_search_item(repo, number, row) for repo, number, row in matches]
+            found.sort(key=lambda hit: sort_key(field, hit[2]), reverse=reverse)
+        items = [_search_item(repo, number, row) for repo, number, row in found]
         body = {"total_count": len(items), "incomplete_results": False, "items": items, "search_type": "lexical"}
         return entry, Answer(200, body)
-
-
-#: GitHub issue-search qualifiers this fake does not model; refused with 422 instead of silently widening results.
-UNSUPPORTED_QUALIFIERS = frozenset(
-    {
-        "archived",
-        "assignee",
-        "closed",
-        "commenter",
-        "comments",
-        "created",
-        "in",
-        "interactions",
-        "involves",
-        "label",
-        "language",
-        "linked",
-        "locked",
-        "mentions",
-        "merged",
-        "milestone",
-        "no",
-        "org",
-        "project",
-        "reactions",
-        "review",
-        "review-requested",
-        "reviewed-by",
-        "status",
-        "team",
-        "team-review-requested",
-        "updated",
-        "user",
-    }
-)
-#: Supported filter qualifiers and sort fields in `/search/issues`.
-SUPPORTED_QUALIFIERS = frozenset({"repo", "is", "type", "state", "draft", "author", "head", "base"})
-SORT_FIELDS = frozenset({"created", "updated", "comments"})
-
-
-def _unquote(text: str) -> str:
-    """Strip one pair of matching outer single or double quotes from `text`."""
-    if len(text) >= 2 and text[0] == text[-1] and text[0] in ("'", '"'):
-        return text[1:-1]
-    return text
-
-
-def _tokenize_query(query: str) -> list[tuple[str, bool]]:
-    """Split a GitHub search query into `(token, quoted)` pairs so quoted colons and `#` terms stay free text."""
-    lexer = shlex.shlex(query, posix=False)
-    lexer.commenters = ""
-    lexer.whitespace_split = True
-    try:
-        raw = list(lexer)
-    except ValueError:
-        raw = query.split()
-    tokens: list[tuple[str, bool]] = []
-    for part in raw:
-        unquoted = _unquote(part)
-        tokens.append((unquoted, unquoted != part))
-    return tokens
-
-
-def _parse_sort(val: str) -> tuple[str, bool]:
-    """Parse a `sort:<field>[-asc|-desc]` qualifier into `(field, reverse)` or raise ValueError."""
-    low = val.lower()
-    if low.endswith("-asc"):
-        field, reverse = low[:-4], False
-    elif low.endswith("-desc"):
-        field, reverse = low[:-5], True
-    else:
-        field, reverse = low, True
-    if field not in SORT_FIELDS:
-        raise ValueError(f"unsupported search qualifier sort:{val}")
-    return field, reverse
-
-
-def _updated_at(row: Mapping[str, Any]) -> float:
-    """Latest activity timestamp on pull request `row`: creation, close, comments, reviews, or thread comments."""
-    times = [float(row["created"])]
-    if row.get("closed_at") is not None:
-        times.append(float(row["closed_at"]))
-    times.extend(float(c["at"]) for c in row["comments"])
-    times.extend(float(r["at"]) for r in row["reviews"])
-    times.extend(float(c["at"]) for t in row["threads"] for c in t["comments"])
-    return max(times)
-
-
-def _sort_key(field: str, row: Mapping[str, Any]) -> float:
-    """Numeric sort key for one pull request row under `sort:<field>`."""
-    if field == "comments":
-        return float(len(row["comments"]))
-    return _updated_at(row) if field == "updated" else float(row["created"])
-
-
-def _match_qualifier(key: str, val: str, row: Mapping[str, Any]) -> bool:
-    """Evaluate one supported non-`repo` GitHub PR search qualifier; unknown values raise ValueError."""
-    low_val = val.lower()
-    if (key, low_val) in {("is", "pr"), ("type", "pr")}:
-        return True
-    if (key, low_val) in {("is", "issue"), ("type", "issue")}:
-        return False
-    if (key, low_val) in {("is", "open"), ("state", "open")}:
-        return row["state"] == "open"
-    if (key, low_val) in {("is", "closed"), ("state", "closed")}:
-        return row["state"] == "closed"
-    if (key, low_val) == ("is", "merged"):
-        return bool(row["merged"])
-    if (key, low_val) == ("is", "unmerged"):
-        return not row["merged"]
-    if (key, low_val) in {("is", "draft"), ("draft", "true")}:
-        return bool(row["draft"])
-    if (key, low_val) == ("draft", "false"):
-        return not row["draft"]
-    if key == "author":
-        return str(row["author"]).lower() == low_val
-    if key == "head":
-        return row["head"] == val
-    if key == "base":
-        return row["base"] == val
-    raise ValueError(f"unsupported search qualifier {key}:{val}")
-
-
-ParsedQuery = tuple[set[str], set[str], list[tuple[str, str, bool]], list[str], tuple[str, bool] | None]
-
-
-def _parse_query(query: str) -> ParsedQuery:
-    """Parse `/search/issues` `q` into `(repos, excluded_repos, qualifiers, terms, sort)`, refusing unsupported keys."""
-    repos: set[str] = set()
-    excluded_repos: set[str] = set()
-    qualifiers: list[tuple[str, str, bool]] = []
-    terms: list[str] = []
-    sort_spec: tuple[str, bool] | None = None
-    for token, quoted in _tokenize_query(query):
-        if not quoted and ":" in token:
-            negated = token.startswith("-")
-            body = token[1:] if negated else token
-            key, _, raw_val = body.partition(":")
-            low_key, val = key.lower(), _unquote(raw_val)
-            if low_key == "sort":
-                if negated:
-                    raise ValueError(f"unsupported search qualifier {token}")
-                sort_spec = _parse_sort(val)
-                continue
-            if low_key == "order" or low_key in UNSUPPORTED_QUALIFIERS:
-                raise ValueError(f"unsupported search qualifier {low_key!r}")
-            if low_key == "repo":
-                (excluded_repos if negated else repos).add(val.lower())
-                continue
-            if low_key in SUPPORTED_QUALIFIERS:
-                # Validate fixed-enum qualifier values up front even when `self._pulls` is empty.
-                if low_key in {"is", "type", "state", "draft"}:
-                    _match_qualifier(low_key, val, {"state": "open", "merged": False, "draft": False, "author": ""})
-                qualifiers.append((low_key, val, negated))
-                continue
-        terms.append(token.lower())
-    return repos, excluded_repos, qualifiers, terms, sort_spec
-
-
-def _matches_parsed(repo: str, row: Mapping[str, Any], parsed: ParsedQuery) -> bool:
-    """Whether pull request `row` in `repo` matches a parsed `/search/issues` query."""
-    repos, excluded_repos, qualifiers, terms, _sort = parsed
-    low_repo = repo.lower()
-    if (repos and low_repo not in repos) or low_repo in excluded_repos:
-        return False
-    for key, val, negated in qualifiers:
-        matched = _match_qualifier(key, val, row)
-        if matched if negated else not matched:
-            return False
-    if not terms:
-        return True
-    comments = "\n".join(str(comment["body"]) for comment in row["comments"])
-    haystack = f"{row['title']}\n{row['body']}\n{comments}".lower()
-    return all(term in haystack for term in terms)
 
 
 def _search_item(repo: str, number: int, row: Mapping[str, Any]) -> dict[str, Any]:
     """One pull request formatted as a `/search/issues` item, matching the recorded search body."""
     created = stamp(row["created"])
-    updated = stamp(_updated_at(row))
+    updated = stamp(updated_at(row))
     closed_at = stamp(row["closed_at"]) if row.get("closed_at") is not None else None
     merged_at = stamp(row["merged_at"]) if row.get("merged_at") is not None else None
     return {

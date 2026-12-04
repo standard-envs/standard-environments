@@ -45,7 +45,8 @@ holds when the run is over.
   fake answers in `world.py`'s joined world; the channel is the one `settings.toml` names. `fake_github_rest.py` is the second: App
   tokens (it checks the assertion's signature, App id and dates), the one pull request read,
   `GET /search/issues` (and `/api/v3/search/issues`) over its own pull requests in the recorded
-  search shape, and the account read, with a log that names the permissions asked and never a token.
+  search shape (its query grammar is in `fake_github_search.py`, which the `gh` fake's `search` reads too),
+  and the account read, with a log that names the permissions asked and never a token.
   `fake_github_git.py` is the third, the git half of the `git` and `gh` contract: it serves
   bare repositories under one folder by running git's own `http-backend` on each request, so
   clone, fetch, `ls-remote` and push are real git. It asks the REST fake what a credential

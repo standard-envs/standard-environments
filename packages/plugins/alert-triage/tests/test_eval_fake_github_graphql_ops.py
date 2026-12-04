@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import json
 from base64 import b64decode
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 import pytest
 from at_support import DATA, world_module
@@ -83,7 +85,7 @@ class _StubGit:
         return True
 
 
-def _fast_rest(tmp_path: Path) -> tuple[Any, Any]:
+def _fast_rest(tmp_path: Path, clock: Callable[[], float] = lambda: 1764652800.0) -> tuple[Any, Any]:
     """Build a GithubRest backed by _StubGit so tests run in milliseconds."""
     log = Log(tmp_path / "calls.jsonl")
     fake = GithubRest(
@@ -92,7 +94,7 @@ def _fast_rest(tmp_path: Path) -> tuple[Any, Any]:
         public_key=PUBLIC,
         installations={1: [REPO]},
         users={OWNER: {"login": "davidbzyk", "id": 7, "name": "Owner"}},
-        clock=lambda: 1764652800.0,
+        clock=clock,
         git=_StubGit(),
     )
     return fake, log
@@ -440,29 +442,113 @@ def test_a_connection_pages_by_first_and_after_and_refuses_an_order_it_does_not_
     assert (refused["data"], refused["errors"][0]["type"]) == (None, "UNHELD")
 
 
+SEARCH = (
+    "query($q: String!) { search(query: $q, type: ISSUE, first: 30) "
+    "{ issueCount nodes { ... on PullRequest { number } } } }"
+)
+
+
+def _found(fake: Any, words: str) -> list[int]:
+    """The numbers a graph search for `words` in the repository finds, smallest first."""
+    answer = _ask(fake, SEARCH, {"q": f"repo:{REPO} {words}"})["data"]["search"]
+    assert answer["issueCount"] == len(answer["nodes"])
+    return sorted(node["number"] for node in answer["nodes"])
+
+
 def test_a_search_applies_its_qualifiers_and_refuses_one_the_world_does_not_hold(tmp_path: Path) -> None:
-    """`gh search prs` sends one `search` query; its repository, state, author and words narrow the pull requests,
+    """`gh pr status` sends `search` queries; their repository, state, author and words narrow the pull requests,
     an issue search finds none, and a qualifier the world cannot apply is refused instead of ignored."""
     fake, _ = _seeded(tmp_path)
     fake.open_pull(REPO, 2, head=CAPTURE, title="Another capture", author="davidbzyk")
     fake.close_pull(REPO, 2, merged=False)
-    search = (
-        "query($q: String!) { search(query: $q, type: ISSUE, first: 30) "
-        "{ issueCount nodes { ... on PullRequest { number } } } }"
-    )
 
-    def found(words: str) -> list[int]:
-        """The numbers a search for `words` in the repository finds, smallest first."""
-        answer = _ask(fake, search, {"q": f"repo:{REPO} {words}"})["data"]["search"]
-        assert answer["issueCount"] == len(answer["nodes"])
-        return sorted(node["number"] for node in answer["nodes"])
-
-    assert [found(words) for words in ("is:pr capture", "is:pr is:open", "is:closed another", "author:@me")] == [
+    assert [_found(fake, words) for words in ("is:pr capture", "is:pr is:open", "is:closed another", "author:@me")] == [
         [1, 2],
         [1],
         [2],
         [1, 2],
     ]
-    assert (found("author:octo"), found("is:issue")) == ([], [])
-    refused = _ask(fake, search, {"q": f"repo:{REPO} label:bug"})
+    assert (_found(fake, "author:octo"), _found(fake, "is:issue")) == ([], [])
+    refused = _ask(fake, SEARCH, {"q": f"repo:{REPO} label:bug"})
     assert (refused["data"], refused["errors"][0]["type"]) == (None, "UNHELD")
+
+
+def test_a_search_reads_the_grammar_the_rest_search_reads(tmp_path: Path) -> None:
+    """An apostrophe stays in its word, a quoted phrase is one term, comments are searched, `-is:draft` applies,
+    `review-requested:` matches none, and a value neither search applies is refused, as in `GET /search/issues`."""
+    fake, _ = _seeded(tmp_path)
+    fake.open_pull(REPO, 2, head=CAPTURE, title="Don't crash the capture", author="davidbzyk")
+    fake.add_comment(REPO, 1, author="davidbzyk", body="Seen in production")
+
+    assert [_found(fake, words) for words in ("don't", '"the capture"', '"crash capture"', "production")] == [
+        [2],
+        [2],
+        [],
+        [1],
+    ]
+    assert [_found(fake, words) for words in ("is:draft", "-is:draft", "review-requested:@me")] == [[], [1, 2], []]
+    for words in ("state:merged", "type:discussion", "-label:bug"):
+        refused = _ask(fake, SEARCH, {"q": f"repo:{REPO} {words}"})
+        assert (refused["data"], refused["errors"][0]["type"]) == (None, "UNHELD"), words
+
+
+def test_an_edit_counts_as_the_last_change_in_both_searches(tmp_path: Path) -> None:
+    """`updatePullRequest` makes a pull request the last changed for `sort:updated` in the graph's `search` and in
+    `GET /search/issues`, which read one `updated_at`."""
+    now = [1764652800.0]
+    fake, _ = _fast_rest(tmp_path, clock=lambda: now[0])
+    fake.open_pull(REPO, 1, head=HEAD, title="Older", author="davidbzyk")
+    now[0] += 60
+    fake.open_pull(REPO, 2, head=CAPTURE, title="Newer", author="davidbzyk")
+    now[0] += 60
+    edit = 'mutation { updatePullRequest(input: {pullRequestId: "PR_eval1", body: "Edited."}) { clientMutationId } }'
+    assert "errors" not in _ask(fake, edit, {})
+    query = f"repo:{REPO} sort:updated-desc"
+    headers = {"authorization": f"token {OWNER}"}
+
+    rest = fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", urlencode({"q": query})))
+    graph = _ask(fake, SEARCH, {"q": query})["data"]["search"]["nodes"]
+
+    assert [item["number"] for item in rest.body["items"]] == [1, 2]
+    assert [node["number"] for node in graph] == [1, 2]
+
+
+def test_a_branch_never_pushed_is_refused_its_commit_instead_of_answered_null(tmp_path: Path) -> None:
+    """GitHub's schema gives every pull request a head and a base commit, so one the world holds no commit for is
+    refused `UNHELD`, while a pushed branch's commit on the same pull request is still answered."""
+    fake, _ = _seeded(tmp_path)
+    fake.open_pull(REPO, 2, head="never-pushed", title="No head", author="davidbzyk")
+    fake.open_pull(REPO, 3, head=CAPTURE, base="never-pushed", title="No base", author="davidbzyk")
+
+    def oid(number: int, field: str) -> dict[str, Any]:
+        """The answer to a read of one commit field of pull request `number`."""
+        return _ask(fake, f"query {{ {IN_REPO} {{ pullRequest(number: {number}) {{ {field} }} }} }}", {})
+
+    refused = [oid(2, "headRefOid"), oid(3, "baseRefOid")]
+    assert [(answer["data"], answer["errors"][0]["type"]) for answer in refused] == [(None, "UNHELD")] * 2
+    assert oid(3, "headRefOid")["data"]["repository"]["pullRequest"]["headRefOid"] == CAPTURE_TIP
+
+
+def test_a_page_read_past_a_cursor_says_what_lies_on_its_other_side(tmp_path: Path) -> None:
+    """As GitHub answered for `cli/cli`'s issues on 2026-12-04: after the second node `hasPreviousPage` is true,
+    and a page of the one node before it says `hasNextPage` is true and `hasPreviousPage` is false."""
+    fake, _ = _seeded(tmp_path)
+    made = ["PRRT_eval1"] + [
+        fake.add_thread(REPO, 1, author="gitar-bot", body=f"Case {n}.", path="README.md", line=n) for n in (2, 3)
+    ]
+    read = (
+        f"query($first: Int, $last: Int, $after: String, $before: String) {{ {IN_REPO} {{ pullRequest(number: 1) "
+        "{ reviewThreads(first: $first, last: $last, after: $after, before: $before) "
+        "{ nodes { id } pageInfo { hasNextPage hasPreviousPage endCursor } } } } }"
+    )
+
+    def threads(**given: Any) -> dict[str, Any]:
+        """The thread page read with `given`."""
+        return dict(_ask(fake, read, given)["data"]["repository"]["pullRequest"]["reviewThreads"])
+
+    second = threads(first=2)["pageInfo"]["endCursor"]
+    forward, backward = threads(first=1, after=second), threads(last=1, before=second)
+
+    assert [node["id"] for node in forward["nodes"] + backward["nodes"]] == [made[2], made[0]]
+    assert (forward["pageInfo"]["hasPreviousPage"], forward["pageInfo"]["hasNextPage"]) == (True, False)
+    assert (backward["pageInfo"]["hasPreviousPage"], backward["pageInfo"]["hasNextPage"]) == (False, True)

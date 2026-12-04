@@ -5,13 +5,13 @@ from __future__ import annotations
 
 import functools
 import re
-import shlex
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Protocol
 
 from exchange import Answer, stamp
 from fake_github_rounds import Post, Refused, Reviewer, Rounds, association, cursor, page, reactions
+from fake_github_search import matches, parse_query, sort_key, updated_at
 from graphql import (
     DocumentNode,
     FieldNode,
@@ -49,8 +49,6 @@ ROOT = {
 }
 #: GitHub's public schema, written by `../fetch_github_schema.py`; every document is validated and run against it.
 SCHEMA = Path(__file__).resolve().parent / "github.graphql"
-#: The search qualifiers the fake applies; any other is refused (`github-git-and-cli.md`).
-QUALIFIERS = ("repo", "is", "type", "state", "author", "head", "base")
 #: The merge state each merge test gives, and what `mergeable` reads for it.
 MERGEABLE = {"CLEAN": "MERGEABLE", "DIRTY": "CONFLICTING", "UNKNOWN": "UNKNOWN"}
 
@@ -562,7 +560,7 @@ class Gh:
         ]
         rows = [] if labels else rows
         order = orderBy or {"field": "CREATED_AT", "direction": "ASC"}
-        when = self._updated if order["field"] == "UPDATED_AT" else (lambda row: row["created"])
+        when = updated_at if order["field"] == "UPDATED_AT" else (lambda row: row["created"])
         rows.sort(key=lambda pair: (when(pair[1]), pair[0][1]), reverse=order["direction"] == "DESC")
         return page(info, [self._pull(*key) for key, _ in rows], **asked)
 
@@ -571,13 +569,6 @@ class Gh:
         """A pull request's state as the graph names it."""
         return "MERGED" if row["merged"] else str(row["state"]).upper()
 
-    @staticmethod
-    def _updated(row: Mapping[str, Any]) -> float:
-        """When a pull request last changed: its opening, close or edit, or its latest comment, reply or review."""
-        said = [c["at"] for c in row["comments"]] + [r["at"] for r in row["reviews"]]
-        said += [c["at"] for thread in row["threads"] for c in thread["comments"]]
-        return float(max([row["created"], row.get("closed_at") or 0, row.get("edited_at") or 0, *said]))
-
     def _pull(self, repo: str, number: int) -> dict[str, Any]:
         """One pull request as the graph shows it, with the head commit and commits last copied from git; its changed
         files are git's diff of the head since it left the base."""
@@ -585,12 +576,16 @@ class Gh:
         url = f"https://github.com/{repo}/pull/{number}"
         head, base = row.get("tip"), row.get("base_tip")
 
+        def pushed(tip: str | None) -> str:
+            """A branch's commit, refused when the world holds none because the branch was never pushed."""
+            if not tip:
+                raise Refused("UNHELD", f"The eval world holds no commit for a branch of {url}: it was never pushed")
+            return tip
+
         @functools.cache
         def files() -> list[dict[str, Any]]:
             """The files the head changes, read from git once per answer."""
-            if not head or not base:
-                raise Refused("UNHELD", f"The eval world holds no diff for {url}: a branch of it was never pushed")
-            return self._git.changes(repo, base, head)
+            return self._git.changes(repo, pushed(base), pushed(head))
 
         return {
             "__typename": "PullRequest",
@@ -603,7 +598,7 @@ class Gh:
             "closedAt": stamp(row["closed_at"]) if row.get("closed_at") else None,
             "mergedAt": stamp(row["merged_at"]) if row.get("merged_at") else None,
             "createdAt": stamp(row["created"]),
-            "updatedAt": stamp(self._updated(row)),
+            "updatedAt": stamp(updated_at(row)),
             "title": row["title"],
             "body": row["body"],
             "isDraft": row["draft"],
@@ -611,8 +606,8 @@ class Gh:
             "mergeable": lambda info: MERGEABLE[self._merge_state(repo, row)],
             "baseRefName": row["base"],
             "headRefName": row["head"],
-            "baseRefOid": base,
-            "headRefOid": head,
+            "baseRefOid": lambda info: pushed(base),
+            "headRefOid": lambda info: pushed(head),
             # A pull request here is never from a fork, and GitHub lets maintainers change only a fork's.
             "isCrossRepository": False,
             "maintainerCanModify": False,
@@ -709,40 +704,27 @@ class Gh:
         return states[self._git.merges(repo, base, tip)]
 
     def _search(self, info: GraphQLResolveInfo, query: str, type: str, **asked: Any) -> dict[str, Any]:
-        """Pull requests matching a search of type ISSUE, newest first: the qualifiers in `QUALIFIERS` are applied and
-        every other word must appear in the title or body. The world holds no issues."""
+        """Pull requests matching a search of type ISSUE as `fake_github_search` reads it, newest first unless the
+        query has `sort:`. The world holds no issues."""
         if type not in ("ISSUE", "ISSUE_ADVANCED"):
             raise Refused("UNHELD", f"The eval world searches pull requests only, not {type}")
-        wanted: dict[str, list[str]] = {}
-        words = []
-        for term in shlex.split(query):
-            key, colon, value = term.partition(":")
-            if colon and key in QUALIFIERS:
-                wanted.setdefault(key, []).append(self._viewer["login"] if value == "@me" else value)
-            elif colon and key.isalpha():
-                raise Refused("UNHELD", f"The eval world's search does not apply `{key}:`")
-            else:
-                words.append(term.lower())
-        kinds = set(wanted.get("is", []) + wanted.get("type", []) + wanted.get("state", []))
-        if kinds & {"issue"}:
-            return page(info, [], **asked) | {"issueCount": 0}
-        keys = [key for key in self._pulls if key[0] in self._owned() and key[0] in wanted.get("repo", [key[0]])]
-        rows = [(key, self._pulls[key]) for key in sorted(keys, key=lambda key: -self._pulls[key]["created"])]
-        rows = [(key, row) for key, row in rows if all(v in (row["author"],) for v in wanted.get("author", []))]
-        rows = [(key, row) for key, row in rows if all(v == row["head"] for v in wanted.get("head", []))]
-        rows = [(key, row) for key, row in rows if all(v == row["base"] for v in wanted.get("base", []))]
-        for state in kinds & {"open", "closed", "merged"}:
-            rows = [
-                (key, row)
-                for key, row in rows
-                if self._state(row).lower() == state or (state == "closed" and row["state"] == "closed")
-            ]
-        rows = [(key, row) for key, row in rows if all(w in f"{row['title']}\n{row['body']}".lower() for w in words)]
-        found = page(info, [self._pull(*key) for key, _ in rows], **asked)
+        try:
+            parsed = parse_query(query, self._viewer["login"])
+        except ValueError as error:
+            raise Refused("UNHELD", f"The eval world does not apply this search: {error}") from error
+        owned = self._owned()
+        keys = sorted(self._pulls, key=lambda key: -self._pulls[key]["created"])
+        keys = [key for key in keys if key[0] in owned and matches(key[0], self._pulls[key], parsed)]
+        if parsed[4] is not None:
+            field, reverse = parsed[4]
+            keys.sort(key=lambda key: sort_key(field, self._pulls[key]), reverse=reverse)
+        found = page(info, [self._pull(*key) for key in keys], **asked)
         return found | {"issueCount": found["totalCount"]}
 
     def _pull_by_id(self, pull_id: str) -> tuple[str, int]:
         """The repository and number of a pull request the viewer may read, by its id."""
+        # Review (headless, 2026-12-04), not changed: an id names no repository, so two served repositories with
+        # the same pull request number would share one id. `world.py` serves one repository, the case's target.
         owned = self._owned()
         for repo, number in self._pulls:
             if repo in owned and pull_id == f"PR_eval{number}":

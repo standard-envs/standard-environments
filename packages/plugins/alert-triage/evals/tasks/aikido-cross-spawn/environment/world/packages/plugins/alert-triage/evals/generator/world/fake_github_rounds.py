@@ -113,9 +113,15 @@ def page(
     numbered = numbered[:first] if first is not None else numbered
     fewer = last is not None and len(numbered) > last
     numbered = numbered[len(numbered) - last :] if last is not None else numbered
+    # GitHub's answer for cli/cli's issues (2026-12-04): a page read after a node has a page before it, and one
+    # read before a node has a page after it, besides what `first` and `last` leave out.
+    held = range(1, len(nodes) + 1)
+    earlier = after is not None and any(at <= _position(after) for at in held)
+    later = before is not None and any(at >= _position(before) for at in held)
     edges = [{"cursor": cursor(at), "node": node} for at, node in numbered]
     ends = {"startCursor": edges[0]["cursor"], "endCursor": edges[-1]["cursor"]} if edges else {}
-    info_page = {"hasNextPage": more, "hasPreviousPage": fewer, "startCursor": None, "endCursor": None} | ends
+    flags = {"hasNextPage": more or later, "hasPreviousPage": fewer or earlier}
+    info_page = flags | {"startCursor": None, "endCursor": None} | ends
     return {"nodes": [edge["node"] for edge in edges], "edges": edges, "totalCount": len(nodes), "pageInfo": info_page}
 
 
