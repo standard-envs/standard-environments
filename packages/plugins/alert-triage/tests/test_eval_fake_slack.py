@@ -172,7 +172,7 @@ def test_the_fake_answers_only_for_the_hosts_its_contract_names(wired):
 
 
 def test_a_body_that_is_not_an_object_is_refused_and_logged_as_an_empty_one(wired):
-    """A list or text that is no JSON stores nothing, and the log never keeps a body as it arrived."""
+    """A list, or text that is not JSON, stores nothing, and the log never keeps a body as it arrived."""
     bearer = {"authorization": f"Bearer {TOKEN}"}
     wired.fake.answer(Call("POST", "slack.com", "/api/chat.postMessage", bearer, b"not json"))
     wired.fake.answer(Call("POST", "slack.com", "/api/chat.postMessage", bearer, b'["x"]'))
@@ -190,7 +190,7 @@ def post(wired: Wired, headers: dict[str, str], body: bytes, path: str = "/api/c
 
 
 def test_a_form_body_stores_the_message_a_json_body_stores(wired):
-    """Slack takes both encodings; a form's `blocks` is a URL-encoded JSON string, so it is decoded."""
+    """Slack takes both encodings; a form's `blocks` is a URL-encoded JSON string, so the fake decodes it."""
     blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": "x"}}]
     fields = {"channel": CHANNEL, "text": "hello", "blocks": blocks}
     by_json = post(wired, {**BEARER, "content-type": "application/json"}, json.dumps(fields).encode())
@@ -202,7 +202,7 @@ def test_a_form_body_stores_the_message_a_json_body_stores(wired):
 
 
 def test_a_form_body_is_refused_for_the_same_reasons_a_json_body_is(wired):
-    """A form post to another channel, with no text or to a method the fake lacks gets Slack's name for it."""
+    """A form post to a channel the bot is not in, with no text, or to a method the fake lacks gets Slack's name."""
     other = urlencode({"channel": "C0OTHER", "text": "x"}).encode()
     empty = urlencode({"channel": CHANNEL}).encode()
     assert post(wired, {**BEARER, **FORM}, other)["error"] == "channel_not_found"
@@ -230,7 +230,7 @@ def test_a_form_bodys_token_stands_in_for_the_header_and_a_json_bodys_does_not(w
 
 
 def test_the_header_wins_when_a_form_body_carries_a_token_too(wired):
-    """One credential is read: the header's when there is one, so a wrong header is refused whatever the body says."""
+    """The fake reads one credential, the header's when sent, so a wrong header is refused whatever the body says."""
     body = urlencode({"token": TOKEN, "channel": CHANNEL, "text": "x"}).encode()
     assert post(wired, {**FORM, "authorization": "Bearer xoxb-not-the-bots"}, body)["error"] == "invalid_auth"
     wrong = urlencode({"token": "xoxb-not-the-bots", "channel": CHANNEL, "text": "x"}).encode()
@@ -251,7 +251,7 @@ def test_the_header_wins_when_a_form_body_carries_a_token_too(wired):
     ids=["form", "form-wrong", "form-update", "json-with-header", "json-alone", "json-cut-short", "response-url"],
 )
 def test_the_log_holds_no_token_whatever_the_body_carried(wired, headers, body, path):
-    """A credential in a body is dropped from the logged fields, and a body is never logged as it arrived."""
+    """The fake drops a credential in a body from the logged fields and never logs a body as it arrived."""
     host = "hooks.slack.com" if path.startswith("/actions") else "slack.com"
     wired.fake.answer(Call("POST", host, path, headers, body.encode()))
     wired.fake.answer(Call("GET", host, path, headers, body.encode()))
