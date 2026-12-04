@@ -143,35 +143,45 @@ def superseded(
 
 
 def _build_notice(message: str, summary: Path) -> None:
-    """Record the supersession in the job log and run summary."""
+    """Record a supersession or a run left running in the job log and run summary."""
     print(message, file=sys.stderr)
     with summary.open("a", encoding="utf-8") as output:
         print(f"- {message}", file=output)
 
 
 def _gh(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-    """Run `gh` through the retry helper, replaying its retry notices on stderr."""
+    """Run `gh` through the retry helper; on failure, print its stderr too."""
     done = subprocess.run(
         [str(RETRY_NETWORK), "gh", *args], check=False, capture_output=True, text=True
     )
     for line in done.stderr.splitlines():
-        if line.startswith(RETRY_NOTICE):
+        if line.startswith(RETRY_NOTICE) or (check and done.returncode):
             print(line, file=sys.stderr)
     if check:
         done.check_returncode()
     return done
 
 
-def _build_job_waiting(run_endpoint: str) -> bool:
-    """Whether the latest attempt's Beast job is queued or has no job record yet."""
-    pages = json.loads(
-        _gh("api", f"{run_endpoint}/jobs?filter=latest", "--paginate", "--slurp").stdout
-    )
-    return all(
-        job["name"] != "build" or job["status"] == "queued"
-        for page in pages
-        for job in page["jobs"]
-    )
+def _build_job_waiting(run_endpoint: str) -> bool | None:
+    """Whether the latest attempt's Beast job is queued or absent; None when its jobs
+    could not be read, leaving that run uncancelled rather than failing admission."""
+    try:
+        done = _gh("api", f"{run_endpoint}/jobs?filter=latest", "--paginate", "--slurp")
+        pages = json.loads(done.stdout)
+        return all(
+            job["name"] != "build" or job["status"] == "queued"
+            for page in pages
+            for job in page["jobs"]
+        )
+    except subprocess.CalledProcessError:
+        # _gh printed the command's stderr; the caller's notice names the skipped run.
+        return None
+    except (ValueError, TypeError, KeyError):
+        print(
+            f"Could not read the jobs of {run_endpoint}; leaving it running.",
+            file=sys.stderr,
+        )
+        return None
 
 
 def _request_build_cancel(run_endpoint: str) -> subprocess.CompletedProcess[str]:
@@ -189,42 +199,74 @@ def _cancel_older_builds(
             f"repos/{repository}/actions/workflows/build-images.yml/runs"
             f"?branch=main&event=workflow_run&status={status}&per_page=100"
         )
-        pages = json.loads(_gh("api", endpoint, "--paginate", "--slurp").stdout)
-        for page in pages:
-            for run in page["workflow_runs"]:
-                run_id = run["id"]
-                title = BUILD_RUN_TITLE.fullmatch(run["display_title"])
-                if (
-                    not isinstance(run_id, int)
-                    or run_id < 1
-                    or run_id in seen
-                    or run["head_branch"] != "main"
-                    or run["event"] != "workflow_run"
-                    or run["status"] not in BUILD_ACTIVE_STATES
-                    or not title
-                    or not superseded(title[1], head, cwd=cwd)
-                ):
-                    continue
-                seen.add(run_id)
-                run_endpoint = f"repos/{repository}/actions/runs/{run_id}"
-                if not _build_job_waiting(run_endpoint):
-                    continue
-                result = _request_build_cancel(run_endpoint)
-                if result.returncode and "(HTTP 409)" not in result.stderr:
-                    raise RuntimeError(
-                        f"Could not cancel Build run {run_id}: {result.stderr.strip()}"
-                    )
-                outcome = (
-                    "cancellation requested"
-                    if result.returncode == 0
-                    else "cancellation conflicted"
-                )
+        try:
+            pages = json.loads(_gh("api", endpoint, "--paginate", "--slurp").stdout)
+            runs = [run for page in pages for run in page["workflow_runs"]]
+        except (subprocess.CalledProcessError, ValueError, TypeError, KeyError):
+            print(
+                f"Could not list active Build runs ({status}); leaving older builds "
+                "running.",
+                file=sys.stderr,
+            )
+            continue
+        for run in runs:
+            if not isinstance(run, dict):
+                continue
+            run_id = run.get("id")
+            display_title = run.get("display_title")
+            title = (
+                BUILD_RUN_TITLE.fullmatch(display_title)
+                if isinstance(display_title, str)
+                else None
+            )
+            if (
+                not isinstance(run_id, int)
+                or run_id < 1
+                or run_id in seen
+                or run.get("head_branch") != "main"
+                or run.get("event") != "workflow_run"
+                or run.get("status") not in BUILD_ACTIVE_STATES
+                or not title
+                or not superseded(title[1], head, cwd=cwd)
+            ):
+                continue
+            seen.add(run_id)
+            run_endpoint = f"repos/{repository}/actions/runs/{run_id}"
+            waiting = _build_job_waiting(run_endpoint)
+            if waiting is None:
                 _build_notice(
-                    f"Superseded by {head}: Build images {title[1]} "
-                    f"https://github.com/{repository}/actions/runs/{run_id} "
-                    f"({outcome}).",
+                    f"Could not read the jobs of Build images {title[1]} "
+                    f"https://github.com/{repository}/actions/runs/{run_id}; "
+                    "left running; Deploy still refuses a commit a newer release "
+                    "contains.",
                     summary,
                 )
+                continue
+            if not waiting:
+                continue
+            result = _request_build_cancel(run_endpoint)
+            if result.returncode and "(HTTP 409)" not in result.stderr:
+                detail = (
+                    result.stderr.strip().splitlines() or [f"exit {result.returncode}"]
+                )[-1]
+                _build_notice(
+                    f"Could not cancel Build images {title[1]} "
+                    f"https://github.com/{repository}/actions/runs/{run_id}; "
+                    f"left running: {detail}",
+                    summary,
+                )
+                continue
+            outcome = (
+                "cancellation requested"
+                if result.returncode == 0
+                else "cancellation conflicted"
+            )
+            _build_notice(
+                f"Superseded by {head}: Build images {title[1]} "
+                f"https://github.com/{repository}/actions/runs/{run_id} "
+                f"({outcome}).",
+                summary,
+            )
 
 
 def build_admission(

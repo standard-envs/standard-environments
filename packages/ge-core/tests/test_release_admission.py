@@ -243,11 +243,16 @@ def test_only_the_newest_build_supersedes_older_runs(
     )
     assert requested == []
     if cancel_forbidden:
-        with pytest.raises(RuntimeError, match=r"Build run 20: .*HTTP 403"):
+        assert (
             mod.build_admission(
                 latest, "example/ge", cwd=repo, summary=summary, cancel_older=True
             )
-        assert requested == ["20"]
+            is True
+        )
+        assert sorted(requested) == ["11", "13", "20"]
+        text = summary.read_text()
+        assert "left running: gh: Resource not accessible (HTTP 403)" in text
+        assert "cancellation requested" in text
         return
     assert (
         mod.build_admission(
@@ -326,13 +331,12 @@ def test_a_network_blip_on_each_admission_call_is_retried_not_failed(
 
 
 @pytest.mark.parametrize("returncode", [0, 1])
-def test_gh_replays_only_the_retry_notices_whether_the_call_passes_or_fails(
+def test_gh_prints_retry_notices_and_the_error_text_on_failure(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     returncode: int,
 ) -> None:
-    """The helper's retry lines reach stderr on success and before a failure raises;
-    the gh error text does not."""
+    """Retry lines always reach stderr; the gh error text joins them on failure."""
     mod = _load()
     notice = "::warning title=Network retry::gh failed on 'i/o timeout'; try 2 of 4"
     stderr = f"{notice} in 2 s\ngh: HTTP 500\n"
@@ -350,4 +354,7 @@ def test_gh_replays_only_the_retry_notices_whether_the_call_passes_or_fails(
     else:
         assert mod._gh("api", "x").stdout == "[]"
 
-    assert capsys.readouterr().err == f"{notice} in 2 s\n"
+    expected = (
+        f"{notice} in 2 s\n" if not returncode else f"{notice} in 2 s\ngh: HTTP 500\n"
+    )
+    assert capsys.readouterr().err == expected
