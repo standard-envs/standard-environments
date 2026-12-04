@@ -184,6 +184,22 @@ async def test_an_authoring_role_records_a_qualifying_contributor(
     assert accepted.get("handle") != user.user_id
 
 
+async def test_a_dev_promotion_records_a_qualifying_contributor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A lab account promoted to dev gets a qualifying contributor row."""
+    _quiet(monkeypatch)
+    user = _user(Role.LAB)
+    session = _Session(user)
+    before = await set_role(session, user.user_id, Role.DEV)
+    assert before is Role.LAB
+    assert user.role is Role.DEV
+    assert [
+        (row.get("user_id"), row.get("status"), row.get("handle"))
+        for row in session.inserted
+    ] == [(user.user_id, ContributorStatus.QUALIFYING, user.user_id)]
+
+
 async def test_a_contributor_handle_collision_retries_with_a_new_handle() -> None:
     """The user id is a taken handle, so the next try uses another and succeeds."""
     session = _Session(reject_plain_handle=True)
@@ -218,6 +234,17 @@ async def test_people_cannot_move_a_lab_account(
     with pytest.raises(RoleChangeRefused, match="lab"):
         await set_people_role(_Session(user), user.user_id, Role.CONTRIBUTOR)
     assert user.role is Role.LAB
+
+
+async def test_people_cannot_give_a_contributor_admin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A contributor asked for admin is refused, and stays a contributor."""
+    _quiet(monkeypatch)
+    user = _user(Role.CONTRIBUTOR)
+    with pytest.raises(RoleChangeRefused, match="contributor"):
+        await set_people_role(_Session(user), user.user_id, Role.ADMIN)
+    assert user.role is Role.CONTRIBUTOR
 
 
 async def test_people_can_move_a_contributor_to_dev(

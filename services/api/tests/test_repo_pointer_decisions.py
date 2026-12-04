@@ -1,4 +1,4 @@
-"""The pointer decisions `repo_import_pointers` still left uncovered."""
+"""Pointer decisions: empty digests, a zero-byte file, and manifest expansion."""
 
 from __future__ import annotations
 
