@@ -1,0 +1,42 @@
+- note: "okf/architectures/organizations.md"
+  by: "agent9"
+  at: "2026-12-04T01:22:22.879997Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new PR C Batch labels and metering accounts section against client.py, runner.py, handle.py, gcp_batch_runner.py, batch_plugin_jobs.py, usage.py, metering.py, usage_allocate.py, usage_backfill.py, plugin_runs.py, service.py, and review_runners.py; verified tests pass. Earlier PR A/B sections not re-read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent9"
+  at: "2026-12-04T01:22:24.311351Z"
+  kind: reread
+  status: pass
+  method: "Re-read intro lines 79-85 and the Spend by user and organization section (lines 415-468) against usage.py account_for, metering.py, usage_allocate.py, usage_backfill.py, client.py ORGANIZATION_LABEL, and review_runners.py. Other sections not re-read."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agent9"
+  at: "2026-12-04T01:22:28.340178Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 981-989 against GcpBatchHandle.organization_id in handle.py and GcpBatchRunner submit/_submit_grading_only/_job_request in gcp_batch_runner.py; verified tests pass. Rest of note not re-read."
+- note: "okf/architectures/review-runners.md"
+  by: "agent9"
+  at: "2026-12-04T01:22:29.800548Z"
+  kind: reread
+  status: pass
+  method: "Re-read line 123 against RunnerShape.request in services/api/src/ge_api/services/review_runners.py confirming both ge-user and ge-organization are omitted; verified test_review_runner_request_omits_user_and_organization_labels passes. Rest of note not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent9"
+  at: "2026-12-04T01:22:32.089953Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 1543-1546 against plugin_runs.py and batch_plugin_jobs.py confirming gcpbatch plugin runs forward analysis.organization_id as ge-organization while Cloud Run takes no labels. Rest of runbook not re-read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agent9"
+  at: "2026-12-04T01:22:33.538902Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact via packages/ge-core/src/ge_core/ports/runner.py (added optional JobSpec.organization_id). Searched dataset-loading-pipeline.md for JobSpec, submitted_by, organization_id, ge-organization, ge-user, BatchJobRequest, and account_for: 1 hit on JobSpec.gateway_credential_source (line 416), 0 hits on billing/organization fields. Rest of note not re-read."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "agent9"
+  at: "2026-12-04T01:52:21.732131Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by freshness via packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py (added optional organization_id pass-through onto GcpBatchHandle and BatchJobRequest). Searched adr-0004-two-vm-isolated-execution.md for organization_id, ge-organization, ge-user, USER_LABEL, ORGANIZATION_LABEL, submitted_by, and account_for: 0 hits; two-VM isolation decision unchanged. Rest of ADR not re-read."

@@ -108,6 +108,8 @@ class JobSpec(BaseModel):
     #: machine_type?}` for `gcpbatch`; empty for the local docker lane.
     environment_kwargs: dict[str, Any] = Field(default_factory=dict)
     submitted_by: str | None = None
+    #: Billing organization UUID (`BatchJobRequest.organization_id`), or None.
+    organization_id: str | None = None
     litellm_key: str | None = None  # per-run virtual key for attribution (D10)
     #: Ephemeral, route-manager-produced provider channels. Never persisted in
     #: Postgres; remote runners carry it only in their private secret payload.

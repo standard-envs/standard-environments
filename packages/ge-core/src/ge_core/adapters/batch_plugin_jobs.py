@@ -89,9 +89,10 @@ class BatchPluginJobs:
         record: LaunchRecorder,
         resources: ResourcesSpec | None = None,
         user_id: str | None = None,
+        organization_id: str | None = None,
     ) -> str:
-        """Record the launch, then create one job with *env* on the VM *resources* need,
-        for *user_id*; its full name. A failed record never blocks it."""
+        """Record launch and create a Batch job for *user_id* and *organization_id*;
+        a failed record never blocks launch."""
         job_id = f"{JOB_PREFIX}{uuid4().hex}"
         machine = self.machine_type(resources)
         try:
@@ -126,6 +127,7 @@ class BatchPluginJobs:
                 labels={LABEL: "true"},
                 region=s.region,
                 user_id=user_id,
+                organization_id=organization_id,
                 network=s.network,
                 subnetwork=s.subnetwork,
                 external_ip=s.external_ip,
@@ -249,9 +251,10 @@ class LaneJobs:
         lane: str = "cloud-run",
         resources: ResourcesSpec | None = None,
         user_id: str | None = None,
+        organization_id: str | None = None,
     ) -> str:
         """Start one execution on *lane*, a Batch one on the VM *resources* need, for
-        *user_id*; a Batch run with no Batch lane is refused."""
+        *user_id* and *organization_id*; a Batch run with no Batch lane is refused."""
         if lane == "gcpbatch":
             if self._batch is None:
                 raise RuntimeError("this deployment has no Batch lane for plugin runs")
@@ -261,8 +264,9 @@ class LaneJobs:
                 record=record,
                 resources=resources,
                 user_id=user_id,
+                organization_id=organization_id,
             )
-        # A Cloud Run `:run` takes no labels, so its executions carry no user (#1796).
+        # A Cloud Run `:run` takes no labels, so executions carry no user or org label.
         target = cast(_LaneJobs, self._cloud_run)
         return await target.run(env, timeout_seconds=timeout_seconds, record=record)
 

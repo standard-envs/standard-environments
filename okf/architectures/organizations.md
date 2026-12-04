@@ -14,6 +14,8 @@ covers:
   - "services/api/migrations/versions/20261203_organizations_launch_cols.py"
   - "services/api/tests/test_organizations_identity.py"
   - "services/api/tests/test_organizations_launch_cols.py"
+  - "packages/ge-core/tests/test_organizations_metering_label.py"
+  - "services/worker/tests/test_organizations_metering.py"
 sources:
   - resource: "packages/ge-core/src/ge_core/ports/identity.py"
   - resource: "services/api/src/ge_api/db/tables/identity.py"
@@ -118,11 +120,34 @@ can itemize by user name.
   `campaigns` carries no `organization_id` because campaigns have no launcher
   column and their runs live in `job_submissions`.
 
-## Rollout boundary (PR C and step 3)
+## Batch labels and metering accounts (step 2, PR C)
 
-No request body accepts `organization_id` yet (ID-01 holds). PR C wires the
-`ge-organization` Batch label, `Launch.organization_id`, and `organization:<id>`
-ledger accounts. Step 3 adds `/organizations` management routes, the launch
-chooser, organization-visible runs in v1, Settings → Compute usage grouping by
-organization, per-user invoice line items, and disambiguation of the existing
-`settings?section=organizations` tab for task orgs.
+- **GCP Batch `ge-organization` label (`ORGANIZATION_LABEL`):**
+  `BatchJobRequest.organization_id` carries the billing organization UUID beside
+  `user_id`, validated by `_LABEL_VALUE` in `GoogleBatchClient._build` and
+  written to both `job.labels` and `allocation_policy.labels` (invalid values
+  are logged and omitted so Batch never refuses a job). Trial launches carry
+  `organization_id` on `JobSpec` and `GcpBatchHandle` (no schema bump; pre-PR-C
+  handles default to `None`), `gcpbatch`-lane plugin runs forward
+  `analysis.organization_id` through `LaneJobs.run` / `BatchPluginJobs.run`, and
+  GitHub review runners (`review_runners.py`) deliberately omit both `ge-user`
+  and `ge-organization`.
+- **Metering and ledger accounts (`organization:<id>`):** `Launch.organization_id`
+  is written directly into `compute_usage_attempts` by `record_launch` from
+  `JobUsageMeter._launched`, `cloud_run_recorder`, and `usage_backfill`
+  (`backfill_jobs`, `backfill_analyses`; `task_qa` leaves `None` for the DB
+  trigger). `account_for(payer, user_id, *, organization_id=None)` in
+  `packages/ge-core/src/ge_core/metering/usage.py` posts `Payer.USER` estimates
+  and allocations to `organization:<id>` when `organization_id` is present
+  (falling back to `user:<id>` when absent), while non-user payers always stay
+  on `platform:compute`. Because `compute_usage_amounts` is append-only,
+  pre-PR-C rows retain `user:<id>` while post-deploy `billed`/`allocated` rows
+  for the same attempt post to `organization:<id>`.
+
+## Rollout boundary (step 3)
+
+No request body accepts `organization_id` yet (ID-01 holds). Step 3 adds
+`/organizations` management routes, the launch chooser, organization-visible
+runs in v1, Settings → Compute usage grouping by organization, per-user invoice
+line items, and disambiguation of the existing `settings?section=organizations`
+tab for task orgs.

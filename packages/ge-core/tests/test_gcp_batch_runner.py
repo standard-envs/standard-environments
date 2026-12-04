@@ -1918,6 +1918,7 @@ def test_google_batch_job_without_a_reservation_keeps_todays_shape() -> None:
 
 
 USER = "6f1c2a9e-0d4b-4c51-9a63-2f0e7b1d8c44"
+ORG = "2a4e8c10-9b3d-4f6a-81c2-7d5e9f0a1b2c"
 
 
 def test_google_batch_job_labels_the_job_and_its_vms_with_the_user() -> None:
@@ -1947,26 +1948,28 @@ def test_a_user_id_google_refuses_as_a_label_value_is_left_off(user_id: str) -> 
 async def test_every_phase_of_a_trial_is_launched_for_its_submitter(
     tmp_path: Path,
 ) -> None:
-    """#1796: the grader phase reads the submitter from the stored handle."""
+    """#1796 / STA-65: the grader phase reads submitter and org from the handle."""
     h = Harness(tmp_path)
-    spec = h.spec().model_copy(update={"submitted_by": USER})
+    spec = h.spec().model_copy(update={"submitted_by": USER, "organization_id": ORG})
     handle = await h.launch(spec)
     h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
     await h.ship_done(spec.job_id, BatchPhase.AGENT)
     handle = await h.runner.status(handle)
     assert _typed(handle).phase is BatchPhase.GRADER
     assert [request.user_id for request in h.batch.requests] == [USER, USER]
+    assert [request.organization_id for request in h.batch.requests] == [ORG, ORG]
 
 
 async def test_a_handle_saved_before_1796_runs_its_later_phase_with_no_user(
     tmp_path: Path,
 ) -> None:
-    """#1796: a handle a deploy left in flight has no `submitted_by` key at all."""
+    """#1796 / STA-65: legacy handles omit both `submitted_by` and `organization_id`."""
     h = Harness(tmp_path)
-    spec = h.spec().model_copy(update={"submitted_by": USER})
+    spec = h.spec().model_copy(update={"submitted_by": USER, "organization_id": ORG})
     live = await h.launch(spec)
     old = json.loads(live.external_ref or "{}")
     del old["submitted_by"]
+    del old["organization_id"]
     h.handles.rows[spec.job_id] = json.dumps(old)
     h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
     await h.ship_done(spec.job_id, BatchPhase.AGENT)
@@ -1975,10 +1978,11 @@ async def test_a_handle_saved_before_1796_runs_its_later_phase_with_no_user(
     )
     assert _typed(handle).phase is BatchPhase.GRADER
     assert [request.user_id for request in h.batch.requests] == [USER, None]
+    assert [request.organization_id for request in h.batch.requests] == [ORG, None]
 
 
 async def test_a_regrade_is_launched_for_its_submitter(tmp_path: Path) -> None:
-    """#1796: a regrade-only job starts in the grader phase with the submitter kept."""
+    """#1796 / STA-65: a regrade-only job keeps both submitter and organization id."""
     h = Harness(tmp_path)
     spec = h.spec()
     config = {
@@ -1991,10 +1995,17 @@ async def test_a_regrade_is_launched_for_its_submitter(tmp_path: Path) -> None:
             }
         ],
     }
-    spec = spec.model_copy(update={"harbor_job_config": config, "submitted_by": USER})
+    spec = spec.model_copy(
+        update={
+            "harbor_job_config": config,
+            "submitted_by": USER,
+            "organization_id": ORG,
+        }
+    )
     handle = await h.runner.submit(spec)
     await h.runner.status(handle)
     assert [request.user_id for request in h.batch.requests] == [USER]
+    assert [request.organization_id for request in h.batch.requests] == [ORG]
 
 
 class _RecordingReservationsApi:

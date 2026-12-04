@@ -76,6 +76,7 @@ class FakeJobs:
         self.cancelled: list[str] = []
         self.lanes: list[str] = []
         self.users: list[str | None] = []
+        self.organizations: list[str | None] = []
         #: The recorded 2026-10-18 template's shape and execution times.
         self.shape = JobShape("ge-plugin-run", "us-east1", Decimal(2), 8192)
         self.start_time: datetime | None = None
@@ -90,12 +91,14 @@ class FakeJobs:
         lane: str = "cloud-run",
         resources=None,  # noqa: ANN001
         user_id: str | None = None,
+        organization_id: str | None = None,
     ) -> str:
-        """Record the launch, its lane and its user, then start one execution."""
+        """Record the launch, its lane, user, and organization, then start one run."""
         await record(self.shape)
         self.runs.append((env, timeout_seconds))
         self.lanes.append(lane)
         self.users.append(user_id)
+        self.organizations.append(organization_id)
         return EXECUTION
 
     async def get(self, name: str) -> ExecutionView | None:

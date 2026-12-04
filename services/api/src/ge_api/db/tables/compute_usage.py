@@ -322,7 +322,7 @@ class ComputeUsageAmount(Base):
     kind: Mapped[AmountKind] = mapped_column(
         pg_enum(AmountKind, "compute_amount_kind"), nullable=False
     )
-    #: `user:<user_id>` or `platform:compute`, the account names `ledger_entries` uses.
+    #: `organization:<id>` (or `user:<id>`) / `platform:compute`, matching ledger.
     account: Mapped[str] = mapped_column(sa.Text, nullable=False)
     cents: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
     booked_month: Mapped[str] = mapped_column(sa.Text, nullable=False)

@@ -157,9 +157,10 @@ class _Jobs(ExecutionListing, Protocol):
         lane: str = "cloud-run",
         resources: ResourcesSpec | None = None,
         user_id: str | None = None,
+        organization_id: str | None = None,
     ) -> str:
         """Record the launch, then start one execution on *lane* (a Batch one on the VM
-        *resources* need, for *user_id*); its name."""
+        *resources* need, for *user_id* and *organization_id*); its name."""
         ...
 
     async def get(self, name: str) -> ExecutionView | None:
@@ -467,6 +468,11 @@ class PluginRunActivities:
                 return Launched(execution="", secret_version="", secret_ref="")
             found = _plugin(analysis)
             launcher, feature = analysis.submitted_by, found.name
+            organization_id = (
+                str(analysis.organization_id)
+                if analysis.organization_id is not None
+                else None
+            )
             if f"{found.name}@{found.version}" != analysis.producer:
                 # A deploy between staging and launch: the skill is the older version's.
                 raise PluginRunUnavailable(
@@ -569,6 +575,7 @@ class PluginRunActivities:
                 deps.sessions,
                 attempt_key=plugin_run_attempt_key(analysis_id),
                 user_id=launcher,
+                organization_id=organization_id,
                 feature=feature,
                 subject_kind="analysis",
                 subject_id=analysis_id,
@@ -578,6 +585,7 @@ class PluginRunActivities:
             # Review finding shown invalid: the usage record above charges this compute
             # to the launcher too; the payer pays only the model gateway's tokens.
             user_id=launcher,
+            organization_id=organization_id,
         )
         try:
             async with deps.sessions() as session, session.begin():

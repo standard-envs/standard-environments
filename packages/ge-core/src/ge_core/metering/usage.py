@@ -42,9 +42,15 @@ IMPORT_LOCK = "compute_bill_import"
 PLATFORM_COMPUTE_ACCOUNT = "platform:compute"
 
 
-def account_for(payer: Payer, user_id: str) -> str:
+def account_for(
+    payer: Payer, user_id: str, *, organization_id: str | None = None
+) -> str:
     """The ledger account name an attempt's amounts are booked to."""
-    return f"user:{user_id}" if payer is Payer.USER else PLATFORM_COMPUTE_ACCOUNT
+    if payer is not Payer.USER:
+        return PLATFORM_COMPUTE_ACCOUNT
+    if organization_id:
+        return f"organization:{organization_id}"
+    return f"user:{user_id}"
 
 
 def month_of(moment: date | datetime) -> str:
