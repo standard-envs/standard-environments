@@ -1,5 +1,5 @@
-"""Leaderboard reads answer from the stored page or Building, and score trials only for
-the kept-live reasons (STA-125)."""
+"""Leaderboard reads answer from the stored page or Building, else return None, quietly,
+for the caller to score the folded totals (STA-125, STA-156)."""
 
 import logging
 import re
@@ -15,7 +15,11 @@ from sqlalchemy.dialects import postgresql
 from ge_api.db.tables import AnalyzeGroupStats
 from ge_api.leaderboard_model_schemas import LeaderboardModelPage
 from ge_api.schemas import BenchmarkLeaderboardPage
-from ge_api.services import leaderboard_model_groups, stored_leaderboard
+from ge_api.services import (
+    leaderboard_model_groups,
+    leaderboard_totals,
+    stored_leaderboard,
+)
 from ge_api.services.leaderboard_groups import UNKNOWN_PARTITION
 from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
 
@@ -80,8 +84,8 @@ async def test_a_moved_row_without_a_page_is_building_for_its_owner(unmarked):
     assert page.benchmark_id == BENCHMARK
 
 
-async def test_missing_evidence_reads_live(unmarked, monkeypatch):
-    """Damaged evidence has no build coming, so it reads live until STA-136."""
+async def test_missing_evidence_falls_to_the_fold(unmarked, monkeypatch):
+    """Damaged evidence has no build coming, so the caller scores the folded totals."""
     monkeypatch.setattr(
         stored_leaderboard, "restore_evidence", AsyncMock(return_value=False)
     )
@@ -89,8 +93,8 @@ async def test_missing_evidence_reads_live(unmarked, monkeypatch):
     assert await _answer(_session(current), _stored(_identity())) is None
 
 
-async def test_an_unreadable_schema_reads_live(unmarked, monkeypatch):
-    """A page that no longer validates reads live until its next build."""
+async def test_an_unreadable_schema_falls_to_the_fold(unmarked, monkeypatch):
+    """A page that no longer validates falls to the caller's fold until rebuilt."""
     monkeypatch.setattr(
         stored_leaderboard, "restore_evidence", AsyncMock(return_value=True)
     )
@@ -98,8 +102,8 @@ async def test_an_unreadable_schema_reads_live(unmarked, monkeypatch):
     assert await _answer(_session(current), _stored(_identity())) is None
 
 
-async def test_narrower_viewer_still_reads_live(unmarked):
-    """The viewer reason is the one stored-page fallback still read live (STA-136)."""
+async def test_a_narrower_viewer_falls_to_the_callers_read(unmarked):
+    """A viewer the stored page does not serve gets None for the caller's read."""
     page = await stored_leaderboard.answer_from_store(
         _session(None),
         _stored(_identity()),
@@ -184,8 +188,8 @@ async def test_the_stored_revision_answers_from_the_store(saved, monkeypatch):
     assert await _read("sha256:current") is saved
 
 
-async def test_an_older_revision_reads_live(saved, monkeypatch):
-    """A retained older revision has no stored page; it stays live (STA-136)."""
+async def test_an_older_revision_falls_to_the_fold(saved, monkeypatch):
+    """A retained older revision has no stored page; the caller folds it (STA-156)."""
     _stored_revision(monkeypatch, "sha256:current")
     assert await _read("sha256:older") is None
 
@@ -217,25 +221,29 @@ def _group_rows(*rows: SimpleNamespace) -> dict[str, AsyncMock]:
 DEFAULT_ONLY = (_group_row("p0", default=True),)
 
 
-async def test_a_never_built_group_reads_live_as_main_did(saved, monkeypatch, caplog):
-    """A group with no stored page and no build coming reads live as main did: a heal
-    placeholder looks like a blanked row, and the live read answers either one."""
+async def test_a_never_built_group_falls_to_the_fold(saved, monkeypatch, caplog):
+    """A group with no stored page and no build coming falls to the caller's read: a
+    heal placeholder looks like a blanked row, and that read answers either one."""
     _no_build_coming(monkeypatch, None, None)
     caplog.set_level(logging.INFO, logger=stored_leaderboard.logger.name)
     assert await _read(None, **_group_rows()) is None
-    assert "reason=unstored" in caplog.text
+    stored_leaderboard.viewer_sees_no_extra_run.assert_awaited_once()
+    stored_leaderboard.viewer_may_read_stored_page.assert_not_awaited()
+    assert "leaderboard_live_read" not in caplog.text
 
 
-async def test_a_narrower_viewers_partition_reads_live(saved, monkeypatch, caplog):
+async def test_a_narrower_viewers_partition_falls_to_the_callers_read(
+    saved, monkeypatch, caplog
+):
     """A viewer the stored page is too wide for names partitions by their own family
-    aliases (`_visible_aliases`), so one the store lacks reads live, not a 404."""
+    aliases (`_visible_aliases`), so one the store lacks reads elsewhere, not a 404."""
     _no_build_coming(monkeypatch, None, (_covered_row(), (False, False)), None)
-    monkeypatch.setattr(
-        stored_leaderboard, "viewer_may_read_stored_page", AsyncMock(return_value=False)
-    )
+    refused = AsyncMock(return_value=False)
+    monkeypatch.setattr(stored_leaderboard, "viewer_may_read_stored_page", refused)
     caplog.set_level(logging.INFO, logger=stored_leaderboard.logger.name)
     assert await _read(None, "theirs", **_group_rows(*DEFAULT_ONLY)) is None
-    assert "reason=viewer" in caplog.text
+    refused.assert_awaited_once()
+    assert "leaderboard_live_read" not in caplog.text
 
 
 def _no_build_coming(monkeypatch, *found) -> None:
@@ -351,16 +359,18 @@ async def test_a_dropped_partition_refuses_as_unknown(saved, monkeypatch):
         await _read(None, "gone", **_group_rows(*DEFAULT_ONLY))
 
 
-async def test_a_partition_dropped_after_the_re_read_reads_live(
+async def test_a_partition_dropped_after_the_re_read_falls_to_the_fold(
     saved, monkeypatch, caplog
 ):
-    """A partition the re-read found but a build dropped before its flagged read reads
-    live: that build's wake has fired and no build is owed, so Building would stay."""
+    """A partition the re-read found but a build dropped before its flagged read falls
+    to the caller: that build's wake has fired and none is owed, so Building stays."""
     _no_build_coming(monkeypatch, None, (_covered_row(), (False, False)), None)
     caplog.set_level(logging.INFO, logger=stored_leaderboard.logger.name)
     built = _group_rows(*DEFAULT_ONLY, _group_row("p1"))
     assert await _read(None, "p1", **built) is None
-    assert "reason=dropped" in caplog.text
+    assert stored_leaderboard._flagged_row.await_count == 3
+    stored_leaderboard.viewer_sees_no_extra_run.assert_not_awaited()
+    assert "leaderboard_live_read" not in caplog.text
 
 
 async def test_a_placeholder_partition_row_counts_as_absent(saved, monkeypatch):
@@ -381,15 +391,19 @@ async def test_a_rebuild_after_the_default_read_routes_an_excluded_viewer_live(
     hidden = uuid4()
     _no_build_coming(monkeypatch, None, (_covered_row(), (False, False)), None)
 
+    asked = []
+
     async def may_read(session, principal, benchmark, coverage):
         """The viewer may read the first page, not the new one covering *hidden*."""
+        asked.append(coverage.task_ids)
         return hidden not in coverage.task_ids
 
     monkeypatch.setattr(stored_leaderboard, "viewer_may_read_stored_page", may_read)
     caplog.set_level(logging.INFO, logger=stored_leaderboard.logger.name)
     rebuilt = _group_rows(_group_row("p0", default=True, task_ids=[hidden]))
     assert await _read(None, "gone", **rebuilt) is None
-    assert "reason=viewer" in caplog.text
+    assert asked == [[hidden]]
+    assert "leaderboard_live_read" not in caplog.text
 
 
 async def test_the_re_read_takes_the_partition_and_the_default_in_one_statement(
@@ -428,17 +442,20 @@ async def test_a_named_partition_waits_on_the_groups_marked_blank_row(
     assert page is not None and page.building
 
 
-async def test_a_partition_only_the_viewer_sees_reads_live(saved, monkeypatch, caplog):
+async def test_a_partition_only_the_viewer_sees_falls_to_the_callers_read(
+    saved, monkeypatch, caplog
+):
     """A viewer whose own run adds a partition the owner's build never stored reads
-    it live, as before, instead of a 404."""
+    it elsewhere, as before, instead of a 404."""
     _no_build_coming(monkeypatch, None, None, None)
-    monkeypatch.setattr(
-        stored_leaderboard, "viewer_sees_no_extra_run", AsyncMock(return_value=False)
-    )
+    extra = AsyncMock(return_value=False)
+    monkeypatch.setattr(stored_leaderboard, "viewer_sees_no_extra_run", extra)
     caplog.set_level(logging.INFO, logger=stored_leaderboard.logger.name)
     read = _read(None, "theirs", scalar=AsyncMock(return_value=True), **_group_rows())
     assert await read is None
-    assert "reason=viewer" in caplog.text
+    extra.assert_awaited_once()
+    stored_leaderboard.viewer_may_read_stored_page.assert_not_awaited()
+    assert "leaderboard_live_read" not in caplog.text
 
 
 def _unbuilt_setup(monkeypatch, *, dirty: bool) -> tuple[SimpleNamespace, AsyncMock]:
@@ -462,7 +479,11 @@ def _unbuilt_setup(monkeypatch, *, dirty: bool) -> tuple[SimpleNamespace, AsyncM
     context = SimpleNamespace(
         row=row,
         groups=[SimpleNamespace(group_id=uuid4())],
-        owner=SimpleNamespace(owner_id=BENCHMARK, benchmark=object()),
+        owner=SimpleNamespace(
+            owner_id=BENCHMARK,
+            benchmark=SimpleNamespace(benchmark_id=BENCHMARK, owner_id="owner"),
+            principal=SimpleNamespace(user_id="owner"),
+        ),
         evidence=None,
     )
     return context, scored
@@ -478,21 +499,24 @@ async def test_a_marked_setup_without_a_page_is_building_not_live(monkeypatch):
     scored.assert_not_called()
 
 
-async def test_a_built_setup_without_a_page_reads_live(monkeypatch, caplog):
+async def test_a_built_setup_without_a_page_scores_the_folded_totals(
+    monkeypatch, caplog
+):
     """A setup built with no page (a saved task became unavailable) has no build coming,
-    so it reads live as a saved group does, and the live read answers it (STA-148)."""
+    so it scores its owner's folded totals, as a saved group does (STA-148, STA-156)."""
     context, _ = _unbuilt_setup(monkeypatch, dirty=False)
+    folded = AsyncMock(return_value=None)
+    monkeypatch.setattr(leaderboard_totals, "folded_evidence", folded)
 
-    class LiveRead(Exception):
-        """The live read began."""
+    class Scored(Exception):
+        """The scoring began."""
 
-    def live(families):
-        """The live read's first step: stop the read there."""
-        raise LiveRead
+    def scoring(families):
+        """The scoring's first step: stop the read there."""
+        raise Scored
 
-    monkeypatch.setattr(leaderboard_model_groups, "selected_family_rows", live)
-    caplog.set_level(logging.INFO, logger=stored_leaderboard.logger.name)
+    monkeypatch.setattr(leaderboard_model_groups, "selected_family_rows", scoring)
     session = SimpleNamespace(scalar=AsyncMock(return_value=False))
-    with pytest.raises(LiveRead):
+    with pytest.raises(Scored):
         await leaderboard_model_groups.model_group_page(session, context)
-    assert "reason=unstored" in caplog.text
+    folded.assert_awaited_once_with(session, ("benchmark", BENCHMARK, ""))

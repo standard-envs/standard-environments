@@ -119,14 +119,14 @@ the same retry of the whole start-up projection, so the backfill still runs.
 A REST read serves the stored page when the reader may read everything it covers
 (`leaderboard_model_groups.reads_stored_setup`): on a benchmark by Standard's rule
 (`viewer_may_read_stored_page`), on a dataset every covered trial and every covered task
-(`viewer_sees_every_task`). Otherwise it scores live. While a definition mark is on the
+(`viewer_sees_every_task`). Otherwise it scores the owner's folded totals (STA-156, below). While a definition mark is on the
 board, or when a read finds no page for a setup that is marked or was never built (its save
 or the score worker's start-up backfill marked it), it answers Building and scores nothing
 (2026-11-07), and since 2026-11-16 it writes and asks nothing: before then it marked a
 never-built setup itself and asked for the rebuild. One built with no page (its build stored nothing: no active owner, or a
-saved task its owner cannot see) has no build coming, so it scores live, logged `reason=unstored`, as a saved group does
-(STA-148, 2026-12-01); from STA-125 (2026-11-30) until then it answered Building and waited for a mark no change might write. A benchmark or dataset with no saved setup scores its default groups live, logged
-`leaderboard_live_read reason=default`, until STA-136 folds them from totals. Previews do neither. A reader who cannot see one of the saved tasks gets
+saved task its owner cannot see) has no build coming, so it scores the folded totals, as a saved group does
+(STA-148, 2026-12-01, then live, logged `reason=unstored`, until STA-156); from STA-125 (2026-11-30) until then it answered Building and waited for a mark no change might write. A benchmark or dataset with no saved setup has no saved tasks, so its default groups score nothing; until STA-156 it logged
+`leaderboard_live_read reason=default`. A preview scores the folded totals too. A reader who cannot see one of the saved tasks gets
 409 before the stored page is consulted.
 
 A custom benchmark's rounds are stored once, in the owner's principal, at the end of
@@ -591,31 +591,54 @@ included, so it equals the live read. `dataset_groups.dataset_group_page` serves
 `stored_leaderboard.stored_dataset_page` to a reader who reads every covered trial and sees
 every covered task (`viewer_reads_dataset_page`, the rule a dataset model setup uses). A
 dataset has no run rule because its pool is the same for everyone, and a custom group's page
-reaches only its creator (`readable_group`). A reader refused by that rule reads live: this
-rule affects public and custom dataset groups on every lane, and it hides nothing, since the
-live read shows that reader what they may see. When a public group's saved task becomes
-private, the live read returns 404 while the old page awaits its rebuild. Since STA-125
+reaches only its creator (`readable_group`). A reader refused by that rule scores the pool's
+folded totals: this rule affects public and custom dataset groups on every lane, and it hides
+nothing, since that read shows the reader only the tasks they may see. When a public group's
+saved task becomes private, that read returns 404 while the old page awaits its rebuild. Since STA-125
 (2026-11-30) a page a build replaced between the two reads answers Building instead of reading live, on
 custom Standard, dataset group and model setup pages alike (`answer_from_store`, the one path
-all three share), logged `leaderboard_building reason=coverage`; that build's wake re-reads it. Each read still
-computed live logs `leaderboard_live_read kind= owner= reason=` (`reads_live`): `viewer` (a
-reader narrower than the stored page), `revision` (a custom group's retained older revision;
-`revision=` naming the stored page's own revision reads the store), `preview` (an unsaved
-group), `no_group` (a custom benchmark read naming no group), `unstored` (a dataset group with
-no row, as a new one has until the dataset's next build) and `default` (model groups with no
-saved setup), plus `evidence` (a stored page whose evidence parts are missing or damaged) and
-`schema` (a page of an older page schema), which no build is coming to replace. STA-136 folds
-these from the stored totals (below).
+all three share), logged `leaderboard_building reason=coverage`; that build's wake re-reads it.
+
+Since STA-156 (2026-12-03) a read the store does not answer scores its owner's folded totals
+(`folded_evidence`, below) through the same scorer. It reads trial outcomes only by id (the
+page's usage), apart from a creator's private-family check (`_private_gaps`), which reads that
+creator's own runs on the dataset:
+`stored_leaderboard.benchmark_read_evidence` for a custom benchmark's Standard groups, legacy
+groups and setups, `dataset_read_evidence` for a dataset group or setup (the community's rows
+for a public one, the creator's for a custom one, the same for every reader). That covers a
+reader narrower than a dataset's stored page, a custom group's retained older revision
+(`revision=` naming the stored page's own revision reads the store), a read naming no group,
+a group or setup with no stored page and no build coming, a dropped partition, a stored page
+whose evidence parts are missing or damaged or whose page schema is older, and the custom
+benchmark, dataset group and setup previews. Until STA-156 each of these read live, logged
+`leaderboard_live_read reason=viewer|revision|preview|no_group|unstored|dropped|evidence|schema|default`.
+A fold that would be wrong still reads live, logged `leaderboard_live_read kind= owner=
+reason=` (`reads_live`). `totals`: the owner has no totals rows (`folded_evidence` returns
+None), a creator's private families are unstored, or a creator has no saved custom group or
+setup on the dataset, so no drain keeps their rows current (`dataset_read_evidence`).
+`viewer`: the reader may not read a trial the fold holds (`trial_set_readable`, the stored
+page's rule; a fold holds its last drain's trials, as a page does, so a trial made private
+since stays in it until that drain), or a setup read names no reader. Most of these last only
+from a deploy until the score worker's start pass stores the owner, or until a drain catches
+up; a few stay: a creator's preview with no saved custom group or setup, a private family
+whose trial's lineage root is out of scope (it stores no rows), and a dataset whose community
+pool has no attempts while a creator's has some. Two more read live until STA-156b: a custom
+benchmark reader other than its owner, logged `viewer`, whose scope may be narrower than the
+owner's per run, trial and task (custom benchmark Standard, legacy and setup pages); and the
+two round-gap GETs (`/leaderboard/round-gap`), logged `round_gap`, which read live whenever
+the board is marked, updating or stale, since a fold taken while a run's totals land could
+offer an already-covered task. The `reason=preview` log that preceded a 409 for an unsaved
+group is gone too, and the groups summary's fallback, which scores nothing, logs nothing.
 
 Building (2026-11-07, KD2 of the zero-first-reads plan): a mark on any board of the group,
 whichever partition the read names (a definition mark, the marked placeholder a save writes,
 which is not the default partition, or a blanked group's row, whose partition is `""`),
 or a model setup never built, answers an empty page with `building: true` and reads no evidence (`stored_leaderboard.building_page`, logged
 `leaderboard_building kind= owner= reason=definition|missing`). A dataset group with no row
-at all reads live. A saved custom group with no stored page and no build coming also reads
-live, logged `unstored`, as before STA-125: a blank row its last build left (no page, no
+at all scores the folded totals. So does a saved custom group with no stored page and no
+build coming, as it read live before STA-125: a blank row its last build left (no page, no
 parts, no mark) looks like the unmarked placeholder `20261126_heal_holed_group_boards`
-inserted for a group never built, so only the live read can answer it, with the group's page
+inserted for a group never built, so only the scored read can answer it, with the group's page
 or its 404, "saved tasks or runs are unavailable; edit the group to choose evidence"
 (`leaderboard_groups.GROUP_UNAVAILABLE`), which `group_page` raises before it scores. A
 named partition missing from a stored default page the viewer may read is one the group's
@@ -623,16 +646,16 @@ last build dropped, so since STA-125 it answers its 404 from the store, "unknown
 partition; reload group settings" (`UNKNOWN_PARTITION`). A viewer the stored page is too
 wide for (`viewer_may_read_stored_page`) names partitions by their own family aliases
 (`leaderboard_groups._visible_aliases`, which a separate-versions partition id hashes), so
-their missing partition reads live, logged `viewer`. A read that finds no row reads the group's
+their missing partition is scored, which for a reader other than the owner is live, logged `viewer`. A read that finds no row reads the group's
 default row first, then its marks, then its own row once more (`stored_leaderboard_page`, STA-148):
 a build commits the default page with its partitions, so a build landing between those looks is
 served, and a 404 matches one moment of the store. Since STA-188 (2026-12-02) that last look is one
 statement over the named row and the default row, so a missing partition is judged against the
 default page's coverage stored at that same moment: a rebuild landing after the first default read
-that drops the partition and leaves the viewer narrower than its new page reads live, logged
-`viewer`, where it answered `UNKNOWN_PARTITION`. A row the statement finds is read again with its
-score flags first, as every stored row is (`_flagged_row`); one a build drops in between reads
-live, logged `dropped`, since that build's wake has already fired and no build is owed. The first default read still decides whether the group is built.
+that drops the partition and leaves the viewer narrower than its new page is scored, live and
+logged `viewer` for a non-owner, where it answered `UNKNOWN_PARTITION`. A row the statement finds is read again with its
+score flags first, as every stored row is (`_flagged_row`); one a build drops in between is
+scored from the folded totals, since that build's wake has already fired and no build is owed. The first default read still decides whether the group is built.
 Once the default page is built, only a mark
 that owes a pass now keeps a missing partition Building (`_build_pending(..., owed=True)`): a
 going run's held score mark is built at its run's end, so it adds no partition a reader can name
@@ -641,7 +664,7 @@ held mark on a group whose default page was never built still answers Building. 
 read checks only its named partition's own board, so a sibling's held mark never holds it.
 The 404 never reaches a viewer whose own owner-only or
 draft run the owner cannot see (`viewer_sees_no_extra_run`): the owner's build cannot store
-a partition or evidence only that run adds, so that viewer reads live, logged `viewer`. A rebuild that finds a custom group's tasks or runs unavailable
+a partition or evidence only that run adds, so that viewer, never the owner, reads live, logged `viewer`. A rebuild that finds a custom group's tasks or runs unavailable
 empties its row in place (`_blank_board`) and keeps its `board_id`. A dataset group's or model setup's rebuild still deletes its rows.
 The REST board, status and new-trials reads count a row only when it holds a built board or
 a mark (`_partition_rows`, `holding`), so a blank row answers "no statistics stored for this
@@ -979,8 +1002,8 @@ creator) pass it as `evidence`. The legacy matcher (`custom_benchmark_leaderboar
 _matching_samples`) takes `task_digest`, `job_id`, `task_name` and `ran_task_id` from the
 evidence instead of joining `trials`, and drops the fold's `executed_version`: the private
 scope numbers every version as one, live evidence carries none, and the scorer would report
-it. GET reads stay live until STA-156, and the statistics inputs, `_failed_attempts`,
-rounds, judge and campaign reads stay live too. A 3-config, 6-task and a 10-config,
+it. Since STA-156 the GET reads fold too (above), and the statistics inputs, `_failed_attempts`,
+rounds, judge and campaign reads stay live. A 3-config, 6-task and a 10-config,
 33-task seed built every stored row identically live and folded (legacy, comparison
 combined and separate, benchmark setup, dataset public and custom groups and setups).
 

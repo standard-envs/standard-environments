@@ -139,6 +139,7 @@ from ge_api.services.round_completion import (
 from ge_api.services.run_groups import RunGroupRefused
 from ge_api.services.stored_leaderboard import (
     StoredCoverage,
+    benchmark_read_evidence,
     stored_groups_summary,
     viewer_may_read_stored_page,
 )
@@ -1211,6 +1212,7 @@ async def comparison_group_operation(
                 validate_groups(
                     await read_groups(session, benchmark, principal), [preview]
                 )
+                evidence = await benchmark_read_evidence(session, benchmark, principal)
                 if preview.legacy:
                     result = await benchmark_leaderboard(
                         session,
@@ -1219,10 +1221,18 @@ async def comparison_group_operation(
                         revision=None,
                         limit=50,
                         offset=0,
+                        evidence=evidence,
                     )
                 else:
                     result = await comparison_leaderboard(
-                        session, benchmark, principal, preview, None, 50, 0
+                        session,
+                        benchmark,
+                        principal,
+                        preview,
+                        None,
+                        50,
+                        0,
+                        evidence=evidence,
                     )
             else:
                 if summary_only:

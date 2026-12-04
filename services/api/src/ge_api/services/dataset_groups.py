@@ -48,7 +48,10 @@ from ge_api.services.leaderboard_groups import (
 )
 from ge_api.services.leaderboard_sort import SortKey
 from ge_api.services.run_groups import canonical_run_group_digest
-from ge_api.services.stored_leaderboard import stored_dataset_page
+from ge_api.services.stored_leaderboard import (
+    dataset_read_evidence,
+    stored_dataset_page,
+)
 from ge_api.services.visibility import visible_to
 from ge_core.ports.identity import Principal, Role
 
@@ -72,9 +75,15 @@ def _scope(
     own runs; an unsaved group is its would-be creator's."""
     if kind == "public":
         return community_scope(dataset_id)
-    return creator_scope(
-        dataset_id, row.created_by if row and row.created_by else creator
-    )
+    return creator_scope(dataset_id, _pool_creator(row, kind, creator))
+
+
+def _pool_creator(row: LeaderboardGroup | None, kind: str, creator: str) -> str:
+    """Whose pool a group reads: no one's for a public group, else its creator's, or
+    *creator*'s for an unsaved one."""
+    if kind == "public":
+        return ""
+    return row.created_by if row and row.created_by else creator
 
 
 def _version(row: LeaderboardGroup) -> str:
@@ -526,6 +535,12 @@ async def preview_dataset_group(
         50,
         0,
         (),
+        await dataset_read_evidence(
+            session,
+            dataset_id,
+            _pool_creator(None, body.kind, principal.user_id),
+            principal,
+        ),
     )
 
 
@@ -602,4 +617,10 @@ async def dataset_group_page(
         limit=limit,
         offset=offset,
         sort=sort,
+        evidence=await dataset_read_evidence(
+            session,
+            dataset_id,
+            _pool_creator(row, row.kind, principal.user_id),
+            principal,
+        ),
     )

@@ -1681,18 +1681,19 @@ it reads the authorized REST page once; reconnect returns it to the live part. A
 the complete authorized REST page to derive its targets when that stored page has split
 evidence; older pages retain their inline evidence.
 The page has the order of every sortable column and shows "Calculated <local time>"
-from its `computed_at` (hidden for a live computation). The groups summary is read over REST
+from its `computed_at` (hidden for a page scored at read time). The groups summary is read over REST
 beside it; the REST page waits on the
 summary only when no group is named. A named revision, a sort of two or more keys, a
 removed row, a viewer who does not see everything the page covers, or a page while no
-replica will answer read over REST; that read answers from the stored page and computes live
-only for a narrower viewer, a retained older revision, or a stored page with damaged evidence
-parts or an older page schema (STA-125, 2026-11-30), behind
-admission; a disconnect keeps
+replica will answer read over REST; that read answers from the stored page, else scores the
+owner's folded totals behind admission: a retained older revision, or a stored page with
+damaged evidence parts or an older page schema (STA-125, 2026-11-30; live until STA-156,
+2026-12-03). A reader other than the owner, whose scope may be narrower, computes live until
+STA-156b, and so does an owner with no totals rows yet; a disconnect keeps
 the page on screen until Zero reconnects (2026-11-06). A saved group with no stored page yet,
 or one whose definition just changed, answers Building and computes nothing until its build
 lands (2026-11-07, `okf/architectures/analyze-board.md`). Since STA-125 a page a build replaced between the read's two looks answers Building, and a
-named partition the group's last build dropped answers its 404 from the store without computing, even while another run's held score mark is on the group (STA-148, 2026-12-01); a group with no stored page and no build coming, unavailable or never built, still reads live. A two-key or unstored-column sort re-reads
+named partition the group's last build dropped answers its 404 from the store without computing, even while another run's held score mark is on the group (STA-148, 2026-12-01); a group with no stored page and no build coming, unavailable or never built, scores the folded totals (STA-156). A two-key or unstored-column sort re-reads
 it each time the stored row changes; revocation and identity changes drop the
 replica result and require a fresh authorized REST read. Background detail reads still
 authorize editing. Off-page Metrics, CSV exports, analysis history, public catalogs and
@@ -1737,7 +1738,8 @@ saved group's new trials when its runs finish (`okf/architectures/analyze-board.
 groups"); anyone who may edit the benchmark may change it.
 A validated legacy group preview uses the same legacy scorer as an ordinary
 leaderboard read, preserving its source, task selection and version matching.
-Both preview modes retain the shared admission; they compute live.
+Both preview modes retain the shared admission; they score the owner's folded totals
+(STA-156, `okf/architectures/analyze-board.md`).
 `GET /custom-benchmarks/{id}/leaderboard` accepts `group_id`, `partition_id` and `sort`.
 Each saved group is a `leaderboard_groups` row: `kind` is `benchmark`,
 `custom_benchmark_id` names the benchmark, `position` is its place in the list, and the
@@ -2199,10 +2201,10 @@ on the six evidence scans of the live read (2026-10-27: on production 3 of 36 li
 returned 503 and the median was 2.1 s, all inside `UPDATE job_submissions` stalls). The
 owner gets the stored page, with `computed_at` set. So does a viewer who reads every
 trial and task it covers and sees exactly the runs the owner's page was built from
-(every run it names in any partition, and none the owner does not see). Anyone else, a named
-`revision`, the unsaved-group preview, a partition or group with no stored page yet, and
-the legacy read with `group_id` omitted get the live computation, unchanged and with no
-`computed_at`; nobody is refused. `scores_updating` and `scores_stale` are read when the
+(every run it names in any partition, and none the owner does not see). A named `revision`, the unsaved-group preview, a
+partition or group with no stored page yet, and the legacy read with `group_id` omitted score
+the owner's folded totals (STA-156), with no `computed_at`; anyone else gets the live
+computation until STA-156b; nobody is refused. `scores_updating` and `scores_stale` are read when the
 page is read, and `scores_updating` stays on until the rebuild has stored the new scores
 (a queued change or a stale mark on the board, held in the stored row by triggers, so a Zero-served page shows it too). A stored page is not recalculated per viewer, so a viewer who sees a run the owner does
 not (their own owner-only or draft run), or cannot see a run the page names in another
@@ -2228,7 +2230,9 @@ Since STA-155 (2026-12-03) a board build gives the legacy matcher and the compar
 the benchmark's stored totals folded back into attempts (`leaderboard_totals.
 folded_evidence`, in `okf/architectures/analyze-board.md`) in place of the live evidence;
 the matcher then reads each attempt's task digest, job and task name from that evidence
-instead of joining `trials`. GET reads still score live.
+instead of joining `trials`. Since STA-156 a GET read the store does not answer scores
+those folded totals too, apart from a reader other than the owner and the round-gap GETs,
+which read live until STA-156b.
 Serialization stays inside admission. Saved comparisons filter, partition and count
 their evidence in SQL too, with the exclusion reasons in this precedence: run group,
 task family, version range, harness, harness version, model ("Model not allowed",
