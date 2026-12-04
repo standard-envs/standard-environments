@@ -656,7 +656,7 @@ async def test_a_round_gap_that_may_lag_or_converts_reads_live(
     ("queued", "live"), [(False, {}), (True, {}), (False, {"live": True})]
 )
 async def test_another_readers_round_gap_reads_live_logged_viewer(
-    monkeypatch, caplog, model, queued, live
+    monkeypatch, caplog, stored, model, queued, live
 ):
     """A benchmark round gap read by someone other than its owner scores live and logs
     `viewer` whatever the board's state: those counts size STA-363."""
@@ -670,6 +670,7 @@ async def test_another_readers_round_gap_reads_live_logged_viewer(
     await gap.read(**live)
 
     state.assert_not_awaited()
+    assert not _folded(gap, model)
     assert caplog.messages == [f"leaderboard_live_read {gap.owner} reason=viewer"]
 
 
