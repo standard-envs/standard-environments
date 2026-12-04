@@ -488,8 +488,11 @@ whose harness reads the self-hosted catalog (`self_hosted_smoke_proven`, with th
 gateway available). A candidate is an unrevoked, connected public endpoint with no
 `probe_reason`, probed more than 30 minutes ago: `reprobe_candidate` in
 `services/endpoints.py`, the rule each re-probe checks again under the endpoint's lock.
-The rebuild at that endpoint's `next_at` sets the flag once. A reader that opens such a
-row sends `POST /agents/reprobe` once per open, and the route queues
+The rebuild at that endpoint's `next_at` sets the flag once. A roster reader sends one
+`POST /agents/reprobe` when it first sees a stale trial row, regardless of how many
+rows carry the flag. A failed POST is retried twice with failure-only backoff; after
+three failed attempts, a later verdict change that still has a stale row or a new
+open can ask again. A successful POST sets no retry. The route queues
 `reprobe_stale_endpoints` for the caller to start after its 204, through
 `deps.reprobe_after_response`, the one helper `GET /agents` and `GET /judges/models` also
 call. The re-probe's commit writes `last_probe_at`, `status` or `probe_reason`, all

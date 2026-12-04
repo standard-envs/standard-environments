@@ -61,3 +61,17 @@
   status: unknown
   method: "Dependency-only: Searched both notes for Zero and roster references after the display-sync note changed; neither note was fully re-read."
   details: "The change affects the deferred roster, not campaign data or the historical comparison."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-228"
+  at: "2026-12-04T22:25:34.807992Z"
+  kind: reread
+  status: pass
+  method: "Read the changed reprobe passages against useAgentRoster and its failure and later-update tests; other passages were not re-read."
+  details: "One request covers stale trial rows; failed requests retry twice and can restart after a later verdict change."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-228"
+  at: "2026-12-04T22:25:34.807992Z"
+  kind: reread
+  status: pass
+  method: "Read the changed reprobe passages against useAgentRoster and its failure and later-update tests; other passages were not re-read."
+  details: "One request covers stale trial rows; failed requests retry twice and can restart after a later verdict change."

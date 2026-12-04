@@ -1003,6 +1003,9 @@ function agentRosterQuery(devUserId: string, pluginPicks = false) {
   };
 }
 
+// The 2026-12-04 review ruling allows three failure-only attempts per stale snapshot.
+const REPROBE_ATTEMPTS = 3;
+
 /** The viewer's verdicts from Zero, or the event-backed REST read when Zero cannot answer. */
 export function useAgentRoster(devUserId: string, pluginPicks = false, enabled = true) {
   const rows = useZeroAgentVerdicts(devUserId, pluginPicks, enabled);
@@ -1024,17 +1027,42 @@ export function useAgentRoster(devUserId: string, pluginPicks = false, enabled =
   const query = useQuery({ ...rosterQuery, queryKey, enabled: rest, staleTime: 60_000 });
   const marker = fromZero ? rows[0] : undefined;
   const data = useMemo(() => marker ? api.agentVerdictsFromWire(marker.verdicts.map((row) => row.verdict)) : undefined, [marker]);
-  const asked = useRef<{ key: string; harnesses: Set<string> }>({ key: "", harnesses: new Set() });
-  const key = `${devUserId}:${pluginPicks}`;
+  const reprobe = useRef<{ scope: string; enabled: boolean; revokedAt?: number; active: boolean;
+    status: "idle" | "pending" | "done" | "exhausted"; latest: string; exhaustedAt: string; attempts: number;
+    timer?: ReturnType<typeof setTimeout> }>(null);
   useEffect(() => {
-    if (asked.current.key !== key) asked.current = { key, harnesses: new Set() };
-    if (!marker) return;
-    for (const row of marker.verdicts) {
-      if (!row.reprobeDue || asked.current.harnesses.has(row.harness)) continue;
-      asked.current.harnesses.add(row.harness);
-      void api.reprobeAgentEndpoints().catch(() => undefined);
-    }
-  }, [key, marker]);
+    const state = { scope, enabled, revokedAt, active: true, status: "idle" as const,
+      latest: "", exhaustedAt: "", attempts: 0, timer: undefined as ReturnType<typeof setTimeout> | undefined };
+    reprobe.current = state;
+    return () => { state.active = false; if (state.timer !== undefined) clearTimeout(state.timer); };
+  }, [scope, enabled, revokedAt]);
+  useEffect(() => {
+    const state = reprobe.current;
+    if (!marker || pluginPicks || !enabled || !state || state.scope !== scope || state.revokedAt !== revokedAt) return;
+    const signature = JSON.stringify(marker.verdicts);
+    state.latest = signature;
+    if (!marker.verdicts.some((row) => row.reprobeDue) || state.status === "pending" || state.status === "done"
+      || (state.status === "exhausted" && state.exhaustedAt === signature)) return;
+    state.status = "pending";
+    state.attempts = 0;
+    // polling-allowed: retry useAgentRoster.attempt 2026-12-04 ruling permits failure-only backoff.
+    /** Retry only a failed request, leaving no timer after success or exhaustion. */
+    const attempt = () => {
+      state.attempts += 1;
+      void api.reprobeAgentEndpoints().then(() => {
+        if (state.active) state.status = "done";
+      }).catch(() => {
+        if (!state.active) return;
+        if (state.attempts >= REPROBE_ATTEMPTS) {
+          state.status = "exhausted";
+          state.exhaustedAt = state.latest;
+          return;
+        }
+        state.timer = setTimeout(attempt, 1000 * 2 ** (state.attempts - 1));
+      });
+    };
+    attempt();
+  }, [marker, pluginPicks, enabled, scope, revokedAt]);
   if (fromZero) return { ...query, data, error: null, status: "success" as const, isSuccess: true,
     isError: false, isPending: false, isLoading: false, isFetching: false, isFetched: true };
   if (pending) return { ...query, data: undefined, error: null, status: "pending" as const, isSuccess: false,

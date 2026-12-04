@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
@@ -92,7 +92,7 @@ it("does not show an older REST verdict after replica access is withdrawn", () =
 });
 
 
-it("asks once per stale trial row while the roster stays open", async () => {
+it("asks once for all stale trial rows while the roster stays open", async () => {
   zero.verdicts.mockReturnValue([{ userId: "alice", dirtyVersion: null, verdicts: [
     { userId: "alice", context: "trial", harness: "codex", position: 0, verdict: wire("codex", "available"), reprobeDue: true },
     { userId: "alice", context: "trial", harness: "goose", position: 1, verdict: wire("goose", "unavailable"), reprobeDue: true },
@@ -101,9 +101,10 @@ it("asks once per stale trial row while the roster stays open", async () => {
   const { Wrapper, client } = liveWrapper();
   const picker = renderHook(() => useAgentRoster("alice"), { wrapper: Wrapper });
   try {
-    await waitFor(() => expect(reprobe).toHaveBeenCalledTimes(2));
+    await act(async () => { await Promise.resolve(); });
+    expect(reprobe).toHaveBeenCalledTimes(1);
     picker.rerender();
-    expect(reprobe).toHaveBeenCalledTimes(2);
+    expect(reprobe).toHaveBeenCalledTimes(1);
   } finally { picker.unmount(); client.clear(); }
 });
 
@@ -121,4 +122,55 @@ it("waits for Zero and reads REST when the replica cannot answer", async () => {
     await waitFor(() => expect(get).toHaveBeenCalledOnce());
     await waitFor(() => expect(picker.result.current.data).toEqual({ verdicts: [], unreadable: [] }));
   } finally { picker.unmount(); client.clear(); }
+});
+
+
+it("retries failed reprobes only a few times, then tries after a later verdict change", async () => {
+  vi.useFakeTimers();
+  let reason = "first refusal";
+  zero.verdicts.mockImplementation(() => [{ userId: "alice", dirtyVersion: null, verdicts: [
+    { userId: "alice", context: "trial", harness: "codex", position: 0,
+      verdict: { ...wire("codex", "unavailable"), reason }, reprobeDue: true },
+  ] }]);
+  const reprobe = vi.spyOn(api, "reprobeAgentEndpoints")
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue();
+  const { Wrapper, client } = liveWrapper();
+  const picker = renderHook(() => useAgentRoster("alice"), { wrapper: Wrapper });
+  try {
+    await act(async () => { await Promise.resolve(); });
+    expect(reprobe).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(reprobe).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(reprobe).toHaveBeenCalledTimes(3);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+    expect(reprobe).toHaveBeenCalledTimes(3);
+    reason = "changed refusal";
+    picker.rerender();
+    await act(async () => { await Promise.resolve(); });
+    expect(reprobe).toHaveBeenCalledTimes(4);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+    expect(reprobe).toHaveBeenCalledTimes(4);
+  } finally { picker.unmount(); client.clear(); vi.useRealTimers(); }
+});
+
+it("cancels a failed reprobe's pending retry when the roster closes", async () => {
+  vi.useFakeTimers();
+  zero.verdicts.mockReturnValue([{ userId: "alice", dirtyVersion: null, verdicts: [
+    { userId: "alice", context: "trial", harness: "codex", position: 0,
+      verdict: wire("codex", "unavailable"), reprobeDue: true },
+  ] }]);
+  const reprobe = vi.spyOn(api, "reprobeAgentEndpoints").mockRejectedValue(new Error("offline"));
+  const { Wrapper, client } = liveWrapper();
+  const picker = renderHook(() => useAgentRoster("alice"), { wrapper: Wrapper });
+  try {
+    await act(async () => { await Promise.resolve(); });
+    expect(reprobe).toHaveBeenCalledOnce();
+    picker.unmount();
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+    expect(reprobe).toHaveBeenCalledOnce();
+  } finally { picker.unmount(); client.clear(); vi.useRealTimers(); }
 });

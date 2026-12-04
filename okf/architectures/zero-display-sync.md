@@ -171,7 +171,10 @@ read the viewer's deferred trial or plugin roster through `agentVerdicts.list`. 
 owner marker and ordered verdicts arrive in one query, and an initially dirty marker
 waits for its first build. A missing or dirty marker is pending until the shared
 deadline, then REST answers. Withdrawn access clears the old answer before REST
-reauthorizes it. The full picked-card model read remains on REST (STA-230).
+reauthorizes it. The first stale trial verdict asks once for an endpoint re-probe;
+failed requests retry with failure-only backoff, and a later verdict change can ask
+again after retries are exhausted. The full picked-card model read remains on REST
+(STA-230).
 
 `vault.endpoints` (STA-248) reads the token owner's live endpoint display rows
 oldest first. The source transaction deletes the published display when an
