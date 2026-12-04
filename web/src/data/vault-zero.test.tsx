@@ -25,9 +25,10 @@ vi.mock("@/lib/zero-reads", /** Keep other Zero hooks real while controlling the
 
 const ownerEndpoint = {
   endpointId: "1a2b3c4d-0000-4000-8000-000000000001", userId: "dev-contributor",
-  createdAt: Date.parse("2026-12-02T00:00:00Z"), revokedAt: null, status: "connected", lastSeenAt: null,
+  label: "workstation", createdAt: Date.parse("2026-12-02T00:00:00Z"), revokedAt: null,
+  status: "connected", lastSeenAt: null,
   display: {
-    label: "workstation", access: "relay", server_kind: "lmstudio", public_url: null,
+    access: "relay", server_kind: "lmstudio", public_url: null,
     relay_port: 20000, has_upstream_key: true, anthropic_dialect: true,
     last_probe_at: null, probe_reason: null, models: [],
   },

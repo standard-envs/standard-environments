@@ -34,6 +34,7 @@ covers:
   - "services/api/src/ge_api/db/tables/zero_publication.py"
   - "services/api/src/ge_api/db/tables/vault_endpoint_rows.py"
   - "services/api/migrations/versions/20261202_vault_endpoint_rows.py"
+  - "services/api/migrations/versions/20261204_vault_endpoint_label_only.py"
   - "services/api/migrations/versions/20261106_zero_publication_revision.py"
   - "services/api/src/ge_api/services/stored_leaderboard.py"
   - "services/api/src/ge_api/services/analyze_stats.py"
@@ -156,9 +157,13 @@ is closed or its read fails. A live action failure can appear alongside a
 history failure. REST and the stored rows share the display serializer. The
 publication carries the upstream-key presence flag. Connector and upstream-key
 references stay in the source tables. The scalar label comes from the endpoint
-row and takes precedence over the display label in the web decoder. The worker
-also keeps the JSON label current so older browsers display renames. The
-label-only write optimization follows once the rollout can retire that copy. A heartbeat that leaves the relay
+row and is the label the web decoder uses. A label-only edit writes that scalar
+without dirtying the display or waking the worker, preserving any already-dirty
+version; the source trigger still fires on a rename and mirrors the label. The
+display payload no longer carries a label, and the removal migration stripped
+the stored copies; a display-table guard also strips any label an older worker
+writes during the rollout, so an older browser falls back to the owner REST
+list. A heartbeat that leaves the relay
 connected updates only its source row. Connect and lapse transitions write the
 display's liveness fields. Probe and model edits wake the projection worker.
 A partial index lets it find dirty rows among the live displays. The first
