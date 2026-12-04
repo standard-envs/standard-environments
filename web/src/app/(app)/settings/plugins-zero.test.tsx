@@ -480,6 +480,6 @@ it("does not render retained REST history data after an authorization refusal", 
   const panel = await screen.findByRole("region", { name: "Recent conversations" });
   await waitFor(/** Wait for the rendered row state. */ () => expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(1));
   await act(/** Apply the cache invalidation. */ async () => { await client.invalidateQueries({ queryKey: ["settings", "plugins", "benchmark-builder", "conversations"] }); });
-  expect(within(panel).getByRole("alert")).toHaveTextContent("Could not read the conversations.");
+  expect(await within(panel).findByRole("alert")).toHaveTextContent("Could not read the conversations.");
   expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(0);
 });
