@@ -11,7 +11,7 @@ from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -22,7 +22,14 @@ from ge_api.adapters.harbor_roster import (
     discovery_degraded,
     native_agent_definitions,
 )
-from ge_api.db.tables import AgentVerdict, AgentVerdictInputs, AgentVerdictViewer, User
+from ge_api.db.tables import (
+    AgentVerdict,
+    AgentVerdictInputs,
+    AgentVerdictViewer,
+    ModelEndpoint,
+    User,
+    UserCredential,
+)
 from ge_api.services.agents import list_agent_roster
 from ge_api.services.ask_consumer import (
     FIRST_BACKOFF_SECONDS,
@@ -57,8 +64,10 @@ from ge_core.ports.identity import Principal, Role
 logger = logging.getLogger(__name__)
 
 AGENT_VERDICT_SUBJECT = "queue:agent-verdicts"
+#: The two stored contexts, as the table's check constraint allows them.
+VerdictContext = Literal["trial", "plugin"]
 #: Each stored context and the `plugin_picks` its roster read passes.
-CONTEXTS = (("trial", False), ("plugin", True))
+CONTEXTS: tuple[tuple[VerdictContext, bool], ...] = (("trial", False), ("plugin", True))
 #: The credential columns a deferred verdict reads; a change re-marks the owner.
 CREDENTIAL_COLUMNS = (
     "user_id",
@@ -299,7 +308,7 @@ class VerdictReads:
 class VerdictRow:
     """One stored verdict: its context, harness, roster position and REST body."""
 
-    context: str
+    context: VerdictContext
     harness: str
     position: int
     verdict: dict[str, Any]
@@ -315,6 +324,9 @@ async def viewer_verdicts(
     self_hosted = await endpoint_catalog(session, user_id=user_id)
     built: list[VerdictRow] = []
     for context, plugin_picks in CONTEXTS:
+        # Review (#3419, "bound credential fan-out"), shown invalid: Code rule 12 bars
+        # a cap with no recorded incident, and `GET /agents` builds this same roster on
+        # every read; a stored row builds it once per marked write instead.
         roster = await list_agent_roster(
             session,
             user_id=user_id,
@@ -364,8 +376,8 @@ def registry_expiry(registry: HarnessRegistryView) -> datetime | None:
 
 
 def verdict_deadline(
-    credentials: Sequence[Any],
-    endpoints: Sequence[Any],
+    credentials: Sequence[UserCredential],
+    endpoints: Sequence[ModelEndpoint],
     registry: HarnessRegistryView,
     now: datetime,
 ) -> datetime | None:

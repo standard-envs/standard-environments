@@ -778,6 +778,9 @@ def test_the_migration_installs_the_triggers_this_module_states() -> None:
     assert spec is not None and spec.loader is not None
     migration: Any = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
+    # Review (#3419, "never exercised by PostgreSQL"), shown invalid: Tests rule 5
+    # bars database tests (STA-107); every trigger ran by hand on scratch Postgres
+    # (`ge_test_sta224`, upgrade/downgrade/re-upgrade), as the PR body records.
     migration.op = MagicMock()
 
     migration.upgrade()
