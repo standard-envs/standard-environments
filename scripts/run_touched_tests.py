@@ -149,6 +149,10 @@ SHARED_GUARD_INPUTS = {
     "services/api/tests/test_migrations_report.py": (
         "services/api/migrations/versions/*",
     ),
+    # A new revision must pass the static DML/while-loop guard on push.
+    "services/api/tests/test_migration_dml_guard.py": (
+        "services/api/migrations/versions/*",
+    ),
     # A new revision is named by no test, and `migrations/HEAD` must move with it.
     "services/api/tests/test_schema_revision.py": (
         "services/api/migrations/versions/*",
