@@ -831,12 +831,15 @@ async def test_the_viewer_stores_its_first_live_probe_or_key_expiry(
     assert _params(marker)["next_at"] == NOW + deadline
 
 
-@pytest.mark.parametrize(("probed", "due"), [(31, True), (29, False)])
+@pytest.mark.parametrize(
+    ("probed", "stored_due", "written"),
+    [(31, False, [True]), (29, False, []), (29, True, [False])],
+)
 async def test_a_stale_public_endpoint_stores_the_reprobe_flag(
-    monkeypatch, probed: int, due: bool
+    monkeypatch, probed: int, stored_due: bool, written: list[bool]
 ) -> None:
-    """The rebuild at a public probe's deadline asks the rows' reader for a re-probe,
-    and stores that flag with the row; a fresh probe asks nothing."""
+    """A rebuild at a public probe's deadline stores the re-probe flag on its row; after
+    a fresh probe it asks nothing and clears a stored flag, on conflict as well."""
     now = datetime.now(UTC)
     asked: list[bool] = []
 
@@ -857,12 +860,12 @@ async def test_a_stale_public_endpoint_stores_the_reprobe_flag(
     monkeypatch.setattr(rows_service, "list_credentials", nothing)
     monkeypatch.setattr(rows_service, "list_endpoints", endpoints)
     version = uuid4()
-    stored = [("trial", "aider", 0, {"state": "unavailable"}, False)]
+    stored = [("trial", "aider", 0, {"state": "unavailable"}, stored_due)]
     session = _rebuild_session("contributor", version, stored)
 
     assert await rebuild_viewer(session, _reads(), "viewer", version, now=now) is True
 
-    assert asked == [due]
+    assert asked == [probed > 30]
     inserts = [s for s in _statements(session) if isinstance(s, sa.Insert)]
     flags = [
         value
@@ -870,7 +873,10 @@ async def test_a_stale_public_endpoint_stores_the_reprobe_flag(
         for key, value in _params(insert).items()
         if key.startswith("reprobe_due")
     ]
-    assert flags == ([True] if due else [])
+    assert flags == written
+    for insert in inserts:
+        sql = str(insert.compile(dialect=postgresql.dialect()))
+        assert "reprobe_due = excluded.reprobe_due" in sql
 
 
 async def test_a_deleted_account_writes_nothing(monkeypatch) -> None:
