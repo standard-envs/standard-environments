@@ -108,6 +108,34 @@ def has_scope(held: Held, accepted: Collection[str]) -> bool:
     return any(scope in held.scopes for scope in accepted)
 
 
+class TokenCheck:
+    """Check one Bearer header against either a legacy boolean predicate or a token `holder`."""
+
+    def __init__(
+        self,
+        authorized: Callable[[str], bool] | None,
+        holder: Callable[[str], Held | None] | None,
+        accounts: Collection[str] | None,
+    ) -> None:
+        """Require exactly one of `authorized` or `holder`, with an optional allowed-account set."""
+        if (authorized is None) == (holder is None):
+            raise ValueError("pass either authorized or holder")
+        self._authorized = authorized
+        self._holder = holder
+        self._accounts = frozenset(accounts) if accounts is not None else None
+
+    def check(self, call: Call) -> tuple[bool, Held | None]:
+        """Return `(authenticated, held)` for `call`'s Authorization header."""
+        scheme, _, bearer = call.headers.get("authorization", "").partition(" ")
+        if scheme != "Bearer":
+            return False, None
+        if self._holder is not None:
+            held = self._holder(bearer)
+            allowed = held is not None and (self._accounts is None or held.account in self._accounts)
+            return allowed, held if allowed else None
+        return bool(self._authorized and self._authorized(bearer)), None
+
+
 class Log:
     """The world's request log: one JSON line per call, numbered as they arrive, never rewritten."""
 

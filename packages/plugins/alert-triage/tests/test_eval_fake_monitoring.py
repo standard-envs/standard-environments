@@ -319,6 +319,15 @@ def test_the_reader_token_the_sign_in_fake_mints_is_the_one_it_takes(tmp_path):
     assert wired.get("alerts", {}, header="Bearer ya29.stranger").status == 401
 
 
+def test_token_check_requires_exactly_one_auth_mode(tmp_path):
+    """Passing neither or both of `authorized` and `holder` fails when the fake is built."""
+    log = Log(tmp_path / "calls.jsonl")
+    with pytest.raises(ValueError, match="either authorized or holder"):
+        FakeMonitoring(log, project=PROJECT, alerts=[], series=[])
+    with pytest.raises(ValueError, match="either authorized or holder"):
+        FakeMonitoring(log, project=PROJECT, authorized=lambda _: True, holder=lambda _: None, alerts=[], series=[])
+
+
 def test_the_fake_answers_only_for_the_host_its_contract_names():
     """`HOSTS` is the contract's `Fake answers for:` line."""
     contract = (PLUGIN / "evals" / "world" / "cloud-monitoring.md").read_text()

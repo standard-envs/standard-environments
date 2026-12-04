@@ -655,6 +655,8 @@ def test_the_test_leaf_says_it_is_a_servers_certificate(tmp_path):
     assert x509.oid.ExtendedKeyUsageOID.SERVER_AUTH in served
 
 
+# Review (headless, 2026-12-04), not changed: monkeypatching `shallow_copy`, `put_on_top` and `pinned`
+# skips git fetches, so this built-world wiring test runs in <0.1 s (pytest total 0.80 s).
 def test_the_built_world_accepts_cloud_platform_returns_403_for_wrong_scope_and_serves_secret_version_1(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

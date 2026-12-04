@@ -11,7 +11,7 @@ from decimal import Decimal
 from typing import Any
 from urllib.parse import parse_qs
 
-from exchange import Answer, Call, Held, Log, google_refusal, has_scope, scope_refusal
+from exchange import Answer, Call, Held, Log, TokenCheck, google_refusal, has_scope, scope_refusal
 
 #: The three reads the plugin makes and the one update the resolver will make.
 PATH = re.compile(r"/v1beta1/(?:projects/([^/]+)/(groupStats|events)|(projects/[^/]+/groups/[^/]+))")
@@ -89,15 +89,10 @@ class ErrorReporting:
         update_accounts: Collection[str] = (),
     ) -> None:
         """Hold the groups and events, the read check and the resolver's write check; refuse a bad eventTime."""
-        if (authorized is None) == (holder is None):
-            raise ValueError("pass either authorized or holder")
         self._log = log
         self._project = project
-        self._authorized = authorized
-        self._holder = holder
-        self._accounts = frozenset(accounts) if accounts is not None else None
-        self._update_authorized = update_authorized
-        self._update_accounts = frozenset(update_accounts)
+        self._auth = TokenCheck(authorized, holder, accounts)
+        self._write_auth = TokenCheck(None if holder is not None else update_authorized, holder, update_accounts)
         self._groups = {group["name"]: copy.deepcopy(group) for group in groups}
         self._events = {
             name: copy.deepcopy(list(rows)) for name, rows in (events or {}).items() if name in self._groups
@@ -120,22 +115,13 @@ class ErrorReporting:
 
     def answer(self, call: Call) -> Answer:
         """Answer one request and log it; only a status update writes."""
-        scheme, _, bearer = call.headers.get("authorization", "").partition(" ")
         found = PATH.fullmatch(call.path)
         with self._lock:
-            held = self._holder(bearer) if self._holder is not None and scheme == "Bearer" else None
-            if self._holder is not None:
-                can_update = held is not None and held.account in self._update_accounts
-                authenticated = can_update or (
-                    held is not None and (self._accounts is None or held.account in self._accounts)
-                )
-            else:
-                can_update = scheme == "Bearer" and self._update_authorized(bearer)
-                # The resolver's PUT must match its GET with resolutionStatus changed; any other difference is a 400.
-                # So an unreadable token never resolves, and a reader's PUT gets 403 (evals/world/error-reporting.md).
-                authenticated = can_update or (
-                    scheme == "Bearer" and bool(self._authorized and self._authorized(bearer))
-                )
+            can_update, held_writer = self._write_auth.check(call)
+            # The resolver's PUT must match its GET with resolutionStatus changed; any other difference is a 400.
+            # So an unreadable token never resolves, and a reader's PUT gets 403 (evals/world/error-reporting.md).
+            can_read, held_reader = self._auth.check(call)
+            authenticated, held = can_update or can_read, held_writer or held_reader
             if call.host not in self.HOSTS:
                 entry: dict[str, Any] = {"method": "unknown_host", "host": call.host, "path": call.path}
                 answer = google_refusal(404, "NOT_FOUND", "Requested entity was not found.")

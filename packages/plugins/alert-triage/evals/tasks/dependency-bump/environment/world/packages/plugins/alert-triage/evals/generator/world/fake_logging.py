@@ -8,7 +8,7 @@ from collections.abc import Callable, Collection, Sequence
 from datetime import datetime
 from typing import Any
 
-from exchange import Answer, Call, Held, Log, google_refusal, has_scope, scope_refusal
+from exchange import Answer, Call, Held, Log, TokenCheck, google_refusal, has_scope, scope_refusal
 from logging_filter import Unparseable, compiled, instant
 
 ORDERS = {"timestamp asc": False, "timestamp desc": True}
@@ -53,13 +53,9 @@ class Logging:
         entries: Sequence[dict[str, Any]],
     ) -> None:
         """Hold the project's entries as Logging's own JSON, oldest first, and the check of a read token."""
-        if (authorized is None) == (holder is None):
-            raise ValueError("pass either authorized or holder")
         self._log = log
         self._project = project
-        self._authorized = authorized
-        self._holder = holder
-        self._accounts = frozenset(accounts) if accounts is not None else None
+        self._auth = TokenCheck(authorized, holder, accounts)
         self._entries = sorted(copy.deepcopy(list(entries)), key=_place)
         self._lock = threading.Lock()
 
@@ -69,13 +65,8 @@ class Logging:
 
     def answer(self, call: Call) -> Answer:
         """Answer one read and log it; requests are logged in the order they arrive."""
-        scheme, _, bearer = call.headers.get("authorization", "").partition(" ")
         with self._lock:
-            held = self._holder(bearer) if self._holder is not None and scheme == "Bearer" else None
-            if self._holder is not None:
-                authenticated = held is not None and (self._accounts is None or held.account in self._accounts)
-            else:
-                authenticated = scheme == "Bearer" and bool(self._authorized and self._authorized(bearer))
+            authenticated, held = self._auth.check(call)
             if call.host not in self.HOSTS:
                 entry: dict[str, Any] = {"method": "unknown_host", "host": call.host, "path": call.path}
                 answer = google_refusal(404, "NOT_FOUND", "Requested entity was not found.")
