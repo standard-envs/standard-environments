@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -15,6 +16,8 @@ import pytest
 from score_drain_support import _queued
 from session_reads_support import _db
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.sql import visitors
+from sqlalchemy.sql.selectable import TableValuedAlias
 
 from ge_api.db.tables import (
     JobOutcome,
@@ -38,6 +41,7 @@ from ge_api.services.lock_order import LockOrderError
 
 #: Ids whose set order differs from their sorted order, so an unsorted walk shows.
 A, B, C, D = (UUID(int=n << 96) for n in (1, 2, 3, 4))
+NAMES = {A: "A", B: "B", C: "C", D: "D"}
 NOON = datetime(2026, 1, 1, 12, tzinfo=UTC)
 DIGESTS = "trial_outcomes.evaluation_config_digest"
 
@@ -46,6 +50,35 @@ def _arrays(statement: Any) -> set[tuple[Any, ...]]:
     """The array binds a statement carries, as tuples, whatever they are named."""
     params = statement.compile(dialect=postgresql.dialect()).params
     return {tuple(value) for value in params.values() if isinstance(value, list)}
+
+
+def _unnested(statement: Any) -> dict[str, tuple[Any, ...]]:
+    """Each column the statement's one `unnest` names, with the array bound to it."""
+    found = set()
+    for node in visitors.iterate(statement):
+        if isinstance(node, TableValuedAlias):
+            alias: Any = node
+            arrays = (tuple(bind.value) for bind in alias.element.clauses)
+            found.add(tuple(zip(alias.c.keys(), arrays, strict=True)))
+    (pairs,) = found
+    return dict(pairs)
+
+
+def _shown(value: Any) -> str:
+    """A bound value as the tests name it: ids by their letter, lists item by item."""
+    if isinstance(value, list):
+        return "[" + ", ".join(_shown(item) for item in value) + "]"
+    return NAMES.get(value) or repr(value)
+
+
+def _sql(statement: Any) -> str:
+    """A statement's Postgres SQL on one line, each bind replaced by its shown value."""
+    compiled = statement.compile(dialect=postgresql.dialect())
+    return re.sub(
+        r"%\((\w+)\)s(::[A-Z]+(\[\])?)?",
+        lambda bind: _shown(compiled.params[bind[1]]),
+        " ".join(str(compiled).split()),
+    )
 
 
 def _projection(**fields: Any) -> score_projection.FamilyProjection:
@@ -137,15 +170,20 @@ async def test_the_replaced_digests_are_the_stored_outcomes_non_empty_ones(
 
 
 async def test_stale_rows_are_deleted_by_the_values_the_projection_keeps(monkeypatch):
-    """Each delete keeps the keys the projection holds: metric values by trial and
-    key, grades by grade id, outcomes by trial id, jobs by job id."""
+    """Each delete spares the keys the projection holds and removes the rest: metric
+    values by trial and key, grades and outcomes by trial id, jobs by job id."""
     run = await _project(monkeypatch, _projection())
-    assert {(A, A), ("cost", "time"), (A, B)} <= _arrays(
-        run.deletes[TrialMetricValue.__tablename__]
-    )
-    assert (C,) in _arrays(run.deletes[TrialGrade.__tablename__])
-    assert (A, B) in _arrays(run.deletes[TrialOutcome.__tablename__])
-    assert (D,) in _arrays(run.deletes[JobOutcome.__tablename__])
+    spared = {
+        TrialMetricValue: (
+            "(trial_metric_values.trial_id, trial_metric_values.metric_key) NOT IN "
+            "(SELECT unnest([A, A]) AS unnest_1, unnest(['cost', 'time']) AS unnest_2)"
+        ),
+        TrialGrade: "trial_grades.grade_trial_id != ALL ([C])",
+        TrialOutcome: "trial_outcomes.trial_id != ALL ([A, B])",
+        JobOutcome: "job_outcomes.job_id != ALL ([D])",
+    }
+    for model, clause in spared.items():
+        assert clause in _sql(run.deletes[model.__tablename__]), model
 
 
 # Review (which clause holds the job array) is left unpinned: clause layout is SQL text,
@@ -210,15 +248,15 @@ async def test_a_write_binds_each_column_of_every_row_but_the_projection_stamp()
     session = _db()
     await score_projection._write_projection(session, JobOutcome, {A: first, B: second})
     session.execute.assert_awaited_once()
-    assert _arrays(session.execute.await_args.args[0]) == {
-        (A, B),
-        ("acme", "acme"),
-        ("a", "b"),
-        (True, False),
-        (0.5, None),
-        (False, True),
-        (2, 1),
-        (1, 0),
+    assert _unnested(session.execute.await_args.args[0]) == {
+        "job_id": (A, B),
+        "task_org": ("acme", "acme"),
+        "task_name": ("a", "b"),
+        "eligible": (True, False),
+        "best_display_reward": (0.5, None),
+        "solved": (False, True),
+        "trial_count": (2, 1),
+        "graded_count": (1, 0),
     }
 
 
@@ -240,11 +278,11 @@ async def test_a_table_without_a_projection_stamp_writes_all_its_columns():
     }
     session = _db()
     await score_projection._write_projection(session, TrialMetricValue, rows)
-    assert _arrays(session.execute.await_args.args[0]) == {
-        (A, B),
-        ("cost", "time"),
-        (1.5, 9.0),
-        (True, False),
+    assert _unnested(session.execute.await_args.args[0]) == {
+        "trial_id": (A, B),
+        "metric_key": ("cost", "time"),
+        "value": (1.5, 9.0),
+        "complete": (True, False),
     }
 
 
@@ -444,9 +482,9 @@ async def test_unscored_families_leave_out_families_with_a_job_row():
     ]
     session = _db(chain=[("acme", "b")])
     assert await score_projection.unscored_families(session, queued) == {("acme", "a")}
-    assert _arrays(session.execute.await_args.args[0]) == {
-        ("acme", "acme"),
-        ("a", "b"),
+    assert _unnested(session.execute.await_args.args[0]) == {
+        "org": ("acme", "acme"),
+        "name": ("a", "b"),
     }
 
 
@@ -459,9 +497,9 @@ async def test_unscored_candidates_bind_each_family_org_beside_its_own_name():
     ]
     session = _db(chain=[])
     await score_projection.unscored_families(session, queued)
-    assert _arrays(session.execute.await_args.args[0]) == {
-        ("a", "b", "c", "d", "e", "f"),
-        ("2", "4", "6", "3", "1", "5"),
+    assert _unnested(session.execute.await_args.args[0]) == {
+        "org": ("a", "b", "c", "d", "e", "f"),
+        "name": ("2", "4", "6", "3", "1", "5"),
     }
 
 
@@ -497,7 +535,10 @@ async def test_an_unscored_family_a_projector_holds_is_left_alone(monkeypatch):
     assert await score_projection._unlocked_unscored(session, queued) == {("y", "1")}
     assert asked == [[1, 2, 3], [2]]
     reached.assert_called_once_with(session, "families", "score:y/1")
-    assert _arrays(session.execute.await_args.args[0]) == {("x", "y"), ("2", "1")}
+    assert _unnested(session.execute.await_args.args[0]) == {
+        "org": ("x", "y"),
+        "name": ("2", "1"),
+    }
 
 
 async def test_no_unscored_family_takes_no_lock(monkeypatch):
@@ -641,14 +682,18 @@ async def test_a_lock_order_error_in_a_skip_is_raised_not_swallowed(
 
 
 async def test_a_parked_batch_trial_is_queued_for_a_score_refresh():
-    """A parked batch trial's job family is inserted into the refresh queue, bound to
-    that job."""
+    """A parked batch trial's job family is inserted into the refresh queue, found
+    through the executions of that job alone."""
     session = _db()
     await score_projection.queue_parked_batch_trial(session, C)
     session.execute.assert_awaited_once()
     statement = session.execute.await_args.args[0]
     assert statement.table.name == ScoreRefreshQueue.__tablename__
-    assert C in statement.compile(dialect=postgresql.dialect()).params.values()
+    assert (
+        "FROM tasks JOIN run_group_attempt_executions "
+        "ON run_group_attempt_executions.task_id = tasks.task_id "
+        "WHERE run_group_attempt_executions.job_id = C"
+    ) in _sql(statement)
 
 
 async def test_each_refresh_queue_column_is_fed_by_its_own_task_or_job_column():
