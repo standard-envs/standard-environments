@@ -365,15 +365,18 @@ async def test_only_self_hosted_trial_rows_ask_for_a_reprobe(monkeypatch) -> Non
     monkeypatch.setattr(rows_service, "list_agent_roster", roster)
     monkeypatch.setattr(rows_service, "endpoint_catalog", catalog)
     gateway_down = replace(_reads(), gateway_available=False)
+    now = datetime.now(UTC)
+    stale = [_endpoint(EndpointAccess.PUBLIC_URL, timedelta(minutes=40), at=now)]
+    fresh = [_endpoint(EndpointAccess.PUBLIC_URL, timedelta(minutes=10), at=now)]
 
     due = await viewer_verdicts(
-        object(), _reads(), "viewer", Role.CONTRIBUTOR, endpoints=[], reprobe=True
+        object(), _reads(), "viewer", Role.CONTRIBUTOR, endpoints=stale
     )
     quiet = await viewer_verdicts(
-        object(), _reads(), "viewer", Role.CONTRIBUTOR, endpoints=[]
+        object(), _reads(), "viewer", Role.CONTRIBUTOR, endpoints=fresh
     )
     unrouted = await viewer_verdicts(
-        object(), gateway_down, "viewer", Role.CONTRIBUTOR, endpoints=[], reprobe=True
+        object(), gateway_down, "viewer", Role.CONTRIBUTOR, endpoints=stale
     )
 
     assert [(row.context, row.harness) for row in due if row.reprobe_due] == [
@@ -847,12 +850,24 @@ async def test_a_stale_public_endpoint_stores_the_reprobe_flag(
     """A rebuild at a public probe's deadline stores the re-probe flag on its row; after
     a fresh probe it asks nothing and clears a stored flag, on conflict as well."""
     now = datetime.now(UTC)
-    asked: list[bool] = []
 
-    async def built(_session, _reads, _user_id, _role, *, endpoints, reprobe=False):
-        """One self-hosted trial row carrying the flag it was asked to build with."""
-        asked.append(reprobe)
-        return [VerdictRow("trial", "aider", 0, {"state": "unavailable"}, reprobe)]
+    async def roster(_session, *, plugin_picks, **_kwargs):
+        """One trial harness proven on self-hosted models; no plugin rows."""
+        return (
+            []
+            if plugin_picks
+            else [
+                SimpleNamespace(
+                    name="aider",
+                    routing=SimpleNamespace(self_hosted_smoke_proven=True),
+                    model_dump=lambda **_dump: {"state": "unavailable"},
+                )
+            ]
+        )
+
+    async def catalog(_session, *, user_id, endpoints):
+        """No self-hosted models listed."""
+        return None
 
     async def endpoints(_session, *, user_id):
         """One public endpoint probed *probed* minutes ago."""
@@ -862,7 +877,8 @@ async def test_a_stale_public_endpoint_stores_the_reprobe_flag(
         """No credentials."""
         return []
 
-    monkeypatch.setattr(rows_service, "viewer_verdicts", built)
+    monkeypatch.setattr(rows_service, "list_agent_roster", roster)
+    monkeypatch.setattr(rows_service, "endpoint_catalog", catalog)
     monkeypatch.setattr(rows_service, "list_credentials", nothing)
     monkeypatch.setattr(rows_service, "list_endpoints", endpoints)
     version = uuid4()
@@ -871,7 +887,6 @@ async def test_a_stale_public_endpoint_stores_the_reprobe_flag(
 
     assert await rebuild_viewer(session, _reads(), "viewer", version, now=now) is True
 
-    assert asked == [probed > 30]
     inserts = [s for s in _statements(session) if isinstance(s, sa.Insert)]
     flags = [
         value

@@ -329,13 +329,13 @@ async def viewer_verdicts(
     role: Role,
     *,
     endpoints: Sequence[ModelEndpoint],
-    reprobe: bool = False,
 ) -> list[VerdictRow]:
-    """Both contexts' rows as `GET /agents?defer_models=true` serialises them; with
-    *reprobe*, trial rows that read the self-hosted catalog ask for a re-probe."""
+    """Both contexts' rows as `GET /agents?defer_models=true` serialises them; while
+    an endpoint awaits a re-probe, self-hosted trial rows ask for it."""
     owner_keys = may_spend_owner_keys(
         Principal(user_id=user_id, role=role), reads.settings
     )
+    reprobe = any(reprobe_candidate(endpoint) for endpoint in endpoints)
     self_hosted = await endpoint_catalog(session, user_id=user_id, endpoints=endpoints)
     built: list[VerdictRow] = []
     for context, plugin_picks in CONTEXTS:
@@ -440,7 +440,6 @@ async def rebuild_viewer(
         user_id,
         Role(role),
         endpoints=endpoints,
-        reprobe=any(reprobe_candidate(endpoint) for endpoint in endpoints),
     )
     deadline = verdict_deadline(
         await list_credentials(session, user_id=user_id),
