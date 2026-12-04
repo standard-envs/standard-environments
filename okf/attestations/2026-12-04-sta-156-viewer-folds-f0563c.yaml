@@ -40,3 +40,10 @@
   status: pass
   method: "Read the two passages merged with #3440 against round_completion.py after the rebase; the rest of the note was not re-read."
   details: "STA-156b rebased onto #3440 (STA-364): round_gap logging and dataset Standard completion wording."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-156-viewer-folds"
+  at: "2026-12-04T17:51:10.217614Z"
+  kind: reread
+  status: pass
+  method: "Read the conversion sentence against round_completion._gap_page and _model_gap_page: both return a settled stored page before choosing fold or live. The rest of the note was not re-read."
+  details: "PR 3447 round 1: corrects 'conversion always reads live' to stored page, else live."

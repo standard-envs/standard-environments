@@ -908,8 +908,8 @@ def _another_reader(
 ) -> bool:
     """Whether *principal* is not *benchmark*'s owner: their gaps are never folded, and
     `benchmark_read_evidence` logs each `viewer`, which sizes STA-363."""
-    # A campaign conversion by such a reader reads live too and logs `viewer`, so
-    # STA-363's counts include conversions.
+    # A conversion by such a reader that the stored page does not answer logs `viewer`
+    # too, so STA-363's counts include it.
     return benchmark is not None and getattr(principal, "user_id", None) != (
         benchmark.owner_id
     )
@@ -945,6 +945,8 @@ async def _gap_page(
     for this reader, else scored from the folded totals, or live with *live*."""
     # A settled stored page this caller may read, with `task_keys` stored, answers; a
     # fold that may lag a score, or a campaign conversion (*live*), scores live.
+    # Review (#3447, a conversion should skip the settled page) shown invalid: it read
+    # that page before STA-156b too, and a queued score flags it (`_flagged_row`).
     stored = await stored_leaderboard_page(
         session,
         benchmark,
@@ -968,6 +970,8 @@ async def _gap_page(
         return stored.with_scored([*stored.items, *stored.incomplete], stored.task_keys)
     evidence = None
     # Every slot a run launched, not today's members: a saved group keeps dropped tasks.
+    # Review (#3447, loading these ids costs memory) shown invalid: one id per task, and
+    # `benchmark_leaderboard` loads its member ids for `scores_state` in this request.
     slots = (
         sa.select(RunGroupTask.task_id)
         .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)

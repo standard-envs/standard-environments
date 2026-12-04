@@ -433,8 +433,8 @@ async def test_a_setup_read_with_no_reader_reads_live(monkeypatch, caplog, store
 
 
 def _gap(monkeypatch, model, stored_page, reader=OWNER):
-    """A round-gap read over a mocked store and scorer: its caller, the scorer, the
-    fold it may score and the owner as logged. Another *reader* folds for real."""
+    """A round-gap read over a mocked store and scorer: its caller, the scorer and the
+    owner as logged. The evidence providers are real, over the `stored` fixture."""
     from ge_api.services import round_completion
 
     benchmark = SimpleNamespace(benchmark_id=uuid4(), owner_id=OWNER.user_id)
@@ -442,7 +442,6 @@ def _gap(monkeypatch, model, stored_page, reader=OWNER):
         scalars=AsyncMock(return_value=iter([uuid4()])),
         scalar=AsyncMock(return_value=False),
     )
-    fold = _live()
     scorer = AsyncMock(return_value=object())
     own = reader is OWNER
     context = _setup(
@@ -459,9 +458,6 @@ def _gap(monkeypatch, model, stored_page, reader=OWNER):
         ("benchmark_leaderboard", scorer),
     ):
         monkeypatch.setattr(round_completion, name, value)
-    if own:
-        for name in ("_read_evidence", "benchmark_read_evidence"):
-            monkeypatch.setattr(round_completion, name, AsyncMock(return_value=fold))
 
     async def read(**live):
         """Read the gap's page, a campaign conversion passing `live=True`."""
@@ -476,15 +472,19 @@ def _gap(monkeypatch, model, stored_page, reader=OWNER):
         if model and own
         else f"kind=benchmark owner={benchmark.benchmark_id}"
     )
-    return SimpleNamespace(
-        read=read, scorer=scorer, fold=fold, owner=owner, session=session
-    )
+    return SimpleNamespace(read=read, scorer=scorer, owner=owner, session=session)
 
 
 def _scored(gap, model):
     """The evidence the gap's scorer was handed."""
     call = gap.scorer.await_args
     return call.args[1].evidence if model else call.kwargs["evidence"]
+
+
+def _folded(gap, model) -> bool:
+    """Whether the gap's scorer was handed evidence read from the stored totals."""
+    evidence = _scored(gap, model)
+    return evidence is not None and "leaderboard_task_totals" in _sql(evidence)
 
 
 def _page(**flags):
@@ -496,7 +496,7 @@ def _page(**flags):
 @pytest.mark.parametrize("model", [False, True])
 @pytest.mark.parametrize("page", [None, _page(building=True)])
 async def test_a_round_gap_the_store_does_not_answer_scores_the_fold(
-    monkeypatch, caplog, model, page
+    monkeypatch, caplog, stored, model, page
 ):
     """An unbuilt, definition-marked or refused board with nothing queued or failed on
     its tasks scores the fold, and no live read is logged."""
@@ -509,12 +509,14 @@ async def test_a_round_gap_the_store_does_not_answer_scores_the_fold(
 
     assert await gap.read() is gap.scorer.return_value
 
-    assert _scored(gap, model) is gap.fold
+    _assert_folded(_scored(gap, model))
     (gap.session.scalar if model else state).assert_awaited_once()
     assert caplog.messages == []
 
 
-async def test_a_standard_round_gap_asks_about_every_slot_a_run_launched(monkeypatch):
+async def test_a_standard_round_gap_asks_about_every_slot_a_run_launched(
+    monkeypatch, stored
+):
     """A saved group still scores a task the benchmark dropped, so a queued score on any
     slot one of its runs launched keeps the gap live."""
     from ge_api.services import round_completion
@@ -533,7 +535,9 @@ async def test_a_standard_round_gap_asks_about_every_slot_a_run_launched(monkeyp
 
 
 @pytest.mark.parametrize("queued", [True, False])
-async def test_a_dataset_round_gap_asks_its_queue_forks_included(monkeypatch, queued):
+async def test_a_dataset_round_gap_asks_its_queue_forks_included(
+    monkeypatch, stored, queued
+):
     """A returned fork's score queues under the fork's own family, which no setup task
     names, so a dataset gap asks about every member family and returned fork."""
     from ge_api.services import round_completion
@@ -549,7 +553,7 @@ async def test_a_dataset_round_gap_asks_its_queue_forks_included(monkeypatch, qu
     asked = gap.session.scalar.await_args.args[0]
     sql = " ".join(str(asked.compile(dialect=postgresql.dialect())).split())
     assert "JOIN task_run_returns" in sql and "score_refresh_queue" in sql
-    assert (_scored(gap, True) is gap.fold) is not queued
+    assert _folded(gap, True) is not queued
 
 
 @pytest.mark.parametrize("model", [False, True])
@@ -600,7 +604,7 @@ async def test_a_gap_read_passes_live_to_its_page_read(monkeypatch, model):
     ],
 )
 async def test_a_round_gap_that_may_lag_or_converts_reads_live(
-    monkeypatch, caplog, model, page, queued, live
+    monkeypatch, caplog, stored, model, page, queued, live
 ):
     """A queued or failed score, a marked or stale board and a campaign conversion
     score live, logged `leaderboard_live_read reason=round_gap`."""
@@ -618,7 +622,7 @@ async def test_a_round_gap_that_may_lag_or_converts_reads_live(
 
     await gap.read(**live)
 
-    assert _scored(gap, model) is not gap.fold
+    assert not _folded(gap, model)
     assert caplog.messages == [f"leaderboard_live_read {gap.owner} reason=round_gap"]
 
 
