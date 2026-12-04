@@ -25,7 +25,7 @@ from ge_api.services.endpoints import RELAY_LIVE
 from ge_api.services.relay_plugin import PluginOp, PluginRequest
 from ge_api.services.worker_wakes import LIVE_CHANNEL, QUEUE_CHANNEL, WorkerWakes
 from ge_core.adapters.litellm_proxy import LiteLlmProxyError, VirtualKeyGrant
-from ge_core.adapters.self_hosted_probe import HttpResponse
+from ge_core.adapters.self_hosted_probe import HttpResponse, ProbedModel
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 
@@ -814,13 +814,13 @@ class _SamplingProxy:
     def __init__(self, *, refuse: bool = False) -> None:
         """Start with no registration. *refuse* makes the gateway reject it."""
         self.refuse = refuse
-        self.registered: list[str] = []
+        self.registered: list[Any] = []
 
     async def add_model(self, registration: Any) -> None:
-        """Record the alias, or refuse the deployment."""
+        """Record the deployment, or refuse it."""
         if self.refuse:
             raise LiteLlmProxyError("made-up refusal")
-        self.registered.append(registration.alias)
+        self.registered.append(registration)
 
 
 def _freeze(monkeypatch: pytest.MonkeyPatch, moment: datetime) -> None:
@@ -1664,16 +1664,22 @@ async def test_a_replaced_connector_discards_the_catalog() -> None:
         """Another connector took the endpoint while the probe ran."""
         row.relay_run_id = "run-2"
 
+    stale = ProbedModel(model_id="stale-model", display_name="Stale")
     _endpoint, result = await endpoints.refresh_endpoint(
         endpoint_session(on_refresh=publish),
         MemoryStore(),
         _host_settings(),
         None,
         endpoint,
-        prior_probe=_successful_probe(_MOMENT),
+        prior_probe=(
+            _MOMENT,
+            endpoints.ProbeTarget("http://127.0.0.1:40001", None),
+            endpoints.ProbeResult(ServerKind.OPENAI_COMPATIBLE, (stale,), False),
+        ),
     )
     assert result.reason is CatalogUnavailableReason.CONNECTOR_REPLACED
     assert endpoint.probe_reason == "connector_replaced"
+    assert [model.model_id for model in endpoint.models] == []
 
 
 async def test_a_failed_probe_leaves_a_pending_relay_pending() -> None:
@@ -2156,7 +2162,8 @@ async def test_a_changed_sampling_is_registered_on_the_gateway() -> None:
         resolver=_PublicResolver(),
     )
     assert model.sampling == {"temperature": 0.2}
-    assert proxy.registered == [model.gateway_alias]
+    assert [item.alias for item in proxy.registered] == [model.gateway_alias]
+    assert proxy.registered[0].sampling == {"temperature": 0.2}
 
 
 async def test_a_refused_registration_restores_the_previous_sampling() -> None:
@@ -2183,6 +2190,7 @@ async def test_a_refused_registration_restores_the_previous_sampling() -> None:
         )
     assert model.sampling == {"temperature": 0.1}
     assert model.judge_certified_at == _MOMENT
+    assert model.disappeared_at is not None
     assert session.increments.get("studio_loaded_facts_version") is None
 
 
@@ -2212,6 +2220,7 @@ async def test_a_refused_registration_restores_an_empty_sampling() -> None:
         )
     assert model.sampling is None
     assert model.judge_certified_at == _MOMENT
+    assert model.disappeared_at is not None
     assert session.increments.get("studio_loaded_facts_version") is None
 
 
