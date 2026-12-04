@@ -6,6 +6,7 @@ from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -13,21 +14,28 @@ import sqlalchemy as sa
 from custom_benchmarks_unit_support import OWNER, Result
 from selected_reads_support import Reads, asked, bound
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.sql import operators
+from sqlalchemy.sql.elements import BooleanClauseList, Grouping
 
 # Review finding shown invalid: 19 modules in tests/ import another test module's
 # helpers, so these follow that idiom (CLAUDE.md Code 1).
 from test_campaign_claims import join
 
-from ge_api.db.tables import Campaign, RunGroup, Trial, TrialOutcome, User
+from ge_api.db.tables import Campaign, CampaignTask, RunGroup, Trial, TrialOutcome, User
 from ge_api.schemas import CampaignJoinRead
 from ge_api.services import (
+    campaign_cells,
     campaigns,
     custom_benchmarks,
     score_projection,
 )
-from ge_api.services.campaign_cells import contributor_ref
+from ge_api.services.campaign_cells import (
+    contributor_ref,
+    lost_carries,
+)
 from ge_api.services.campaign_source import CampaignSource
 from ge_api.services.evaluation_config import judge_identity
+from ge_api.services.visibility import carried_trial_clause
 from ge_core.harbor.harness_releases import UNPINNED_VERSION
 
 NOW = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
@@ -55,10 +63,47 @@ STATUS = ("status",)
 GROUP = ("group_id",)
 TILES = ("insert", "CampaignTask")
 TOTAL = ("update", "Campaign")
+TILE_WRITE = ("update", "CampaignTask")
 GROUPS = ("RunGroup",)
 LIVE = ("Campaign",)
 #: An unlabeled exists read: whether a join landed, or whether someone else joined.
 EXISTS = ("_no_label",)
+INLINE = {"literal_binds": True}
+OPEN = sa.select(CampaignTask.campaign_id, CampaignTask.task_id).subquery()
+
+
+def inline(clause: Any) -> str:
+    """*clause* as Postgres SQL with its values written in, so its text does not depend
+    on how the statement around it numbers bind names."""
+    return str(clause.compile(dialect=postgresql.dialect(), compile_kwargs=INLINE))
+
+
+def carried_rule(benchmark: Any) -> str:
+    """`carried_trial_clause` on *benchmark* as it reads among the conditions an AND
+    joins, inside the parentheses that AND gives it."""
+    return inline(carried_trial_clause(benchmark).self_group())
+
+
+def conditions(where: Any) -> list[str]:
+    """Each condition *where* ANDs together, written out by `inline`."""
+    return [inline(clause) for clause in where.clauses]
+
+
+def lost_unless() -> list[str]:
+    """The conditions of the AND that is `lost_carries`' one NOT body, inside any
+    parentheses: a carry missing any is lost, so an OR there fails."""
+    # Review finding shown invalid: finding an AND anywhere under the NOT, as
+    # `visitors.iterate` would, accepts `~or_(counted, and_(...))`, where a counted
+    # carry is never lost. The AND directly under the NOT is the behavior under
+    # test, and parentheses SQLAlchemy adds stay a `Grouping`, which this unwraps.
+    (negated,) = (
+        c for c in lost_carries().whereclause.clauses if c.operator is operators.inv
+    )
+    joined = negated.element
+    while isinstance(joined, Grouping):
+        joined = joined.element
+    assert isinstance(joined, BooleanClauseList) and joined.operator is operators.and_
+    return conditions(joined)
 
 
 def outcome(
@@ -213,10 +258,106 @@ async def test_a_carry_reads_its_own_release_or_any_when_unpinned(
 
     where = session.asked[OUTCOMES][0].whereclause
     (releases,) = (c for c in where.clauses if "harness_version" in bound(c))
-    inline = {"literal_binds": True}
-    sql = str(releases.compile(dialect=postgresql.dialect(), compile_kwargs=inline))
     recorded = "(trials.evaluation_config ->> 'harness_version')"
-    assert sql == f"({any_release} OR {recorded} = '{version}')"
+    assert inline(releases) == f"({any_release} OR {recorded} = '{version}')"
+
+
+async def test_a_carry_reads_only_trials_a_tile_may_rest_on() -> None:
+    """A carry's outcome read ANDs in `carried_trial_clause` on the campaign's own
+    benchmark, so it never carries a trial other readers may not see."""
+    task, benchmark = uuid4(), uuid4()
+    session = Reads({MEMBERS: [[(task, 0, "alpha")]], OUTCOMES: [[]]})
+    source = CampaignSource(custom_benchmark_id=benchmark)
+
+    await campaigns._carry_rows(
+        session, uuid4(), source, [(task, uuid4())], "codex", "0.156.0", {}, JUDGE
+    )
+
+    where = session.asked[OUTCOMES][0].whereclause
+    assert carried_rule(benchmark) in conditions(where)
+
+
+@pytest.mark.parametrize(
+    "required",
+    [
+        pytest.param(
+            lambda: conditions(campaigns._outside_score_reads(OPEN)[0].whereclause),
+            id="own",
+        ),
+        pytest.param(
+            lambda: conditions(campaigns._outside_score_reads(OPEN)[1].whereclause),
+            id="fork",
+        ),
+        pytest.param(lost_unless, id="lost"),
+    ],
+)
+def test_each_carry_read_requires_the_carried_trial_rule(required: Any) -> None:
+    """Outside-score reads and the lost-carry check each require a trial they count
+    to pass `carried_trial_clause` on the campaign's own benchmark."""
+    assert carried_rule(Campaign.custom_benchmark_id) in required()
+
+
+async def jobs_grade_read(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """The read `follow_jobs` takes one carried tile's grade from, with its campaign
+    and tile locks stubbed out."""
+    monkeypatch.setattr(campaign_cells, "hold_campaigns", AsyncMock())
+    locked = AsyncMock(return_value=(set(), set()))
+    monkeypatch.setattr(campaign_cells, "_lock_follow_tiles", locked)
+    session = Reads({})
+    tile = campaigns.FollowScoreCandidates({(uuid4(), uuid4())}, {}, set(), set())
+
+    await campaign_cells.follow_jobs(session, [uuid4()], candidates=tile)
+
+    (read,) = (
+        s
+        for key, sent in session.asked.items()
+        if "graded_readable" in key
+        for s in sent
+    )
+    return read
+
+
+async def lost_grade_read(_: pytest.MonkeyPatch) -> Any:
+    """The read the sweep and a job follow take a lost carry's grade from."""
+    return lost_carries()
+
+
+@pytest.mark.parametrize(
+    "read", [jobs_grade_read, lost_grade_read], ids=["jobs", "lost"]
+)
+async def test_each_follow_read_weighs_a_grade_by_the_carried_trial_rule(
+    read: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both reads that hand `carried_grade_counts` a grade select `graded_readable` as
+    `carried_trial_clause` on the campaign's own benchmark."""
+    readable = (await read(monkeypatch)).selected_columns["graded_readable"]
+
+    assert inline(readable.element.self_group()) == carried_rule(
+        Campaign.custom_benchmark_id
+    )
+
+
+@pytest.mark.parametrize("readable", [True, False])
+async def test_a_follow_reopens_a_carried_tile_whose_grade_it_may_not_rest_on(
+    readable: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A carried tile takes a grade whose trial passes `carried_trial_clause` and
+    reopens on one that fails it, such as an owner-only or draft trial."""
+    key = (uuid4(), uuid4())
+    grade = {**vars(regraded(True)), "graded_readable": readable}
+    row = SimpleNamespace(
+        **grade, campaign_id=key[0], task_id=key[1], graded_job=uuid4(), graded_at=NOW
+    )
+    current = AsyncMock(side_effect=lambda _session, keys: {k: k for k in keys})
+    monkeypatch.setattr(campaign_cells, "follow_new_versions", current)
+    session = Reads({})
+
+    _, reopened, _ = await campaign_cells.follow_carried(session, [row], NOW)
+
+    (write,) = session.asked[TILE_WRITE]
+    held = row.graded_trial if readable else None
+    assert write.compile().params["trial_id"] == held
+    assert reopened == (set() if readable else {key})
 
 
 async def test_a_carry_with_no_covered_task_reads_nothing() -> None:
