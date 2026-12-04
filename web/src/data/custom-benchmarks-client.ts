@@ -412,7 +412,7 @@ export interface CustomBenchmarkTaskCount {
   readonly runCount: number;
   readonly gradedTrialCount: number;
   readonly canRun: boolean;
-  readonly runReadiness?: RunReadiness;
+  readonly runReadiness: RunReadiness;
   readonly sourceBenchmark?: string | null;
   readonly forkOrigin?: ForkOrigin | null;
 }
@@ -430,14 +430,11 @@ const memberCountsWireSchema = z.object({
       run_count: z.number().int().nonnegative(),
       graded_trial_count: z.number().int().nonnegative(),
       can_run: z.boolean(),
-      run_readiness: z
-        .object({
-          runnable: z.boolean(),
-          admission: z.string(),
-          reason: z.string().nullable(),
-        })
-        .nullable()
-        .optional(),
+      run_readiness: z.object({
+        runnable: z.boolean(),
+        admission: z.string(),
+        reason: z.string().nullable(),
+      }),
       source_benchmark: z.string().nullable().optional(),
       fork_origin: taskReadWireSchema.shape.fork_origin.optional(),
     }),
@@ -468,7 +465,7 @@ export async function fetchCustomBenchmarkTaskCounts(
           runCount: row.run_count,
           gradedTrialCount: row.graded_trial_count,
           canRun: row.can_run,
-          runReadiness: row.run_readiness ?? undefined,
+          runReadiness: row.run_readiness,
           sourceBenchmark: row.source_benchmark ?? null,
           forkOrigin: row.fork_origin
             ? forkOriginFromWire(row.fork_origin as Parameters<typeof forkOriginFromWire>[0])

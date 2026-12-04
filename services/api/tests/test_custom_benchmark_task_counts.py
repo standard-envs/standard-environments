@@ -77,7 +77,11 @@ async def test_member_counts_service_scopes_graded_counts_and_collects_unrunnabl
         ) as mock_graded,
     ):
         facts, unrunnable = await service_mod.member_counts(
-            session, principal, benchmark_id, [page_task.task_id]
+            session,
+            principal,
+            benchmark_id,
+            [page_task.task_id],
+            include_unrunnable=True,
         )
 
     mock_load.assert_awaited_once_with(session, principal, benchmark_id, edit=False)
@@ -219,7 +223,7 @@ async def test_list_benchmark_task_counts_route_serializes_facts_and_404s_missin
                     [blocked_id],
                 )
             ),
-        ),
+        ) as mock_counts,
         patch.object(router_mod.TaskRead, "model_validate", return_value=fake_read),
         patch.object(
             router_mod, "attach_source_benchmark", AsyncMock(side_effect=_attach_source)
@@ -233,11 +237,16 @@ async def test_list_benchmark_task_counts_route_serializes_facts_and_404s_missin
             benchmark_id=benchmark_id,
             principal=principal,
             session=session,
-            body=CustomBenchmarkTaskCountsRequest(task_ids=[task.task_id]),
+            body=CustomBenchmarkTaskCountsRequest(
+                task_ids=[task.task_id], include_unrunnable=True
+            ),
         )
 
     # Reuse readiness from member_counts without re-running task_reads.
     mock_task_reads.assert_not_called()
+    mock_counts.assert_awaited_once_with(
+        session, principal, benchmark_id, [task.task_id], include_unrunnable=True
+    )
 
     assert len(response.items) == 1
     item = response.items[0]
@@ -249,6 +258,27 @@ async def test_list_benchmark_task_counts_route_serializes_facts_and_404s_missin
     assert item.source_benchmark == "Terminal-Bench"
     assert item.fork_origin == origin
     assert response.unrunnable_task_ids == [blocked_id]
+
+    # Default include_unrunnable=False forwards cleanly without global scan.
+    with (
+        patch.object(
+            router_mod,
+            "member_counts",
+            AsyncMock(return_value=({}, None)),
+        ) as mock_page_counts,
+        patch.object(router_mod, "attach_source_benchmark", AsyncMock()),
+        patch.object(router_mod, "attach_fork_origin", AsyncMock()),
+    ):
+        page_only = await router_mod.list_benchmark_task_counts(
+            benchmark_id=benchmark_id,
+            principal=principal,
+            session=session,
+            body=CustomBenchmarkTaskCountsRequest(task_ids=[task.task_id]),
+        )
+    mock_page_counts.assert_awaited_once_with(
+        session, principal, benchmark_id, [task.task_id], include_unrunnable=False
+    )
+    assert page_only.unrunnable_task_ids is None
 
     with (
         patch.object(

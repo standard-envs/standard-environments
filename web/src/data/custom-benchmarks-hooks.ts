@@ -47,6 +47,8 @@ export const customBenchmarkKeys = {
     ["custom-benchmarks", devUserId, benchmarkId, "members"] as const,
   memberCounts: (devUserId: string, benchmarkId: string) =>
     ["custom-benchmarks", devUserId, benchmarkId, "member-counts"] as const,
+  memberUnrunnable: (devUserId: string, benchmarkId: string, membershipKey = "") =>
+    ["custom-benchmarks", devUserId, benchmarkId, "member-counts", "unrunnable", membershipKey] as const,
   memberCountsForPage: (
     devUserId: string,
     benchmarkId: string,
@@ -947,6 +949,7 @@ export function useCustomBenchmarkMembers(
     benchmarkId: string;
     members: CustomBenchmarkMember[];
   } | null>(null);
+  const restFallbackActive = forceRest || (enabled && zero === undefined);
   if (zeroMembers !== undefined && zeroKey !== undefined) {
     if (retainedZero?.key !== zeroKey) {
       setRetainedZero({ key: zeroKey, devUserId, benchmarkId, members: zeroMembers });
@@ -954,7 +957,7 @@ export function useCustomBenchmarkMembers(
   } else if (
     retainedZero !== null &&
     (zeroRevoked ||
-      (forceRest && (rest.data !== undefined || rest.error !== null)) ||
+      (restFallbackActive && (rest.data !== undefined || rest.error !== null)) ||
       retainedZero.devUserId !== devUserId ||
       retainedZero.benchmarkId !== benchmarkId)
   ) {
@@ -974,15 +977,24 @@ export function useCustomBenchmarkMembers(
       isPending: false,
       isFetching: false,
       fromZero: true as const,
+      restFallbackPending: false as const,
     };
   }
-  // Keep settled Zero rows mounted during a non-access REST fallback until REST answers or fails.
-  if (forceRest && !zeroRevoked && rest.data === undefined && !rest.error && sameRetained !== undefined) {
+  // Keep settled Zero rows mounted during a non-access REST fallback (counts error or disconnect)
+  // until REST answers or fails, while signalling `restFallbackPending` so selection stays gated.
+  if (
+    restFallbackActive &&
+    !zeroRevoked &&
+    rest.data === undefined &&
+    !rest.error &&
+    sameRetained !== undefined
+  ) {
     return {
       ...rest,
       data: sameRetained,
       isPending: false,
       fromZero: false as const,
+      restFallbackPending: true as const,
     };
   }
   if (zeroPending) {
@@ -993,20 +1005,26 @@ export function useCustomBenchmarkMembers(
       isPending: true,
       isFetching: true,
       fromZero: false as const,
+      restFallbackPending: false as const,
     };
   }
-  return { ...rest, fromZero: false as const };
+  return { ...rest, fromZero: false as const, restFallbackPending: false as const };
 }
 
-/** Batched viewer facts for the visible custom member page plus optional unrunnable ids. */
+/** Stale threshold matching QueryClient default so stale refetches revalidate unrunnable ids. */
+const UNRUNNABLE_STALE_MS = 30_000;
+
+/** Batched viewer facts for the visible custom member page, caching unrunnable ids in QueryClient
+ *  under the `memberCounts` prefix so invalidations or stale refetches refresh them automatically. */
 export function useCustomBenchmarkMemberCounts(
   devUserId: string,
   benchmarkId: string,
   taskIds: readonly string[],
   enabled = true,
   membershipKey = "",
-  includeUnrunnable = true,
 ) {
+  const queryClient = useQueryClient();
+  const unrunnableKey = customBenchmarkKeys.memberUnrunnable(devUserId, benchmarkId, membershipKey);
   return useQuery<CustomBenchmarkTaskCounts>({
     queryKey: customBenchmarkKeys.memberCountsForPage(devUserId, benchmarkId, taskIds, membershipKey),
     enabled: enabled && taskIds.length > 0,
@@ -1014,7 +1032,34 @@ export function useCustomBenchmarkMemberCounts(
       previousQuery?.queryKey[1] === devUserId && previousQuery?.queryKey[2] === benchmarkId
         ? previousData
         : undefined,
-    queryFn: ({ signal }) => fetchCustomBenchmarkTaskCounts(benchmarkId, taskIds, signal, includeUnrunnable),
+    queryFn: async ({ signal }) => {
+      const state = queryClient.getQueryState<readonly string[]>(unrunnableKey);
+      const cacheFresh =
+        state !== undefined &&
+        !state.isInvalidated &&
+        state.data !== undefined &&
+        Date.now() - state.dataUpdatedAt < UNRUNNABLE_STALE_MS;
+      const includeUnrunnable = !cacheFresh;
+      const result = await fetchCustomBenchmarkTaskCounts(
+        benchmarkId,
+        taskIds,
+        signal,
+        includeUnrunnable,
+      );
+      if (result.unrunnableTaskIds !== null) {
+        queryClient.setQueryData(unrunnableKey, result.unrunnableTaskIds);
+        return result;
+      }
+      // Reconcile fresh visible-page readiness into the cached benchmark-wide unrunnable list.
+      const merged = new Set(state?.data ?? []);
+      for (const [id, fact] of result.items) {
+        if (fact.runReadiness.runnable) merged.delete(id);
+        else merged.add(id);
+      }
+      const nextUnrunnable = [...merged];
+      queryClient.setQueryData(unrunnableKey, nextUnrunnable);
+      return { ...result, unrunnableTaskIds: nextUnrunnable };
+    },
   });
 }
 

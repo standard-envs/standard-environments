@@ -575,21 +575,108 @@ it("keeps MemberTable mounted with unsaved order during non-access counts fallba
 
   rejectSecond(new customBenchmarksApi.CustomBenchmarkRequestError("temporarily unavailable", 503));
   await waitFor(() => expect(membersSpy).toHaveBeenCalledTimes(1));
-  // While REST is still in flight, MemberTable stays mounted and preserves the unsaved order!
+  // While REST is still in flight, MemberTable stays mounted (preserving unsaved order)
+  // and keeps selection gated until REST supplies authoritative runReadiness!
   expect(screen.getByRole("button", { name: "Save order" })).toBeTruthy();
+  expect(screen.getByRole("checkbox", { name: "Select every task" })).toBeDisabled();
+  expect(screen.getByRole("checkbox", { name: "Select Alpha Task" })).toBeDisabled();
 
   resolveRest({
     items: [
       {
         ordinal: 0, runCount: 0, gradedTrialCount: 0, canRun: true,
-        task: { id: TASK_A, org: "acme", name: "alpha", title: "Alpha Task", domain: null, category: null, difficulty: null, state: "accepted", version: 1, digest: "sha256:alpha", tags: [], appSlugs: [], createdAt: "2026-12-01T00:00:00Z", provenance: "contributed", visibility: "private", contributorId: "alice", isFork: false, sourceBenchmark: null, forkOrigin: null },
+        task: { id: TASK_A, org: "acme", name: "alpha", title: "Alpha Task", domain: null, category: null, difficulty: null, state: "accepted", version: 1, digest: "sha256:alpha", tags: [], appSlugs: [], createdAt: "2026-12-01T00:00:00Z", provenance: "contributed", visibility: "private", contributorId: "alice", isFork: false, sourceBenchmark: null, forkOrigin: null, runReadiness: { runnable: true, admission: "accepted", reason: null } },
       },
       {
         ordinal: 1, runCount: 0, gradedTrialCount: 0, canRun: true,
-        task: { id: TASK_B, org: "acme", name: "beta", title: "Beta Task", domain: null, category: null, difficulty: null, state: "accepted", version: 1, digest: "sha256:beta", tags: [], appSlugs: [], createdAt: "2026-12-01T00:00:00Z", provenance: "contributed", visibility: "private", contributorId: "alice", isFork: false, sourceBenchmark: null, forkOrigin: null },
+        task: { id: TASK_B, org: "acme", name: "beta", title: "Beta Task", domain: null, category: null, difficulty: null, state: "accepted", version: 1, digest: "sha256:beta", tags: [], appSlugs: [], createdAt: "2026-12-01T00:00:00Z", provenance: "contributed", visibility: "private", contributorId: "alice", isFork: false, sourceBenchmark: null, forkOrigin: null, runReadiness: { runnable: false, admission: "no_bundle", reason: "no bundle" } },
       },
     ],
     total: 2, limit: 500, offset: 0,
   });
-  await waitFor(() => expect(screen.getByRole("button", { name: "Save order" })).toBeTruthy());
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select Alpha Task" })).not.toBeDisabled());
+  expect(screen.getByRole("checkbox", { name: "Select Beta Task" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Save order" })).toBeTruthy();
+});
+
+it("preserves unsaved order and gates selection during a Zero disconnect fallback until REST settles", async () => {
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkTaskCounts").mockResolvedValue({
+    items: new Map([
+      [TASK_A, { taskId: TASK_A, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null }],
+      [TASK_B, { taskId: TASK_B, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null }],
+    ]),
+    unrunnableTaskIds: [],
+  });
+  let resolveRest!: (page: customBenchmarksApi.CustomBenchmarkMemberPage) => void;
+  const membersSpy = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockImplementation(
+    () => new Promise((resolve) => { resolveRest = resolve; }),
+  );
+  zeroMocks.memberList.mockReturnValue({
+    items: [zeroMember(0, TASK_A, "alpha", "Alpha Task"), zeroMember(1, TASK_B, "beta", "Beta Task")],
+    total: 2,
+  });
+
+  const { rerender, client } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select Alpha Task" })).not.toBeDisabled());
+  fireEvent.click(screen.getByRole("button", { name: "Move beta up" }));
+  expect(screen.getByRole("button", { name: "Save order" })).toBeTruthy();
+
+  // Zero disconnects -> hook returns undefined -> REST starts without unmounting MemberTable.
+  zeroMocks.memberList.mockReturnValue(undefined);
+  rerender(
+    <QueryClientProvider client={client}>
+      <CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(membersSpy).toHaveBeenCalledTimes(1));
+  expect(screen.getByRole("button", { name: "Save order" })).toBeTruthy();
+  expect(screen.getByRole("checkbox", { name: "Select Alpha Task" })).toBeDisabled();
+
+  resolveRest({
+    items: [
+      {
+        ordinal: 0, runCount: 0, gradedTrialCount: 0, canRun: true,
+        task: { id: TASK_A, org: "acme", name: "alpha", title: "Alpha Task", domain: null, category: null, difficulty: null, state: "accepted", version: 1, digest: "sha256:alpha", tags: [], appSlugs: [], createdAt: "2026-12-01T00:00:00Z", provenance: "contributed", visibility: "private", contributorId: "alice", isFork: false, sourceBenchmark: null, forkOrigin: null, runReadiness: { runnable: true, admission: "accepted", reason: null } },
+      },
+      {
+        ordinal: 1, runCount: 0, gradedTrialCount: 0, canRun: true,
+        task: { id: TASK_B, org: "acme", name: "beta", title: "Beta Task", domain: null, category: null, difficulty: null, state: "accepted", version: 1, digest: "sha256:beta", tags: [], appSlugs: [], createdAt: "2026-12-01T00:00:00Z", provenance: "contributed", visibility: "private", contributorId: "alice", isFork: false, sourceBenchmark: null, forkOrigin: null, runReadiness: { runnable: true, admission: "accepted", reason: null } },
+      },
+    ],
+    total: 2, limit: 500, offset: 0,
+  });
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select Alpha Task" })).not.toBeDisabled());
+  expect(screen.getByRole("button", { name: "Save order" })).toBeTruthy();
+});
+
+it("refreshes benchmark-wide unrunnableTaskIds when memberCounts is invalidated", async () => {
+  const countsSpy = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkTaskCounts")
+    .mockResolvedValueOnce({
+      items: new Map([
+        [TASK_A, { taskId: TASK_A, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null }],
+        [TASK_B, { taskId: TASK_B, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: false, admission: "no_bundle", reason: "no bundle" }, sourceBenchmark: null, forkOrigin: null }],
+      ]),
+      unrunnableTaskIds: [TASK_B],
+    })
+    .mockResolvedValueOnce({
+      items: new Map([
+        [TASK_A, { taskId: TASK_A, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null }],
+        [TASK_B, { taskId: TASK_B, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null }],
+      ]),
+      unrunnableTaskIds: [],
+    });
+  zeroMocks.memberList.mockReturnValue({
+    items: [zeroMember(0, TASK_A, "alpha", "Alpha Task"), zeroMember(1, TASK_B, "beta", "Beta Task")],
+    total: 2,
+  });
+
+  const { client } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
+  await waitFor(() => expect(countsSpy).toHaveBeenCalledTimes(1));
+  expect(screen.getByRole("checkbox", { name: "Select Beta Task" })).toBeDisabled();
+
+  // Invalidate memberCounts prefix: refetch must request include_unrunnable=true and unlock Beta.
+  await client.invalidateQueries({ queryKey: customBenchmarkKeys.memberCounts("alice", BENCH_ID) });
+  await waitFor(() => expect(countsSpy).toHaveBeenCalledTimes(2));
+  expect(countsSpy.mock.calls[1][3]).toBe(true);
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select Beta Task" })).not.toBeDisabled());
 });

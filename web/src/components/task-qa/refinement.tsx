@@ -3,12 +3,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
-import { ZERO_PENDING } from "@/lib/zero-connection";
-import { isZeroRevoked, useZeroCustomMemberPage } from "@/lib/zero-reads";
 import {
   fetchCustomBenchmark,
   fetchCustomBenchmarks,
-  fetchCustomBenchmarkMembers,
 } from "@/data/custom-benchmarks-client";
 import {
   qaRequest,
@@ -21,6 +18,7 @@ import { FourRowScroll } from "@/components/four-row-scroll";
 import { ComparisonVerdicts } from "@/components/measured-verdicts";
 import { Experiment } from "./experiment";
 import { PromptsDraftReview } from "./prompts-draft-review";
+import { useRefinementEvalMembers } from "./refinement-eval-members";
 import type { RevisionAnchor } from "./timeline";
 
 type Target = {
@@ -528,39 +526,6 @@ function EarlierProposal({ revision, children }: { revision: Revision; children:
   </details>;
 }
 
-/** Resolve the evaluation task picker page from Zero, pending state, or REST fallback. */
-function resolveEvalMembers(
-  zeroPage: { items: readonly { taskId: string; name: string }[]; total: number; next: number | null } | undefined,
-  zeroPending: boolean,
-  rest: {
-    data?: { items: readonly { task: { id: string; name: string } }[]; total: number };
-    isFetching: boolean;
-    error: Error | null;
-  },
-) {
-  if (zeroPage !== undefined) {
-    return {
-      data: {
-        items: zeroPage.items.map((row) => ({ task: { id: row.taskId, name: row.name } })),
-        total: zeroPage.total,
-        next: zeroPage.next,
-      },
-      isFetching: false,
-      error: null as Error | null,
-    };
-  }
-  if (zeroPending) {
-    return { data: undefined, isFetching: true, error: null as Error | null };
-  }
-  return {
-    data: rest.data
-      ? { items: rest.data.items, total: rest.data.total, next: null as number | null }
-      : undefined,
-    isFetching: rest.isFetching,
-    error: rest.error,
-  };
-}
-
 /** Keep one revision’s evidence, evaluation selection and decision state together. */
 function RevisionCard({
   revision,
@@ -583,9 +548,6 @@ function RevisionCard({
     revision.target.benchmark_id ?? benchmarkId ?? "",
   );
   const [tasks, setTasks] = useState<string[]>([]);
-  const [taskOffset, setTaskOffset] = useState(0);
-  const [taskCursors, setTaskCursors] = useState<readonly (number | undefined)[]>([undefined]);
-  const taskPageSize = 100;
   const [busy, setBusy] = useState(false);
   const [revising, setRevising] = useState(false);
   const [error, setError] = useState("");
@@ -623,28 +585,8 @@ function RevisionCard({
   const selectedBenchmark = eligibleBenchmarks?.some((item) => item.benchmarkId === evaluationBenchmark)
     ? evaluationBenchmark : "";
   const pickerEnabled = ready && !!selectedBenchmark && !revision.experiment;
-  const pageIndex = Math.floor(taskOffset / taskPageSize);
-  const pageCursor = taskCursors[pageIndex];
-  const hasZeroCursor = pageIndex === 0 || pageCursor !== undefined;
-  const zeroMembers = useZeroCustomMemberPage(
-    selectedBenchmark && hasZeroCursor
-      ? { benchmarkId: selectedBenchmark, after: pageCursor, limit: taskPageSize }
-      : undefined,
-    pickerEnabled && hasZeroCursor,
-  );
-  const zeroMemberPage =
-    zeroMembers !== undefined && zeroMembers !== ZERO_PENDING && !isZeroRevoked(zeroMembers)
-      ? zeroMembers
-      : undefined;
-  const zeroMembersPending = zeroMembers === ZERO_PENDING;
-  const restMembers = useQuery({
-    queryKey: ["refinement-eval-tasks", base, selectedBenchmark, taskOffset],
-    enabled: pickerEnabled && (zeroMembers === undefined || isZeroRevoked(zeroMembers)),
-    queryFn: ({ signal }) => fetchCustomBenchmarkMembers(
-      selectedBenchmark, { offset: taskOffset, limit: taskPageSize }, signal,
-    ),
-  });
-  const members = resolveEvalMembers(zeroMemberPage, zeroMembersPending, restMembers);
+  const evalMembers = useRefinementEvalMembers(base, selectedBenchmark, pickerEnabled);
+  const { members } = evalMembers;
 
   /** Read the revision again after a storage failure hid its retained artifacts. */
   async function retryArtifacts() {
@@ -837,8 +779,7 @@ function RevisionCard({
               onChange={(event) => {
                 setEvaluationBenchmark(event.target.value);
                 setTasks([]);
-                setTaskOffset(0);
-                setTaskCursors([undefined]);
+                evalMembers.reset();
               }}
             >
               <option value="">Choose evaluation tasks</option>
@@ -872,22 +813,14 @@ function RevisionCard({
           ))}
           {selectedBenchmark ? (
             <div className="flex items-center gap-2">
-              <button className="button-secondary" disabled={members.isFetching || taskOffset === 0}
-                onClick={() => setTaskOffset((offset) => Math.max(0, offset - taskPageSize))}>
+              <button className="button-secondary" disabled={members.isFetching || !evalMembers.hasPrevious}
+                onClick={evalMembers.previous}>
                 Previous tasks
               </button>
-              <span>{tasks.length} / 200 selected · Page {Math.floor(taskOffset / taskPageSize) + 1}</span>
+              <span>{tasks.length} / 200 selected · Page {evalMembers.page}</span>
               <button className="button-secondary"
-                disabled={members.isFetching || !members.data || (zeroMemberPage !== undefined ? zeroMemberPage.next === null : taskOffset + taskPageSize >= members.data.total)}
-                onClick={() => {
-                  const nextCursor = members.data?.next ?? undefined;
-                  setTaskCursors((current) => {
-                    const next = [...current.slice(0, pageIndex + 1)];
-                    next[pageIndex + 1] = nextCursor;
-                    return next;
-                  });
-                  setTaskOffset((offset) => offset + taskPageSize);
-                }}>
+                disabled={members.isFetching || !evalMembers.hasNext}
+                onClick={evalMembers.next}>
                 Next tasks
               </button>
             </div>

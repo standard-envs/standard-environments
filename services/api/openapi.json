@@ -8346,14 +8346,7 @@
             "type": "integer"
           },
           "run_readiness": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/RunReadinessRead"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/RunReadinessRead"
           },
           "source_benchmark": {
             "anyOf": [
@@ -8374,7 +8367,8 @@
         },
         "required": [
           "task_id",
-          "run_count"
+          "run_count",
+          "run_readiness"
         ],
         "title": "CustomBenchmarkTaskCountRead",
         "type": "object"
@@ -8384,7 +8378,7 @@
         "description": "The visible-page member ids a custom benchmark Tasks view requests.",
         "properties": {
           "include_unrunnable": {
-            "default": true,
+            "default": false,
             "title": "Include Unrunnable",
             "type": "boolean"
           },

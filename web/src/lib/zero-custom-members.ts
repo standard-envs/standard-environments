@@ -1,6 +1,6 @@
 import type { Row, Zero } from "@rocicorp/zero";
 
-import { queries } from "../../../services/zero/src/queries";
+import { MAX_MEMBER_PAGE_SIZE, queries } from "../../../services/zero/src/queries";
 import type { Schema } from "../../../services/zero/src/schema";
 import type { ZeroFileView as FileView } from "./zero-dataset-facets";
 
@@ -76,9 +76,9 @@ export const pickCustomMemberPage = (page: ZeroCustomMemberPage): ZeroCustomMemb
   })),
 });
 
-/** Chain 500-row keyset windows over the local replica so full-order editing makes zero REST walks. */
+/** Chain keyset windows over the local replica so full-order editing makes zero REST walks. */
 export function openCustomMemberList(zero: Zero<Schema>, benchmarkId: string): FileView {
-  const WINDOW = 500;
+  const WINDOW = MAX_MEMBER_PAGE_SIZE;
   const countView = zero.materialize(queries.customBenchmarks.memberCount({ benchmarkId }), { ttl: 60 }) as FileView;
   type PageSlot = { after: number | undefined; view: FileView; stop?: () => void; rows: ZeroCustomMember[] | undefined };
   const slots: PageSlot[] = [];

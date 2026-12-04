@@ -2816,7 +2816,7 @@ class CustomBenchmarkTaskCountsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     task_ids: list[UUID] = Field(min_length=1)
-    include_unrunnable: bool = True
+    include_unrunnable: bool = False
 
 
 class CustomBenchmarkTaskCountRead(BaseModel):
@@ -2826,7 +2826,7 @@ class CustomBenchmarkTaskCountRead(BaseModel):
     run_count: int
     graded_trial_count: int = Field(default=0, ge=0)
     can_run: bool = False
-    run_readiness: RunReadinessRead | None = None
+    run_readiness: RunReadinessRead
     source_benchmark: str | None = None
     fork_origin: ForkOriginRead | None = None
 

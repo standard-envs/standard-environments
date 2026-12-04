@@ -43,11 +43,11 @@ import {
   type CustomBenchmarkFields,
   type CustomBenchmarkMember,
 } from "@/data/custom-benchmarks-client";
+import { useMemberTableCounts } from "@/data/custom-benchmark-member-counts";
 import {
   customBenchmarkKeys,
   useBehindForksSummary,
   useCustomBenchmark,
-  useCustomBenchmarkMemberCounts,
   useCustomBenchmarkMembers,
   useMembersRefreshOnSettle,
 } from "@/data/custom-benchmarks-hooks";
@@ -69,7 +69,6 @@ import { moveTo } from "@/lib/reorder";
 import { cn, formatViewerTimestamp } from "@/lib/utils";
 
 import { BenchmarkRunLauncher, MAX_SUBSET_TASKS } from "../../../runs/benchmark-run-launcher";
-import { useZeroCustomMemberDocuments } from "@/lib/zero-reads";
 import { ZeroLeaderboardPageProvider, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { useLeaderboardSort } from "@/lib/leaderboard-sort";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
@@ -651,6 +650,7 @@ function CustomBenchmarkDetailView({
                     benchmark={data}
                     members={members.data}
                     fromZero={members.fromZero}
+                    readinessPending={members.restFallbackPending}
                     onCountsFallback={triggerMembersRestFallback}
                     active={view === "tasks"}
                     editable={editable}
@@ -703,6 +703,7 @@ function MemberTable({
   benchmark,
   members,
   fromZero = false,
+  readinessPending = false,
   onCountsFallback,
   editable,
   canLaunch,
@@ -717,6 +718,8 @@ function MemberTable({
   members: readonly CustomBenchmarkMember[];
   /** True when *members* came from Zero and visible-page viewer facts come from batched counts. */
   fromZero?: boolean;
+  /** True while retained Zero rows wait for REST fallback readiness facts. */
+  readinessPending?: boolean;
   /** Called when batched counts fail with a non-access error so the view falls back to REST. */
   onCountsFallback?: () => void;
   editable: boolean;
@@ -795,78 +798,25 @@ function MemberTable({
   }
   const membersMoved = dirty && base.join() !== savedKey;
   const visibleTaskIds = order.slice(pageStart, pageStart + pageSize);
-  const unrunnableKey = `${devUserId}|${benchmark.benchmarkId}|${savedKey}`;
-  const [unrunnableState, setUnrunnableState] = useState<{
-    key: string;
-    ids: readonly string[];
-  } | null>(null);
-  const hasCachedUnrunnable = unrunnableState?.key === unrunnableKey;
-  const memberCounts = useCustomBenchmarkMemberCounts(
+  const {
+    countsAccessError,
+    countsReady,
+    pageRows,
+    isMemberReadinessKnown,
+    isRowSelectionBlocked,
+    retryCounts,
+  } = useMemberTableCounts({
+    active,
+    benchmarkId: benchmark.benchmarkId,
     devUserId,
-    benchmark.benchmarkId,
-    visibleTaskIds,
-    active && fromZero && visibleTaskIds.length > 0,
+    fromZero,
+    readinessPending,
+    saved,
     savedKey,
-    !hasCachedUnrunnable,
-  );
-  // Warm visible-page ready v1 task display projections in Zero while Tasks is shown.
-  useZeroCustomMemberDocuments(
-    benchmark.benchmarkId,
     visibleTaskIds,
-    active && fromZero && visibleTaskIds.length > 0,
-  );
-  const countsAccessError = fromZero && memberCounts.error && accessFailure(memberCounts.error)
-    ? memberCounts.error
-    : null;
-  const countsNonAccessFailed = fromZero && memberCounts.error !== null && !countsAccessError;
-  useEffect(() => {
-    if (countsNonAccessFailed) onCountsFallback?.();
-  }, [countsNonAccessFailed, onCountsFallback]);
-  if (
-    fromZero &&
-    memberCounts.data !== undefined &&
-    !memberCounts.isPlaceholderData &&
-    memberCounts.data.unrunnableTaskIds !== null &&
-    (unrunnableState?.key !== unrunnableKey ||
-      unrunnableState.ids !== memberCounts.data.unrunnableTaskIds)
-  ) {
-    setUnrunnableState({ key: unrunnableKey, ids: memberCounts.data.unrunnableTaskIds });
-  }
-  const countsById = fromZero ? memberCounts.data?.items : undefined;
-  const resolvedUnrunnableIds =
-    memberCounts.data?.unrunnableTaskIds ?? (hasCachedUnrunnable ? unrunnableState.ids : null);
-  const countsReady =
-    !fromZero ||
-    visibleTaskIds.length === 0 ||
-    (memberCounts.data !== undefined &&
-      !memberCounts.isPlaceholderData &&
-      resolvedUnrunnableIds !== null);
-  const [countedMembership, setCountedMembership] = useState<ReadonlySet<string>>(() => new Set());
-  if (fromZero && memberCounts.data !== undefined && !memberCounts.isPlaceholderData && resolvedUnrunnableIds !== null) {
-    const matchesSaved = saved.length === countedMembership.size && saved.every((id) => countedMembership.has(id));
-    if (!matchesSaved) setCountedMembership(new Set(saved));
-  }
-  const pageRows = visibleTaskIds.flatMap((id, offset) => {
-    const member = byId.get(id);
-    if (!member) return [];
-    const fact = countsById?.get(id);
-    const task: CorpusTask = fact
-      ? {
-          ...member.task,
-          ...(fact.runReadiness !== undefined ? { runReadiness: fact.runReadiness } : {}),
-          ...(fact.sourceBenchmark !== undefined ? { sourceBenchmark: fact.sourceBenchmark } : {}),
-          ...(fact.forkOrigin !== undefined ? { forkOrigin: fact.forkOrigin } : {}),
-        }
-      : member.task;
-    return [
-      {
-        task,
-        runCount: fact ? fact.runCount : member.runCount,
-        gradedTrialCount: fact ? fact.gradedTrialCount : member.gradedTrialCount,
-        canRun: fact ? fact.canRun : member.canRun === true,
-        index: pageStart + offset,
-      },
-    ];
+    pageStart,
+    byId,
+    onCountsFallback,
   });
   const gradedTaskIds = pageRows
     .filter((row) => (row.gradedTrialCount ?? 0) > 0)
@@ -931,7 +881,7 @@ function MemberTable({
   }
 
   if (countsAccessError) {
-    return <LoadError error={countsAccessError} onRetry={() => void memberCounts.refetch()} />;
+    return <LoadError error={countsAccessError} onRetry={retryCounts} />;
   }
 
   if (members.length === 0 && !launching) {
@@ -950,11 +900,9 @@ function MemberTable({
     );
   }
 
-  const unrunnableSet = new Set(fromZero ? (resolvedUnrunnableIds ?? []) : []);
   // A blocked or not-yet-counted Zero member cannot run, so header select-all and launches exclude them.
   const runnableIds = order.filter((id) => {
-    if (fromZero && (memberCounts.data === undefined || (!countsReady && !countedMembership.has(id)))) return false;
-    if (unrunnableSet.has(id)) return false;
+    if (!isMemberReadinessKnown(id)) return false;
     const row = byId.get(id);
     return !row || isSelectable(row.task);
   });
@@ -1090,7 +1038,7 @@ function MemberTable({
                   // Uncounted Zero rows and over-cap unpicked rows stay disabled until readiness settles.
                   isDisabled: (id) =>
                     !selected.has(id) &&
-                    ((fromZero && (!countsReady || !countsById?.has(id))) ||
+                    (isRowSelectionBlocked(id) ||
                       (launchIds.length >= MAX_SUBSET_TASKS &&
                         launchIds.length + 1 < order.length)),
                   onToggle: toggle,

@@ -1057,7 +1057,7 @@ async def member_counts(
     benchmark_id: UUID,
     task_ids: Sequence[UUID],
     *,
-    include_unrunnable: bool = True,
+    include_unrunnable: bool = False,
 ) -> tuple[dict[UUID, MemberCountRow], list[UUID] | None]:
     """Viewer-scoped counts, `runnable_to` grant, and readiness for named members,
     plus optional benchmark-wide unrunnable ids when `include_unrunnable` is set."""

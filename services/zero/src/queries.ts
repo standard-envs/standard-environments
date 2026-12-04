@@ -150,7 +150,7 @@ export const pipelineRunsArgs = z.strictObject({limit: z.int().positive(), start
 // campaign with the key it held at that commit, never later rows under an earlier key. The endpoint's ids filtered rows of this same
 // replica, and an open view was asked again only every 5 s.
 /** Page-size maximum matching `ApiSettings.max_page_size` (`settings.py`). */
-const MAX_MEMBER_PAGE_SIZE = 500;
+export const MAX_MEMBER_PAGE_SIZE = 500;
 /** One canonical benchmark's members: keyset by ordinal, REST's filters in the query. */
 const canonicalTaskArgs = z.object({
   datasetId: lowerUuid,
