@@ -504,9 +504,8 @@ async def list_agent_roster(
     credential_ids: frozenset[UUID] = frozenset(),
     credentials: Sequence[UserCredential] | None = None,
 ) -> list[AgentRosterRead]:
-    """`only` is one agent at `harness_version`; `plugin_picks` adds what a plugin run
-    admits; models are read for the preferred choice and `credential_ids`; `credentials`
-    is a vault the caller already read."""
+    """`only` is one agent at `harness_version`; `plugin_picks` adds plugin picks;
+    models load for the preferred and `credential_ids`; `credentials` is pre-read."""
     harness_registry = harness_registry or HarnessRegistryView.unavailable(
         "retained harness registry not supplied"
     )
