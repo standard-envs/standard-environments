@@ -25,7 +25,8 @@ def _user(role: Role, *, active: bool = True) -> User:
 
 
 class _Session:
-    """The inserts a contributor provision attempts, and the user a role change loads."""
+    """The inserts a contributor provision attempts, and the user a role
+    change loads."""
 
     def __init__(
         self,
