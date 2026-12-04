@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from typing import Any
+from unittest.mock import Mock
 from uuid import UUID, uuid4
 
 import pytest
@@ -75,3 +76,11 @@ async def test_keyed_scalars_of_the_wrong_entity_fail() -> None:
 
     with pytest.raises(AssertionError):
         await session.scalars(sa.select(Campaign))
+
+
+async def test_keyed_scalars_accept_matching_entities() -> None:
+    """A keyed `scalars` read returns matching entities in their queued order."""
+    first, second = Mock(spec=Campaign), Mock(spec=Campaign)
+    session = Reads({("Campaign",): [[first, second]]})
+
+    assert list(await session.scalars(sa.select(Campaign))) == [first, second]
