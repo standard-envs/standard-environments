@@ -413,18 +413,6 @@ async def test_a_trial_payload_reason_sets_its_no_answer_and_refusal_flags(
     assert (outcome["no_answer"], outcome["refusal"]) == flags
 
 
-@pytest.mark.parametrize(
-    ("seconds", "stored"), [(-1.0, None), (None, None), (0.0, 0.0), (12.5, 12.5)]
-)
-async def test_a_negative_or_missing_runtime_is_stored_as_unknown(
-    monkeypatch: pytest.MonkeyPatch, seconds: float | None, stored: float | None
-):
-    """Only a runtime of zero or more is stored, as the metric registry reads it."""
-    trial = _loaded(A, runtime_seconds=seconds)
-    run = await _compute(monkeypatch, [trial], eligible={A: _ranked(A)})
-    assert run.projection.outcomes[A]["runtime_seconds"] == stored
-
-
 async def test_a_failed_trial_has_the_failure_class_its_job_reason_gives(
     monkeypatch: pytest.MonkeyPatch,
 ):

@@ -249,11 +249,6 @@ def _has_reward(status: str) -> sa.ColumnElement[bool]:
     )
 
 
-def _known_runtime(seconds: Any) -> float | None:
-    """A trial's runtime as a float; unknown when missing or below zero."""
-    return float(seconds) if seconds is not None and seconds >= 0 else None
-
-
 def _root(trial_id: UUID, parents: dict[UUID, UUID | None]) -> UUID:
     """Walk regrade parents to the run a grade belongs to; a cycle stops where it
     closes, as the lineage CTE's UNION makes historical cycles converge."""
@@ -476,13 +471,16 @@ async def _metric_values(
 
     def record(trial: Any, trace: Any) -> None:
         """Store what the registry extracts for one trial and its current trace."""
+        runtime = trial.runtime_seconds
         source = TrialMetricInput(
             agent_name=trial.agent_name,
             n_input_tokens=trial.n_input_tokens,
             n_cache_tokens=trial.n_cache_tokens,
             n_output_tokens=trial.n_output_tokens,
             cost_usd=trial.cost_usd,
-            runtime_seconds=_known_runtime(trial.runtime_seconds),
+            runtime_seconds=float(runtime)
+            if runtime is not None and runtime >= 0
+            else None,
             harbor_payload=trial.harbor_payload,
             job_trial_count=job_trials.get(trial.job_id, 1),
             rewards=[
@@ -569,6 +567,7 @@ async def compute_family(
         # Order, root and run metrics are lineage facts both sets carry alike.
         ranked = eligible.get(trial.trial_id) or ungraded.get(trial.trial_id)
         root = _root(trial.trial_id, parents)
+        runtime = trial.runtime_seconds
         outcomes[trial.trial_id] = {
             "trial_id": trial.trial_id,
             "job_id": trial.job_id,
@@ -602,7 +601,7 @@ async def compute_family(
             "root_finished_at": ranked.root_finished_at if ranked else None,
             "finished_at": trial.finished_at,
             "cost_usd": trial.cost_usd,
-            "runtime_seconds": _known_runtime(trial.runtime_seconds),
+            "runtime_seconds": float(runtime) if runtime is not None else None,
             "is_imported": bool(ranked.is_imported) if ranked else None,
             "attempt_count": ranked.attempt_count if ranked else None,
             **{

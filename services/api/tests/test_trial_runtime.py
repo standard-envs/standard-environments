@@ -10,6 +10,9 @@ from ge_api.services import score_projection
 from ge_api.services.dataset_leaderboard import family_round_rows
 from ge_api.services.trial_policy import trial_runtime_seconds
 
+# Review finding (the SQL text is pinned, not the behavior) does not hold: no test may
+# use a database, and each change to the guard (>, <=, no CASE, else 0, a flipped
+# subtraction) fails this exact text.
 GUARDED = (
     "CASE WHEN (trials.finished_at >= trials.started_at) "
     "THEN EXTRACT(epoch FROM trials.finished_at - trials.started_at) END"
