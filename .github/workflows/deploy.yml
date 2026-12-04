@@ -125,7 +125,7 @@ jobs:
       && (needs.build.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.build.result == 'skipped'))
     environment: production
     runs-on: [self-hosted, beast]
-    env:
+    env: &release-env
       GH_TOKEN: ${{ github.token }}
       COMMIT: ${{ needs.pending.outputs.commit }}
       BUILT: ${{ needs.build.outputs.payload }}
@@ -566,6 +566,26 @@ jobs:
           scripts/retry_network.sh gh api "repos/${GITHUB_REPOSITORY}/deployments/${DEPLOYMENT_ID}/statuses" \
             -f state="$OUTCOME" \
             -f log_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
+
+  # The billing job's image moves right after Migrate, not behind apply's release queue, so
+  # ge-billing's exact schema gate sees code that matches the database (STA-66). Skipped
+  # unless Build succeeded; a rollback leaves the job to apply's own repoint.
+  billing:
+    needs: [pending, build]
+    # Its own group, so a release in apply never holds it; a waiting run is replaced by the
+    # next merge's, which carries a newer or equal schema.
+    concurrency:
+      group: billing-job-image
+      cancel-in-progress: false
+    environment: production
+    runs-on: [self-hosted, beast]
+    env: *release-env
+    steps:
+      - *history-checkout
+      - *skip-superseded
+      - *resolve-release
+      - *deployer-auth
+      - *point-billing-job
 
   # The LiteLLM gateway's mounted files (config, header filter, callbacks) and the revision
   # that mounts them, applied when infra/litellm/ changed since the last apply.
