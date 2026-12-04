@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-284-trace-group-followup"
+  at: "2026-12-04T22:03:04.816330Z"
+  kind: reread
+  status: pass
+  method: "Read the trace_folder and trace_folders kind rows and the streamChanges admission section (readable_subjects once at subscribe, refresh_privileged_subjects re-checking only operator and owner membership) against live_changes.LIVE_KINDS and notify_trace_folder; did not reread the note's other kinds or sections."
+  details: "No note change: live_changes.py gains two review-note comments restating the note's subscribe-time admission and its statement that no group add or status move sends trace_folder yet."
