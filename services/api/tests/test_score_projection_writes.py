@@ -208,8 +208,8 @@ FAMILY = "trial_outcomes.task_org = 'acme' AND trial_outcomes.task_name = 'task'
 async def test_the_digest_read_and_each_delete_reach_only_the_family_and_its_jobs(
     monkeypatch, jobs
 ):
-    """The read and every delete are held to the family and, when jobs are named, to
-    those jobs: the stored-row subqueries, the outcomes and the job rows alike."""
+    """The read and each delete reach only the family and, when jobs are named, those
+    jobs; the job delete still spares the jobs the projection keeps."""
 
     def scoped(table: str) -> str:
         """The job predicate on *table*, empty when no jobs are named."""
@@ -224,7 +224,9 @@ async def test_the_digest_read_and_each_delete_reach_only_the_family_and_its_job
         TrialOutcome: f"({family} OR trial_outcomes.trial_id = ANY ([A, B]))",
         JobOutcome: (
             "DELETE FROM job_outcomes WHERE job_outcomes.task_org = 'acme' "
-            "AND job_outcomes.task_name = 'task'" + scoped("job_outcomes")
+            "AND job_outcomes.task_name = 'task'"
+            + scoped("job_outcomes")
+            + " AND job_outcomes.job_id != ALL ([D])"
         ),
     }
     for model, clause in expected.items():
@@ -371,16 +373,20 @@ async def _written_sql(model: Any) -> str:
 
 @pytest.mark.parametrize("model", WRITTEN, ids=lambda model: model.__tablename__)
 async def test_a_write_inserts_only_rows_the_table_does_not_hold_unchanged(model):
-    """The insert selects only the rows with no stored twin: each key equal, each other
-    column the same by `IS NOT DISTINCT FROM`, which also matches two NULLs."""
+    """The insert keeps only rows with no stored twin: each key `=` and each other
+    column `IS NOT DISTINCT FROM` (NULLs match), all joined by `AND`."""
     table = model.__tablename__
-    keys, fields = _keys_and_fields(model)
+    keys, _ = _keys_and_fields(model)
     sql = await _written_sql(model)
-    assert f"WHERE NOT (EXISTS (SELECT 1 FROM {table} WHERE {table}." in sql
-    for key in keys:
-        assert f"{table}.{key} = anon_1.{key}" in sql, key
-    for field in fields:
-        assert f"{table}.{field} IS NOT DISTINCT FROM anon_1.{field}" in sql, field
+    same = [
+        f"{table}.{c.name} = anon_1.{c.name}"
+        if c.name in keys
+        else f"{table}.{c.name} IS NOT DISTINCT FROM anon_1.{c.name}"
+        for c in model.__table__.columns
+        if c.name != "projected_at"
+    ]
+    twin = f"EXISTS (SELECT 1 FROM {table} WHERE {' AND '.join(same)})"
+    assert f"WHERE NOT ({twin}) ON CONFLICT" in sql
 
 
 @pytest.mark.parametrize("model", WRITTEN, ids=lambda model: model.__tablename__)
@@ -462,13 +468,12 @@ async def test_a_lineage_read_unions_every_kind_of_link_once(link):
 
 
 async def test_a_lineage_read_joins_its_links_by_union_and_no_other_way():
-    """Each pair of links is joined by one plain `UNION`, so a link cannot be added or
-    joined by `UNION ALL` without a row in `LINKS`."""
+    """The query is the `LINKS` branches joined by plain `UNION` and nothing else, so no
+    `UNION ALL`, `EXCEPT` or extra branch passes."""
     session = _linking([[]])
     await score_projection.lineage_jobs(session, [A])
     query = " ".join(session.scalars.await_args.args[0].text.split())
-    assert query.count(" UNION SELECT ") == len(LINKS) - 1
-    assert query.count("UNION") == len(LINKS) - 1
+    assert sorted(query.split(" UNION ")) == sorted(LINKS.values())
 
 
 async def test_a_lineage_is_walked_until_no_new_job_is_found():
@@ -555,6 +560,7 @@ async def test_advancing_moves_the_newest_unmoved_outcome_of_each_job_in_the_fam
     await score_projection._advance_projection_maxima(session, "acme", "t", {A: NOON})
     sql = " ".join(str(session.execute.await_args.args[0]).split())
     for clause in (
+        "SELECT DISTINCT ON (o.job_id) o.trial_id, o.projected_at, p.maximum",
         "unnest(CAST(:jobs AS uuid[])) AS job_id, "
         "unnest(CAST(:maxima AS timestamptz[])) AS maximum",
         "FROM trial_outcomes o JOIN previous p ON p.job_id = o.job_id "
@@ -627,15 +633,14 @@ async def test_changes_project_each_family_in_key_order_and_lineage_scope(monkey
     ]
 
 
-@pytest.mark.parametrize("order", ["job first", "job last"])
-async def test_a_change_naming_no_job_projects_the_whole_family(monkeypatch, order):
-    """A change with no job takes the whole family, whichever order the family's
-    other changes come in, and no lineage is walked."""
-    changes = [("org", "a", A), ("org", "a", None), ("org", "a", C)]
+@pytest.mark.parametrize("at", [0, 1, 2], ids=["first", "middle", "last"])
+async def test_a_change_naming_no_job_projects_the_whole_family(monkeypatch, at):
+    """A change with no job takes the whole family wherever it falls among the family's
+    other changes, and no lineage is walked."""
+    changes: list[tuple[str, str, UUID | None]] = [("org", "a", A), ("org", "a", C)]
+    changes.insert(at, ("org", "a", None))
     log = _changes(monkeypatch, {})
-    await score_projection.project_changes(
-        _db(), changes if order == "job first" else changes[::-1]
-    )
+    await score_projection.project_changes(_db(), changes)
     assert log == [
         ("lock", [("org", "a")]),
         ("maxima", "org", "a", None),
@@ -804,18 +809,30 @@ ROWS = [
 ]
 #: The canonical members of every queued family are locked before any skip is tried.
 LOCKED = ("lock_canonical_members", (), {"families": {("acme", "a"), ("acme", "b")}})
+#: The savepoint the skip's steps run inside, logged when it opens.
+SAVEPOINT: tuple[str, tuple[Any, ...], dict[str, Any]] = ("begin_nested", (), {})
 
 
 def _skip(
     monkeypatch: pytest.MonkeyPatch,
     skipped: set[Any],
     *,
+    session: Any = None,
     owners: Any = OWNERS,
     fail: dict[str, Exception] | None = None,
 ) -> list[Any]:
     """Stand in for every step a skip takes and log each as (name, args, kwargs) in
-    order; a step named in *fail* raises its error after it logs."""
+    order, with *session*'s savepoint opening; a step in *fail* raises after it logs."""
     log: list[Any] = []
+    if session is not None:
+        opens = session.begin_nested.side_effect
+
+        def traced() -> Any:
+            """Log the savepoint opening, then open it."""
+            log.append(SAVEPOINT)
+            return opens()
+
+        session.begin_nested.side_effect = traced
 
     def step(name: str, result: Any = None, *, adds: bool = True) -> Any:
         """A stand-in step that logs itself, raises its failure, or gives *result*;
@@ -859,14 +876,15 @@ def _skip(
 
 
 async def test_a_skip_dequeues_and_marks_only_the_skipped_families(monkeypatch):
-    """Every queued family's canonical members are locked, then the skipped families'
-    rows are dequeued, marked, given totals and recounted, and the others returned."""
-    log = _skip(monkeypatch, SKIPPED)
+    """Every queued family's canonical members are locked, the savepoint opens, then
+    the skipped families' rows are dequeued, marked, totalled and recounted."""
     session = _db()
+    log = _skip(monkeypatch, SKIPPED, session=session)
     assert await score_projection.skip_unscored(session, ROWS) == [ROWS[2]]
     assert len(session.savepoints) == 1
     assert log == [
         LOCKED,
+        SAVEPOINT,
         ("_dequeue", ([1, 2],), {}),
         ("mark_round_registry", (SKIPPED,), {}),
         ("mark_family_boards", (SKIPPED,), {}),
