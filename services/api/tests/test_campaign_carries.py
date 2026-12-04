@@ -92,6 +92,10 @@ def conditions(where: Any) -> list[str]:
 def lost_unless() -> list[str]:
     """The conditions of the AND that is `lost_carries`' one NOT body, inside any
     parentheses: a carry missing any is lost, so an OR there fails."""
+    # Review finding shown invalid: finding an AND anywhere under the NOT, as
+    # `visitors.iterate` would, accepts `~or_(counted, and_(...))`, where a counted
+    # carry is never lost. The AND directly under the NOT is the behavior under
+    # test, and parentheses SQLAlchemy adds stay a `Grouping`, which this unwraps.
     (negated,) = (
         c for c in lost_carries().whereclause.clauses if c.operator is operators.inv
     )
