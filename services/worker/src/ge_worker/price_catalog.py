@@ -1,5 +1,5 @@
-"""Sync public GCP SKU prices from the Catalog API into `compute_prices`, isolated
-under `source='catalog'` so they never override `bill_export` rows."""
+"""Sync public GCP SKU prices from the Catalog API into `compute_prices` as
+`source='catalog'` rows, which estimates prefer over `bill_export` rows."""
 
 from __future__ import annotations
 
