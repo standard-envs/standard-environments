@@ -148,6 +148,8 @@ def test_dashboard_adapter_uses_fixed_upstream_and_maps_failures(
     )
     connection.close.assert_called_once_with()
     assert result["status"] == (502 if outcome == "unavailable" else 202)
+    if outcome == "unavailable":
+        assert result["error"] == "write_outcome_unknown"
     assert result["headers"] == (
         {}
         if outcome == "unavailable"
@@ -340,10 +342,14 @@ async def test_blocked_send_retains_one_chunk_for_reconnect() -> None:
     task = asyncio.create_task(
         launcher._send_output(Mock(spec=ClientConnection, send=send), terminal, pending)
     )
-    await sending.wait()
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
+    try:
+        await asyncio.wait_for(sending.wait(), timeout=0.2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
     terminal.read.assert_awaited_once()
     assert pending == ["retained output"]
 

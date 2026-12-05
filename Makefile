@@ -2,7 +2,7 @@
 #
 # `check` runs Python, Vitest and the production web build. Pre-push selects focused
 # PR surfaces; it runs no repository-wide suite and refuses GE_PRE_PUSH_FULL set to anything but 0.
-.PHONY: contracts-policy contracts-okf contracts-terraform contracts-locks contracts-openapi contracts-temp contracts-schema check check-py check-full contracts install-hooks test test-py test-api test-worker test-orchestrator test-cli test-criteria test-adapter-apex test-okf test-okf-live test-web coverage coverage-py coverage-web coverage-zero coverage-map build-web test-docker test-apex test-gcs lint lint-py type-py lint-web fmt services/zero/node_modules
+.PHONY: contracts-policy contracts-okf contracts-terraform contracts-locks contracts-openapi contracts-temp contracts-schema check check-py check-full contracts install-hooks test test-py test-api test-worker test-orchestrator test-cli test-trace-studio-local test-criteria test-adapter-apex test-okf test-okf-live test-web coverage coverage-py coverage-web coverage-zero coverage-map build-web test-docker test-apex test-gcs lint lint-py type-py lint-web fmt services/zero/node_modules
 
 check: lint test build-web
 
@@ -179,6 +179,10 @@ test-orchestrator:
 
 test-cli:
 	uv run python scripts/lanes/bounded_suite.py gate cli -- -m "not docker"
+
+test-trace-studio-local:
+	uv run python scripts/lanes/bounded_suite.py gate --suite-lock scripts/trace_studio_spike -- --confcutdir scripts/trace_studio_spike -p no:cacheprovider
+	node --test scripts/trace_studio_spike/test_browser_client.cjs
 
 test-criteria:
 	uv run python scripts/lanes/bounded_suite.py gate packages/ge-criteria -- -m "not docker"

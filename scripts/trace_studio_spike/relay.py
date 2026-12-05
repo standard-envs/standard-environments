@@ -21,11 +21,16 @@ from scripts.trace_studio_spike.browser_origins import validate_browser_origins
 
 # The loopback fixture loads both modules together, and the launcher owns the PTY
 # size format.
-from scripts.trace_studio_spike.launcher import valid_terminal_dimension
+from scripts.trace_studio_spike.launcher import (
+    READ_ONLY_DASHBOARD_METHODS,
+    WRITE_OUTCOME_UNKNOWN_CODE,
+    valid_terminal_dimension,
+)
 
 TICKET_SECONDS = 60
 COOKIE_SECONDS = 300
 COOKIE_NAME = "trace_dashboard"
+_WRITE_OUTCOME_UNKNOWN = "Dashboard write outcome unknown. Do not retry."
 HOP_HEADERS = {
     "connection",
     "keep-alive",
@@ -58,6 +63,16 @@ class _Authority:
     expires: float
 
 
+@dataclass(slots=True)
+class _DashboardDispatch:
+    """Track authorization and whether one dashboard write may have left relay."""
+
+    binding: Binding
+    expires: float | None
+    mutating: bool
+    started: bool = False
+
+
 class LocalRelay:
     """Own disposable authority and active connections for one local session."""
 
@@ -79,6 +94,7 @@ class LocalRelay:
         self._launcher: WebSocket | None = None
         self._sockets: set[WebSocket] = set()
         self._pending: dict[str, asyncio.Future[dict]] = {}
+        self._dispatches: dict[str, _DashboardDispatch] = {}
         self._launcher_send = asyncio.Lock()
         self._browser_send = asyncio.Lock()
         self.launcher_connected = asyncio.Event()
@@ -161,26 +177,60 @@ class LocalRelay:
                 pending = self._pending.get(message["id"])
                 if pending is None or pending.done():
                     raise HTTPException(503, "Launcher unavailable")
+                dispatch = self._dispatches[message["id"]]
+                if not self.current(dispatch.binding):
+                    raise HTTPException(403, "Session unavailable")
+                if (
+                    dispatch.expires is not None
+                    and dispatch.expires <= time.monotonic()
+                ):
+                    raise HTTPException(403, "Dashboard authorization required")
+                dispatch.started = True
             try:
                 await self._launcher.send_json(message)
             except (RuntimeError, WebSocketDisconnect) as error:
                 raise HTTPException(503, "Launcher unavailable") from error
 
-    async def dashboard(self, message: dict, binding: Binding) -> dict:
+    async def dashboard(
+        self, message: dict, binding: Binding, *, expires: float | None = None
+    ) -> dict:
         """Wait on one correlated launcher response without recurring reads."""
         if not self.current(binding):
             raise HTTPException(403, "Session unavailable")
         request_id = secrets.token_urlsafe(18)
         future = asyncio.get_running_loop().create_future()
         self._pending[request_id] = future
+        dispatch = _DashboardDispatch(
+            binding, expires, message.get("method") not in READ_ONLY_DASHBOARD_METHODS
+        )
+        self._dispatches[request_id] = dispatch
         try:
-            await self._send({"type": "dashboard_request", "id": request_id, **message})
-            response = await future
-            if not self.current(binding):
-                raise HTTPException(403, "Session unavailable")
+            try:
+                remaining = None if expires is None else expires - time.monotonic()
+                async with asyncio.timeout(remaining):
+                    await self._send(
+                        {"type": "dashboard_request", "id": request_id, **message}
+                    )
+                    response = await future
+                    if not self.current(binding):
+                        raise HTTPException(403, "Session unavailable")
+            except (HTTPException, TimeoutError) as error:
+                if dispatch.mutating and dispatch.started:
+                    raise HTTPException(502, _WRITE_OUTCOME_UNKNOWN) from error
+                if isinstance(error, TimeoutError):
+                    raise HTTPException(
+                        403, "Dashboard authorization required"
+                    ) from error
+                raise
+            if (
+                dispatch.mutating
+                and response.get("error") == WRITE_OUTCOME_UNKNOWN_CODE
+            ):
+                raise HTTPException(502, _WRITE_OUTCOME_UNKNOWN)
             return response
         finally:
             self._pending.pop(request_id, None)
+            self._dispatches.pop(request_id, None)
             if not future.done():
                 future.cancel()
             elif not future.cancelled():
@@ -298,7 +348,13 @@ def create_relay(relay: LocalRelay) -> FastAPI:
     async def launcher(socket: WebSocket, session_id: str, generation: int) -> None:
         """Authenticate the trusted launcher before pairing any session bytes."""
         binding = Binding(relay.binding.user_id, session_id, generation)
-        if not relay.current(binding):
+        port = urlsplit(relay.relay_origin).port or 80
+        host = "127.0.0.1" + (f":{port}" if port != 80 else "")
+        if (
+            socket.headers.getlist("host") != [host]
+            or socket.headers.getlist("origin")
+            or not relay.current(binding)
+        ):
             await socket.close(code=4403)
             return
         await socket.accept()
@@ -408,7 +464,7 @@ def create_relay(relay: LocalRelay) -> FastAPI:
         if origin and origin != relay.relay_origin:
             raise HTTPException(403, "Origin refused")
         if (
-            request.method not in {"GET", "HEAD", "OPTIONS"}
+            request.method not in READ_ONLY_DASHBOARD_METHODS
             and origin != relay.relay_origin
         ):
             raise HTTPException(403, "Origin required")
@@ -423,22 +479,23 @@ def create_relay(relay: LocalRelay) -> FastAPI:
             upstream_path += "?" + request.url.query
         try:
             async with asyncio.timeout(authority.expires - time.monotonic()):
-                result = await relay.dashboard(
-                    {
-                        "method": request.method,
-                        "path": upstream_path,
-                        "headers": {
-                            key: value
-                            for key, value in request.headers.items()
-                            if key.lower()
-                            not in HOP_HEADERS | {"cookie", "authorization"}
-                        },
-                        "body": base64.b64encode(await request.body()).decode("ascii"),
-                    },
-                    binding,
-                )
+                body = await request.body()
         except TimeoutError as error:
             raise HTTPException(403, "Dashboard authorization required") from error
+        result = await relay.dashboard(
+            {
+                "method": request.method,
+                "path": upstream_path,
+                "headers": {
+                    key: value
+                    for key, value in request.headers.items()
+                    if key.lower() not in HOP_HEADERS | {"cookie", "authorization"}
+                },
+                "body": base64.b64encode(body).decode("ascii"),
+            },
+            binding,
+            expires=authority.expires,
+        )
         try:
             status = result["status"]
             headers = result["headers"]
@@ -469,7 +526,12 @@ def create_relay(relay: LocalRelay) -> FastAPI:
                 }
             }
         except (KeyError, TypeError, ValueError, binascii.Error) as error:
-            raise HTTPException(502, "Invalid dashboard response") from error
+            detail = (
+                "Invalid dashboard response"
+                if request.method in READ_ONLY_DASHBOARD_METHODS
+                else _WRITE_OUTCOME_UNKNOWN
+            )
+            raise HTTPException(502, detail) from error
         headers["Content-Security-Policy"] = (
             "default-src 'self'; script-src 'self'; style-src 'self'; "
             f"frame-ancestors {relay.app_origin}; base-uri 'self'; object-src 'none'; "

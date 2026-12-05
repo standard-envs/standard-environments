@@ -1,0 +1,35 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/agent4"
+  at: "2026-12-04T22:55:34.117128Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against the staged-input policy, relay admission and teardown. Ran the mocked spike suite and walked the isolated Chromium dashboard."
+  details: "Trusted installed assets survive restarts outside runtime scratch. Exact launcher authority, dispatch deadline, write outcome, and owned cleanup checked."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/agent4"
+  at: "2026-12-04T22:55:35.632825Z"
+  kind: reread
+  status: pass
+  method: "Read the bounded-runner contract against Makefile and ran the new local target on a single lane."
+  details: "The isolated fixture has a supported mocked Python and Node target separate from manual browser verification."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/agent4"
+  at: "2026-12-04T23:58:52.493679Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against the file-link denial and generated profile. The mocked profile cases passed, and the actual compiled sandbox could still read the selected installed inputs."
+  details: "The local policy explicitly denies hard-link creation and preserves exact trusted directory metadata grants."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/agent4"
+  at: "2026-12-05T01:31:41.284695Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against the trusted-path checks and shared dashboard outcome code. Checked mocked refusal, dispatch and wire behavior, then opened the selected installed files through the macOS wrapper."
+  details: "The wrapper rejects multi-link startup files, and both sides use one wire code for an unconfirmed write. An absent launcher returns 503 before dispatch."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/agent4"
+  at: "2026-12-05T03:22:30.534303Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against the stdlib-only preflight and disabled site initialization. The wrapper-boundary regression was red before the change, and the actual macOS wrapper opened all selected files."
+  details: "Both preflight commands run with isolated Python and no site initialization; the fixture continues to validate its selected paths using the same standard-library implementation."

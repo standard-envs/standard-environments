@@ -7,18 +7,20 @@ cookie belongs to the relay hostname. TTS reads synthetic in-memory state and
 retains its original Host, Origin and review-token checks. The adapter scopes
 the dashboard's asset URLs to the session path.
 
-Create a dedicated directory beneath `~/.cache/ge-trace-studio/` for `SCRATCH`.
-Stage the installed TTS source at `SCRATCH/tts/trace_to_skill` and the locally
-installed xterm assets at `SCRATCH/assets/xterm.js` and
-`SCRATCH/assets/xterm.css`. Use an existing repository virtual environment
-and its Python runtime directory. Run from the worktree.
+Create a dedicated runtime directory beneath `~/.cache/ge-trace-studio/` for
+`SCRATCH`. Point `TRUSTED_TTS_ROOT` at a trusted installation containing the
+`trace_to_skill` package. Point `TRUSTED_XTERM_JS` and `TRUSTED_XTERM_CSS` at
+trusted installed xterm assets. Keep both installations outside the scratch
+tree. Use xterm files and TTS package files with a single hard link each.
+The TTS package must be a real directory with no symlinks. Run from the
+worktree with a trusted repository virtual environment and its Python runtime.
+Preflight runs with Python site initialization disabled before the sandbox starts.
 
 ```sh
 scripts/trace_studio_spike/run-isolated.sh "$SCRATCH" "$VENV" "$PYTHON_RUNTIME" \
-  "$SCRATCH/tts" "$VENV/bin/python" \
+  "$TRUSTED_TTS_ROOT" "$TRUSTED_XTERM_JS" "$TRUSTED_XTERM_CSS" "$VENV/bin/python" \
   -m scripts.trace_studio_spike.local \
-  --scratch "$SCRATCH" --xterm-js "$SCRATCH/assets/xterm.js" \
-  --xterm-css "$SCRATCH/assets/xterm.css"
+  --scratch "$SCRATCH" --xterm-js "$TRUSTED_XTERM_JS" --xterm-css "$TRUSTED_XTERM_CSS"
 ```
 
 Open the printed loopback URL in a disposable Chromium profile and use
@@ -39,25 +41,15 @@ The process environment contains synthetic fixture settings. The terminal uses
 its own temporary directory inside its scratch HOME.
 The launcher and shell use the standard Homebrew and system bin directories
 on Apple Silicon and Intel Macs.
-The fixture reads the xterm and dashboard assets at startup. Restart it to pick
-up changes to the staged assets.
-To run browser automation inside the sandbox, stage its browser binary and
-libraries inside scratch.
+The fixture reads xterm and dashboard assets from the trusted installations at
+startup. The terminal writes runtime files only inside `SCRATCH`.
 
-Run the transport authorization and fixture lifecycle tests under the same profile.
+Run the mocked Python and Node regressions without starting the fixture.
 
 ```sh
-scripts/trace_studio_spike/run-isolated.sh "$SCRATCH" "$VENV" "$PYTHON_RUNTIME" \
-  "$SCRATCH/tts" "$VENV/bin/python" \
-  -m pytest --noconftest --confcutdir "$PWD" -p no:cacheprovider -q \
-  scripts/trace_studio_spike/test_relay.py \
-  scripts/trace_studio_spike/test_launcher_transport.py \
-  scripts/trace_studio_spike/test_local_lifecycle.py \
-  scripts/trace_studio_spike/test_dashboard_fixture.py
+make test-trace-studio-local
 ```
 
-Run the browser client regressions with mocked browser APIs.
-
-```sh
-node --test scripts/trace_studio_spike/test_browser_client.cjs
-```
+For a manual browser check, start the macOS fixture and use a disposable
+Chromium profile. Connect, refresh the dashboard, and verify that a scoped
+dashboard request succeeds while the terminal stays attached.

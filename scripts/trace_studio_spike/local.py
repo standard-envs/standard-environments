@@ -29,6 +29,7 @@ from scripts.trace_studio_spike.relay import (
     create_page_app,
     create_relay,
 )
+from scripts.trace_studio_spike.trusted_inputs import _trusted_path
 
 LOCAL_TOOL_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 
@@ -40,6 +41,15 @@ class LocalServer(uvicorn.Server):
         """Serve the app without request or terminal logging."""
         super().__init__(uvicorn.Config(app, access_log=False, log_level="warning"))
         self.ready = asyncio.Event()
+
+    async def _wait_tasks_to_complete(self) -> None:
+        """Cancel and join owned requests before Uvicorn shuts down the lifespan."""
+        tasks = tuple(self.server_state.tasks)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        for server in self.servers:
+            await server.wait_closed()
 
     @contextmanager
     def capture_signals(self) -> Iterator[None]:
@@ -119,6 +129,11 @@ async def local_studio(
     scratch: Path, *, xterm_js: Path, xterm_css: Path
 ) -> AsyncIterator[LocalStudio]:
     """Start the local dashboard, relay, browser page and one synthetic shell."""
+    writable_root = Path(
+        os.environ.get("TRACE_SPIKE_SCRATCH_ROOT", str(scratch.parent.resolve()))
+    )
+    xterm_js = _trusted_path(xterm_js, writable_root)
+    xterm_css = _trusted_path(xterm_css, writable_root)
     tmux = shutil.which("tmux", path=LOCAL_TOOL_PATH)
     if tmux is None:
         raise RuntimeError("Install tmux in a standard Homebrew or system directory.")
@@ -226,11 +241,13 @@ async def local_studio(
 
         launcher = asyncio.create_task(launch_terminal())
         ready = asyncio.create_task(relay.launcher_connected.wait())
+        paired = False
         try:
             await asyncio.wait({ready, launcher}, return_when=asyncio.FIRST_COMPLETED)
             if launcher.done():
                 await launcher
                 raise RuntimeError("The local launcher stopped before pairing.")
+            paired = True
             yield LocalStudio(
                 app_origin=app_origin,
                 browser_url=f"{app_origin}/#bootstrap={bootstrap_token}",
@@ -239,12 +256,11 @@ async def local_studio(
                 terminal_stopped=terminal_stopped,
             )
         finally:
-            launcher_attached = relay.launcher_connected.is_set()
             ready.cancel()
             try:
                 await relay.revoke()
             finally:
-                if not launcher_attached:
+                if not paired:
                     launcher.cancel()
                 await asyncio.gather(ready, return_exceptions=True)
                 with contextlib.suppress(asyncio.CancelledError):
