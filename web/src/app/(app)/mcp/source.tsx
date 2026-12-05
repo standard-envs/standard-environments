@@ -53,7 +53,12 @@ export function McpSource({
   initialPath?: string | null;
 }) {
   const { identity } = useIdentity();
+  const [prevInitialPath, setPrevInitialPath] = useState<string | null>(initialPath);
   const [selected, setSelected] = useState<string | null>(initialPath);
+  if (initialPath !== prevInitialPath) {
+    setPrevInitialPath(initialPath);
+    setSelected(initialPath);
+  }
   const [copiedFile, setCopiedFile] = useState(false);
   const [copiedSnippet, setCopiedSnippet] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
@@ -109,7 +114,11 @@ export function McpSource({
       if (kind === "file") setCopiedFile(true);
       else setCopiedSnippet(true);
     } catch {
-      setCopyError("Could not copy. Try again or use Raw / download.");
+      setCopyError(
+        kind === "file"
+          ? "Could not copy. Try again or use Raw / download."
+          : "Could not copy snippet. Select and copy the snippet text manually.",
+      );
     }
   }
 

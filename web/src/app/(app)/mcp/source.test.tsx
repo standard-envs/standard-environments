@@ -72,7 +72,11 @@ it("renders a single source view with Download source, Copy, Raw / download, saf
   expect(screen.getByRole("link", { name: "Upstream ↗" })).toHaveAttribute("href", sampleServer.upstream);
   expect(await screen.findByRole("link", { name: "Raw / download" })).toHaveAttribute(
     "href",
-    expect.stringContaining("/api/ge/mcp-catalog/github-mcp/file?"),
+    `/api/ge/mcp-catalog/github-mcp/file?${new URLSearchParams({
+      path: "README.md",
+      revision: sampleServer.digest,
+      raw: "true",
+    })}`,
   );
   expect(screen.getByRole("link", { name: "Raw / download" })).toHaveClass("border", "bg-panel");
   expect(screen.getByRole("button", { name: "Copy" })).toHaveClass("border", "bg-panel");
@@ -120,15 +124,58 @@ it("syncs selected file paths to ?path= and loads non-default files", /** Verify
   const preview = await screen.findByRole("region", { name: "Preview src/index.ts" });
   expect(preview).toHaveTextContent("export const ok = true;");
   expect(window.location.search).toBe("?path=src%2Findex.ts");
+  expect(screen.getByRole("link", { name: "Raw / download" })).toHaveAttribute(
+    "href",
+    `/api/ge/mcp-catalog/github-mcp/file?${new URLSearchParams({
+      path: "src/index.ts",
+      revision: sampleServer.digest,
+      raw: "true",
+    })}`,
+  );
 });
 
-it("reports clipboard denial when copying fails", /** Verify clipboard rejection displays fallback guidance. */ async () => {
+it("updates the previewed file when initialPath changes via query navigation", /** Verify prop-driven ?path= updates reset the active previewed path cleanly. */ async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(/** Serve metadata, tree, and per-path file contents. */ async (url: string) => {
+      if (url.endsWith("/tree")) return Response.json(sampleTree);
+      if (url.includes("/file?")) {
+        const target = new URL(url, "http://localhost").searchParams.get("path");
+        return new Response(target === "src/index.ts" ? "export const ok = true;\n" : "# GitHub MCP\n");
+      }
+      return Response.json(sampleServer);
+    }),
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { rerender } = render(
+    <QueryClientProvider client={client}>
+      <McpSource slug="github-mcp" initialPath="README.md" />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByRole("region", { name: "Preview README.md" })).toBeVisible();
+  rerender(
+    <QueryClientProvider client={client}>
+      <McpSource slug="github-mcp" initialPath="src/index.ts" />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByRole("region", { name: "Preview src/index.ts" })).toHaveTextContent(
+    "export const ok = true;",
+  );
+});
+
+it("reports distinct clipboard denial guidance for file vs snippet copies", /** Verify snippet copy suggests manual selection while file copy suggests Raw / download. */ async () => {
   const user = userEvent.setup();
-  vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("denied"));
+  vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
   renderSource();
 
   await screen.findByRole("heading", { name: "GitHub" });
   await user.click(screen.getByRole("button", { name: "Copy snippet" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Could not copy snippet. Select and copy the snippet text manually.",
+  );
+
+  await user.click(screen.getByRole("button", { name: "Copy" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Could not copy. Try again or use Raw / download.",
   );
