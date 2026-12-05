@@ -797,6 +797,9 @@ def test_two_rules_in_a_row_are_kept_not_read_as_a_setext_heading():
         ["\\!|a|", "|---|---|", "Title", "---"],
         ["x", "::---|---::", "y", "|---|", "Text", "---"],
         ["x", "|---|---|", "```", "```", "y", "|---|", "Title", "---"],
+        ["\u00a0|", "-|", "Title", "---"],
+        ["a", ":---:", "Title", "---"],
+        ["a", "---:", "Title", "---"],
     ],
 )
 def test_a_rule_under_another_break_a_list_heading_or_a_table_row_is_kept(lines):
@@ -830,11 +833,18 @@ def test_a_delimiter_row_whose_cell_count_differs_from_the_row_above_makes_no_ta
         ra_plan.demoted(lines)
 
 
-def test_a_paragraph_whose_delimiter_row_headed_no_table_starts_none_later():
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ["x", "|---|---|", "y", "|---|", "Title", "---"],
+        ["x|y", ":---:", "z", "|---|", "Title", "---"],
+    ],
+)
+def test_a_paragraph_whose_delimiter_row_headed_no_table_starts_none_later(lines):
     """cmark-gfm starts no table in a paragraph once a delimiter row in it headed none, so a later delimiter row with
     as many cells as the line above is paragraph text too and the `---` under it makes a Setext heading."""
     with pytest.raises(ra_common.Fatal, match="'Title' as a Setext heading"):
-        ra_plan.demoted(["x", "|---|---|", "y", "|---|", "Title", "---"])
+        ra_plan.demoted(lines)
 
 
 @pytest.mark.parametrize(

@@ -131,9 +131,9 @@ ATX_HEADING = re.compile(r"^ {0,3}#{1,6}(?:[ \t]|$)")
 QUOTE = re.compile(r"^ {0,3}> ?")
 #: A thematic break: up to three spaces in, then three or more of one of `-`, `*` or `_`, spaces between allowed.
 THEMATIC_BREAK = re.compile(r"^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$")
-#: A table's delimiter row: up to three spaces in, at least one pipe, and cells of hyphens with an optional colon at
-#: either end.
-TABLE_DELIMITER = re.compile(r"^ {0,3}(?! )(?=.*\|)\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$")
+#: A table's delimiter row: up to three spaces in, cells of hyphens with an optional colon at either end, and a pipe or
+#: a colon, since a row of hyphens alone underlines a Setext heading.
+TABLE_DELIMITER = re.compile(r"^ {0,3}(?! )(?=.*[|:])\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$")
 #: A list item: its marker (a bullet, or one to nine ASCII digits and `.` or `)`) and the spaces before its text.
 LIST_ITEM = re.compile(r"^( {0,3}(?:[-*+]|[0-9]{1,9}[.)]))( +|$)")
 #: A word in any quote marks prose uses for a name: straight or curly, double or single, or backticks.
@@ -150,7 +150,7 @@ def closes(fence: str, line: str) -> bool:
 def cells(row: str) -> int:
     """How many cells a table row holds: each pipe splits it except one right after a backslash (cmark-gfm's only cell
     escape), a pipe inside a code span splits too, and a pipe at either end opens no cell."""
-    parts = re.sub(r"\\\|", "x", row.strip()).split("|")
+    parts = re.sub(r"\\\|", "x", row.strip(" \t")).split("|")
     return len(parts) - (len(parts) > 1 and not parts[0]) - (len(parts) > 1 and not parts[-1])
 
 
