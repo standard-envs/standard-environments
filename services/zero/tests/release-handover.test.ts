@@ -133,6 +133,10 @@ const restoring = (lineage: string) => `restoring replica from file:///data/lite
 /** zero-cache's message for the copy it writes. */
 const settingUp = (lineage: string) => `setting up backup to file:///data/litestream/${lineage}`;
 
+/** Which of the three copies are still on disk, oldest first. */
+const kept = (zero: ReturnType<typeof vm>) => [OLDEST, SOURCE, BACKUP]
+  .map(/** Whether its folder is there. */ id => zero.dataExists(`litestream/${id}`));
+
 /** A VM whose lineage files are lost, with one old copy; the next start adds the source and backup folders. */
 function twoNewFolders(t: {after: (clean: () => void) => void}) {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
@@ -151,7 +155,7 @@ test('two new folders record the pair Zero logs and prune the rest',
     const result = zero.run();
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual([zero.lineage('active'), zero.lineage('previous')], [BACKUP, SOURCE]);
-    assert.deepEqual([OLDEST, SOURCE, BACKUP].map(id => zero.dataExists(`litestream/${id}`)), [false, true, true]);
+    assert.deepEqual(kept(zero), [false, true, true]);
     assert.equal(result.stderr.includes('prune skipped'), false);
   });
 
@@ -202,7 +206,7 @@ test('crash recovery takes both lineage names from the standby log and prunes',
     zero.logMessages('zero-green', restoring(SOURCE), settingUp(BACKUP));
     assert.equal(zero.run().status, 0);
     assert.deepEqual([zero.lineage('active'), zero.lineage('previous')], [BACKUP, SOURCE]);
-    assert.deepEqual([OLDEST, SOURCE, BACKUP].map(id => zero.dataExists(`litestream/${id}`)), [false, true, true]);
+    assert.deepEqual(kept(zero), [false, true, true]);
   });
 
 test('a failed lineage-marker write does not leave active-slot or .env pointing at the torn-down standby',

@@ -277,7 +277,7 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     },
     /** Give a service's compose log these messages, shaped as zero-cache writes them. */
     logMessages: (service: string, ...messages: string[]) => writeFileSync(join(directory, `log-${service}`), messages
-      .map(message => `${service}-1  | {"level":"INFO","worker":"change-streamer","message":"${message}"}\n`).join('')),
+      .map(/** One compose log line. */ message => `${service}-1  | {"level":"INFO","worker":"change-streamer","message":"${message}"}\n`).join('')),
     /** Return a recorded lineage state file, trimmed. */
     lineage: (name: 'active' | 'previous') => readFileSync(join(config, `${name}-lineage`), 'utf8').trim(),
     /** Configure the docker stub to create new lineage dir(s) on the next up. */
