@@ -419,3 +419,27 @@ it("shows the server refusal in an alert when uploading fails", async () => {
 
   expect(await within(dropZone).findByRole("alert")).toHaveTextContent("unsupported trace group layout");
 });
+
+it("ignores a second upload triggered in the same tick while one is already starting", async () => {
+  launchSwitch(null);
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
+  let finish!: (value: TraceGroup) => void;
+  const upload = vi.spyOn(tracesApi, "uploadTraceGroup").mockImplementation(
+    () => new Promise<TraceGroup>((resolve) => { finish = resolve; }),
+  );
+
+  renderSection();
+  const dropZone = await screen.findByRole("region", { name: "Upload traces" });
+  const fileInput = within(dropZone).getByLabelText("Trace files input") as HTMLInputElement;
+  const file = new File(['{"lead":1}\n'], "lead.jsonl");
+
+  act(() => {
+    fireEvent.change(fileInput, { target: { files: [file] } });
+    fireEvent.change(fileInput, { target: { files: [file] } });
+  });
+  expect(upload).toHaveBeenCalledTimes(1);
+
+  await act(async () => { finish(group("uploaded", { group_id: "g-once", label: "lead" })); });
+  expect(await within(dropZone).findByRole("status")).toHaveTextContent("Uploaded lead.");
+});

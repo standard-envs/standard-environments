@@ -24,6 +24,7 @@ interface DroppedEntry {
 
 /** Minimal `DataTransferItem` extension carrying `webkitGetAsEntry`. */
 interface EntryTransferItem {
+  readonly kind?: string;
   webkitGetAsEntry?: () => DroppedEntry | null;
 }
 
@@ -49,13 +50,13 @@ async function collectEntryFiles(entry: DroppedEntry, out: PickedTraceFile[]): P
 
 /** Extract files from a browser drop event, traversing dropped directories when supported. */
 async function readDroppedTraceFiles(dataTransfer: DataTransfer): Promise<PickedTraceFile[]> {
-  const items = Array.from(dataTransfer.items ?? []) as EntryTransferItem[];
-  const entries = items
-    .map((item) => (typeof item.webkitGetAsEntry === "function" ? item.webkitGetAsEntry() : null))
-    .filter((entry): entry is DroppedEntry => entry !== null);
-  if (entries.length > 0) {
+  const items = (Array.from(dataTransfer.items ?? []) as EntryTransferItem[]).filter(
+    (item) => item.kind === undefined || item.kind === "file",
+  );
+  const rawEntries = items.map((item) => (typeof item.webkitGetAsEntry === "function" ? item.webkitGetAsEntry() : null));
+  if (rawEntries.length > 0 && rawEntries.every((entry): entry is DroppedEntry => entry !== null)) {
     const out: PickedTraceFile[] = [];
-    for (const entry of entries) await collectEntryFiles(entry, out);
+    for (const entry of rawEntries) await collectEntryFiles(entry, out);
     return out;
   }
   return Array.from(dataTransfer.files ?? [], (file) => ({
@@ -81,6 +82,7 @@ export function TraceDropZone({ folders, userId }: { readonly folders: readonly 
   const labelInputId = useId();
   const filesInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
+  const busyRef = useRef(false);
 
   // Only folders the caller owns accept uploads; shared folders are read-only.
   const ownedFolders = folders.filter((folder) => folder.owner_id === userId);
@@ -103,13 +105,14 @@ export function TraceDropZone({ folders, userId }: { readonly folders: readonly 
 
   /** Upload *picked* files into the chosen owned folder or new folder name. */
   async function startUpload(picked: readonly PickedTraceFile[]) {
-    if (busy || picked.length === 0) return;
+    if (busyRef.current || picked.length === 0) return;
     const trimmedFolder = newFolderName.trim();
     if (creatingFolder && !trimmedFolder) {
       setError("Enter a folder name before uploading.");
       setNotice(null);
       return;
     }
+    busyRef.current = true;
     setError(null);
     setNotice(null);
     setProgress({ phase: "hashing" });
@@ -132,6 +135,7 @@ export function TraceDropZone({ folders, userId }: { readonly folders: readonly 
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Trace upload failed.");
     } finally {
+      busyRef.current = false;
       setProgress(null);
     }
   }
@@ -150,7 +154,7 @@ export function TraceDropZone({ folders, userId }: { readonly folders: readonly 
   async function handleDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault();
     setDragging(false);
-    if (busy) return;
+    if (busyRef.current) return;
     try {
       const picked = await readDroppedTraceFiles(event.dataTransfer);
       if (picked.length === 0) {
@@ -169,9 +173,12 @@ export function TraceDropZone({ folders, userId }: { readonly folders: readonly 
       aria-label="Upload traces"
       onDragOver={(event) => {
         event.preventDefault();
-        if (!busy) setDragging(true);
+        if (!busyRef.current) setDragging(true);
       }}
-      onDragLeave={() => setDragging(false)}
+      onDragLeave={(event) => {
+        if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+        setDragging(false);
+      }}
       onDrop={(event) => void handleDrop(event)}
       className={`border-b border-border-soft px-4 py-3 transition-colors ${dragging ? "bg-accent/5" : "bg-surface/40"}`}
     >

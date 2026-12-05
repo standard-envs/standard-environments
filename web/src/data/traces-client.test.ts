@@ -70,6 +70,11 @@ it("normalizes wrapper folders across trace layouts without stripping Harbor tri
   expect(normalizeTraceUploadFiles([
     { path: ".cursor/projects/demo/agent-transcripts/id1/id1.jsonl", file: b },
   ]).map((item) => item.path)).toEqual(["projects/demo/agent-transcripts/id1/id1.jsonl"]);
+
+  // A wrapper folder literally named `projects` holding a Claude session must still strip.
+  expect(normalizeTraceUploadFiles([
+    { path: "projects/sess-1.jsonl", file: b },
+  ]).map((item) => item.path)).toEqual(["sess-1.jsonl"]);
 });
 
 it("uploads a trace group through POST /uploads, paginated signed-put targets with length header, and finalize", async () => {
@@ -246,4 +251,12 @@ it("cancels the open upload session when finalize fails", async () => {
   await expect(uploadTraceGroup({ folder: "Refactors", files: [{ path: "lead.jsonl", file: lead }] }))
     .rejects.toThrow("codex rollout link missing");
   expect(cancelled).toBe(true);
+});
+
+it("turns malformed upload responses into a concise error instead of dumping raw zod issues", async () => {
+  const lead = new Blob(['{"lead":1}\n']);
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ unexpected: true }), { status: 201 })));
+
+  await expect(uploadTraceGroup({ folder: "Refactors", files: [{ path: "lead.jsonl", file: lead }] }))
+    .rejects.toThrow("The upload server returned an unexpected response.");
 });

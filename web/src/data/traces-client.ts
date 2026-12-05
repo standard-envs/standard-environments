@@ -178,8 +178,16 @@ const uploadTargetPageSchema = z.object({
 
 type UploadTarget = z.infer<typeof uploadTargetSchema>;
 
-const SIGNED_PUT_ATTEMPTS = 3;
+/** Mirrors `_UPLOAD_ATTEMPTS` in `cli/src/ge_cli/_push.py`: transient storage retries per file. */
+const UPLOAD_ATTEMPTS = 4;
 const API_PUT_PATH = /^\/uploads\/([^/]+)\/files\/(\d+)$/;
+
+/** Parse an upload API JSON body, replacing raw zod dumps with a concise user-facing error. */
+function parseUploadResponse<T>(schema: z.ZodType<T>, payload: unknown): T {
+  const parsed = schema.safeParse(payload);
+  if (!parsed.success) throw new Error("The upload server returned an unexpected response.");
+  return parsed.data;
+}
 
 /** Extract an API error `detail` string, or a generic HTTP status message. */
 function uploadErrorDetail(payload: unknown, status: number): string {
@@ -202,12 +210,24 @@ function isCanonicalTraceRoot(paths: readonly string[]): boolean {
     const parts = paths[0]!.split("/");
     if (parts.length === 2 && parts[1] === "trajectory.json") return true;
   }
-  if (paths.every((path) => path.startsWith("sessions/"))) return true;
-  if (paths.every((path) => path.startsWith("brain/"))) return true;
-  if (paths.every((path) => path.startsWith("projects/"))) return true;
+  const isCodex = paths.every((path) => {
+    const parts = path.split("/");
+    return parts.length === 5 && parts[0] === "sessions" && /^\d{4}$/.test(parts[1]!) && /^\d{2}$/.test(parts[2]!) && /^\d{2}$/.test(parts[3]!) && parts[4]!.endsWith(".jsonl") && parts[4]!.length > 6;
+  });
+  if (isCodex) return true;
+  const isAntigravity = paths.every((path) => {
+    const parts = path.split("/");
+    return parts.length === 5 && parts[0] === "brain" && parts[2] === ".system_generated" && parts[3] === "logs" && (parts[4] === "transcript_full.jsonl" || parts[4] === "transcript.jsonl");
+  });
+  if (isAntigravity) return true;
+  const isCursor = paths.length === 1 && (() => {
+    const parts = paths[0]!.split("/");
+    return parts.length === 5 && parts[0] === "projects" && parts[2] === "agent-transcripts" && parts[4]!.endsWith(".jsonl") && parts[4]!.length > 6;
+  })();
+  if (isCursor) return true;
   return paths.some((path) => {
     const parts = path.split("/");
-    return (parts.length === 1 && path.endsWith(".jsonl") && path.length > 6) || (parts.length >= 2 && parts[1] === "subagents");
+    return (parts.length === 1 && path.endsWith(".jsonl") && path.length > 6) || (parts.length === 3 && parts[1] === "subagents" && parts[2]!.endsWith(".jsonl"));
   });
 }
 
@@ -271,7 +291,7 @@ async function sendUploadTarget(
   if (parsedUrl.protocol !== "https:") {
     throw new Error("The upload server returned a non-HTTPS upload URL.");
   }
-  for (let attempt = 0; attempt < SIGNED_PUT_ATTEMPTS; attempt += 1) {
+  for (let attempt = 0; attempt < UPLOAD_ATTEMPTS; attempt += 1) {
     try {
       const response = await fetch(target.url, {
         method: "PUT",
@@ -282,11 +302,11 @@ async function sendUploadTarget(
       });
       if (response.ok) return;
       const retryable = response.status === 408 || response.status === 429 || response.status >= 500;
-      if (!retryable || attempt + 1 === SIGNED_PUT_ATTEMPTS) {
+      if (!retryable || attempt + 1 === UPLOAD_ATTEMPTS) {
         throw new DatasetRequestError(`Storage refused ${target.path} with HTTP ${response.status}.`, response.status);
       }
     } catch (cause) {
-      if (cause instanceof DatasetRequestError || signal?.aborted || attempt + 1 === SIGNED_PUT_ATTEMPTS) {
+      if (cause instanceof DatasetRequestError || signal?.aborted || attempt + 1 === UPLOAD_ATTEMPTS) {
         throw cause;
       }
     }
@@ -311,14 +331,11 @@ export async function uploadTraceGroup(input: UploadTraceGroupInput): Promise<Tr
   const normalized = normalizeTraceUploadFiles(input.files);
 
   input.onProgress?.({ phase: "hashing" });
-  const listed = await Promise.all(
-    normalized.map(async ({ path, file }) => ({
-      path,
-      digest: await sha256Digest(file),
-      size: file.size,
-      executable: false,
-    })),
-  );
+  // Hash one file at a time so multi-file drops hold at most one ArrayBuffer in memory.
+  const listed: { path: string; digest: string; size: number; executable: false }[] = [];
+  for (const { path, file } of normalized) {
+    listed.push({ path, digest: await sha256Digest(file), size: file.size, executable: false });
+  }
 
   const openedResponse = await fetch(`${API_BASE_URL}/uploads`, {
     method: "POST",
@@ -335,7 +352,7 @@ export async function uploadTraceGroup(input: UploadTraceGroupInput): Promise<Tr
   if (!openedResponse.ok) {
     throw new DatasetRequestError(uploadErrorDetail(openedPayload, openedResponse.status), openedResponse.status);
   }
-  const session = uploadSessionSchema.parse(openedPayload);
+  const session = parseUploadResponse(uploadSessionSchema, openedPayload);
 
   try {
     let start: number | null = 0;
@@ -349,7 +366,7 @@ export async function uploadTraceGroup(input: UploadTraceGroupInput): Promise<Tr
       if (!targetsResponse.ok) {
         throw new DatasetRequestError(uploadErrorDetail(targetsPayload, targetsResponse.status), targetsResponse.status);
       }
-      const page = uploadTargetPageSchema.parse(targetsPayload);
+      const page = parseUploadResponse(uploadTargetPageSchema, targetsPayload);
       for (const target of page.items) {
         const expected = listed[target.ordinal];
         const picked = normalized[target.ordinal];
@@ -372,7 +389,7 @@ export async function uploadTraceGroup(input: UploadTraceGroupInput): Promise<Tr
     if (!finalizeResponse.ok) {
       throw new DatasetRequestError(uploadErrorDetail(finalizePayload, finalizeResponse.status), finalizeResponse.status);
     }
-    return groupSchema.parse(finalizePayload);
+    return parseUploadResponse(groupSchema, finalizePayload);
   } catch (cause) {
     await cancelUploadSession(session.session_id);
     throw cause;
