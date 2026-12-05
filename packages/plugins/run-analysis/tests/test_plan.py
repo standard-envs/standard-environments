@@ -772,6 +772,11 @@ def test_two_rules_in_a_row_are_kept_not_read_as_a_setext_heading():
         ["Intro", "", "- # Heading", "  ---"],
         ["| a | b |", "|---|---|", "| x | y |", "---"],
         ["| a | b |", "|---|---|", "Title", "---"],
+        ["| a \\| b |", "|---|", "Title", "---"],
+        ["| `a|b` |", "|---|---|", "Title", "---"],
+        ["a|", "-|", "Title", "---"],
+        ["Title", "|---|", "Text", "---"],
+        ["Intro", "Title", "|---|", "Text", "---"],
     ],
 )
 def test_a_rule_under_another_break_a_list_heading_or_a_table_row_is_kept(lines):
@@ -786,6 +791,29 @@ def test_a_heading_or_rule_ends_a_table_so_text_under_it_takes_an_underline(open
     `---` under it makes a Setext heading."""
     with pytest.raises(ra_common.Fatal, match="'Title' as a Setext heading"):
         ra_plan.demoted(["| a | b |", "|---|---|", opener, "Title", "---"])
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ["| a | b |", "|---|", "Title", "---"],
+        ["| a |", "|---|---|", "Title", "---"],
+        ["| a \\| b |", "|---|---|", "Title", "---"],
+        ["| `a|b` |", "|---|", "Title", "---"],
+    ],
+)
+def test_a_delimiter_row_whose_cell_count_differs_from_the_row_above_makes_no_table(lines):
+    """GFM starts a table only where the delimiter row has as many cells as the row above, split at unescaped pipes,
+    so otherwise both lines are paragraph text and the `---` under them makes a Setext heading."""
+    with pytest.raises(ra_common.Fatal, match="'Title' as a Setext heading"):
+        ra_plan.demoted(lines)
+
+
+def test_a_paragraph_whose_delimiter_row_headed_no_table_starts_none_later():
+    """cmark-gfm starts no table in a paragraph once a delimiter row in it headed none, so a later delimiter row with
+    as many cells as the line above is paragraph text too and the `---` under it makes a Setext heading."""
+    with pytest.raises(ra_common.Fatal, match="'Title' as a Setext heading"):
+        ra_plan.demoted(["x", "|---|---|", "y", "|---|", "Title", "---"])
 
 
 def test_a_rule_after_a_blank_line_list_item_or_indented_code_is_kept_not_refused():

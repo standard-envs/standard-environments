@@ -326,9 +326,8 @@ HEADING = re.compile(r"^( {0,3})(#{1,6})(?:[ \t]|$)")
 
 
 def demoted(lines: list[str]) -> list[str]:
-    """*lines* with each ATX heading one level deeper (refused at level 6, Setext refused); a fenced block's `#`
-    line is code and kept, and a block closes on a fence of its opener's character, at least as long, or with its
-    list item or quote."""
+    """*lines* with each ATX heading one level deeper (refused at level 6, Setext refused), leaving a `#` line
+    inside a fenced block as code, where `refuse_setext` finds the fences."""
     out = []
     for line, code in zip(lines, ra_common.refuse_setext(lines), strict=True):
         if not code and (heading := HEADING.match(line)):
