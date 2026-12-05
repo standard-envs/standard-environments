@@ -409,28 +409,90 @@ def dynamic_namespace_roots(tree: ast.AST) -> frozenset[str]:
     return frozenset(ns_roots)
 
 
+def _has_dynamic_code_call(tree: ast.AST) -> bool:
+    """True when code calls `exec`/`eval` directly, via builtins, or via aliases."""
+    builtin_roots: set[str] = set(_sa.BUILTIN_EXEC_ROOTS) | {"builtins"}
+    dyn_names: set[str] = {"exec", "eval"}
+    binds: list[tuple[ast.expr, list[ast.expr]]] = []
+    calls: list[ast.Call] = []
+    fn_args_by_name: dict[str, list[ast.arguments]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            fn_args_by_name.setdefault(node.name, []).append(node.args)
+            for p_name, d_expr in _sql.param_default_pairs(node.args):
+                binds.append((d_expr, [ast.Name(id=p_name)]))
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "builtins":
+                    builtin_roots.add(alias.asname or "builtins")
+        elif isinstance(node, ast.ImportFrom) and node.module == "builtins":
+            for alias in node.names:
+                if alias.name in {"exec", "eval"}:
+                    dyn_names.add(alias.asname or alias.name)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            tgts = node.targets if isinstance(node, ast.Assign) else [node.target]
+            binds.append((node.value, tgts))
+        elif isinstance(node, ast.NamedExpr):
+            binds.append((node.value, [node.target]))
+        elif isinstance(node, ast.Call):
+            calls.append(node)
+    for call in calls:
+        if isinstance(call.func, ast.Name) and (
+            defs := fn_args_by_name.get(call.func.id)
+        ):
+            for fn_args in defs:
+                binds.extend(_ast.call_param_binds(call, fn_args))
+
+    def is_dyn_expr(expr: ast.AST) -> bool:
+        """True when `expr` resolves to `exec` or `eval`."""
+        if isinstance(expr, ast.Name):
+            return expr.id in dyn_names
+        if isinstance(expr, ast.Subscript):
+            sl = expr.slice
+            return (
+                isinstance(sl, ast.Constant)
+                and sl.value in {"exec", "eval"}
+                and (
+                    _is_builtin_dict_expr(
+                        expr.value, builtin_roots, _sa.BUILTIN_EXEC_ROOTS
+                    )
+                    or (
+                        isinstance(expr.value, ast.Name)
+                        and expr.value.id in builtin_roots
+                    )
+                )
+            )
+        attr_expr = (
+            expr if isinstance(expr, ast.Attribute) else _resolve_getattr_expr(expr)
+        )
+        return (
+            attr_expr is not None
+            and attr_expr.attr in {"exec", "eval"}
+            and isinstance(attr_expr.value, ast.Name)
+            and attr_expr.value.id in builtin_roots
+        )
+
+    changed = bool(binds)
+    while changed:
+        changed = False
+        for val, tgts in binds:
+            if isinstance(val, ast.Name) and val.id in builtin_roots:
+                changed |= _ast.add_target_names(tgts, builtin_roots)
+            elif is_dyn_expr(val):
+                changed |= _ast.add_target_names(tgts, dyn_names)
+    return any(is_dyn_expr(call.func) for call in calls)
+
+
 def has_dynamic_namespace_write(
     tree: ast.AST, ns_roots: Collection[str] | None = None
 ) -> bool:
-    """True when code mutates globals via namespace dicts, aliases, or `exec`."""
+    """True on globals/namespace dict writes, aliases, `exec`, or `eval`."""
+    if _has_dynamic_code_call(tree):
+        return True
     roots = dynamic_namespace_roots(tree) if ns_roots is None else ns_roots
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             fn = node.func
-            if (isinstance(fn, ast.Name) and fn.id == "exec") or (
-                isinstance(fn, (ast.Attribute, ast.Subscript))
-                and isinstance(fn.value, ast.Name)
-                and fn.value.id in _sa.BUILTIN_EXEC_ROOTS
-                and (
-                    (isinstance(fn, ast.Attribute) and fn.attr == "exec")
-                    or (
-                        isinstance(fn, ast.Subscript)
-                        and isinstance(fn.slice, ast.Constant)
-                        and fn.slice.value == "exec"
-                    )
-                )
-            ):
-                return True
             if (
                 isinstance(fn, ast.Name)
                 and fn.id == "setattr"
@@ -867,3 +929,36 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
     if not has_patch_surface:
         return False
     return bool(_ast.escaped_names_in(tree) & (imported_sa_roots | sa_text_roots))
+
+
+def invalidate_fresh_loads(
+    stmt: ast.stmt, aliases: dict[str, str], mutated: set[str]
+) -> None:
+    """Drop `fresh:<name>` when `<name>` escapes or aliases another object."""
+    if not any(k.startswith(_sql.FRESH_PREFIX) for k in aliases):
+        return
+    if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        for name in _ast.def_scope_ref_names(stmt):
+            aliases.pop(f"{_sql.FRESH_PREFIX}{name}", None)
+        return
+    discard_call = _ast.stmt_discard_attr_call(stmt)
+    if isinstance(stmt, (ast.Assign, ast.AnnAssign)) and stmt.value is not None:
+        targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+        if not is_isolated_fresh_call(stmt.value, aliases, mutated):
+            for tgt in targets:
+                if (
+                    isinstance(tgt, ast.Attribute)
+                    and (root := _sql.attr_root_name(tgt)) is not None
+                ):
+                    aliases.pop(f"{_sql.FRESH_PREFIX}{root}", None)
+        exprs: list[ast.AST] = [stmt.value]
+        exprs.extend(
+            sub for t in targets for sub in ast.walk(t) if isinstance(sub, ast.Call)
+        )
+    else:
+        exprs = [stmt]
+    for root_expr in exprs:
+        for name in _ast.escaped_load_roots(
+            root_expr, discard_call, _sql.obj_dict_target
+        ):
+            aliases.pop(f"{_sql.FRESH_PREFIX}{name}", None)

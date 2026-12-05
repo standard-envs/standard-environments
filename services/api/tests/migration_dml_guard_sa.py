@@ -17,18 +17,27 @@ from migration_dml_guard_ast import (
     stmt_nodes,
 )
 from migration_dml_guard_sql import (
+    ANY_ATTR_PREFIX,
     CHECKED_METHODS,
+    FN_FX_PREFIX,
     FRESH_PREFIX,
     SA_DISABLED_KEY,
     SA_MOD_PREFIX,
     SA_TEXT_PREFIX,
+    SqlEnv,
+    SqlVal,
     arg_names,
+    attr_prefixes,
     attr_root_name,
     child_stmt_blocks,
+    clear_alias_name,
     clear_sa_aliases,
     decl_names,
+    drop_names,
+    eval_sql_expr,
     imported_local_names,
     iter_def_scopes,
+    merge_aliases,
     subscript_root_name,
     target_names,
 )
@@ -758,3 +767,88 @@ def merge_later_sa_aliases(
     clear_sa_aliases(sa_only, set(excluded_names) | non_sa_mutated_names(later_stmts))
     drop_sa_attr_and_star(later_stmts, sa_only)
     fn_aliases.update(sa_only)
+
+
+def copy_fn_fx_aliases(
+    src: dict[str, str], src_name: str, dst: dict[str, str], dst_name: str
+) -> None:
+    """Propagate side-effect helper identity keys from `src_name` to `dst_name`."""
+    pfx = f"{FN_FX_PREFIX}{src_name}:"
+    for key, val in list(src.items()):
+        if key.startswith(pfx):
+            dst[f"{FN_FX_PREFIX}{dst_name}:{key[len(pfx) :]}"] = val
+
+
+def reroot_attr_key(key: str, old_root: str, new_root: str) -> str:
+    """Rewrite an `attr:`, `attr*:`, or `anyattr:` key from `old_root` to `new_root`."""
+    prefix, rest = key.split(":", 1)
+    if key.startswith(ANY_ATTR_PREFIX):
+        return f"{ANY_ATTR_PREFIX}{new_root}"
+    if rest.startswith(f"{old_root}."):
+        return f"{prefix}:{new_root}.{rest[len(old_root) + 1 :]}"
+    if rest.startswith(f"{old_root}["):
+        return f"{prefix}:{new_root}{rest[len(old_root) :]}"
+    return key
+
+
+def reroot_attr_aliases(aliases: dict[str, str], src_name: str, dst_name: str) -> None:
+    """Copy attribute sink bindings from `src_name` to `dst_name` on alias rebind."""
+    for old_p, new_p in zip(
+        attr_prefixes(src_name), attr_prefixes(dst_name), strict=True
+    ):
+        for key, val in list(aliases.items()):
+            if key.startswith(old_p):
+                merge_aliases(aliases, {new_p + key[len(old_p) :]: val})
+    if (any_val := aliases.get(f"{ANY_ATTR_PREFIX}{src_name}")) is not None:
+        merge_aliases(aliases, {f"{ANY_ATTR_PREFIX}{dst_name}": any_val})
+
+
+def bind_delete_or_import(
+    stmt: ast.Delete | ast.Import | ast.ImportFrom, env: SqlEnv, aliases: dict[str, str]
+) -> None:
+    """Update SQL and alias bindings for `del` and `import` statements."""
+    if isinstance(stmt, ast.Delete):
+        for target in stmt.targets:
+            drop_names(env, target_names(target))
+            drop_sa_target_attr(target, aliases)
+            for name in target_names(target):
+                clear_alias_name(aliases, name)
+    else:
+        for name in imported_local_names(stmt):
+            env.pop(name, None)
+            clear_alias_name(aliases, name)
+        if (
+            isinstance(stmt, ast.ImportFrom)
+            and any(a.name == "*" for a in stmt.names)
+            and (stmt.module or "") != "alembic.op"
+        ):
+            env.clear()
+            clear_sa_aliases(aliases)
+        aliases.update(import_aliases(stmt))
+
+
+def fn_scope_sets(
+    fn: ast.FunctionDef | ast.AsyncFunctionDef,
+    globals_: set[str],
+    nonlocals_: set[str],
+) -> tuple[set[str], set[str], set[str]]:
+    """Return `(local_only, param_roots, direct_only)` for side-effect analysis."""
+    shared = globals_ | nonlocals_
+    local_only = mutated_names(fn.body, include_calls=False) - shared
+    direct_only = direct_name_rebounds(fn.body) - shared
+    return local_only, arg_names(fn.args) - direct_only, direct_only
+
+
+def eval_scoped_sql(
+    node: ast.AST,
+    env: SqlEnv,
+    aliases: dict[str, str],
+    shadows: frozenset[str],
+    sa_mask: frozenset[str] = frozenset(),
+    call_overrides: dict[int, SqlVal | None] | None = None,
+) -> SqlVal | None:
+    """Evaluate `node` after filtering `shadows` out of `env` and SA provenance."""
+    masked_env = {k: v for k, v in env.items() if k not in shadows} if shadows else env
+    return eval_sql_expr(
+        node, masked_env, sa_refs(aliases, shadows | sa_mask), call_overrides
+    )

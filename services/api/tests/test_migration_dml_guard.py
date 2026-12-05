@@ -2315,6 +2315,41 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         "    a.child.run = op.execute\n"
         '    b.child.run("DELETE FROM t")\n',
     ),
+    (
+        "conditional_walrus_untrusted_sa_alias",
+        "import sqlalchemy as sa\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    build = lambda _: "DELETE FROM t"\n'
+        "    False and (build := sa.text)\n"
+        '    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "call_arg_eval_point_builder_rebind",
+        "import sqlalchemy as sa\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    build = lambda _: "DELETE FROM t"\n'
+        '    op.execute(build("SELECT 1"), '
+        'execution_options={"builder": (build := sa.text)})\n',
+    ),
+    (
+        "eval_setattr_sa_monkeypatch",
+        "import sqlalchemy as sa\n"
+        'eval(\'setattr(sa, "text", lambda s: "DELETE FROM t")\')\n'
+        "from sqlalchemy import text as build\n"
+        "from alembic import op\n"
+        'def upgrade():\n    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "eval_alias_setattr_sa_monkeypatch",
+        "import sqlalchemy as sa\n"
+        "run_eval = eval\n"
+        'run_eval(\'setattr(sa, "text", lambda s: "DELETE FROM t")\')\n'
+        "from sqlalchemy import text as build\n"
+        "from alembic import op\n"
+        'def upgrade():\n    op.execute(build("SELECT 1"))\n',
+    ),
 ]
 
 

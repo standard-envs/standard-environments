@@ -20,11 +20,11 @@ from migration_dml_guard_sql import (
     SINK_RET_PREFIX,
     SUB_PARAM_PREFIX,
     SqlEnv,
+    SqlVal,
     add_sql_vals,
     arg_names,
     attr_alias_key,
     attr_key_root,
-    attr_prefixes,
     attr_root_name,
     clear_alias_name,
     clear_attr_and_sa,
@@ -47,16 +47,6 @@ from migration_dml_guard_sql import (
 )
 
 _ATTR_KEY_PREFIXES = ("attr:", "attr*:", ANY_ATTR_PREFIX)
-
-
-def _copy_fn_fx_aliases(
-    src: dict[str, str], src_name: str, dst: dict[str, str], dst_name: str
-) -> None:
-    """Propagate side-effect helper identity keys from `src_name` to `dst_name`."""
-    pfx = f"{FN_FX_PREFIX}{src_name}:"
-    for key, val in list(src.items()):
-        if key.startswith(pfx):
-            dst[f"{FN_FX_PREFIX}{dst_name}:{key[len(pfx) :]}"] = val
 
 
 def _attr_lookup_method(node: ast.Attribute, aliases: dict[str, str]) -> str | None:
@@ -418,37 +408,6 @@ def bind_for_aliases(
     merge_target_method(aliases, target, combined)
 
 
-def invalidate_fresh_loads(
-    stmt: ast.stmt, aliases: dict[str, str], mutated: set[str]
-) -> None:
-    """Drop `fresh:<name>` when `<name>` escapes or aliases another object."""
-    if not any(k.startswith(FRESH_PREFIX) for k in aliases):
-        return
-    if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-        for name in _ast.def_scope_ref_names(stmt):
-            aliases.pop(f"{FRESH_PREFIX}{name}", None)
-        return
-    discard_call = _ast.stmt_discard_attr_call(stmt)
-    if isinstance(stmt, (ast.Assign, ast.AnnAssign)) and stmt.value is not None:
-        targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
-        if not _patch.is_isolated_fresh_call(stmt.value, aliases, mutated):
-            for tgt in targets:
-                if (
-                    isinstance(tgt, ast.Attribute)
-                    and (root := attr_root_name(tgt)) is not None
-                ):
-                    aliases.pop(f"{FRESH_PREFIX}{root}", None)
-        exprs: list[ast.AST] = [stmt.value]
-        exprs.extend(
-            sub for t in targets for sub in ast.walk(t) if isinstance(sub, ast.Call)
-        )
-    else:
-        exprs = [stmt]
-    for root_expr in exprs:
-        for name in _ast.escaped_load_roots(root_expr, discard_call, obj_dict_target):
-            aliases.pop(f"{FRESH_PREFIX}{name}", None)
-
-
 def bind_class_attrs(
     cls_stmt: ast.ClassDef, cls_aliases: dict[str, str], dst: dict[str, str]
 ) -> None:
@@ -502,8 +461,8 @@ def later_aliases(
                 merge_unpacked_later(target, cur.value, aliases, out)
                 if isinstance(cur.value, ast.Name):
                     for tname in target_names(target):
-                        _copy_fn_fx_aliases(aliases, cur.value.id, out, tname)
-                        _copy_fn_fx_aliases(aliases, cur.value.id, aliases, tname)
+                        _sa.copy_fn_fx_aliases(aliases, cur.value.id, out, tname)
+                        _sa.copy_fn_fx_aliases(aliases, cur.value.id, aliases, tname)
                 clear_sa_aliases(sa_out, target_names(target))
                 _sa.drop_sa_target_attr(target, sa_out)
         elif isinstance(cur, (ast.For, ast.AsyncFor)):
@@ -522,8 +481,8 @@ def later_aliases(
                 merge_aliases(out, {cur.target.id: method})
                 merge_aliases(aliases, {cur.target.id: method})
             if isinstance(cur.value, ast.Name):
-                _copy_fn_fx_aliases(aliases, cur.value.id, out, cur.target.id)
-                _copy_fn_fx_aliases(aliases, cur.value.id, aliases, cur.target.id)
+                _sa.copy_fn_fx_aliases(aliases, cur.value.id, out, cur.target.id)
+                _sa.copy_fn_fx_aliases(aliases, cur.value.id, aliases, cur.target.id)
             clear_sa_aliases(sa_out, (cur.target.id,))
         elif isinstance(cur, (ast.Import, ast.ImportFrom)):
             imported = _sa.import_aliases(cur)
@@ -572,18 +531,6 @@ def fn_sink_return(
     return combined
 
 
-def _reroot_attr_aliases(aliases: dict[str, str], src_name: str, dst_name: str) -> None:
-    """Copy attribute sink bindings from `src_name` to `dst_name` on alias rebind."""
-    for old_p, new_p in zip(
-        attr_prefixes(src_name), attr_prefixes(dst_name), strict=True
-    ):
-        for key, val in list(aliases.items()):
-            if key.startswith(old_p):
-                merge_aliases(aliases, {new_p + key[len(old_p) :]: val})
-    if (any_val := aliases.get(f"{ANY_ATTR_PREFIX}{src_name}")) is not None:
-        merge_aliases(aliases, {f"{ANY_ATTR_PREFIX}{dst_name}": any_val})
-
-
 def assign_leaf_target(
     target: ast.AST,
     alias: str | None,
@@ -616,17 +563,29 @@ def assign_leaf_target(
                 aliases.pop(f"{ANY_ATTR_PREFIX}{target.id}", None)
                 clear_attr_and_sa(aliases, target.id)
             for src_name in rhs_loads - {target.id}:
-                _reroot_attr_aliases(aliases, src_name, target.id)
+                _sa.reroot_attr_aliases(aliases, src_name, target.id)
             if not (isinstance(rhs, ast.Name) and rhs.id == target.id):
                 fn_pfx = f"{FN_FX_PREFIX}{target.id}:"
                 for key in [k for k in aliases if k.startswith(fn_pfx)]:
                     aliases.pop(key, None)
         if isinstance(rhs, ast.Name):
-            _copy_fn_fx_aliases(src_aliases, rhs.id, aliases, target.id)
-        if sa_prov == SA_MOD_PREFIX:
-            aliases[f"{SA_MOD_PREFIX}{target.id}"] = "sqlalchemy"
-        elif sa_prov == SA_TEXT_PREFIX:
-            aliases[f"{SA_TEXT_PREFIX}{target.id}"] = "text"
+            _sa.copy_fn_fx_aliases(src_aliases, rhs.id, aliases, target.id)
+        if clear:
+            if sa_prov == SA_MOD_PREFIX:
+                aliases[f"{SA_MOD_PREFIX}{target.id}"] = "sqlalchemy"
+            elif sa_prov == SA_TEXT_PREFIX:
+                aliases[f"{SA_TEXT_PREFIX}{target.id}"] = "text"
+        else:
+            mod_ok = (
+                sa_prov == SA_MOD_PREFIX
+                and aliases.get(f"{SA_MOD_PREFIX}{target.id}") == "sqlalchemy"
+            )
+            text_ok = (
+                sa_prov == SA_TEXT_PREFIX
+                and aliases.get(f"{SA_TEXT_PREFIX}{target.id}") == "text"
+            )
+            if not (mod_ok or text_ok):
+                clear_sa_aliases(aliases, (target.id,))
         set_name_alias(aliases, target.id, alias, clear)
         set_name_alias(aliases, f"{KEY_ALIAS_PREFIX}{target.id}", key_alias, clear)
         lam_ret = (
@@ -732,18 +691,6 @@ def checked_call_method(
         ):
             return escaped
     return None
-
-
-def reroot_attr_key(key: str, old_root: str, new_root: str) -> str:
-    """Rewrite an `attr:`, `attr*:`, or `anyattr:` key from `old_root` to `new_root`."""
-    prefix, rest = key.split(":", 1)
-    if key.startswith(ANY_ATTR_PREFIX):
-        return f"{ANY_ATTR_PREFIX}{new_root}"
-    if rest.startswith(f"{old_root}."):
-        return f"{prefix}:{new_root}.{rest[len(old_root) + 1 :]}"
-    if rest.startswith(f"{old_root}["):
-        return f"{prefix}:{new_root}{rest[len(old_root) :]}"
-    return key
 
 
 def collect_helper_returns(
@@ -960,25 +907,54 @@ def bind_aug_assign(stmt: ast.AugAssign, env: SqlEnv, aliases: dict[str, str]) -
         merge_target_method(aliases, tgt, rhs_m)
 
 
-def bind_delete_or_import(
-    stmt: ast.Delete | ast.Import | ast.ImportFrom, env: SqlEnv, aliases: dict[str, str]
+def scope_call_aliases(
+    base: dict[str, str], expr_scopes: tuple[_ast.ExprScope, ...]
+) -> dict[str, str]:
+    """Resolve lambda defaults and comprehension bindings over `base` aliases."""
+    if not expr_scopes:
+        return base
+    scoped = dict(base)
+    for scope_item in expr_scopes:
+        if scope_item[0] == "lam":
+            _, param_names, defs = scope_item
+            bound = {
+                name: m
+                for name, d in defs
+                if (m := exec_alias_method(d, scoped)) is not None
+            }
+            _ast.clear_alias_names(scoped, param_names)
+            scoped.update(bound)
+        else:
+            _, comp_tgt, comp_iter = scope_item
+            iter_aliases = dict(scoped)
+            _ast.clear_alias_names(scoped, target_names(comp_tgt))
+            bind_for_aliases(comp_tgt, comp_iter, scoped, iter_aliases)
+    return scoped
+
+
+def flush_arg_snaps(
+    pending_args: list[
+        tuple[int, int, ast.AST, frozenset[str], tuple[_ast.ExprScope, ...]]
+    ],
+    eff_env: SqlEnv,
+    eff_aliases: dict[str, str],
+    arg_sqls: dict[int, SqlVal | None],
+    call_sqls: dict[int, SqlVal | None],
+    scope_shadows: frozenset[str],
+    limit_rank: int | None = None,
+    only_id: int | None = None,
 ) -> None:
-    """Update SQL and alias bindings for `del` and `import` statements."""
-    if isinstance(stmt, ast.Delete):
-        for target in stmt.targets:
-            drop_names(env, target_names(target))
-            _sa.drop_sa_target_attr(target, aliases)
-            for name in target_names(target):
-                clear_alias_name(aliases, name)
-    else:
-        for name in imported_local_names(stmt):
-            env.pop(name, None)
-            clear_alias_name(aliases, name)
-        if (
-            isinstance(stmt, ast.ImportFrom)
-            and any(a.name == "*" for a in stmt.names)
-            and (stmt.module or "") != "alembic.op"
+    """Snapshot pending call SQL args right before a later mutation runs."""
+    keep = []
+    for item in pending_args:
+        arank, cid, a_node, sh, esc = item
+        if cid == only_id or (
+            only_id is None and limit_rank is not None and arank < limit_rank
         ):
-            env.clear()
-            clear_sa_aliases(aliases)
-        aliases.update(_sa.import_aliases(stmt))
+            arg_a = scope_call_aliases(eff_aliases, esc)
+            arg_sqls[cid] = _sa.eval_scoped_sql(
+                a_node, eff_env, arg_a, sh, scope_shadows, call_sqls
+            )
+        else:
+            keep.append(item)
+    pending_args[:] = keep

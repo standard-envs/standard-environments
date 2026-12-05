@@ -7,14 +7,18 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 
 from migration_dml_guard_sql import (
     ANY_ATTR_PREFIX,
+    FRESH_PREFIX,
+    KEY_ALIAS_PREFIX,
     SA_MOD_PREFIX,
     SA_TEXT_PREFIX,
     SqlEnv,
     arg_names,
     attr_alias_key,
     attr_key_root,
+    attr_prefixes,
     child_stmt_blocks,
     clear_alias_name,
+    clear_attr_prefix,
     drop_names,
     obj_dict_target,
     param_default_pairs,
@@ -625,6 +629,7 @@ def scoped_call_plan(
     list[tuple[ast.AST, frozenset[str], tuple[ExprScope, ...]]] | None,
     list[tuple[int, str, ast.AST, frozenset[str], tuple[ExprScope, ...]]] | None,
     dict[int, bool],
+    dict[int | tuple[str, int], int],
 ]:
     """Return fast-path calls or eval-ordered `(Call, func, NamedExpr)` events."""
     target_types: type[ast.AST] | tuple[type[ast.AST], ...] = (
@@ -648,7 +653,7 @@ def scoped_call_plan(
             if has_walrus
             else scoped
         )
-        return calls_only, None, {}
+        return calls_only, None, {}, {}
     ranks = expr_eval_ranks(root)
     events: list[tuple[int, str, ast.AST, frozenset[str], tuple[ExprScope, ...]]] = []
     for node, shadows, expr_scopes in scoped:
@@ -664,7 +669,7 @@ def scoped_call_plan(
             )
             events.append((ranks.get(id(node), 0), "call", node, shadows, expr_scopes))
     events.sort(key=lambda item: item[0])
-    return None, events, walrus_uncond
+    return None, events, walrus_uncond, ranks
 
 
 def clear_alias_names(aliases: dict[str, str], names: Iterable[str]) -> None:
@@ -680,6 +685,28 @@ def sa_only(aliases: dict[str, str]) -> dict[str, str]:
         for k, v in aliases.items()
         if k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX))
     }
+
+
+def copy_global_aliases(
+    fn_aliases: dict[str, str], mod_aliases: dict[str, str], global_names: Iterable[str]
+) -> None:
+    """Restore module-level sink, attr, and SA aliases for `global` declarations."""
+    for gname in global_names:
+        for direct in (
+            gname,
+            f"{KEY_ALIAS_PREFIX}{gname}",
+            f"{FRESH_PREFIX}{gname}",
+            f"{SA_MOD_PREFIX}{gname}",
+            f"{SA_TEXT_PREFIX}{gname}",
+        ):
+            fn_aliases.pop(direct, None)
+            if direct in mod_aliases:
+                fn_aliases[direct] = mod_aliases[direct]
+        clear_attr_prefix(fn_aliases, gname)
+        prefixes = attr_prefixes(gname)
+        for key, val in mod_aliases.items():
+            if key.startswith(prefixes):
+                fn_aliases[key] = val
 
 
 def record_effect_assign(

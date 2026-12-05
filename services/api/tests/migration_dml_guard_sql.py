@@ -6,7 +6,8 @@ import ast
 import io
 import re
 import tokenize
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextvars import ContextVar
 from functools import cache
 from itertools import product
 from weakref import WeakKeyDictionary
@@ -383,10 +384,24 @@ def add_sql_vals(left: SqlVal | None, right: SqlVal | None) -> SqlVal | None:
     return None
 
 
+_CALL_OVERRIDES: ContextVar[Mapping[int, SqlVal | None] | None] = ContextVar(
+    "_CALL_OVERRIDES", default=None
+)
+
+
 def eval_sql_expr(
-    node: ast.AST, env: SqlEnv, sa_refs: frozenset[str] = frozenset()
+    node: ast.AST,
+    env: SqlEnv,
+    sa_refs: frozenset[str] = frozenset(),
+    call_overrides: Mapping[int, SqlVal | None] | None = None,
 ) -> SqlVal | None:
     """Statically resolve SQL expressions to strings/tuples, else None."""
+    if call_overrides is not None:
+        tok = _CALL_OVERRIDES.set(call_overrides)
+        try:
+            return eval_sql_expr(node, env, sa_refs)
+        finally:
+            _CALL_OVERRIDES.reset(tok)
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
     if isinstance(node, ast.Name):
@@ -430,6 +445,9 @@ def eval_sql_expr(
             ]
         )
     if isinstance(node, ast.Call):
+        overrides = _CALL_OVERRIDES.get()
+        if overrides is not None and id(node) in overrides:
+            return overrides[id(node)]
         return _eval_sql_call(node, env, sa_refs)
     return None
 
@@ -959,25 +977,3 @@ def set_name_alias(
         aliases[key] = method
     elif clear:
         aliases.pop(key, None)
-
-
-def copy_global_aliases(
-    fn_aliases: dict[str, str], mod_aliases: dict[str, str], global_names: Iterable[str]
-) -> None:
-    """Restore module-level sink, attr, and SA aliases for `global` declarations."""
-    for gname in global_names:
-        for direct in (
-            gname,
-            f"{KEY_ALIAS_PREFIX}{gname}",
-            f"{FRESH_PREFIX}{gname}",
-            f"{SA_MOD_PREFIX}{gname}",
-            f"{SA_TEXT_PREFIX}{gname}",
-        ):
-            fn_aliases.pop(direct, None)
-            if direct in mod_aliases:
-                fn_aliases[direct] = mod_aliases[direct]
-        clear_attr_prefix(fn_aliases, gname)
-        prefixes = attr_prefixes(gname)
-        for key, val in mod_aliases.items():
-            if key.startswith(prefixes):
-                fn_aliases[key] = val
