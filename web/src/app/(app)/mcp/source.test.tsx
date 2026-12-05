@@ -75,9 +75,11 @@ it("renders a single source view with Download source, Copy, Raw / download, saf
     expect.stringContaining("/api/ge/mcp-catalog/github-mcp/file?"),
   );
 
+  expect(screen.getByText(/# Set command\/args or url/)).toBeVisible();
   expect(screen.getByText(/\[\[environment\.mcp_servers\]\]/)).toBeVisible();
   expect(screen.getByText(/name = "github-mcp"/)).toBeVisible();
   expect(screen.getByText(/transport = "stdio"/)).toBeVisible();
+  expect(screen.getByText(/args = \["<entrypoint>"\]/)).toBeVisible();
 
   await user.click(screen.getByRole("button", { name: "Copy" }));
   expect(writeText).toHaveBeenCalledWith("# GitHub MCP\n");
@@ -88,7 +90,7 @@ it("hides unsafe upstream links and emits url for streamable HTTP transport", /*
   expect(await screen.findByRole("heading", { name: "GitHub" })).toBeVisible();
   expect(screen.queryByRole("link", { name: "Upstream ↗" })).not.toBeInTheDocument();
   expect(screen.getByText(/transport = "streamable-http"/)).toBeVisible();
-  expect(screen.getByText(/url = /)).toBeVisible();
+  expect(screen.getByText(/url = "<server-url>"/)).toBeVisible();
 });
 
 it("syncs selected file paths to ?path= and loads non-default files", /** Verify clicking a tree file updates ?path= and fetches its content. */ async () => {

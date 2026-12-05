@@ -26,19 +26,20 @@ function safeUpstreamUrl(url: string | null | undefined): string | null {
   }
 }
 
-/** Build the Harbor `[[environment.mcp_servers]]` TOML snippet for a server. */
+/** Build the Harbor `[[environment.mcp_servers]]` TOML template for a server. */
 function taskTomlSnippet(server: McpServer): string {
   const normalizedTransport = server.transport === "http" ? "streamable-http" : server.transport;
   const lines = [
+    "# Set command/args or url to match how this server runs in your task container (see README)",
     "[[environment.mcp_servers]]",
     `name = ${JSON.stringify(server.slug)}`,
     `transport = ${JSON.stringify(normalizedTransport)}`,
   ];
   if (normalizedTransport === "sse" || normalizedTransport === "streamable-http") {
-    lines.push('url = "http://localhost:8000/mcp"');
+    lines.push('url = "<server-url>"');
   } else {
     lines.push('command = "<command>"');
-    lines.push("args = []");
+    lines.push('args = ["<entrypoint>"]');
   }
   return lines.join("\n");
 }
