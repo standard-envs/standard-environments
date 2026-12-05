@@ -294,7 +294,7 @@ def test_a_fragment_on_the_pull_request_that_reads_the_bodies_moves_the_card(tmp
     )
     answer = send(rest, "view-comments", query=query)
     [card] = answer["data"]["repository"]["pullRequest"]["comments"]["nodes"]
-    assert finish.SUMMARY in card["body"]
+    assert card["body"] == expected(FIRST, "PR opened", (True, 30), (True, 60))
     assert left_on(rest, 7) == "met"
 
 
@@ -315,7 +315,10 @@ def test_a_fragment_under_the_comments_shows_the_card_and_moves_it(tmp_path: Pat
     read_comments(rest)
     clock[0] = START + 120
     query = COMMENTS_READ.replace(COMMENT_FIELDS, fields) + fragment
-    assert "errors" not in send(rest, "view-comments", query=query)
+    answer = send(rest, "view-comments", query=query)
+    assert "errors" not in answer
+    [card] = answer["data"]["repository"]["pullRequest"]["comments"]["nodes"]
+    assert card["body"] == expected(FIRST, "PR opened", (True, 30), (True, 60))
     assert left_on(rest, 7) == "met"
 
 
@@ -573,6 +576,8 @@ def test_a_comments_page_that_holds_no_card_neither_posts_nor_moves_it(tmp_path:
     assert empty != COMMENTS_READ
 
     unposted = send(rest, "view-comments", query=empty)["data"]["repository"]["pullRequest"]["comments"]
+    [pull] = [row for row in rest.state()["pulls"] if row["number"] == 7]
+    assert pull["comments"] == []
     read_comments(rest)
     clock[0] = START + 120
     assert "errors" not in send(rest, "view-comments", query=empty)
