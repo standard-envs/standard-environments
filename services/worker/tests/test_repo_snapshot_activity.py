@@ -30,15 +30,18 @@ def test_the_import_activities_register_the_snapshot_refresh() -> None:
 async def test_a_configured_refresh_reads_and_commits_the_source(monkeypatch) -> None:
     """The activity loads the source, stores its sets and commits."""
     source = SimpleNamespace(source_id="source-1")
-    session = SimpleNamespace(commit=AsyncMock())
+    order: list[str] = []
+    session = SimpleNamespace(
+        commit=AsyncMock(side_effect=lambda: order.append("commit"))
+    )
 
     @asynccontextmanager
     async def sessions():
         """The activity's one session."""
         yield session
 
-    load = AsyncMock(return_value=source)
-    read = AsyncMock()
+    load = AsyncMock(side_effect=lambda *_: order.append("load") or source)
+    read = AsyncMock(side_effect=lambda *_, **__: order.append("read"))
     monkeypatch.setattr(
         RepoImportActivities, "_github_app", lambda _self: _github_app()
     )
@@ -50,7 +53,7 @@ async def test_a_configured_refresh_reads_and_commits_the_source(monkeypatch) ->
 
     load.assert_awaited_once()
     read.assert_awaited_once()
-    session.commit.assert_awaited_once()
+    assert order == ["load", "commit", "read", "commit"]
 
 
 async def test_a_refresh_for_a_disconnected_source_returns_quietly(monkeypatch) -> None:

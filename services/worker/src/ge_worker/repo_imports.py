@@ -126,6 +126,8 @@ class RepoImportActivities:
                 source = await load_repo_source_by_id(session, UUID(source_id))
             except RepoSourceNotFound:
                 return  # disconnected since the event; nothing to refresh
+            # Release the pooled connection before the GitHub reads; commit after them.
+            await session.commit()
             await read_sets(session, source, github, reads=self._github_reads)
             await session.commit()
 
