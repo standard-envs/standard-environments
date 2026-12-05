@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -45,6 +46,23 @@ def test_main_builds_and_pushes_the_commit_tag_with_the_default_registry(
         f"{module.DEFAULT_REGISTRY}/harbor-egress-sidecar:sha-" + "b" * 40
     )
     assert "--push" in command
+
+
+def test_main_reuses_an_existing_immutable_tag(monkeypatch) -> None:
+    """A re-run must not replace a released commit tag with a rebuilt image."""
+    module = _module()
+    monkeypatch.setattr(
+        module.subprocess,
+        "run",
+        lambda command, **kwargs: subprocess.CompletedProcess(command, 0, "", ""),
+    )
+    built = []
+    monkeypatch.setattr(
+        module.subprocess, "call", lambda command, **kwargs: built.append(command) or 0
+    )
+
+    assert module.main(["--image-version", "sha-" + "d" * 40]) == 0
+    assert built == []
 
 
 def test_main_returns_the_docker_failure(monkeypatch) -> None:

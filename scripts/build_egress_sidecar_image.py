@@ -77,6 +77,16 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     tag = f"{args.registry}/{args.repository}:{args.image_version}"
+    if not args.no_push:
+        existing = subprocess.run(
+            ["docker", "buildx", "imagetools", "inspect", tag],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if existing.returncode == 0:
+            print(f"reusing immutable sidecar tag {tag}")
+            return 0
     with tempfile.TemporaryDirectory(prefix="egress-sidecar-ctx-") as tmp:
         context = Path(tmp)
         shutil.copytree(sidecar_context_path(), context / "harbor-sidecar")

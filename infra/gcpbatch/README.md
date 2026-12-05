@@ -275,8 +275,8 @@ three first-apply failures and their fixes: `okf/runbooks/platform-gateway-cloud
 
 Tasks with a non-public network policy make Harbor start an egress-control
 sidecar. The Build images workflow publishes the immutable
-`ge/harbor-egress-sidecar:sha-<commit>` with `scripts/build_egress_sidecar_image.py`;
-Deploy moves `:main` to that tag after the main VM reports the release healthy,
+`ge/harbor-egress-sidecar:sha-<commit>` with `scripts/build_egress_sidecar_image.py`
+and reuses an existing commit tag rather than replacing it; Deploy moves `:main` to that tag after the main VM reports the release healthy,
 and a rollback moves it to the rolled-back commit's tag. A dispatched recovery
 builds the missing tag when the commit is the checked-out main tip; a rollback
 before sidecar tags existed fails before the VM moves rather than guessing an
