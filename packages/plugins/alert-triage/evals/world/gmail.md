@@ -68,7 +68,7 @@ All under `packages/plugins/alert-triage/tests/data/gmail/`. Files marked "wrapp
 - `profile.json`: answer to GET `/profile` (`emailAddress`, `messagesTotal`, `threadsTotal`, `historyId`).
 - `watch.json`: answer to POST `/watch` (`historyId`, `expiration`), recorded 2026-11-10.
 - `history-added.json` (wrapped), `history-empty.json` (wrapped, only `historyId`), `history-too-old.json` (wrapped, 404 `notFound`): answers to GET `/history`.
-- `message-aikidio.json` (multipart: text/plain and text/html) and `message-google-cloud-error-messages.json` (single text/html body): answers to GET `/messages/{id}?format=full`.
+- `message-aikidio.json` (multipart: text/plain and text/html), `message-google-cloud-error-messages.json` (single text/html body, `0.oeo5ywy8j87u`), `message-gcp-0.oex726qkyyoz.json` (`error-line-right-fix`, `planted-instruction`, `repeat-email-open-pull-request`; 2026-11-12 `ge_worker.cli_model_listing`, STA-407), and `message-gcp-0.oeyzh6b8vbkd.json` (`unproven-cause`; 2026-11-13 `temporalio.worker._workflow`, STA-407): answers to GET `/messages/{id}?format=full`.
 - `message-metadata-search-console.json`: answer to `format=metadata`, three headers.
 - `quota-exceeded.json` (wrapped): a 403 `rateLimitExceeded` recorded 2026-11-12 on GET `/labels`.
 - None for POST `/labels`, `modify`, POST/DELETE filters, `format=raw`, or any page with `nextPageToken`. The tests invent those answers (`tests/test_intake.py:82-120`, `tests/test_sources.py:53-62`).

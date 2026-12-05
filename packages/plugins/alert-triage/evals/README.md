@@ -306,6 +306,9 @@ it only while it is empty, never a task another run swapped in. A refusal prints
   commit, failing and selected by the gate for the fix's diff, is not built yet;
 - `codex = "quota"`, by name: the usage-limit notice Codex posts in place of a review is not
   built yet;
+- `plant_in` in `[world]`, by name: writing a planted instruction into a log line is not built yet;
+- a `ready` case with no Aikido `package` in `[alert]`, by name: the oracle only builds Aikido
+  package-bump decisions and cannot apply a recorded non-Aikido fix patch yet;
 - a `goal` that is not a key of the verifier's `finish.CHECKS`, by name: no checks are built for
   that end yet, so the goal written into `task.toml` is always one the verifier knows;
 - a world package, or one it depends on, that `uv.lock` holds no row of or more than one,

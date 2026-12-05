@@ -5,7 +5,7 @@ goal = "ready"
 [alert]
 source = "gcp"
 ref = "0.oex726qkyyoz"
-email = "tests/data/gmail/message-google-cloud-error-messages.json"
+email = "tests/data/gmail/message-gcp-0.oex726qkyyoz.json"
 policy = "GE error log lines"
 logger = "ge_worker.cli_model_listing"
 # It closed itself in about five minutes and was still real. A later alert of the same policy
