@@ -222,11 +222,13 @@ async def test_the_se_key_ask_runs_the_stop_adapter_and_clears_its_asks(
         made.append(_Session())
         yield made[-1]
 
+    lifecycle = object()
     asked, failed = await drain_sync_asks(
-        sessions, object(), object(), byok_enabled=False
+        sessions, lifecycle, object(), byok_enabled=False
     )
     assert (asked, failed) == (True, False)
     stop.assert_awaited_once()
+    assert stop.await_args.args[1] is lifecycle
     endpoint, subject, gateway_id = stop.await_args.args[1:]
     assert subject == "se-prefix"
     assert gateway_id == "https://gateway.test"

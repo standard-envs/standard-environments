@@ -38,8 +38,8 @@ logger = logging.getLogger(__name__)
 def delete_owner_objects(
     bucket: Any, user_id: str, cutoff: datetime | None
 ) -> Iterator[str]:
-    """Delete owned objects created by the cutoff, yielding each removed name; one with
-    no owner metadata, creation time or generation fails the pass after the rest go."""
+    """Delete owned objects, yielding each removed name; with a cutoff, one missing its
+    owner metadata, creation time or generation fails the pass after the rest go."""
     owner_path = re.sub(r"[^A-Za-z0-9._-]", "_", user_id)
     # Review (#3191), shown invalid: storage sets each object's time and generation and
     # the gateway sets its owner, so this list holds only objects another writer added,
