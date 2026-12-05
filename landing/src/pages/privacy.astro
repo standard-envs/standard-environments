@@ -40,7 +40,7 @@ import "../styles/blog.css";
       <p>The service logs each API request's route, status and timings, with your account identifier when the request is authenticated. When you are signed in, it also logs each page you open (its path, without any query string) and how long the page takes to load. We use these logs to see how the service is used and how fast it runs.</p>
 
       <h2>Blog comments</h2>
-      <p>Anyone can post a comment on a published blog post without signing in. A comment is public and holds its text, an optional name (a blank name shows as Anonymous), its post and the time it was posted. To limit how often one visitor can post, the service keeps a keyed hash of your IP address, not the address itself, with a count. The count covers ten minutes. Expired entries are removed in batches as later comments are posted, so an entry can stay stored for longer than ten minutes.</p>
+      <p>Anyone can post a comment on a published blog post without signing in. A comment is public and holds its text, an optional name (a blank name shows as Anonymous), its post and the time it was posted. To limit how often one visitor can post, the service keeps a keyed hash of your IP address, not the address itself, with a count. The count covers ten minutes. Expired entries are removed in batches as later comments are posted, so an entry can stay stored for longer than ten minutes, and a later comment from the same visitor renews the entry instead of removing it.</p>
 
       <h2>Retention</h2>
       <p>We have not set a retention period for information the service records. Usage logs and the comment-limit entries are the exceptions: usage logs are kept for 30 days, and comment-limit entries are removed as described under Blog comments.</p>

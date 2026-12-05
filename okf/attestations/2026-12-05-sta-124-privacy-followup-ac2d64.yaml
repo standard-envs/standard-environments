@@ -26,3 +26,10 @@
   status: pass
   method: "reread /privacy/ clause against privacy.astro and the code it cites"
   details: "Read the clause after adding the admin-analysis exception, the manifest settings an import keeps and the three new code ties; checked plugin_inputs.py public_inputs, repo_imports.py RepoImport and folder_files, and privacy-policy.test.mjs."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/agent2-sta-124-followup"
+  at: "2026-12-05T16:48:25.133038Z"
+  kind: reread
+  status: pass
+  method: "reread the /privacy/ clause after adding the renewal-in-place wording"
+  details: "Read the clause against blog_comments.py _admit (expired row renewed in place before _prune_rates) and the page sentence; searched only that clause."
