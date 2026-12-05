@@ -161,3 +161,49 @@ def test_a_release_candidate_base_is_compared_not_crashed_on() -> None:
     """A pre-release version is a normal comparison, not a traceback in the build."""
     found = overlay.base_problem("1.109.0", "0.164.0rc1", "1.109.0", "0.163.2")
     assert "plain mirror" in (found or "")
+
+
+def _checkout(monkeypatch: pytest.MonkeyPatch, status: str) -> list[list[str]]:
+    """Fake git with *status* as `git status --porcelain`; return the docker calls."""
+    docker: list[list[str]] = []
+
+    def git(*args: str) -> str:
+        """`status` gives *status*, `rev-parse` a commit, `ls-files` nothing."""
+        return {"status": status, "rev-parse": "c0ffee" * 7}.get(args[2], "")
+
+    def call(command: list[str]) -> int:
+        """Record the docker command and report success."""
+        docker.append(command)
+        return 0
+
+    monkeypatch.setattr(build, "_git", git)
+    monkeypatch.setattr(build.subprocess, "call", call)
+    return docker
+
+
+@pytest.mark.parametrize("argv", [[], ["--allow-dirty"]])
+def test_a_dirty_checkout_is_never_pushed(
+    monkeypatch: pytest.MonkeyPatch, argv: list[str]
+) -> None:
+    """The tag and label name HEAD, so a dirty tree builds only with `--no-push`."""
+    docker = _checkout(monkeypatch, " M images/litellm-proxy/Dockerfile")
+    with pytest.raises(SystemExit):
+        build.main(argv)
+    assert docker == []
+
+
+def test_a_dirty_checkout_builds_locally_with_allow_dirty_and_no_push(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A local test build from a dirty tree loads the image and pushes nothing."""
+    docker = _checkout(monkeypatch, " M images/litellm-proxy/Dockerfile")
+    assert build.main(["--allow-dirty", "--no-push"]) == 0
+    assert "--load" in docker[0] and "--push" not in docker[0]
+
+
+def test_a_clean_checkout_pushes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A clean tree is what a pinned image is built from, so it is pushed."""
+    docker = _checkout(monkeypatch, "")
+    monkeypatch.setattr(build, "_pushed_ref", lambda metadata, tag: tag)
+    assert build.main([]) == 0
+    assert "--push" in docker[0] and "--load" not in docker[0]

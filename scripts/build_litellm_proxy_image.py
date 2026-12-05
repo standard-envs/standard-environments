@@ -32,13 +32,18 @@ def _git(*args: str) -> str:
     ).stdout.strip()
 
 
-def _require_clean_checkout(allow_dirty: bool) -> None:
-    """Refuse to build from a dirty checkout unless `--allow-dirty` says otherwise."""
-    if not allow_dirty and _git("-C", str(REPO_ROOT), "status", "--porcelain"):
+def _require_clean_checkout(allow_dirty: bool, push: bool) -> None:
+    """Refuse a dirty checkout unless `--allow-dirty` keeps it local (`--no-push`):
+    the tag and `GE_SOURCE_COMMIT` label would name a commit it was not built from."""
+    if not _git("-C", str(REPO_ROOT), "status", "--porcelain"):
+        return
+    if not allow_dirty:
         raise SystemExit(
             "refusing to build from a dirty checkout; commit first or pass "
-            "--allow-dirty"
+            "--allow-dirty with --no-push"
         )
+    if push:
+        raise SystemExit("a dirty build stays local: pass --no-push with --allow-dirty")
 
 
 def locked_package(lock: dict[str, Any], name: str) -> dict[str, Any]:
@@ -102,7 +107,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.print_only:
         print(json.dumps({"tag": tag, "dockerfile": str(DOCKERFILE)}, indent=2))
         return 0
-    _require_clean_checkout(args.allow_dirty)
+    _require_clean_checkout(args.allow_dirty, not args.no_push)
 
     requirement, fastapi, litellm = build_inputs()
     with tempfile.TemporaryDirectory(prefix="litellm-proxy-") as tmp:
