@@ -594,7 +594,10 @@ def _graded_counts_select(
     version = aliased(Task)
     visibility = job_visibility
     if shared_jobs is not None:
-        visibility = sa.or_(visibility, shared_jobs.c.job_id.is_not(None))
+        visibility = sa.and_(
+            job_evidence_allowed(None),
+            sa.or_(job_visibility, shared_jobs.c.job_id.is_not(None)),
+        )
     graded = (
         JobSubmission.kind == HARBOR_RUN_KIND,
         completed_graded_run(),
@@ -632,9 +635,12 @@ def _graded_counts_select(
         )
     jobs = sa.union_all(version_jobs, fork_jobs).cte(f"{cte_prefix}graded_jobs")
     if shared_jobs is not None:
-        trial_visibility = sa.or_(
-            trial_visibility,
-            Trial.job_id.in_(sa.select(shared_jobs.c.job_id)),
+        trial_visibility = sa.and_(
+            trial_evidence_allowed(None),
+            sa.or_(
+                trial_visibility,
+                Trial.job_id.in_(sa.select(shared_jobs.c.job_id)),
+            ),
         )
     family = (jobs.c.org, jobs.c.name)
     runs = (
@@ -714,14 +720,8 @@ async def audience_graded_counts(
         shared_jobs = _shared_job_ids(
             None, benchmark_id=sa.null(), families=ordered
         ).cte("shared_job_ids")
-        job_clause = sa.and_(
-            job_evidence_allowed(None),
-            _public_task_runs(),
-        )
-        trial_clause = sa.and_(
-            trial_evidence_allowed(None),
-            public_task_trial_clause(),
-        )
+        job_clause = _public_task_runs()
+        trial_clause = public_task_trial_clause()
     else:
         job_clause = AUDIENCES["evidence"]()
         trial_clause = trial_evidence_allowed(None)

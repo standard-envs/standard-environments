@@ -49,19 +49,27 @@ def _scalars_result(items: list[object]) -> MagicMock:
     return result
 
 
-@pytest.mark.asyncio
-async def test_signed_in_counts_map_a_mocked_family_row() -> None:
-    """The family-scoped signed_in path maps the rows its session returns."""
+def test_graded_counts_with_shared_jobs_gates_evidence_and_joins_once() -> None:
+    """The shared CTE is joined for both job branches, with the evidence gates."""
+    from sqlalchemy.dialects import postgresql
+
     from ge_api.services import run_visibility
+    from ge_api.services.benchmark_access import _shared_job_ids
 
-    session = AsyncMock()
-    session.execute.return_value = _scalars_result([("o", "t", 4, 3)])
-
-    counts = await run_visibility.audience_graded_counts(
-        session, "signed_in", [("o", "t")]
+    shared = _shared_job_ids(None, benchmark_id=sa.null(), families=[("o", "t")]).cte(
+        "shared_job_ids"
     )
+    statement = run_visibility._graded_counts_select(
+        [("o", "t")],
+        run_visibility._public_task_runs(),
+        run_visibility.public_task_trial_clause(),
+        shared_jobs=shared,
+    )
+    sql = str(statement.compile(dialect=postgresql.dialect()))
 
-    assert counts == {("o", "t"): (4, 3)}
+    assert sql.count("LEFT OUTER JOIN shared_job_ids") == 2
+    assert "owner_only" in sql
+    assert "task_run_returns" in sql
 
 
 def test_shared_job_is_a_set_based_job_id_clause() -> None:
