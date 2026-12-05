@@ -866,6 +866,7 @@ test("the terms page carries the T3 protections and states no hosted-run price",
   assert.match(html, /<p>Effective date: [A-Z][a-z]+ \d{1,2}, 2026<\/p>/, "the effective date is not a calendar date");
   assert.doesNotMatch(html, /November 30, 2026/, "the old effective date is still on the page");
   assert.doesNotMatch(html, /this version merges/, "the effective date is still a merge placeholder");
+  assert.doesNotMatch(html, /Review note/, "a review note was built into the terms page");
   const fees = html.split("<h2>Fees</h2>")[1]?.split("<h2>")[0] ?? "";
   assert.match(fees, /cost plus a margin/, "hosted runs are not billed at cost plus a margin");
   assert.doesNotMatch(fees, /\$\d/, "hosted-run pricing names a number");
