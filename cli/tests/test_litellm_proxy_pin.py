@@ -126,3 +126,38 @@ def test_the_swap_leaves_one_fastapi_at_the_locked_version(
     """A leftover old dist-info or a half-replaced package fails the image build."""
     found = overlay.swap_problem(entries, meta, module, "0.163.2")
     assert (found is None) if problem is None else (problem in (found or ""))
+
+
+FASTAPI_REQUIRES = [
+    "starlette>=0.46.0",
+    "anyio>=4.1.0",
+    "typing-inspection>=0.4.2",
+    "opentelemetry-sdk>=1.44.0; extra == 'standard'",
+    "tomli>=2; python_version < '3.8'",
+]
+MET = {"starlette": "1.3.1", "anyio": "4.9.0", "typing-inspection": "0.4.2"}
+
+
+@pytest.mark.parametrize(
+    ("versions", "problem"),
+    [
+        (MET, None),
+        ({**MET, "starlette": "0.45.3"}, "starlette 0.45.3"),
+        (
+            {"starlette": "1.3.1", "typing-inspection": "0.4.2"},
+            "anyio is not installed",
+        ),
+    ],
+)
+def test_the_swap_checks_fastapis_own_requirements_against_the_base(
+    versions: dict[str, str], problem: str | None
+) -> None:
+    """`--no-deps` leaves the base's starlette and anyio, so the build checks them."""
+    found = overlay.requirement_problems(FASTAPI_REQUIRES, versions)
+    assert (not found) if problem is None else any(problem in line for line in found)
+
+
+def test_a_release_candidate_base_is_compared_not_crashed_on() -> None:
+    """A pre-release version is a normal comparison, not a traceback in the build."""
+    found = overlay.base_problem("1.109.0", "0.164.0rc1", "1.109.0", "0.163.2")
+    assert "plain mirror" in (found or "")

@@ -12,10 +12,9 @@ import sys
 import sysconfig
 from pathlib import Path
 
-
-def _numbers(version: str) -> tuple[int, ...]:
-    """The dotted integers of a release version such as `0.163.2`."""
-    return tuple(int(part) for part in version.split("."))
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
+from packaging.version import Version
 
 
 def base_problem(
@@ -27,7 +26,7 @@ def base_problem(
             f"the base is litellm {litellm} but the pin is {want_litellm}: "
             "mirror the pinned tag and update the FROM digest first"
         )
-    if _numbers(fastapi) >= _numbers(want_fastapi):
+    if Version(fastapi) >= Version(want_fastapi):
         return (
             f"the base already ships fastapi {fastapi} and the lock has "
             f"{want_fastapi}: use the plain mirror and delete images/litellm-proxy"
@@ -56,6 +55,21 @@ def swap_problem(
     return None
 
 
+def requirement_problems(requires: list[str], versions: dict[str, str]) -> list[str]:
+    """The Requires-Dist lines the installed versions do not meet, skipping extras."""
+    problems = []
+    for line in requires:
+        requirement = Requirement(line)
+        if requirement.marker and not requirement.marker.evaluate({"extra": ""}):
+            continue
+        have = versions.get(canonicalize_name(requirement.name))
+        if have is None:
+            problems.append(f"{requirement.name} is not installed ({requirement})")
+        elif not requirement.specifier.contains(have, prereleases=True):
+            problems.append(f"{requirement.name} {have} does not meet {requirement}")
+    return problems
+
+
 def main(argv: list[str]) -> int:
     """Run the `before` or `after` check, printing the problem and returning 1."""
     want_litellm = os.environ["LITELLM_VERSION"]
@@ -77,6 +91,13 @@ def main(argv: list[str]) -> int:
             fastapi.__version__,
             want_fastapi,
         )
+        if problem is None:
+            versions = {
+                str(canonicalize_name(dist.metadata["Name"])): dist.version
+                for dist in metadata.distributions()
+            }
+            unmet = requirement_problems(metadata.requires("fastapi") or [], versions)
+            problem = "; ".join(unmet) or None
         if problem is None:
             from litellm.proxy.proxy_server import app
 

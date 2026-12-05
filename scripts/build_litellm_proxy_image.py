@@ -67,8 +67,10 @@ def build_inputs() -> tuple[str, str, str]:
 
 
 def source_digest() -> str:
-    """SHA-256 of every tracked file the image is built from, plus the requirement and
-    the LiteLLM pin; `infra/litellm/gcp/variables.tf` records it beside the image."""
+    """SHA-256 of the image's tracked files, the FastAPI requirement and LiteLLM pin;
+    `infra/litellm/gcp/variables.tf` records it beside the image."""
+    # Review finding declined: this script is not hashed, as with the facade's. The
+    # install flags live in the Dockerfile, so the digest names the image's inputs.
     requirement, _, litellm = build_inputs()
     files = _git("-C", str(REPO_ROOT), "ls-files", "--", IMAGE_DIR).splitlines()
     digest = hashlib.sha256()
