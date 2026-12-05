@@ -48,20 +48,6 @@ function setImmutable(path: string): boolean {
   return result.status === 0;
 }
 
-/** Nobody's uid when this process is root and a prune must run unprivileged. */
-function nobodyIds(): {uid: number; gid: number} | undefined {
-  if (process.getuid?.() !== 0) return undefined;
-  try {
-    const row = readFileSync('/etc/passwd', 'utf8').split('\n').find(line => line.startsWith('nobody:'));
-    if (row === undefined) return undefined;
-    const [, , uid, gid] = row.split(':');
-    const ids = {uid: Number(uid), gid: Number(gid)};
-    return Number.isInteger(ids.uid) && Number.isInteger(ids.gid) ? ids : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /** Clear the immutable bit so cleanup can delete the tree. */
 function clearImmutable(path: string): void {
   if (process.platform === 'darwin') spawnSync('chflags', ['-R', 'nouchg', path]);
@@ -301,7 +287,7 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
   linkHostTools(bin);
   const functions = {...stubFunction('curl', curlStub()), ...stubFunction('docker', dockerStub(dockerFailsOn)),
     ...stubFunction('nft', nftStub()), ...stubFunction('mv', mvStub()), ...stubFunction('rm', rmStub())};
-  let pruneIds: {uid: number; gid: number} | undefined;
+  let heldCwd: string | undefined;
   /** Environment for every script spawn. PATH has no docker, nft, or curl, and GE_NFT_BIN names the function. */
   const spawnEnv = (extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({...process.env, ...functions, PATH: bin,
     GE_ZERO_CONFIG_DIR: config, GE_ZERO_DATA_DIR: dataDir, GE_NFT_BIN: 'nft', GE_ZERO_RELEASE_BIN: script,
@@ -313,7 +299,7 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
   /** Source the release script and call one function. The poller does not run. */
   const call = (name: string, ...args: string[]) => spawnSync('bash',
     ['-c', 'source "$GE_ZERO_RELEASE_BIN"; "$1" "${@:2}"', 'call', name, ...args],
-    {encoding: 'utf8', env: spawnEnv(), ...pruneIds});
+    {encoding: 'utf8', env: spawnEnv()});
   /** Source start.sh and call main. Sourcing does not run main by itself. */
   const start = (extra: NodeJS.ProcessEnv = {}) => spawnSync('bash',
     ['-c', 'source "$1"; main', 'call', startScript], {encoding: 'utf8', env: spawnEnv(extra)});
@@ -395,18 +381,20 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     nextLineage: (...names: string[]) => writeFileSync(join(directory, 'next-lineage'), `${names.join('\n')}\n`),
     /** Configure the docker stub to fail ps enumeration on a service container. */
     failPs: (service: string) => writeFileSync(join(directory, `ps-fails-${service}`), ''),
-    /** Freeze one lineage so prune cannot remove it, without requiring a filesystem flag. */
+    /** Freeze one lineage so prune cannot remove it, without dropping the script's uid. */
     lockLineage: (name: string) => {
       const target = join(dataDir, 'litestream', name);
       chmodSync(target, 0o555);
       if (setImmutable(target) || process.getuid?.() !== 0) return;
-      const ids = nobodyIds();
-      if (ids === undefined) throw new Error('lineage prune failure needs nobody when immutable flags are unavailable');
-      chmodSync(directory, 0o755);
-      pruneIds = ids;
+      heldCwd = process.cwd();
+      process.chdir(target);
     },
     /** Restore one lineage so cleanup can delete it. */
     unlockLineage: (name: string) => {
+      if (heldCwd !== undefined) {
+        process.chdir(heldCwd);
+        heldCwd = undefined;
+      }
       const target = join(dataDir, 'litestream', name);
       if (!existsSync(target)) return;
       clearImmutable(target);
@@ -476,6 +464,10 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     breakPrune: () => writeFileSync(join(directory, 'prune-fails'), ''),
     /** Delete this temporary stub VM directory tree. */
     clean: () => {
+      if (heldCwd !== undefined) {
+        process.chdir(heldCwd);
+        heldCwd = undefined;
+      }
       if (existsSync(directory)) clearImmutable(directory);
       rmSync(directory, {recursive: true, force: true});
     },
