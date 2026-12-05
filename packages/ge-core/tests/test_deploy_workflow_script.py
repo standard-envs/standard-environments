@@ -1516,15 +1516,32 @@ def test_both_workflows_build_the_zero_image(filename: str) -> None:
 
 
 def test_build_images_publishes_the_egress_sidecar() -> None:
-    """The release chain must publish the sidecar #122's allowlist fix needs."""
+    """The release chain must publish the sidecar #122's allowlist fix needs, but
+    only after the images and only for a sidecar-input change on the newest commit."""
     build = _workflow(WORKFLOWS / "build-images.yml")
+    steps = build["jobs"]["build"]["steps"]
+    names = [step.get("name") for step in steps]
     (step,) = [
-        step
-        for step in build["jobs"]["build"]["steps"]
-        if step.get("name") == "Build and push the egress sidecar"
+        step for step in steps if step.get("name") == "Build and push the egress sidecar"
     ]
+    assert names.index("Build and push the egress sidecar") > names.index(
+        "Build and push the release images for this commit"
+    )
     assert "scripts/build_egress_sidecar_image.py" in step["run"]
     assert "--image-version main" in step["run"]
+    assert "set -euo pipefail" in step["run"]
+    assert "continue-on-error" not in step
+    assert step["if"] == "steps.sidecar.outputs.publish == 'true'"
+
+    decision = next(
+        step
+        for step in steps
+        if step.get("name") == "Decide whether to publish the egress sidecar"
+    )
+    assert "images/egress-sidecar" in decision["run"]
+    assert "packages/ge-core/pyproject.toml" in decision["run"]
+    assert "uv.lock" in decision["run"]
+    assert "commits/main" in decision["run"]
 
 
 def test_build_checkout_can_verify_an_older_images_runner_source() -> None:
