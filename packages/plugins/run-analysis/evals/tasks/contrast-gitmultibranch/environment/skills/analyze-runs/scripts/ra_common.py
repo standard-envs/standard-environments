@@ -127,8 +127,8 @@ INDENTED = re.compile(r"^(?: {4}| {0,3}\t)")
 SETEXT = re.compile(r"^ {0,3}(?:=+|-+)[ \t]*$")
 #: An ATX heading: up to three spaces in, one to six `#`s, then a space or the line's end.
 ATX_HEADING = re.compile(r"^ {0,3}#{1,6}(?:[ \t]|$)")
-#: A line that cannot be a Setext heading's text: blank, an ATX heading or a quote.
-NOT_TITLE = re.compile(rf"^[ \t]*$|{ATX_HEADING.pattern}|^ {{0,3}}>")
+#: A block quote's marker: up to three spaces in, `>`, then one optional space.
+QUOTE = re.compile(r"^ {0,3}> ?")
 #: A thematic break: up to three spaces in, then three or more of one of `-`, `*` or `_`, spaces between allowed.
 THEMATIC_BREAK = re.compile(r"^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$")
 #: A table's delimiter row: only pipes, dashes, colons and spaces, with at least one pipe and one dash.
@@ -139,62 +139,94 @@ LIST_ITEM = re.compile(r"^( {0,3}(?:[-*+]|\d{1,9}[.)]))( +|$)")
 QUOTED = re.compile(r"[\"“”'‘’`](\w+)[\"“”'‘’`]")
 
 
-def in_fence(lines: list[str]) -> list[bool]:
-    """Whether each of *lines* is a fence or code inside one; a block closes only on a bare fence of its
-    opener's character at least as long, so a `~~~` line inside a backtick block is code."""
-    fence, out = "", []
-    for line in lines:
-        mark = FENCE.match(line)
-        out.append(bool(fence or mark))
-        if fence and mark and mark.group(1).startswith(fence) and not line.strip().strip(fence[0]):
-            fence = ""
-        elif not fence and mark:
-            fence = mark.group(1)
-    return out
+def closes(fence: str, line: str) -> bool:
+    """Whether *line* closes the code block *fence* opened: a bare fence of its character at least as long, so a
+    `~~~` line inside a backtick block is code."""
+    mark = FENCE.match(line)
+    return bool(mark and mark.group(1).startswith(fence) and not line.strip().strip(fence[0]))
 
 
-def underlines_title(above: str, line: str) -> bool:
-    """Whether *line* underlines *above* as a Setext heading; a list item's text takes only an underline indented to
-    that text, as Markdown nests it in the item, and anything less indented is a thematic break."""
-    if NOT_TITLE.match(above) or THEMATIC_BREAK.match(above):
+#: Blocks that end any paragraph or table above the line that opens them: a rule, an ATX heading, a fence and a quote.
+OPENERS = (THEMATIC_BREAK, ATX_HEADING, FENCE, QUOTE)
+
+
+def interrupts(text: str) -> bool:
+    """Whether *text* opens a block that can end a paragraph in its own item or quote: an opener, or a list item with
+    text whose marker is a bullet or the number 1."""
+    if any(block.match(text) for block in OPENERS):
+        return True
+    if not (item := LIST_ITEM.match(text)) or not text[item.end() :].strip():
         return False
-    above, line = above.expandtabs(4), line.expandtabs(4)
-    if not (item := LIST_ITEM.match(above)):
-        return bool(SETEXT.match(line))
-    marker, gap = item.groups()
-    text = above[item.end() :]
-    if len(gap) > 4 or NOT_TITLE.match(text) or THEMATIC_BREAK.match(text):
-        return False  # an item that is empty or opens with code, a heading, a quote or a rule has no text to underline
-    width = len(marker) + len(gap)
-    return not line[:width].strip() and bool(SETEXT.match(line[width:]))
+    marker = item.group(1).strip()
+    return marker in ("-", "*", "+") or int(marker[:-1]) == 1
 
 
-def refuse_setext(lines: list[str]) -> None:
-    """Refuse a Setext heading (a prose line over `=` or `-`), which the ATX section bounds here and in the brief would
-    miss; code (indented after a blank line, a heading or code) and a table's rows are never its text."""
+def refuse_setext(lines: list[str]) -> list[bool]:
+    """Refuse a Setext heading (paragraph text over `=` or `-` in one list item or quote), which ATX section bounds
+    miss, and return whether each line is a fence or code in one, found inside the items and quotes that hold them."""
     # Review note (STA-372): a `---` inside a raw HTML block (`<div>` ... `</div>`) is refused too, though Markdown
     # keeps it as HTML. That refusal names the line and the fix. METHOD.md has no HTML, and honouring HTML blocks
     # would mean adding CommonMark's seven HTML start and end rules to a guard whose only job is refusing headings.
-    # Review note (STA-372, round 3): list items are not tracked past their first line. A `---` under an item's
-    # continuation line is refused, though Markdown ends the item there, and the refusal says to add a blank line;
-    # a Setext heading inside an item's own indented block reads as code. METHOD.md nests no heading in a list, and
-    # tracking list indentation would turn this guard into a CommonMark container parser.
-    code, table = in_fence(lines), [False] * len(lines)
+    boxes: list[int | None] = []  # the open list items (each its content's indent) and quotes (None), outermost first
+    fence = ""  # the code fence open in the innermost item or quote
+    para = table = piped = False  # the line above, in the innermost open box: paragraph text, a table row, text with |
+    fresh = False  # the line above opened an empty list item, which a blank line closes
+    fenced: list[bool] = []  # whether each line read so far is a fence or code inside one
     for at, line in enumerate(lines):
-        opens = not at or code[at - 1] or not lines[at - 1].strip() or ATX_HEADING.match(lines[at - 1])
-        if line.strip() and INDENTED.match(line) and opens:
-            code[at] = True
-        if at and TABLE_DELIMITER.match(line) and "|" in lines[at - 1]:
-            table[at - 1] = table[at] = True
-        elif at and table[at - 1] and line.strip():
-            table[at] = True
-    for at in range(1, len(lines)):
-        above = lines[at - 1]
-        if not (code[at] or code[at - 1] or table[at - 1]) and underlines_title(above, lines[at]):
+        rest, held, opened_empty, fresh = line.expandtabs(4), 0, fresh, False
+        for width in boxes:
+            if width is None and (mark := QUOTE.match(rest)):
+                rest = rest[mark.end() :]
+            elif width is None or rest[:width].strip():
+                break
+            else:
+                rest = rest[width:]
+            held += 1
+        if opened_empty and held == len(boxes) and not rest.strip():
+            held -= 1  # a blank line right under an empty marker line ends the item
+        fenced.append(bool(fence) and held == len(boxes))
+        if fenced[-1]:
+            fence = "" if closes(fence, rest) else fence
+            continue
+        if held < len(boxes):
+            # Review note (STA-372): any list marker here, `2.` to `9.` too, starts a new list, since the paragraph is
+            # in the box this line left. commonmark.py 0.9.1 reads `> a` then `2. b` as a quote, then a list from 2.
+            # A `===` here is lazy paragraph text: the spec says an underline cannot be a lazy line.
+            if para and rest.strip() and not any(block.match(rest) for block in (*OPENERS, LIST_ITEM)):
+                table = piped = False
+                continue  # a lazy line: paragraph text that stays in the item or quote above, never an underline
+            del boxes[held:]
+            fence, para, table, piped = "", False, False, False  # a fence closes with the item or quote that holds it
+        elif para and SETEXT.match(rest):
             raise Fatal(
-                f"METHOD.md line {at + 1} underlines {above.strip()!r} as a Setext heading; write it as an ATX "
-                "`#` heading, or put a blank line above a `---` rule"
+                f"METHOD.md line {at + 1} underlines {lines[at - 1].strip()!r} as a Setext heading; write it as an "
+                "ATX `#` heading, or put a blank line above a `---` rule"
             )
+        while True:
+            item = LIST_ITEM.match(rest)
+            if mark := QUOTE.match(rest):
+                boxes.append(None)
+                rest, fresh = rest[mark.end() :], False
+            elif item and not THEMATIC_BREAK.match(rest) and (not para or interrupts(rest)):
+                marker, gap = item.groups()
+                fresh = not rest[item.end() :].strip()
+                width = len(marker) + (len(gap) if len(gap) <= 4 and not fresh else 1)
+                boxes.append(width)  # an empty item, or one opening with indented code, holds its marker + 1 columns
+                rest = rest[width:]
+            else:
+                break
+            para = table = piped = False
+        if mark := FENCE.match(rest):
+            fence, para, table, piped = mark.group(1), False, False, False
+            fenced[-1] = True
+            continue
+        blank = not rest.strip()
+        code = not (blank or para) and bool(INDENTED.match(rest))
+        opens = any(block.match(rest) for block in OPENERS)
+        table = not (blank or opens) and (table or piped and bool(TABLE_DELIMITER.match(rest)))
+        para = not (blank or code or table or ATX_HEADING.match(rest) or THEMATIC_BREAK.match(rest))
+        piped = para and "|" in rest
+    return fenced
 
 
 def method_section(text: str, heading: str | None) -> tuple[int, str]:
@@ -279,7 +311,7 @@ def method_ratings(found: dict[str, list[Any]]) -> dict[str, dict[str, Any]]:
     return ratings
 
 
-def check_score_scale(text: str, found: dict[str, list[Any]], ratings: dict[str, dict[str, Any]]) -> None:
+def check_score_scale(text: str, found: dict[str, list[Any]]) -> None:
     """Refuse a pass line with any nonzero digit past the brief's two decimals or above 1 (ra_check holds `own_score`
     to 0-1), and a rule in *text* restating the pass line as another number, even across a soft line break."""
     line, stated = float(found["pass_line"][0]), Decimal(found["pass_line"][0])
@@ -330,16 +362,16 @@ def diagnosis() -> dict[str, Any]:
     """The Task QA keys (issue #2341) read from the shared METHOD.md, which alone states them, for ra_check; refused,
     never read in part, when a check it runs finds a line the brief and ra_check would read differently."""
     lines = shared_file("failure-analysis", "METHOD.md").split("\n")
-    refuse_setext(lines)
+    fenced = refuse_setext(lines)
     # Review note (STA-372): indented code is still read. Blanking it, as fences are, would silently drop a key line
     # nested in a list, since four spaces after a blank line can be code or list content; read, it is refused by name.
     # A pass line written only in indented code is the same number in the brief and in ra_check, and a second one
     # is refused as a repeat.
-    text = "\n".join("" if code else line for line, code in zip(lines, in_fence(lines), strict=True))
+    text = "\n".join("" if code else line for line, code in zip(lines, fenced, strict=True))
     found = method_rows(text)
     check_method_names(found)
     ratings = method_ratings(found)
-    check_score_scale(text, found, ratings)
+    check_score_scale(text, found)
     check_rule_bans(text, ratings)
     return {
         "pass_line": float(found["pass_line"][0]),

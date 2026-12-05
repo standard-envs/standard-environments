@@ -327,10 +327,10 @@ HEADING = re.compile(r"^( {0,3})(#{1,6})(?:[ \t]|$)")
 
 def demoted(lines: list[str]) -> list[str]:
     """*lines* with each ATX heading one level deeper (refused at level 6, Setext refused); a fenced block's `#`
-    line is code and kept, and a block closes only on a fence of its own character at least as long as its opener."""
-    ra_common.refuse_setext(lines)
+    line is code and kept, and a block closes on a fence of its opener's character, at least as long, or with its
+    list item or quote."""
     out = []
-    for line, code in zip(lines, ra_common.in_fence(lines), strict=True):
+    for line, code in zip(lines, ra_common.refuse_setext(lines), strict=True):
         if not code and (heading := HEADING.match(line)):
             if len(heading.group(2)) == 6:
                 raise ra_common.Fatal(f"METHOD.md heading {line.strip()!r} is level 6 and cannot nest under the brief")
