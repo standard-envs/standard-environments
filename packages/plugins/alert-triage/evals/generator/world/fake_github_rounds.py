@@ -119,7 +119,7 @@ def page(
     more = first is not None and len(numbered) > first
     numbered = numbered[:first] if first is not None else numbered
     fewer = last is not None and len(numbered) > last
-    numbered = numbered[len(numbered) - last :] if last is not None else numbered
+    numbered = numbered[max(len(numbered) - last, 0) :] if last is not None else numbered
     # GitHub's answer for cli/cli's issues (2026-12-04): a page read after a node has a page before it, and one
     # read before a node has a page after it, besides what `first` and `last` leave out.
     held = range(1, len(nodes) + 1)

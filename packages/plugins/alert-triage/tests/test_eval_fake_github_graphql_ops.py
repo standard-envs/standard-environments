@@ -521,6 +521,39 @@ def test_a_cursor_past_the_last_node_reads_an_empty_page(tmp_path: Path) -> None
     assert "errors" not in answer
 
 
+@pytest.mark.parametrize("last", [3, 4, 5, 6])
+def test_a_last_at_or_past_the_count_reads_every_node_as_github_files_last_3_of_2_did(
+    tmp_path: Path, last: int
+) -> None:
+    """`last` at or past the number of threads reads all three and no page before them, as GitHub answered
+    `files(last: 3)` on the two files of `cli/cli#12000` on 2026-12-05."""
+    fake, _ = _seeded(tmp_path)
+    made = ["PRRT_eval1"] + [
+        fake.add_thread(REPO, 1, author="gitar-bot", body=f"Case {n}.", path="README.md", line=n) for n in (2, 3)
+    ]
+    read = (
+        f"{{ {IN_REPO} {{ pullRequest(number: 1) {{ reviewThreads(last: {last}) "
+        "{ nodes { id } pageInfo { hasPreviousPage } } } } }"
+    )
+
+    threads = _ask(fake, read, {})["data"]["repository"]["pullRequest"]["reviewThreads"]
+
+    assert threads == {"nodes": [{"id": made_id} for made_id in made], "pageInfo": {"hasPreviousPage": False}}
+
+
+def test_a_fragment_spread_twice_is_expanded_once_as_github_answered_doubled_spreads(tmp_path: Path) -> None:
+    """Eighteen fragments that each spread the next one twice reach `viewer` once, as graphql-core collects fields
+    and as GitHub answered five such levels with data and no error on 2026-12-05."""
+    fake, log = _seeded(tmp_path)
+    levels = 18
+    chain = "".join(f"fragment F{n} on Query {{ ...F{n + 1} ...F{n + 1} }}\n" for n in range(levels))
+    query = "{ ...F0 }\n" + chain + f"fragment F{levels} on Query {{ viewer {{ login }} }}"
+
+    answer = _ask(fake, query, {})
+
+    assert (answer, _logged(log)[-1]["fields"]) == ({"data": {"viewer": {"login": "davidbzyk"}}}, ["viewer"])
+
+
 def test_a_connection_pages_by_first_and_after_and_refuses_an_order_it_does_not_apply(tmp_path: Path) -> None:
     """Three threads read two at a time come back whole and in order; a cursor the fake cannot read is GitHub's
     cursor error, and an `orderBy` the world would not apply is refused rather than ignored."""

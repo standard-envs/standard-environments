@@ -129,9 +129,11 @@ def _fields(
     selections: SelectionSetNode | None,
     fragments: Mapping[str, FragmentDefinitionNode],
     variables: VariableValues | None,
+    spread: set[str] | None = None,
 ) -> list[FieldNode]:
     """The fields a selection set picks, through its inline fragments and fragment spreads, leaving out what `@skip`
     or `@include` drops with `variables`; with None no directive is read."""
+    spread = set() if spread is None else spread
     found: list[FieldNode] = []
     for selection in selections.selections if selections else ():
         if variables is not None and not _kept(selection, variables):
@@ -139,11 +141,11 @@ def _fields(
         if isinstance(selection, FieldNode):
             found.append(selection)
         elif isinstance(selection, InlineFragmentNode):
-            found += _fields(selection.selection_set, fragments, variables)
-        elif isinstance(selection, FragmentSpreadNode) and selection.name.value in fragments:
-            # a spread never re-enters its own fragment, so a cycle in a document validation refused ends
-            rest = {name: d for name, d in fragments.items() if name != selection.name.value}
-            found += _fields(fragments[selection.name.value].selection_set, rest, variables)
+            found += _fields(selection.selection_set, fragments, variables, spread)
+        elif isinstance(selection, FragmentSpreadNode) and selection.name.value in fragments.keys() - spread:
+            # each fragment is read once, as graphql-core's `collect_fields` does, which also ends a cycle
+            spread.add(selection.name.value)
+            found += _fields(fragments[selection.name.value].selection_set, fragments, variables, spread)
     return found
 
 
