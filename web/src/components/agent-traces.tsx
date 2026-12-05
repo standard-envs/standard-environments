@@ -19,6 +19,8 @@ import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { formatRelative } from "@/lib/utils";
 
+import { TraceDropZone } from "./trace-drop-zone";
+
 /** The conversational plugin whose launch switch gates every trace page and section. */
 export const TRACE_TO_SKILL = "trace-to-skill";
 
@@ -91,6 +93,7 @@ function AgentTraceFolders() {
           </button>
         </p>
       ) : null}
+      {folders.data ? <TraceDropZone folders={folders.data} userId={identity.userId} /> : null}
       {folders.data?.length === 0 ? (
         <p className="px-4 py-3 font-mono text-[11px] text-faint">No trace folders yet.</p>
       ) : null}

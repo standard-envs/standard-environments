@@ -26,6 +26,7 @@ sources:
   - resource: "services/api/src/ge_api/services/upload_sessions.py"
   - resource: "services/api/src/ge_api/services/deleted_analysis_trees.py"
   - resource: "web/src/components/agent-traces.tsx"
+  - resource: "web/src/components/trace-drop-zone.tsx"
   - resource: "web/src/data/traces-client.ts"
   - resource: "web/src/app/(app)/tasks/traces/[groupId]/trace-group.tsx"
   - resource: "services/worker/src/ge_worker/trace_conversions.py"
@@ -202,7 +203,26 @@ the API refuses admins and devs. An operator the switch admits therefore sees no
 section instead of an error, and the operator rule stays in `_require_reader`.
 Neither rule reads a run lane, so both apply alike on every lane.
 
-The section lists the caller's own and shared folders. Under each folder, each
+The section lists the caller's own and shared folders. Once the initial folder read
+succeeds (so 404-refused operators and first-read errors never see it), it renders an
+upload drop zone (`web/src/components/trace-drop-zone.tsx`) above the folder list.
+The target folder selector includes only folders the caller owns (`owner_id === userId`)
+plus a "New folder…" option (or a direct "New folder name" field when the caller owns
+none), keeping shared folders read-only; a blank new folder name shows an inline alert
+and sends nothing. Dropping files or directories (`webkitGetAsEntry`) or using the
+button-styled "Choose trace files" / "Choose trace folder" pickers uploads immediately
+through `uploadTraceGroup` (`web/src/data/traces-client.ts`): it strips one shared outer
+wrapper folder when the inner paths begin at a canonical harness root (preserving
+`.system_generated` for Antigravity and delegating full layout checks to `POST /uploads`),
+hashes each file with Web Crypto SHA-256, opens a `kind: "trace_group"` upload session,
+pages `GET /uploads/{id}/targets`, sends each verified target (`signed-put` directly to
+HTTPS storage with `credentials: "omit"` and `x-goog-content-length-range: <size>,<size>`,
+or local `put` to `/uploads/{id}/files/{ordinal}`), calls `POST /uploads/{id}/finalize`,
+and issues best-effort `DELETE /uploads/{id}` on any failure to free the session slot.
+Browser `signed-put` uploads to GCS require a CORS rule on the CAS bucket allowing the
+app origins, `PUT`, and request headers `x-goog-content-length-range` and `content-type`.
+The drop zone displays the plain privacy notice in a distinct warning tone: "Masking
+catches known secret shapes, not every secret or personal detail." Under each folder, each
 group shows its label, source, lane count, upload time and status chip: grey for
 `uploaded`, blue for `converting`, green for `ready`, red for `failed`. A failed
 group also shows its `failure` text. A folder row whose detail answers 404, because

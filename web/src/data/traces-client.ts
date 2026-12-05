@@ -2,8 +2,9 @@ import { queryOptions } from "@tanstack/react-query";
 import { z } from "zod";
 
 import type { AtifTrajectory } from "@/contracts/atif";
+import { API_BASE_URL } from "@/lib/api-base";
 
-import { datasetJson } from "./dataset-client";
+import { datasetJson, DatasetRequestError } from "./dataset-client";
 import { createDisplayAssembler } from "./prepared-display";
 
 export const traceStatusSchema = z.enum(["uploaded", "converting", "ready", "failed"]);
@@ -130,4 +131,250 @@ export function traceLaneQuery(userId: string, laneId: string) {
     queryFn: ({ signal }) => fetchTraceLaneTrajectory(laneId, signal),
     staleTime: Infinity,
   });
+}
+
+/** One local trace file picked or dropped by the caller, with its relative POSIX path. */
+export interface PickedTraceFile {
+  readonly path: string;
+  readonly file: Blob;
+}
+
+/** Progress stage emitted while hashing, sending, and finalizing a trace upload. */
+export type TraceUploadProgress =
+  | { readonly phase: "hashing" }
+  | { readonly phase: "uploading"; readonly completed: number; readonly total: number }
+  | { readonly phase: "finalizing" };
+
+/** Inputs for uploading one trace group through the STA-281 `/uploads` session API. */
+export interface UploadTraceGroupInput {
+  readonly folder?: string;
+  readonly folderId?: string;
+  readonly label?: string;
+  readonly files: readonly PickedTraceFile[];
+  readonly onProgress?: (progress: TraceUploadProgress) => void;
+  readonly signal?: AbortSignal;
+}
+
+const uploadSessionSchema = z.object({
+  session_id: z.string(),
+  expires_at: z.string(),
+  file_count: z.number().int().positive(),
+  needed_count: z.number().int().nonnegative(),
+  needed_bytes: z.number().int().nonnegative(),
+});
+
+const uploadTargetSchema = z.object({
+  ordinal: z.number().int().nonnegative(),
+  path: z.string(),
+  size: z.number().int().nonnegative(),
+  protocol: z.enum(["signed-put", "put"]),
+  url: z.string(),
+});
+
+const uploadTargetPageSchema = z.object({
+  items: z.array(uploadTargetSchema),
+  next_start: z.number().int().nonnegative().nullable(),
+});
+
+type UploadTarget = z.infer<typeof uploadTargetSchema>;
+
+const SIGNED_PUT_ATTEMPTS = 3;
+const API_PUT_PATH = /^\/uploads\/([^/]+)\/files\/(\d+)$/;
+
+/** Extract an API error `detail` string, or a generic HTTP status message. */
+function uploadErrorDetail(payload: unknown, status: number): string {
+  if (payload && typeof payload === "object" && "detail" in payload) {
+    const { detail } = payload as { detail: unknown };
+    if (typeof detail === "string" && detail) return detail;
+    if (Array.isArray(detail) && detail.length > 0) {
+      const first = detail[0];
+      if (first && typeof first === "object" && "msg" in first && typeof first.msg === "string") {
+        return first.msg;
+      }
+    }
+  }
+  return `Trace upload failed with HTTP ${status}`;
+}
+
+/** True when *paths* already begin at a canonical trace-group root for any supported harness. */
+function isCanonicalTraceRoot(paths: readonly string[]): boolean {
+  if (paths.length === 1) {
+    const parts = paths[0]!.split("/");
+    if (parts.length === 2 && parts[1] === "trajectory.json") return true;
+  }
+  if (paths.every((path) => path.startsWith("sessions/"))) return true;
+  if (paths.every((path) => path.startsWith("brain/"))) return true;
+  if (paths.every((path) => path.startsWith("projects/"))) return true;
+  return paths.some((path) => {
+    const parts = path.split("/");
+    return (parts.length === 1 && path.endsWith(".jsonl") && path.length > 6) || (parts.length >= 2 && parts[1] === "subagents");
+  });
+}
+
+/** Clean dropped/picked paths and strip one outer wrapper folder when it wraps a canonical layout. */
+export function normalizeTraceUploadFiles(picked: readonly PickedTraceFile[]): PickedTraceFile[] {
+  const cleaned = picked
+    .map(({ path, file }) => ({ path: path.replace(/^\/+/, ""), file }))
+    .filter(({ path }) => path.length > 0 && path.split("/").at(-1) !== ".DS_Store");
+  if (cleaned.length === 0) throw new Error("Choose at least one trace file to upload.");
+  const paths = cleaned.map((item) => item.path);
+  const firstSegment = paths[0]!.split("/")[0];
+  const sharedWrapper = Boolean(firstSegment) && paths.every((path) => path.startsWith(`${firstSegment}/`) && path.length > firstSegment!.length + 1);
+  if (sharedWrapper && !isCanonicalTraceRoot(paths)) {
+    const inner = paths.map((path) => path.slice(firstSegment!.length + 1));
+    if (isCanonicalTraceRoot(inner)) {
+      return cleaned.map((item, index) => ({ path: inner[index]!, file: item.file }));
+    }
+  }
+  return cleaned;
+}
+
+/** Compute `sha256:<64 hex>` for *file* using Web Crypto. */
+async function sha256Digest(file: Blob): Promise<string> {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error("Browser SHA-256 hashing requires HTTPS or localhost.");
+  }
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+  const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `sha256:${hex}`;
+}
+
+/** Send one needed file to either its signed GCS PUT URL or the local API PUT endpoint. */
+async function sendUploadTarget(
+  sessionId: string,
+  target: UploadTarget,
+  file: Blob,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (target.protocol === "put") {
+    const match = API_PUT_PATH.exec(target.url);
+    if (!match || decodeURIComponent(match[1]!) !== sessionId || Number(match[2]) !== target.ordinal) {
+      throw new Error(`The upload server returned an unexpected upload path: ${target.url}`);
+    }
+    const response = await fetch(`${API_BASE_URL}/uploads/${encodeURIComponent(sessionId)}/files/${target.ordinal}`, {
+      method: "PUT",
+      body: file,
+      signal,
+    });
+    if (!response.ok) {
+      const payload: unknown = await response.json().catch(() => null);
+      throw new DatasetRequestError(uploadErrorDetail(payload, response.status), response.status);
+    }
+    return;
+  }
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(target.url);
+  } catch {
+    throw new Error("The upload server returned an invalid upload URL.");
+  }
+  if (parsedUrl.protocol !== "https:") {
+    throw new Error("The upload server returned a non-HTTPS upload URL.");
+  }
+  for (let attempt = 0; attempt < SIGNED_PUT_ATTEMPTS; attempt += 1) {
+    try {
+      const response = await fetch(target.url, {
+        method: "PUT",
+        credentials: "omit",
+        headers: { "x-goog-content-length-range": `${target.size},${target.size}` },
+        body: file,
+        signal,
+      });
+      if (response.ok) return;
+      const retryable = response.status === 408 || response.status === 429 || response.status >= 500;
+      if (!retryable || attempt + 1 === SIGNED_PUT_ATTEMPTS) {
+        throw new DatasetRequestError(`Storage refused ${target.path} with HTTP ${response.status}.`, response.status);
+      }
+    } catch (cause) {
+      if (cause instanceof DatasetRequestError || signal?.aborted || attempt + 1 === SIGNED_PUT_ATTEMPTS) {
+        throw cause;
+      }
+    }
+  }
+}
+
+/** Best-effort cancel of an unfinished upload session so the caller's slot is freed. */
+async function cancelUploadSession(sessionId: string): Promise<void> {
+  try {
+    await fetch(`${API_BASE_URL}/uploads/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
+  } catch {
+    // Cleanup is best-effort; never mask the original upload error.
+  }
+}
+
+/** Upload one trace group through `/uploads` (`kind: "trace_group"`), targets, PUTs, and finalize. */
+export async function uploadTraceGroup(input: UploadTraceGroupInput): Promise<TraceGroup> {
+  const folderName = input.folder?.trim();
+  const folderId = input.folderId?.trim();
+  if (!folderId && !folderName) throw new Error("Enter a folder name before uploading.");
+  const label = input.label?.trim() || undefined;
+  const normalized = normalizeTraceUploadFiles(input.files);
+
+  input.onProgress?.({ phase: "hashing" });
+  const listed = await Promise.all(
+    normalized.map(async ({ path, file }) => ({
+      path,
+      digest: await sha256Digest(file),
+      size: file.size,
+      executable: false,
+    })),
+  );
+
+  const openedResponse = await fetch(`${API_BASE_URL}/uploads`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      kind: "trace_group",
+      ...(folderId ? { folder_id: folderId } : { folder: folderName }),
+      ...(label ? { label } : {}),
+      files: listed,
+    }),
+    signal: input.signal,
+  });
+  const openedPayload: unknown = await openedResponse.json().catch(() => null);
+  if (!openedResponse.ok) {
+    throw new DatasetRequestError(uploadErrorDetail(openedPayload, openedResponse.status), openedResponse.status);
+  }
+  const session = uploadSessionSchema.parse(openedPayload);
+
+  try {
+    let start: number | null = 0;
+    let completed = 0;
+    while (start !== null) {
+      const targetsResponse = await fetch(
+        `${API_BASE_URL}/uploads/${encodeURIComponent(session.session_id)}/targets?start=${start}`,
+        { method: "GET", signal: input.signal },
+      );
+      const targetsPayload: unknown = await targetsResponse.json().catch(() => null);
+      if (!targetsResponse.ok) {
+        throw new DatasetRequestError(uploadErrorDetail(targetsPayload, targetsResponse.status), targetsResponse.status);
+      }
+      const page = uploadTargetPageSchema.parse(targetsPayload);
+      for (const target of page.items) {
+        const expected = listed[target.ordinal];
+        const picked = normalized[target.ordinal];
+        if (!expected || !picked || target.path !== expected.path || target.size !== expected.size) {
+          throw new Error("The upload server named a file this upload did not list.");
+        }
+        await sendUploadTarget(session.session_id, target, picked.file, input.signal);
+        completed += 1;
+        input.onProgress?.({ phase: "uploading", completed, total: session.needed_count });
+      }
+      start = page.next_start;
+    }
+
+    input.onProgress?.({ phase: "finalizing" });
+    const finalizeResponse = await fetch(`${API_BASE_URL}/uploads/${encodeURIComponent(session.session_id)}/finalize`, {
+      method: "POST",
+      signal: input.signal,
+    });
+    const finalizePayload: unknown = await finalizeResponse.json().catch(() => null);
+    if (!finalizeResponse.ok) {
+      throw new DatasetRequestError(uploadErrorDetail(finalizePayload, finalizeResponse.status), finalizeResponse.status);
+    }
+    return groupSchema.parse(finalizePayload);
+  } catch (cause) {
+    await cancelUploadSession(session.session_id);
+    throw cause;
+  }
 }
