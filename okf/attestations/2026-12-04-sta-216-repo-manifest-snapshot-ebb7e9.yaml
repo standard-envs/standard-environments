@@ -180,3 +180,10 @@
   status: pass
   method: "Re-read the Stored snapshot and events section against services/repo_sources.py after the headline-reason review: both the top-level headline reason and each set's reason go through _stored_reason and are capped at 2,000 characters. The rest of the note was not re-read."
   details: "The stored headline reason is bounded like each set's reason."
+- note: "okf/architectures/repo-sources.md"
+  by: "pi/sta-216-repo-manifest-snapshot"
+  at: "2026-12-04T23:59:47.619416Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Stored snapshot and events section against services/repo_sources.py after the aggregate-budget review: snapshot_of returns None when the compact JSON exceeds SNAPSHOT_MAX_BYTES (1 MiB), and read_sets skips the update and flush so the marker stays stale. The rest of the note was not re-read."
+  details: "An oversized aggregate snapshot is not persisted."

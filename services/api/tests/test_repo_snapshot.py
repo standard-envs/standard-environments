@@ -11,6 +11,7 @@ import pytest
 
 from ge_api.services import repo_sources
 from ge_api.services.repo_sources import (
+    SNAPSHOT_MAX_BYTES,
     SNAPSHOT_REASON_LIMIT,
     Headline,
     ManifestReport,
@@ -206,6 +207,42 @@ def test_a_huge_invalid_reason_is_bounded_in_the_snapshot() -> None:
     assert len(payload["reason"]) == SNAPSHOT_REASON_LIMIT
     assert payload["reason"].endswith("…")
     assert len(payload["sets"][0]["reason"]) == SNAPSHOT_REASON_LIMIT
+
+
+def _oversized_reports() -> list[ManifestReport]:
+    """Enough capped reasons to serialize past the stored snapshot budget."""
+    count = SNAPSHOT_MAX_BYTES // SNAPSHOT_REASON_LIMIT + 10
+    return [
+        ManifestReport(
+            "invalid",
+            COMMIT,
+            reason="x" * SNAPSHOT_REASON_LIMIT,
+            path=f"set-{index}/se.toml",
+        )
+        for index in range(count)
+    ]
+
+
+def test_an_oversized_snapshot_is_not_built() -> None:
+    """The aggregate budget applies after every reason and set is added."""
+    assert repo_sources.snapshot_of(_oversized_reports()) is None
+
+
+@pytest.mark.anyio
+async def test_a_read_with_an_oversized_snapshot_stores_nothing(monkeypatch) -> None:
+    """An oversized payload stays out of the row and leaves the marker for later."""
+    source, session = _source(), _session()
+    monkeypatch.setattr(repo_sources, "authorize_source", AsyncMock(return_value="t"))
+    monkeypatch.setattr(
+        repo_sources, "eval_sets", AsyncMock(return_value=_oversized_reports())
+    )
+
+    await repo_sources.read_sets(session, source, object())
+
+    assert source.snapshot is None
+    assert source.snapshot_stale_at is not None
+    session.execute.assert_not_awaited()
+    session.flush.assert_not_awaited()
 
 
 def test_one_rule_decides_the_headline_and_the_reason() -> None:

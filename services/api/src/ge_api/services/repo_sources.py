@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import timedelta
 from hashlib import sha256
@@ -526,6 +527,9 @@ def headline_of(reports: list[ManifestReport]) -> Headline:
 #: Storage review 2026-12-04 (STA-216): a 64 KiB manifest with 32,700 bad arms made a
 #: 2.18 MB validation reason; store at most this prefix, never the whole.
 SNAPSHOT_REASON_LIMIT = 2_000
+#: Storage review 2026-12-04 (STA-216): 5,000 capped reasons serialized to 10.3 MB;
+#: a payload over this budget stays out of the row and its marker stays for later.
+SNAPSHOT_MAX_BYTES = 1_048_576
 
 
 def _stored_reason(reason: str | None) -> str | None:
@@ -535,9 +539,9 @@ def _stored_reason(reason: str | None) -> str | None:
     return reason[: SNAPSHOT_REASON_LIMIT - 1] + "…"
 
 
-def snapshot_of(reports: list[ManifestReport]) -> dict[str, Any]:
-    """The default branch's sets as the stored snapshot shows them: each set's path,
-    status and reason, never the parsed manifest, so a read stores no file's content."""
+def snapshot_of(reports: list[ManifestReport]) -> dict[str, Any] | None:
+    """The stored snapshot's sets: each set's path, status and reason, never the parsed
+    manifest; an aggregate over budget is not stored."""
     sets = [
         {
             "path": report.path,
@@ -548,12 +552,15 @@ def snapshot_of(reports: list[ManifestReport]) -> dict[str, Any]:
         if report.path is not None
     ]
     headline = headline_of(reports)
-    return {
+    payload = {
         "status": headline.report.status,
         "commit": reports[0].commit,
         "reason": _stored_reason(headline.reason),
         "sets": sets,
     }
+    if len(json.dumps(payload, separators=(",", ":")).encode()) > SNAPSHOT_MAX_BYTES:
+        return None
+    return payload
 
 
 async def load_repo_source_by_id(session: AsyncSession, source_id: UUID) -> RepoSource:
@@ -584,22 +591,23 @@ async def read_sets(
         reports = await eval_sets(source, github, token, ref or source.default_branch)
     if ref is None:
         payload = snapshot_of(reports)
-        cleared = cast(
-            CursorResult[Any],
-            await session.execute(
-                sa.update(RepoSource)
-                .where(
-                    RepoSource.source_id == source.source_id,
-                    RepoSource.snapshot_stale_at.is_not_distinct_from(stale_at),
-                    RepoSource.snapshot.is_not_distinct_from(seen_snapshot),
-                )
-                .values(snapshot=payload, snapshot_stale_at=None)
-            ),
-        )
-        if cleared.rowcount:
-            source.snapshot = payload
-            source.snapshot_stale_at = None
-        await session.flush()
+        if payload is not None:
+            cleared = cast(
+                CursorResult[Any],
+                await session.execute(
+                    sa.update(RepoSource)
+                    .where(
+                        RepoSource.source_id == source.source_id,
+                        RepoSource.snapshot_stale_at.is_not_distinct_from(stale_at),
+                        RepoSource.snapshot.is_not_distinct_from(seen_snapshot),
+                    )
+                    .values(snapshot=payload, snapshot_stale_at=None)
+                ),
+            )
+            if cleared.rowcount:
+                source.snapshot = payload
+                source.snapshot_stale_at = None
+            await session.flush()
     return reports
 
 
