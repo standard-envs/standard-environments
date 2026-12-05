@@ -930,3 +930,17 @@ def test_a_path_holding_a_tab_is_counted_under_its_whole_name(monkeypatch):
     assert fake.changes(REPO, "a" * 40, "b" * 40) == [
         {"path": "a\tb.txt", "additions": 2, "deletions": 0, "changeType": "ADDED"}
     ]
+
+
+def test_a_head_with_no_history_in_common_with_its_base_has_no_changes_to_read(monkeypatch):
+    """A head force-pushed onto history its base never shared has no merge base, so `base...head` names no diff:
+    `changes` answers None, as git 2.56 refused it with exit 128 and `no merge base` on 2026-12-05."""
+    fake, span = GithubGit.__new__(GithubGit), f"{'a' * 40}...{'b' * 40}"
+
+    def read(repo: str, *args: str) -> str:
+        """git's refusal of a three-dot diff between two unrelated commits."""
+        raise subprocess.CalledProcessError(128, ["git", *args], stderr=f"fatal: {span}: no merge base\n".encode())
+
+    monkeypatch.setattr(fake, "_read", read)
+
+    assert fake.changes(REPO, "a" * 40, "b" * 40) is None

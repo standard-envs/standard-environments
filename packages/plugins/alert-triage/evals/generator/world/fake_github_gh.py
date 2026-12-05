@@ -84,8 +84,9 @@ class Git(Protocol):
         """The commits commit `head` has that commit `base` does not, oldest first."""
         ...
 
-    def changes(self, repo: str, base: str, head: str) -> list[dict[str, Any]]:
-        """Each file commit `head` changes since it left commit `base`, with its lines added and removed."""
+    def changes(self, repo: str, base: str, head: str) -> list[dict[str, Any]] | None:
+        """Each file commit `head` changes since it left commit `base`, with its lines added and removed; None when
+        the two share no history."""
         ...
 
     def merges(self, repo: str, base: str, head: str) -> bool | None:
@@ -658,7 +659,12 @@ class Gh:
         @functools.cache
         def files() -> list[dict[str, Any]]:
             """The files the head changes, read from git once per answer."""
-            return self._git.changes(repo, pushed(base), pushed(head))
+            found = self._git.changes(repo, pushed(base), pushed(head))
+            if found is None:
+                raise Refused(
+                    "UNHELD", f"The eval world holds no diff for {url}: its head shares no history with its base"
+                )
+            return found
 
         return {
             "__typename": "PullRequest",

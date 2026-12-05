@@ -467,6 +467,26 @@ def test_a_create_reads_its_head_repository_id(tmp_path: Path, head_id: str, ref
     )
 
 
+def test_a_head_with_no_history_in_common_with_its_base_has_its_files_refused(tmp_path: Path) -> None:
+    """When git holds no diff between a pull request's base and head, its files and the counts read from them are
+    refused as a value the world does not hold, so the whole answer is, and the fake answers rather than failing."""
+
+    class Unrelated(_StubGit):
+        """`_StubGit` whose head shares no commit with `main`."""
+
+        def changes(self, repo: str, base: str, head: str) -> list[dict[str, Any]] | None:
+            """No merge base, so no diff."""
+            return None
+
+    fake, _ = _fast_rest(tmp_path, git=Unrelated())
+    fake.open_pull(REPO, 1, head=HEAD, title="Capture", author="davidbzyk")
+    read = f"{{ {IN_REPO} {{ pullRequest(number: 1) {{ changedFiles files(first: 5) {{ nodes {{ path }} }} }} }} }}"
+
+    answer = _ask(fake, read, {})
+
+    assert (answer["data"], {error["type"] for error in answer["errors"]}) == (None, {"UNHELD"})
+
+
 def test_a_comment_is_posted_as_the_viewer_and_logged_by_its_id_never_its_body(tmp_path: Path) -> None:
     """`gh pr comment`'s mutation (G25) adds the owner's comment; the edge's cursor, which GitHub's schema never
     leaves null, reads the comments after it."""
