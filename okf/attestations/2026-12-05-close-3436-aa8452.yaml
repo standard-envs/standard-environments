@@ -1,0 +1,28 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent10/close-3436"
+  at: "2026-12-05T02:23:25.147517Z"
+  kind: reread
+  status: pass
+  method: "Read the four notes against the diff: removed the unreachable ALL member from the firewall-namespace refusal (ALL is still refused by _check_narrowing), shortened the egress_controlled_phases docstring, added blocked_hosts to the task-format table and to the Docker-inside-a-task refusal copy, and added tests for the blocked-host opt-in refusal and the installed pin's validation/forwarding. TM-27, the two-VM permission section and the task-toml privileged section still describe NET_ADMIN/NET_RAW/ALL refusal and the wholly public requirement; docs-authoring still covers docs_seed/*.json."
+  details: "Docstring and docs copy plus one unreachable-set removal; no policy semantics changed."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agent10/close-3436"
+  at: "2026-12-05T02:23:25.147517Z"
+  kind: reread
+  status: pass
+  method: "Read the four notes against the diff: removed the unreachable ALL member from the firewall-namespace refusal (ALL is still refused by _check_narrowing), shortened the egress_controlled_phases docstring, added blocked_hosts to the task-format table and to the Docker-inside-a-task refusal copy, and added tests for the blocked-host opt-in refusal and the installed pin's validation/forwarding. TM-27, the two-VM permission section and the task-toml privileged section still describe NET_ADMIN/NET_RAW/ALL refusal and the wholly public requirement; docs-authoring still covers docs_seed/*.json."
+  details: "Docstring and docs copy plus one unreachable-set removal; no policy semantics changed."
+- note: "okf/schemas/task-toml.md"
+  by: "agent10/close-3436"
+  at: "2026-12-05T02:23:25.147517Z"
+  kind: reread
+  status: pass
+  method: "Read the four notes against the diff: removed the unreachable ALL member from the firewall-namespace refusal (ALL is still refused by _check_narrowing), shortened the egress_controlled_phases docstring, added blocked_hosts to the task-format table and to the Docker-inside-a-task refusal copy, and added tests for the blocked-host opt-in refusal and the installed pin's validation/forwarding. TM-27, the two-VM permission section and the task-toml privileged section still describe NET_ADMIN/NET_RAW/ALL refusal and the wholly public requirement; docs-authoring still covers docs_seed/*.json."
+  details: "Docstring and docs copy plus one unreachable-set removal; no policy semantics changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent10/close-3436"
+  at: "2026-12-05T02:23:25.147517Z"
+  kind: reread
+  status: pass
+  method: "Read the four notes against the diff: removed the unreachable ALL member from the firewall-namespace refusal (ALL is still refused by _check_narrowing), shortened the egress_controlled_phases docstring, added blocked_hosts to the task-format table and to the Docker-inside-a-task refusal copy, and added tests for the blocked-host opt-in refusal and the installed pin's validation/forwarding. TM-27, the two-VM permission section and the task-toml privileged section still describe NET_ADMIN/NET_RAW/ALL refusal and the wholly public requirement; docs-authoring still covers docs_seed/*.json."
+  details: "Docstring and docs copy plus one unreachable-set removal; no policy semantics changed."
