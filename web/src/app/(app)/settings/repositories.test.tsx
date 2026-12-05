@@ -185,6 +185,44 @@ describe("Repositories", () => {
     expect(within(row).getByText("old/se.toml")).toBeInTheDocument();
   });
 
+  it("keeps the latest successful manifest when a later Refresh fails", async () => {
+    let calls = 0;
+    routes({
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([sourceWire]),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () => {
+        calls += 1;
+        if (calls === 1) {
+          return response({
+            status: "found", commit: "a", reason: null, manifest: null,
+            sets: [{ path: "a/se.toml", status: "found", reason: null }],
+            full_name: "davidbzyk/Ollama", default_branch: "main",
+          });
+        }
+        if (calls === 2) {
+          return response({
+            status: "found", commit: "b", reason: null, manifest: null,
+            sets: [{ path: "b/se.toml", status: "found", reason: null }],
+            full_name: "davidbzyk/Ollama", default_branch: "main",
+          });
+        }
+        return response({ detail: "GitHub is unavailable" }, 502);
+      },
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/imports`)}`]: () => response([]),
+    });
+    const user = userEvent.setup();
+    mount();
+
+    const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
+    expect(await within(row).findByText("a/se.toml")).toBeInTheDocument();
+    await user.click(within(row).getByRole("button", { name: "Refresh" }));
+    expect(await within(row).findByText("b/se.toml")).toBeInTheDocument();
+    await user.click(within(row).getByRole("button", { name: "Refresh" }));
+
+    expect(await within(row).findByRole("alert")).toHaveTextContent("GitHub is unavailable");
+    expect(within(row).getByText("b/se.toml")).toBeInTheDocument();
+    expect(within(row).queryByText("a/se.toml")).not.toBeInTheDocument();
+  });
+
   it("rereads the manifest on Refresh after a failed fallback", async () => {
     let calls = 0;
     routes({

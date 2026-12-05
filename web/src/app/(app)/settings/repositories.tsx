@@ -119,11 +119,11 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
   // One row per eval set; before the read lands, or when the repository is
   // unreadable, a single row says why.
   const cachedManifest = queryClient
-    .getQueriesData<RepoManifestStatus>({
-      queryKey: ["repo-manifest", identity.userId, source.source_id],
-    })
-    .map(([, data]) => data)
-    .find((data) => data !== undefined);
+    .getQueryCache()
+    .findAll({ queryKey: ["repo-manifest", identity.userId, source.source_id] })
+    .filter((query) => query.state.data !== undefined)
+    .sort((left, right) => right.state.dataUpdatedAt - left.state.dataUpdatedAt)[0]
+    ?.state.data as RepoManifestStatus | undefined;
   const shown = stored
     ? source.snapshot
     : manifest.data ?? source.snapshot ?? cachedManifest;
