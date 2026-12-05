@@ -590,3 +590,26 @@ def call_has_bounded_marker(
         and line_counts[call.lineno] == 1
         and _above_bounded_line(stmt_line, comment_lines, source_lines)
     )
+
+
+def helper_direct_returns(
+    fn: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> list[ast.Return]:
+    """Return `Return` nodes owned directly by `fn`, skipping nested definitions."""
+    returns: list[ast.Return] = []
+    stack: list[ast.AST] = list(fn.body)
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        if isinstance(cur, ast.Return):
+            returns.append(cur)
+        stack.extend(ast.iter_child_nodes(cur))
+    return returns
+
+
+def execute_sql_arg(call: ast.Call) -> ast.AST | None:
+    """Return statement argument of execute/exec_driver_sql/scalar calls."""
+    if call.args:
+        return call.args[0]
+    return next((kw.value for kw in call.keywords if kw.arg == "statement"), None)

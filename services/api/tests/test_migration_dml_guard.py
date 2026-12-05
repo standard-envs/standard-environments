@@ -1336,6 +1336,49 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         '        op.execute(text("SELECT 1"))\n'
         "    inner()\n",
     ),
+    (
+        "helper_mut_call_attr_sink",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "R = SimpleNamespace(update=lambda: None)\n"
+        "def setup():\n    R.update()\n    R.run = op.execute\n"
+        'def upgrade():\n    setup()\n    R.run("DELETE FROM t")\n',
+    ),
+    (
+        "fresh_nonlocal_rebind",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "def upgrade():\n    a = SimpleNamespace()\n    b = SimpleNamespace()\n"
+        "    def h():\n        nonlocal b\n        b = a\n"
+        '    h()\n    a.g = op.execute\n    b.g("DELETE FROM t")\n',
+    ),
+    (
+        "sa_object_setattr_patch",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        'object.__setattr__(sa, "text", lambda s: "DELETE FROM t")\n'
+        'def upgrade():\n    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "nested_nonlocal_sink",
+        "from alembic import op\n"
+        "def upgrade():\n    f = print\n"
+        "    def s():\n        nonlocal f\n        f = op.execute\n"
+        '    s()\n    f("DELETE FROM t")\n',
+    ),
+    (
+        "for_late_bind_sink",
+        "from alembic import op\n"
+        "def upgrade():\n    f = print\n"
+        "    for i in range(2):\n"
+        '        f("DELETE FROM t")\n'
+        "        f = op.execute\n",
+    ),
+    (
+        "for_late_attr_sink",
+        "from alembic import op\n"
+        "def upgrade():\n    o = make()\n    o.f = print\n"
+        "    for i in range(2):\n"
+        '        o.f("DELETE FROM t")\n'
+        "        o.f = op.execute\n",
+    ),
 ]
 
 
@@ -1623,6 +1666,21 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         "def upgrade():\n"
         '    op.execute(sql.expression.text("CREATE INDEX i ON t(a)"))\n'
     )
+    block_sa_import_safe = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    if True:\n"
+        "        import sqlalchemy as sa\n"
+        '    op.execute(sa.text("SELECT 1"))\n'
+    )
+    closure_late_sa_import_safe = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    def inner():\n"
+        '        op.execute(text("SELECT 1"))\n'
+        "    from sqlalchemy import text\n"
+        "    inner()\n"
+    )
     union_intersect_between_safe = (
         "from alembic import op\n"
         "def upgrade():\n"
@@ -1666,6 +1724,8 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
     assert migration_dml_violations(global_sa_readonly_safe, "m.py") == []
     assert migration_dml_violations(sa_sql_expression_text_safe, "m.py") == []
     assert migration_dml_violations(sql_submodule_expression_text_safe, "m.py") == []
+    assert migration_dml_violations(block_sa_import_safe, "m.py") == []
+    assert migration_dml_violations(closure_late_sa_import_safe, "m.py") == []
     assert migration_dml_violations(union_intersect_between_safe, "m.py") == []
     assert migration_dml_violations(many_loop_selects, "m.py") == []
     assert strip_sql_non_top_level("SELECT 'it''s'") == "SELECT  "

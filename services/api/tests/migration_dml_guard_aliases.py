@@ -7,6 +7,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from weakref import WeakKeyDictionary
 
 from migration_dml_guard_sa import (
+    SA_DISABLED_KEY,
     SA_MOD_PREFIX,
     SA_TEXT_PREFIX,
     attr_root_name,
@@ -280,9 +281,8 @@ def merge_unpacked_later(
             merge_unpacked_later(sub_t, sub_v, aliases, out)
         return
     if method := exec_alias_method(rhs, aliases):
-        for name in target_names(target):
-            merge_aliases(out, {name: method})
-            merge_aliases(aliases, {name: method})
+        merge_target_method(out, target, method)
+        merge_target_method(aliases, target, method)
 
 
 def bind_for_aliases(
@@ -423,6 +423,9 @@ def invalidate_fresh_loads(
         for node in ast.walk(stmt):
             if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
                 aliases.pop(f"{FRESH_PREFIX}{node.id}", None)
+            elif isinstance(node, (ast.Global, ast.Nonlocal)):
+                for name in node.names:
+                    aliases.pop(f"{FRESH_PREFIX}{name}", None)
         return
     if isinstance(stmt, (ast.Assign, ast.AnnAssign)) and stmt.value is not None:
         targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
@@ -551,29 +554,94 @@ def mutated_names(nodes: Sequence[ast.stmt], *, include_calls: bool = True) -> s
     return mutated
 
 
-def later_aliases(nodes: list[ast.stmt], base: dict[str, str]) -> dict[str, str]:
-    """Collect DB sink aliases assigned after a closure in the same block."""
+def copy_aliases_dropping_sa(
+    aliases: dict[str, str],
+    drop_names: Iterable[str],
+    nodes: Sequence[ast.stmt] = (),
+    drop_fresh: Iterable[str] = (),
+) -> dict[str, str]:
+    """Copy `aliases` and clear SA/fresh provenance for mutated/rebound names."""
+    copied = dict(aliases)
+    clear_sa_aliases(copied, drop_names)
+    for name in drop_fresh:
+        copied.pop(f"{FRESH_PREFIX}{name}", None)
+    if nodes:
+        drop_sa_attr_and_star(nodes, copied)
+    return copied
+
+
+def later_aliases(
+    nodes: list[ast.stmt],
+    base: dict[str, str],
+    *,
+    include_sa_imports: bool = False,
+) -> dict[str, str]:
+    """Collect DB sink aliases (and optional SA imports) assigned after a point."""
+    if not nodes:
+        return {}
     out: dict[str, str] = {}
+    sa_out: dict[str, str] = {}
     aliases = dict(base)
-    stack: list[ast.AST] = list(reversed(nodes))
+    stack: list[tuple[ast.AST, bool]] = [(n, True) for n in reversed(nodes)]
     while stack:
-        cur = stack.pop()
+        cur, is_top = stack.pop()
         if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             continue
         if isinstance(cur, (ast.Assign, ast.AnnAssign)) and cur.value is not None:
             for target in cur.targets if isinstance(cur, ast.Assign) else [cur.target]:
                 merge_unpacked_later(target, cur.value, aliases, out)
+                clear_sa_aliases(sa_out, target_names(target))
+                drop_sa_target_attr(target, sa_out)
+        elif isinstance(cur, (ast.Delete, ast.AugAssign, ast.For, ast.AsyncFor)):
+            targets = cur.targets if isinstance(cur, ast.Delete) else [cur.target]
+            for target in targets:
+                clear_sa_aliases(sa_out, target_names(target))
+                drop_sa_target_attr(target, sa_out)
         elif isinstance(cur, ast.NamedExpr):
             if method := exec_alias_method(cur.value, aliases):
                 merge_aliases(out, {cur.target.id: method})
                 merge_aliases(aliases, {cur.target.id: method})
+            clear_sa_aliases(sa_out, (cur.target.id,))
         elif isinstance(cur, (ast.Import, ast.ImportFrom)):
             imported = import_aliases(cur)
             merge_aliases(out, imported)
             merge_aliases(aliases, imported)
+            clear_sa_aliases(sa_out, imported_local_names(cur))
+            if (
+                isinstance(cur, ast.ImportFrom)
+                and any(a.name == "*" for a in cur.names)
+                and (cur.module or "") != "alembic.op"
+            ):
+                clear_sa_aliases(sa_out)
+            elif include_sa_imports and is_top and SA_DISABLED_KEY not in aliases:
+                for k, v in imported.items():
+                    if k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX)):
+                        sa_out[k] = v
         for child in reversed(list(ast.iter_child_nodes(cur))):
-            stack.append(child)
+            stack.append((child, False))
+    out.update(sa_out)
     return out
+
+
+def merge_later_sa_aliases(
+    fn_aliases: dict[str, str],
+    later_found: dict[str, str],
+    later_stmts: list[ast.stmt],
+    excluded_names: Iterable[str],
+) -> None:
+    """Apply surviving SA import bindings from `later_stmts` into `fn_aliases`."""
+    if SA_DISABLED_KEY in fn_aliases:
+        return
+    sa_only = {
+        k: v
+        for k, v in later_found.items()
+        if k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX))
+    }
+    if not sa_only:
+        return
+    clear_sa_aliases(sa_only, excluded_names)
+    drop_sa_attr_and_star(later_stmts, sa_only)
+    fn_aliases.update(sa_only)
 
 
 def decl_names(

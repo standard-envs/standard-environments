@@ -186,21 +186,8 @@ def _sa_dict_expr(node: ast.AST, sa_mod_roots: set[str]) -> bool:
     return False
 
 
-def setattr_sa_root(node: ast.AST) -> str | None:
-    """Return `root` when `node` calls `setattr` or `__setattr__` on module/attr."""
-    if not isinstance(node, ast.Call):
-        return None
-    target: ast.AST | None = None
-    if isinstance(node.func, ast.Name) and node.func.id == "setattr" and node.args:
-        target = node.args[0]
-    elif (
-        isinstance(node.func, ast.Attribute)
-        and node.func.attr == "__setattr__"
-        and node.args
-    ):
-        target = node.func.value
-    if target is None:
-        return None
+def _expr_sa_root(target: ast.AST) -> str | None:
+    """Return direct module/variable root referenced by an expression."""
     if _is_sys_modules_access(target):
         return "sqlalchemy"
     if isinstance(target, ast.Name):
@@ -208,6 +195,23 @@ def setattr_sa_root(node: ast.AST) -> str | None:
     if isinstance(target, ast.Attribute):
         return attr_root_name(target)
     return None
+
+
+def setattr_sa_roots(node: ast.AST) -> tuple[str, ...]:
+    """Return candidate target root names modified by `setattr` or `__setattr__`."""
+    if not isinstance(node, ast.Call):
+        return ()
+    if isinstance(node.func, ast.Name) and node.func.id == "setattr" and node.args:
+        root = _expr_sa_root(node.args[0])
+        return (root,) if root is not None else ()
+    if (
+        isinstance(node.func, ast.Attribute)
+        and node.func.attr == "__setattr__"
+        and node.args
+    ):
+        roots = [_expr_sa_root(node.func.value), _expr_sa_root(node.args[0])]
+        return tuple(r for r in roots if r is not None)
+    return ()
 
 
 def _sa_mod_roots(aliases: dict[str, str]) -> set[str]:
@@ -256,8 +260,44 @@ def drop_sa_target_attr(target: ast.AST, aliases: dict[str, str]) -> None:
         clear_sa_aliases(aliases)
 
 
+def merge_branch_sa_aliases(
+    stmt: ast.stmt, seens: Sequence[dict[str, str]], dst: dict[str, str]
+) -> None:
+    """Restore SA provenance after `with` or unconditional/all-branch `if` blocks."""
+    if SA_DISABLED_KEY in dst or not seens or any(SA_DISABLED_KEY in s for s in seens):
+        return
+    if isinstance(stmt, (ast.With, ast.AsyncWith)):
+        live = seens
+    elif isinstance(stmt, ast.If):
+        is_const_true = (
+            isinstance(stmt.test, ast.Constant)
+            and bool(stmt.test.value)
+            and not stmt.orelse
+        )
+        if not is_const_true and not stmt.orelse:
+            return
+        branches = [stmt.body, *([stmt.orelse] if stmt.orelse else [])]
+        live = [
+            seen
+            for blk, seen in zip(branches, seens, strict=True)
+            if not (blk and isinstance(blk[-1], (ast.Raise, ast.Return)))
+        ]
+        if not live:
+            return
+    else:
+        return
+    first = live[0]
+    for k, v in first.items():
+        if k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX)) and all(
+            s.get(k) == v for s in live[1:]
+        ):
+            dst[k] = v
+
+
 def drop_sa_attr_and_star(nodes: Sequence[ast.stmt], aliases: dict[str, str]) -> None:
     """Drop SQLAlchemy text provenance on `sa.text=`/`setattr` and `*` imports."""
+    if not any(k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX)) for k in aliases):
+        return
     sa_mod_roots = _sa_mod_roots(aliases)
     sa_text_roots = _sa_text_roots(aliases)
     stack: list[ast.AST] = list(nodes)
@@ -277,14 +317,12 @@ def drop_sa_attr_and_star(nodes: Sequence[ast.stmt], aliases: dict[str, str]) ->
                 drop_sa_target_attr(target, aliases)
         elif isinstance(cur, (ast.AnnAssign, ast.AugAssign)):
             drop_sa_target_attr(cur.target, aliases)
-        elif (
-            (sa_root := setattr_sa_root(cur)) is not None
-            and (sa_root in sa_mod_roots or sa_root in sa_text_roots)
-            or (
-                isinstance(cur, ast.Call)
-                and isinstance(cur.func, ast.Attribute)
-                and _sa_dict_expr(cur.func.value, sa_mod_roots)
-            )
+        elif any(
+            r in sa_mod_roots or r in sa_text_roots for r in setattr_sa_roots(cur)
+        ) or (
+            isinstance(cur, ast.Call)
+            and isinstance(cur.func, ast.Attribute)
+            and _sa_dict_expr(cur.func.value, sa_mod_roots)
         ):
             clear_sa_aliases(aliases)
         stack.extend(ast.iter_child_nodes(cur))
@@ -380,8 +418,9 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
                             sa_text_roots.add(name)
                             changed = True
     for call in call_candidates:
-        if (sa_root := setattr_sa_root(call)) is not None and (
+        if any(
             sa_root in sa_roots or sa_root in sa_text_roots
+            for sa_root in setattr_sa_roots(call)
         ):
             return True
         if isinstance(call.func, ast.Attribute) and _sa_dict_expr(
