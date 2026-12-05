@@ -127,6 +127,10 @@ _SQL_DML_CASES: list[tuple[str, str]] = [
         "op.execute(\"SELECT e'a'\\n'b\\\\'; -- c'; DELETE FROM t\")",
     ),
     ("cr_line_comment", 'op.execute("-- note\\rDELETE FROM t")'),
+    ("qualified_filter_fn", 'op.execute("SELECT public.filter()")'),
+    ("qualified_over_fn", 'op.execute("SELECT public.over()")'),
+    ("qualified_by_fn", 'op.execute("SELECT public.by()")'),
+    ("unqualified_filter_fn", 'op.execute("SELECT filter(1)")'),
 ]
 
 
@@ -480,6 +484,23 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         '        run("DELETE FROM t")\n',
     ),
     (
+        "dict_items_value_alias",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    run = op.execute\n"
+        '    runners = {"cleanup": run}\n'
+        "    for label, run in runners.items():\n"
+        '        run("DELETE FROM t")\n',
+    ),
+    (
+        "dict_items_key_alias",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    runners = {op.execute: "cleanup"}\n'
+        "    for run, label in runners.items():\n"
+        '        run("DELETE FROM t")\n',
+    ),
+    (
         "dynamic_getattr_alias",
         "from alembic import op\n"
         'def upgrade(method_name="execute"):\n'
@@ -766,6 +787,19 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         '    runners = {"cleanup": op.execute}\n'
         '    for label in runners:\n        print("DELETE FROM t")\n'
     )
+    dict_items_non_sink_key = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    run = op.execute\n"
+        '    runners = {"cleanup": run}\n'
+        "    for run, fn in runners.items():\n"
+        '        run("DELETE FROM t")\n'
+    )
+    group_by_parens_select = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute("SELECT a FROM t GROUP BY (a) ORDER BY (b)")\n'
+    )
     attr_target_rebound = (
         "from alembic import op\n"
         "def upgrade():\n"
@@ -796,6 +830,8 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
     assert migration_dml_violations(loop_scalar_reader, "m.py") == []
     assert migration_dml_violations(nested_lambda_shadowed_default, "m.py") == []
     assert migration_dml_violations(dict_value_unused_in_key_iter, "m.py") == []
+    assert migration_dml_violations(dict_items_non_sink_key, "m.py") == []
+    assert migration_dml_violations(group_by_parens_select, "m.py") == []
     assert migration_dml_violations(attr_target_rebound, "m.py") == []
     assert migration_dml_violations(many_loop_selects, "m.py") == []
     assert strip_sql_non_top_level("SELECT 'it''s'") == "SELECT  "

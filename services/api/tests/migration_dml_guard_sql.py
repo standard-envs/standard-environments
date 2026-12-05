@@ -60,10 +60,14 @@ class LoopRows(tuple[str, ...]):
 
 
 _FN_CALL_PAT = (
-    r"\b(?!(?:IN|EXISTS|ANY|ALL|SOME|VALUES|CASE|WHEN|THEN|ELSE|END|AND|OR|NOT"
-    r"|ON|USING|WHERE|HAVING|GROUP|ORDER|BY|AS|OVER|FILTER|DISTINCT)\b)"
+    r"(?:"
+    r"\."
+    r"|\b(?!(?:IN|EXISTS|ANY|ALL|SOME|VALUES|CASE|WHEN|THEN|ELSE|END|AND|OR|NOT"
+    r"|ON|USING|WHERE|HAVING|GROUP|ORDER|AS|DISTINCT)\b)"
+    r")"
     r"[^\W\d]\w*\s*\("
 )
+_SQL_BY_CLAUSE = re.compile(r"\b(?:GROUP|ORDER|PARTITION)\s+BY(?=\s*\()", re.IGNORECASE)
 _TOP_LEVEL_DML = re.compile(
     r"^[(\s]*(?:(?:INSERT|UPDATE|DELETE|MERGE|TRUNCATE|COPY|DO|CALL|CLUSTER"
     r"|VACUUM\s+FULL|REFRESH\s+MATERIALIZED)\b"
@@ -188,6 +192,7 @@ def has_top_level_dml(sql: str) -> bool:
     cleaned = strip_sql_non_top_level(sql)
     if cleaned is None:
         return True
+    cleaned = _SQL_BY_CLAUSE.sub("GROUP", cleaned)
     return any(_TOP_LEVEL_DML.match(stmt) for stmt in cleaned.split(";"))
 
 

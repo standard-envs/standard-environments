@@ -450,6 +450,14 @@ def _apply_named_exprs(stmt: ast.stmt, env: SqlEnv, aliases: dict[str, str]) -> 
             env.pop(mut_target, None)
 
 
+def _merge_target_method(
+    aliases: dict[str, str], target: ast.AST, method: str | None
+) -> None:
+    """Bind `method` across all names in `target` when non-None."""
+    if method is not None:
+        _merge_aliases(aliases, dict.fromkeys(_target_names(target), method))
+
+
 def _bind_for_aliases(
     target: ast.AST,
     iter_node: ast.AST,
@@ -464,22 +472,30 @@ def _bind_for_aliases(
             isinstance(fn, ast.Attribute)
             and isinstance(iter_node, ast.Call)
             and not (iter_node.args or iter_node.keywords)
-            and fn.attr in {"keys", "values"}
+            and fn.attr in {"keys", "values", "items"}
         ):
-            method = (
-                _dict_key_alias_method(fn.value, src)
-                if fn.attr == "keys"
-                else _exec_alias_method(fn.value, src)
+            key_m = (
+                _dict_key_alias_method(fn.value, src) if fn.attr != "values" else None
             )
-        elif isinstance(iter_node, ast.Dict):
+            val_m = _exec_alias_method(fn.value, src) if fn.attr != "keys" else None
+            if (
+                fn.attr == "items"
+                and isinstance(target, (ast.Tuple, ast.List))
+                and len(target.elts) == 2
+                and not any(isinstance(e, ast.Starred) for e in target.elts)
+            ):
+                _merge_target_method(aliases, target.elts[0], key_m)
+                _merge_target_method(aliases, target.elts[1], val_m)
+                return
+            _merge_target_method(aliases, target, _combine_sink_methods(key_m, val_m))
+            return
+        if isinstance(iter_node, ast.Dict):
             method = _dict_key_alias_method(iter_node, src)
         else:
             method = _dict_key_alias_method(iter_node, src) or _exec_alias_method(
                 iter_node, src
             )
-        if method is not None:
-            for name in _target_names(target):
-                _merge_aliases(aliases, {name: method})
+        _merge_target_method(aliases, target, method)
         return
     if (
         isinstance(target, (ast.Tuple, ast.List))
@@ -503,9 +519,7 @@ def _bind_for_aliases(
     combined: str | None = None
     for elt in iter_node.elts:
         combined = _combine_sink_methods(combined, _exec_alias_method(elt, src))
-    if combined is not None:
-        for name in _target_names(target):
-            _merge_aliases(aliases, {name: combined})
+    _merge_target_method(aliases, target, combined)
 
 
 def _bind_target_names(
@@ -685,20 +699,18 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
             for node, shadows, lam_scopes in _stmt_nodes_scoped(root):
                 if not isinstance(node, ast.Call):
                     continue
+                call_aliases = aliases
                 if lam_scopes:
                     call_aliases = dict(aliases)
                     for param_names, defs in lam_scopes:
                         bound = {
                             name: m
-                            for name, default in defs
-                            if (m := _exec_alias_method(default, call_aliases))
-                            is not None
+                            for name, d in defs
+                            if (m := _exec_alias_method(d, call_aliases)) is not None
                         }
                         for param in param_names:
                             call_aliases.pop(param, None)
                         call_aliases.update(bound)
-                else:
-                    call_aliases = aliases
                 if (
                     method := _checked_call_method(
                         node, call_aliases, scope_shadows | shadows
@@ -924,8 +936,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                     else_env.pop(name, None)
                 walk_block(stmt.orelse, else_env, dict(local_aliases))
                 fin_env = dict(local_env)
-                prior = [*stmt.body, *handler_stmts, *stmt.orelse]
-                for name in _mutated_names(prior):
+                for name in _mutated_names([*stmt.body, *handler_stmts, *stmt.orelse]):
                     fin_env.pop(name, None)
                 walk_block(stmt.finalbody, fin_env, dict(local_aliases))
                 for name in _mutated_names([stmt]):
@@ -979,17 +990,9 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
     walk_stmts(
         top_defs, mod_env, mod_aliases, dict_vars=mod_dicts, check_def_calls=False
     )
+    marker_ctx = (line_counts, bounded_lines, source_lines)
     for call, stmt_line, stmt_calls_count, method in pending_checks:
-        if not call_has_bounded_marker(
-            call,
-            stmt_line,
-            stmt_calls_count,
-            line_counts,
-            bounded_lines,
-            source_lines,
-        ):
-            violations.append(
-                f"{filename}:{call.lineno}: DML or dynamic SQL in "
-                f"{method}() needs `# bounded: <why>`"
-            )
+        if not call_has_bounded_marker(call, stmt_line, stmt_calls_count, *marker_ctx):
+            msg = f"DML or dynamic SQL in {method}() needs `# bounded: <why>`"
+            violations.append(f"{filename}:{call.lineno}: {msg}")
     return violations
