@@ -23,6 +23,8 @@ covers:
   - "infra/main-vm/require-migration-head.sh"
   - "packages/ge-core/tests/test_migration_head_guard.py"
   - "packages/ge-core/tests/test_migration_ci_query.py"
+  - "services/api/tests/migration_dml_guard_allowlist.py"
+  - "services/api/tests/migration_dml_guard_sql.py"
   - "services/api/tests/migration_dml_guard_support.py"
   - "services/api/tests/test_migration_dml_guard.py"
 verified:
@@ -270,21 +272,25 @@ as resumable application jobs before or after the schema migration rather than
 holding the migration runner indefinitely (on `2026-12-04`, revision `e3b7a9d41c20`
 ran in Migrate `47280581305` from `06:21` to `08:00` UTC).
 `services/api/tests/test_migration_dml_guard.py` (backed by
-`services/api/tests/migration_dml_guard_support.py`, with `test_migrations_require_bounded_dml`
-and `test_migration_dml_allowlist_is_dated`) enforces this statically on every file
+`services/api/tests/migration_dml_guard_support.py`,
+`services/api/tests/migration_dml_guard_sql.py`, and
+`services/api/tests/migration_dml_guard_allowlist.py`, with
+`test_migrations_require_bounded_dml` and `test_migration_dml_allowlist_is_dated`)
+enforces this statically on every file
 under `services/api/migrations/versions/`: outside the dated allowlist
 (`_DATED_MIGRATION_DML_ALLOWLIST`), `while` loops are banned and any top-level DML or
 executing statement (`INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE`, `COPY`, `DO`,
-`CALL`, `REFRESH MATERIALIZED`, `CREATE TABLE ... AS SELECT/WITH/VALUES/TABLE`,
-`SELECT ... INTO`, `SELECT <fn>(...)` including behind `WITH` CTEs, `ALTER TABLE ... USING`,
-`EXPLAIN ... ANALYZE`, `PREPARE`, `EXECUTE`, or `op.bulk_insert`) or unresolvable dynamic SQL
-in `.execute(...)`, `.exec_driver_sql(...)`, `.scalar(stmt)`, `.scalars(stmt)`, or aliases
-thereof outside trigger/function/view DDL requires an unambiguous inline or immediately
+`CALL`, `CLUSTER`, `VACUUM FULL` / `VACUUM (FULL ...)`, `REFRESH MATERIALIZED`,
+`CREATE [MATERIALIZED VIEW | [GLOBAL|LOCAL] [TEMP] TABLE] ... AS SELECT/WITH/VALUES/TABLE`,
+`SELECT ... INTO`, `SELECT <fn>(...)` including behind `WITH` CTEs, `VALUES <fn>(...)`, `ALTER TABLE ... USING`,
+`EXPLAIN ... ANALYZE`, `PREPARE`, `EXECUTE`, `op.bulk_insert`, `executemany`, `copy_expert`,
+`copy_from`, `copy_to`, `executescript`, `bulk_insert_mappings`, or `bulk_update_mappings`)
+or unresolvable dynamic SQL in `.execute(...)`, `.exec_driver_sql(...)`, `.scalar(stmt)`,
+`.scalars(stmt)`, aliases thereof, or sink references passed as call arguments outside trigger/function/view DDL requires an unambiguous inline or immediately
 preceding `# bounded: <why>` Python comment. Pure constant `SELECT` statements without `INTO`
-or function calls and `CREATE INDEX` DDL inside `.execute(...)` are not flagged statically.
+or function calls and schema DDL such as `CREATE INDEX`, `ALTER TABLE ... TYPE` without `USING`,
+`ADD COLUMN ... DEFAULT`, or `GENERATED ... STORED` inside `.execute(...)` are not flagged statically.
 The test enforces only marker presence rather than verifying the stated bound; pre-existing
-allowlisted revisions from on or before `2026-12-04` (including the pre-guard
-`20261203_agent_verdicts.py`, `20261204_custom_benchmark_task_members.py`, and
-`20261204_vault_endpoint_label_only.py` revisions dated `2026-12-04`) are pinned by total
+allowlisted revisions from on or before `2026-12-04` are pinned by total
 violation count per file rather than per-statement or standalone `while`-loop checks, while
 revisions outside the allowlist are checked per statement and for `while` loops.
