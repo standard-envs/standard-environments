@@ -23,6 +23,9 @@ type Key = tuple[str, str]
 type Names = list[tuple[str, str, bool]]
 
 
+# Review note (STA-274-C), finding shown invalid: SQLAlchemy is pinned with `==`, so
+# the compiled text is stable, and the OR, NOT and 30-day fragments are the rules; a
+# constant read back from `orgs` would only compare the code to itself.
 def _sql(statement: Any) -> str:
     """A statement as PostgreSQL text with its values inlined, on one line."""
     compiled = statement.compile(
@@ -91,7 +94,7 @@ def _world(
     busy: bool = False,
 ) -> Any:
     """A session that answers each read from the facts, picked by the statement."""
-    held = {True: newest or {}, False: newest or {} if first is None else first}
+    held = {True: newest or {}, False: (newest or {}) if first is None else first}
 
     def text(statement: Any) -> str:
         """The statement as PostgreSQL text, its binds left as markers."""
@@ -107,7 +110,7 @@ def _world(
 
     async def execute(statement: Any) -> Any:
         """The newest or the first version of each named task, as table rows."""
-        found = held["DESC" in text(statement)]
+        found = held[text(statement).endswith("tasks.version DESC")]
         return _rows(
             [
                 (org, name, row.provenance, row.forked_from_digest, row.contributor_id)
@@ -346,6 +349,53 @@ async def test_one_claim_covers_every_new_name_in_that_org(locks: AsyncMock) -> 
 
     assert result == [None, None]
     assert _added(session) == ["Org", "OrgMember"]
+
+
+async def test_the_asked_orgs_are_locked_once_in_name_order_before_any_read(
+    locks: AsyncMock,
+) -> None:
+    """`org_refusals` locks each asked org once, sorted, ahead of its version reads."""
+    session = _world()
+    reads: list[int] = []
+
+    async def note(*_args: Any, **_kwargs: Any) -> None:
+        """Record how many version reads had run when the locks were taken."""
+        reads.append(session.execute.await_count)
+
+    locks.side_effect = note
+    names: Names = [("zeta", "a", False), ("acme", "b", False), ("zeta", "c", False)]
+
+    await orgs.org_refusals(session, USER, names)
+
+    locks.assert_awaited_once_with(
+        session, ["ge:org:acme", "ge:org:zeta"], extended=True, given_order=True
+    )
+    assert reads == [0]
+
+
+async def test_a_mixed_batch_reads_each_fact_once_whatever_its_length(
+    locks: AsyncMock,
+) -> None:
+    """Existing, new-in-claimed, fork and new-in-unclaimed names share their reads."""
+    names: Names = [
+        ("acme", "old", False),
+        ("acme", "new", False),
+        ("parent", "t", True),
+        ("fresh", "t", False),
+    ]
+
+    result, session = await _decide(
+        locks,
+        names,
+        newest={("acme", "old"): _version(contributor=USER)},
+        claimed=("acme",),
+        members=("acme",),
+    )
+
+    assert result == [None] * 4
+    assert _added(session) == ["Org", "OrgMember"]
+    assert session.execute.await_count == 2
+    assert session.scalars.await_count == 2
 
 
 async def test_a_fork_in_an_unclaimed_org_claims_nothing(locks: AsyncMock) -> None:
@@ -720,6 +770,9 @@ async def test_a_created_org_gets_its_display_name_and_is_viewed_by_its_creator(
 
     view = await orgs.create_org(session, USER, "acme", "Acme Inc")
 
+    locks.assert_awaited_once_with(
+        session, ["ge:org:acme"], extended=True, given_order=True
+    )
     assert _added(session) == ["Org", "OrgMember"]
     assert (view.name, view.display_name, view.role) == ("acme", "Acme Inc", "owner")
     assert [(m.user_id, m.email) for m in view.members] == [("alice", "a@x")]
@@ -781,6 +834,10 @@ async def test_the_last_owner_cannot_leave(monkeypatch: pytest.MonkeyPatch) -> N
     session.execute.assert_not_awaited()
 
 
+# Review note (STA-274-C), finding shown invalid: the session holds no member rows, so
+# this pins that the id passes the last-owner guard and the DELETE is scoped to the
+# org and id. The Settings page hides Remove on GitHub-linked members, the only ones
+# with no row to delete.
 @pytest.mark.parametrize(
     ("owners", "leaving"), [([USER, "bob"], USER), ([USER], "carol")]
 )
