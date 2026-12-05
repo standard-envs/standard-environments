@@ -1,0 +1,7 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "lane2/sta-415-pg-copyup"
+  at: "2026-12-05T07:50:20.488260Z"
+  kind: reread
+  status: pass
+  method: "Read the image paragraph's start-test-postgres clause (line 187) and the two other mentions (line 94 gate_setup, line 200 eval start.sh) against images/plugin-run/start-test-postgres.sh as changed and tests/test_start_test_postgres.py (9 passed). The rest of the note was not re-read."
+  details: "Root now copies a stopped cluster's data dir to a sibling with cp -a and renames it into place before pg_ctlcluster start (STA-415); a running cluster and a non-root caller are unchanged."
