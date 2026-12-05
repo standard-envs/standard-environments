@@ -575,8 +575,8 @@ async def _run_sandboxed(
             await proc.wait()
             stderr = await stderr_task
     except BaseException:
-        stderr_task.cancel()
         await _stop_sandbox(proc, launch)
+        stderr_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await stderr_task
         raise
@@ -764,10 +764,11 @@ async def run_conversion(
             )
         result = TraceConvertResult(ok=True, lanes=converted_lanes)
     except Exception as exc:
-        logger.warning("trace conversion %s failed: %s", order.group_id, exc)
+        err = scrub(str(exc) or type(exc).__name__)
+        logger.warning("trace conversion %s failed: %s", order.group_id, err)
         result = TraceConvertResult(
             ok=False,
-            error=scrub(str(exc) or type(exc).__name__),
+            error=err,
             published_digests=published,
         )
     finally:

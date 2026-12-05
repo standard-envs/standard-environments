@@ -160,10 +160,23 @@ def test_dispatcher_wake_table_and_run_events_wiring() -> None:
 
 async def test_dispatch_claims_uploaded_groups_and_starts_workflows() -> None:
     """Dispatcher claims unowned uploaded groups and starts idempotent workflows."""
-    group = _group(status=TraceGroupStatus.UPLOADED.value, deployment="dev")
+    group = _group(status=TraceGroupStatus.UPLOADED.value, deployment=None)
     session = AsyncMock(spec=AsyncSession)
     session.begin = MagicMock(return_value=_session_factory(session)())
-    session.scalars.return_value = [group]
+    claimed: list[str] = []
+
+    async def capture_execute(stmt: sa.ClauseElement) -> MagicMock:
+        """Record the unowned-upload claim UPDATE and mark the fixture claimed."""
+        sql = _sql(stmt)
+        if "UPDATE trace_groups" in sql:
+            claimed.append(sql)
+            group.deployment = "dev"
+        return MagicMock()
+
+    session.execute.side_effect = capture_execute
+    session.scalars.side_effect = lambda _stmt: (
+        [group] if group.deployment == "dev" else []
+    )
 
     client = AsyncMock()
     deps = SimpleNamespace(
@@ -179,6 +192,9 @@ async def test_dispatch_claims_uploaded_groups_and_starts_workflows() -> None:
     with patch("ge_worker.trace_conversions.activity.heartbeat"):
         started = await activities.dispatch()
 
+    assert len(claimed) == 1
+    assert "deployment IS NULL" in claimed[0]
+    assert "status = 'uploaded'" in claimed[0]
     assert started == 1
     assert group.status == TraceGroupStatus.CONVERTING.value
     client.start_workflow.assert_awaited_once()
@@ -225,6 +241,13 @@ async def test_launch_starts_cloud_run_execution_and_cancels_on_db_error() -> No
     jobs.cancel.reset_mock()
     session.get.side_effect = [group, folder, None]
     assert await activities.launch(str(GROUP_ID)) == EXECUTION
+    jobs.cancel.assert_awaited_once_with(EXECUTION)
+
+    # If DB persistence raises after jobs.run returns, launch cancels and re-raises.
+    jobs.cancel.reset_mock()
+    session.get.side_effect = [group, folder, RuntimeError("db down")]
+    with pytest.raises(RuntimeError, match="db down"):
+        await activities.launch(str(GROUP_ID))
     jobs.cancel.assert_awaited_once_with(EXECUTION)
 
 

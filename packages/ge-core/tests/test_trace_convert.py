@@ -580,11 +580,20 @@ async def test_trusted_parent_refuses_symlink_outputs_from_sandbox(
     secret_target = tmp_path / "host-secret.txt"
     secret_target.write_text("do-not-read")
 
+    sandbox_called: list[bool] = []
+
     async def malicious_sandbox(
-        argv: list[str], *, home: Path, env: dict[str, str], launcher: Any, egress: bool
+        argv: list[str],
+        *,
+        home: Path,
+        env: dict[str, str],
+        launcher: Any,
+        egress: bool,
+        timeout: float | None = None,
     ) -> int:
         """Replace sandbox output file with a symlink pointing outside the sandbox."""
-        del home, env, launcher, egress
+        del home, env, launcher, egress, timeout
+        sandbox_called.append(True)
         work_dir = Path(argv[argv.index("--sandbox-convert") + 1])
         out_dir = work_dir / "out" / "0"
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -610,8 +619,15 @@ async def test_trusted_parent_refuses_symlink_outputs_from_sandbox(
         work=tmp_path / "run",
         launcher=Path("/bin/true"),
     )
+    assert sandbox_called == [True]
     assert result.ok is False
-    assert result.error
+    assert result.error is not None
+    assert (
+        "symbolic links" in result.error.lower()
+        or "symlink" in result.error.lower()
+        or "loop" in result.error.lower()
+        or "native.bin" in result.error.lower()
+    )
 
 
 def test_plugin_exec_main_dispatches_trace_convert_order(
@@ -620,8 +636,8 @@ def test_plugin_exec_main_dispatches_trace_convert_order(
     """`plugin_exec.main()` hands `GE_TRACE_CONVERT_ORDER` to `trace_convert.main()`."""
     monkeypatch.setenv(TRACE_CONVERT_ORDER_ENV, "{}")
     with patch("ge_core.trace_convert.main", return_value=7) as mock_main:
-        assert plugin_exec.main([]) == 7
-    mock_main.assert_called_once_with()
+        assert plugin_exec.main(["--work", "/tmp/conversion"]) == 7
+    mock_main.assert_called_once_with(["--work", "/tmp/conversion"])
     assert isinstance(
         ConvertedLane(
             lane_id=UUID(int=1),
@@ -877,11 +893,29 @@ async def test_checkpoint_is_written_before_cas_puts_so_mid_lane_cancel_reclaims
     manifest_digest = _upload_manifest(cas, {"trial/trajectory.json": traj_bytes})
     named = _MemoryNamedStore()
 
+    ckpt = checkpoint_name(GROUP_ID, 0)
+    orig_put_file = cas.put_file
+
+    async def checked_put_file(
+        source: Path, *, expected_digest: str, content_type: str | None = None
+    ) -> StoredObject:
+        """Verify checkpoint already holds both digests before native upload."""
+        assert ckpt in named.files
+        recorded = json.loads(named.files[ckpt])
+        assert len(recorded) == 2
+        assert expected_digest in recorded
+        return await orig_put_file(
+            source, expected_digest=expected_digest, content_type=content_type
+        )
+
     async def cancel_on_atif(data: bytes, *, content_type: str = "") -> StoredObject:
-        """Simulate cancellation during ATIF put after native already uploaded."""
-        del data, content_type
+        """Verify ATIF digest is already checkpointed before cancelling upload."""
+        del content_type
+        assert ckpt in named.files
+        assert digest_bytes(data) in json.loads(named.files[ckpt])
         raise asyncio.CancelledError("cancelled during ATIF put")
 
+    monkeypatch.setattr(cas, "put_file", checked_put_file)
     monkeypatch.setattr(cas, "put_bytes", cancel_on_atif)
 
     async def run_local(

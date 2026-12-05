@@ -331,6 +331,12 @@ def codex_thread_links(
             tid, _parent = _codex_thread_meta(open_lines(all_paths[0]))
         except TraceLayoutError:
             tid = None
+        if tid is not None:
+            try:
+                if len(tid.encode("utf-8")) > MAX_CODEX_THREAD_ID_BYTES:
+                    tid = None
+            except UnicodeEncodeError:
+                tid = None
         return {all_paths[0]: (tid or PurePosixPath(all_paths[0]).stem, None)}
     meta: dict[str, tuple[str, str | None]] = {}
     by_thread: dict[str, str] = {}

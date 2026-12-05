@@ -2363,7 +2363,7 @@ def main(argv: list[str] | None = None) -> int:
     if SESSION_ORDER_ENV in os.environ:
         return session_main()
     if TRACE_CONVERT_ORDER_ENV in os.environ:
-        return trace_convert_main()
+        return trace_convert_main(argv)
     parser = argparse.ArgumentParser(prog="ge-plugin-run")
     parser.add_argument("--work", type=Path, default=WORK_DIR)
     args = parser.parse_args(argv)

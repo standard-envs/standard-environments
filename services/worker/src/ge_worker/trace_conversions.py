@@ -11,6 +11,7 @@ import sqlalchemy as sa
 from temporalio import activity
 from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy
+from temporalio.service import RPCError
 
 from ge_api.db.tables import (
     TraceFolder,
@@ -172,16 +173,23 @@ class TraceConversionActivities:
                     row.look_at = None
                     await notify_trace_folder(db, row.folder_id)
                 pending.append(str(row.group_id))
+        started = 0
         for group_id in pending:
             activity.heartbeat()
-            await self.client.start_workflow(
-                "TraceConversionWorkflow",
-                args=[group_id],
-                id=trace_conversion_workflow_id(group_id),
-                task_queue=self.queue,
-                id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
-            )
-        return len(pending)
+            try:
+                await self.client.start_workflow(
+                    "TraceConversionWorkflow",
+                    args=[group_id],
+                    id=trace_conversion_workflow_id(group_id),
+                    task_queue=self.queue,
+                    id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+                )
+                started += 1
+            except RPCError as exc:
+                logger.warning(
+                    "start trace conversion %s failed: %s", group_id, scrub(str(exc))
+                )
+        return started
 
     @activity.defn(name="trace_conversion_launch")
     async def launch(self, group_id: str) -> str:
@@ -370,7 +378,6 @@ class TraceConversionActivities:
                         await remember_deleted_cas_roots(db, {old_manifest})
                 await notify_trace_folder(db, row.folder_id)
 
-        await deps.named.delete_prefix(prefix)
         if exec_name:
             await close_cloud_run(
                 deps.sessions,
@@ -378,3 +385,4 @@ class TraceConversionActivities:
                 trace_conversion_attempt_key(group_id),
                 exec_name,
             )
+        await deps.named.delete_prefix(prefix)
