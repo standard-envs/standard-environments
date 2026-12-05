@@ -11,8 +11,7 @@ dependencies = [
     "ge-api",
     "sqlalchemy[asyncio]==2.0.52",
     "asyncpg==0.31.0",
-    "pydantic==2.13.4; python_version < '3.15'",
-    "pydantic==2.14.0; python_version >= '3.15'",
+    "pydantic==2.14.0",
     "pydantic-settings==2.15.0",
     # Price running previews from the same pinned catalog Harbor uses. The
     # completed trajectory remains authoritative.

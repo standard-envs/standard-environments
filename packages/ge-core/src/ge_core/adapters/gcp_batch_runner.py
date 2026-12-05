@@ -184,7 +184,7 @@ from ge_core.thread_work import joined
 
 logger = logging.getLogger(__name__)
 
-_MODEL_ROUTE = TypeAdapter(ModelRoute)
+_MODEL_ROUTE: TypeAdapter[ModelRoute] = TypeAdapter(ModelRoute)
 #: The `runner_handles.provider` this runner writes.
 PROVIDER = RunnerEnvironment.GCPBATCH.value
 MANAGED_LABEL = "ge-managed"

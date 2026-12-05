@@ -17,7 +17,7 @@ from ge_api.db.tables import Task, TaskDisplayProjection
 from ge_api.services.authoring_criteria import CriteriaProjection
 
 PROJECTOR_VERSION = 1
-_CRITERIA = TypeAdapter(CriteriaProjection)
+_CRITERIA: TypeAdapter[CriteriaProjection] = TypeAdapter(CriteriaProjection)
 
 
 def task_source_revision(task: Task) -> str:

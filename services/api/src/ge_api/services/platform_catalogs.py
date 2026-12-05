@@ -29,7 +29,7 @@ from ge_core.ports.model_gateway import (
     ModelCatalog,
 )
 
-_MODELS = TypeAdapter(list[CatalogModel])
+_MODELS: TypeAdapter[list[CatalogModel]] = TypeAdapter(list[CatalogModel])
 logger = logging.getLogger(__name__)
 
 
