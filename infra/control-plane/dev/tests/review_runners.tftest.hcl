@@ -1,6 +1,10 @@
 mock_provider "google" {}
 
 override_resource {
+  target = google_storage_bucket.cas
+}
+
+override_resource {
   target          = google_iam_workload_identity_pool.github_migrations
   override_during = plan
   values = {

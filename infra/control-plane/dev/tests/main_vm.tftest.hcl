@@ -1,5 +1,9 @@
 mock_provider "google" {}
 
+override_resource {
+  target = google_storage_bucket.cas
+}
+
 # These runs pin exact grantees, so the committed developers roster stays out of them.
 variables {
   developers = {}

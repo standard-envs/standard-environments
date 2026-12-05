@@ -1,5 +1,9 @@
 mock_provider "google" {}
 
+override_resource {
+  target = google_storage_bucket.cas
+}
+
 run "zero_disabled_contract" {
   command = plan
   variables {
