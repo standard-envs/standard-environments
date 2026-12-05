@@ -655,6 +655,14 @@ def test_a_fenced_example_row_is_code_not_a_registry_key(monkeypatch):
     assert ra_common.diagnosis()["ratings"]["good"]["max_gap"] == 0.10
 
 
+def test_a_fenced_example_inside_a_list_item_is_code_not_a_registry_key(monkeypatch):
+    """A fence indented into a list item's text holds code too, so the key-shaped rows inside it are shown, not
+    read."""
+    block = "- For example\n\n    ```md\n    | Good (`good`) | 0.10 or less |\n    - `x` y\n    ```\n"
+    edited_method(monkeypatch, "### Grader Rating\n", f"### Grader Rating\n\n{block}")
+    assert ra_common.diagnosis()["ratings"]["good"]["max_gap"] == 0.10
+
+
 def test_a_pass_line_above_the_score_scale_is_refused(monkeypatch):
     """ra_check holds `own_score` to 0-1, so a pass line past 1 fails every output it could check."""
     edited_method(monkeypatch, "0.60", "1.20")
@@ -833,14 +841,54 @@ def test_a_rule_that_closes_a_list_item_or_quote_is_kept(lines):
     [
         (["Scoring notes", "2. second point", "---"], "2. second point"),
         (["- a", "  2. b", "  ---"], "2. b"),
-        (["- item", "2. x", "  ---"], "2. x"),
     ],
 )
 def test_an_ordered_item_not_starting_at_1_continues_the_paragraph_an_underline_ends(lines, title):
-    """Only a bullet or `1.` item with text can interrupt a paragraph, so a `2.` line there is paragraph text, lazy
-    when it is less indented than its item."""
+    """Only a bullet or `1.` item with text can interrupt a paragraph in its own item or quote, so a `2.` line there
+    is paragraph text."""
     with pytest.raises(ra_common.Fatal, match=f"{re.escape(repr(title))} as a Setext heading"):
         ra_plan.demoted(lines)
+
+
+@pytest.mark.parametrize(
+    ("lines", "title"),
+    [
+        (["- a", "2. b", "   ---"], "2. b"),
+        (["> q", "9. a", "   ---"], "9. a"),
+    ],
+)
+def test_any_item_marker_outside_the_open_item_or_quote_opens_a_new_item(lines, title):
+    """A line that leaves the open item or quote is never lazy when it starts an item, whatever its number, so an
+    underline indented to that new item's text makes a heading."""
+    with pytest.raises(ra_common.Fatal, match=f"{re.escape(repr(title))} as a Setext heading"):
+        ra_plan.demoted(lines)
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ["- item", "2. x", "  ---"],
+        ["- item", "-", "  ---"],
+        ["1. a", "10. c", "   ==="],
+    ],
+)
+def test_a_new_item_outside_the_open_one_takes_its_own_width(lines):
+    """A new item, empty or of any number, is read at its own text column, so a line indented less is a rule or
+    lazy text, never an underline."""
+    assert ra_plan.demoted(lines) == lines
+
+
+def test_a_blank_line_closes_an_item_that_opened_empty_so_text_below_is_outside_it():
+    """An item whose marker line is empty ends at the blank line under it, so the text after is a paragraph of its
+    own that a `-` underlines."""
+    with pytest.raises(ra_common.Fatal, match="'text' as a Setext heading"):
+        ra_plan.demoted(["-", "", "   text", "-"])
+
+
+def test_indented_lines_under_an_item_that_opened_empty_and_a_blank_line_are_code():
+    """The blank line ends the empty item, so a line four spaces in is indented code, never a title or its underline."""
+    lines = ["-", "", "    code", "     ---"]
+    assert ra_plan.demoted(lines) == lines
 
 
 def test_an_item_starting_at_1_interrupts_the_paragraph_and_a_rule_below_closes_it():
@@ -865,6 +913,19 @@ def test_a_fence_closes_with_the_quote_that_holds_it():
     """A line without the quote's `>` ends the quote and the fence inside it, so text over `---` below is a heading."""
     with pytest.raises(ra_common.Fatal, match="'Title' as a Setext heading"):
         ra_plan.demoted(["> ```", "> code", "Title", "---"])
+
+
+@pytest.mark.parametrize(
+    ("lines", "want"),
+    [
+        (["- ```", "  # code", "  ```", "## After"], ["- ```", "  # code", "  ```", "### After"]),
+        (["- a", "  ```", "  # code", "## After"], ["- a", "  ```", "  # code", "### After"]),
+    ],
+)
+def test_the_brief_keeps_code_in_a_fence_inside_a_list_item_and_closes_it_with_the_item(lines, want):
+    """A fence opened in a list item holds that item's `#` lines as code and ends with the item, so the heading
+    after it is demoted."""
+    assert ra_plan.demoted(lines) == want
 
 
 def test_a_heading_with_closing_hashes_holds_its_section(monkeypatch):
