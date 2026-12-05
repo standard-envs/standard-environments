@@ -81,6 +81,9 @@ async def replay_member_fork_changes(session: AsyncSession) -> bool:
 
 async def refresh_member_fork_facts(session: AsyncSession) -> bool:
     """Lock pending rows before reading; publish all viewers in the same commit."""
+    # Review: source writes only enqueue; fact locks serialize the drain, not writers.
+    # A limited pass would strand remaining rows: serve_asks waits for the next event
+    # when spacing is None. No measured lock incident warrants such a cap.
     pending = (
         await session.scalars(
             sa.select(BenchmarkMemberForkFact.task_id)
