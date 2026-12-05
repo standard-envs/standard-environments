@@ -434,18 +434,18 @@ it("keeps an already-shown Zero row masked on repeated complete re-emissions aft
     }),
   );
 
-  /** Render leaderboard comparison state to verify repeated Zero complete emissions stay masked after REST refusal. */
-  function Probe() {
-    const cmp = useLeaderboardComparison({ benchmarkId: BENCHMARK_ID, ownerKind: "custom", devUserId: VIEWER });
+  /** Render leaderboard comparison probe toggled by tab visibility. */
+  function Probe({ enabled }: { readonly enabled: boolean }) {
+    const cmp = useLeaderboardComparison({ benchmarkId: BENCHMARK_ID, ownerKind: "custom", devUserId: VIEWER, enabled });
     return <span data-testid="reemit-state">{`status:${cmp.query.status}|rows:${cmp.query.data?.items.length ?? 0}`}</span>;
   }
 
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
-  render(
+  const { rerender } = render(
     <QueryClientProvider client={client}>
       <IdentityProvider initialIdentity={IDENTITY}>
         <LiveEventsProvider>
-          <Probe />
+          <Probe enabled />
         </LiveEventsProvider>
       </IdentityProvider>
     </QueryClientProvider>,
@@ -472,12 +472,51 @@ it("keeps an already-shown Zero row masked on repeated complete re-emissions aft
     expect(screen.getByTestId("reemit-state")).toHaveTextContent("status:error|rows:0"),
   );
 
-  // At T2, an unrelated complete re-emission of the already-shown Zero row must NOT advance receivedAt or unmask it.
+  // At T2, re-emitting the same pageId must NOT advance receivedAt or unmask it.
   now += 5_000;
-  await act(/** Re-emit complete for the same still-present Zero row without a prior removal/regrant. */ async () => {
-    replica.publish(/** Re-emit stored row while still shown. */ (args) => pageRow(args, { calculation: 2 }), "complete");
+  await act(/** Re-emit complete for the same still-present Zero pageId without a rebuild or regrant. */ async () => {
+    replica.publish(/** Re-emit stored row with unchanged pageId. */ (args) => pageRow(args, { calculation: 1 }), "complete");
   });
-  expect(screen.getByTestId("reemit-state")).toHaveTextContent("status:error|rows:0");
+  // Neither the initial re-enable frame nor the settled state may unmask the lagging Zero row.
+  expect(screen.getByTestId("reemit-state")).toHaveTextContent(/\|rows:0$/);
+  await waitFor(/** Confirm re-enabled tab settles back to masked error with zero rows. */ () =>
+    expect(screen.getByTestId("reemit-state")).toHaveTextContent("status:error|rows:0"),
+  );
+
+  // At T3, toggling the tab off and back on must preserve the original Zero receipt time and keep the page masked.
+  now += 5_000;
+  rerender(
+    <QueryClientProvider client={client}>
+      <IdentityProvider initialIdentity={IDENTITY}>
+        <LiveEventsProvider>
+          <Probe enabled={false} />
+        </LiveEventsProvider>
+      </IdentityProvider>
+    </QueryClientProvider>,
+  );
+  rerender(
+    <QueryClientProvider client={client}>
+      <IdentityProvider initialIdentity={IDENTITY}>
+        <LiveEventsProvider>
+          <Probe enabled />
+        </LiveEventsProvider>
+      </IdentityProvider>
+    </QueryClientProvider>,
+  );
+  // Neither the initial re-enable frame nor the settled state may unmask the lagging Zero row.
+  expect(screen.getByTestId("reemit-state")).toHaveTextContent(/\|rows:0$/);
+  await waitFor(/** Confirm re-enabled tab settles back to masked error with zero rows. */ () =>
+    expect(screen.getByTestId("reemit-state")).toHaveTextContent("status:error|rows:0"),
+  );
+
+  // At T4, an in-place rebuild delivering a new pageId with complete must advance receivedAt and unmask the new page.
+  now += 5_000;
+  await act(/** Publish an in-place rebuilt Zero page with a new pageId after the refusal. */ async () => {
+    replica.publish(/** Emit rebuilt stored row with new pageId. */ (args) => pageRow(args, { calculation: 2 }), "complete");
+  });
+  await waitFor(/** Confirm rebuilt pageId unmasks after refusal. */ () =>
+    expect(screen.getByTestId("reemit-state")).toHaveTextContent(`status:success|rows:${standardPage.items.length}`),
+  );
 });
 
 it("keeps refusal tracking attached across unmount/remount, preserves GC'd refusal timestamps, and keeps ModelGroupsLeaderboard closed on 403->503", /** Persistent QueryClient observer blocks detached setQueryData, GC'd refusal timestamps stay readable, and ModelGroupsLeaderboard hides 403->503 summaries. */ async () => {
@@ -673,6 +712,94 @@ it("isolates retained refusals by authorization boundary and preserves them acro
     });
     expect(getQueryRefusalTimestamp(client, keyGroupA)).toBeUndefined();
     expect(getQueryRefusalTimestamp(client, keyGroupB)).toBe(refusedAtB);
+
+    // Dataset parity: dataset-groups keys coalesce offsets/sorts and stay isolated from model-group summaries.
+    const dsOffset0 = [
+      "dataset-groups",
+      VIEWER,
+      BENCHMARK_ID,
+      { groupId: "ds-g1", partitionId: null, revision: null, offset: 0, sort: "", freshAfter: 0 },
+    ] as const;
+    const dsOffset50 = [
+      "dataset-groups",
+      VIEWER,
+      BENCHMARK_ID,
+      { groupId: "ds-g1", partitionId: null, revision: null, offset: 50, sort: "rank:asc", freshAfter: 10 },
+    ] as const;
+    const dsModelSummary = [
+      "dataset-groups",
+      VIEWER,
+      BENCHMARK_ID,
+      "model-groups",
+      "custom",
+      "summary",
+    ] as const;
+    now += 1_000;
+    const dsRefusedAt0 = now;
+    await expect(
+      client.fetchQuery({
+        queryKey: dsOffset0,
+        queryFn: /** Refuse dataset page offset 0 with 403. */ async () => {
+          throw new CustomBenchmarkRequestError("Forbidden", 403);
+        },
+      }),
+    ).rejects.toThrow("Forbidden");
+
+    // A newer refusal on a sibling offset (50) that is then removed must advance getQueryRefusalTimestamp on cached offset 0.
+    now += 1_000;
+    const dsRefusedAt50 = now;
+    await expect(
+      client.fetchQuery({
+        queryKey: dsOffset50,
+        queryFn: /** Refuse dataset page offset 50 with 403 at a newer timestamp. */ async () => {
+          throw new CustomBenchmarkRequestError("Forbidden", 403);
+        },
+      }),
+    ).rejects.toThrow("Forbidden");
+    client.removeQueries({ queryKey: dsOffset50, exact: true });
+    expect(getQueryRefusalTimestamp(client, dsOffset0)).toBe(dsRefusedAt50);
+    expect(dsRefusedAt50).toBeGreaterThan(dsRefusedAt0);
+
+    // Removing offset 0 leaves the retained dataset refusal intact across an unrelated dataset model-group summary 200.
+    client.removeQueries({ queryKey: dsOffset0, exact: true });
+    now += 1_000;
+    await client.fetchQuery({
+      queryKey: dsModelSummary,
+      queryFn: /** Return 200 dataset model-group summary. */ async () => modelGroupSettingsFixture({ unavailable: true }),
+    });
+    expect(getQueryRefusalTimestamp(client, dsOffset0)).toBe(dsRefusedAt50);
+
+    // An authorized dataset page fetch at offset 50 clears the retained refusal for offset 0 too.
+    now += 1_000;
+    await client.fetchQuery({
+      queryKey: dsOffset50,
+      queryFn: /** Authorize dataset page offset 50. */ async () => ({ items: [] }),
+    });
+    expect(getQueryRefusalTimestamp(client, dsOffset0)).toBeUndefined();
+
+    // Invalidating a purged setState refusal (errorUpdatedAt: 0) after a sibling recovers must NOT re-close the scope.
+    const purgeScope = ["purge-invalidate-scope", VIEWER] as const;
+    const purgedKey = [...purgeScope, "page-1"] as const;
+    const siblingKey = [...purgeScope, "page-2"] as const;
+    const purgedQuery = client.getQueryCache().build(client, { queryKey: purgedKey });
+    now += 1_000;
+    purgedQuery.setState({
+      status: "error",
+      error: new CustomBenchmarkRequestError("Forbidden", 403),
+      errorUpdatedAt: 0,
+    });
+    expect(isQueryScopeAccessRefused(client, { queryKey: purgeScope })).toBe(true);
+
+    now += 1_000;
+    await client.fetchQuery({
+      queryKey: siblingKey,
+      queryFn: /** Recover scope via sibling fetch. */ async () => ({ ok: true }),
+    });
+    expect(isQueryScopeAccessRefused(client, { queryKey: purgeScope })).toBe(false);
+
+    now += 1_000;
+    await client.invalidateQueries({ queryKey: purgedKey, exact: true, refetchType: "none" });
+    expect(isQueryScopeAccessRefused(client, { queryKey: purgeScope })).toBe(false);
   } finally {
     stop();
   }

@@ -22,6 +22,7 @@ interface PendingReset {
 
 interface RefusedRecord {
   readonly updateCount: number;
+  readonly rawErrorUpdatedAt: number;
   readonly errorUpdatedAt: number;
   readonly error: unknown;
   readonly seq: number;
@@ -72,6 +73,37 @@ function getRefusedUpdateCount(cachedQuery: object | undefined): number | undefi
   return cachedQuery ? refusedByQuery.get(cachedQuery)?.updateCount : undefined;
 }
 
+/** Compute a bounded authorization bucket for custom-benchmark and dataset leaderboard query keys. */
+function leaderboardAuthorizationBucket(
+  ownerPrefix: readonly unknown[],
+  rest: readonly unknown[],
+): string {
+  const sub = rest[0];
+  if (sub === "model-groups") {
+    // Keep audience summary, settings, and paginated pages in separate authorization buckets.
+    return hashKey([...ownerPrefix, "model-groups", rest[1] ?? "", rest[2] ?? ""]);
+  }
+  if (typeof sub === "string") {
+    return hashKey([...ownerPrefix, sub]);
+  }
+  if (typeof sub === "object" && sub !== null && !Array.isArray(sub)) {
+    const dims = sub as {
+      readonly groupId?: unknown;
+      readonly partitionId?: unknown;
+      readonly revision?: unknown;
+    };
+    // Standard leaderboard pages share authorization per (owner, group, partition, revision); offset/sort/freshAfter coalesce.
+    return hashKey([
+      ...ownerPrefix,
+      "page",
+      dims.groupId ?? null,
+      dims.partitionId ?? null,
+      dims.revision ?? null,
+    ]);
+  }
+  return hashKey(ownerPrefix);
+}
+
 /** Compute a bounded per-authorization-boundary key so pagination/sort/freshAfter coalesce without crossing scopes. */
 function retainedAuthorizationBucket(queryKey: QueryKey): string {
   const head = queryKey[0];
@@ -81,45 +113,15 @@ function retainedAuthorizationBucket(queryKey: QueryKey): string {
   if (head === "tasks" || head === "improvement-issues") {
     return hashKey(queryKey.slice(0, 3));
   }
+  if (head === "dataset-groups") {
+    return leaderboardAuthorizationBucket(queryKey.slice(0, 3), queryKey.slice(3));
+  }
   if (head === "custom-benchmarks" || head === "datasets") {
     if (queryKey[2] === "community") {
       return hashKey(queryKey.slice(0, 3));
     }
     if (queryKey[3] === "leaderboard") {
-      const sub = queryKey[4];
-      if (sub === "model-groups") {
-        // Keep audience summary, settings, and paginated pages in separate authorization buckets.
-        return hashKey([
-          head,
-          queryKey[1] ?? "",
-          queryKey[2] ?? "",
-          "leaderboard",
-          "model-groups",
-          queryKey[5] ?? "",
-          queryKey[6] ?? "",
-        ]);
-      }
-      if (typeof sub === "string") {
-        return hashKey([head, queryKey[1] ?? "", queryKey[2] ?? "", "leaderboard", sub]);
-      }
-      if (typeof sub === "object" && sub !== null && !Array.isArray(sub)) {
-        const dims = sub as {
-          readonly groupId?: unknown;
-          readonly partitionId?: unknown;
-          readonly revision?: unknown;
-        };
-        // Standard leaderboard pages share authorization per (owner, group, partition, revision); offset/sort/freshAfter coalesce.
-        return hashKey([
-          head,
-          queryKey[1] ?? "",
-          queryKey[2] ?? "",
-          "leaderboard",
-          "page",
-          dims.groupId ?? null,
-          dims.partitionId ?? null,
-          dims.revision ?? null,
-        ]);
-      }
+      return leaderboardAuthorizationBucket(queryKey.slice(0, 4), queryKey.slice(4));
     }
     return hashKey(queryKey.slice(0, 4));
   }
@@ -196,21 +198,22 @@ function recordRefusedUpdateCount(
   forceObservedTime = false,
 ): RefusedRecord {
   const previous = refusedByQuery.get(cachedQuery);
+  if (
+    previous &&
+    previous.updateCount === updateCount &&
+    previous.error === error &&
+    previous.rawErrorUpdatedAt === errorUpdatedAt
+  ) {
+    return previous;
+  }
   const now = Date.now();
   let resolvedErrorAt = errorUpdatedAt > 0 ? errorUpdatedAt : now;
   if (forceObservedTime) {
     resolvedErrorAt = Math.max(errorUpdatedAt, now);
   }
-  if (
-    previous &&
-    previous.updateCount === updateCount &&
-    previous.error === error &&
-    previous.errorUpdatedAt === resolvedErrorAt
-  ) {
-    return previous;
-  }
   const next: RefusedRecord = {
     updateCount,
+    rawErrorUpdatedAt: errorUpdatedAt,
     errorUpdatedAt: resolvedErrorAt,
     error,
     seq: ++cacheEventSequence,
@@ -283,6 +286,11 @@ export function observeQueryCacheRefusals(client: QueryClient): () => void {
       if (event.type !== "updated") return;
       const { error, status, dataUpdateCount, errorUpdatedAt, dataUpdatedAt } = event.query.state;
       if (accessFailure(error)) {
+        // Ignore invalidate/fetch-start events for an already-recorded refusal so they never bump its sequence.
+        const isErrorTransition = event.action.type === "error" || event.action.type === "setState";
+        if (!isErrorTransition && refusedByQuery.has(event.query)) {
+          return;
+        }
         // Session purges write refusals via setState without advancing errorUpdatedAt; stamp observation time then.
         const forceObservedTime =
           event.action.type === "setState" || errorUpdatedAt <= 0 || errorUpdatedAt < dataUpdatedAt;
@@ -369,31 +377,44 @@ export function getQueryRefusalTimestamp(
   queryKey: QueryKey,
 ): number | undefined {
   const cached = client.getQueryCache().find({ queryKey, exact: true });
+  let cachedRefusalAt: number | undefined;
   if (cached && isQueryAccessRefused(cached)) {
     const recorded = refusedByQuery.get(cached);
     if (recorded) {
-      return recorded.errorUpdatedAt;
+      cachedRefusalAt = recorded.errorUpdatedAt;
+    } else {
+      cachedRefusalAt = cached.state.errorUpdatedAt > 0 ? cached.state.errorUpdatedAt : Date.now();
     }
-    return cached.state.errorUpdatedAt > 0 ? cached.state.errorUpdatedAt : Date.now();
   }
   const bucket = retainedAuthorizationBucket(queryKey);
   const byBucket = retainedRefusalsByClient.get(client);
   const retained = byBucket?.get(bucket);
-  if (!retained) {
-    return undefined;
-  }
-  if (cached && cached.state.status === "success" && cached.state.dataUpdateCount > 0) {
-    const manualWrite = manualWriteByQuery.get(cached);
-    const isObservedManualWrite =
-      manualWrite !== undefined &&
-      manualWrite.updateCount === cached.state.dataUpdateCount &&
-      manualWrite.dataUpdatedAt === cached.state.dataUpdatedAt;
-    if (!isObservedManualWrite && cached.state.dataUpdatedAt > retained.refusedAt) {
-      byBucket?.delete(bucket);
-      return undefined;
+  let retainedRefusalAt: number | undefined;
+  if (retained) {
+    if (
+      cachedRefusalAt === undefined &&
+      cached &&
+      cached.state.status === "success" &&
+      cached.state.dataUpdateCount > 0
+    ) {
+      const manualWrite = manualWriteByQuery.get(cached);
+      const isObservedManualWrite =
+        manualWrite !== undefined &&
+        manualWrite.updateCount === cached.state.dataUpdateCount &&
+        manualWrite.dataUpdatedAt === cached.state.dataUpdatedAt;
+      if (!isObservedManualWrite && cached.state.dataUpdatedAt > retained.refusedAt) {
+        byBucket?.delete(bucket);
+      } else {
+        retainedRefusalAt = retained.refusedAt;
+      }
+    } else {
+      retainedRefusalAt = retained.refusedAt;
     }
   }
-  return retained.refusedAt;
+  if (cachedRefusalAt !== undefined && retainedRefusalAt !== undefined) {
+    return Math.max(cachedRefusalAt, retainedRefusalAt);
+  }
+  return cachedRefusalAt ?? retainedRefusalAt;
 }
 
 /** Return true when any query in *scope* was access-refused more recently than the scope's latest authorized fetch. */

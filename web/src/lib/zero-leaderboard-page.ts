@@ -81,6 +81,40 @@ function nextRevocationBoundary(previous: number) {
   return Math.max(Date.now(), previous + 1);
 }
 
+const rowReceiptByZeroClient = new WeakMap<
+  object,
+  Map<string, { readonly pageId: string; readonly receivedAt: number }>
+>();
+
+/** Record or reuse the first confirmed receipt timestamp for `(zero, key, pageId)` across tab toggles and remounts. */
+function resolveZeroRowReceiptAt(
+  zero: object,
+  key: string,
+  pageId: string,
+  resultType: string | undefined,
+): number | undefined {
+  let byKey = rowReceiptByZeroClient.get(zero);
+  const existing = byKey?.get(key);
+  if (existing && existing.pageId === pageId) {
+    return existing.receivedAt;
+  }
+  if (resultType !== "complete") {
+    return undefined;
+  }
+  if (!byKey) {
+    byKey = new Map();
+    rowReceiptByZeroClient.set(zero, byKey);
+  }
+  const receivedAt = Date.now();
+  byKey.set(key, { pageId, receivedAt });
+  return receivedAt;
+}
+
+/** Clear the stored receipt timestamp for `(zero, key)` once Zero confirms the row was withdrawn. */
+function clearZeroRowReceipt(zero: object, key: string): void {
+  rowReceiptByZeroClient.get(zero)?.delete(key);
+}
+
 /** The stored page cut for one read: the viewer's single-column order and offset applied to the stored rows;
  *  undefined when only REST can answer (a named revision, two or more sort keys, a column with no stored order). */
 export function pageForRead<P extends { items: unknown[] }>(row: { page: P; pageOrders: Record<string, number[]>; scoresUpdating: boolean; scoresStale: boolean; computedAt: number },
@@ -180,22 +214,17 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
       // read no Zero, and a kept-mounted Zero reader would need the `ViewShown` check that `useMarkContent` makes.
       if (row) markFirstRows();
       // Zero answered that no stored row exists: REST answers (Building or a live read), with no fixed delay.
-      if (!row && resultType === "complete") setFallbackKey(key);
+      if (!row && resultType === "complete") {
+        clearZeroRowReceipt(zero, key);
+        setFallbackKey(key);
+      }
+      const receivedAt = row ? resolveZeroRowReceiptAt(zero, key, row.pageId, resultType) : undefined;
       setSnapshot((previous) => {
         // A partial answer while the replica re-syncs is not the row going away.
         if (previous?.key === key && !row && previous.row && resultType !== "complete") return previous;
         // A row that was shown and is gone was revoked or deleted, as a rebuild keys its new page in the commit
         // that stores it: REST may show only a read made after this.
         if (previous?.key === key && !row && previous.row) return { ...previous, row: undefined, receivedAt: undefined, removedAt: nextRevocationBoundary(previous.removedAt) };
-        let receivedAt: number | undefined;
-        if (row) {
-          const sameRowShown = previous?.key === key && previous.row !== undefined;
-          if (sameRowShown) {
-            receivedAt = previous.receivedAt ?? (resultType === "complete" ? Date.now() : undefined);
-          } else {
-            receivedAt = resultType === "complete" ? Date.now() : undefined;
-          }
-        }
         return { key, zero, row, receivedAt, removedAt: previous?.key === key ? previous.removedAt : 0 };
       });
     });
