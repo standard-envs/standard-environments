@@ -216,7 +216,9 @@ def test_claude_directory_ignores_recognized_sidecars(
     assert list(discover_groups([root])[0].values()) == [lead, lane]
 
 
-@pytest.mark.parametrize("kind", ["sidecar", "empty", "invalid", "duplicate"])
+@pytest.mark.parametrize(
+    "kind", ["sidecar", "empty", "invalid", "duplicate", "surrogate"]
+)
 def test_codex_ignores_unrelated_unusable_rollouts(tmp_path: Path, kind: str) -> None:
     """Unrelated files or malformed sessions cannot block a valid selected tree."""
     lead = rollout(tmp_path, "lead", "root")
@@ -231,6 +233,8 @@ def test_codex_ignores_unrelated_unusable_rollouts(tmp_path: Path, kind: str) ->
             "sessions/2026/12/05/invalid.jsonl",
             {"type": "session_meta", "payload": {"id": "other", "parent_thread_id": 7}},
         )
+    elif kind == "surrogate":
+        rollout(tmp_path, "unrelated", "\ud800")
     else:
         rollout(tmp_path, "unrelated1", "duplicate")
         rollout(tmp_path, "unrelated2", "duplicate")

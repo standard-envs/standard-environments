@@ -132,10 +132,14 @@ def _codex(path: Path, canonical: str) -> dict[str, Path]:
                     "Invalid selected Codex session metadata"
                 ) from None
             continue
-        if not thread or any(
-            len(value.encode()) > MAX_CODEX_THREAD_ID_BYTES
-            for value in (thread, parent or "")
-        ):
+        try:
+            oversized = any(
+                len(value.encode()) > MAX_CODEX_THREAD_ID_BYTES
+                for value in (thread or "", parent or "")
+            )
+        except UnicodeError:
+            oversized = True
+        if not thread or oversized:
             if candidate == path:
                 if thread is not None or parent is not None:
                     raise TraceLayoutError("Invalid selected Codex session metadata")
