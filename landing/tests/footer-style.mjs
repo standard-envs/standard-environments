@@ -482,12 +482,25 @@ export function harborAim(rules) {
     footer.parts.filter(/** Tells whether the declarations show Harbor on one element. */ (element) => declared.some(/** Tells whether one declaration shows Harbor there. */ (declaration) => namesHarbor(declaration, harbor, element)));
 }
 
-/** Lists each `<a>` in a Header.astro nav as its HTML and label, except Get early access, the one header link that may look like a button. */
-export function headerNavLinks(source) {
+/** Reads a Header.astro nav's markup from `<nav` to `</nav>` with its attributes, minus its one call to action: the link to `/#access`, the only nav link that may look like a button. */
+export function headerNavMarkup(source) {
   const start = source.indexOf("<nav");
   const end = source.indexOf("</nav>");
   assert.ok(start >= 0 && end > start && !source.includes("<nav", start + 1), "Header.astro needs exactly one nav element");
-  return [...source.slice(start, end).matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/g)].map(([html, label]) => ({ html, label: label.trim() })).filter(({ label }) => label !== "Get early access");
+  const markup = source.slice(start, end + "</nav>".length);
+  const calls = markup.match(/<a\b[^>]*\bhref="\/#access"[^>]*>[\s\S]*?<\/a>/g) ?? [];
+  assert.equal(calls.length, 1, "Header.astro needs exactly one link to /#access");
+  return markup.replace(calls[0], "");
+}
+
+/** Lists each `<a>` left in a Header.astro nav as its HTML and label, so every nav link but the call to action is checked. */
+export function headerNavLinks(source) {
+  return [...headerNavMarkup(source).matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/g)].map(([html, label]) => ({ html, label: label.trim() }));
+}
+
+/** Joins the contents of each `<style>` block in a component, so a scoped style in Header.astro is read with the stylesheets. */
+export function styleBlocks(source) {
+  return [...source.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)].map(([, css]) => css).join("\n");
 }
 
 /** Tells whether a header nav link's HTML gives it the button class, written as a literal, an Astro expression or a `class:list` array. */

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { buttonAim, buttonClassed, buttonValue, declarations, dividerless, drawsBox, footerReach, harborAim, harborValue, headerNavLinks, namesHarbor, styleRules } from "./footer-style.mjs";
+import { buttonAim, buttonClassed, buttonValue, declarations, dividerless, drawsBox, footerReach, harborAim, harborValue, headerNavLinks, headerNavMarkup, namesHarbor, styleBlocks, styleRules } from "./footer-style.mjs";
 
 /** Checks drawsBox on declarations the built styles may not contain: each box it must flag and each reset it must pass. */
 test("a footer-link declaration counts as a button's box only when it draws one", () => {
@@ -352,21 +352,31 @@ test("the header nav's links other than Get early access carry no button class",
 
 /** Checks the button class is found in each Astro form a nav link can take: a literal, an expression and a class list. */
 test("a header nav link's button class is found in a literal, an expression or a class list", () => {
-  const source = '<nav><a class="button" href="/a">A</a><a class={"button"} href="/b">B</a><a class:list={["x", "button"]} href="/c">C</a><a class="signIn" href="/d">D</a></nav>';
+  const source = '<nav><a class="button" href="/a">A</a><a class={"button"} href="/b">B</a><a class:list={["x", "button"]} href="/c">C</a><a class="signIn" href="/d">D</a><a class="button" href="/#access">Get early access</a></nav>';
   assert.deepEqual(headerNavLinks(source).filter(({ html }) => buttonClassed(html)).map(({ label }) => label), ["A", "B", "C"]);
 });
 
-/** Checks the header nav is read from exactly one nav element, so a second nav cannot go unscanned. */
-test("the header nav is read from exactly one nav element", () => {
-  assert.throws(() => headerNavLinks("<header></header>"), /exactly one nav element/);
-  assert.throws(() => headerNavLinks("<nav></nav><nav></nav>"), /exactly one nav element/);
+/** Checks the call to action is found by its destination, so a link labelled Get early access but pointing elsewhere is still checked. */
+test("the call to action is exempt by its /#access destination, not its label", () => {
+  const source = '<nav><a class="button" href="/#access">Get early access</a><a class="button" href="/join/">Get early access</a></nav>';
+  assert.deepEqual(headerNavLinks(source).filter(({ html }) => buttonClassed(html)).map(({ label }) => label), ["Get early access"]);
 });
 
-/** Checks no style gives a header nav link other than Get early access the button's look, after the Developer sign in divider is taken out. */
-test("no style gives a header nav link other than Get early access the button's look", () => {
-  const links = headerNavLinks(readFileSync(new URL("../src/components/Header.astro", import.meta.url), "utf8"));
-  // The links sit in a footer so footerReach's `footer a` reaches them, and the stylesheets are read as the built page would style them.
-  const page = `<html><body><footer><header class="header"><nav>${links.map(({ html }) => html).join("")}</nav></header></footer></body></html>`;
-  const styles = dividerless(readdirSync(new URL("../src/styles/", import.meta.url)).filter((file) => file.endsWith(".css")).map((file) => readFileSync(new URL(`../src/styles/${file}`, import.meta.url), "utf8")).join("\n"));
+/** Checks the header nav is read from exactly one nav element, and the call to action from exactly one link to `/#access`. */
+test("the header nav is read from exactly one nav element with exactly one call to action", () => {
+  assert.throws(() => headerNavLinks("<header></header>"), /exactly one nav element/);
+  assert.throws(() => headerNavLinks("<nav></nav><nav></nav>"), /exactly one nav element/);
+  assert.throws(() => headerNavLinks('<nav><a href="/#access">One</a><a href="/#access">Two</a></nav>'), /exactly one link to/);
+  assert.throws(() => headerNavLinks('<nav><a href="/join/">Join</a></nav>'), /exactly one link to/);
+});
+
+/** Checks no style gives a header nav link other than the call to action the button's look, after the Developer sign in divider is taken out. */
+test("no style gives a header nav link other than the call to action the button's look", () => {
+  const source = readFileSync(new URL("../src/components/Header.astro", import.meta.url), "utf8");
+  // The nav keeps its own attributes and sits in a footer so footerReach's `footer a` reaches its links, as the built page's nav does.
+  const page = `<html><body><footer><header class="header">${headerNavMarkup(source)}</header></footer></body></html>`;
+  // The stylesheets and the component's own `<style>` block are read as the built page would style them.
+  const css = readdirSync(new URL("../src/styles/", import.meta.url)).filter((file) => file.endsWith(".css")).map((file) => readFileSync(new URL(`../src/styles/${file}`, import.meta.url), "utf8"));
+  const styles = dividerless([...css, styleBlocks(source)].join("\n"));
   assert.deepEqual(footerReach(buttonAim, styles, [["Header.astro", page]]), [], "these styles give header nav links the button styling");
 });
