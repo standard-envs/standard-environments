@@ -66,19 +66,22 @@ def _refusing_judge(
             reply: dict[str, Any] = {"scores": entries}
         else:
             reply = {name: _top(schema["properties"][name]) for name in names}
-        message = SimpleNamespace(content=json.dumps(reply))
-        usage = SimpleNamespace(
-            prompt_tokens=_TOKENS_IN * len(names),
-            completion_tokens=_TOKENS_OUT * len(names),
-        )
-        return SimpleNamespace(
-            choices=[SimpleNamespace(message=message)],
-            usage=usage,
-            _hidden_params={"response_cost": _COST * len(names)},
-        )
+        return _billed(json.dumps(reply), len(names))
 
     monkeypatch.setattr(judges.litellm, "acompletion", answer)
     return sent
+
+
+def _billed(content: str, graded: int) -> SimpleNamespace:
+    """An accepted reply carrying *content*, billed for *graded* criteria."""
+    usage = SimpleNamespace(
+        prompt_tokens=_TOKENS_IN * graded, completion_tokens=_TOKENS_OUT * graded
+    )
+    return SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content=content))],
+        usage=usage,
+        _hidden_params={"response_cost": _COST * graded},
+    )
 
 
 def _message_text(message: dict[str, Any]) -> str:
@@ -148,6 +151,49 @@ async def test_the_pinned_rewardkit_grades_a_part_too_large_for_one_grammar_in_h
     assert result.usage["output_tokens"] == _TOKENS_OUT * count
     assert result.usage["cost_usd"] == pytest.approx(_COST * count)
     assert result.usage["models"][model]["input_tokens"] == _TOKENS_IN * count
+
+
+async def test_the_pinned_rewardkit_halves_keep_the_usage_billed_before_the_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reply that fails to parse is still billed, so when its retry is refused as too
+    large and halved, the halved result's usage counts that reply too."""
+    from rewardkit import judges
+    from rewardkit.models import Binary, Criterion, Likert, LLMJudge
+
+    sizes: list[int] = []
+
+    async def answer(**kwargs: Any) -> SimpleNamespace:
+        """Reply with no JSON, refuse the retry as too large, then grade each half."""
+        schema = kwargs["response_format"]["json_schema"]["schema"]
+        names = list(schema["properties"])
+        sizes.append(len(names))
+        if len(sizes) == 2:
+            raise _bad_request(_GRAMMAR_REFUSAL)
+        reply = {name: _top(schema["properties"][name]) for name in names}
+        return _billed(
+            "no JSON here" if len(sizes) == 1 else json.dumps(reply), len(names)
+        )
+
+    monkeypatch.setattr(judges.litellm, "acompletion", answer)
+    answer_file = tmp_path / "answer.md"
+    answer_file.write_text("the agent's final report")
+    formats = [Binary(), Likert(points=_LIKERT_TOP)]
+    criteria = [
+        Criterion(description=f"r{i}", name=f"r{i:02d}", output_format=formats[i % 2])
+        for i in range(25)
+    ]
+
+    result = await judges.arun_llm(
+        LLMJudge(model="openai/byok/acme/claude-haiku", files=(str(answer_file),)),
+        criteria,
+    )
+
+    assert sizes == [25, 25, 12, 13]
+    assert all(score.value == 1.0 for score in result.scores)
+    # The unparsed reply billed all 25 criteria, and the halves billed them once more.
+    assert result.usage["input_tokens"] == _TOKENS_IN * 25 * 2
+    assert result.usage["cost_usd"] == pytest.approx(_COST * 25 * 2)
 
 
 async def test_the_pinned_rewardkit_grades_a_large_part_of_one_format_in_one_request(
