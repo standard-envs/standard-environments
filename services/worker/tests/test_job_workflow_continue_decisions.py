@@ -1,9 +1,12 @@
 """JobWorkflow continues only after a completed wait or a server suggestion."""
 
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from temporalio.client import WorkflowHistory
+from temporalio.worker import Replayer
 
 from ge_worker.workflows import job_workflow as subject
 from ge_worker.workflows.payloads import JobInput, JobState, JobStep, Phase
@@ -140,3 +143,13 @@ async def test_server_suggested_continue_preserves_the_existing_phase(
     assert activities == [("job_bind", JobStep(job_id="job-73", run_id="first-run"))]
     assert continuation == [request]
     patched.assert_not_called()
+
+
+async def test_recorded_history_replays_across_the_upgrade() -> None:
+    """The saved history remains deterministic across the wait patch upgrade."""
+    path = (
+        Path(__file__).parent / "data" / "job_workflow_continue_after_wait_history.json"
+    )
+    history = WorkflowHistory.from_json("job-upgraded", path.read_text())
+
+    await Replayer(workflows=[subject.JobWorkflow]).replay_workflow(history)
