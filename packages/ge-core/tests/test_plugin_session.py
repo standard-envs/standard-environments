@@ -13,16 +13,22 @@ import pytest
 from ge_core import plugin_session as runtime
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.plugin_exec import CredentialKind
+from ge_core.run_plugins import plugin, plugins_root
 
 
 def order(**changes):
-    """A bounded local session order with no real credential or provider call."""
+    """A bounded local session order with no real credential or provider call, at the
+    version its plugin has in the root `run_session` reads when the order is made."""
+    root = plugins_root()
+    assert root is not None
     return runtime.SessionOrder(
         session_id=uuid4(),
         generation=1,
         api_url="https://api.invalid",
         model="fixture",
-        plugin_version="0.1.0",
+        plugin_version=plugin(
+            changes.get("plugin", runtime.DEFAULT_PLUGIN), root
+        ).version,
         credential=CredentialKind.SIGNIN,
         secret_version="fixture",
         cas_bucket="fixture",
