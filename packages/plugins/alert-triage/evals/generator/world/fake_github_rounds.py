@@ -112,6 +112,8 @@ def _position(cursor: str) -> int:
     raise Refused("INVALID_CURSOR_ARGUMENTS", f"`{cursor}` does not appear to be a valid cursor.")
 
 
+# Review (pre-push, 2026-12-05), not changed: no OKF note maps this file (`ge-okf impact` PASSED, every path
+# unmapped), and `okf/architectures/alert-triage.md` does not say how a cursor is read
 def _index(cursor: str) -> int:
     """Where a cursor on an `INDEXED` connection points: the number after `cursor:` in the fake's own, else the
     number its base64 text starts with, or 0; text that is no base64 is GitHub's `Invalid input`, with no `type`."""
@@ -124,8 +126,9 @@ def _index(cursor: str) -> int:
         raise Refused(None, f'Invalid input: "{cursor}"') from None
     kind, _, place = text.partition(b":")
     # The fake's own number is read as GitHub's is: leading zeros count for nothing, and a number too long for
-    # `int` is past every node
-    number = (re.fullmatch(rb"0*(\d+)", place) if kind == b"cursor" else None) or re.match(rb"\s*\+?0*(\d+)", text)
+    # `int` is past every node; `isdigit` is checked first, since `0*(\d+)` alone takes n² steps on `0…0x`
+    mine = kind == b"cursor" and place.isdigit()
+    number = (re.fullmatch(rb"0*(\d+)", place) if mine else None) or re.match(rb"\s*\+?0*(\d+)", text)
     try:
         return int(number.group(1)) if number else 0
     except ValueError:  # a number over 4,300 digits once its leading zeros are gone, past every node

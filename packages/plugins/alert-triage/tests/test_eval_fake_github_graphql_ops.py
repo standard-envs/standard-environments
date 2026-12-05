@@ -510,6 +510,7 @@ class _ThreeFiles(_StubGit):
         pytest.param(b64encode(b"cursor:1").decode().rstrip("="), ["b.md", "c.md"], id="the-fakes-own-unpadded"),
         pytest.param(b64encode(b"+1").decode(), ["b.md", "c.md"], id="one-plus-sign-before-the-number"),
         pytest.param(b64encode(b"++1+").decode(), ["a.md", "b.md", "c.md"], id="two-plus-signs-read-0"),
+        pytest.param(b64encode(b"\t\n\v\f\r1").decode(), ["b.md", "c.md"], id="any-whitespace-before-the-number"),
     ],
 )
 def test_a_cursor_on_files_reads_the_number_its_base64_starts_with_as_cli_cli_12000s_files_did(
@@ -526,6 +527,26 @@ def test_a_cursor_on_files_reads_the_number_its_base64_starts_with_as_cli_cli_12
     answer = _ask(fake, read, {})
 
     assert answer == {"data": {"repository": {"pullRequest": {"files": {"nodes": [{"path": p} for p in paths]}}}}}
+
+
+def test_the_fakes_own_cursor_of_zeros_then_a_letter_reads_from_the_start_in_linear_time(tmp_path: Path) -> None:
+    """`cursor:` followed by 40,000 zeros and an `x` holds no number of the fake's, so the read starts at the first
+    file; before the fix it took 3.9 s, as `_index`'s pattern tried every split of the zeros (pre-push review)."""
+    fake, _ = _fast_rest(tmp_path, git=_ThreeFiles())
+    fake.open_pull(REPO, 1, head=HEAD, title="Capture", author="davidbzyk")
+    after = b64encode(b"cursor:" + b"0" * 40_000 + b"x").decode()
+    read = (
+        f'{{ {IN_REPO} {{ pullRequest(number: 1) {{ files(first: 3, after: "{after}") {{ nodes {{ path }} }} }} }} }}'
+    )
+
+    start = time.perf_counter()
+    answer = _ask(fake, read, {})
+    took = time.perf_counter() - start
+
+    assert answer["data"]["repository"]["pullRequest"]["files"]["nodes"] == [
+        {"path": p} for p in ("a.md", "b.md", "c.md")
+    ]
+    assert took < 0.5
 
 
 @pytest.mark.parametrize(
