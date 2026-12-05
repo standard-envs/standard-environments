@@ -6,7 +6,7 @@ import { useMemo, useState } from "react";
 import { accessFailure } from "@/lib/benchmark-query";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { isZeroRevoked, useZeroCustomMemberList, type ZeroCustomMember } from "@/lib/zero-reads";
-import { useZeroRevocationGate } from "@/lib/zero-revocation-gate";
+import { useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
 
 import { customBenchmarkKeys } from "./custom-benchmark-keys";
 import {
@@ -123,9 +123,10 @@ export function useCustomBenchmarkMembers(
   const queryClient = useQueryClient();
   const membersKey = customBenchmarkKeys.members(devUserId, benchmarkId);
   const restEnabled = enabled && (forceRest || zero === undefined || zeroRevoked);
+  const revocationResetting = useZeroRevocationReset(membersKey, revokedAt);
   const rest = useQuery({
     queryKey: membersKey,
-    enabled: restEnabled,
+    enabled: restEnabled && !revocationResetting,
     // Force a fresh REST read when falling back from Zero or after revocation.
     staleTime: sameRetainedEntry !== undefined || revokedAt !== undefined ? 0 : undefined,
     queryFn: /** Walk REST member pages in order when Zero cannot answer. */ async ({ signal }) => {
@@ -144,6 +145,7 @@ export function useCustomBenchmarkMembers(
   const revocationGate = useZeroRevocationGate({
     queryKey: membersKey,
     revokedAt,
+    resetting: revocationResetting,
     enabled: restEnabled,
     rest,
   });

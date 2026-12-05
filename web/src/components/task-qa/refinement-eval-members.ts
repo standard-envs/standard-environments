@@ -6,7 +6,7 @@ import { useState } from "react";
 import { fetchCustomBenchmarkMembers } from "@/data/custom-benchmarks-client";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { isZeroRevoked, useZeroCustomMemberPage } from "@/lib/zero-reads";
-import { useZeroRevocationGate } from "@/lib/zero-revocation-gate";
+import { useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
 
 const EVAL_TASK_PAGE_SIZE = 100;
 
@@ -82,9 +82,10 @@ export function useRefinementEvalMembers(base: string, benchmarkId: string, enab
   const effectiveOffset = needsRestReset ? 0 : taskOffset;
   const effectivePageIndex = Math.floor(effectiveOffset / EVAL_TASK_PAGE_SIZE);
   const restQueryKey = ["refinement-eval-tasks", base, benchmarkId, effectiveOffset] as const;
+  const revocationResetting = useZeroRevocationReset(restQueryKey, revokedAt);
   const restMembers = useQuery({
     queryKey: restQueryKey,
-    enabled: fallingBackToRest,
+    enabled: fallingBackToRest && !revocationResetting,
     staleTime: revokedAt !== undefined ? 0 : undefined,
     queryFn: /** Read one REST fallback page of custom benchmark members. */ ({ signal }) =>
       fetchCustomBenchmarkMembers(
@@ -96,6 +97,7 @@ export function useRefinementEvalMembers(base: string, benchmarkId: string, enab
   const revocationGate = useZeroRevocationGate({
     queryKey: restQueryKey,
     revokedAt,
+    resetting: revocationResetting,
     enabled: fallingBackToRest,
     rest: restMembers,
   });

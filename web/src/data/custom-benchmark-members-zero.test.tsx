@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { CustomBenchmarkDetail } from "@/app/(app)/benchmarks/custom/[id]/custom-benchmark-detail";
@@ -282,7 +282,9 @@ it("masks cached REST member rows on Zero revocation until a fresh REST read con
     items: [restMember(0, TASK_A, "alpha", "Fresh Authorized Alpha")],
     total: 1, limit: 500, offset: 0,
   });
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  const forbiddenAlert = screen.getByText(/Forbidden/i).closest<HTMLElement>("[role='alert']");
+  expect(forbiddenAlert).not.toBeNull();
+  fireEvent.click(within(forbiddenAlert!).getByRole("button", { name: "Retry" }));
   await waitFor(/** Confirm fresh 200 rows appear after Retry. */ () => expect(screen.getByText("Fresh Authorized Alpha")).toBeTruthy());
 });
 

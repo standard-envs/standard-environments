@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { isZeroRevoked, useZeroCanonicalMemberPage, type ZeroCanonicalMember, type ZeroCanonicalViewerCount } from "@/lib/zero-reads";
-import { useZeroRevocationGate } from "@/lib/zero-revocation-gate";
+import { useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
 
 import { corpusTasksKey, useCorpusTasks } from "./corpus-task-hooks";
 import * as datasetApi from "./dataset-client";
@@ -110,15 +110,18 @@ export function useCanonicalTaskPage(
   const factsComplete = factsCompleteFor(zeroPage?.items.map((row) => row.taskId) ?? [], resolvedZeroFacts);
   const countsFailed = storedFacts === undefined && (pageFacts.isError || (zeroPage !== undefined && pageFacts.data !== undefined && !factsComplete));
   const restEnabled = enabled && (zero === undefined || revoked || countsFailed);
+  const restQueryKey = corpusTasksKey(devUserId, query);
+  const revocationResetting = useZeroRevocationReset(restQueryKey, revokedAt);
   const rest = useCorpusTasks(
     devUserId,
     query,
-    restEnabled,
+    restEnabled && !revocationResetting,
     revokedAt !== undefined ? 0 : undefined,
   );
   const revocationGate = useZeroRevocationGate({
-    queryKey: corpusTasksKey(devUserId, query),
+    queryKey: restQueryKey,
     revokedAt,
+    resetting: revocationResetting,
     enabled: restEnabled,
     rest,
   });
@@ -168,8 +171,8 @@ export function useCanonicalTaskPage(
     [zeroPage, resolvedZeroFacts, query.limit, query.offset],
   );
   const legacyFacts = useMemo(() => {
-    if (legacy.data === undefined || rest.data === undefined) return undefined;
-    return new Map(rest.data.items.flatMap((task) => {
+    if (legacy.data === undefined || visibleRestData === undefined) return undefined;
+    return new Map(visibleRestData.items.flatMap((task) => {
       const graded = legacy.data?.gradedTrialCounts?.get(datasetApi.qualifiedTaskName(task));
       return graded === undefined ? [] : [[task.id, {
         taskId: task.id, runCount: legacy.data?.runCounts.get(datasetApi.qualifiedTaskName(task)) ?? 0,
@@ -177,7 +180,7 @@ export function useCanonicalTaskPage(
         sourceBenchmark: task.sourceBenchmark ?? null, forkOrigin: task.forkOrigin ?? null,
       }] as const];
     }));
-  }, [legacy.data, rest.data]);
+  }, [legacy.data, visibleRestData]);
   const restFacts = restCountsFailed ? legacyFacts : restPageFacts.data ?? legacyFacts;
   let restError = rest.error;
   if (derived || restCountsFailed) restError = legacy.error ?? rest.error;
@@ -195,17 +198,19 @@ export function useCanonicalTaskPage(
   }
   if (zeroPage !== undefined && countsFailed) {
     return {
-      data: rest.data, error: legacy.error ?? rest.error, isPending: rest.isPending,
+      data: visibleRestData, error: legacy.error ?? rest.error, isPending: rest.isPending,
       isPlaceholderData: rest.isPlaceholderData, source: "rest" as const, next: undefined,
-      facts: restPageFacts.data ?? legacyFacts,
-      truncated: legacy.data?.truncated ?? false,
+      facts: visibleRestData === undefined ? undefined : restPageFacts.data ?? legacyFacts,
+      truncated: visibleRestData === undefined ? false : legacy.data?.truncated ?? false,
     };
   }
-  if (
-    zero === ZERO_PENDING ||
-    revocationGate.awaitingFreshRest ||
-    (zeroPage !== undefined && resolvedZeroFacts === undefined)
-  ) {
+  if (revocationGate.awaitingFreshRest) {
+    return {
+      data: undefined, error: null, isPending: true, isPlaceholderData: false,
+      source: "rest" as const, next: undefined, facts: undefined, truncated: false,
+    };
+  }
+  if (zero === ZERO_PENDING || (zeroPage !== undefined && resolvedZeroFacts === undefined)) {
     return { data: undefined, error: null, isPending: true, isPlaceholderData: false, source: undefined, next: null, facts: undefined, truncated: false };
   }
   if (revocationGate.maskCachedData) {

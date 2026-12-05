@@ -7,88 +7,108 @@ import { accessFailure } from "./benchmark-query";
 
 /** Output of `useZeroRevocationGate` controlling cached-REST visibility after Zero revocation. */
 export interface ZeroRevocationGate {
-  /** True while Zero is revoked and no fresh post-revocation REST success has settled yet. */
+  /** True while pre-revocation REST cache is resetting or after a 401/403/404 access refusal. */
   readonly maskCachedData: boolean;
-  /** True while Zero is revoked and the fresh post-revocation REST check is still in flight. */
+  /** True while Zero is revoked and the fresh post-revocation REST check has not settled yet. */
   readonly awaitingFreshRest: boolean;
-  /** True when the post-revocation REST check failed with a 401/403/404 access refusal. */
-  readonly accessRefused: boolean;
 }
 
-/** Shared revocation gate for Zero-with-REST-fallback hooks: hides pre-revocation cached REST
- *  rows until a fresh post-revocation REST read succeeds, and keeps them hidden on failure. */
+/** Cancel any in-flight pre-revocation REST read and remove cached rows when a revocation starts. */
+export function useZeroRevocationReset(
+  queryKey: QueryKey,
+  revokedAt: number | undefined,
+): boolean {
+  const queryClient = useQueryClient();
+  const keyHash = hashKey(queryKey);
+  const [cleared, setCleared] = useState<{
+    readonly keyHash: string;
+    readonly revokedAt: number;
+  } | null>(null);
+
+  if (revokedAt === undefined && cleared !== null) {
+    setCleared(null);
+  }
+  const resetting =
+    revokedAt !== undefined &&
+    (cleared === null || cleared.keyHash !== keyHash || cleared.revokedAt !== revokedAt);
+
+  useEffect(/** Cancel in-flight pre-revocation REST fetches and wipe cached rows before enabling REST. */ () => {
+    if (revokedAt === undefined || !resetting) return;
+    let active = true;
+    const match = {
+      predicate: /** Match this exact REST query key. */ (item: { readonly queryHash: string }) =>
+        item.queryHash === keyHash,
+    };
+    void queryClient
+      .cancelQueries(match)
+      .then(/** Reset matched query state in place so placeholderData drops pre-revocation rows. */ () =>
+        queryClient.resetQueries(match),
+      )
+      .then(/** Remove the old query entry and reopen REST for a fresh post-revocation read. */ () => {
+        queryClient.removeQueries(match);
+        if (active) setCleared({ keyHash, revokedAt });
+      });
+    return /** Ignore completion if unmounted or if the revocation boundary moved. */ () => {
+      active = false;
+    };
+  }, [keyHash, revokedAt, resetting, queryClient]);
+
+  return resetting;
+}
+
+/** Shared revocation gate for Zero-with-REST-fallback hooks: masks rows during revocation reset
+ *  and fails closed whenever REST refuses access with 401, 403, or 404. */
 export function useZeroRevocationGate({
   queryKey,
   revokedAt,
+  resetting,
   enabled,
   rest,
 }: {
   queryKey: QueryKey;
   revokedAt: number | undefined;
+  resetting: boolean;
   enabled: boolean;
   rest: {
     readonly data: unknown;
     readonly error: Error | null;
-    readonly fetchStatus: "fetching" | "paused" | "idle";
-    readonly errorUpdateCount: number;
+    readonly isError: boolean;
+    readonly isPlaceholderData: boolean;
   };
 }): ZeroRevocationGate {
   const queryClient = useQueryClient();
   const keyHash = hashKey(queryKey);
-  const currentDataUpdateCount = queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0;
-  const currentErrorUpdateCount = rest.errorUpdateCount;
-  const [gate, setGate] = useState<{
+  const dataUpdateCount = queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0;
+  const [refused, setRefused] = useState<{
     readonly keyHash: string;
-    readonly revokedAt: number;
     readonly dataUpdateCount: number;
-    readonly errorUpdateCount: number;
   } | null>(null);
 
-  let activeGate = gate;
-  if (revokedAt === undefined) {
-    if (gate !== null) {
-      activeGate = null;
-      setGate(null);
+  const activeAccessRefusal = rest.isError && accessFailure(rest.error);
+  let refusedCache = refused;
+  if (activeAccessRefusal) {
+    if (refused?.keyHash !== keyHash || refused.dataUpdateCount !== dataUpdateCount) {
+      refusedCache = { keyHash, dataUpdateCount };
+      setRefused(refusedCache);
     }
-  } else if (gate === null || gate.keyHash !== keyHash || gate.revokedAt !== revokedAt) {
-    activeGate = {
-      keyHash,
-      revokedAt,
-      dataUpdateCount: currentDataUpdateCount,
-      errorUpdateCount: currentErrorUpdateCount,
-    };
-    setGate(activeGate);
+  } else if (
+    refused !== null &&
+    (refused.keyHash !== keyHash || dataUpdateCount > refused.dataUpdateCount || resetting)
+  ) {
+    refusedCache = null;
+    setRefused(null);
   }
 
-  const freshSinceRevoke =
-    activeGate !== null &&
-    rest.data !== undefined &&
-    currentDataUpdateCount > activeGate.dataUpdateCount;
-  const erroredSinceRevoke =
-    activeGate !== null &&
-    rest.error !== null &&
-    currentErrorUpdateCount > activeGate.errorUpdateCount;
-  const awaitingFreshRest = activeGate !== null && !freshSinceRevoke && !erroredSinceRevoke;
-
-  // Changing staleTime on an already-enabled query observer does not auto-refetch, so kick off
-  // one active refetch when revocation hits an idle REST observer.
-  useEffect(/** Trigger a fresh post-revocation REST read if the active observer is idle. */ () => {
-    if (!enabled || !awaitingFreshRest || rest.fetchStatus !== "idle") return;
-    void queryClient.refetchQueries(
-      {
-        type: "active",
-        predicate: /** Match this exact REST query key. */ (item) => item.queryHash === keyHash,
-      },
-      { cancelRefetch: false },
-    );
-  }, [enabled, awaitingFreshRest, rest.fetchStatus, queryClient, keyHash]);
-
-  if (activeGate === null) {
-    return { maskCachedData: false, awaitingFreshRest: false, accessRefused: false };
-  }
+  const accessRefused =
+    activeAccessRefusal ||
+    (refusedCache !== null &&
+      refusedCache.keyHash === keyHash &&
+      dataUpdateCount <= refusedCache.dataUpdateCount);
+  const hasRealData = rest.data !== undefined && !rest.isPlaceholderData;
+  const awaitingFreshRest =
+    revokedAt !== undefined && enabled && (resetting || (!hasRealData && rest.error === null));
   return {
-    maskCachedData: !freshSinceRevoke,
+    maskCachedData: resetting || awaitingFreshRest || accessRefused,
     awaitingFreshRest,
-    accessRefused: erroredSinceRevoke && accessFailure(rest.error),
   };
 }
