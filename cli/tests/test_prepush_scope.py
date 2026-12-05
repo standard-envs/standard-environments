@@ -316,24 +316,6 @@ def test_a_scripts_module_loaded_by_its_stem_keeps_its_readers(
     assert gate._pytest_plugin_readers(plugin) == [reader]
 
 
-def _mapped_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
-    """A clone where only `test_rounds.py` is aimed at `visibility.py`."""
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    commit = _commit(
-        tmp_path,
-        {
-            VISIBLE: VISIBILITY,
-            "services/api/tests/test_rounds.py": (
-                "from ge_api.visibility import LIMIT, Row, count\n\n\n"
-                "def test_rounds():\n    assert count() == LIMIT and Row().key()\n"
-            ),
-            "services/api/tests/test_uploads.py": "def test_uploads(): pass\n",
-        },
-    )
-    monkeypatch.chdir(tmp_path)
-    return commit
-
-
 def test_a_mapped_source_file_selects_the_tests_aimed_at_it_not_its_suite(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -977,17 +959,19 @@ def test_a_pushed_group_hands_the_gate_its_base(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The map compares each file with its base, so every group passes one."""
-    _mapped_repo(tmp_path, monkeypatch)
+    head = "a" * 40
+    base = "b" * 40
     calls: list[tuple[list[str], str | None]] = []
+    monkeypatch.setattr(gate, "_pushed_tree", lambda _sha: nullcontext(tmp_path))
+    monkeypatch.setattr(gate, "project_environment", lambda _tree: nullcontext({}))
     monkeypatch.setattr(
         gate,
         "execute_gate",
         lambda paths, **kwargs: calls.append((paths, kwargs["base"])),
     )
-    head = gate._git_output(["git", "rev-parse", "HEAD"]).decode().strip()
-    group = gate.PushedGroup(head, [VISIBLE], head, (("M", VISIBLE),))
+    group = gate.PushedGroup(head, [VISIBLE], base, (("M", VISIBLE),))
     gate.execute_groups([VISIBLE], [group], gate=True)
-    assert calls == [([VISIBLE], head)]
+    assert calls == [([VISIBLE], base)]
 
 
 @pytest.mark.parametrize(
@@ -2405,16 +2389,26 @@ def test_each_plugins_eval_tasks_are_owned_by_its_own_generator_test(
     assert gate._tree_owners(path) == [f"packages/plugins/{plugin}/tests/{owner}"]
 
 
-def test_a_file_beside_the_plugins_selects_no_folder_that_does_not_exist() -> None:
+def test_a_file_beside_the_plugins_selects_no_folder_that_does_not_exist(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """`packages/plugins/README.md` is in no plugin; pytest cannot run a folder
     that is not there."""
+    _fixture(monkeypatch, tmp_path, {"packages/plugins/README.md": "# Plugins\n"})
+    _no_pick(monkeypatch)
     roots, _, _ = gate.touched_surfaces(["packages/plugins/README.md"])
     assert "packages/plugins/tests" not in roots
 
 
-def test_a_plugin_with_no_suite_selects_no_folder_that_does_not_exist() -> None:
+def test_a_plugin_with_no_suite_selects_no_folder_that_does_not_exist(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A plugin folder may hold a card and no tests; pytest cannot run a folder that is
     not there, and exits 4 on one."""
+    _fixture(
+        monkeypatch, tmp_path, {"packages/plugins/no-suite-card/README.md": "# Card\n"}
+    )
+    _no_pick(monkeypatch)
     roots, _, _ = gate.touched_surfaces(["packages/plugins/no-suite-card/README.md"])
 
     assert "packages/plugins/no-suite-card/tests" not in roots
@@ -2427,11 +2421,32 @@ def test_every_shared_guard_names_a_test_that_exists() -> None:
     ] == []
 
 
-def test_a_shared_component_selects_the_suite_of_every_plugin_that_bakes_it() -> None:
+def test_a_shared_component_selects_the_suite_of_every_plugin_that_bakes_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A file under `packages/plugins/shared/<name>/` sits in no plugin's folder, so
     each plugin whose `[skill] shared` names it runs its suite, or an edit runs none."""
-    # Joined here: naming the path in this file would alone count as a reader.
-    path = "packages/plugins/" + "shared/failure-analysis/METHOD.md"
+    path = "packages/plugins/shared/failure-analysis/METHOD.md"
+    _fixture(
+        monkeypatch,
+        tmp_path,
+        {
+            path: "# Method\n",
+            "packages/plugins/run-analysis/plugin.toml": (
+                '[skill]\nshared = ["failure-analysis"]\n'
+            ),
+            "packages/plugins/run-analysis/tests/test_run.py": "def test_x(): pass\n",
+            "packages/plugins/task-qa/plugin.toml": (
+                '[skill]\nshared = ["failure-analysis"]\n'
+            ),
+            "packages/plugins/task-qa/tests/test_qa.py": "def test_x(): pass\n",
+            "packages/plugins/alert-triage/plugin.toml": "[skill]\nshared = []\n",
+            "packages/plugins/alert-triage/tests/test_intake.py": (
+                "def test_x(): pass\n"
+            ),
+        },
+    )
+    _no_pick(monkeypatch)
     roots, _, _ = gate.touched_surfaces([path])
     assert "packages/plugins/run-analysis/tests" in roots
     assert "packages/plugins/task-qa/tests" in roots
@@ -2683,8 +2698,16 @@ def test_a_plugin_manifest_selects_its_own_suite(
     assert "packages/plugins/alert-triage/tests" in roots
 
 
-def test_a_plugin_manifest_selects_no_folder_that_does_not_exist() -> None:
+def test_a_plugin_manifest_selects_no_folder_that_does_not_exist(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A plugin may hold a card and no tests; pytest exits 4 on a missing folder."""
+    _fixture(
+        monkeypatch,
+        tmp_path,
+        {"packages/plugins/no-suite-card/plugin.toml": 'name = "card"\n'},
+    )
+    _no_pick(monkeypatch)
     roots, _, _ = gate.touched_surfaces(["packages/plugins/no-suite-card/plugin.toml"])
 
     assert "packages/plugins/no-suite-card/tests" not in roots
