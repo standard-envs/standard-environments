@@ -37,6 +37,7 @@ from graphql import (
     is_list_type,
     is_non_null_type,
     parse,
+    print_ast,
     type_from_ast,
     validate,
     visit,
@@ -156,21 +157,27 @@ def _fields(
 
 
 def _written(document: DocumentNode, name: str | None, variables: Mapping[str, Any]) -> list[str]:
-    """The root fields a refused document asked for: those of the operation `name` picks, or of every operation when
-    none is picked, less what a directive drops by a literal or a boolean variable, sent or its operation's default."""
+    """The root fields a refused document asked for, from the operation `name` picks or every operation when none is,
+    less what a directive drops by a literal or a `Boolean` variable its operation declares, sent or by default."""
     fragments = {d.name.value: d for d in document.definitions if isinstance(d, FragmentDefinitionNode)}
     operations = [d for d in document.definitions if isinstance(d, OperationDefinitionNode)]
     named = [op for op in operations if op.name and op.name.value == name]
     picked = named if name is not None else operations if len(operations) == 1 else []
 
     def read(op: OperationDefinitionNode) -> VariableValues:
-        """The booleans `op` reads: each one sent, else its literal default, since a sent value replaces a default."""
-        defaults = {
-            d.variable.name.value: d.default_value.value
+        """The variables `op` declares of a type `if` may read, `Boolean!` or `Boolean` with a boolean default: each
+        sent, else its literal default, since a sent value replaces a default."""
+        if len(picked) != 1:  # no single operation ran, so no variable was bound and only a literal drops a field
+            return VariableValues({}, {})
+        declared = {
+            d.variable.name.value: d.default_value
             for d in op.variable_definitions or ()
-            if isinstance(d.default_value, BooleanValueNode)
+            if print_ast(d.type) == "Boolean!"
+            or (print_ast(d.type) == "Boolean" and isinstance(d.default_value, BooleanValueNode))
         }
-        return VariableValues({}, {k: v for k, v in (defaults | dict(variables)).items() if isinstance(v, bool)})
+        defaults = {k: v.value for k, v in declared.items() if isinstance(v, BooleanValueNode)}
+        sent = {k: v for k, v in variables.items() if k in declared}
+        return VariableValues({}, {k: v for k, v in (defaults | sent).items() if isinstance(v, bool)})
 
     # Review (OCR, 2026-12-05), not changed: a name matching no operation picks none, so all are logged. No logged
     # document ran, since each was refused; what counts is which operation the request chose. This one chose none, so

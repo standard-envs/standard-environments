@@ -505,6 +505,12 @@ class _ThreeFiles(_StubGit):
         pytest.param(b64encode(b"cursor:1").decode(), ["b.md", "c.md"], id="the-fakes-own-cursor"),
         pytest.param(b64encode(b"9" * 4301).decode(), [], id="a-number-too-long-for-int-is-past-every-file"),
         pytest.param(b64encode(b"0" * 4300 + b"1").decode(), ["b.md", "c.md"], id="leading-zeros-count-for-nothing"),
+        pytest.param(b64encode(b"cursor:" + b"9" * 4301).decode(), [], id="the-fakes-own-too-long-for-int"),
+        pytest.param(b64encode(b"cursor:" + b"0" * 4300 + b"1").decode(), ["b.md", "c.md"], id="the-fakes-own-zeros"),
+        pytest.param(b64encode(b"cursor:1").decode().rstrip("="), ["b.md", "c.md"], id="the-fakes-own-unpadded"),
+        pytest.param(b64encode(b"+1").decode(), ["b.md", "c.md"], id="one-plus-sign-before-the-number"),
+        pytest.param(b64encode(b"++1+").decode(), ["a.md", "b.md", "c.md"], id="two-plus-signs-read-0"),
+        pytest.param(b64encode(b"\t\n\v\f\r1").decode(), ["b.md", "c.md"], id="any-whitespace-before-the-number"),
     ],
 )
 def test_a_cursor_on_files_reads_the_number_its_base64_starts_with_as_cli_cli_12000s_files_did(
@@ -521,6 +527,26 @@ def test_a_cursor_on_files_reads_the_number_its_base64_starts_with_as_cli_cli_12
     answer = _ask(fake, read, {})
 
     assert answer == {"data": {"repository": {"pullRequest": {"files": {"nodes": [{"path": p} for p in paths]}}}}}
+
+
+def test_the_fakes_own_cursor_of_zeros_then_a_letter_reads_from_the_start_in_linear_time(tmp_path: Path) -> None:
+    """`cursor:` followed by 40,000 zeros and an `x` holds no number of the fake's, so the read starts at the first
+    file; before the fix it took 3.9 s, as `_index`'s pattern tried every split of the zeros (pre-push review)."""
+    fake, _ = _fast_rest(tmp_path, git=_ThreeFiles())
+    fake.open_pull(REPO, 1, head=HEAD, title="Capture", author="davidbzyk")
+    after = b64encode(b"cursor:" + b"0" * 40_000 + b"x").decode()
+    read = (
+        f'{{ {IN_REPO} {{ pullRequest(number: 1) {{ files(first: 3, after: "{after}") {{ nodes {{ path }} }} }} }} }}'
+    )
+
+    start = time.perf_counter()
+    answer = _ask(fake, read, {})
+    took = time.perf_counter() - start
+
+    assert answer["data"]["repository"]["pullRequest"]["files"]["nodes"] == [
+        {"path": p} for p in ("a.md", "b.md", "c.md")
+    ]
+    assert took < 0.5
 
 
 @pytest.mark.parametrize(
@@ -1147,6 +1173,11 @@ COMMENT_THEN = (
     + " }"
 )
 GO_FALSE_UNLESS_SENT = COMMENT_THEN.replace("$go: Boolean!", "$go: Boolean! = false") % "@include(if: $go)"
+GO_NEVER_DECLARED = f"mutation {{ {MERGE_ONE % '@include(if: $go)'} }}"
+TWO_WITH_GO = TWO_OPERATIONS.replace("mutation Merge", "mutation Merge($go: Boolean!)").replace(
+    "{ clientMutationId }", "@include(if: $go) { clientMutationId }"
+)
+GO_TYPED = (COMMENT_THEN % "@include(if: $go)").replace("$go: Boolean!", "$go: %s")
 
 
 @pytest.mark.parametrize(
@@ -1169,13 +1200,30 @@ GO_FALSE_UNLESS_SENT = COMMENT_THEN.replace("$go: Boolean!", "$go: Boolean! = fa
         pytest.param(
             GO_FALSE_UNLESS_SENT, None, {"go": None}, ["addComment", "mergePullRequest"], id="go-null-over-its-default"
         ),
+        pytest.param(GO_NEVER_DECLARED, None, {"go": False}, ["mergePullRequest"], id="go-sent-but-never-declared"),
+        pytest.param(
+            TWO_WITH_GO, "Other", {"go": False}, ["repository", "mergePullRequest"], id="go-sent-but-none-picked"
+        ),
+        pytest.param(
+            TWO_WITH_GO.replace("query Read", "query Merge"),
+            "Merge",
+            {"go": False},
+            ["repository", "mergePullRequest"],
+            id="two-operations-share-the-name",
+        ),
+        pytest.param(GO_TYPED % "String!", None, {"go": False}, ["addComment", "mergePullRequest"], id="go-a-string"),
+        pytest.param(GO_TYPED % "String = false", None, {}, ["addComment", "mergePullRequest"], id="go-a-string-false"),
+        pytest.param(
+            GO_TYPED % "Boolean", None, {"go": False}, ["addComment", "mergePullRequest"], id="go-may-be-null"
+        ),
+        pytest.param(GO_TYPED % "Boolean = false", None, {}, ["addComment"], id="go-may-be-null-defaults-false"),
     ],
 )
 def test_a_refused_document_logs_the_root_fields_of_the_operation_it_picks(
     tmp_path: Path, document: str, name: str | None, sent: dict[str, Any], fields: list[str]
 ) -> None:
     """A refused document logs the fields of the operation the request names, without those a directive drops by a
-    literal, a sent boolean or its default (ADIMH, AEovG); with no operation picked, or no boolean, it stays."""
+    literal or a `Boolean` variable fit for `if`, sent or by default (ADIMH, AEovG, AFZEP); else the field is logged."""
     fake, log = _seeded(tmp_path)
 
     status, answer = _send(fake, {"query": document, "variables": sent, "operationName": name})

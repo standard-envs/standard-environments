@@ -112,21 +112,25 @@ def _position(cursor: str) -> int:
     raise Refused("INVALID_CURSOR_ARGUMENTS", f"`{cursor}` does not appear to be a valid cursor.")
 
 
+# Review (pre-push, 2026-12-05), not changed: no OKF note maps this file (`ge-okf impact` PASSED, every path
+# unmapped), and `okf/architectures/alert-triage.md` does not say how a cursor is read
 def _index(cursor: str) -> int:
-    """Where a cursor on an `INDEXED` connection points: the fake's own, else the number its base64 text starts
-    with, or 0; text that is no base64 is GitHub's `Invalid input`, which has no `type`."""
-    try:
-        return _position(cursor)
-    except Refused:
-        pass
-    # cli/cli#12000 (2026-12-05): `nope` read as 0, base64 of ` 2x` as 2; padding is added only when the text has
-    # none, and both base64 alphabets are read, as Ruby's `urlsafe_decode64` does
+    """Where a cursor on an `INDEXED` connection points: the number after `cursor:` in the fake's own, else the
+    number its base64 text starts with, or 0; text that is no base64 is GitHub's `Invalid input`, with no `type`."""
+    # cli/cli#12000 (2026-12-05): `nope` read as 0, base64 of ` 2x` as 2, of `+1` as 1 and of `++1+` as 0;
+    # padding is added only when the text has none, and both alphabets are read, as Ruby's `urlsafe_decode64` does
     pad = "" if cursor.endswith("=") else "=" * (-len(cursor) % 4)
     try:
         text = b64decode(cursor + pad, altchars=b"-_", validate=True)
     except ValueError:
         raise Refused(None, f'Invalid input: "{cursor}"') from None
-    number = re.match(rb"\s*0*(\d+)", text)
+    kind, _, place = text.partition(b":")
+    # The fake's own number is read as GitHub's is: leading zeros count for nothing, and a number too long for
+    # `int` is past every node; `isdigit` is checked first, since `0*(\d+)` alone takes n² steps on `0…0x`
+    # Review (PR 3529, 2026-12-05), not changed: the `re.match` read stays linear (0.2 ms on 160,000 zeros and an
+    # `x`), since it has no end anchor: `0*` gives one zero back to `\d+` and the match ends there
+    mine = kind == b"cursor" and place.isdigit()
+    number = (re.fullmatch(rb"0*(\d+)", place) if mine else None) or re.match(rb"\s*\+?0*(\d+)", text)
     try:
         return int(number.group(1)) if number else 0
     except ValueError:  # a number over 4,300 digits once its leading zeros are gone, past every node
