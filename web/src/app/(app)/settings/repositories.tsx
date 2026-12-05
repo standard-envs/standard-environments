@@ -126,7 +126,7 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
     .find((data) => data !== undefined);
   const shown = stored
     ? source.snapshot
-    : manifest.data ?? cachedManifest ?? source.snapshot;
+    : manifest.data ?? source.snapshot ?? cachedManifest;
   const sets: readonly (RepoSet | null)[] = shown?.sets.length ? shown.sets : [null];
   return (
     <>

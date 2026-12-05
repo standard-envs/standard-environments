@@ -1,7 +1,7 @@
 import { githubCallbackQuery } from "@/lib/github-callback";
 import { act } from "@testing-library/react";
 import * as identityStore from "@/lib/identity-store";
-import { screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -113,6 +113,47 @@ describe("Repositories", () => {
 
     expect(await within(row).findByRole("alert")).toHaveTextContent("GitHub is unavailable");
     expect(within(row).getByText("old/se.toml")).toBeInTheDocument();
+  });
+
+  it("keeps the current snapshot over an older cached manifest on a failed Refresh", async () => {
+    const cachedA = {
+      status: "found" as const,
+      commit: "a",
+      reason: null,
+      sets: [{ path: "old/se.toml", status: "found" as const, reason: null }],
+      full_name: "davidbzyk/Ollama",
+      default_branch: "main",
+    };
+    const storedB = {
+      ...sourceWire,
+      snapshot: {
+        status: "found" as const,
+        commit: "b",
+        reason: null,
+        sets: [{ path: "new/se.toml", status: "found" as const, reason: null }],
+      },
+      snapshot_stale_at: null,
+    };
+    routes({
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([storedB]),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
+        response({ detail: "GitHub is unavailable" }, 502),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/imports`)}`]: () => response([]),
+    });
+    const { ui, client } = open();
+    client.setQueryData(
+      ["repo-manifest", identityStore.getSnapshot().userId, SOURCE, null, 0],
+      cachedA,
+    );
+    render(ui);
+
+    const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
+    expect(await within(row).findByText("new/se.toml")).toBeInTheDocument();
+    await userEvent.setup().click(within(row).getByRole("button", { name: "Refresh" }));
+
+    expect(await within(row).findByRole("alert")).toHaveTextContent("GitHub is unavailable");
+    expect(within(row).getByText("new/se.toml")).toBeInTheDocument();
+    expect(within(row).queryByText("old/se.toml")).not.toBeInTheDocument();
   });
 
   it("keeps the last manifest visible when a later Refresh fails without a snapshot", async () => {
