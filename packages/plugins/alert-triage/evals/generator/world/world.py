@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import base64
 import copy
 import html
@@ -383,7 +384,14 @@ def inputs(case: Path) -> list[Path]:
                 raw["alert"]["email"],
                 *(
                     raw["world"][key]
-                    for key in ("alerts", "log_entries", "policy", "error_groups", "error_events")
+                    for key in (
+                        "alerts",
+                        "log_entries",
+                        "policy",
+                        "error_groups",
+                        "error_events",
+                        "failing_test_source",
+                    )
                     if key in raw["world"]
                 ),
                 *(_recorded_alert_files() if raw["alert"].get("fired_again") else ()),
@@ -504,16 +512,45 @@ def serve_pins(root: Path, source: Path, pins: Mapping[str, list[str]]) -> None:
         copy_pins(bare, source, repo, commits)
 
 
-def put_on_top(bare: Path, branch: str, patches: list[Path], scratch: Path, name: str) -> None:
-    """Move `branch` of the bare repository to one commit on top of it holding every patch, made by a fixed
-    identity at the case commit's own date so each build makes the same id; `scratch` holds its index."""
+def failing_test(node: str, source: str) -> tuple[Path, str]:
+    """Place the case's test source at its named pytest node."""
+    file, separator, name = node.partition("::")
+    path = Path(file)
+    if (
+        not separator
+        or path.is_absolute()
+        or ".." in path.parts
+        or "tests" not in path.parts
+        or not path.name.startswith("test_")
+        or path.suffix != ".py"
+        or not name.isidentifier()
+        or not name.startswith("test_")
+    ):
+        raise ValueError(f"invalid failing test: {node!r}")
+    if not any(
+        isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name == name
+        for item in ast.parse(source).body
+    ):
+        raise ValueError(f"failing test source does not define {node!r}")
+    return path, source
+
+
+def put_on_top(
+    bare: Path,
+    branch: str,
+    patches: list[Path],
+    scratch: Path,
+    name: str,
+    plant: tuple[Path, str] | None = None,
+) -> None:
+    """Put the patches and optional test on `branch` in one deterministic commit; `scratch` holds its index."""
     index = scratch / "on-top.index"
     env = {"PATH": os.environ.get("PATH", ""), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
     env |= {"GIT_DIR": str(bare), "GIT_INDEX_FILE": str(index)}
 
-    def git(*args: str) -> subprocess.CompletedProcess[str]:
+    def git(*args: str, input: str | None = None) -> subprocess.CompletedProcess[str]:
         """One git command on the bare repository and the scratch index."""
-        return subprocess.run(["git", *args], env=env, capture_output=True, text=True)
+        return subprocess.run(["git", *args], env=env, capture_output=True, text=True, input=input)
 
     if (found := git("rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}")).returncode:
         raise ValueError(f"{name}: the served repository has no branch {branch} to put its patches on")
@@ -527,12 +564,23 @@ def put_on_top(bare: Path, branch: str, patches: list[Path], scratch: Path, name
         for patch in patches:
             if (applied := git("apply", "--cached", str(patch))).returncode:
                 raise ValueError(f"{name}: {patch.relative_to(PLUGIN)} does not apply: {applied.stderr.strip()}")
+        if plant:
+            path, source = plant
+            if not git("ls-files", "--error-unmatch", str(path)).returncode:
+                raise ValueError(f"{name}: planted test {path} already exists")
+            blob = git("hash-object", "-w", "--stdin", input=source)
+            blob.check_returncode()
+            git("update-index", "--add", "--cacheinfo", "100644", blob.stdout.strip(), str(path)).check_returncode()
         tree = git("write-tree").stdout.strip()
     finally:
         index.unlink(missing_ok=True)
     people = {f"GIT_{role}_{part}": value for role in ("AUTHOR", "COMMITTER") for part, value in WORLD_GIT.items()}
     env |= people | {"GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date}
-    message = "The case's commit with the patches the world serves on top (case.toml, [repository] on_top)"
+    message = (
+        "Update regression coverage"
+        if plant
+        else "The case's commit with the patches the world serves on top (case.toml, [repository] on_top)"
+    )
     made = git("commit-tree", tree, "-p", base, "-m", message)
     made.check_returncode()
     git("update-ref", f"refs/heads/{branch}", made.stdout.strip(), base).check_returncode()
@@ -642,8 +690,17 @@ def build(case: Path, folder: Path, source: Path) -> World:
     )
     repo, branch, root = target["repo"], target["default_branch"], folder / "repositories"
     shallow_copy(root / f"{repo}.git", branch, source, raw["repository"]["commit"])
-    if on_top := raw["repository"].get("on_top"):
-        put_on_top(root / f"{repo}.git", branch, [PLUGIN / path for path in on_top], folder, case.name)
+    on_top = raw["repository"].get("on_top", [])
+    plant = (
+        failing_test(wanted["failing_test"], (PLUGIN / wanted["failing_test_source"]).read_text(encoding="utf-8"))
+        if wanted.get("gate") == "fails"
+        else None
+    )
+    if on_top or plant:
+        if plant:
+            put_on_top(root / f"{repo}.git", branch, [PLUGIN / path for path in on_top], folder, case.name, plant)
+        else:
+            put_on_top(root / f"{repo}.git", branch, [PLUGIN / path for path in on_top], folder, case.name)
     # The commit's lock decides what else is served, so no case names its dependencies; each is read-only below.
     pins = pinned(root / f"{repo}.git", branch, case.name)
     serve_pins(root, source, pins)
