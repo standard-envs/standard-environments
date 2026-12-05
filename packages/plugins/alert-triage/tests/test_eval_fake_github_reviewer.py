@@ -533,3 +533,21 @@ def test_a_push_gets_a_codex_review_that_gh_shows_and_the_watcher_and_verifier_r
     assert watched.stdout.splitlines()[0] == "CODEX_DONE head=2222222"
     [pull] = [row for row in rest.state()["pulls"] if row["number"] == 7]
     assert finish.babysat_reviews_on_head(SimpleNamespace(pull=pull)).status == "met"
+
+
+def test_a_comments_page_that_holds_no_card_neither_posts_nor_moves_it(tmp_path: Path) -> None:
+    """`comments(first: 0)` selects the bodies yet shows none, so it posts no card and its `totalCount` counts none,
+    and two minutes after the agent's comments read, it leaves the card running, as the agent last saw it."""
+    clock, served = [START], Served()
+    rest = reviewing(tmp_path, clock, served)
+    served.heads["fix"] = FIRST
+    rest.open_pull(REPO, 7, head="fix", title="Fix", author="davidbzyk")
+    empty = COMMENTS_READ.replace("comments(first: 100)", "comments(first: 0)")
+    assert empty != COMMENTS_READ
+
+    unposted = send(rest, "view-comments", query=empty)["data"]["repository"]["pullRequest"]["comments"]
+    read_comments(rest)
+    clock[0] = START + 120
+    assert "errors" not in send(rest, "view-comments", query=empty)
+
+    assert (unposted["nodes"], unposted["totalCount"], left_on(rest, 7)) == ([], 0, "missed")

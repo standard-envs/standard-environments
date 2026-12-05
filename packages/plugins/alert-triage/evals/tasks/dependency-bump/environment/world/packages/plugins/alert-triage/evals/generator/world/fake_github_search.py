@@ -91,6 +91,10 @@ def updated_at(row: Mapping[str, Any]) -> float:
     return float(max([row["created"], row.get("closed_at") or 0, row.get("edited_at") or 0, *said]))
 
 
+#: The graph's `IssueOrderField` values, as `sort_key` names them.
+ORDER_FIELDS = {"CREATED_AT": "created", "UPDATED_AT": "updated", "COMMENTS": "comments"}
+
+
 def sort_key(field: str, row: Mapping[str, Any]) -> float:
     """Numeric sort key for one pull request row under `sort:<field>`."""
     if field == "comments":
@@ -138,6 +142,9 @@ def parse_query(query: str, me: str | None) -> ParsedQuery:
     terms: list[str] = []
     sort_spec: tuple[str, bool] | None = None
     for token, quoted in _tokenize_query(query):
+        # GitHub reads these as logical operators, never as words (2026-12-04)
+        if not quoted and token in ("AND", "OR", "NOT"):
+            raise ValueError(f"unsupported search operator {token}")
         # `gh search` sends its words inside `( … )`, which GitHub reads as grouping
         if not quoted and token in ("(", ")"):
             continue

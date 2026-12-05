@@ -11,7 +11,7 @@ from typing import Any, Protocol
 
 from exchange import Answer, stamp
 from fake_github_rounds import Post, Refused, Reviewer, Rounds, association, cursor, page, reactions
-from fake_github_search import matches, parse_query, sort_key, updated_at
+from fake_github_search import ORDER_FIELDS, matches, parse_query, sort_key, updated_at
 from graphql import (
     DocumentNode,
     FieldNode,
@@ -119,8 +119,10 @@ def new_pull(
 def _kept(selection: SelectionNode, variables: VariableValues) -> bool:
     """Whether `@skip` and `@include` leave a selection in the answer, as execution decides with `variables`."""
     skip = get_directive_values(GraphQLSkipDirective, selection, variables)
+    if skip and skip["if"]:
+        return False  # graphql-core's `should_include_node` returns here without reading `@include`
     include = get_directive_values(GraphQLIncludeDirective, selection, variables)
-    return not (skip and skip["if"]) and not (include and not include["if"])
+    return not (include and not include["if"])
 
 
 def _fields(
@@ -332,10 +334,11 @@ class Gh:
         if not any(error["type"] == "UNHELD" for error in said):
             refused = {"refused": said[0]["type"]} if said else {}
             return entry | self._said | refused, Answer(200, {"data": done.data} | ({"errors": said} if said else {}))
-        for opened in set(self._pulls) - before:
-            del self._pulls[opened]  # a create whose answer could not be given opened nothing
         for step in reversed(self._undo):
-            step()  # and a resolve, comment, edit or card whose answer could not be given changed nothing
+            step()  # a resolve, comment, edit or card whose answer could not be given changed nothing
+        # and a create opened nothing, taken back last since the undo steps above read its row
+        for opened in set(self._pulls) - before:
+            del self._pulls[opened]
         return entry | {"refused": "UNHELD"}, Answer(200, {"data": None, "errors": said})
 
     def _prepare(
@@ -593,8 +596,8 @@ class Gh:
         ]
         rows = [] if labels else rows
         order = orderBy or {"field": "CREATED_AT", "direction": "ASC"}
-        when = updated_at if order["field"] == "UPDATED_AT" else (lambda row: row["created"])
-        rows.sort(key=lambda pair: (when(pair[1]), pair[0][1]), reverse=order["direction"] == "DESC")
+        field = ORDER_FIELDS[order["field"]]
+        rows.sort(key=lambda pair: (sort_key(field, pair[1]), pair[0][1]), reverse=order["direction"] == "DESC")
         return page(info, [self._pull(*key) for key, _ in rows], **asked)
 
     @staticmethod
@@ -710,14 +713,26 @@ class Gh:
         }
 
     def _conversation(self, info: GraphQLResolveInfo, repo: str, number: int, **asked: Any) -> dict[str, Any]:
-        """A page of a pull request's conversation, oldest first. An answer that shows the comments' bodies brings
-        Codex's card up to date first, since only such an answer shows it; no REST route serves one."""
+        """A page of a pull request's conversation, oldest first. An answer whose page holds Codex's card and shows its
+        body brings the card up to date; no other answer moves it, and no REST route serves one."""
         key = (repo, number)
+
+        def read() -> dict[str, Any]:
+            """The page as the conversation now stands."""
+            return page(info, [self._issue_comment(repo, number, c) for c in self._pulls[key]["comments"]], **asked)
+
         shows = _reaches(info, "nodes", "body") or _reaches(info, "edges", "node", "body")
-        if self._reviewer and shows and key not in self._shown:
-            self._shown.add(key)
-            self._undo.append(self._reviewer.show(key))
-        return page(info, [self._issue_comment(repo, number, c) for c in self._pulls[key]["comments"]], **asked)
+        reviewer = self._reviewer if shows and key not in self._shown else None
+        if reviewer is None:
+            return read()
+        undo, answer = reviewer.show(key), read()
+        posted = reviewer.card_of(key)
+        if posted is None or all(node["databaseId"] != posted["id"] for node in answer["nodes"]):
+            undo()  # a page without the card neither posts nor moves it, so the show is taken back
+            return read()
+        self._shown.add(key)
+        self._undo.append(undo)
+        return answer
 
     def _merge_state(self, repo: str, row: Mapping[str, Any]) -> str:
         """GitHub's merge state from git's merge test of the head into its base. A merged pull request reads UNKNOWN,

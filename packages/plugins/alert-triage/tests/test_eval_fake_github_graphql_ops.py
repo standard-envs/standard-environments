@@ -729,3 +729,83 @@ def test_a_page_read_past_a_cursor_says_what_lies_on_its_other_side(tmp_path: Pa
     assert [node["id"] for node in forward["nodes"] + backward["nodes"]] == [made[2], made[0]]
     assert (forward["pageInfo"]["hasPreviousPage"], forward["pageInfo"]["hasNextPage"]) == (True, False)
     assert (backward["pageInfo"]["hasPreviousPage"], backward["pageInfo"]["hasNextPage"]) == (False, True)
+
+
+def test_a_refused_document_that_opens_and_comments_on_a_pull_request_leaves_neither(tmp_path: Path) -> None:
+    """A document that opens pull request 2, comments on it and then selects a field the world never held is refused
+    whole, and the comment is taken back before the pull request it is on."""
+    fake, _ = _seeded(tmp_path)
+    info = _recorded("repository-info")
+    repo_id = _ask(fake, info["query"], info["variables"])["data"]["repository"]["id"]
+    sent = _recorded("create-pull-request")["variables"]["input"]
+    sent = sent | {"repositoryId": repo_id, "baseRefName": "main", "headRefName": CAPTURE}
+    create = "createPullRequest(input: $input) { pullRequest { number } }"
+    comment = 'addComment(input: {subjectId: "PR_eval2", body: "b"}) { subject { ... on PullRequest { bodyHTML } } }'
+
+    answer = _ask(fake, f"mutation($input: CreatePullRequestInput!) {{ {create} {comment} }}", {"input": sent})
+
+    assert (answer["data"], answer["errors"][0]["type"]) == (None, "UNHELD")
+    assert [(pull["number"], pull["comments"]) for pull in fake.state()["pulls"]] == [(1, [])]
+
+
+def test_pull_requests_ordered_by_comments_count_their_comments(tmp_path: Path) -> None:
+    """`orderBy: {field: COMMENTS}`, one of `IssueOrderField`'s three values, orders pull requests by how many
+    comments each has, as the search's `sort:comments` does."""
+    fake, _ = _seeded(tmp_path)
+    fake.open_pull(REPO, 2, head=CAPTURE, title="Two comments", author="davidbzyk")
+    fake.open_pull(REPO, 3, head="third", title="One comment", author="davidbzyk")
+    for number, body in ((2, "a"), (2, "b"), (3, "c")):
+        fake.add_comment(REPO, number, author="davidbzyk", body=body)
+    read = (
+        f"{{ {IN_REPO} {{ pullRequests(first: 5, orderBy: {{field: COMMENTS, direction: %s}}) "
+        "{ nodes { number } } } }"
+    )
+
+    def order(direction: str) -> list[int]:
+        """The numbers in the order the answer lists them."""
+        nodes = _ask(fake, read % direction, {})["data"]["repository"]["pullRequests"]["nodes"]
+        return [node["number"] for node in nodes]
+
+    assert (order("DESC"), order("ASC")) == ([2, 3, 1], [1, 3, 2])
+
+
+@pytest.mark.parametrize("side", ["after", "before"])
+def test_a_cursor_the_fake_cannot_read_is_refused_on_an_empty_connection(tmp_path: Path, side: str) -> None:
+    """An unreadable cursor is refused before any node is read, as GitHub refused `labels(first: 2, after: "not a
+    cursor")` on #3481, which has no labels, on 2026-12-04; pull request 1's comments are an empty connection."""
+    fake, _ = _seeded(tmp_path)
+    read = (
+        f"{{ {IN_REPO} {{ pullRequest(number: 1) "
+        f'{{ comments(first: 2, {side}: "not a cursor") {{ totalCount }} }} }} }}'
+    )
+
+    answer = _ask(fake, read, {})
+
+    assert answer["errors"][0]["type"] == "INVALID_CURSOR_ARGUMENTS"
+
+
+@pytest.mark.parametrize("operator", ["AND", "OR", "NOT"])
+def test_a_logical_operator_is_refused_by_both_searches(tmp_path: Path, operator: str) -> None:
+    """An unquoted `AND`, `OR` or `NOT` is refused, since GitHub reads one as a logical operator, never a word (it
+    answered `is:pr is:open OR is:closed` with a 422 on 2026-12-04); quoted, or in lower case, it stays a word."""
+    fake, _ = _seeded(tmp_path)
+    fake.open_pull(REPO, 2, head=CAPTURE, title=f"Capture {operator.lower()} crash", author="davidbzyk")
+    query = f"repo:{REPO} is:pr is:open {operator} capture"
+    headers = {"authorization": f"token {OWNER}"}
+
+    rest = fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", urlencode({"q": query})))
+    graph = _ask(fake, SEARCH, {"q": query})
+
+    assert (rest.status, graph["data"], graph["errors"][0]["type"]) == (422, None, "UNHELD")
+    assert (_found(fake, f'"{operator}"'), _found(fake, operator.lower())) == ([2], [2])
+
+
+def test_a_field_skip_drops_is_dropped_without_reading_its_include(tmp_path: Path) -> None:
+    """`@skip(if: true)` drops a field before its `@include` is read, as graphql-core's `should_include_node` does, so
+    an `@include` whose defaulted variable is sent null raises nothing and the dropped merge is not logged."""
+    fake, log = _seeded(tmp_path)
+    merge = 'mergePullRequest(input: {pullRequestId: "PR_eval1"}) @skip(if: true) @include(if: $flag)'
+
+    answer = _ask(fake, f"mutation($flag: Boolean = true) {{ {merge} {{ clientMutationId }} }}", {"flag": None})
+
+    assert (answer, _logged(log)[-1]["fields"]) == ({"data": {}}, [])
