@@ -78,6 +78,7 @@ case "$verb" in
     fi
     exit 0 ;;
   logs)
+    [ -f "$TEST_STATE/log-$service" ] && { cat "$TEST_STATE/log-$service"; exit 0; }
     [ -f "$containers/$service" ] && echo "zero log of $(cat "$containers/$service")" || echo "zero log of $service (not started)"
     exit 0 ;;
   stop|rm)
@@ -274,6 +275,11 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
       writeFileSync(join(dataDir, 'litestream', name, 'snapshot.ltx'), 'ltx');
       if (active) writeFileSync(join(config, 'active-lineage'), `${name}\n`);
     },
+    /** Give a service's compose log these messages, shaped as zero-cache writes them. */
+    logMessages: (service: string, ...messages: string[]) => writeFileSync(join(directory, `log-${service}`), messages
+      .map(message => `${service}-1  | {"level":"INFO","worker":"change-streamer","message":"${message}"}\n`).join('')),
+    /** Return a recorded lineage state file, trimmed. */
+    lineage: (name: 'active' | 'previous') => readFileSync(join(config, `${name}-lineage`), 'utf8').trim(),
     /** Configure the docker stub to create new lineage dir(s) on the next up. */
     nextLineage: (...names: string[]) => writeFileSync(join(directory, 'next-lineage'), `${names.join('\n')}\n`),
     /** Configure the docker stub to fail ps enumeration on a service container. */

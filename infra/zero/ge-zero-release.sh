@@ -117,6 +117,16 @@ list_new_lineages() {
   done < <(list_lineages)
 }
 
+# Print the last lineage log text $1 names after phrase $2, other than $3, when its folder exists.
+logged_lineage() {
+  local name=""
+  name="$(printf '%s\n' "$1" | sed -n "s#^$2 file:///data/litestream/##p" | grep -vxF -- "${3:-}" | tail -n 1)"
+  [ -n "$name" ] && list_lineages | grep -xF -- "$name"
+}
+
+# Return success when a recorded lineage names a real folder rather than being lost.
+lineage_known() { [ -n "$1" ] && [ "$1" != unknown ]; }
+
 # Prune superseded Litestream lineages via dir-fd/O_NOFOLLOW only when active/previous are known.
 prune_lineages() {
   # Retain active + previous lineages (max 2): 2026-11-16 20 GiB disk-fill incident (Deploy 43978726847)
@@ -125,7 +135,7 @@ prune_lineages() {
   [ -n "$verified_new" ] || return 0
   keep_active="$(cat "$config_dir/active-lineage" 2>/dev/null || true)"
   keep_retired="$(cat "$config_dir/previous-lineage" 2>/dev/null || true)"
-  [ -n "$keep_active" ] && [ "$keep_active" != unknown ] && [ -n "$keep_retired" ] && [ "$keep_retired" != unknown ] || return 0
+  lineage_known "$keep_active" && lineage_known "$keep_retired" || return 0
   python3 - "$data_dir" "$keep_active" "$keep_retired" "$keep_lineages" <<'PY'
 import os, sys
 
@@ -318,6 +328,26 @@ resolve_new_lineage() {
   fi
 }
 
+# Set verified_new_lineage and prev_lineage to the pair zero-<slot> logs; without both, record $4 as the new one.
+name_lineages() {
+  local slot="$1" image="$2" other_image="$3" fallback="$4" named="" new="" source="" missing=""
+  named="$(compose_with_images "$slot" "$image" "$other_image" logs --no-color "zero-$slot" 2>&1 \
+    | grep -oE '(setting up backup to|restoring replica from) file:///data/litestream/[A-Za-z0-9_-]+')"
+  new="$(logged_lineage "$named" 'setting up backup to')"
+  # A restarted standby can restore its own backup, so the source is the last other one.
+  source="$(logged_lineage "$named" 'restoring replica from' "$new")"
+  if [ -n "$new" ] && [ -n "$source" ]; then
+    verified_new_lineage="$new"
+    prev_lineage="$source"
+    return 0
+  fi
+  verified_new_lineage="$fallback"
+  lineage_known "$fallback" && lineage_known "$prev_lineage" && return 0
+  [ -n "$new" ] || missing="backup"
+  [ -n "$source" ] || missing="${missing:+$missing or }restore source"
+  echo "ge-zero-release: zero-$slot log names no $missing lineage; litestream prune skipped this release" >&2
+}
+
 # Pull, warm, redirect traffic to standby, and commit slot state; sets verified_new_lineage.
 swap_to_standby() {
   local active="$1" standby="$2" new_image="$3" current_image="$4"
@@ -340,7 +370,8 @@ swap_to_standby() {
           return 1
         fi
       fi
-      if ! write_slot_state "$active" "$standby" "$new_image" "$keep_image" "unknown" "$prev_lineage"; then
+      name_lineages "$standby" "$new_image" "$keep_image" unknown
+      if ! write_slot_state "$active" "$standby" "$new_image" "$keep_image" "$verified_new_lineage" "$prev_lineage"; then
         if rollback_redirect "$active"; then
           teardown_slot "$standby" "$new_image" "$keep_image" || true
         else
@@ -387,7 +418,7 @@ swap_to_standby() {
     rm -f "$stale_marker" 2>/dev/null || true
     return 1
   fi
-  verified_new_lineage="$(resolve_new_lineage "$pre_lineages")"
+  name_lineages "$standby" "$new_image" "$keep_image" "$(resolve_new_lineage "$pre_lineages")"
   if ! write_slot_state "$active" "$standby" "$new_image" "$keep_image" "$verified_new_lineage" "$prev_lineage"; then
     if rollback_redirect "$active"; then
       teardown_slot "$standby" "$new_image" "$keep_image" || true

@@ -145,7 +145,8 @@ test('a standby image that exits once and comes back finishes the swap',
     assert.equal(zero.activeImage(), NEW);
     assert.match(zero.reports(), /--data running \S+zero@sha256:b/);
     assert.doesNotMatch(zero.reports(), /could not start/);
-    assert.deepEqual(composed(zero.calls()), ['pull b', 'up b', 'logs b', 'up b', 'stop a', 'rm a']);
+    // The second `logs b` is the healthy standby's lineage names being read.
+    assert.deepEqual(composed(zero.calls()), ['pull b', 'up b', 'logs b', 'up b', 'logs b', 'stop a', 'rm a']);
     assert.match(result.stderr, /^zero log of \S+zero@sha256:b/m);
   });
 

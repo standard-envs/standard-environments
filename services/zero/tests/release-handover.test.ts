@@ -123,6 +123,88 @@ test('a swap creating zero new lineages skips pruning rather than guessing',
   assert.equal(zero.dataExists('litestream/lin-prev'), true);
 });
 
+const OLDEST = '1796346813271';
+const SOURCE = '1796433806891';
+const BACKUP = '1796434255136';
+
+/** zero-cache's message for the copy a standby restores from. */
+const restoring = (lineage: string) => `restoring replica from file:///data/litestream/${lineage} (ge_display_0_a@1F2/24B15FA0)`;
+
+/** zero-cache's message for the copy it writes. */
+const settingUp = (lineage: string) => `setting up backup to file:///data/litestream/${lineage}`;
+
+/** A VM whose lineage files are lost, with one old copy; the next start adds the source and backup folders. */
+function twoNewFolders(t: {after: (clean: () => void) => void}) {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+  t.after(zero.clean);
+  zero.seedLineage(OLDEST);
+  writeFileSync(join(zero.config, 'active-lineage'), 'unknown\n');
+  zero.nextLineage(SOURCE, BACKUP);
+  return zero;
+}
+
+test('two new folders record the pair Zero logs and prune the rest',
+  /** Verify both names come from the standby's log, even when the state files read unknown. */
+  t => {
+    const zero = twoNewFolders(t);
+    zero.logMessages('zero-green', restoring(SOURCE), settingUp(BACKUP));
+    const result = zero.run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual([zero.lineage('active'), zero.lineage('previous')], [BACKUP, SOURCE]);
+    assert.deepEqual([OLDEST, SOURCE, BACKUP].map(id => zero.dataExists(`litestream/${id}`)), [false, true, true]);
+    assert.equal(result.stderr.includes('prune skipped'), false);
+  });
+
+test('a restarted standby that restores its own backup keeps the original source',
+  /** Verify the rollback copy is the last one restored from other than the new backup. */
+  t => {
+    const zero = twoNewFolders(t);
+    zero.logMessages('zero-green', restoring(SOURCE), settingUp(BACKUP), restoring(BACKUP), settingUp(BACKUP));
+    assert.equal(zero.run().status, 0);
+    assert.deepEqual([zero.lineage('active'), zero.lineage('previous')], [BACKUP, SOURCE]);
+    assert.equal(zero.dataExists(`litestream/${SOURCE}`), true);
+  });
+
+test('a reworded log keeps the new-folder rule and says the prune is skipped',
+  /** Verify unreadable names leave unknown recorded, delete nothing, and say so. */
+  t => {
+    const zero = twoNewFolders(t);
+    zero.logMessages('zero-green', `backing up to file:///data/litestream/${BACKUP}`);
+    const result = zero.run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(zero.lineage('active'), 'unknown');
+    assert.equal(zero.dataExists(`litestream/${OLDEST}`), true);
+    assert.match(result.stderr, /zero-green log names no backup or restore source lineage; litestream prune skipped this release/);
+  });
+
+test('a logged name with no folder is not recorded',
+  /** Verify a name is trusted only when its folder exists. */
+  t => {
+    const zero = twoNewFolders(t);
+    zero.logMessages('zero-green', restoring(SOURCE), settingUp('1796999999999'));
+    const result = zero.run();
+    assert.equal(zero.lineage('active'), 'unknown');
+    assert.equal(zero.dataExists(`litestream/${OLDEST}`), true);
+    assert.match(result.stderr, /zero-green log names no backup lineage; litestream prune skipped this release/);
+  });
+
+test('crash recovery takes both lineage names from the standby log and prunes',
+  /** Verify the resumed handover names its copies like a normal swap. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    for (const id of [OLDEST, SOURCE, BACKUP]) zero.seedLineage(id);
+    mkdirSync(join(zero.directory, 'data', 'green'), {recursive: true});
+    writeFileSync(join(zero.directory, 'containers', 'zero-green'), `${NEW}\n`);
+    writeFileSync(join(zero.directory, 'images'), `${OLD}\n${NEW}\n`);
+    writeFileSync(join(zero.directory, 'nft-port'), '24848\n');
+    writeFileSync(join(zero.directory, 'nft-rule'), 'table inet ge_zero_redirect {\n  chain prerouting { tcp dport 4848 redirect to :24848 }\n}\n');
+    zero.logMessages('zero-green', restoring(SOURCE), settingUp(BACKUP));
+    assert.equal(zero.run().status, 0);
+    assert.deepEqual([zero.lineage('active'), zero.lineage('previous')], [BACKUP, SOURCE]);
+    assert.deepEqual([OLDEST, SOURCE, BACKUP].map(id => zero.dataExists(`litestream/${id}`)), [false, true, true]);
+  });
+
 test('a failed lineage-marker write does not leave active-slot or .env pointing at the torn-down standby',
   /** Verify active-slot and .env remain unchanged if lineage persistence fails. */
   t => {
