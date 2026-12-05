@@ -485,8 +485,11 @@ def _helpers_used(
     found: set[str] = set()
     for name in imports:
         for piece in {name.split(".")[0], name.split(".")[-1]}:
-            if helper := helpers.get((root, piece)):
-                found.add(helper)
+            found.update(
+                helper
+                for (helper_root, helper_path), helper in helpers.items()
+                if helper_root == root and Path(helper_path).stem == piece
+            )
     return found
 
 
@@ -527,7 +530,7 @@ def build(files: dict[str, dict[str, Any]], ghosts: Iterable[str] = ()) -> Surfa
             for key in handler["keys"]:
                 route_paths.setdefault(key, set()).add(path)
     helpers = {
-        (test_root(path), Path(path).stem): path
+        (test_root(path), path): path
         for path in files
         if "/tests/" in f"/{path}" and not is_test(path)
     }
@@ -1065,6 +1068,7 @@ def _unknown_importers(current: SurfaceMap, path: str) -> dict[str, str]:
             roots.add(owner.as_posix())
         if owner.name in {"cli", "api"}:
             roots.add(str(owner / "scripts"))
+            roots.add("scripts")
         roots.update(
             linked_root
             for linked in current.import_sources[test]

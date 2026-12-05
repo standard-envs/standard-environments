@@ -89,6 +89,35 @@ def test_a_comment_only_change_selects_no_unknown_importer() -> None:
     assert _chosen(current, change) == set()
 
 
+def test_a_root_conftest_survives_a_nested_conftest_in_the_same_suite() -> None:
+    """A nested conftest must not hide the root one's unresolved loader."""
+    current = _map(
+        {SOURCE: "def count(): ...\n"},
+        {
+            "services/api/tests/conftest.py": (
+                "import importlib\nimportlib.import_module(resolve_target())\n"
+            ),
+            "services/api/tests/nested/conftest.py": "VALUE = 1\n",
+            "services/api/tests/test_a.py": "def test_it(): ...\n",
+        },
+    )
+    assert _chosen(current, _names("count")) == {"services/api/tests/test_a.py"}
+
+
+def test_a_repository_scripts_change_selects_a_loader_only_cli_test() -> None:
+    """A CLI test with only a computed loader can still reach repository scripts."""
+    current = _map(
+        {"scripts/first.py": "VALUE = 1\n"},
+        {
+            "cli/tests/test_a.py": (
+                "import importlib\nimportlib.import_module(resolve_target())\n"
+            ),
+        },
+    )
+    change = sm.change_in("scripts/first.py", "VALUE = 1\n", "VALUE = 2\n")
+    assert _chosen(current, change) == {"cli/tests/test_a.py"}
+
+
 def test_a_scripts_change_selects_its_unknown_importer_test() -> None:
     """A test importing one scripts file is an unknown importer of another."""
     current = _map(

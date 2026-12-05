@@ -46,8 +46,8 @@ def test_follow_helpers_keep_the_approved_caller_roster() -> None:
         ("services/private_versions.py", "follow_pushed_version"),
         ("services/private_versions.py", "save_private_version"),
     }
-    assert {path for path, _ in callers["follow_pushed_version"]} == {
-        "routers/bundles.py",
-        "services/upload_sessions.py",
-        "services/repo_imports.py",
+    assert callers["follow_pushed_version"] == {
+        ("routers/bundles.py", "ingest"),
+        ("services/upload_sessions.py", "_finalize"),
+        ("services/repo_imports.py", "index_folder"),
     }
