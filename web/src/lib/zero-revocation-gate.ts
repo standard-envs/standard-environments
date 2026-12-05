@@ -14,9 +14,16 @@ export interface ZeroRevocationGate {
   readonly awaitingFreshRest: boolean;
 }
 
+interface PendingReset {
+  readonly revokedAt: number;
+  readonly settled: Promise<void>;
+  readonly done: Promise<void>;
+}
+
 const clearedRevocationByClient = new WeakMap<QueryClient, Map<string, number>>();
-const pendingResetByClient = new WeakMap<QueryClient, Map<string, { readonly revokedAt: number; readonly promise: Promise<void> }>>();
+const pendingResetByClient = new WeakMap<QueryClient, Map<string, PendingReset>>();
 const refusedUpdateByQuery = new WeakMap<object, number>();
+const refusalObserverByClient = new WeakMap<QueryClient, { count: number; unsubscribe: () => void }>();
 
 /** Return the newest revocation timestamp already cleared for `(client, keyHash)`. */
 function getClearedRevocation(client: QueryClient, keyHash: string): number | undefined {
@@ -49,6 +56,49 @@ function recordRefusedUpdateCount(cachedQuery: object, updateCount: number): voi
 /** Clear any persisted refusal on *cachedQuery* once newer authorized data succeeds. */
 function clearRefusedUpdateCount(cachedQuery: object): void {
   refusedUpdateByQuery.delete(cachedQuery);
+}
+
+/** Subscribe *client*'s QueryCache so any query's 401/403/404 refusal persists across later 503 retries. */
+export function observeQueryCacheRefusals(client: QueryClient): () => void {
+  let entry = refusalObserverByClient.get(client);
+  if (!entry) {
+    const unsubscribe = client.getQueryCache().subscribe(/** Track per-Query access refusals on cache updates. */ (event) => {
+      if (event.type !== "updated") return;
+      if (accessFailure(event.query.state.error)) {
+        recordRefusedUpdateCount(event.query, event.query.state.dataUpdateCount);
+        return;
+      }
+      if (event.query.state.status === "success") {
+        const recorded = getRefusedUpdateCount(event.query);
+        if (recorded !== undefined && event.query.state.dataUpdateCount > recorded) {
+          clearRefusedUpdateCount(event.query);
+        }
+      }
+    });
+    entry = { count: 0, unsubscribe };
+    refusalObserverByClient.set(client, entry);
+  }
+  entry.count += 1;
+  let active = true;
+  return /** Release one refusal-observer reference on *client*. */ () => {
+    if (!active) return;
+    active = false;
+    const current = refusalObserverByClient.get(client);
+    if (!current) return;
+    current.count -= 1;
+    if (current.count <= 0) {
+      current.unsubscribe();
+      refusalObserverByClient.delete(client);
+    }
+  };
+}
+
+/** Attach QueryCache refusal tracking for the active QueryClient while mounted. */
+export function useObserveQueryRefusals(): void {
+  const queryClient = useQueryClient();
+  useEffect(/** Keep QueryCache refusal persistence active while this component is mounted. */ () =>
+    observeQueryCacheRefusals(queryClient),
+  [queryClient]);
 }
 
 /** Return true when *cachedQuery* holds an active 401/403/404 refusal or a recorded refusal for its latest data. */
@@ -97,34 +147,41 @@ function clearRevokedQuery(
   }
   const existing = pending.get(scopeHash);
   if (existing && existing.revokedAt >= revokedAt) {
-    return existing.promise;
+    return existing.done;
   }
   const filter = { predicate: matches };
-  const prior = existing?.promise ?? Promise.resolve();
+  const prior = existing?.settled ?? Promise.resolve();
   /** Return true while *current* remains the newest sweep for *scopeHash*. */
-  const isCurrent = (current: Promise<void>) => pending?.get(scopeHash)?.promise === current;
-  const promise: Promise<void> = prior
+  const isCurrent = (current: Promise<void>) => pending?.get(scopeHash)?.settled === current;
+  const settled: Promise<void> = prior
     .catch(/** Continue serialized revocation sweep even if an earlier sweep rejected. */ () => {})
     .then(/** Cancel pre-revocation fetches unless superseded by a newer boundary. */ () => {
-      if (!isCurrent(promise)) return;
+      if (!isCurrent(settled)) return;
       return client.cancelQueries(filter);
     })
     .then(/** Reset matched query state in place so placeholderData drops pre-revocation rows. */ () => {
-      if (!isCurrent(promise)) return;
+      if (!isCurrent(settled)) return;
       return client.resetQueries(filter);
     })
     .then(/** Remove old query entries and record this boundary only while still current. */ () => {
-      if (!isCurrent(promise)) return;
+      if (!isCurrent(settled)) return;
       client.removeQueries(filter);
       recordClearedRevocation(client, scopeHash, revokedAt);
     })
     .finally(/** Drop the in-flight reset entry once this boundary settles. */ () => {
-      if (isCurrent(promise)) {
+      if (isCurrent(settled)) {
         pending.delete(scopeHash);
       }
     });
-  pending.set(scopeHash, { revokedAt, promise });
-  return promise;
+  // Superseded callers wait for the latest boundary's `done` without creating a cycle in `settled`.
+  const done: Promise<void> = settled.then(/** Follow any superseding sweep so superseded callers also wake up. */ () => {
+    const latest = pending?.get(scopeHash);
+    if (latest && latest.settled !== settled) {
+      return latest.done;
+    }
+  });
+  pending.set(scopeHash, { revokedAt, settled, done });
+  return done;
 }
 
 /** Return the newest revocation timestamp across the hook-level and provider-level markers. */
@@ -145,6 +202,7 @@ export function useZeroRevocationReset(
   resetScope?: ZeroRevocationResetScope,
 ): boolean {
   const queryClient = useQueryClient();
+  useObserveQueryRefusals();
   const providerRevokedAt = useZeroReadRevokedAt();
   const keyHash = hashKey(queryKey);
   const scopeHash = resetScope ? hashKey(resetScope.scopeKey) : keyHash;
@@ -201,6 +259,7 @@ export function useZeroRevocationGate({
   };
 }): ZeroRevocationGate {
   const queryClient = useQueryClient();
+  useObserveQueryRefusals();
   const providerRevokedAt = useZeroReadRevokedAt();
   const effectiveRevokedAt = effectiveRevocationTimestamp(revokedAt, providerRevokedAt);
   const keyHash = hashKey(queryKey);

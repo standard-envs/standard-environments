@@ -4,7 +4,7 @@ import { partialMatchKey, useQueryClient } from "@tanstack/react-query";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
-import { isQueryAccessRefused } from "@/lib/zero-revocation-gate";
+import { isQueryAccessRefused, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 import { CustomBenchmarkEditReset } from "@/lib/custom-benchmark-edit-reset";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { leaderboardPageKey } from "@/lib/comparison-query-keys";
@@ -37,6 +37,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   keepComparisonFocus?: boolean;
 }) {
   const queryClient = useQueryClient();
+  useObserveQueryRefusals();
   const owner = GROUP_OWNERS[ownerKind];
   const ownerKey = owner.key(devUserId, benchmarkId);
   const [settingsOpen, setSettingsOpen] = useState(false);

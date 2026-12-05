@@ -12,7 +12,7 @@ import { PALETTE, readTheme, type Theme } from "./board-theme";
 import { ChartKey, chip } from "./board-ui";
 import { EChart, type ChartHub } from "./echart";
 import { useZeroBoardParts, useZeroReadClient } from "@/lib/zero-reads";
-import { isQueryAccessRefused } from "@/lib/zero-revocation-gate";
+import { isQueryAccessRefused, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 
 /** The current theme's chart colours, re-read when the app switches theme. */
 function useTheme(): Theme | null {
@@ -175,6 +175,7 @@ const boardRetry = (count: number, error: Error) => (failedStatus(error) ?? 500)
 
 /** One board's status read; Analyze reads it before drawing a model setup's board, under the board's own key. */
 export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revision?: number, scores?: { scores_updating?: boolean; scores_stale?: boolean }, enabled = true) {
+  useObserveQueryRefusals();
   const board = boardKey(userId, source);
   // The status is read again when the replica shows a part or the mark change, never on a timer; the
   // board itself comes from the replica, or from REST again when its calculation time moves.
@@ -247,9 +248,11 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   // moves its parts, which would otherwise swap every card for a placeholder and reset the scroll.
   const [kept, setKept] = useState<{ key: string; read: NonNullable<typeof rest.data> }>();
   const keptKey = JSON.stringify(board);
-  const fresh = live ?? rest.data;
-  if (fresh && (kept?.read !== fresh || kept.key !== keptKey)) setKept({ key: keptKey, read: fresh });
-  const shown = fresh ?? (kept?.key === keptKey ? kept.read : undefined);
+  const boardRefused = refusal(status.error) || refusal(rest.error);
+  const fresh = boardRefused ? undefined : (live ?? rest.data);
+  if (boardRefused && kept !== undefined) setKept(undefined);
+  else if (fresh && (kept?.read !== fresh || kept.key !== keptKey)) setKept({ key: keptKey, read: fresh });
+  const shown = boardRefused ? undefined : (fresh ?? (kept?.key === keptKey ? kept.read : undefined));
   // The status read is the fresher of the two for the flags and the calculation time.
   const data = useMemo(() => (shown && ids ? { ...shown, ...ids } : shown), [shown, ids]);
   const read = { data, error: status.error ?? rest.error,

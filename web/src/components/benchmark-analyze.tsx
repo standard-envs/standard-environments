@@ -2,7 +2,7 @@
 
 import { hashKey, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
-import { isQueryAccessRefused } from "@/lib/zero-revocation-gate";
+import { isQueryAccessRefused, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -738,19 +738,23 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     replaceUrl(`${url.pathname}${url.search}${url.hash}`);
     rememberSelection(storageKey, url.searchParams);
   }, [modelRows, savedLineup, readLineup, storageKey]);
+  useObserveQueryRefusals();
   /** The report query for *c* in the open workspace, shared by what is shown and what Task QA reads. */
   const reportQuery = (c: Candidate) => ({
     queryKey: analyzeReportKey(identity.userId, c.target ?? c.id, workspace, { picked: pickedFor(picked, c.id), trialIds: c.trialIds?.join(","), freshAfter: group.live.freshAfter, comparisonScope: comparisonKey }),
     queryFn: () => report(c, client, identity.userId, pickedFor(picked, c.id)),
     // The stored board reads no per-row report.
     enabled: !boardWorkspace,
-    // A new pick keeps this run's latest non-refused report on screen until the picked one loads.
-    placeholderData: /** Retain the latest non-refused cached report while the picked one loads. */ () =>
-      client
+    // A new pick keeps this run's cached report only while no matching report for the run was refused.
+    placeholderData: /** Retain the latest cached report unless any matching report entry was access-refused. */ () => {
+      const entries = client
         .getQueryCache()
-        .findAll({ queryKey: analyzeReportKey(identity.userId, c.target ?? c.id, workspace, { trialIds: c.trialIds?.join(","), freshAfter: group.live.freshAfter, comparisonScope: comparisonKey }) })
-        .findLast(/** Select latest cached report entry that was not access-refused. */ (entry) => entry.state.data !== undefined && !isQueryAccessRefused(entry))
-        ?.state.data as ComparisonReport | undefined,
+        .findAll({ queryKey: analyzeReportKey(identity.userId, c.target ?? c.id, workspace, { trialIds: c.trialIds?.join(","), freshAfter: group.live.freshAfter, comparisonScope: comparisonKey }) });
+      if (entries.some(/** Suppress placeholder if any cached report for this run was refused. */ (entry) => isQueryAccessRefused(entry))) {
+        return undefined;
+      }
+      return entries.findLast(/** Select latest cached report with data. */ (entry) => entry.state.data !== undefined)?.state.data as ComparisonReport | undefined;
+    },
   });
   const reports = useQueries({ queries: chosen.map(reportQuery) });
   const selectionReports = useQueries({ queries: (analyzeRows ? available : []).map(reportQuery) });

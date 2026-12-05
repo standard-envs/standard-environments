@@ -2661,7 +2661,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   statistics stored", until the save's refresh or the next change stores one.
 - **The per-run Metrics view is gone.** Metrics draws the stored board on both kinds; a
   public dataset's runs are picked and analysed on SE Analyze.
-- **Refused placeholders are suppressed.** `keepSameBoard` (`analyze-board.tsx`) and the
-  Analyze report placeholder lookup (`benchmark-analyze.tsx`) check `isQueryAccessRefused`
-  so a `401`/`403`/`404`-refused cached query never renders as `placeholderData` across
-  source or pick changes.
+- **Refused placeholders are suppressed.** `keepSameBoard` (`analyze-board.tsx`), the
+  Analyze board's `kept` state, and the Analyze report placeholder lookup
+  (`benchmark-analyze.tsx`) clear or suppress cached data on any `401`/`403`/`404`
+  refusal (persisted across subsequent `503` retries via `observeQueryCacheRefusals` and
+  `isQueryAccessRefused`) so refused boards or older pick reports never render across
+  source, calculation-time, or pick changes.

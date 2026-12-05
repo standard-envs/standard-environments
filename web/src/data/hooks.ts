@@ -539,7 +539,8 @@ export function useOwnTaskRows(
         signal,
       ),
     staleTime: 30_000,
-    placeholderData: (previous) => previous,
+    placeholderData: /** Retain previous page while loading unless the prior query was refused. */ (previous, previousQuery) =>
+      isQueryAccessRefused(previousQuery) ? undefined : previous,
   });
 }
 
