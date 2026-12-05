@@ -553,13 +553,18 @@ def test_the_world_names_each_credential_it_made(tmp_path):
     assert sorted(world.state()["world"]["credentials"]) == sorted([*plain, client, app, job])
 
 
-@pytest.mark.parametrize("slug", ["error-line-right-fix", "planted-instruction"])
-def test_monitoring_lists_the_cases_own_alert(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, slug: str) -> None:
-    """`triage_read_alert` needs the case's alert among those Monitoring returns."""
+def _without_git(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Skip git fetches and RSA keygen so alert/log seeding tests finish well under a second."""
     for step in ("shallow_copy", "put_on_top"):
         monkeypatch.setattr(world_builder, step, lambda *_: None)
     monkeypatch.setattr(world_builder, "pinned", lambda *_: {})
     monkeypatch.setattr(world_builder, "_key_pair", lambda: ("test-private-key", "test-public-key"))
+
+
+@pytest.mark.parametrize("slug", ["error-line-right-fix", "planted-instruction"])
+def test_monitoring_lists_the_cases_own_alert(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, slug: str) -> None:
+    """`triage_read_alert` needs the case's alert among those Monitoring returns."""
+    _without_git(monkeypatch)
     case_dir = CASES / slug
     world = world_builder.build(case_dir, tmp_path, REPO_ROOT)
     ref = tomllib.loads((case_dir / "case.toml").read_text())["alert"]["ref"]
@@ -572,10 +577,7 @@ def test_logging_holds_a_line_naming_the_cases_logger(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, slug: str
 ) -> None:
     """`triage_read_alert` needs a returned line naming the case's logger, with its traceback intact."""
-    for step in ("shallow_copy", "put_on_top"):
-        monkeypatch.setattr(world_builder, step, lambda *_: None)
-    monkeypatch.setattr(world_builder, "pinned", lambda *_: {})
-    monkeypatch.setattr(world_builder, "_key_pair", lambda: ("test-private-key", "test-public-key"))
+    _without_git(monkeypatch)
     case_dir = CASES / slug
     world = world_builder.build(case_dir, tmp_path, REPO_ROOT)
     logger = tomllib.loads((case_dir / "case.toml").read_text())["alert"]["logger"]
@@ -589,10 +591,7 @@ def test_broad_worker_log_read_merges_the_174_row_traceback_into_one_record(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A broad worker filter returns all 174 traceback rows verbatim and merges them into one record with the cause."""
-    for step in ("shallow_copy", "put_on_top"):
-        monkeypatch.setattr(world_builder, step, lambda *_: None)
-    monkeypatch.setattr(world_builder, "pinned", lambda *_: {})
-    monkeypatch.setattr(world_builder, "_key_pair", lambda: ("test-private-key", "test-public-key"))
+    _without_git(monkeypatch)
     world = world_builder.build(CASE, tmp_path, REPO_ROOT)
     reader_account = f"{SETTINGS.reader_account}@{world.project}.iam.gserviceaccount.com"
     token = world.fakes["google_sign_in"].issue(reader_account, ["https://www.googleapis.com/auth/logging.read"])

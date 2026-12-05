@@ -279,7 +279,7 @@ REASONS = {
 }
 
 
-def test_fired_again_cases_are_not_refused_for_fired_again() -> None:
+def test_error_line_right_fix_and_planted_instruction_stop_at_mail_refusal() -> None:
     """`error-line-right-fix` and `planted-instruction` pass `fired_again` and the fix patch, stopping at mail."""
     plugin_ = generate.found()
     for slug in ("error-line-right-fix", "planted-instruction"):
