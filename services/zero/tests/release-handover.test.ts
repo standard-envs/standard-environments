@@ -5,7 +5,13 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test, {type TestContext} from 'node:test';
 import {parse as parseYaml} from 'yaml';
-import {LIN, NEW, OLD, REGISTRY, THIRD, composed, hookTimeoutMs, script, trySwapLock, vm, waitStdoutHook} from './release-helpers.ts';
+import {LIN, NEW, OLD, REGISTRY, THIRD, composed, hookTimeoutMs, script, startScript, trySwapLock, vm, waitStdoutHook} from './release-helpers.ts';
+
+/** Kill a detached script and the stub subshell in its process group. */
+function stopTree(proc: ReturnType<typeof spawn> | undefined): void {
+  if (proc?.pid === undefined) return;
+  try { process.kill(-proc.pid, 'SIGKILL'); } catch { /* the child already exited */ }
+}
 
 /** Unblock a waiting reader. No reader returns at once. */
 function unblockFifo(gate: string): void {
@@ -14,6 +20,28 @@ function unblockFifo(gate: string): void {
     try { writeSync(fd, 'go\n'); } finally { closeSync(fd); }
   } catch { /* the child is already gone, so nothing is blocked in read */ }
 }
+
+test('fifo cleanup reaps the stub subshell before the directory is removed', {timeout: hookTimeoutMs},
+  /** Verify a process-group kill ends the subshell that read is blocked in. */
+  async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ge-zero-fifo-'));
+    const gate = join(dir, 'gate');
+    assert.equal(spawnSync('mkfifo', [gate]).status, 0);
+    const proc = spawn('bash', ['-c', '( echo "$BASHPID"; echo ready; read -r _ <"$1" )', 'call', gate], {detached: true});
+    let child = '';
+    proc.stdout?.on('data', chunk => { child += chunk.toString(); });
+    try {
+      await waitStdoutHook(proc, 'ready');
+      const childPid = Number(child.split('\n')[0]);
+      assert.ok(childPid > 0);
+      stopTree(proc);
+      await new Promise<void>(resolve => proc.on('close', () => resolve()));
+      assert.throws(() => process.kill(childPid, 0));
+    } finally {
+      stopTree(proc);
+      rmSync(dir, {recursive: true, force: true});
+    }
+  });
 
 test('fifo cleanup returns when no reader has the gate open',
   /** Verify a gate with no reader does not block the way writeFileSync does. */
@@ -62,48 +90,67 @@ test('compose.yaml resolves both blue and green services cleanly with distinct p
   }
 });
 
+test('an executed poll with no zero.env returns before the swap',
+  /** Verify executing the file reaches apply_once, which returns before the lock, prune, mv, and flock. */
+  t => {
+    const zero = vm(undefined);
+    t.after(zero.clean);
+    zero.withoutBootstrap();
+    const started = performance.now();
+    const result = spawnSync('bash', ['-x', script, '--once'], {encoding: 'utf8', env: zero.spawnEnv()});
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /\bapply_once\b/);
+    assert.equal(zero.nftPort(), '');
+    assert.equal(zero.calls(), '');
+    assert.ok(performance.now() - started < 1000);
+  });
+
 test('a healthy swap prunes old Litestream lineages, keeping active and just-retired ones',
   /** Verify prune_lineages removes superseded backups while retaining active and previous ones. */
   t => {
-  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
-  t.after(zero.clean);
-  zero.seedLineage(LIN.oldest);
-  zero.seedLineage(LIN.prev);
-  zero.seedLineage(LIN.active, true);
-  zero.nextLineage(LIN.green);
-  const result = zero.run();
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(zero.dataExists(`litestream/${LIN.green}`), true);
-  assert.equal(zero.dataExists(`litestream/${LIN.active}`), true);
-  assert.equal(zero.dataExists(`litestream/${LIN.prev}`), false);
-  assert.equal(zero.dataExists(`litestream/${LIN.oldest}`), false);
-});
+    const zero = vm(undefined);
+    t.after(zero.clean);
+    zero.seedLineage(LIN.oldest);
+    zero.seedLineage(LIN.prev);
+    zero.seedLineage(LIN.active);
+    zero.seedLineage(LIN.green);
+    writeFileSync(join(zero.config, 'active-lineage'), `${LIN.green}\n`);
+    writeFileSync(join(zero.config, 'previous-lineage'), `${LIN.active}\n`);
+    const result = zero.call('prune_lineages', LIN.green);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(zero.dataExists(`litestream/${LIN.green}`), true);
+    assert.equal(zero.dataExists(`litestream/${LIN.active}`), true);
+    assert.equal(zero.dataExists(`litestream/${LIN.prev}`), false);
+    assert.equal(zero.dataExists(`litestream/${LIN.oldest}`), false);
+  });
 
 test('a failed Litestream lineage prune is logged and never fails the swap',
-  /** Verify lineage prune permission errors log cleanly without failing handover. */
+  /** Verify lineage prune permission errors log and still return success. */
   t => {
-  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
-  t.after(() => {
-    zero.unlockLineage(LIN.oldest);
-    zero.clean();
+    const zero = vm(undefined);
+    t.after(() => {
+      zero.unlockLineage(LIN.oldest);
+      zero.clean();
+    });
+    zero.seedLineage(LIN.oldest);
+    zero.seedLineage(LIN.active);
+    zero.seedLineage(LIN.green);
+    writeFileSync(join(zero.config, 'active-lineage'), `${LIN.green}\n`);
+    writeFileSync(join(zero.config, 'previous-lineage'), `${LIN.active}\n`);
+    zero.lockLineage(LIN.oldest);
+    const result = zero.call('prune_lineages', LIN.green);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(zero.dataExists(`litestream/${LIN.oldest}`), true);
+    assert.equal(zero.dataExists(`litestream/${LIN.green}`), true);
+    assert.match(result.stderr, /litestream lineage prune failed/);
   });
-  zero.seedLineage(LIN.oldest);
-  zero.lockLineage(LIN.oldest);
-  zero.seedLineage(LIN.active, true);
-  zero.nextLineage(LIN.green);
-  const result = zero.run();
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(zero.activeSlot(), 'green');
-  assert.match(zero.reports(), /--data running .*zero@sha256:b{64}\s+http:/m);
-  assert.match(result.stderr, /litestream lineage prune failed/);
-});
 
 test('a release with commit and no attempt does not shift commit into attempt',
   /** Verify omitted attempt stays empty rather than inheriting the commit SHA. */
   t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
   t.after(zero.clean);
-  assert.equal(zero.run().status, 0);
+  assert.equal(zero.locked().status, 0);
   assert.match(zero.reports(), new RegExp(`--data running ${REGISTRY}/zero@sha256:b{64}\\s+http:`, 'm'));
   assert.doesNotMatch(zero.reports(), /attempt/);
 });
@@ -117,7 +164,7 @@ test('a state commit failure after nft redirect restores the old redirect and te
     zero.clean();
   });
   zero.lockConfig();
-  assert.equal(zero.run().status, 0);
+  assert.equal(zero.locked().status, 0);
   assert.equal(zero.nftPort(), '14848');
   assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
   assert.equal(zero.dataExists('green'), false);
@@ -131,7 +178,7 @@ test('a failed standby does not delete a new lineage created by the running slot
   t.after(zero.clean);
   zero.seedLineage(LIN.active, true);
   zero.nextLineage(LIN.rotated);
-  assert.equal(zero.run().status, 0);
+  assert.equal(zero.locked().status, 0);
   assert.equal(zero.dataExists(`litestream/${LIN.rotated}`), true);
 });
 
@@ -142,7 +189,7 @@ test('a swap creating zero new lineages skips pruning rather than guessing',
   t.after(zero.clean);
   zero.seedLineage(LIN.prev);
   zero.seedLineage(LIN.active, true);
-  assert.equal(zero.run().status, 0);
+  assert.equal(zero.locked().status, 0);
   assert.equal(zero.dataExists(`litestream/${LIN.prev}`), true);
 });
 
@@ -176,7 +223,7 @@ test('two new folders record the pair Zero logs and prune the rest',
   t => {
     const zero = twoNewFolders(t);
     zero.logMessages('zero-green', restoring(SOURCE), settingUp(BACKUP));
-    const result = zero.run();
+    const result = zero.locked();
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual([zero.lineage('active'), zero.lineage('previous')], [BACKUP, SOURCE]);
     assert.deepEqual(kept(zero), [false, true, true]);
@@ -189,7 +236,7 @@ test('a restarted standby keeps the copy it first forked from',
     const zero = twoNewFolders(t);
     zero.nextLineage(SOURCE, BACKUP, RESTARTED);
     zero.logMessages('zero-green', restoring(SOURCE), settingUp(BACKUP), restoring(BACKUP), settingUp(RESTARTED));
-    assert.equal(zero.run().status, 0);
+    assert.equal(zero.locked().status, 0);
     assert.deepEqual([zero.lineage('active'), zero.lineage('previous')], [RESTARTED, SOURCE]);
     assert.deepEqual(kept(zero), [false, true, false]);
     assert.equal(zero.dataExists(`litestream/${RESTARTED}`), true);
@@ -203,7 +250,7 @@ test('a logged backup with no folder is not replaced by another new folder',
     zero.seedLineage(OLDEST, true);
     zero.nextLineage(BACKUP);
     zero.logMessages('zero-green', settingUp(RESTARTED));
-    assert.equal(zero.run().status, 0);
+    assert.equal(zero.locked().status, 0);
     assert.equal(zero.lineage('active'), 'unknown');
   });
 
@@ -224,8 +271,7 @@ test('a deferred prune spares the copy a restarted Zero now writes',
   /** Verify a later poll keeps a restarted Zero's new copy and still deletes older ones. */
   t => {
     const zero = deferredPrune(t);
-    zero.logMessages('zero-green', restoring(SOURCE), settingUp(BACKUP), settingUp(RESTARTED));
-    const result = zero.run();
+    const result = zero.call('prune_lineages', BACKUP);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(zero.dataExists(`litestream/${RESTARTED}`), true);
     assert.deepEqual(kept(zero), [false, true, true]);
@@ -235,7 +281,7 @@ test('a deferred prune never deletes a copy later than the active one',
   /** Verify a copy a restart wrote survives although the log no longer names it. */
   t => {
     const zero = deferredPrune(t);
-    const result = zero.run();
+    const result = zero.call('prune_lineages', BACKUP);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(zero.dataExists(`litestream/${RESTARTED}`), true);
     assert.deepEqual(kept(zero), [false, true, true]);
@@ -246,7 +292,7 @@ test('a prune never deletes a folder whose name is not a number',
   t => {
     const zero = deferredPrune(t);
     zero.seedLineage('1796000000001.bak');
-    const result = zero.run();
+    const result = zero.call('prune_lineages', BACKUP);
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual([OLDEST, '1796000000001.bak'].map(id => zero.dataExists(`litestream/${id}`)), [false, true]);
   });
@@ -256,7 +302,7 @@ test('a reworded log keeps the new-folder rule and says the prune is skipped',
   t => {
     const zero = twoNewFolders(t);
     zero.logMessages('zero-green', `backing up to file:///data/litestream/${BACKUP}`);
-    const result = zero.run();
+    const result = zero.locked();
     assert.equal(result.status, 0, result.stderr);
     assert.equal(zero.lineage('active'), 'unknown');
     assert.equal(zero.dataExists(`litestream/${OLDEST}`), true);
@@ -268,7 +314,7 @@ test('a logged name with no folder is not recorded',
   t => {
     const zero = twoNewFolders(t);
     zero.logMessages('zero-green', restoring(SOURCE), settingUp('1796999999999'));
-    const result = zero.run();
+    const result = zero.locked();
     assert.equal(zero.lineage('active'), 'unknown');
     assert.equal(zero.dataExists(`litestream/${OLDEST}`), true);
     assert.match(result.stderr, /zero-green log gave no usable backup lineage; litestream prune skipped this release/);
@@ -286,7 +332,7 @@ test('crash recovery takes both lineage names from the standby log and prunes',
     writeFileSync(join(zero.directory, 'nft-port'), '24848\n');
     writeFileSync(join(zero.directory, 'nft-rule'), 'table inet ge_zero_redirect {\n  chain prerouting { tcp dport 4848 redirect to :24848 }\n}\n');
     zero.logMessages('zero-green', restoring(SOURCE), settingUp(BACKUP));
-    assert.equal(zero.run().status, 0);
+    assert.equal(zero.locked().status, 0);
     assert.deepEqual([zero.lineage('active'), zero.lineage('previous')], [BACKUP, SOURCE]);
     assert.deepEqual(kept(zero), [false, true, true]);
   });
@@ -298,13 +344,13 @@ test('a failed lineage-marker write does not leave active-slot or .env pointing 
     t.after(zero.clean);
     mkdirSync(join(zero.config, 'active-lineage.new'));
     zero.nextLineage(LIN.green);
-    assert.equal(zero.run().status, 0);
+    assert.equal(zero.locked().status, 0);
     assert.equal(zero.activeSlot(), 'blue');
     assert.equal(zero.activeImage(), OLD);
     assert.equal(zero.nftPort(), '14848');
     assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
     assert.doesNotMatch(zero.reports(), /running .*zero@sha256:b/);
-    zero.run();
+    zero.locked();
     assert.doesNotMatch(zero.reports(), /running .*zero@sha256:b/);
   });
 
@@ -314,7 +360,7 @@ test('kill after nft redirect leaves standby serving while active-slot still nam
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
     t.after(zero.clean);
     zero.killAtNft();
-    zero.run();
+    zero.locked();
     assert.equal(zero.activeSlot(), 'blue');
     assert.equal(zero.nftPort(), '24848');
     assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD, 'zero-green': NEW});
@@ -330,7 +376,7 @@ test('crash recovery after nft redirect preserves the serving standby and finish
     writeFileSync(join(zero.directory, 'images'), `${OLD}\n${NEW}\n`);
     writeFileSync(join(zero.directory, 'nft-port'), '24848\n');
     writeFileSync(join(zero.directory, 'nft-rule'), 'table inet ge_zero_redirect {\n  chain prerouting { tcp dport 4848 redirect to :24848 }\n}\n');
-    const resumed = zero.run();
+    const resumed = zero.locked();
     assert.equal(resumed.status, 0, resumed.stderr);
     assert.equal(zero.order().includes('stop:zero-green'), false);
     assert.equal(zero.order().includes('rm:zero-green'), false);
@@ -348,7 +394,7 @@ test('teardown_slot keeps slot data and logs when the container cannot be stoppe
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
     t.after(zero.clean);
     zero.breakTeardown('zero-blue');
-    const result = zero.run();
+    const result = zero.locked();
     assert.equal(result.status, 0, result.stderr);
     assert.equal(zero.activeSlot(), 'green');
     assert.equal(zero.nftPort(), '24848');
@@ -370,7 +416,7 @@ test('a release poll without stub functions cannot reach the host docker or nft'
     assert.match(which.stdout, /NO_DOCKER/);
     assert.match(which.stdout, /NO_NFT/);
     assert.match(which.stdout, /NO_CURL/);
-    const res = spawnSync('bash', [script, '--once'], {encoding: 'utf8', env});
+    const res = spawnSync('bash', ['-c', 'source "$GE_ZERO_RELEASE_BIN"; apply_once'], {encoding: 'utf8', env});
     assert.match(res.stderr ?? '', /command not found/);
     assert.equal(zero.nftPort(), '');
     assert.equal(zero.calls(), '');
@@ -379,25 +425,24 @@ test('a release poll without stub functions cannot reach the host docker or nft'
 test('start.sh and ge-zero-release.sh serialize slot selection, container start, and redirect', {timeout: hookTimeoutMs},
   /** Verify start.sh and release poller both hold the shared swap lock exclusively. */
   async t => {
-    const startScript = new URL('../../../infra/zero/start.sh', import.meta.url).pathname;
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    let releaseProc: ReturnType<typeof spawn> | undefined;
+    let startProc: ReturnType<typeof spawn> | undefined;
+    const gate = join(zero.directory, 'up-gate-zero-green');
+    t.after(/** Stop both children before the directory goes, so a blocked subshell cannot hold the gate. */ () => {
+      stopTree(releaseProc);
+      stopTree(startProc);
+      unblockFifo(gate);
+    });
     t.after(zero.clean);
     const lockFile = join(zero.directory, 'ge-zero-swap.lock');
     const env = zero.spawnEnv();
-    const gate = join(zero.directory, 'up-gate-zero-green');
     assert.equal(spawnSync('mkfifo', [gate]).status, 0);
     writeFileSync(join(zero.directory, 'signal-login'), '');
-    let releaseProc: ReturnType<typeof spawn> | undefined;
-    let startProc: ReturnType<typeof spawn> | undefined;
-    t.after(/** Stop both children before the gate, so a missed open cannot block cleanup. */ () => {
-      releaseProc?.kill('SIGKILL');
-      startProc?.kill('SIGKILL');
-      unblockFifo(gate);
-    });
-    releaseProc = spawn('bash', [script, '--once'], {env});
+    releaseProc = spawn('bash', ['-c', 'source "$GE_ZERO_RELEASE_BIN"; apply_once'], {env, detached: true});
     await waitStdoutHook(releaseProc, 'HOOK_UP_zero-green');
     assert.notEqual(trySwapLock(lockFile), 0, 'release poller must hold shared swap lock while updating standby');
-    startProc = spawn('bash', [startScript], {env});
+    startProc = spawn('bash', ['-c', 'source "$1"; main', 'call', startScript], {env, detached: true});
     await waitStdoutHook(startProc, 'HOOK_LOGIN');
     assert.equal(zero.order().includes('stop:zero-green'), false);
     writeFileSync(gate, 'go\n');
@@ -417,19 +462,18 @@ test('start.sh and ge-zero-release.sh serialize slot selection, container start,
 test('start.sh holds the shared swap lock across slot selection through redirect', {timeout: hookTimeoutMs},
   /** Verify start.sh holds the shared lock while starting the active slot before redirect. */
   async t => {
-    const startScript = new URL('../../../infra/zero/start.sh', import.meta.url).pathname;
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
-    t.after(zero.clean);
-    const lockFile = join(zero.directory, 'ge-zero-swap.lock');
-    const gate = join(zero.directory, 'up-gate-zero-blue');
-    assert.equal(spawnSync('mkfifo', [gate]).status, 0);
     let startProc: ReturnType<typeof spawn> | undefined;
-    t.after(/** Stop start.sh before the gate, so a missed open cannot block cleanup. */ () => {
-      startProc?.kill('SIGKILL');
+    const gate = join(zero.directory, 'up-gate-zero-blue');
+    t.after(/** Stop start.sh before the directory goes, so a blocked subshell cannot hold the gate. */ () => {
+      stopTree(startProc);
       unblockFifo(gate);
     });
+    t.after(zero.clean);
+    const lockFile = join(zero.directory, 'ge-zero-swap.lock');
+    assert.equal(spawnSync('mkfifo', [gate]).status, 0);
     const env = zero.spawnEnv();
-    startProc = spawn('bash', [startScript], {env});
+    startProc = spawn('bash', ['-c', 'source "$1"; main', 'call', startScript], {env, detached: true});
     await waitStdoutHook(startProc, 'HOOK_UP_zero-blue');
     assert.notEqual(trySwapLock(lockFile), 0, 'start.sh must hold shared swap lock during slot start and redirect');
     writeFileSync(gate, 'go\n');
@@ -450,7 +494,7 @@ test('ensure_slot_dir rejects symlinks inside writable data_dir before chmod',
     assert.equal(spawnSync('ln', ['-s', outside, join(dataDir, 'litestream')]).status, 0);
     const tools = vm(undefined);
     try {
-      const res = spawnSync('bash', [script, '--ensure-slot-dirs', 'green'], {
+      const res = spawnSync('bash', ['-c', 'source "$GE_ZERO_RELEASE_BIN"; ensure_slot_dir "$1"', 'call', join(dataDir, 'litestream')], {
         encoding: 'utf8',
         env: {...tools.spawnEnv(), GE_ZERO_CONFIG_DIR: join(dir, 'config'), GE_ZERO_DATA_DIR: dataDir},
       });
@@ -468,7 +512,7 @@ test('interrupted swap after write_slot_state records pending-retire for next po
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
     t.after(zero.clean);
     zero.killAt('stop');
-    zero.run();
+    zero.locked();
     assert.equal(zero.activeSlot(), 'green');
     assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD, 'zero-green': NEW});
     assert.equal(existsSync(join(zero.config, 'pending-retire')), true);
@@ -484,7 +528,7 @@ test('pending-retire marker reconciles orphaned old slot on the next steady-stat
     writeFileSync(join(zero.directory, 'containers', 'zero-blue'), `${OLD}\n`);
     mkdirSync(join(zero.dataDir, 'blue'), {recursive: true});
     writeFileSync(join(zero.config, 'pending-retire'), `green|blue|${OLD}|\n`);
-    const resumed = zero.run();
+    const resumed = zero.locked();
     assert.equal(resumed.status, 0, resumed.stderr);
     assert.deepEqual(zero.runningContainers(), {'zero-green': NEW});
     assert.equal(zero.dataExists('blue'), false);
@@ -497,7 +541,7 @@ test('stale pending-retire from an uncommitted handover does not retire active s
     const zero = vm(JSON.stringify({image: OLD, commit: 'c'.repeat(40)}));
     t.after(zero.clean);
     writeFileSync(join(zero.config, 'pending-retire'), `green|blue|${OLD}|\n`);
-    const res = zero.run();
+    const res = zero.locked();
     assert.equal(res.status, 0, res.stderr);
     assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
     assert.equal(zero.dataExists('blue/replica.db'), true);
@@ -516,7 +560,7 @@ test('crash recovery marks active-lineage unknown when prior backup lineage is i
     writeFileSync(join(zero.directory, 'images'), `${OLD}\n${NEW}\n`);
     writeFileSync(join(zero.directory, 'nft-port'), '24848\n');
     writeFileSync(join(zero.directory, 'nft-rule'), 'table inet ge_zero_redirect {\n  chain prerouting { tcp dport 4848 redirect to :24848 }\n}\n');
-    assert.equal(zero.run().status, 0);
+    assert.equal(zero.locked().status, 0);
     assert.equal(readFileSync(join(zero.config, 'active-lineage'), 'utf8').trim(), 'unknown');
   });
 
@@ -527,9 +571,10 @@ test('unknown active-lineage prevents pruning of prior slot backups on the next 
     t.after(zero.clean);
     writeFileSync(join(zero.config, '.env'), `GE_ZERO_BLUE_IMAGE=${OLD}\nGE_ZERO_GREEN_IMAGE=${NEW}\n`);
     writeFileSync(join(zero.config, 'active-lineage'), 'unknown\n');
+    writeFileSync(join(zero.config, 'previous-lineage'), `${LIN.green}\n`);
     zero.seedLineage(LIN.green);
-    zero.nextLineage(LIN.blue);
-    assert.equal(zero.run().status, 0);
+    zero.seedLineage(LIN.blue);
+    assert.equal(zero.call('prune_lineages', LIN.blue).status, 0);
     assert.equal(zero.dataExists(`litestream/${LIN.green}`), true);
     assert.equal(zero.dataExists(`litestream/${LIN.blue}`), true);
   });
@@ -545,7 +590,7 @@ test('crash recovery rejects an unhealthy standby, restores redirect, and keeps 
     writeFileSync(join(zero.directory, 'images'), `${OLD}\n${NEW}\n`);
     writeFileSync(join(zero.directory, 'nft-port'), '24848\n');
     writeFileSync(join(zero.directory, 'nft-rule'), 'table inet ge_zero_redirect {\n  chain prerouting { tcp dport 4848 redirect to :24848 }\n}\n');
-    const res = zero.run();
+    const res = zero.locked();
     assert.equal(res.status, 0);
     assert.equal(zero.activeSlot(), 'blue');
     assert.equal(zero.nftPort(), '14848');
@@ -554,18 +599,18 @@ test('crash recovery rejects an unhealthy standby, restores redirect, and keeps 
   });
 
 test('prune_lineages skips directory-fd pruning if litestream becomes a symlink',
-  /** Verify prune_lineages refuses to traverse a container-created symlink at data/litestream. */
+  /** Verify prune_lineages refuses to traverse a symlink at data/litestream. */
   t => {
-    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    const zero = vm(undefined);
     t.after(zero.clean);
     const outside = join(zero.directory, 'outside-target');
     mkdirSync(outside);
     writeFileSync(join(outside, 'keep.txt'), 'safe');
-    zero.seedLineage(LIN.oldest);
-    zero.seedLineage(LIN.active, true);
-    zero.nextLineage(LIN.green);
-    writeFileSync(join(zero.directory, 'symlink-litestream-on-stop'), outside);
-    const res = zero.run();
+    rmSync(join(zero.dataDir, 'litestream'), {recursive: true});
+    assert.equal(spawnSync('ln', ['-s', outside, join(zero.dataDir, 'litestream')]).status, 0);
+    writeFileSync(join(zero.config, 'active-lineage'), `${LIN.green}\n`);
+    writeFileSync(join(zero.config, 'previous-lineage'), `${LIN.active}\n`);
+    const res = zero.call('prune_lineages', LIN.green);
     assert.equal(res.status, 0);
     assert.equal(existsSync(join(outside, 'keep.txt')), true);
     assert.match(res.stderr, /skipping litestream prune on unsafe litestream dir/);
@@ -577,7 +622,7 @@ test('ambiguous zero-lineage swap records unknown active-lineage so next swap pr
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
     t.after(zero.clean);
     zero.seedLineage(LIN.active, true);
-    assert.equal(zero.run().status, 0);
+    assert.equal(zero.locked().status, 0);
     assert.equal(readFileSync(join(zero.config, 'active-lineage'), 'utf8').trim(), 'unknown');
   });
 
@@ -589,7 +634,7 @@ test('swap_to_standby keeps standby data when compose ps enumeration fails',
     mkdirSync(join(zero.dataDir, 'green'), {recursive: true});
     writeFileSync(join(zero.dataDir, 'green', 'replica.db'), 'keep-me');
     zero.failPs('zero-green');
-    const res = zero.run();
+    const res = zero.locked();
     assert.equal(res.status, 0);
     assert.equal(zero.activeSlot(), 'blue');
     assert.equal(zero.dataExists('green/replica.db'), true);
@@ -603,7 +648,7 @@ test('redirect rollback failure keeps the serving standby alive instead of causi
     mkdirSync(join(zero.config, 'active-lineage.new'));
     zero.nextLineage(LIN.green);
     zero.failNftPort('14848');
-    const res = zero.run();
+    const res = zero.locked();
     assert.equal(res.status, 0);
     assert.equal(zero.nftPort(), '24848');
     assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD, 'zero-green': NEW});
@@ -613,14 +658,10 @@ test('redirect rollback failure keeps the serving standby alive instead of causi
 test('legacy boot refuses to delete replica files when legacy container stop and rm fail',
   /** Verify start.sh keeps legacy replica files and state untouched if ge-zero-zero-1 stays running. */
   t => {
-    const startScript = new URL('../../../infra/zero/start.sh', import.meta.url).pathname;
     const zero = vm(undefined, undefined, 'legacy');
     t.after(zero.clean);
     zero.breakTeardown('ge-zero-zero-1');
-    const res = spawnSync('bash', [startScript], {
-      encoding: 'utf8',
-      env: zero.spawnEnv(),
-    });
+    const res = zero.start();
     assert.notEqual(res.status, 0);
     assert.equal(zero.dataExists('replica.db'), true);
     assert.equal(zero.activeSlot(), 'legacy');
@@ -629,16 +670,12 @@ test('legacy boot refuses to delete replica files when legacy container stop and
 test('failed pre-lock startup secret fetch leaves release staging files intact',
   /** Verify start.sh EXIT trap uses invocation-scoped temp files and never deletes .env.new or active-slot.new. */
   t => {
-    const startScript = new URL('../../../infra/zero/start.sh', import.meta.url).pathname;
     const zero = vm(undefined);
     t.after(zero.clean);
     writeFileSync(join(zero.config, '.env.new'), 'RELEASE_STAGED=1\n');
     writeFileSync(join(zero.config, 'active-slot.new'), 'green\n');
     writeFileSync(join(zero.directory, 'curl-fails-access'), '');
-    const res = spawnSync('bash', [startScript], {
-      encoding: 'utf8',
-      env: zero.spawnEnv(),
-    });
+    const res = spawnSync('bash', [startScript], {encoding: 'utf8', env: zero.spawnEnv()});
     assert.notEqual(res.status, 0);
     assert.match(readFileSync(join(zero.directory, 'curl-calls'), 'utf8'), /latest:access/);
     assert.equal(readFileSync(join(zero.config, '.env.new'), 'utf8'), 'RELEASE_STAGED=1\n');
@@ -655,7 +692,7 @@ test('partial state-commit rename failure after .env move restores prior .env, a
     zero.seedLineage(LIN.active, true);
     zero.nextLineage(LIN.green);
     zero.failMv('active-slot');
-    assert.equal(zero.run().status, 0);
+    assert.equal(zero.locked().status, 0);
     assert.equal(zero.activeSlot(), 'blue');
     assert.equal(zero.activeImage(), OLD);
     assert.match(zero.env(), new RegExp(`GE_ZERO_BLUE_IMAGE=${OLD}\nGE_ZERO_GREEN_IMAGE=${OLD}`));
@@ -677,7 +714,7 @@ test('failed-image does not suppress crash recovery when port 4848 already targe
     writeFileSync(join(zero.directory, 'nft-port'), '24848\n');
     writeFileSync(join(zero.directory, 'nft-rule'), 'table inet ge_zero_redirect {\n  chain prerouting { tcp dport 4848 redirect to :24848 }\n}\n');
     writeFileSync(join(zero.config, 'failed-image'), `${NEW} ${'c'.repeat(40)} a1\n`);
-    const res = zero.run();
+    const res = zero.locked();
     assert.equal(res.status, 0);
     assert.equal(zero.activeSlot(), 'green');
     assert.equal(zero.activeImage(), NEW);
@@ -687,14 +724,10 @@ test('failed-image does not suppress crash recovery when port 4848 already targe
 test('legacy boot leaves ge-zero-zero-1 and replica files intact if blue slot startup fails',
   /** Verify failed blue slot startup aborts legacy migration before retiring ge-zero-zero-1. */
   t => {
-    const startScript = new URL('../../../infra/zero/start.sh', import.meta.url).pathname;
     const zero = vm(undefined, OLD, 'legacy');
     t.after(zero.clean);
     zero.upErrors(OLD);
-    const res = spawnSync('bash', [startScript], {
-      encoding: 'utf8',
-      env: zero.spawnEnv(),
-    });
+    const res = zero.start();
     assert.notEqual(res.status, 0);
     assert.equal(zero.activeSlot(), 'legacy');
     assert.equal(zero.dataExists('replica.db'), true);
@@ -706,10 +739,10 @@ test('nftables apply_redirect remains idempotent when table inet ge_zero_redirec
   t => {
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
     t.after(zero.clean);
-    assert.equal(zero.run().status, 0);
+    assert.equal(zero.locked().status, 0);
     assert.equal(zero.nftPort(), '24848');
     zero.release(JSON.stringify({image: THIRD, commit: 'd'.repeat(40)}));
-    assert.equal(zero.run().status, 0);
+    assert.equal(zero.locked().status, 0);
     assert.equal(zero.nftPort(), '14848');
   });
 
@@ -722,7 +755,7 @@ test('rollback to unchanged active image reconciles mismatched nft redirect befo
     writeFileSync(join(zero.directory, 'containers', 'zero-green'), `${NEW}\n`);
     writeFileSync(join(zero.directory, 'nft-port'), '24848\n');
     writeFileSync(join(zero.directory, 'nft-rule'), 'table inet ge_zero_redirect {\n  chain prerouting { tcp dport 4848 redirect to :24848 }\n}\n');
-    const res = zero.run();
+    const res = zero.locked();
     assert.equal(res.status, 0);
     assert.equal(zero.nftPort(), '14848');
     assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
@@ -732,14 +765,10 @@ test('rollback to unchanged active image reconciles mismatched nft redirect befo
 test('legacy retire failure in start.sh clears redirect and stops untracked blue container',
   /** Verify start.sh does not leave 4848 redirected to untracked zero-blue when --retire-legacy fails. */
   t => {
-    const startScript = new URL('../../../infra/zero/start.sh', import.meta.url).pathname;
     const zero = vm(undefined, undefined, 'legacy');
     t.after(zero.clean);
     zero.breakTeardown('ge-zero-zero-1');
-    const res = spawnSync('bash', [startScript], {
-      encoding: 'utf8',
-      env: zero.spawnEnv(),
-    });
+    const res = zero.start();
     assert.notEqual(res.status, 0);
     assert.equal(zero.nftPort(), '');
     assert.deepEqual(zero.runningContainers(), {'ge-zero-zero-1': OLD});
@@ -749,14 +778,10 @@ test('legacy retire failure in start.sh clears redirect and stops untracked blue
 test('interrupted legacy migration with migrated .env and missing active-slot recovers on restart',
   /** Verify start.sh falls back to GE_ZERO_BLUE_IMAGE if .env replaced GE_ZERO_IMAGE before active-slot landed. */
   t => {
-    const startScript = new URL('../../../infra/zero/start.sh', import.meta.url).pathname;
     const zero = vm(undefined, undefined, 'legacy');
     t.after(zero.clean);
     writeFileSync(join(zero.config, '.env'), `GE_ZERO_BLUE_IMAGE=${OLD}\nGE_ZERO_GREEN_IMAGE=${OLD}\n`);
-    const res = spawnSync('bash', [startScript], {
-      encoding: 'utf8',
-      env: zero.spawnEnv(),
-    });
+    const res = zero.start();
     assert.equal(res.status, 0, res.stderr);
     assert.equal(zero.activeSlot(), 'blue');
     assert.equal(zero.nftPort(), '14848');
@@ -774,7 +799,7 @@ test('nft stub rejects non-idempotent create table on existing table and delete 
       input: 'delete table inet ge_zero_redirect\n',
     });
     assert.notEqual(missingDel.status, 0);
-    assert.equal(zero.run().status, 0);
+    assert.equal(zero.locked().status, 0);
     const duplicateCreate = spawnSync('bash', ['-c', 'nft -f -'], {
       encoding: 'utf8',
       env: zero.spawnEnv(),
@@ -789,16 +814,16 @@ test('teardown_slot returns failure when compose rm fails and pending-retire tri
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
     t.after(zero.clean);
     zero.failRm('zero-blue');
-    assert.equal(zero.run().status, 0);
+    assert.equal(zero.locked().status, 0);
     assert.equal(zero.activeSlot(), 'green');
     assert.equal(zero.hasStoppedContainer('zero-blue'), true);
     assert.equal(existsSync(join(zero.config, 'pending-retire')), true);
-    const second = zero.run();
+    const second = zero.locked();
     assert.equal(second.status, 0);
     assert.match(second.stderr, /deferred retirement of blue failed; clearing pending-retire/);
     assert.equal(existsSync(join(zero.config, 'pending-retire')), false);
     const afterSecond = zero.calls();
-    assert.equal(zero.run().status, 0);
+    assert.equal(zero.locked().status, 0);
     assert.equal(zero.calls(), afterSecond);
   });
 
@@ -808,7 +833,7 @@ test('same-image poll installs missing nft redirect before reporting active slot
     const zero = vm(JSON.stringify({image: OLD, commit: 'c'.repeat(40)}));
     t.after(zero.clean);
     assert.equal(zero.nftPort(), '');
-    const res = zero.run();
+    const res = zero.locked();
     assert.equal(res.status, 0);
     assert.equal(zero.nftPort(), '14848');
     assert.match(zero.reports(), /running .*zero@sha256:a/);
@@ -824,7 +849,7 @@ test('same-image legacy poll preserves start.sh blue redirect after .env migrati
     rmSync(join(zero.directory, 'containers', 'ge-zero-zero-1'), {force: true});
     writeFileSync(join(zero.directory, 'nft-port'), '14848\n');
     writeFileSync(join(zero.directory, 'nft-rule'), 'table inet ge_zero_redirect {\n  chain prerouting { tcp dport 4848 redirect to :14848 }\n}\n');
-    const res = zero.run();
+    const res = zero.locked();
     assert.equal(res.status, 0);
     assert.equal(zero.nftPort(), '14848');
     assert.equal(zero.activeSlot(), 'blue');
@@ -833,14 +858,10 @@ test('same-image legacy poll preserves start.sh blue redirect after .env migrati
 test('start.sh keeps serving blue if --retire-legacy errors after ge-zero-zero-1 already stopped',
   /** Verify start.sh does not clear redirect or stop zero-blue when ge-zero-zero-1 is no longer running. */
   t => {
-    const startScript = new URL('../../../infra/zero/start.sh', import.meta.url).pathname;
     const zero = vm(undefined, undefined, 'legacy');
     t.after(zero.clean);
     zero.failPs('ge-zero-zero-1');
-    const res = spawnSync('bash', [startScript], {
-      encoding: 'utf8',
-      env: zero.spawnEnv(),
-    });
+    const res = zero.start();
     assert.notEqual(res.status, 0);
     assert.equal(zero.nftPort(), '14848');
     assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
@@ -849,15 +870,11 @@ test('start.sh keeps serving blue if --retire-legacy errors after ge-zero-zero-1
 test('start.sh keeps serving blue if --clear-redirect fails while undoing legacy retire failure',
   /** Verify --clear-redirect failure prevents stopping zero-blue behind an active redirect. */
   t => {
-    const startScript = new URL('../../../infra/zero/start.sh', import.meta.url).pathname;
     const zero = vm(undefined, undefined, 'legacy');
     t.after(zero.clean);
     zero.breakTeardown('ge-zero-zero-1');
     writeFileSync(join(zero.directory, 'nft-delete-fails'), '');
-    const res = spawnSync('bash', [startScript], {
-      encoding: 'utf8',
-      env: zero.spawnEnv(),
-    });
+    const res = zero.start();
     assert.notEqual(res.status, 0);
     assert.equal(zero.nftPort(), '14848');
     assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD, 'ge-zero-zero-1': OLD});
@@ -866,14 +883,12 @@ test('start.sh keeps serving blue if --clear-redirect fails while undoing legacy
 test('start.sh redirects traffic to active slot before stopping standby and fails if stop errors',
   /** Verify start.sh moves nft 4848 redirect before stopping the other slot and surfaces stop errors. */
   t => {
-    const startScript = new URL('../../../infra/zero/start.sh', import.meta.url).pathname;
     const zero = vm(undefined);
     t.after(zero.clean);
     writeFileSync(join(zero.directory, 'containers', 'zero-green'), `${OLD}\n`);
     writeFileSync(join(zero.directory, 'nft-port'), '24848\n');
     writeFileSync(join(zero.directory, 'nft-rule'), 'table inet ge_zero_redirect {\n  chain prerouting { tcp dport 4848 redirect to :24848 }\n}\n');
-    const env = zero.spawnEnv();
-    const ok = spawnSync('bash', [startScript], {encoding: 'utf8', env});
+    const ok = zero.start();
     assert.equal(ok.status, 0, ok.stderr);
     const order = zero.order();
     assert.equal(order.indexOf('nft:14848') < order.indexOf('stop:zero-green'), true, JSON.stringify(order));
@@ -881,10 +896,7 @@ test('start.sh redirects traffic to active slot before stopping standby and fail
     const broken = vm(undefined);
     t.after(broken.clean);
     broken.breakTeardown('zero-green');
-    const fail = spawnSync('bash', [startScript], {
-      encoding: 'utf8',
-      env: broken.spawnEnv(),
-    });
+    const fail = broken.start();
     assert.notEqual(fail.status, 0);
   });
 
@@ -894,7 +906,7 @@ test('legacy first-cutover rolls back nft redirect, standby container, and prese
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), undefined, 'legacy');
     t.after(zero.clean);
     zero.failMv('active-slot');
-    const res = zero.run();
+    const res = zero.locked();
     assert.equal(res.status, 0);
     assert.equal(zero.activeSlot(), 'legacy');
     assert.equal(zero.nftPort(), '');

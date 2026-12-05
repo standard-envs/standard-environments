@@ -1,7 +1,7 @@
-import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {accessSync, chmodSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync} from 'node:fs';
 import {spawn, spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join, resolve} from 'node:path';
 
 export const REGISTRY = 'us-east1-docker.pkg.dev/general-envs-poc-20260824/ge';
 export const OLD = `${REGISTRY}/zero@sha256:${'a'.repeat(64)}`;
@@ -11,6 +11,7 @@ export const THIRD = `${REGISTRY}/zero@sha256:${'c'.repeat(64)}`;
 export const LIN = {oldest: '1796000000001', prev: '1796000000002', active: '1796000000003', rotated: '1796000000004',
   green: '1796000000005', blue: '1796000000006'} as const;
 export const script = new URL('../../../infra/zero/ge-zero-release.sh', import.meta.url).pathname;
+export const startScript = new URL('../../../infra/zero/start.sh', import.meta.url).pathname;
 /** One-shot hang bound for a hook wait. A child that never exits used to run with no deadline (2026-12-05). */
 export const hookTimeoutMs = 5000;
 
@@ -19,13 +20,38 @@ const HOST_TOOLS = ['awk', 'base64', 'basename', 'bash', 'cat', 'chmod', 'comm',
   'find', 'flock', 'grep', 'head', 'id', 'install', 'jq', 'ln', 'ls', 'mkdir', 'mkfifo', 'mktemp', 'mv', 'paste',
   'python3', 'readlink', 'rm', 'sed', 'sort', 'stat', 'tail', 'tee', 'touch', 'tr', 'uname', 'wc', 'xargs'];
 
-/** Symlink host tools into bin, leaving docker, nft, and curl unresolved. */
+/** True when path is an executable file. A directory shadow is not a tool. */
+function isExecutableFile(path: string): boolean {
+  try {
+    if (!statSync(path).isFile()) return false;
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Symlink absolute executable host tools into bin. docker, nft, and curl stay unresolved. */
 function linkHostTools(bin: string): void {
-  const dirs = (process.env.PATH ?? '').split(':').filter(Boolean);
+  const dirs = (process.env.PATH ?? '').split(':').filter(Boolean).map(dir => resolve(dir));
   for (const name of HOST_TOOLS) {
-    const found = dirs.map(dir => join(dir, name)).find(path => existsSync(path));
+    const found = dirs.map(dir => join(dir, name)).find(path => isExecutableFile(path));
     if (found !== undefined) symlinkSync(found, join(bin, name));
   }
+}
+
+/** Set the immutable bit. Mode 0555 does not stop root from writing. */
+function setImmutable(path: string): void {
+  const result = process.platform === 'darwin'
+    ? spawnSync('chflags', ['uchg', path])
+    : spawnSync('chattr', ['+i', path]);
+  if (result.status !== 0) throw new Error(`immutable flag failed for ${path}`);
+}
+
+/** Clear the immutable bit so cleanup can delete the tree. */
+function clearImmutable(path: string): void {
+  if (process.platform === 'darwin') spawnSync('chflags', ['-R', 'nouchg', path]);
+  else spawnSync('chattr', ['-R', '-i', path]);
 }
 
 /** Export one stub as a bash function. Exit and exec stay in the subshell, and $$ is the script. */
@@ -262,10 +288,27 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
 
   /** One poll of the release script against this VM's stubs. */
   const run = () => spawnSync('bash', [script, '--once'], {encoding: 'utf8', env: spawnEnv()});
+  /** Source the release script and call one function. The poller does not run. */
+  const call = (name: string, ...args: string[]) => spawnSync('bash',
+    ['-c', 'source "$GE_ZERO_RELEASE_BIN"; "$1" "${@:2}"', 'call', name, ...args],
+    {encoding: 'utf8', env: spawnEnv()});
+  /** Source start.sh and call main. Sourcing does not run main by itself. */
+  const start = (extra: NodeJS.ProcessEnv = {}) => spawnSync('bash',
+    ['-c', 'source "$1"; main', 'call', startScript], {encoding: 'utf8', env: spawnEnv(extra)});
+  /** Call apply_locked for the zero.json this VM stored. The poller's curl and lock steps do not run. */
+  const locked = () => {
+    const body = JSON.parse(readFileSync(join(directory, 'zero.json'), 'utf8')) as {image: string; commit?: string; attempt?: string};
+    const attempt = body.attempt ?? '';
+    const running = `running ${body.image}${attempt ? ` attempt ${attempt}` : ''}`;
+    return call('apply_locked', body.image, `${body.image} ${body.commit ?? ''} ${attempt}`, running, 'tok', 'us-east1-docker.pkg.dev');
+  };
   /** Read a stub state file, or '' when absent. */
   const read = (file: string) => existsSync(join(directory, file)) ? readFileSync(join(directory, file), 'utf8') : '';
   return {
     run,
+    call,
+    start,
+    locked,
     spawnEnv,
     /** Return contents of config/.env. */
     env: () => readFileSync(join(config, '.env'), 'utf8'),
@@ -310,18 +353,29 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     nextLineage: (...names: string[]) => writeFileSync(join(directory, 'next-lineage'), `${names.join('\n')}\n`),
     /** Configure the docker stub to fail ps enumeration on a service container. */
     failPs: (service: string) => writeFileSync(join(directory, `ps-fails-${service}`), ''),
-    /** Make config directory read-only to simulate a state commit failure. */
-    lockConfig: () => chmodSync(config, 0o555),
-    /** Restore writable permissions on config directory. */
-    unlockConfig: () => {
-      if (existsSync(config)) chmodSync(config, 0o755);
+    /** Freeze config so a state commit fails for root and for the owner. */
+    lockConfig: () => {
+      chmodSync(config, 0o555);
+      setImmutable(config);
     },
-    /** Make a Litestream lineage directory read-only to test prune failure handling. */
-    lockLineage: (name: string) => chmodSync(join(dataDir, 'litestream', name), 0o555),
-    /** Restore writable permissions on a Litestream lineage directory. */
+    /** Restore config so cleanup can delete the tree. */
+    unlockConfig: () => {
+      if (!existsSync(config)) return;
+      clearImmutable(config);
+      chmodSync(config, 0o755);
+    },
+    /** Freeze one lineage so prune's rmdir fails for root and for the owner. */
+    lockLineage: (name: string) => {
+      const target = join(dataDir, 'litestream', name);
+      chmodSync(target, 0o555);
+      setImmutable(target);
+    },
+    /** Restore one lineage so cleanup can delete it. */
     unlockLineage: (name: string) => {
       const target = join(dataDir, 'litestream', name);
-      if (existsSync(target)) chmodSync(target, 0o755);
+      if (!existsSync(target)) return;
+      clearImmutable(target);
+      chmodSync(target, 0o755);
     },
     /** Return recorded docker CLI invocations. */
     calls: () => read('docker-calls'),
@@ -384,7 +438,10 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     /** Fail docker image prune attempts in the stub. */
     breakPrune: () => writeFileSync(join(directory, 'prune-fails'), ''),
     /** Delete this temporary stub VM directory tree. */
-    clean: () => rmSync(directory, {recursive: true, force: true}),
+    clean: () => {
+      if (existsSync(directory)) clearImmutable(directory);
+      rmSync(directory, {recursive: true, force: true});
+    },
   };
 }
 

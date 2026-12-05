@@ -596,6 +596,9 @@ apply_once() {
   return 0
 }
 
+# startup.sh:83-88 installs this file; ge-zero-release.service ExecStart is line 113.
+# The poller runs only when this file is executed. Sourcing defines the functions.
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 case "${1:-}" in
   --lock-fd) acquire_lock 9<&9; exit $? ;;
   --ensure-slot-dirs) ensure_slot_dir "$data_dir/litestream" && ensure_slot_dir "$data_dir/${2:?slot required}"; exit $? ;;
@@ -612,3 +615,4 @@ case "${1:-}" in
   --once) apply_once; exit 0 ;;
 esac
 while :; do apply_once; sleep "$poll"; done
+fi

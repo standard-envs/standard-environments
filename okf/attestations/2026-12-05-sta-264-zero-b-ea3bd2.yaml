@@ -5,3 +5,10 @@
   status: unknown
   method: "Dependency-only: ge-okf impact names this note because covers includes services/zero/**, and this change is only services/zero/tests/release-handover.test.ts and release-helpers.ts. Searched the note for release-handover, release-helpers, release-reconcile, nft, and start.sh. The frontmatter lists infra/zero/ge-zero-release.sh and infra/zero/start.sh as sources; those scripts are not in this diff. No body line names the test stubs. The display-sync, query, and authorization sections were not read."
   details: "No change to the note: the release tests call the same scripts through exported bash functions."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "grok/sta-264-zero-b"
+  at: "2026-12-05T16:54:59.641232Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: ge-okf impact names this note because covers includes services/zero/**. Searched the note for release-handover, release-helpers, release-reconcile, nft, start.sh, ge-zero-release, and BASH_SOURCE. The frontmatter lists infra/zero/ge-zero-release.sh and infra/zero/start.sh as sources. This change adds an execute-only guard to those two scripts and calls their functions from the release tests. No body line names the guard or the test stubs. The display-sync, query, and authorization sections were not read."
+  details: "The release scripts run their body only when executed. Sourcing defines the functions. The note's sync behavior is unchanged."
