@@ -7,7 +7,7 @@ blocker = "the cause: the logs show the errors beside a burst of launches and sh
 [alert]
 source = "gcp"
 ref = "0.oeyzh6b8vbkd"
-email = "tests/data/gmail/message-google-cloud-error-messages.json"
+email = "tests/data/gmail/message-gcp-0.oeyzh6b8vbkd.json"
 policy = "GE error log lines"
 logger = "temporalio.worker._workflow"
 state = "OPEN"

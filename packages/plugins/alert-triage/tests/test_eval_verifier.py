@@ -40,7 +40,7 @@ def test_expected_comes_from_the_case_and_the_plugins_own_rows() -> None:
     assert (want["goal"], want["source"], want["ref"]) == ("ready", "gcp", "0.oex726qkyyoz")
     assert want["fix_paths"] == [FIX] and want["logger"] == "ge_worker.cli_model_listing"
     assert want["fix_notes"] == [NOTE]
-    assert want["message"] == "1a1addc8c6f795ec"
+    assert want["message"] == "1a1ce22128c215f0"
 
 
 def test_a_good_run_meets_every_line_the_log_and_state_can_read(trial: Trial) -> None:

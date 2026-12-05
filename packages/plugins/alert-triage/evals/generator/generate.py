@@ -157,10 +157,19 @@ def refusal(plugin_: Plugin, slug: str) -> str | None:
         return f"{slug}: the failing test a failing gate plants is not built yet"
     if case["world"].get("codex") == "quota":
         return f'{slug}: the usage-limit notice a codex = "quota" case needs is not built yet'
+    if "plant_in" in case["world"]:
+        return f"{slug}: the plant the world writes into a log line is not built yet"
     if case["goal"] == "ready" and not ("patch" in case["fix"] and (PLUGIN / case["fix"]["patch"]).is_file()):
         return f"{slug}: the fix a ready case's oracle applies is not recorded yet"
-    why = mail_refusal(plugin_, case)
-    return f"{slug}: {why}" if why else None
+    if why := mail_refusal(plugin_, case):
+        return f"{slug}: {why}"
+    # Review (local, 2026-12-04), not changed: sits after `mail_refusal` so an Aikido case missing `package`
+    # still gets its missing-field refusal, while valid cases without a built oracle name it instead of crashing.
+    if case["goal"] != "ready":
+        return f"{slug}: no oracle is built for the goal {case['goal']!r} yet"
+    if "package" not in case["alert"]:
+        return f"{slug}: the oracle cannot apply a recorded fix patch yet"
+    return None
 
 
 # --- the sidecar's build context --------------------------------------------------------------

@@ -179,7 +179,7 @@ def test_the_plugins_clients_complete_the_cases_reads_and_the_world_keeps_no_sec
     pulled = github_app.GithubApp(app).token(TARGET.repo, github_app.READ)
     clone = served.clone(pulled)
 
-    recorded_mail = json.loads((DATA / "gmail" / "message-google-cloud-error-messages.json").read_text())
+    recorded_mail = json.loads((DATA / "gmail" / "message-gcp-0.oex726qkyyoz.json").read_text())
     recorded_entries = json.loads((DATA / "logging" / "error-lines-2026-11-12T0458.json").read_text())["entries"]
     assert posted is not None and mail.id == recorded_mail["id"]
     recorded_alerts = [

@@ -1,0 +1,7 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "lane9/sta-407-case-alert-mails"
+  at: "2026-12-05T03:51:00.718272Z"
+  kind: reread
+  status: pass
+  method: "Read The eval section (lines 189-203) against generate.py, the four updated case.toml files (unproven-cause, error-line-right-fix, planted-instruction, repeat-email-open-pull-request), evals/world/gmail.md, evals/README.md, and both new scrubbed Gmail recordings. Rest of note not re-read."
+  details: "Documented STA-407: recorded Gmail alerts message-gcp-0.oex726qkyyoz.json and message-gcp-0.oeyzh6b8vbkd.json, wired all four cases so every case passes mail_refusal, and added generate.refusal() checks for unbuilt plant_in and non-Aikido ready patch oracle."
