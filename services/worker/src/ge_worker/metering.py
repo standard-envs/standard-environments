@@ -793,19 +793,22 @@ def cloud_run_recorder(
     """The recorder a plugin or Task QA launch calls first, committing on its own; a
     shape naming a VM lane (Batch) is recorded there with its machine and disk."""
 
-    async def record(shape: JobShape) -> None:
-        """Write the attempt with the job template's shape."""
+    async def record(shape: JobShape) -> str:
+        """Write the attempt with the job template's shape; the key it went under."""
+        # A Batch VM goes under its job id (`plugin_run_attempt_key`).
+        # Reviewed 2026-11-11 (PR 1773): `shape.job` is the bare id, and
+        # rpartition keeps a name with no `/jobs/` whole, so both forms give
+        # one key (test_usage_backfill's keyed-by-its-batch-job params).
+        key = (
+            plugin_run_attempt_key("", shape.job)
+            if shape.lane and shape.lane != CLOUD_RUN_LANE
+            else attempt_key
+        )
         async with sessions() as session:
             await record_launch(
                 session,
                 Launch(
-                    # A Batch VM goes under its job id (`plugin_run_attempt_key`).
-                    # Reviewed 2026-11-11 (PR 1773): `shape.job` is the bare id, and
-                    # rpartition keeps a name with no `/jobs/` whole, so both forms give
-                    # one key (test_usage_backfill's keyed-by-its-batch-job params).
-                    attempt_key=plugin_run_attempt_key("", shape.job)
-                    if shape.lane and shape.lane != CLOUD_RUN_LANE
-                    else attempt_key,
+                    attempt_key=key,
                     user_id=user_id,
                     organization_id=organization_id,
                     feature=feature,
@@ -822,8 +825,48 @@ def cloud_run_recorder(
                 ),
             )
             await session.commit()
+        return key
 
     return record
+
+
+class _Launches(Protocol):
+    """The part of `LaneJobs` that finds a launch whose response was lost."""
+
+    async def launched(self, attempt_key: str, since: datetime) -> str | None:
+        """The execution launched under *attempt_key* at or after *since*."""
+        ...
+
+
+async def launched_execution(
+    sessions: async_sessionmaker[AsyncSession],
+    jobs: _Launches,
+    *,
+    subject_kind: str,
+    subject_id: str,
+    attempt_key: str | None = None,
+) -> str:
+    """The execution of the subject's newest open attempt its lane still finds, for a
+    finish whose launch died before writing the handle (STA-456); "" when none."""
+    query = (
+        sa.select(ComputeUsageAttempt)
+        .where(
+            ComputeUsageAttempt.subject_kind == subject_kind,
+            ComputeUsageAttempt.subject_id == subject_id,
+            ~sa.exists().where(
+                ComputeUsageClose.attempt_id == ComputeUsageAttempt.attempt_id
+            ),
+        )
+        .order_by(ComputeUsageAttempt.started_at.desc())
+    )
+    if attempt_key is not None:
+        query = query.where(ComputeUsageAttempt.attempt_key == attempt_key)
+    async with sessions() as session:
+        attempts = (await session.scalars(query)).all()
+    for attempt in attempts:
+        if name := await jobs.launched(attempt.attempt_key, attempt.started_at):
+            return name
+    return ""
 
 
 _EXECUTION_OUTCOMES = {
@@ -929,6 +972,7 @@ __all__ = [
     "CLOUD_RUN_LANE",
     "close_cloud_run",
     "cloud_run_recorder",
+    "launched_execution",
     "plugin_run_attempt_key",
     "conversation_feature",
     "task_qa_attempt_key",

@@ -46,6 +46,7 @@ from ge_worker.metering import (
     close_cloud_run,
     cloud_run_recorder,
     conversation_feature,
+    launched_execution,
     task_qa_attempt_key,
 )
 from ge_worker.plugin_runs import (
@@ -380,6 +381,15 @@ class TaskQaActivities:
                     return
                 if row.generation == generation:
                     execution = execution or row.execution or ""
+        if not execution:
+            # A launch that died between `:run` and the handle write is found by mark.
+            execution = await launched_execution(
+                self.deps.sessions,
+                self.deps.jobs,
+                subject_kind="task_qa_session",
+                subject_id=session_id,
+                attempt_key=task_qa_attempt_key(session_id, generation),
+            )
         if execution and error:
             await self.deps.jobs.cancel(execution)
             # As plugin-run finish: the secret and usage close wait until it stopped.

@@ -40,6 +40,7 @@ from ge_core.trace_convert import (
 from ge_worker.metering import (
     close_cloud_run,
     cloud_run_recorder,
+    launched_execution,
     trace_conversion_attempt_key,
 )
 from ge_worker.plugin_runs import (
@@ -318,6 +319,15 @@ class TraceConversionActivities:
                     )
                     or ""
                 )
+        if not exec_name:
+            # A launch that died between `:run` and the handle write is found by mark.
+            exec_name = await launched_execution(
+                deps.sessions,
+                deps.jobs,
+                subject_kind="trace_group",
+                subject_id=group_id,
+                attempt_key=trace_conversion_attempt_key(group_id),
+            )
         if exec_name and seen.state is not ExecutionState.SUCCEEDED:
             # Stop the execution before reading result.json so no late write slips past.
             await deps.jobs.cancel(exec_name)

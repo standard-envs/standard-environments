@@ -118,6 +118,7 @@ from ge_worker.activity_heartbeat import heartbeating
 from ge_worker.metering import (
     close_cloud_run,
     cloud_run_recorder,
+    launched_execution,
     plugin_run_attempt_key,
 )
 from ge_worker.workflows.retry import STEP_RETRY, attempts_to_ceiling
@@ -169,6 +170,10 @@ class _Jobs(ExecutionListing, Protocol):
 
     async def cancel(self, name: str) -> None:
         """Stop one execution."""
+        ...
+
+    async def launched(self, attempt_key: str, since: datetime) -> str | None:
+        """The execution launched under *attempt_key* at or after *since*."""
         ...
 
 
@@ -703,7 +708,7 @@ class PluginRunActivities:
         try:
             execution = launched.execution if launched is not None else ""
             if not execution:
-                # A launch that died before returning still recorded its execution.
+                # A launch that died after its handle write left the execution there.
                 async with deps.sessions() as session:
                     execution = (
                         await session.scalar(
@@ -717,6 +722,14 @@ class PluginRunActivities:
                         )
                         or ""
                     )
+            if not execution:
+                # One that died between the launch and that write is found by its mark.
+                execution = await launched_execution(
+                    deps.sessions,
+                    deps.jobs,
+                    subject_kind="analysis",
+                    subject_id=analysis_id,
+                )
             if execution and seen.state is not ExecutionState.SUCCEEDED:
                 # Stop it before its secret goes, with no look first (looking may be
                 # what failed); cancelling an execution that already ended is a no-op.

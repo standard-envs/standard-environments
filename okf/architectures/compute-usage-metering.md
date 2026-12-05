@@ -97,8 +97,8 @@ references only, so a deleted job, analysis or user keeps its usage (R20):
   (`batch_job_id`, `ge-<job>-<phase>[-rN]`), per plugin run (`plugin_run:<id>` on Cloud Run;
   a Batch plugin run's own job id, `ge-plugin-batch-<hex>`, since Batch labels its VM
   `batch-job-id` with it and its bill lines match on that, `plugin_run_attempt_key`; a
-  Batch create that fails leaves no handle, so finish closes every open attempt filed under
-  that analysis as never started) and per
+  Batch create that fails leaves no job, so finish, finding none by that id, closes every
+  open attempt filed under that analysis as never started) and per
   conversation generation (`task_qa:<session>:<generation>`), whose feature is the session's
   plugin (`conversation_feature`), so Task QA stays `task_qa`. Since 2026-12-03
   (`20261203_organizations_launch_cols.py`, STA-65 PR B), each attempt also carries a
@@ -141,7 +141,16 @@ it, so the next lane is a registry row, not a forgotten hook. The Batch runner c
 succeeded phase or a replaced placement attempt itself; every other open attempt is
 closed at the worker's terminal ack from the runner's phase report, or as never
 started. Cloud Run executions record the job template's shape (read with `jobs.get`)
-before `:run` and close from the execution's own start and completion. A plugin on the
+before `:run` and close from the execution's own start and completion. Each `:run` also
+carries its attempt key, and only the key, in the env var `GE_USAGE_ATTEMPT` (`ATTEMPT_ENV`),
+so an execution whose worker died after `:run` but before the lane wrote its handle can still
+be named. When neither the workflow nor the row holds a handle, the trace, plugin-run and
+Task QA finishes call `launched_execution`, which asks the lane about the subject's open
+attempts, newest first. Cloud Run lists the job's executions newest first and stops after the
+page that reaches back past the attempt's `started_at`; a Batch plugin run reads the job its
+attempt key names. A found execution is cancelled, confirmed stopped and closed from its own
+times. Until 2026-12-05 (STA-456) it ran on to its timeout and its attempt closed as never
+started. A plugin on the
 `gcpbatch` lane (`BatchPluginJobs`) records its job with lane `gcpbatch`, its machine type
 and boot disk, so pricing reads its cores and RAM from the machine type and the Compute
 Engine allocation counts it; until 2026-11-11 it was recorded as Cloud Run with no shape

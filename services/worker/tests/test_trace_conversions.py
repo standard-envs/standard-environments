@@ -740,6 +740,7 @@ async def test_finish_ignores_already_ready_row_and_retires_partial_digests() ->
     session = AsyncMock(spec=AsyncSession)
     session.begin = MagicMock(return_value=_session_factory(session)())
     session.scalar.return_value = None
+    session.scalars.return_value = MagicMock(all=MagicMock(return_value=[]))
     session.get.return_value = ready_group
     named = _FakeNamed()
     jobs = AsyncMock()
