@@ -2727,8 +2727,7 @@ def test_a_plugin_test_fixture_is_not_a_plugin_asset(
     no suite by itself, even when the plugin's suite is there and runnable."""
     fixture = "packages/plugins/alert-triage/tests/data/fixture.json"
     asset = "packages/plugins/alert-triage/schemas/new.json"
-    _fixture(
-        monkeypatch,
+    _write(
         tmp_path,
         {
             fixture: "{}\n",
@@ -2738,7 +2737,7 @@ def test_a_plugin_test_fixture_is_not_a_plugin_asset(
             ),
         },
     )
-    _no_pick(monkeypatch)
+    monkeypatch.chdir(tmp_path)
 
     assert gate.plugin_asset_path(fixture) is False
     assert gate.plugin_asset_suites(fixture) == []
