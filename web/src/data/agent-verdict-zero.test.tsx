@@ -31,7 +31,7 @@ function wire(name: string, state: "available" | "unavailable") {
   };
 }
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(/** Restore the API spies after each case. */ () => vi.restoreAllMocks());
 
 beforeEach(() => {
   installFakeEventSource();
@@ -40,6 +40,7 @@ beforeEach(() => {
   zero.options.mockReturnValue(undefined);
 });
 
+// Review finding (PR #3475): each test title documents its callback, as in the Zero handler tests.
 it("refreshes picked models on a platform event when verdicts come from Zero", async () => {
   zero.verdicts.mockReturnValue([{ userId: "alice", dirtyVersion: null, verdicts: [] }]);
   const models = vi.spyOn(api, "fetchAgentModels").mockResolvedValue({
@@ -172,6 +173,35 @@ it("asks once for all stale trial rows while the roster stays open", async () =>
     picker.rerender();
     expect(reprobe).toHaveBeenCalledTimes(1);
   } finally { picker.unmount(); client.clear(); }
+});
+
+it("sends one reprobe through StrictMode effect replay", async () => {
+  zero.verdicts.mockReturnValue([{ userId: "alice", dirtyVersion: null, verdicts: [
+    { userId: "alice", context: "trial", harness: "codex", position: 0, verdict: wire("codex", "available"), reprobeDue: true },
+  ] }]);
+  const reprobe = vi.spyOn(api, "reprobeAgentEndpoints").mockResolvedValue();
+  const { Wrapper, client } = liveWrapper();
+  const picker = renderHook(() => useAgentRoster("alice"), { wrapper: Wrapper, reactStrictMode: true });
+  try {
+    await act(async () => { await Promise.resolve(); });
+    expect(reprobe).toHaveBeenCalledTimes(1);
+  } finally { picker.unmount(); client.clear(); }
+});
+
+it("still retries a failed reprobe after StrictMode effect replay", async () => {
+  vi.useFakeTimers();
+  zero.verdicts.mockReturnValue([{ userId: "alice", dirtyVersion: null, verdicts: [
+    { userId: "alice", context: "trial", harness: "codex", position: 0, verdict: wire("codex", "available"), reprobeDue: true },
+  ] }]);
+  const reprobe = vi.spyOn(api, "reprobeAgentEndpoints").mockRejectedValueOnce(new Error("offline")).mockResolvedValue();
+  const { Wrapper, client } = liveWrapper();
+  const picker = renderHook(() => useAgentRoster("alice"), { wrapper: Wrapper, reactStrictMode: true });
+  try {
+    await act(async () => { await Promise.resolve(); });
+    expect(reprobe).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(reprobe).toHaveBeenCalledTimes(2);
+  } finally { picker.unmount(); client.clear(); vi.useRealTimers(); }
 });
 
 it("reprobes new stale episodes but not the same endpoint staying stale", async () => {

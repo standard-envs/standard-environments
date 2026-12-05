@@ -616,7 +616,7 @@ export const queries = defineQueries({
   },
   agentVerdicts: {
     list: defineQuery(agentVerdictArgs, /** Read the viewer's marker and one ordered verdict context together. */ ({ctx, args}) =>
-      zql.agentVerdictViewers.where('userId', ctx.userId).related('verdicts', rows => rows
+      zql.agentVerdictViewers.where('userId', ctx.userId).related('verdicts', /** Select one context in roster order. */ rows => rows
         .where('context', args.plugin ? 'plugin' : 'trial').orderBy('position', 'asc').orderBy('harness', 'asc'))),
   },
   vault: {

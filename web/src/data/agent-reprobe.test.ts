@@ -2,8 +2,9 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { reprobeAgentEndpoints } from "./client";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(/** Restore the browser fetch after each test. */ () => vi.unstubAllGlobals());
 
+// Review finding (PR #3475): each test title documents its callback, as in the Zero handler tests.
 it("posts the viewer-wide reprobe request", async () => {
   const fetcher = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
   vi.stubGlobal("fetch", fetcher);

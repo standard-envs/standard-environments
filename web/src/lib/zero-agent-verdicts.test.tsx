@@ -14,6 +14,7 @@ vi.mock("../../../services/zero/src/queries", async () => {
 vi.mock("@rocicorp/zero", async () => (await import("./zero-reads.test-support")).zeroModule);
 afterEach(resetSync);
 
+// Review finding (PR #3475): each test title documents its callback, as in the Zero handler tests.
 it("waits for the first committed build and accepts a built empty roster", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));

@@ -5,6 +5,7 @@ import {handleQueryRequest} from '@rocicorp/zero/server';
 import {queries} from '../src/queries.ts';
 import {schema} from '../src/schema.ts';
 
+// Review finding (PR #3475): the test title documents its callback, as in handler.test.ts.
 test('verdict queries bind the viewer and join only their requested context', async () => {
   for (const userId of ['alice', 'bob']) for (const plugin of [false, true]) {
     const result = await handleQueryRequest({schema, userID: userId, query: new URLSearchParams(),

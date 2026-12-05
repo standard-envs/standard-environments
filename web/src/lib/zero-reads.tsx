@@ -671,7 +671,7 @@ const pickAgentVerdictViewer = (row: ZeroAgentVerdictViewer): ZeroAgentVerdictVi
 export function useZeroAgentVerdicts(userId: string, plugin: boolean, enabled = true) {
   const rows = useZeroRows(userId, plugin ? openPluginVerdicts : openTrialVerdicts, pickAgentVerdictViewer, !!userId && enabled,
     { emptyIsPending: true, fallbackOnDisconnect: true, read: "agentVerdicts.list" });
-  const waiting = Array.isArray(rows) && rows.some((row) => row.dirtyVersion !== null);
+  const waiting = Array.isArray(rows) && rows.some(/** A dirty marker is still awaiting its first build. */ (row) => row.dirtyVersion !== null);
   const pending = useZeroPendingDeadline(waiting ? ZERO_PENDING : undefined,
     `agent-verdict-build:${userId}:${plugin}`, false, "agentVerdicts.list");
   return waiting ? pending : rows;

@@ -1031,27 +1031,40 @@ export function useAgentRoster(devUserId: string, pluginPicks = false, enabled =
   const queryKey = nextAuthority.generation ? [...rosterQuery.queryKey, "authority", nextAuthority.generation] : rosterQuery.queryKey;
   const query = useQuery({ ...rosterQuery, queryKey, enabled: rest, staleTime: 60_000 });
   const marker = fromZero ? rows[0] : undefined;
-  const data = useMemo(() => marker ? api.agentVerdictsFromWire(marker.verdicts.map((row) => row.verdict)) : undefined, [marker]);
-  const reprobe = useRef<{ scope: string; revokedAt?: number; active: boolean;
+  const data = useMemo(/** Decode the current stored verdicts once per marker. */ () => marker
+    ? api.agentVerdictsFromWire(marker.verdicts.map(/** Extract the REST-shaped verdict. */ (row) => row.verdict)) : undefined, [marker]);
+  const reprobe = useRef<{ scope: string; enabled: boolean; revokedAt?: number; active: boolean;
     status: "idle" | "pending" | "done" | "exhausted"; latest: string; exhaustedAt: string; attempts: number;
     stale: Set<string>; queued: Set<string>;
     timer?: ReturnType<typeof setTimeout> }>(null);
-  useEffect(() => {
-    const state = { scope, revokedAt, active: true, status: "idle" as const,
+  useEffect(/** Bind the reprobe lifecycle to the viewer and authorization epoch. */ () => {
+    const previous = reprobe.current;
+    const state = previous && previous.scope === scope && previous.enabled === enabled && previous.revokedAt === revokedAt
+      ? previous : { scope, enabled, revokedAt, active: true, status: "idle" as const,
       latest: "", exhaustedAt: "", attempts: 0, stale: new Set<string>(), queued: new Set<string>(),
       timer: undefined as ReturnType<typeof setTimeout> | undefined };
+    state.active = true;
     reprobe.current = state;
-    return () => { state.active = false; if (state.timer !== undefined) clearTimeout(state.timer); };
+    return () => {
+      state.active = false;
+      if (state.timer !== undefined) {
+        clearTimeout(state.timer);
+        state.timer = undefined;
+        state.status = "exhausted";
+        state.exhaustedAt = state.latest;
+      }
+    };
   }, [scope, enabled, revokedAt]);
-  useEffect(() => {
+  useEffect(/** Reprobe newly stale trial rows without polling unchanged state. */ () => {
     const state = reprobe.current;
     // Review finding (PR #3475): the publisher writes reprobe_due only for trial rows;
     // test_only_self_hosted_trial_rows_ask_for_a_reprobe covers both contexts.
     if (!marker || pluginPicks || !enabled || !state || state.scope !== scope || state.revokedAt !== revokedAt) return;
     const signature = JSON.stringify(marker.verdicts);
     state.latest = signature;
-    const stale = new Set(marker.verdicts.filter((row) => row.reprobeDue).map((row) => row.harness));
-    const newlyStale = [...stale].filter((harness) => !state.stale.has(harness));
+    const stale = new Set(marker.verdicts.filter(/** Keep rows asking for a probe. */ (row) => row.reprobeDue)
+      .map(/** Identify each stale harness. */ (row) => row.harness));
+    const newlyStale = [...stale].filter(/** Keep new stale episodes. */ (harness) => !state.stale.has(harness));
     state.stale = stale;
     for (const harness of state.queued) if (!stale.has(harness)) state.queued.delete(harness);
     if (state.status === "pending") { for (const harness of newlyStale) state.queued.add(harness); return; }
@@ -1061,11 +1074,11 @@ export function useAgentRoster(devUserId: string, pluginPicks = false, enabled =
     /** Retry only a failed request, leaving no timer after success or exhaustion. */
     const attempt = () => {
       state.attempts += 1;
-      void api.reprobeAgentEndpoints().then(() => {
+      void api.reprobeAgentEndpoints().then(/** Dispatch any new stale event observed during the request. */ () => {
         if (!state.active) return;
         state.status = "done";
         if (state.queued.size > 0) start();
-      }).catch(() => {
+      }).catch(/** Back off only after failure, then leave the request exhausted. */ () => {
         if (!state.active) return;
         if (state.attempts >= REPROBE_ATTEMPTS) {
           state.status = "exhausted";
@@ -1073,7 +1086,7 @@ export function useAgentRoster(devUserId: string, pluginPicks = false, enabled =
           if (state.queued.size > 0) start();
           return;
         }
-        state.timer = setTimeout(attempt, 1000 * 2 ** (state.attempts - 1));
+        state.timer = setTimeout(/** Clear the fired timer before retrying. */ () => { state.timer = undefined; attempt(); }, 1000 * 2 ** (state.attempts - 1));
       });
     };
     /** Start one request sequence for a newly observed stale event. */
