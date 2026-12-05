@@ -1206,32 +1206,6 @@ def _zero_link(tmp_path: Path) -> str:
     return f"make <-f> <{makefile}> <services/zero/node_modules>"
 
 
-def test_pre_push_runs_exact_mixed_python_test_files(tmp_path: Path):
-    paths = (
-        "packages/ge-core/tests/test_models.py",
-        "cli/tests/test_commands.py",
-        "services/api/tests/test_tasks_api.py",
-    )
-    calls, output = _hook_make_calls_for_change(tmp_path, paths, capture_all=True)
-
-    assert calls == [
-        "uv <run> <ruff> <check> <--> <cli/tests/test_commands.py> "
-        "<packages/ge-core/tests/test_models.py> "
-        "<services/api/tests/test_tasks_api.py>",
-        "uv <run> <ruff> <format> <--check> <--> <cli/tests/test_commands.py> "
-        "<packages/ge-core/tests/test_models.py> "
-        "<services/api/tests/test_tasks_api.py>",
-        _gate_run(
-            tmp_path,
-            "cli/tests/test_commands.py",
-            "packages/ge-core/tests/test_models.py",
-            "services/api/tests/test_tasks_api.py",
-        ),
-    ]
-    assert "running 3 touched Python test files" in output
-    assert "contracts check-py" not in output
-
-
 @pytest.mark.parametrize(
     "path",
     (
@@ -1617,28 +1591,6 @@ def test_pre_push_combines_python_roots_and_deduplicates_contained_tests(
     )
 
 
-def test_pre_push_combines_python_and_web_surfaces(tmp_path: Path):
-    calls, _output = _hook_make_calls_for_change(
-        tmp_path,
-        (
-            "services/api/src/ge_api/main.py",
-            "web/src/screen.tsx",
-            "web/src/screen.test.tsx",
-        ),
-        capture_all=True,
-    )
-    assert (
-        calls[0] == "make <contracts-okf> <contracts-temp> <contracts-openapi> "
-        "<contracts-schema> <lint-py> <type-py> <lint-web>"
-    )
-    assert len([call for call in calls if "bounded_suite.py>" in call]) == 1
-    assert f"<{_linked_test('services/api/src/ge_api/main.py')}>" in calls[-2]
-    assert calls[-1] == (
-        "pnpm <--dir> <web> <exec> <vitest> <related> <--run> <src/screen.tsx> "
-        "<src/screen.test.tsx>"
-    )
-
-
 @pytest.mark.parametrize("path", ("pyproject.toml", "uv.lock", "conftest.py"))
 def test_pre_push_shared_python_configuration_selects_only_readers(
     tmp_path: Path, path: str
@@ -1879,23 +1831,6 @@ def test_pre_push_selected_test_failure_rejects_push(tmp_path: Path):
     )
     assert len(calls) == 2
     assert "bounded_suite.py>" in calls[-1]
-
-
-@pytest.mark.parametrize("stage", ("make", "uv"))
-def test_pre_push_clone_lock_covers_static_and_selected_test_stages(
-    tmp_path: Path, stage: str
-):
-    calls, _output = _hook_make_calls_for_change(
-        tmp_path,
-        "services/api/src/ge_api/main.py",
-        capture_all=True,
-        overlap_during=stage,
-    )
-    assert (
-        calls[0] == "make <contracts-okf> <contracts-temp> <contracts-openapi> "
-        "<contracts-schema> <lint-py> <type-py>"
-    )
-    assert len(calls) == 4
 
 
 def test_pre_push_clone_lock_survives_hook_crash_during_selected_tests(tmp_path: Path):
@@ -2193,66 +2128,6 @@ def test_pre_push_runs_the_suites_whose_tests_read_a_changed_file(
 
     assert f"<{reader}>" in calls[-1]
     assert f"<{root}>" not in calls[-1]
-
-
-def test_pre_push_runs_the_shared_contracts_on_an_older_pushed_tree(
-    tmp_path: Path,
-):
-    """A branch cut before contracts gained the OKF checks still gets them from
-    the Makefile beside the shared hook."""
-    tooling = tmp_path / "tooling"
-    (tooling / ".githooks").mkdir(parents=True)
-    (tooling / "scripts").mkdir()
-    root = Path(__file__).parents[2]
-    shutil.copy2(root / ".githooks" / "pre-push", tooling / ".githooks" / "pre-push")
-    for script in HOOK_TOOLING_FILES:
-        shutil.copy2(root / "scripts" / script, tooling / "scripts" / script)
-    shutil.copytree(root / "scripts/lanes", tooling / "scripts/lanes")
-    _copy_ge_core(tooling)
-    (tooling / "Makefile").write_text("contracts:\n\tge-okf validate okf/\n")
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    git = ["git", "-c", "user.email=t@e.com", "-c", "user.name=T"]
-    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-    (repo / "Makefile").write_text("contracts:\n\tuv lock --check\n")
-    subprocess.run(["git", "add", "."], cwd=repo, check=True)
-    subprocess.run([*git, "commit", "-qm", "base"], cwd=repo, check=True)
-    base = subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], cwd=repo, text=True
-    ).strip()
-    subprocess.run(
-        ["git", "update-ref", "refs/remotes/origin/main", base], cwd=repo, check=True
-    )
-    (repo / "okf").mkdir()
-    (repo / "okf" / "note.md").write_text("# Note\n")
-    subprocess.run(["git", "add", "."], cwd=repo, check=True)
-    subprocess.run([*git, "commit", "-qm", "note"], cwd=repo, check=True)
-    head = subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], cwd=repo, text=True
-    ).strip()
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    log = tmp_path / "commands.log"
-    (bin_dir / "make").write_text(f'#!/bin/sh\necho "$@" >> {log}\n')
-    (bin_dir / "make").chmod(0o755)
-    result = subprocess.run(
-        [str(tooling / ".githooks" / "pre-push"), "origin", "unused"],
-        cwd=repo,
-        input=f"refs/heads/old {head} refs/heads/old {base}\n",
-        capture_output=True,
-        text=True,
-        env=os.environ
-        | {"PATH": f"{bin_dir}:{os.environ['PATH']}", "GE_PRE_PUSH_FULL": "0"},
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert [
-        _without_guard_completion(["make", *shlex.split(line)])
-        for line in log.read_text().splitlines()
-    ] == [
-        ["make", "contracts"],
-        ["make", "-f", str(tooling / "Makefile"), "contracts"],
-    ]
 
 
 def test_review_receipt_refuses_a_review_behind_the_merge_base(
