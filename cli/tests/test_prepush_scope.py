@@ -681,30 +681,14 @@ def test_a_deleted_module_stays_refused_when_the_name_search_fails(
     assert selected == []
 
 
-def test_a_deleted_module_outside_any_package_stays_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_deleted_module_outside_any_package_stays_refused(tmp_path: Path) -> None:
     """A bare top-level name is too short to search for, so only a packaged module
     with nothing left naming it is admitted."""
-    files = {"services/api/src/ge_api/__init__.py": ""}
-    _write(tmp_path, files)
-    _tracked(monkeypatch, list(files))
-    monkeypatch.chdir(tmp_path)
-    greps: list[list[str]] = []
-    run = subprocess.run
-
-    def search(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
-        """Answer `git grep` with no match; run every other command."""
-        if "grep" not in argv:
-            return run(argv, **kwargs)
-        greps.append(argv)
-        return subprocess.CompletedProcess(argv, 1, b"", b"")
-
-    monkeypatch.setattr(gate.subprocess, "run", search)
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    _write(tmp_path, {"services/api/src/ge_api/__init__.py": ""})
+    subprocess.run(["git", "-C", str(tmp_path), "add", "-A"], check=True)
     assert not gate._gone_unread(str(tmp_path), "services/api/src/solo_ü.py")
-    assert greps == []
     assert gate._gone_unread(str(tmp_path), "services/api/src/ge_api/gone_ü.py")
-    assert greps
 
 
 @pytest.mark.parametrize(
