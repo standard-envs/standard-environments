@@ -19,9 +19,9 @@ from ge_core.models.user import ContributorStatus
 from ge_core.ports.identity import Role
 
 
-def _user(role: Role, *, active: bool = True) -> User:
+def _user(role: Role, *, active: bool = True, user_id: str = "account-1") -> User:
     """An account with the columns a role change reads."""
-    return User(user_id="account-1", role=role, is_active=active)
+    return User(user_id=user_id, role=role, is_active=active)
 
 
 class _Session:
@@ -283,7 +283,7 @@ async def test_crossing_the_admin_line_refreshes_canonical_counts(
     await set_role(_Session(staying), staying.user_id, Role.DEV)
     assert refreshed == [crossing.user_id]
     assert staying.role is Role.DEV
-    demoted = _user(Role.ADMIN)
+    demoted = _user(Role.ADMIN, user_id="account-2")
     await set_role(_Session(demoted), demoted.user_id, Role.LAB)
     assert refreshed == [crossing.user_id, demoted.user_id]
     assert demoted.role is Role.LAB
