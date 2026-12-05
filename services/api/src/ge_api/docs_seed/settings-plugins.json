@@ -405,7 +405,7 @@
         },
         {
           "type": "text",
-          "text": " Conversation status and the available traces update while the page is open. Open a conversation row to see its files, then choose a file or download all (.zip). A plugin no admin has saved counts as Everyone, except Task QA and the benchmark builder, which count as Admins only.",
+          "text": " Conversation status and the available traces update while the page is open. Open a conversation row to see its files, then choose a file or download all (.zip). A plugin no admin has saved counts as Everyone, except conversational and external plugins (for example Task QA and the benchmark builder), which count as Admins only.",
           "styles": {}
         }
       ],

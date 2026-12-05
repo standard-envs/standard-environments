@@ -971,3 +971,11 @@ def test_grading_guide_states_what_a_database_check_may_read_and_write():
     assert "for example with read_csv(...), errors the criterion" in text
     for suffix in _DUCKDB_FILE_SUFFIXES:
         assert re.search(rf"\b{suffix[1:]}\b", text, re.IGNORECASE), suffix
+
+
+def test_plugins_guide_states_conversational_and_external_unsaved_defaults():
+    """Cover both conversational and external manifests in the default rule."""
+    text = _text(_block("settings-plugins", "settings-plugins-plugins-p-3"))
+
+    assert "conversational and external plugins" in text
+    assert "count as Admins only" in text

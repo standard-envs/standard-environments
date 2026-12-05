@@ -394,6 +394,87 @@ it.each([1, 3])("keeps expanded boundary and older rows while %i insertions repl
   expect(pluginsApi.fetchPluginConversations).not.toHaveBeenCalled();
 });
 
+it("keeps an expanded tail row mounted with focus when a live insertion displaces a full two-page window", /** Extend the live window when an insertion pushes out loaded rows. */ async () => {
+  const user = userEvent.setup();
+  const all = Array.from({ length: 101 }, /** Build one conversation row. */ (_, index) => conversation(index + 1));
+  const inserted = { ...conversation(1000), createdAt: "2026-12-03T12:00:02.000000Z" };
+  const page1Key = JSON.stringify(["benchmark-builder", undefined]);
+  const page2Key = JSON.stringify(["benchmark-builder", { createdAt: all[49].createdAt, id: all[49].sessionId }]);
+  const shiftedPage2Key = JSON.stringify(["benchmark-builder", { createdAt: all[48].createdAt, id: all[48].sessionId }]);
+  const tailPage3Key = JSON.stringify(["benchmark-builder", { createdAt: all[98].createdAt, id: all[98].sessionId }]);
+  chatRows({ [page1Key]: all.slice(0, 51), [page2Key]: all.slice(50, 101) });
+  show();
+
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(50);
+  await user.click(within(panel).getByRole("button", { name: "Load more" }));
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(100);
+
+  const tailRow = panel.querySelector(`[data-analysis-id="${all[99].sessionId}"]`) as HTMLElement;
+  const tailSummary = within(tailRow).getByRole("button");
+  await user.click(tailSummary);
+  tailSummary.focus();
+  expect(tailSummary).toHaveAttribute("aria-expanded", "true");
+
+  act(/** Insert a newer row while the replacement pages settle. */ () => replica.commit({
+    conversations: {
+      [page1Key]: [inserted, ...all.slice(0, 50)],
+      [shiftedPage2Key]: all.slice(49, 100),
+      [tailPage3Key]: ZERO_PENDING,
+    },
+  }));
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(101);
+  expect(tailRow).toBeInTheDocument();
+  expect(tailSummary).toHaveAttribute("aria-expanded", "true");
+  expect(tailSummary).toHaveFocus();
+
+  act(/** Resolve the extended tail page from Zero. */ () => replica.commit({
+    conversations: {
+      [page1Key]: [inserted, ...all.slice(0, 50)],
+      [shiftedPage2Key]: all.slice(49, 100),
+      [tailPage3Key]: [all[99], all[100]],
+    },
+  }));
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(101);
+  expect(tailRow).toBeInTheDocument();
+  expect(tailSummary).toHaveAttribute("aria-expanded", "true");
+  expect(tailSummary).toHaveFocus();
+  expect(within(panel).getByRole("button", { name: "Load more" })).toBeInTheDocument();
+  expect(pluginsApi.fetchPluginConversations).not.toHaveBeenCalled();
+
+  await user.click(within(panel).getByRole("button", { name: "Load more" }));
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(102);
+  expect(within(panel).queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+});
+
+it("drops an extended overflow tail page after Zero revocation", /** Never keep an overflow tail across an authority revocation. */ async () => {
+  const user = userEvent.setup();
+  const all = Array.from({ length: 101 }, /** Build one conversation row. */ (_, index) => conversation(index + 1));
+  const inserted = { ...conversation(1000), createdAt: "2026-12-03T12:00:02.000000Z" };
+  const page1Key = JSON.stringify(["benchmark-builder", undefined]);
+  const page2Key = JSON.stringify(["benchmark-builder", { createdAt: all[49].createdAt, id: all[49].sessionId }]);
+  const shiftedPage2Key = JSON.stringify(["benchmark-builder", { createdAt: all[48].createdAt, id: all[48].sessionId }]);
+  const tailPage3Key = JSON.stringify(["benchmark-builder", { createdAt: all[98].createdAt, id: all[98].sessionId }]);
+  chatRows({ [page1Key]: all.slice(0, 51), [page2Key]: all.slice(50, 101) });
+  show();
+
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  await user.click(within(panel).getByRole("button", { name: "Load more" }));
+  const tailRow = panel.querySelector(`[data-analysis-id="${all[99].sessionId}"]`) as HTMLElement;
+  expect(tailRow).toBeInTheDocument();
+
+  vi.mocked(pluginsApi.fetchPluginConversations).mockRejectedValue(new api.ApiRequestError("Forbidden", 403));
+  act(/** Revoke the extended overflow tail page. */ () => replica.commit({
+    conversations: {
+      [page1Key]: [inserted, ...all.slice(0, 50)],
+      [shiftedPage2Key]: all.slice(49, 100),
+      [tailPage3Key]: { zeroReadRevokedAt: 1 },
+    },
+  }));
+  await waitFor(/** Confirm withdrawn tail row is removed. */ () => expect(tailRow).not.toBeInTheDocument());
+  expect(await within(panel).findByRole("alert")).toHaveTextContent("Could not read the conversations.");
+});
+
 it.each(["viewer", "role", "allowed role", "list generation", "Zero revocation", "denied REST"])("clears a retained cursor tail after %s changes its authority", /** Clear rows when their authority changes. */ async (change) => {
   const first = Array.from({ length: 51 }, /** Build one conversation row. */ (_, index) => conversation(index + 1));
   const key = JSON.stringify(["benchmark-builder", undefined]);

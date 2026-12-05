@@ -20,7 +20,21 @@ def test_checkpoint_rejects_non_array_artifacts(artifacts: object) -> None:
 def test_checkpoint_accepts_omitted_and_ordered_artifacts() -> None:
     """A missing list stays optional and valid descriptors keep their order."""
     omitted = QaRuntimeEvent(event_id=uuid4(), kind="checkpoint")
-    files = [{"path": "native.jsonl"}, {"path": "atif.json"}]
+    files = [
+        {
+            "path": "native.jsonl",
+            "digest": "sha256:" + "a" * 64,
+            "format": "native",
+            "atif_status": "converted",
+            "size_bytes": 128,
+        },
+        {
+            "path": "native.jsonl.atif.json",
+            "digest": "sha256:" + "b" * 64,
+            "format": "atif",
+            "size_bytes": 256,
+        },
+    ]
     event = QaRuntimeEvent(
         event_id=uuid4(), kind="checkpoint", payload={"artifacts": files}
     )
