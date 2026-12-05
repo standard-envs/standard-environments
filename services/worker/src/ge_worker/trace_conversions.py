@@ -136,6 +136,8 @@ class TraceConversionActivities:
         """Claim uploaded trace groups and start idempotent conversion workflows."""
         pending: list[str] = []
         async with self.sessions() as db, db.begin():
+            # Review (PR 3497): keep NULL-deployment rows unclaimed when deps is None
+            # so an unconfigured worker does not steal and fail another's jobs.
             if self.deps is not None:
                 await db.execute(
                     sa.update(TraceGroup)
@@ -401,11 +403,12 @@ class TraceConversionActivities:
                         await remember_deleted_cas_roots(db, {old_manifest})
                 await notify_trace_folder(db, row.folder_id)
 
-        if exec_name:
-            await close_cloud_run(
-                deps.sessions,
-                deps.jobs,
-                trace_conversion_attempt_key(group_id),
-                exec_name,
-            )
+        # Always close metering even with an empty handle so a rejected :run attempt
+        # records NEVER_STARTED rather than staying open as running.
+        await close_cloud_run(
+            deps.sessions,
+            deps.jobs,
+            trace_conversion_attempt_key(group_id),
+            exec_name,
+        )
         await deps.named.delete_prefix(prefix)

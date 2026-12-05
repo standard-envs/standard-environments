@@ -711,12 +711,18 @@ async def test_finish_ignores_already_ready_row_and_retires_partial_digests() ->
             "ge_worker.trace_conversions.remember_deleted_cas_roots",
             new=AsyncMock(),
         ) as remember_roots,
-        patch("ge_worker.trace_conversions.close_cloud_run", new=AsyncMock()),
+        patch(
+            "ge_worker.trace_conversions.close_cloud_run", new=AsyncMock()
+        ) as close_meter,
     ):
         await activities.finish(str(GROUP_ID), Seen(state=ExecutionState.CANCELLED), "")
     assert ready_group.status == TraceGroupStatus.READY
     assert ready_group.failure is None
     remember_roots.assert_not_awaited()
+    # Even when launch never returned an execution handle, metering still closes.
+    close_meter.assert_awaited_once()
+    assert close_meter.await_args is not None
+    assert close_meter.await_args.args[3] == ""
 
     partial_digest = "sha256:" + "9" * 64
     failed_result = TraceConvertResult(
