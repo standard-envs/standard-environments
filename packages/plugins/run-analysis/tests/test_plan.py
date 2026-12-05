@@ -739,9 +739,16 @@ def test_a_setext_heading_is_refused_by_the_check_and_the_brief(monkeypatch):
         ra_plan.demoted(["Appendix", "========"])
 
 
-def test_indented_code_right_under_a_heading_is_code_a_rule_follows():
-    """An indented line straight after an ATX heading opens a code block, so the `---` below it is a rule."""
-    assert ra_plan.demoted(["## Example", "    code", "---"]) == ["### Example", "    code", "---"]
+@pytest.mark.parametrize(
+    ("lines", "demoted"),
+    [
+        (["## Example", "    code", "---"], ["### Example", "    code", "---"]),
+        (["---", "    code", "---"], ["---", "    code", "---"]),
+    ],
+)
+def test_indented_code_right_under_a_heading_or_rule_is_code_a_rule_follows(lines, demoted):
+    """An indented line straight after an ATX heading or a rule opens a code block, so the `---` below it is a rule."""
+    assert ra_plan.demoted(lines) == demoted
 
 
 def test_two_rules_in_a_row_are_kept_not_read_as_a_setext_heading():
@@ -787,6 +794,38 @@ def test_hash_text_or_an_indented_continuation_is_a_title_a_rule_underlines(line
     underline indented to a list item's text sits in the item, so `---` or `===` makes each a Setext heading."""
     with pytest.raises(ra_common.Fatal, match=f"'{title}' as a Setext heading"):
         ra_plan.demoted(lines)
+
+
+@pytest.mark.parametrize(
+    ("lines", "title"),
+    [
+        (["-   item", "", "    Nested", "    ---"], "Nested"),
+        (["- item", "", "    para", "    ---"], "para"),
+        (["- item text", "lazy line", "  ---"], "lazy line"),
+        (["- a", "  - b", "", "      Deep", "      ---"], "Deep"),
+        (["> Title", "> ---"], "> Title"),
+    ],
+)
+def test_a_setext_heading_inside_a_list_item_or_quote_is_refused(lines, title):
+    """Lines read inside the list item or quote that holds them are text there, though the same indent at the top
+    level would be code, so an underline in that item or quote makes each a Setext heading."""
+    with pytest.raises(ra_common.Fatal, match=f"{re.escape(repr(title))} as a Setext heading"):
+        ra_plan.demoted(lines)
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ["- An observation", "  continued here", "---"],
+        ["- item", "lazy", "---"],
+        ["- a", "  - b", "  ---"],
+        ["> quote", "---"],
+    ],
+)
+def test_a_rule_that_closes_a_list_item_or_quote_is_kept(lines):
+    """An underline is never a lazy line, so a `---` indented less than the item above it, or outside its quote,
+    closes that item or quote and is a rule."""
+    assert ra_plan.demoted(lines) == lines
 
 
 def test_a_heading_with_closing_hashes_holds_its_section(monkeypatch):

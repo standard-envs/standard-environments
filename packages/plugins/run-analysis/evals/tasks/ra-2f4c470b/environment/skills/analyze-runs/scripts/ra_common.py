@@ -127,8 +127,8 @@ INDENTED = re.compile(r"^(?: {4}| {0,3}\t)")
 SETEXT = re.compile(r"^ {0,3}(?:=+|-+)[ \t]*$")
 #: An ATX heading: up to three spaces in, one to six `#`s, then a space or the line's end.
 ATX_HEADING = re.compile(r"^ {0,3}#{1,6}(?:[ \t]|$)")
-#: A line that cannot be a Setext heading's text: blank, an ATX heading or a quote.
-NOT_TITLE = re.compile(rf"^[ \t]*$|{ATX_HEADING.pattern}|^ {{0,3}}>")
+#: A block quote's marker: up to three spaces in, `>`, then one optional space.
+QUOTE = re.compile(r"^ {0,3}> ?")
 #: A thematic break: up to three spaces in, then three or more of one of `-`, `*` or `_`, spaces between allowed.
 THEMATIC_BREAK = re.compile(r"^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$")
 #: A table's delimiter row: only pipes, dashes, colons and spaces, with at least one pipe and one dash.
@@ -153,48 +153,57 @@ def in_fence(lines: list[str]) -> list[bool]:
     return out
 
 
-def underlines_title(above: str, line: str) -> bool:
-    """Whether *line* underlines *above* as a Setext heading; a list item's text takes only an underline indented to
-    that text, as Markdown nests it in the item, and anything less indented is a thematic break."""
-    if NOT_TITLE.match(above) or THEMATIC_BREAK.match(above):
-        return False
-    above, line = above.expandtabs(4), line.expandtabs(4)
-    if not (item := LIST_ITEM.match(above)):
-        return bool(SETEXT.match(line))
-    marker, gap = item.groups()
-    text = above[item.end() :]
-    if len(gap) > 4 or NOT_TITLE.match(text) or THEMATIC_BREAK.match(text):
-        return False  # an item that is empty or opens with code, a heading, a quote or a rule has no text to underline
-    width = len(marker) + len(gap)
-    return not line[:width].strip() and bool(SETEXT.match(line[width:]))
-
-
 def refuse_setext(lines: list[str]) -> None:
-    """Refuse a Setext heading (a prose line over `=` or `-`), which the ATX section bounds here and in the brief would
-    miss; code (indented after a blank line, a heading or code) and a table's rows are never its text."""
+    """Refuse a Setext heading (paragraph text over `=` or `-` in the same list item or quote), which the ATX section
+    bounds here and in the brief would miss; code, a table's rows and a lazy line are never its text or underline."""
     # Review note (STA-372): a `---` inside a raw HTML block (`<div>` ... `</div>`) is refused too, though Markdown
     # keeps it as HTML. That refusal names the line and the fix. METHOD.md has no HTML, and honouring HTML blocks
     # would mean adding CommonMark's seven HTML start and end rules to a guard whose only job is refusing headings.
-    # Review note (STA-372, round 3): list items are not tracked past their first line. A `---` under an item's
-    # continuation line is refused, though Markdown ends the item there, and the refusal says to add a blank line;
-    # a Setext heading inside an item's own indented block reads as code. METHOD.md nests no heading in a list, and
-    # tracking list indentation would turn this guard into a CommonMark container parser.
-    code, table = in_fence(lines), [False] * len(lines)
+    boxes: list[int | None] = []  # the open list items (each its content's indent) and quotes (None), outermost first
+    fenced, starts = in_fence(lines), (THEMATIC_BREAK, LIST_ITEM, ATX_HEADING, FENCE, QUOTE)
+    para = table = piped = False  # the line above, in the innermost open box: paragraph text, a table row, text with |
     for at, line in enumerate(lines):
-        opens = not at or code[at - 1] or not lines[at - 1].strip() or ATX_HEADING.match(lines[at - 1])
-        if line.strip() and INDENTED.match(line) and opens:
-            code[at] = True
-        if at and TABLE_DELIMITER.match(line) and "|" in lines[at - 1]:
-            table[at - 1] = table[at] = True
-        elif at and table[at - 1] and line.strip():
-            table[at] = True
-    for at in range(1, len(lines)):
-        above = lines[at - 1]
-        if not (code[at] or code[at - 1] or table[at - 1]) and underlines_title(above, lines[at]):
+        if fenced[at]:
+            para = table = piped = False
+            continue
+        rest, held = line.expandtabs(4), 0
+        for width in boxes:
+            if width is None and (mark := QUOTE.match(rest)):
+                rest = rest[mark.end() :]
+            elif width is None or rest[:width].strip():
+                break
+            else:
+                rest = rest[width:]
+            held += 1
+        if held < len(boxes):
+            if para and rest.strip() and not any(block.match(rest) for block in starts):
+                table = piped = False
+                continue  # a lazy line: paragraph text that stays in the item or quote above, never an underline
+            del boxes[held:]
+            para = table = piped = False
+        elif para and SETEXT.match(rest):
             raise Fatal(
-                f"METHOD.md line {at + 1} underlines {above.strip()!r} as a Setext heading; write it as an ATX "
-                "`#` heading, or put a blank line above a `---` rule"
+                f"METHOD.md line {at + 1} underlines {lines[at - 1].strip()!r} as a Setext heading; write it as an "
+                "ATX `#` heading, or put a blank line above a `---` rule"
             )
+        while True:
+            item = LIST_ITEM.match(rest)
+            if mark := QUOTE.match(rest):
+                boxes.append(None)
+                rest = rest[mark.end() :]
+            elif item and not THEMATIC_BREAK.match(rest) and (rest[item.end() :].strip() or not para):
+                marker, gap = item.groups()
+                width = len(marker) + (len(gap) if len(gap) <= 4 and rest[item.end() :].strip() else 1)
+                boxes.append(width)  # an empty item, or one opening with indented code, holds its marker + 1 columns
+                rest = rest[width:]
+            else:
+                break
+            para = table = piped = False
+        blank = not rest.strip()
+        code = not (blank or para) and bool(INDENTED.match(rest))
+        table = not blank and (table or piped and bool(TABLE_DELIMITER.match(rest)))
+        para = not (blank or code or table or ATX_HEADING.match(rest) or THEMATIC_BREAK.match(rest))
+        piped = para and "|" in rest
 
 
 def method_section(text: str, heading: str | None) -> tuple[int, str]:
