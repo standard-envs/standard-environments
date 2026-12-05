@@ -19,3 +19,59 @@
   status: pass
   method: "Read Zero reads section against ready member fork query, viewer filtering and existing REST fallback."
   details: "Documented backend-only stored member fork facts; pages unchanged until consumer PR."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/agent4"
+  at: "2026-12-05T15:32:29.553447Z"
+  kind: reread
+  status: pass
+  method: "Read Stored documents, Implemented boundary, and Conversation and evidence respectively against db/tables/__init__.py's diff; it only exports the three new member-fork ORM classes, no existing table export removed or changed."
+  details: "No document, submission or Task QA contract changed; shared table registry additions only."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-12-05T15:32:29.553447Z"
+  kind: reread
+  status: pass
+  method: "Read Stored documents, Implemented boundary, and Conversation and evidence respectively against db/tables/__init__.py's diff; it only exports the three new member-fork ORM classes, no existing table export removed or changed."
+  details: "No document, submission or Task QA contract changed; shared table registry additions only."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/agent4"
+  at: "2026-12-05T15:32:29.553447Z"
+  kind: reread
+  status: pass
+  method: "Read Stored documents, Implemented boundary, and Conversation and evidence respectively against db/tables/__init__.py's diff; it only exports the three new member-fork ORM classes, no existing table export removed or changed."
+  details: "No document, submission or Task QA contract changed; shared table registry additions only."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-12-05T15:32:32.811664Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for member fork facts, origin, behind-fork and references to the edited Zero/custom benchmark notes; no campaign, Analyze board, builder or research implementation changed. Did not reread those notes."
+  details: "Only the dependency notes describe the new backend-only member facts; consumers unchanged."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/agent4"
+  at: "2026-12-05T15:32:32.811664Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for member fork facts, origin, behind-fork and references to the edited Zero/custom benchmark notes; no campaign, Analyze board, builder or research implementation changed. Did not reread those notes."
+  details: "Only the dependency notes describe the new backend-only member facts; consumers unchanged."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/agent4"
+  at: "2026-12-05T15:32:32.811664Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for member fork facts, origin, behind-fork and references to the edited Zero/custom benchmark notes; no campaign, Analyze board, builder or research implementation changed. Did not reread those notes."
+  details: "Only the dependency notes describe the new backend-only member facts; consumers unchanged."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/agent4"
+  at: "2026-12-05T15:32:32.811664Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for member fork facts, origin, behind-fork and references to the edited Zero/custom benchmark notes; no campaign, Analyze board, builder or research implementation changed. Did not reread those notes."
+  details: "Only the dependency notes describe the new backend-only member facts; consumers unchanged."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/agent4"
+  at: "2026-12-05T15:32:32.811664Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for member fork facts, origin, behind-fork and references to the edited Zero/custom benchmark notes; no campaign, Analyze board, builder or research implementation changed. Did not reread those notes."
+  details: "Only the dependency notes describe the new backend-only member facts; consumers unchanged."
