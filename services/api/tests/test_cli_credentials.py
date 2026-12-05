@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -101,6 +102,18 @@ def test_every_credential_failure_a_submission_can_hit_is_caught() -> None:
     assert all(issubclass(error, Exception) for error in CREDENTIAL_ERRORS)
 
 
+STORED_ARCHIVE = "sha256:" + "b" * 64  # ingest always writes a version's archive
+
+
+@pytest.fixture(autouse=True)
+def _stored_bundle_reads_nothing(monkeypatch) -> None:
+    """Stub the stored-bundle reads: these tests check what the submit receives."""
+    monkeypatch.setattr(api_cli, "read_task_continuation", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        api_cli, "resolve_sandbox", AsyncMock(return_value=("docker", {}))
+    )
+
+
 async def test_job_submit_uses_the_configured_estimate_inputs(
     monkeypatch, capsys
 ) -> None:
@@ -123,7 +136,7 @@ async def test_job_submit_uses_the_configured_estimate_inputs(
                 qualified_name="acme/widget",
                 version="1",
                 digest="sha256:" + "a" * 64,
-                archive_digest=None,  # no stored bundle: nothing to freeze (PR 345)
+                archive_digest=STORED_ARCHIVE,
             )
 
         async def rollback(self):  # pragma: no cover - refusal-only path
@@ -185,7 +198,7 @@ async def test_job_submit_freezes_harness_versions_like_the_api(
                 qualified_name="acme/widget",
                 version="1",
                 digest="sha256:" + "a" * 64,
-                archive_digest=None,
+                archive_digest=STORED_ARCHIVE,
             )
 
     @asynccontextmanager
@@ -254,7 +267,7 @@ async def test_job_submit_passes_on_the_level_it_is_given(
                 qualified_name="acme/widget",
                 version="1",
                 digest="sha256:" + "a" * 64,
-                archive_digest=None,
+                archive_digest=STORED_ARCHIVE,
             )
 
     @asynccontextmanager
@@ -466,7 +479,7 @@ async def test_job_submit_freezes_the_named_skill_overlay(monkeypatch) -> None:
                 qualified_name="acme/widget",
                 version="1",
                 digest="sha256:" + "a" * 64,
-                archive_digest=None,
+                archive_digest=STORED_ARCHIVE,
             )
 
     @asynccontextmanager
