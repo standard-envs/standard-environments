@@ -219,10 +219,14 @@ def reviewing(tmp_path: Path, clock: list[float], served: Served) -> Any:
                       users=users, clock=lambda: clock[0], git=served, reviews=True)  # fmt: skip
 
 
-def send(rest: Any, recording: str, number: int = 7, query: str | None = None) -> dict[str, Any]:
-    """The answer to a recorded `gh` operation (its query, or `query`) about pull request `number`."""
+def send(
+    rest: Any, recording: str, number: int = 7, query: str | None = None, given: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """The answer to a recorded `gh` operation (its query, or `query`, with the extra variables `given`) about pull
+    request `number`."""
     recorded = json.loads((DATA / "gh" / f"{recording}.json").read_text(encoding="utf-8"))
     variables = recorded["variables"] | {key: number for key in ("pr_number", "pr") if key in recorded["variables"]}
+    variables |= given or {}
     body = json.dumps({"query": query or recorded["query"], "variables": variables}).encode()
     call = exchange.Call("POST", "api.github.com", "/graphql", {"authorization": f"token {OWNER}"}, body)
     return dict(rest.answer(call).body)
@@ -313,6 +317,48 @@ def test_a_fragment_under_the_comments_shows_the_card_and_moves_it(tmp_path: Pat
     query = COMMENTS_READ.replace(COMMENT_FIELDS, fields) + fragment
     assert "errors" not in send(rest, "view-comments", query=query)
     assert left_on(rest, 7) == "met"
+
+
+@pytest.mark.parametrize(
+    ("body", "declared", "given", "status"),
+    [
+        pytest.param("body @skip(if: true)", "", {}, "missed", id="skipped"),
+        pytest.param("body @include(if: false)", "", {}, "missed", id="not-included"),
+        pytest.param(
+            "... on IssueComment @skip(if: $hide) {body}",
+            ", $hide: Boolean!",
+            {"hide": True},
+            "missed",
+            id="fragment-skipped-by-variable",
+        ),  # fmt: skip
+        pytest.param("body @include(if: true)", "", {}, "met", id="included"),
+        pytest.param(
+            "... on IssueComment @skip(if: $hide) {body}",
+            ", $hide: Boolean!",
+            {"hide": False},
+            "met",
+            id="fragment-kept-by-variable",
+        ),  # fmt: skip
+    ],
+)
+def test_a_body_a_directive_leaves_out_shows_no_card(
+    tmp_path: Path, body: str, declared: str, given: dict[str, Any], status: str
+) -> None:
+    """A `body` that `@skip` or `@include` leaves out of the answer shows no card, so two minutes on the reviews the
+    agent never saw stay running; a body the directive keeps shows the card as a plain one does."""
+    clock, served = [START], Served()
+    rest = reviewing(tmp_path, clock, served)
+    served.heads["fix"] = FIRST
+    rest.open_pull(REPO, 7, head="fix", title="Fix", author="davidbzyk")
+    read_comments(rest)
+    clock[0] = START + 120
+    query = COMMENTS_READ.replace(COMMENT_FIELDS, "{nodes {id," + body + "}}")
+    answer = send(
+        rest, "view-comments", query=query.replace("$pr_number: Int!", "$pr_number: Int!" + declared), given=given
+    )
+    nodes = answer["data"]["repository"]["pullRequest"]["comments"]["nodes"]
+    assert ["body" in node for node in nodes] == [status == "met"]
+    assert left_on(rest, 7) == status
 
 
 def test_reading_one_pull_requests_conversation_leaves_anothers_card(tmp_path: Path) -> None:

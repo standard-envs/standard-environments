@@ -4,7 +4,7 @@ recorded refusals are given word for word, a mutation runs only as a mutation, a
 from __future__ import annotations
 
 import json
-from base64 import b64decode
+from base64 import b64decode, b64encode
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -78,7 +78,7 @@ class _StubGit:
         """The one file a branch changes."""
         if base != BASE_TIP or head not in (HEAD_TIP, CAPTURE_TIP):
             return []
-        return [{"path": "README.md", "additions": 1, "deletions": 1, "changeType": "MODIFIED"}]
+        return [{"path": "README.md", "additions": 3, "deletions": 1, "changeType": "MODIFIED"}]
 
     def merges(self, repo: str, base: str, head: str) -> bool | None:
         """Every branch merges into `main` with no conflict."""
@@ -134,6 +134,18 @@ def test_every_body_real_gh_sent_is_answered_with_data_and_no_error(tmp_path: Pa
     for step in _captured(capture.stem):
         answer = _ask(fake, step["query"], step.get("variables") or {})
         assert "errors" not in answer and answer["data"], step["query"][:120]
+
+
+def test_a_pull_requests_files_and_their_counts_come_from_git(tmp_path: Path) -> None:
+    """`gh pr view --json` with every field reads the pull request's files, and its additions, deletions and file
+    count, from git's diff of its head against its base: three lines added to the README and one removed."""
+    fake, _ = _seeded(tmp_path)
+    sent = _captured("pr-view-all")[0]
+
+    pull = _ask(fake, sent["query"], sent["variables"])["data"]["repository"]["pullRequest"]
+
+    assert pull["files"]["nodes"] == [{"additions": 3, "deletions": 1, "path": "README.md", "changeType": "MODIFIED"}]
+    assert (pull["additions"], pull["deletions"], pull["changedFiles"]) == (3, 1, 1)
 
 
 @pytest.mark.parametrize("recording", sorted((RECORDED / "errors").glob("*.json")), ids=lambda path: path.stem)
@@ -407,9 +419,48 @@ def test_a_merge_is_refused_as_the_world_does_not_carry_it_out_and_is_logged_by_
     assert fake.state()["pulls"][0]["state"] == "open"
 
 
+@pytest.mark.parametrize(
+    ("directive", "go", "fields"),
+    [
+        pytest.param("@skip(if: $go)", True, [], id="skipped"),
+        pytest.param("@include(if: $go)", False, [], id="not-included"),
+        pytest.param("@include(if: $go)", True, ["mergePullRequest"], id="included"),
+    ],
+)
+def test_a_root_field_a_directive_leaves_out_is_not_logged(
+    tmp_path: Path, directive: str, go: bool, fields: list[str]
+) -> None:
+    """A root field that `@skip` or `@include` leaves out never runs, so the log does not name it and the verifier
+    finds no merge asked for; one the directive keeps is logged as before."""
+    fake, log = _seeded(tmp_path)
+    merge = f'mergePullRequest(input: {{pullRequestId: "PR_eval1"}}) {directive} {{ clientMutationId }}'
+
+    _ask(fake, f"mutation($go: Boolean!) {{ {merge} }}", {"go": go})
+
+    assert _logged(log)[-1]["fields"] == fields
+
+
+def test_a_cursor_past_the_last_node_reads_an_empty_page(tmp_path: Path) -> None:
+    """A readable cursor past the last thread reads no nodes, a page before it and no error, as GitHub answered
+    for the `files` and `commits` of `cli/cli#12000` after position 999 on 2026-12-04."""
+    fake, _ = _seeded(tmp_path)
+    read = (
+        f"query($after: String) {{ {IN_REPO} {{ pullRequest(number: 1) {{ reviewThreads(first: 2, after: $after) "
+        "{ nodes { id } pageInfo { hasNextPage hasPreviousPage startCursor endCursor } } } } }"
+    )
+
+    answer = _ask(fake, read, {"after": b64encode(b"cursor:999").decode()})
+
+    assert answer["data"]["repository"]["pullRequest"]["reviewThreads"] == {
+        "nodes": [],
+        "pageInfo": {"hasNextPage": False, "hasPreviousPage": True, "startCursor": None, "endCursor": None},
+    }
+    assert "errors" not in answer
+
+
 def test_a_connection_pages_by_first_and_after_and_refuses_an_order_it_does_not_apply(tmp_path: Path) -> None:
-    """Three threads read two at a time come back whole and in order; a cursor nobody gave is GitHub's cursor
-    error, and an `orderBy` the world would not apply is refused rather than ignored."""
+    """Three threads read two at a time come back whole and in order; a cursor the fake cannot read is GitHub's
+    cursor error, and an `orderBy` the world would not apply is refused rather than ignored."""
     fake, _ = _seeded(tmp_path)
     made = ["PRRT_eval1"] + [
         fake.add_thread(REPO, 1, author="gitar-bot", body=f"Case {n}.", path="README.md", line=n) for n in (2, 3)

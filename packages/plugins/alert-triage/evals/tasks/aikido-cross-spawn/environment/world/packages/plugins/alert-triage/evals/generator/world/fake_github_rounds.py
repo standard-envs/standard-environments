@@ -77,7 +77,10 @@ def cursor(at: int) -> str:
 
 
 def _position(cursor: str) -> int:
-    """Where a cursor this fake gave points, counted from one."""
+    """Where a `cursor:<n>` cursor points, counted from one; any other is GitHub's cursor error."""
+    # Review (bot, 2026-12-04), not changed: a readable cursor past the last node is not refused. GitHub answered the
+    # `files` and `commits` of cli/cli#12000 after position 999 with an empty page and no error on 2026-12-04, and
+    # `page` answers the same (`test_a_cursor_past_the_last_node_reads_an_empty_page`).
     try:
         kind, _, at = b64decode(cursor, validate=True).decode().partition(":")
         if kind == "cursor" and at.isdigit():

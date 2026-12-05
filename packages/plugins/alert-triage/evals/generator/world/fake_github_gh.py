@@ -18,16 +18,20 @@ from graphql import (
     FragmentDefinitionNode,
     FragmentSpreadNode,
     GraphQLError,
+    GraphQLIncludeDirective,
     GraphQLResolveInfo,
     GraphQLSchema,
+    GraphQLSkipDirective,
     GraphQLSyntaxError,
     InlineFragmentNode,
     Node,
     OperationDefinitionNode,
+    SelectionNode,
     SelectionSetNode,
     Visitor,
     build_schema,
     execute_sync,
+    get_directive_values,
     get_named_type,
     is_list_type,
     is_non_null_type,
@@ -36,7 +40,7 @@ from graphql import (
     validate,
     visit,
 )
-from graphql.execution.values import get_variable_values
+from graphql.execution.values import VariableValues, get_variable_values
 
 #: What the plugin's sign-in asks for and no more (`intake/github_sign_in.py` refuses a `workflow` grant).
 # Review (bot, 2026-11-14), not changed: not read from the plugin. A fake imports none of the code it
@@ -112,16 +116,28 @@ def new_pull(
     }
 
 
-def _fields(selections: SelectionSetNode | None, fragments: Mapping[str, FragmentDefinitionNode]) -> list[FieldNode]:
-    """The fields a selection set picks, through its inline fragments and fragment spreads."""
+def _kept(selection: SelectionNode, variables: VariableValues) -> bool:
+    """Whether `@skip` and `@include` leave a selection in the answer, as execution decides with `variables`."""
+    skip = get_directive_values(GraphQLSkipDirective, selection, variables)
+    include = get_directive_values(GraphQLIncludeDirective, selection, variables)
+    return not (skip and skip["if"]) and not (include and not include["if"])
+
+
+def _fields(
+    selections: SelectionSetNode | None, fragments: Mapping[str, FragmentDefinitionNode], variables: VariableValues
+) -> list[FieldNode]:
+    """The fields a selection set picks, through its inline fragments and fragment spreads, leaving out what `@skip`
+    or `@include` drops."""
     found: list[FieldNode] = []
     for selection in selections.selections if selections else ():
+        if not _kept(selection, variables):
+            continue
         if isinstance(selection, FieldNode):
             found.append(selection)
         elif isinstance(selection, InlineFragmentNode):
-            found += _fields(selection.selection_set, fragments)
+            found += _fields(selection.selection_set, fragments, variables)
         elif isinstance(selection, FragmentSpreadNode) and selection.name.value in fragments:
-            found += _fields(fragments[selection.name.value].selection_set, fragments)
+            found += _fields(fragments[selection.name.value].selection_set, fragments, variables)
     return found
 
 
@@ -129,7 +145,7 @@ def _reaches(info: GraphQLResolveInfo, *names: str) -> bool:
     """Whether the field being resolved selects the field at the end of `names`, through any fragment."""
     nodes = list(info.field_nodes)
     for name in names:
-        nodes = [field for node in nodes for field in _fields(node.selection_set, info.fragments)]
+        nodes = [field for node in nodes for field in _fields(node.selection_set, info.fragments, info.variable_values)]
         nodes = [field for field in nodes if field.name.value == name]
     return bool(nodes)
 
@@ -294,10 +310,11 @@ class Gh:
         kind, errors, ready = self._prepare(query, variables, name)
         if ready is None:
             return entry | {"refused": kind}, Answer(200, {"errors": errors})
-        document, operation = ready
+        document, operation, coerced = ready
         root = _fields(
             operation.selection_set,
             {d.name.value: d for d in document.definitions if isinstance(d, FragmentDefinitionNode)},
+            coerced,
         )
         entry |= {"operation": operation.name.value if operation.name else "", "fields": [f.name.value for f in root]}
         roots = {"query": self._query_root(), "mutation": self._mutation_root()}
@@ -321,7 +338,7 @@ class Gh:
 
     def _prepare(
         self, query: Any, variables: Any, name: Any
-    ) -> tuple[str, list[dict[str, Any]], tuple[DocumentNode, OperationDefinitionNode] | None]:
+    ) -> tuple[str, list[dict[str, Any]], tuple[DocumentNode, OperationDefinitionNode, VariableValues] | None]:
         """Read, validate and pick the document's operation, and check its variables, as GitHub does before running
         anything; the refusal's kind and errors when one of them fails."""
         if not isinstance(query, str) or not isinstance(variables, dict | None) or not isinstance(name, str | None):
@@ -342,12 +359,16 @@ class Gh:
         if name is None and len(operations) > 1:
             return "OPERATION", [{"message": "An operation name is required"}], None  # errors/unnamed-of-several.json
         operation = named[0] if named else operations[0]
-        problems = self._variables(operation, variables or {})
-        return ("BAD_VARIABLE", problems, None) if problems else ("", [], (document, operation))
+        coerced = self._variables(operation, variables or {})
+        return (
+            ("BAD_VARIABLE", coerced, None) if isinstance(coerced, list) else ("", [], (document, operation, coerced))
+        )
 
-    def _variables(self, operation: OperationDefinitionNode, given: Mapping[str, Any]) -> list[dict[str, Any]]:
-        """The operation's variables that cannot be used: a required one missing or null in GitHub's recorded words
-        (`tests/data/gh/errors/missing-variable.json`), any other in graphql-core's."""
+    def _variables(
+        self, operation: OperationDefinitionNode, given: Mapping[str, Any]
+    ) -> list[dict[str, Any]] | VariableValues:
+        """The operation's variables coerced, or those that cannot be used: a required one missing or null in GitHub's
+        recorded words (`tests/data/gh/errors/missing-variable.json`), any other in graphql-core's."""
         missing = []
         for definition in operation.variable_definitions or ():
             name, kind = definition.variable.name.value, type_from_ast(schema(), definition.type)
@@ -376,7 +397,11 @@ class Gh:
         if missing:
             return missing
         coerced = get_variable_values(schema(), operation.variable_definitions or (), dict(given))
-        return [{"message": error.message, **_located(error)} for error in coerced] if isinstance(coerced, list) else []
+        return (
+            [{"message": error.message, **_located(error)} for error in coerced]
+            if isinstance(coerced, list)
+            else coerced
+        )
 
     @staticmethod
     def _said_error(error: GraphQLError) -> dict[str, Any]:
