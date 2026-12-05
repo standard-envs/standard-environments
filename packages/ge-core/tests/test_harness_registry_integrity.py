@@ -30,6 +30,28 @@ from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
 from ge_core.ports.gateway_route import GatewayProtocol
 
+# Pre-load Harbor's LiteLLM module at collection so the one-time import is not
+# charged to the first registry discovery test; skip in spawned lock-holder workers.
+if multiprocessing.current_process().name == "MainProcess":
+    with local_litellm_model_cost_map():
+        import harbor.llms.litellm_config as _harbor_litellm_config  # noqa: F401
+
+
+@pytest.fixture(scope="module")
+def discovered_registry() -> dict[str, object]:
+    """Discover the unchanged installed Harbor registry once for read-only callers."""
+    return discover_harness_registry(generated_at=datetime(2026, 9, 2, 12, tzinfo=UTC))
+
+
+def _snapshot_at(base: dict[str, object], generated_at: datetime) -> dict[str, object]:
+    """Return a mutable copy of *base* stamped at *generated_at* with a valid digest."""
+    copy = deepcopy(base)
+    copy["generated_at"] = (
+        generated_at.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    )
+    copy["digest"] = harness_registry._snapshot_digest(copy)
+    return copy
+
 
 @pytest.fixture
 def fresh_registry_time(monkeypatch: pytest.MonkeyPatch) -> datetime:
@@ -52,12 +74,10 @@ def _hold_registry_refresh_lock(
 
 
 def test_refresh_rebuilds_snapshot_when_retained_payload_does_not_match_digest(
-    tmp_path: Path,
+    tmp_path: Path, discovered_registry: dict[str, object]
 ) -> None:
     path = tmp_path / "harnesses.json"
-    snapshot = discover_harness_registry(
-        generated_at=datetime(2026, 8, 29, 12, tzinfo=UTC)
-    )
+    snapshot = _snapshot_at(discovered_registry, datetime(2026, 8, 29, 12, tzinfo=UTC))
     snapshot["harnesses"][0]["name"] = "tampered"
     write_harness_registry(path, snapshot)
 
@@ -69,11 +89,13 @@ def test_refresh_rebuilds_snapshot_when_retained_payload_does_not_match_digest(
 
 
 def test_refresh_rebuilds_v3_snapshot_before_gateway_preflight_reuses_it(
-    tmp_path: Path, fresh_registry_time: datetime
+    tmp_path: Path,
+    fresh_registry_time: datetime,
+    discovered_registry: dict[str, object],
 ) -> None:
     path = tmp_path / "harnesses.json"
     now = fresh_registry_time
-    snapshot = discover_harness_registry(generated_at=now)
+    snapshot = _snapshot_at(discovered_registry, now)
     snapshot["schema_version"] = 3
     for row in snapshot["harnesses"]:
         row.pop("gateway_blocker")
@@ -110,11 +132,11 @@ def test_refresh_rebuilds_when_retained_json_is_not_an_object(
 
 
 def test_refresh_rebuilds_when_retained_freshness_timestamp_is_tampered(
-    tmp_path: Path,
+    tmp_path: Path, discovered_registry: dict[str, object]
 ) -> None:
     path = tmp_path / "harnesses.json"
     now = datetime(2026, 8, 29, 12, tzinfo=UTC)
-    snapshot = discover_harness_registry(generated_at=now - timedelta(days=2))
+    snapshot = _snapshot_at(discovered_registry, now - timedelta(days=2))
     snapshot["generated_at"] = now.isoformat().replace("+00:00", "Z")
     write_harness_registry(path, snapshot)
 
@@ -124,11 +146,13 @@ def test_refresh_rebuilds_when_retained_freshness_timestamp_is_tampered(
 
 
 def test_concurrent_non_force_refresh_reuses_the_waited_for_snapshot(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    discovered_registry: dict[str, object],
 ) -> None:
     path = tmp_path / "harnesses.json"
     now = datetime(2026, 8, 29, 13, tzinfo=UTC)
-    discovered = discover_harness_registry(generated_at=now)
+    discovered = _snapshot_at(discovered_registry, now)
     first_entered = threading.Event()
     release_first = threading.Event()
     calls: list[int] = []
@@ -190,11 +214,13 @@ def test_concurrent_non_force_refresh_reuses_the_waited_for_snapshot(
 
 
 def test_refresh_waits_for_another_process_holding_the_snapshot_lock(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    discovered_registry: dict[str, object],
 ) -> None:
     path = tmp_path / "harnesses.json"
     now = datetime(2026, 8, 29, 13, tzinfo=UTC)
-    discovered = discover_harness_registry(generated_at=now)
+    discovered = _snapshot_at(discovered_registry, now)
 
     def discovery_must_not_run(
         *, generated_at: datetime | None = None
@@ -246,13 +272,15 @@ def test_refresh_waits_for_another_process_holding_the_snapshot_lock(
 
 
 def test_failed_refresh_does_not_overwrite_a_newer_successful_snapshot(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    discovered_registry: dict[str, object],
 ) -> None:
     path = tmp_path / "harnesses.json"
     now = datetime(2026, 8, 29, 13, tzinfo=UTC)
-    retained = discover_harness_registry(generated_at=now - timedelta(days=2))
+    retained = _snapshot_at(discovered_registry, now - timedelta(days=2))
     write_harness_registry(path, retained)
-    newer = discover_harness_registry(generated_at=now)
+    newer = _snapshot_at(discovered_registry, now)
 
     @contextmanager
     def newer_refresh_completes_before_lock_acquisition(
@@ -431,10 +459,12 @@ def test_run_sampling_fields_change_a_direct_agents_source_identity() -> None:
 
 
 def test_direct_admission_plan_uses_the_local_litellm_import_map(
-    monkeypatch: pytest.MonkeyPatch, fresh_registry_time: datetime
+    monkeypatch: pytest.MonkeyPatch,
+    fresh_registry_time: datetime,
+    discovered_registry: dict[str, object],
 ) -> None:
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "false")
-    snapshot = discover_harness_registry(generated_at=fresh_registry_time)
+    snapshot = _snapshot_at(discovered_registry, fresh_registry_time)
     view = HarnessRegistryView.from_snapshot(snapshot)
     original_loader = harness_registry.load_custom_agent_class
 
@@ -449,10 +479,10 @@ def test_direct_admission_plan_uses_the_local_litellm_import_map(
     assert os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] == "false"
 
 
-def test_discovery_retains_route_mechanism_separately_from_credential_channel() -> None:
-    snapshot = discover_harness_registry(
-        generated_at=datetime(2026, 8, 29, 12, tzinfo=UTC)
-    )
+def test_discovery_retains_route_mechanism_separately_from_credential_channel(
+    discovered_registry: dict[str, object],
+) -> None:
+    snapshot = discovered_registry
     by_name = {row["name"]: row for row in snapshot["harnesses"]}
 
     assert by_name["nop"]["classification"] == "credentialless"
@@ -468,10 +498,10 @@ def test_discovery_retains_route_mechanism_separately_from_credential_channel() 
     assert by_name["computer-1"]["routing_mechanism"] == "resolved_model_connection"
 
 
-def test_discovery_retains_source_protocol_but_not_an_unrun_smoke() -> None:
-    snapshot = discover_harness_registry(
-        generated_at=datetime(2026, 8, 29, 12, tzinfo=UTC)
-    )
+def test_discovery_retains_source_protocol_but_not_an_unrun_smoke(
+    discovered_registry: dict[str, object],
+) -> None:
+    snapshot = discovered_registry
     by_name = {row["name"]: row for row in snapshot["harnesses"]}
 
     assert by_name["goose"]["gateway_protocol"] == "openai_compatible"
@@ -484,15 +514,15 @@ _LING = "openrouter/inclusionai/ling-3.0-flash-fin:free"
 _NOT_EXTERNAL_CLIS = {"oracle", "nop", "terminus-2", "computer-1", "dspy-rlm"}
 
 
-def test_every_external_cli_has_exactly_one_gateway_verdict() -> None:
+def test_every_external_cli_has_exactly_one_gateway_verdict(
+    discovered_registry: dict[str, object],
+) -> None:
     """Source-proven route or one precise blocker, never neither nor both."""
     from harbor.agents.factory import AgentFactory
 
     from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
 
-    snapshot = discover_harness_registry(
-        generated_at=datetime(2026, 9, 2, 12, tzinfo=UTC)
-    )
+    snapshot = discovered_registry
     external = [row for row in snapshot["harnesses"] if row["external_cli"]]
 
     builtins = {name.value for name in AgentFactory._AGENT_MAP}
@@ -574,8 +604,9 @@ def test_codex_leaves_the_gateway_workflow_if_its_provider_turns_openai(
 
 def test_codex_enters_the_gateway_workflow_on_the_forked_pin(
     fresh_registry_time: datetime,
+    discovered_registry: dict[str, object],
 ) -> None:
-    snapshot = discover_harness_registry(generated_at=fresh_registry_time)
+    snapshot = _snapshot_at(discovered_registry, fresh_registry_time)
     view = HarnessRegistryView.from_snapshot(snapshot)
     codex = view.row_for("codex")
 
@@ -611,9 +642,10 @@ def test_registry_rows_carry_each_harness_delivery_channel(
     harbor_model: str,
     kwargs_keys: set[str],
     fresh_registry_time: datetime,
+    discovered_registry: dict[str, object],
 ) -> None:
     view = HarnessRegistryView.from_snapshot(
-        discover_harness_registry(generated_at=fresh_registry_time)
+        _snapshot_at(discovered_registry, fresh_registry_time)
     )
     plan = view.gateway_smoke_plan(harness, _LING)
     channel = plan.delivery()
@@ -632,9 +664,10 @@ def test_registry_rows_carry_each_harness_delivery_channel(
 
 def test_mixed_delivery_channels_cannot_share_one_gateway_job(
     fresh_registry_time: datetime,
+    discovered_registry: dict[str, object],
 ) -> None:
     view = HarnessRegistryView.from_snapshot(
-        discover_harness_registry(generated_at=fresh_registry_time)
+        _snapshot_at(discovered_registry, fresh_registry_time)
     )
     with pytest.raises(ValueError, match="one delivery channel"):
         # The operator seam plans one harness; the ordered-run seam is the
@@ -1003,8 +1036,10 @@ def test_a_newer_proof_from_another_pin_wins_over_an_older_seed_proof(
 @pytest.mark.parametrize(
     "name", ["hermes", "kimi-cli", "cline-cli", "terminus-2", "computer-1", "dspy-rlm"]
 )
-def test_scoped_routes_bootstrap_but_require_runtime_proof(name, fresh_registry_time):
-    snapshot = discover_harness_registry(generated_at=fresh_registry_time)
+def test_scoped_routes_bootstrap_but_require_runtime_proof(
+    name, fresh_registry_time, discovered_registry: dict[str, object]
+):
+    snapshot = _snapshot_at(discovered_registry, fresh_registry_time)
     view = HarnessRegistryView.from_snapshot(snapshot)
     plan = view.gateway_smoke_plan(name, _LING)
     assert plan.harbor_model == f"openai/{_LING}"
@@ -1079,8 +1114,12 @@ def test_litellm_scoped_resolver_is_required(harness: str) -> None:
     )
 
 
-def test_copilot_gateway_preserves_namespaced_model_and_scoped_credentials() -> None:
-    view = HarnessRegistryView.from_snapshot(discover_harness_registry())
+def test_copilot_gateway_preserves_namespaced_model_and_scoped_credentials(
+    discovered_registry: dict[str, object],
+) -> None:
+    view = HarnessRegistryView.from_snapshot(
+        _snapshot_at(discovered_registry, datetime.now(UTC))
+    )
     plan = view.gateway_smoke_plan("copilot-cli", _LING)
     assert plan.harbor_model == f"openai/{_LING}"
     delivery = plan.delivery()
@@ -1099,7 +1138,9 @@ def test_copilot_gateway_preserves_namespaced_model_and_scoped_credentials() -> 
 
 
 def test_a_schema_six_snapshot_is_rebuilt_so_inherited_self_hosted_proofs_apply(
-    tmp_path: Path, fresh_registry_time: datetime
+    tmp_path: Path,
+    fresh_registry_time: datetime,
+    discovered_registry: dict[str, object],
 ) -> None:
     """PR 398 review: a fresh v6 snapshot must not outlive the derivation change."""
     path = tmp_path / "harnesses.json"
@@ -1110,7 +1151,7 @@ def test_a_schema_six_snapshot_is_rebuilt_so_inherited_self_hosted_proofs_apply(
     )
     ledger_digest = json.loads(proof_path.read_text(encoding="utf-8"))["digest"]
     now = fresh_registry_time
-    snapshot = discover_harness_registry(generated_at=now)
+    snapshot = _snapshot_at(discovered_registry, now)
     snapshot["schema_version"] = 6
     snapshot["smoke_proofs_digest"] = ledger_digest
     for row in snapshot["harnesses"]:
@@ -1144,8 +1185,16 @@ def _proven_rows(path: Path) -> dict[str, str | None]:
     }
 
 
+@pytest.fixture(scope="module")
+def git_proven_rows(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str | None]:
+    """Committed-seed proven rows from the unchanged git install, computed once."""
+    return _proven_rows(tmp_path_factory.mktemp("git_registry") / "harnesses.json")
+
+
 def test_a_wheel_install_at_the_pin_admits_what_the_git_install_admits(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    git_proven_rows: dict[str, str | None],
 ) -> None:
     """R1: the committed proofs hold for the pinned commit however it was installed."""
     from harbor_wheel_fakes import (
@@ -1157,18 +1206,19 @@ def test_a_wheel_install_at_the_pin_admits_what_the_git_install_admits(
 
     from ge_core.harbor.pin import harbor_pin
 
-    from_git = _proven_rows(tmp_path / "git" / "harnesses.json")
-    assert from_git, "the committed seed admits nothing at this pin"
+    assert git_proven_rows, "the committed seed admits nothing at this pin"
 
     wheel = staged_wheel(tmp_path)
     install_harbor(monkeypatch, archive_record(wheel))
     keep_manifest(monkeypatch, tmp_path, str(harbor_pin().commit), [wheel])
 
-    assert _proven_rows(tmp_path / "wheel" / "harnesses.json") == from_git
+    assert _proven_rows(tmp_path / "wheel" / "harnesses.json") == git_proven_rows
 
 
 def test_an_unproven_wheel_install_still_admits_the_committed_proofs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    git_proven_rows: dict[str, str | None],
 ) -> None:
     """R2 since 2026-09-30: admission no longer depends on the installed commit."""
     from harbor_wheel_fakes import (
@@ -1178,12 +1228,11 @@ def test_an_unproven_wheel_install_still_admits_the_committed_proofs(
         staged_wheel,
     )
 
-    from_git = _proven_rows(tmp_path / "git" / "harnesses.json")
     install_harbor(monkeypatch, archive_record(staged_wheel(tmp_path)))
     no_manifest(monkeypatch, tmp_path)
 
-    assert from_git
-    assert _proven_rows(tmp_path / "wheel" / "harnesses.json") == from_git
+    assert git_proven_rows
+    assert _proven_rows(tmp_path / "wheel" / "harnesses.json") == git_proven_rows
 
 
 def test_a_proven_wheel_install_passes_the_direct_port_source_check(

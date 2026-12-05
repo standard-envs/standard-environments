@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from ge_core.adapters.local_runner import LocalHarborRunner, UnsafeModelRoute
+from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.harbor.launch_options import (
     LAUNCH_OPTION_POLICY,
     LaunchOption,
@@ -24,6 +25,11 @@ from ge_core.harbor.launch_options import (
     user_facing_launch_options,
 )
 from ge_core.models.model_providers import MODEL_PROVIDERS
+
+# Pre-load Harbor's LiteLLM module at collection so the one-time import is not
+# charged to the first test reading a LiteLLM-backed Harbor agent.
+with local_litellm_model_cost_map():
+    import harbor.llms.litellm_config as _harbor_litellm_config  # noqa: F401
 
 
 class _FakeAgent:

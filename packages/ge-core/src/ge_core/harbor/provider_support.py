@@ -292,12 +292,20 @@ def rederive_harness_provider_support() -> dict[str, HarnessProviderSupport]:
     ``provider_support_drift`` compares the facts; ``source_sha256`` is provenance.
     """
     rederived: dict[str, HarnessProviderSupport] = {}
+    parsed_sources: dict[str, ast.Module] = {}
+    parsed_methods: dict[Callable[..., object], ast.Module | None] = {}
     for harness, row in PINNED_HARNESS_PROVIDER_SUPPORT.items():
         binding = custom_agent_binding(harness)
         if binding is not None:
             agent_class = load_custom_agent_class(binding)
-            support = _custom_provider_support(binding)
-            if not _custom_routing_symbol_is_called(binding, agent_class=agent_class):
+            source_sha256 = custom_agent_source_sha256(binding)
+            support = _custom_provider_support(binding, source_sha256=source_sha256)
+            if not _custom_routing_symbol_is_called(
+                binding,
+                agent_class=agent_class,
+                validated_source=True,
+                parsed_methods=parsed_methods,
+            ):
                 support = replace(
                     support,
                     accepted_providers=frozenset(),
@@ -310,8 +318,12 @@ def rederive_harness_provider_support() -> dict[str, HarnessProviderSupport]:
         source = _module_source(row.module)
         rederived[harness] = replace(
             row,
-            accepted_providers=_derive_accepted_providers(row, source),
-            key_resolution=_derive_key_resolution(row, source),
+            accepted_providers=_derive_accepted_providers(
+                row, source, parsed_sources=parsed_sources
+            ),
+            key_resolution=_derive_key_resolution(
+                row, source, parsed_sources=parsed_sources
+            ),
             gateway_protocol=_derive_gateway_protocol(row, source),
             gateway_blocker=_derive_gateway_blocker(row, source),
             source_sha256=hashlib.sha256(source.encode("utf-8")).hexdigest(),
@@ -348,7 +360,9 @@ def provider_support_drift(
     )
 
 
-def _custom_provider_support(binding: CustomAgentBinding) -> HarnessProviderSupport:
+def _custom_provider_support(
+    binding: CustomAgentBinding, *, source_sha256: str | None = None
+) -> HarnessProviderSupport:
     return HarnessProviderSupport(
         harness=binding.name,
         module=binding.import_path.partition(":")[0],
@@ -358,7 +372,11 @@ def _custom_provider_support(binding: CustomAgentBinding) -> HarnessProviderSupp
         branch_providers=frozenset(),
         evidence=(),
         model_name_separator=HARBOR_MODEL_NAME_SEPARATOR,
-        source_sha256=custom_agent_source_sha256(binding),
+        source_sha256=(
+            source_sha256
+            if source_sha256 is not None
+            else custom_agent_source_sha256(binding)
+        ),
         note="Direct BaseAgent uses the shared scoped LiteLLM model connection.",
         key_symbol="scoped_model_kwargs",
         key_resolution=KeyResolution.MODEL_CONNECTION,
@@ -375,11 +393,14 @@ def _custom_routing_symbol_is_called(
     *,
     agent_class: type[object] | None = None,
     source_root: Path | None = None,
+    validated_source: bool = False,
+    parsed_methods: dict[Callable[..., object], ast.Module | None] | None = None,
 ) -> bool:
     """Confirm ``run`` reaches the declared model-routing seam."""
-    root = source_root or Path(__file__).resolve().parents[1]
-    # Validate the complete closure before inspecting the loaded entry point.
-    custom_agent_source_sha256(binding, source_root=root)
+    if not validated_source:
+        root = source_root or Path(__file__).resolve().parents[1]
+        # Validate the complete closure before inspecting the loaded entry point.
+        custom_agent_source_sha256(binding, source_root=root)
     loaded = agent_class or load_custom_agent_class(binding)
     methods: dict[str, Callable[..., object]] = {}
     for owner in loaded.__mro__:
@@ -404,10 +425,19 @@ def _custom_routing_symbol_is_called(
         method = methods.get(method_name)
         if method is None:
             continue
-        try:
-            tree = ast.parse(textwrap.dedent(inspect.getsource(method)))
-        except (OSError, TypeError, IndentationError, SyntaxError):
-            return False
+        if parsed_methods is not None and method in parsed_methods:
+            tree = parsed_methods[method]
+            if tree is None:
+                return False
+        else:
+            try:
+                tree = ast.parse(textwrap.dedent(inspect.getsource(method)))
+            except (OSError, TypeError, IndentationError, SyntaxError):
+                if parsed_methods is not None:
+                    parsed_methods[method] = None
+                return False
+            if parsed_methods is not None:
+                parsed_methods[method] = tree
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue
@@ -449,27 +479,50 @@ def _module_source(module: str) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def _parse_module_source(
+    source: str, parsed_sources: dict[str, ast.Module] | None
+) -> ast.Module:
+    """Parse *source* once per `rederive_harness_provider_support()` call."""
+    if parsed_sources is None:
+        return ast.parse(source)
+    tree = parsed_sources.get(source)
+    if tree is None:
+        tree = ast.parse(source)
+        parsed_sources[source] = tree
+    return tree
+
+
 def _derive_accepted_providers(
-    row: HarnessProviderSupport, source: str
+    row: HarnessProviderSupport,
+    source: str,
+    *,
+    parsed_sources: dict[str, ast.Module] | None = None,
 ) -> frozenset[str]:
     if any(fragment not in source for fragment in row.evidence):
         # A gate whose own source has moved is a gate we have not measured.
         return frozenset()
-    tree = ast.parse(source)
     derived: frozenset[str] | None
     match row.gate_kind:
         case GateKind.CONNECTION_DEFAULT_PROVIDER:
-            derived = _connection_default_provider(tree)
+            derived = _connection_default_provider(
+                _parse_module_source(source, parsed_sources)
+            )
         case GateKind.RUN_REJECTS_OUTSIDE_SET:
-            derived = _run_rejection_set(tree)
+            derived = _run_rejection_set(_parse_module_source(source, parsed_sources))
         case GateKind.CLASS_PROVIDER_SET | GateKind.PROVIDER_MAPPING_KEYS:
             derived = (
                 None
                 if row.gate_symbol is None
-                else _string_members(_assigned_value(tree, row.gate_symbol))
+                else _string_members(
+                    _assigned_value(
+                        _parse_module_source(source, parsed_sources), row.gate_symbol
+                    )
+                )
             )
         case GateKind.EXPLICIT_OPENAI_HANDOFF:
-            derived = frozenset({"openai"}) | _provider_membership_sets(tree)
+            derived = frozenset({"openai"}) | _provider_membership_sets(
+                _parse_module_source(source, parsed_sources)
+            )
         case GateKind.EXPLICIT_ENDPOINT_HANDOFF:
             derived = frozenset()
         case _:
@@ -502,7 +555,12 @@ def _provider_membership_sets(tree: ast.AST) -> frozenset[str]:
     return frozenset(found)
 
 
-def _derive_key_resolution(row: HarnessProviderSupport, source: str) -> KeyResolution:
+def _derive_key_resolution(
+    row: HarnessProviderSupport,
+    source: str,
+    *,
+    parsed_sources: dict[str, ast.Module] | None = None,
+) -> KeyResolution:
     """Classify how ``row.key_symbol`` obtains the provider API key.
 
     Reads only that one function, because the mechanism an agent uses for an
@@ -518,7 +576,8 @@ def _derive_key_resolution(row: HarnessProviderSupport, source: str) -> KeyResol
         if row.key_resolution is KeyResolution.SCOPED_ENV:
             return KeyResolution.SCOPED_ENV
         return KeyResolution.UNDETERMINED
-    function = _find_function(ast.parse(source), row.key_symbol)
+    parsed = _parse_module_source(source, parsed_sources)
+    function = _find_function(parsed, row.key_symbol)
     if function is None:
         return KeyResolution.UNDETERMINED
 
