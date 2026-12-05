@@ -88,8 +88,8 @@ dependencies = [
     "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@be2359dee1be64d43eb6e6fe1acd1db6cde4e6ef#subdirectory=packages/rewardkit",
     "httpx==0.28.1",
     "jsonschema==4.26.0",
-    # Review 2026-12-04: the benchmark-builder eval worlds keep pydantic 2.13.4 on purpose; bundle.toml
-    # renders them as one frozen sidecar set (fastmcp 2.x, mcp 1.30.0), not as this project's images.
+    # The benchmark-builder eval worlds keep pydantic 2.13.4 on purpose: bundle.toml renders them as
+    # one frozen sidecar set (fastmcp 2.x, mcp 1.30.0), not as this project's images.
     "pydantic==2.14.0",
     "pydantic-settings==2.15.0",
     "pyjwt[crypto]==2.14.0",
