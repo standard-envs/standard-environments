@@ -149,15 +149,54 @@ test("a listing with no bytask parts hides the tiles a picked term would read, a
   const titles = ["Per round", "Ranked", "Wall time per trial", "Score per $100"];
   more.asks.length = 0;
   chip(root, "Software").click();
-  // Only the parts the page asks for answer, empty as on such a listing; the tiles' other measures are never asked.
-  for (const key of new Set(more.asks)) view.setByTask(key, null);
+  // Every part the page asks for answers empty, as on such a listing, including the other measures a tile asks for once its shown one is empty.
+  const answered = new Set();
+  const owed = /** The first part asked for and not yet answered. */ () => more.asks.find(/** Whether *key* is still owed. */ key => !answered.has(key));
+  for (let key = owed(); key; key = owed()) {
+    answered.add(key);
+    view.setByTask(key, null);
+  }
   for (const title of titles) assert.equal(tile(root, title).hidden, true, `${title} has no term figure to draw`);
   chip(root, "All").click();
   for (const title of titles) assert.equal(tile(root, title).hidden, false, `${title} is back under All`);
   assert.equal(drawn(root, charts, "Per round").length, 10);
 });
 
-test("a page that already holds every part draws the term's figures from one pick", /** Fails if a part handed over while its tile asks for it leaves a tile on the older figures. */ async () => {
+test("a part the listing lacks hides only the tiles it feeds, and the others keep the term's figures", /** Fails if one empty part hides tiles whose own parts arrived, as on a listing built before a registry key was added. */ async () => {
+  const { root, charts, view } = await opened(listing(undefined, termContent()));
+  chip(root, "Software").click();
+  view.setByTask("reasoning_tokens", null);
+  for (const key of ["cost_usd", "wall_seconds"]) view.setByTask(key, partOf(key));
+  for (const title of ["Per round", "Wall time per trial", "Score per $100"]) assert.equal(tile(root, title).hidden, false, `${title} has its own part`);
+  close(drawn(root, charts, "Per round"), [3.5, 7, 10], "the term's cost");
+  close(drawn(root, charts, "Wall time per trial"), [40, 80, 200], "the term's wall time");
+});
+
+test("a tile whose shown measure has no figure asks for its other measures, and stays while one of them has", /** Fails if an empty Cost leaves one of the tile's other parts unasked, or hides a tile that still has a measure to show. */ async () => {
+  const { root, charts, more, view } = await opened(listing(undefined, termContent()));
+  chip(root, "Software").click();
+  more.asks.length = 0;
+  view.setByTask("cost_usd", null);
+  for (const key of ["input_tokens", "output_tokens", "cached_tokens", "reasoning_tokens"]) assert.ok(more.asks.includes(key), `${key} is asked once Cost has none`);
+  view.setByTask("input_tokens", partOf("input_tokens"));
+  assert.equal(tile(root, "Per round").hidden, false, "Input tokens has figures to show");
+  close(read(root, charts, "Per round", "Input tokens"), [7000, 14000, 20000], "the term's input tokens");
+  view.setByTask("output_tokens", partOf("output_tokens"));
+  close(read(root, charts, "Per round", "Output tokens"), [700, 600, 2000], "the term's output tokens");
+  close(read(root, charts, "Per round", "Total tokens"), [7700, 6600, 22000], "the term's total tokens");
+});
+
+test("a refresh that changes only the term's scores redraws Score per $100", /** Fails if See more is told only when the term's tasks change, so a same-task refresh leaves the older scores drawn. */ async () => {
+  const { root, charts, view } = await picked();
+  close(drawn(root, charts, "Score per $100"), [(0.9 / 3.5) * 100, (0.8 / 7) * 100, 6], "before the refresh");
+  const next = termContent();
+  Object.assign(next.domains[0], { means: next.models.map(/** Model *index*'s lower mean. */ (_, index) => ({ mean: 0.5 - 0.1 * index, scored: 3 })) });
+  view.setParts(listing(undefined, next), true);
+  await settle();
+  close(drawn(root, charts, "Score per $100"), [(0.5 / 3.5) * 100, (0.4 / 7) * 100, (0.2 / 10) * 100], "after the refresh");
+});
+
+test("a page that already holds every part draws the term's figures from one pick",/** Fails if a part handed over while its tile asks for it leaves a tile on the older figures. */ async () => {
   const { root, charts, more, view } = await opened(listing(undefined, termContent()));
   more.asks.push = /** Hand the part over at once, as a page that holds it does. */ key => { view.setByTask(key, partOf(key)); return 0; };
   chip(root, "Software").click();
