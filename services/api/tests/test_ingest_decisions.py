@@ -303,6 +303,59 @@ async def test_systematic_mismatch_rolls_back_current_batch_before_commit(monkey
     session.rollback.assert_awaited_once_with()
 
 
+async def test_a_batch_locks_no_member_rows_for_versions_it_will_not_write(monkeypatch):
+    """A version indexed under a digest the import trusts returns before any write, so
+    its family's member rows stay unlocked; a rehashed one may drift and locks."""
+    from pathlib import Path
+    from typing import Any
+    from unittest.mock import AsyncMock, Mock
+
+    from ge_api.services import canonical_task_counts, ingest
+
+    digests = [f"sha256:{i}" * 8 for i in range(4)]
+    entries = [
+        ingest.ManifestEntry(f"example/task-{i}", d) for i, d in enumerate(digests)
+    ]
+    monkeypatch.setattr(
+        ingest,
+        "read_dataset_manifest",
+        Mock(return_value=({"name": "example/data", "version": "1.0.0"}, entries)),
+    )
+    monkeypatch.setattr(ingest, "detect_harbor_version", Mock(return_value=None))
+    monkeypatch.setattr(
+        ingest, "select_digest_sample", Mock(return_value=frozenset({2}))
+    )
+    monkeypatch.setattr(ingest, "lock_task_identities", AsyncMock())
+    monkeypatch.setattr(ingest, "lock_orgs", AsyncMock())
+    lock_writes = AsyncMock(return_value=[])
+    monkeypatch.setattr(canonical_task_counts, "lock_task_writes", lock_writes)
+    monkeypatch.setattr(
+        ingest,
+        "_ingest_one_task",
+        AsyncMock(
+            side_effect=[
+                TaskOutcome(name=e.qualified_name, status="verified") for e in entries
+            ]
+        ),
+    )
+    session = AsyncMock()
+    session.scalars.return_value = [digests[1], digests[2]]
+    storage: Any = object()
+    principal: Any = object()
+    await ingest.ingest_dataset(
+        session,
+        storage,
+        principal,
+        Path("/dataset"),
+        commit_every=0,
+        record_images=False,
+    )
+    lock_writes.assert_awaited_once_with(
+        session,
+        families=[("example", "task-0"), ("example", "task-2"), ("example", "task-3")],
+    )
+
+
 def test_one_mismatch_in_ten_checked_digests_stops_the_import():
     """A systematic mismatch rate stops the import even below the count trigger."""
     from ge_api.services.ingest import (

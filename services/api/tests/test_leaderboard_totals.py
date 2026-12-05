@@ -314,6 +314,11 @@ async def test_a_deleted_benchmark_takes_its_totals_in_its_own_commit(monkeypatc
 
     monkeypatch.setattr(benchmark_deletion, "lock_owners", locked, raising=False)
 
+    async def scalars(statement):
+        """Record a select; it reads no rows."""
+        steps.append(("scalars", statement))
+        return []
+
     async def members(session, benchmark_id):
         """Record the member-row locks a transaction takes."""
         steps.append(("members", benchmark_id))
@@ -324,7 +329,7 @@ async def test_a_deleted_benchmark_takes_its_totals_in_its_own_commit(monkeypatc
 
     session = SimpleNamespace(
         scalar=AsyncMock(return_value="owner"),
-        scalars=AsyncMock(return_value=[]),
+        scalars=scalars,
         execute=execute,
         delete=delete,
         commit=commit,
@@ -353,7 +358,15 @@ async def test_a_deleted_benchmark_takes_its_totals_in_its_own_commit(monkeypatc
 
     owned = [{"owner_kind_1": "benchmark", "owner_id_1": BENCHMARK}]
     assert totals(steps[previous + 1 : gone]) == owned
-    assert ("members", BENCHMARK) in steps[previous + 1 : gone]
+    window = steps[previous + 1 : gone]
+    # Run groups lock before member rows, as `lock_versions` takes them.
+    (groups,) = (
+        at
+        for at, (kind, statement) in enumerate(window)
+        if kind == "scalars" and "FROM run_groups" in str(statement)
+    )
+    assert "FOR UPDATE" in str(window[groups][1])
+    assert groups < window.index(("members", BENCHMARK))
     after = steps[gone + 1 :]
     # Review finding (#3168, a two-session test with a drain holding the lock) shown
     # invalid: the wait is Postgres's advisory lock (`lock_keys`), held to the drain's

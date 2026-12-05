@@ -118,8 +118,10 @@ async def test_member_locks_take_custom_task_keys_before_custom_rows(
         session,
         families=[("o", "t")],
     )
-    assert len(seen) == 3
-    canonical, keys, custom = seen
+    assert len(seen) == 4
+    # The commit's drain locks the families of runs queued on these, read first.
+    queued, canonical, keys, custom = seen
+    assert "FROM score_refresh_queue" in queued and "FOR " not in queued
     assert canonical.startswith(
         "SELECT canonical_dataset_task_members.dataset_id, "
         "canonical_dataset_task_members.ordinal \nFROM"

@@ -895,7 +895,8 @@ forks, a reorder, a replace) projects them the same way first (`_mark_member_boa
 2026-12-05 (STA-413) each of them, a repoint, an archive, a publish and both of a
 delete's transactions first lock the member rows and task keys their triggers rewrite
 (`lock_benchmark_writes`, or `lock_task_writes` for a repoint), in the order
-analyze-board.md gives. The save locks the task
+analyze-board.md gives; a delete's last transaction locks the benchmark's run groups
+before those member rows, as a task removal does. The save locks the task
 `FOR NO KEY UPDATE`, since it changes only `superseded_by_task_id`, so the
 key-share check a launch's job row or a membership row makes never waits on it. A revision under review is sealed from a private save, since its
 approval mints it. The reverse holds too: a revision already saved as a version is

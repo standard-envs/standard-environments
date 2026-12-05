@@ -59,3 +59,17 @@
   status: pass
   method: "Read the fork-taxonomy-backfill paragraph against fork_taxonomy_backfill.py's apply branch (lock_task_writes over rows whose source is found) at this head. The rest of the runbook was not re-read."
   details: "The fork backfill's --apply now locks each sourced task's row and member rows first (STA-413)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-413-member-key-lock-order"
+  at: "2026-12-05T22:18:35.507455Z"
+  kind: reread
+  status: pass
+  method: "After the review fixes: read the lock-order paragraph against lock_order.py (reach, reach_all, _lock_sorted) and canonical_task_counts.py (lock_task_writes: returned-fork keys, queued and settled run families; _reach_members) and score_projection._drain's lock_canonical_members call, at this head. The rest of the note was not re-read."
+  details: "The entry point also covers queued or settled runs' families and returned forks' keys; reach_all records a stage in one pass (STA-413 review)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-413-member-key-lock-order"
+  at: "2026-12-05T22:18:42.331691Z"
+  kind: reread
+  status: pass
+  method: "After the review fixes: read the authoring lock-order sentence against benchmark_deletion.delete_benchmark's last transaction (RunGroup FOR UPDATE, then lock_benchmark_writes) and task_deletion.lock_versions' order (run groups, then lock_task_writes), at this head. The rest of the note was not re-read."
+  details: "A delete's last transaction locks run groups before member rows (STA-413 review)."

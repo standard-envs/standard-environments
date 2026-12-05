@@ -342,14 +342,17 @@ async def delete_benchmark(
         return BenchmarkDeletionResult(
             deleted, failed, remaining, "deleted" if gone else "kept"
         )
-    # This commit's archive or delete rewrites the members' keys too.
-    await lock_benchmark_writes(session, benchmark_id)
-    groups = await session.scalars(
-        sa.select(RunGroup)
-        .where(RunGroup.custom_benchmark_id == benchmark_id)
-        .order_by(RunGroup.group_id)
-        .with_for_update()
+    groups = list(
+        await session.scalars(
+            sa.select(RunGroup)
+            .where(RunGroup.custom_benchmark_id == benchmark_id)
+            .order_by(RunGroup.group_id)
+            .with_for_update()
+        )
     )
+    # This commit's archive or delete rewrites the members' keys too; run groups lock
+    # first, as `lock_versions` takes them before member rows.
+    await lock_benchmark_writes(session, benchmark_id)
     for group in groups:
         await request_group_cancel(session, group)
     from ge_api.services.canonical_task_counts import queue_benchmark_families

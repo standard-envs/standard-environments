@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import ast
 import re
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from runpy import run_path
 from types import SimpleNamespace
@@ -17,6 +18,7 @@ from score_drain_support import SyncSession
 from sqlalchemy.dialects import postgresql
 
 import ge_api
+from ge_api.db.session import SETTLED_KEY
 from ge_api.services import canonical_task_counts, lock_order
 
 SERVICES = Path(ge_api.__file__).parent / "services"
@@ -363,21 +365,23 @@ def _result(items: list[object]) -> MagicMock:
     return result
 
 
-def _session(seen: list[str] | None = None) -> SimpleNamespace:
-    """A session in one open transaction that records each statement it runs."""
+def _session(
+    seen: list[str] | None = None, answers: Mapping[str, Sequence[object]] = {}
+) -> SimpleNamespace:
+    """A session in one open transaction that records each statement it runs, answering
+    one that reads from an *answers* table with its rows."""
 
     async def run(statement: Any) -> MagicMock:
-        """Record *statement* compiled for Postgres and return an empty result."""
-        if seen is not None:
-            seen.append(
-                str(
-                    statement.compile(
-                        dialect=postgresql.dialect(),
-                        compile_kwargs={"literal_binds": True},
-                    )
-                )
+        """Record *statement* compiled for Postgres and return its answer or no rows."""
+        sql = str(
+            statement.compile(
+                dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
             )
-        return _result([])
+        )
+        if seen is not None:
+            seen.append(sql)
+        found = [rows for table, rows in answers.items() if f"FROM {table}" in sql]
+        return _result(list(found[0]) if found else [])
 
     sync = SyncSession()
     return SimpleNamespace(sync_session=sync, info=sync.info, execute=run)
@@ -403,10 +407,12 @@ async def test_task_writes_lock_task_rows_then_member_rows_and_keys(
     seen: list[str] = []
     low, high = UUID(int=1), UUID(int=2)
     await canonical_task_counts.lock_task_writes(_session(seen), tasks=[high, low])
-    tasks, canonical, keys, custom = seen
+    tasks, forks, queued, canonical, keys, custom = seen
     assert tasks.startswith("SELECT tasks.task_id \nFROM tasks")
     assert tasks.index(str(low)) < tasks.index(str(high))
     assert tasks.endswith("ORDER BY tasks.task_id FOR NO KEY UPDATE")
+    assert "FROM task_run_returns" in forks and "FOR " not in forks
+    assert "FROM score_refresh_queue" in queued and "FOR " not in queued
     assert "FROM canonical_dataset_task_members" in canonical
     assert canonical.endswith("FOR UPDATE")
     assert keys.startswith("SELECT task_keys.task_id")
@@ -436,7 +442,7 @@ async def test_a_member_lock_outside_the_held_set_raises(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Once a transaction holds its member rows, asking for those again passes and a
-    family outside them raises, before a statement runs."""
+    family outside them raises, before it locks a row."""
     session = _session()
     _families(monkeypatch, ("o", "a"))
     await canonical_task_counts.lock_task_writes(session, families=[("o", "a")])
@@ -449,6 +455,76 @@ async def test_a_member_lock_outside_the_held_set_raises(
             session, families=[("o", "b")]
         )
     lock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_written_task_locks_the_keys_of_forks_returned_to_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A task row's statement trigger rewrites the keys of forks returned to it, so the
+    entry point locks those keys with the task's own."""
+    _families(monkeypatch, ("o", "t"))
+    seen: list[str] = []
+    task, fork = UUID(int=1), UUID(int=2)
+    session = _session(seen, {"task_run_returns": [(fork,)]})
+    await canonical_task_counts.lock_task_writes(session, tasks=[task])
+    (keys,) = [sql for sql in seen if sql.startswith("SELECT task_keys.task_id")]
+    assert str(task) in keys and str(fork) in keys
+
+
+@pytest.mark.parametrize("source", ["queued row", "settled ask"])
+@pytest.mark.asyncio
+async def test_the_entry_point_holds_the_families_its_commit_drain_adds(
+    monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    """The commit's drain also locks the families of runs queued on the written ones or
+    settled in this transaction, so the entry point locks them and the drain passes."""
+    job, written, other = uuid4(), ("o", "a"), ("o", "b")
+
+    async def expand(session: Any, **named: Any) -> set[tuple[str, str]]:
+        """The written family, and the run's other family once its job is named."""
+        return (
+            {written, other} if job in set(named.get("run_job_ids", ())) else {written}
+        )
+
+    monkeypatch.setattr(canonical_task_counts, "_expand_families", expand)
+    monkeypatch.setattr(
+        canonical_task_counts,
+        "_member_families",
+        AsyncMock(side_effect=lambda session, expanded: sorted(expanded)),
+    )
+    queue = {"score_refresh_queue": [(job,)]} if source == "queued row" else {}
+    session = _session(answers=queue)
+    if source == "settled ask":
+        session.info[SETTLED_KEY] = {job}
+    await canonical_task_counts.lock_task_writes(session, families=[written])
+    # As `_drain` asks at commit for the queued families and their rows' runs.
+    held = await canonical_task_counts.lock_canonical_members(
+        session, families=[written], run_job_ids=[job]
+    )
+    assert held == [written, other]
+
+
+def test_member_records_take_one_pass_over_the_held_locks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Recording n families reads the held records a few times per stage, not once per
+    family (a call per key took 0.75 s for 1,000 families, 2026-12-05)."""
+    reads = 0
+    outermost = lock_order._outermost
+
+    def counted(transaction: Any) -> Any:
+        """Count one read of a held record's transaction."""
+        nonlocal reads
+        reads += 1
+        return outermost(transaction)
+
+    monkeypatch.setattr(lock_order, "_outermost", counted)
+    session = _session()
+    families = [("o", f"t{i}") for i in range(200)]
+    canonical_task_counts._reach_members(session, families, [])
+    canonical_task_counts._reach_members(session, families, [])
+    assert reads <= 2 * 3 * 3 * len(families)
 
 
 @pytest.mark.asyncio

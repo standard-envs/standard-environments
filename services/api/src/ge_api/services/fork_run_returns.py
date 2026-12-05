@@ -285,14 +285,22 @@ async def revalidate_returns(
     from ge_api.services.canonical_task_counts import lock_task_writes
 
     task_ids = list(task_ids)
-    # The delete's trigger rewrites fork keys and member rows (`lock_order.py`).
-    await lock_task_writes(session, task_ids=task_ids)
     ids = uuid_array(task_ids)
     fork, parent = TaskRunReturn.fork_task_id, TaskRunReturn.parent_task_id
+    named = list(
+        await session.scalars(
+            sa.select(fork).where(sa.or_(fork == sa.any_(ids), parent == sa.any_(ids)))
+        )
+    )
+    if not named:
+        return set()
+    # The delete's trigger rewrites these forks' keys and member rows (`lock_order.py`);
+    # a return committed after this read is rechecked by its own `return_runs`.
+    await lock_task_writes(session, keys=named, task_ids=task_ids)
     gone = await session.execute(
         sa.delete(TaskRunReturn)
         .where(
-            sa.or_(fork == sa.any_(ids), parent == sa.any_(ids)),
+            fork == sa.any_(uuid_array(named)),
             sa.or_(_bound_beyond(fork, parent), _bound_beyond(parent, fork)),
         )
         .returning(fork, TaskRunReturn.parent_org, TaskRunReturn.parent_name)

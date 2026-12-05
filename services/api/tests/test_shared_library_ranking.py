@@ -824,6 +824,7 @@ async def test_fork_return_removal_queues_both_parent_and_fork_families(
         fork_task_id=fork_id, parent_org="bench", parent_name="parent-task"
     )
     reval_session = SimpleNamespace(
+        scalars=AsyncMock(return_value=[fork_id]),
         execute=AsyncMock(
             side_effect=[_Rows([deleted_row]), _Rows([("user-org", "fork-task")])]
         ),
@@ -834,9 +835,54 @@ async def test_fork_return_removal_queues_both_parent_and_fork_families(
         [fork_id],
     )
     assert removed == {fork_id}
-    lock_writes.assert_awaited_once_with(reval_session, task_ids=[fork_id])
+    lock_writes.assert_awaited_once_with(
+        reval_session, keys=[fork_id], task_ids=[fork_id]
+    )
     assert [
         (r.task_org, r.task_name)
         for r in reval_added
         if isinstance(r, ScoreRefreshQueue)
     ] == [("bench", "parent-task"), ("user-org", "fork-task")]
+
+
+@pytest.mark.asyncio
+async def test_revalidation_locks_the_keys_of_the_forks_it_may_remove(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Revalidating a parent locks the keys of the forks returned to it, which its
+    delete's trigger rewrites, and deletes among those returns only."""
+    lock_writes = AsyncMock(return_value=[])
+    monkeypatch.setattr(canonical_task_counts, "lock_task_writes", lock_writes)
+    parent_id, fork_id = uuid4(), uuid4()
+    session = SimpleNamespace(
+        scalars=AsyncMock(return_value=[fork_id]),
+        execute=AsyncMock(return_value=_Rows([])),
+        add=Mock(),
+    )
+    removed = await fork_run_returns.revalidate_returns(
+        session,
+        [parent_id],
+    )
+    assert removed == set()
+    lock_writes.assert_awaited_once_with(session, keys=[fork_id], task_ids=[parent_id])
+    (delete,) = session.execute.await_args.args
+    compiled = delete.compile(dialect=postgresql.dialect())
+    assert "task_run_returns.parent_task_id = ANY" not in str(compiled)
+    assert [fork_id] in compiled.params.values()
+
+
+@pytest.mark.asyncio
+async def test_revalidation_with_no_return_named_locks_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An image repair naming no returned fork locks no member rows and deletes none."""
+    lock_writes = AsyncMock(return_value=[])
+    monkeypatch.setattr(canonical_task_counts, "lock_task_writes", lock_writes)
+    session = SimpleNamespace(scalars=AsyncMock(return_value=[]), execute=AsyncMock())
+    removed = await fork_run_returns.revalidate_returns(
+        session,
+        [uuid4(), uuid4()],
+    )
+    assert removed == set()
+    lock_writes.assert_not_awaited()
+    session.execute.assert_not_awaited()

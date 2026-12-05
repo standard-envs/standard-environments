@@ -1911,9 +1911,12 @@ four stages through one entry point, `lock_task_writes` (`lock_benchmark_writes`
 membership write, both in `canonical_task_counts.py`), in each transaction before that
 write: its commit drains canonical member rows, which a trigger that locked keys or
 custom rows first would ask for out of order. The entry point also covers the families
-a later refresh in the transaction locks, so a family outside its set raises
-`LockOrderError` rather than waiting; a commit by another session that adds member
-rows or a return between the lock and that refresh can still raise there.
+a later refresh in the transaction locks, the families of runs queued on its families
+or settled by the transaction (which the commit's drain locks), and the keys of forks
+returned to a task it writes (which that task's trigger rewrites), so a family outside
+its set raises `LockOrderError` rather than waiting; a commit by another session that
+adds member rows, a queued run or a return between the lock and that refresh can still
+raise there. `reach_all` records a stage's keys in one pass over the held records.
 `test_member_lock_order.py` fails when a service function writes a trigger source
 table without the entry point in that transaction. `reach` records each stage a session's transaction begins and
 raises `LockOrderError` for an earlier stage asked after a later one, since no retry

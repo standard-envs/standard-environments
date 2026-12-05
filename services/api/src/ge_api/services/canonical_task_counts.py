@@ -243,7 +243,9 @@ async def _lock_member_rows(
     for table in MEMBER_TABLES:
         model = table.model
         if table.key_first:
-            keyed = TaskKey.task_id.in_(sa.select(model.task_id).where(pick(model)))
+            keyed: sa.ColumnElement[bool] = TaskKey.task_id.in_(
+                sa.select(model.task_id).where(pick(model))
+            )
             if key_tasks:
                 keyed = sa.or_(keyed, TaskKey.task_id == sa.any_(uuid_array(key_tasks)))
             await session.execute(
@@ -674,17 +676,18 @@ def _reach_members(
 ) -> None:
     """Record the member locks of *families* and written *tasks*, stage by stage, so
     `reach` refuses one asked for after this transaction's member locks were taken."""
-    from ge_api.services.lock_order import reach
+    from ge_api.services.lock_order import reach_all
 
-    for org, name in families:
-        reach(session, "rows", f"canonical_members:{org}/{name}")
-    for key in [
-        *(f"{org}/{name}" for org, name in families),
-        *(f"task:{t}" for t in tasks),
-    ]:
-        reach(session, "keys", f"task_keys:{key}")
-    for org, name in families:
-        reach(session, "members", f"custom_members:{org}/{name}")
+    reach_all(session, "rows", [f"canonical_members:{o}/{n}" for o, n in families])
+    reach_all(
+        session,
+        "keys",
+        [
+            *(f"task_keys:{org}/{name}" for org, name in families),
+            *(f"task_keys:task:{t}" for t in tasks),
+        ],
+    )
+    reach_all(session, "members", [f"custom_members:{o}/{n}" for o, n in families])
 
 
 async def lock_task_writes(
@@ -699,30 +702,63 @@ async def lock_task_writes(
 ) -> list[Family]:
     """Before the first trigger-firing write, lock the *tasks* it writes, then each
     member row and task key (*keys* too) its writes and refreshes lock, in order."""
-    from ge_api.services.lock_order import reach
+    from ge_api.db.session import SETTLED_KEY
+    from ge_api.services.lock_order import reach_all
 
     written = sorted(set(tasks))
-    if new := [task for task in written if reach(session, "tasks", f"task:{task}")]:
+    begun = set(reach_all(session, "tasks", [f"task:{task}" for task in written]))
+    if new := [task for task in written if f"task:{task}" in begun]:
         await session.execute(
             sa.select(Task.task_id)
             .where(Task.task_id == sa.any_(uuid_array(new)))
             .order_by(Task.task_id)
             .with_for_update(key_share=True)
         )
+    # A written task's statement trigger also rewrites the keys of forks returned to it.
+    keyed = {*written, *keys}
+    if written:
+        returned = await session.execute(
+            sa.select(TaskRunReturn.fork_task_id).where(
+                TaskRunReturn.parent_task_id == sa.any_(uuid_array(written))
+            )
+        )
+        keyed.update(fork for (fork,) in returned.all())
+    run_jobs = set(run_job_ids)
     expanded = await _expand_families(
         session,
         families=families,
         task_ids=[*task_ids, *written],
         dataset_ids=dataset_ids,
-        run_job_ids=run_job_ids,
+        run_job_ids=run_jobs,
     )
-    keyed = sorted({*written, *keys})
+    # The commit's drain also locks the families of runs queued on these (`_drain`).
+    queued = set(session.info.get(SETTLED_KEY) or ())
+    if expanded:
+        orgs = text_array(org for org, _ in expanded)
+        names = text_array(name for _, name in expanded)
+        rows = await session.execute(
+            sa.select(ScoreRefreshQueue.job_id)
+            .where(
+                in_arrays(
+                    (ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name),
+                    orgs,
+                    names,
+                ),
+                ScoreRefreshQueue.job_id.is_not(None),
+            )
+            .distinct()
+        )
+        queued.update(job for (job,) in rows.all())
+    if queued - run_jobs:
+        expanded = await _expand_families(
+            session, families=expanded, run_job_ids=queued - run_jobs
+        )
     # A family whose member rows this transaction writes later is held already.
-    _reach_members(session, expanded, keyed)
+    _reach_members(session, expanded, sorted(keyed))
     target_families = await _member_families(session, expanded)
     if target_families or keyed:
         await _lock_member_rows(
-            session, _family_rows(target_families), load=False, key_tasks=keyed
+            session, _family_rows(target_families), load=False, key_tasks=sorted(keyed)
         )
     return target_families
 

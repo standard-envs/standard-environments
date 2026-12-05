@@ -593,7 +593,7 @@ async def test_lock_canonical_members_enforces_rows_before_families(
     session = SimpleNamespace(
         info={},
         sync_session=_FakeSyncSession(),
-        execute=AsyncMock(),
+        execute=AsyncMock(return_value=MagicMock(**{"all.return_value": []})),
     )
     lock_order.reach(session, "families", "score:o/t")  # type: ignore[arg-type]
     monkeypatch.setattr(
