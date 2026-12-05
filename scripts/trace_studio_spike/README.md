@@ -94,6 +94,18 @@ before staging an offline build context. `Dockerfile.phase2` is separate from
 shared release images. The default image command verifies imports rather than
 starting a listener. The fixture must never be used as a general remote terminal.
 
+Hosted outcome: the seventh and final disposable Cloud Run Job execution
+observed UID/GID triplets `[0,0,0]` and no supplementary groups despite the
+image's fixed non-root user. The unchanged identity check refused admission.
+Cloud Run v1's `securityContext.runAsUser` is unsupported; v2's container spec
+and the named-sandbox CLI have no run UID/GID field. See the
+[provider v1 reference](https://docs.cloud.google.com/run/docs/reference/rest/v1/Container#SecurityContext),
+[v2 reference](https://docs.cloud.google.com/run/docs/reference/rest/v2/Container),
+and [sandbox CLI reference](https://docs.cloud.google.com/run/docs/reference/sandbox-cli).
+This configured hosted lane cannot satisfy the fixed identity policy. Keep
+the existing chat and rows-only fallback; no additional hosted run or runtime
+identity change is authorized.
+
 The host-only experiment controller and manual Chromium harness live with this
 source, not inside the deployed image. The controller requires an explicitly
 approved disposable launch and verifies the clean source and image provenance.
