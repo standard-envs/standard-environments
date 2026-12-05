@@ -112,8 +112,8 @@ jobs:
           echo "payload=$payload" >> "$GITHUB_OUTPUT"
 
   apply:
-    # After the terraform job, whatever its result: a release reads the main VM metadata,
-    # such as ge-zero-instance, that the job writes.
+    # Run after Terraform even on failure; releases read metadata the job writes.
+    # Skip if GitHub cancelled Terraform so displaced infrastructure cannot be released.
     needs: [pending, build, terraform]
     # One release at a time. A waiting release is replaced by the next arrival, which may be
     # an older merge; the release healer then releases the tip (okf/runbooks/main-vm.md).
@@ -122,6 +122,7 @@ jobs:
       cancel-in-progress: false
     if: >-
       always() && needs.pending.outputs.deploy == 'true'
+      && needs.terraform.result != 'cancelled'
       && (needs.build.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.build.result == 'skipped'))
     environment: production
     runs-on: [self-hosted, beast]

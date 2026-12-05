@@ -339,9 +339,10 @@ and installed files differs from guest attribute `ge/startup-hash`. The main-VM 
 inside the `production-deploy` concurrency group, after opening the Deployment and before
 authentication or any release write. Terraform uses the same queue, and the apply job waits
 for Terraform to finish, so boot metadata cannot change during the sync or later in that
-Deploy run. A matching hash skips SSH; after a rerun, Deploy reads
-the guest attribute once and fails if startup did not stamp the requested hash. The Terraform
-job keeps the separate Zero sync.
+Deploy run. Apply still runs after a Terraform failure, but skips if Terraform was cancelled.
+The release healer retries the owed Terraform work. A matching hash skips SSH; after a rerun,
+Deploy reads the guest attribute once and fails if startup did not stamp the requested hash.
+The Terraform job keeps the separate Zero sync.
 
 Startup stops `ge-release.service` before provisioning and leaves current containers running.
 On success it installs the boot files, marks startup ready, and queues a watcher restart. The

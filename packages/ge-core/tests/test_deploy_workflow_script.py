@@ -204,6 +204,8 @@ def test_deploys_run_after_migrations_one_at_a_time_and_can_be_paused() -> None:
         "group": "production-deploy",
         "cancel-in-progress": False,
     }
+    assert "always()" in workflow["jobs"]["apply"]["if"]
+    assert "needs.terraform.result != 'cancelled'" in workflow["jobs"]["apply"]["if"]
     assert "vars.DEPLOY_PAUSED != 'true'" in workflow["jobs"]["pending"]["if"]
 
 
