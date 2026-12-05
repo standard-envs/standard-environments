@@ -283,6 +283,8 @@ thereof outside trigger/function/view DDL requires an unambiguous inline or imme
 preceding `# bounded: <why>` Python comment. Pure constant `SELECT` statements without `INTO`
 or function calls and `CREATE INDEX` DDL inside `.execute(...)` are not flagged statically.
 The test enforces only marker presence rather than verifying the stated bound; pre-existing
-allowlisted revisions from on or before `2026-12-04` are pinned by total violation count per
-file rather than per-statement or standalone `while`-loop checks, while pre-existing
+allowlisted revisions from on or before `2026-12-04` (including the pre-guard
+`20261203_agent_verdicts.py`, `20261204_custom_benchmark_task_members.py`, and
+`20261204_vault_endpoint_label_only.py` revisions dated `2026-12-04`) are pinned by total
+violation count per file rather than per-statement or standalone `while`-loop checks, while
 revisions outside the allowlist are checked per statement and for `while` loops.

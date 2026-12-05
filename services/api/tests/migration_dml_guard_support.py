@@ -246,6 +246,7 @@ _DATED_MIGRATION_DML_ALLOWLIST: dict[str, tuple[str, int]] = {
     "20261202_publication_is_current.py": ("2026-12-04", 1),
     "20261202_shared_library_ranking.py": ("2026-12-04", 1),
     "20261202_vault_endpoint_rows.py": ("2026-12-04", 2),
+    "20261203_agent_verdicts.py": ("2026-12-04", 3),
     "20261203_benchmark_facet_counts.py": ("2026-12-04", 1),
     "20261203_canonical_task_counts.py": ("2026-12-04", 1),
     "20261203_canonical_task_members.py": ("2026-12-04", 1),
@@ -254,6 +255,8 @@ _DATED_MIGRATION_DML_ALLOWLIST: dict[str, tuple[str, int]] = {
     "20261203_organizations_launch_cols.py": ("2026-12-04", 4),
     "20261203_vault_endpoint_label.py": ("2026-12-04", 3),
     "20261204_canonical_member_statement_triggers.py": ("2026-12-04", 2),
+    "20261204_custom_benchmark_task_members.py": ("2026-12-04", 1),
+    "20261204_vault_endpoint_label_only.py": ("2026-12-04", 4),
 }
 
 
