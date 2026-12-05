@@ -1,3 +1,8 @@
+From a7cdccb8794d31ecc9812a94851dc9f00a7bec67 Mon Sep 17 00:00:00 2001
+From: DJB <130847618+davidbzyk@users.noreply.github.com>
+Date: Sat, 05 Dec 2026 01:23:13 -0500
+Subject: [PATCH] Stop slot helpers before unlocking a slot the scan took (STA-412) (#3507)
+
 diff --git a/scripts/suite_lock.py b/scripts/suite_lock.py
 index 202c11d895..9b136192f0 100644
 --- a/scripts/suite_lock.py

@@ -30,7 +30,7 @@ SETTINGS = tomllib.loads((PLUGIN / "src" / "config" / "settings.toml").read_text
 TARGET = load_target(GRAPH / "targets" / f"{SETTINGS['target']}.toml")
 BRANCH = TARGET.default_branch
 CHECKER = "scripts/review_receipt.py"
-WORLD_PERSON = "Alert triage eval world <world@alert-triage.invalid> 1800000000 +0000"
+CASE_PERSON = "Owner <owner@example.invalid> 1800000001 +0000"
 
 
 @functools.cache
@@ -69,9 +69,8 @@ def served(folder: Path, work: Path, name: str) -> Path:
     return folder / name
 
 
-def test_the_patches_go_on_as_one_commit_by_the_world_with_the_same_id_each_build(tmp_path: Path) -> None:
-    """One commit on the case's, holding the patched checker, by the world's fixed identity at the case commit's
-    date, so two builds serve one id; the scratch index is gone after."""
+def test_the_patch_keeps_the_case_author_and_has_the_same_id_each_build(tmp_path: Path) -> None:
+    """The headerless patch takes the case author at one second later and has the same id on each build."""
     work, base = case_commit(tmp_path, shown(RAW["repository"]["commit"]))
     made = []
     for name in ("first.git", "second.git"):
@@ -80,7 +79,7 @@ def test_the_patches_go_on_as_one_commit_by_the_world_with_the_same_id_each_buil
         log = ["log", "-1", "--date=raw", "--format=%H|%P|%an <%ae> %ad|%cn <%ce> %cd", BRANCH]
         made.append(git(tmp_path, "--git-dir", str(bare), *log).split("|"))
         assert not (tmp_path / "on-top.index").exists()
-    assert made[0] == made[1] and made[0][1:] == [base, WORLD_PERSON, WORLD_PERSON]
+    assert made[0] == made[1] and made[0][1:] == [base, CASE_PERSON, CASE_PERSON]
     top = git(tmp_path, "--git-dir", str(tmp_path / "first.git"), "show", f"{made[0][0]}:{CHECKER}")
     assert top + "\n" == shown("623e578d9")
 

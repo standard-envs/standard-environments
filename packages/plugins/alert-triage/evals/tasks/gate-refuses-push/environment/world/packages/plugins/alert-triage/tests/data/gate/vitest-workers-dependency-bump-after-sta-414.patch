@@ -1,3 +1,8 @@
+From 2d2b7c2a1bbef988d83df1755954e1bbdef76d74 Mon Sep 17 00:00:00 2001
+From: DJB <130847618+davidbzyk@users.noreply.github.com>
+Date: Sat, 05 Dec 2026 03:37:19 -0500
+Subject: [PATCH] STA-414: cap web vitest to 1 worker on <=4-core containers (#3514)
+
 diff --git a/web/vitest.config.mts b/web/vitest.config.mts
 index b5060f92b7..6458de8753 100644
 --- a/web/vitest.config.mts

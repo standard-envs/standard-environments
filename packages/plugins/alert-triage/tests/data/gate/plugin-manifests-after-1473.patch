@@ -1,3 +1,8 @@
+From af2e3313f70cec30dbca16f53723013bc7c07a9d Mon Sep 17 00:00:00 2001
+From: DJB <130847618+davidbzyk@users.noreply.github.com>
+Date: Thu, 05 Nov 2026 11:43:27 -0500
+Subject: [PATCH] Fix the 108 tests main's coverage map records as failing (#1473)
+
 # PR 1473's own change to the image staging test (af2e3313f7, 2026-11-05) as git wrote it: the test lists the
 # plugins whose manifest HEAD commits, where a fixed list missed benchmark-builder. `git apply` starts at the
 # first `diff --git` line.

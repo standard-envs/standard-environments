@@ -1,3 +1,8 @@
+From 2bd1a7f9b85a790ae11ace053e36db8785f8d1fd Mon Sep 17 00:00:00 2001
+From: DJB <130847618+davidbzyk@users.noreply.github.com>
+Date: Wed, 04 Nov 2026 04:30:21 -0500
+Subject: [PATCH] Browser pages wait for events, not timers (#1443)
+
 # PR 1443's own change to the custom-benchmark launch test (2bd1a7f9b8, 2026-11-04) as git wrote it: the test's mock
 # now gives the benchmark prompts, which Prompts has needed since PR 1402. `git apply` starts at the first `diff --git` line.
 diff --git a/web/src/app/(app)/benchmarks/custom/[id]/custom-benchmark-detail.launch.test.tsx b/web/src/app/(app)/benchmarks/custom/[id]/custom-benchmark-detail.launch.test.tsx

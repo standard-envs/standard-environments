@@ -1,3 +1,5 @@
+Subject: Link Zero packages before web checks
+
 # PR 1467's change to Makefile (100cd9cb87, 2026-11-05): lint-web, test-web and build-web link Zero's packages,
 # which web's tsc reads. PR 1454 changed the .PHONY line in between, so `git merge-file --union` carried it onto
 # this case's Makefile, keeping both .PHONY lines. `git apply` starts at the first `diff --git` line.

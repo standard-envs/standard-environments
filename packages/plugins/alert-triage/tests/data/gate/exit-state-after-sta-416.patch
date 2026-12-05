@@ -1,3 +1,8 @@
+From a250cbdc35f0266da7d48f5ef7a59472f933f5d2 Mon Sep 17 00:00:00 2001
+From: DJB <130847618+davidbzyk@users.noreply.github.com>
+Date: Sat, 05 Dec 2026 05:24:06 -0500
+Subject: [PATCH] Fixes STA-416 (#3521)
+
 diff --git a/cli/tests/test_gate_temp_cleanup.py b/cli/tests/test_gate_temp_cleanup.py
 index 8567bbfb25..50eac965cb 100644
 --- a/cli/tests/test_gate_temp_cleanup.py

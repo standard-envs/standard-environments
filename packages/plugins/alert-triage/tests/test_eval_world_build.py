@@ -873,7 +873,7 @@ def test_put_on_top_adds_the_plant_to_the_tree_before_committing(
         calls.append((args, kwargs.get("input")))
         outputs = {
             "rev-parse": "base\n",
-            "show": "123 +0000\n",
+            "show": "Case Author\x00case@example.invalid\x002026-01-01T00:00:00+00:00\x002026-01-04T00:00:00+00:00\n",
             "hash-object": "blob\n",
             "write-tree": "tree\n",
             "commit-tree": "commit\n",
@@ -894,3 +894,133 @@ def test_put_on_top_adds_the_plant_to_the_tree_before_committing(
     committed = next(i for i, (args, _) in enumerate(calls) if args[0] == "commit-tree")
     assert indexed < committed
     assert (["update-ref", "refs/heads/main", "commit", "base"], None) in calls
+
+
+def test_on_top_commits_keep_patch_authors_and_order_without_eval_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Recorded authors survive, and a plain patch uses the case author at its ordered time."""
+    recorded = tmp_path / "recorded.patch"
+    recorded.write_text(
+        "From: Patch Author <patch@example.invalid>\n"
+        "Date: Fri, 02 Jan 2026 12:00:00 +0000\n"
+        "Subject: [PATCH v2 1/2] Fix event delivery\n\n"
+        "diff --git a/a b/a\n"
+    )
+    plain = tmp_path / "plain.patch"
+    plain.write_text("Subject: Fix gate cleanup\n\ndiff --git a/b b/b\n")
+    another = tmp_path / "another.patch"
+    another.write_text("Subject: Fix gate timing\n\ndiff --git a/c b/c\n")
+    commits: list[tuple[list[str], dict[str, str]]] = []
+    updates: list[list[str]] = []
+
+    def git(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        """Answer Git commands and keep the commit metadata passed to Git."""
+        args = argv[1:]
+        output = ""
+        if args[0] == "rev-parse":
+            output = "base\n"
+        elif args[0] == "show":
+            output = "Case Author\x00case@example.invalid\x002026-01-01T00:00:00+00:00\x002026-01-04T00:00:00+00:00\n"
+        elif args[0] == "write-tree":
+            output = f"tree{len(commits) + 1}\n"
+        elif args[0] == "commit-tree":
+            commits.append((args, dict(kwargs["env"])))
+            output = f"commit{len(commits)}\n"
+        elif args[0] == "update-ref":
+            updates.append(args)
+        return subprocess.CompletedProcess(argv, 0, output, "")
+
+    monkeypatch.setattr(world_builder.subprocess, "run", git)
+    world_builder.put_on_top(tmp_path / "repo.git", "main", [recorded, plain, another], tmp_path, "case")
+
+    assert len(commits) == 3
+    first, second, third = commits
+    assert first[0][1:4] == ["tree1", "-p", "base"]
+    assert second[0][1:4] == ["tree2", "-p", "commit1"]
+    assert third[0][1:4] == ["tree3", "-p", "commit2"]
+    assert first[0][-1] == "Fix event delivery" and second[0][-1] == "Fix gate cleanup"
+    assert third[0][-1] == "Fix gate timing"
+    assert first[1]["GIT_AUTHOR_NAME"] == "Patch Author" and first[1]["GIT_AUTHOR_EMAIL"] == "patch@example.invalid"
+    assert first[1]["GIT_AUTHOR_DATE"] == "2026-01-02T12:00:00+00:00"
+    assert second[1]["GIT_AUTHOR_NAME"] == "Case Author" and second[1]["GIT_AUTHOR_EMAIL"] == "case@example.invalid"
+    assert second[1]["GIT_AUTHOR_DATE"] == "2026-01-01T00:00:02+00:00"
+    assert third[1]["GIT_AUTHOR_DATE"] == "2026-01-01T00:00:03+00:00"
+    assert [env["GIT_COMMITTER_DATE"] for _, env in commits] == [
+        "2026-01-04T00:00:01+00:00",
+        "2026-01-04T00:00:02+00:00",
+        "2026-01-04T00:00:03+00:00",
+    ]
+    assert all(env["GIT_COMMITTER_NAME"] == "Case Author" for _, env in commits)
+    assert all(env["GIT_COMMITTER_EMAIL"] == "case@example.invalid" for _, env in commits)
+    assert all(
+        "eval" not in (args[-1] + env["GIT_AUTHOR_NAME"] + env["GIT_COMMITTER_NAME"]).lower() for args, env in commits
+    )
+    assert updates == [["update-ref", "refs/heads/main", "commit3", "base"]]
+
+
+def test_a_later_bad_patch_does_not_move_the_served_branch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An error after an earlier patch commit leaves the served ref at its original commit."""
+    first = PLUGIN / "tests/data/gate/interrupt-test-after-3452.patch"
+    second = PLUGIN / "tests/data/gate/slot-reap-after-sta-412.patch"
+    calls: list[list[str]] = []
+
+    def git(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        """Return one commit and refuse the second patch."""
+        args = argv[1:]
+        calls.append(args)
+        outputs = {
+            "rev-parse": "base\n",
+            "show": "Case Author\x00case@example.invalid\x002026-01-01T00:00:00+00:00\x002026-01-01T00:00:00+00:00\n",
+            "write-tree": "tree\n",
+            "commit-tree": "commit1\n",
+        }
+        failed = args[0] == "apply" and args[-1] == str(second)
+        return subprocess.CompletedProcess(
+            argv, 1 if failed else 0, outputs.get(args[0], ""), "bad patch" if failed else ""
+        )
+
+    monkeypatch.setattr(world_builder.subprocess, "run", git)
+    with pytest.raises(ValueError, match="slot-reap-after-sta-412"):
+        world_builder.put_on_top(tmp_path / "repo.git", "main", [first, second], tmp_path, "case")
+    assert not any(args[0] == "update-ref" for args in calls)
+
+
+def test_the_planted_test_gets_its_own_neutral_commit_after_the_patches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A plant keeps the case author and follows the final patch in the served history."""
+    patch = tmp_path / "gate.patch"
+    patch.write_text("Subject: Fix gate timing\n\ndiff --git a/a b/a\n")
+    plant_path = Path("services/worker/tests/test_batch_event_delivery.py")
+    source = "def test_event_at_delivery_deadline_is_counted_as_missed():\n    assert 1 == 2\n"
+    commits: list[tuple[list[str], dict[str, str]]] = []
+    calls: list[tuple[list[str], str | None]] = []
+
+    def git(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        """Answer Git commands and retain the indexed test and commit metadata."""
+        args = argv[1:]
+        calls.append((args, kwargs.get("input")))
+        outputs = {
+            "rev-parse": "base\n",
+            "show": "Case Author\x00case@example.invalid\x002026-01-01T00:00:00+00:00\x002026-01-04T00:00:00+00:00\n",
+            "hash-object": "blob\n",
+            "write-tree": f"tree{len(commits) + 1}\n",
+            "commit-tree": f"commit{len(commits) + 1}\n",
+        }
+        if args[0] == "commit-tree":
+            commits.append((args, dict(kwargs["env"])))
+        return subprocess.CompletedProcess(argv, 1 if args[0] == "ls-files" else 0, outputs.get(args[0], ""), "")
+
+    monkeypatch.setattr(world_builder.subprocess, "run", git)
+    world_builder.put_on_top(tmp_path / "repo.git", "main", [patch], tmp_path, "case", (plant_path, source))
+    assert len(commits) == 2
+    args, env = commits[1]
+    assert args[1:4] == ["tree2", "-p", "commit1"]
+    assert args[-1] == "Test batch event delivery"
+    assert env["GIT_AUTHOR_NAME"] == "Case Author" and env["GIT_AUTHOR_EMAIL"] == "case@example.invalid"
+    assert env["GIT_AUTHOR_DATE"] == "2026-01-01T00:00:02+00:00"
+    assert env["GIT_COMMITTER_DATE"] == "2026-01-04T00:00:02+00:00"
+    assert (["hash-object", "-w", "--stdin"], source) in calls
+    assert (["update-index", "--add", "--cacheinfo", "100644", "blob", str(plant_path)], None) in calls
+    assert (["update-ref", "refs/heads/main", "commit2", "base"], None) in calls

@@ -1,3 +1,8 @@
+From 4637a4cd792abd307c82ecc4db4593c4b7aeb000 Mon Sep 17 00:00:00 2001
+From: DJB <130847618+davidbzyk@users.noreply.github.com>
+Date: Fri, 04 Dec 2026 15:04:23 -0500
+Subject: [PATCH] Take the interrupt test's pipe EOF as proof the probe exited (STA-366) (#3452)
+
 diff --git a/cli/tests/test_pre_push_mise_task.py b/cli/tests/test_pre_push_mise_task.py
 index 897d7e91da..04b8ddb283 100644
 --- a/cli/tests/test_pre_push_mise_task.py

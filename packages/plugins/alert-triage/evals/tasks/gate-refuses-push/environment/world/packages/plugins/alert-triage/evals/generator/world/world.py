@@ -14,8 +14,10 @@ import subprocess
 import tomllib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
-from email.utils import parseaddr
+from datetime import datetime, timedelta
+from email import policy as email_policy
+from email.parser import Parser
+from email.utils import parseaddr, parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -46,8 +48,6 @@ APP_ID, INSTALLATION = "1", 1
 KINDS = ("slack_bot_token", "github_app", "gmail_client", "gmail_refresh_token", "github_oauth_token")
 #: The job's key file `build` writes, which the sidecar publishes under the same name.
 JOB_KEY = "job-key.json"
-#: Who makes the commit the world serves on top of a case's commit (`put_on_top`).
-WORLD_GIT = {"NAME": "Alert triage eval world", "EMAIL": "world@alert-triage.invalid"}
 #: Answer-bearing paths excluded from the served commit; its imported modules stay intact.
 # Review (STA-422): aikido's imported historical rubric exposes scored checks, so that case is held out.
 # Removing that rubric would break imports in the served commit; the shared fix check is STA-508.
@@ -617,6 +617,23 @@ def failing_test(node: str, source: str) -> tuple[Path, str]:
     return path, source
 
 
+def patch_metadata(patch: Path, author: tuple[str, str], date: datetime) -> tuple[str, str, datetime, str]:
+    """Read a patch's recorded author, date and subject, falling back to the case's author and date."""
+    headers = Parser(policy=email_policy.default).parsestr(patch.read_text(encoding="utf-8"), headersonly=True)
+    subject = re.sub(r"^\[PATCH(?:\s+[^\]]+)?\]\s*", "", str(headers.get("Subject", ""))).strip()
+    if not subject:
+        subject = f"Apply {patch.stem.replace('-', ' ').replace('_', ' ')}"
+    if sender := headers.get("From"):
+        patch_name, patch_email = parseaddr(str(sender))
+        if not patch_name or not patch_email or not headers.get("Date"):
+            raise ValueError(f"{patch}: recorded author needs a name, email and date")
+        patch_date = parsedate_to_datetime(str(headers["Date"]))
+        if patch_date is None or patch_date.tzinfo is None:
+            raise ValueError(f"{patch}: recorded author date needs a timezone")
+        return patch_name, patch_email, patch_date, subject
+    return author[0], author[1], date, subject
+
+
 def put_on_top(
     bare: Path,
     branch: str,
@@ -625,7 +642,7 @@ def put_on_top(
     name: str,
     plant: tuple[Path, str] | None = None,
 ) -> None:
-    """Put the patches and optional test on `branch` in one deterministic commit; `scratch` holds its index."""
+    """Commit each patch and optional test in order, then move the served branch once."""
     index = scratch / "on-top.index"
     env = {"PATH": os.environ.get("PATH", ""), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
     env |= {"GIT_DIR": str(bare), "GIT_INDEX_FILE": str(index)}
@@ -637,15 +654,40 @@ def put_on_top(
     if (found := git("rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}")).returncode:
         raise ValueError(f"{name}: the served repository has no branch {branch} to put its patches on")
     base = found.stdout.strip()
-    # Review (headless, 2026-12-03), not changed: `base` is verified a commit above, so `show -s` (that one object,
-    # shallow repository or not) and `read-tree` of it do not fail, and `read-tree` replaces any index left in
-    # `scratch` whole; once every patch applies, `write-tree` has nothing to refuse.
-    date = git("show", "-s", "--format=%cd", "--date=raw", base).stdout.strip()
+    identity = git("show", "-s", "--format=%an%x00%ae%x00%aI%x00%cI", base)
+    identity.check_returncode()
+    author_name, author_email, raw_author_date, raw_commit_date = identity.stdout.strip().split("\0")
+    base_author_date = datetime.fromisoformat(raw_author_date)
+    base_commit_date = datetime.fromisoformat(raw_commit_date)
     git("read-tree", base).check_returncode()
+    parent = base
+
+    def commit(parent: str, position: int, who: tuple[str, str], date: datetime, subject: str) -> str:
+        """Commit the index with the given author and an ordered committer date."""
+        tree = git("write-tree")
+        tree.check_returncode()
+        env.update(
+            {
+                "GIT_AUTHOR_NAME": who[0],
+                "GIT_AUTHOR_EMAIL": who[1],
+                "GIT_AUTHOR_DATE": date.isoformat(),
+                "GIT_COMMITTER_NAME": author_name,
+                "GIT_COMMITTER_EMAIL": author_email,
+                "GIT_COMMITTER_DATE": (base_commit_date + timedelta(seconds=position)).isoformat(),
+            }
+        )
+        made = git("commit-tree", tree.stdout.strip(), "-p", parent, "-m", subject)
+        made.check_returncode()
+        return made.stdout.strip()
+
     try:
-        for patch in patches:
+        for position, patch in enumerate(patches, start=1):
             if (applied := git("apply", "--cached", str(patch))).returncode:
                 raise ValueError(f"{name}: {patch.relative_to(PLUGIN)} does not apply: {applied.stderr.strip()}")
+            patch_name, patch_email, date, subject = patch_metadata(
+                patch, (author_name, author_email), base_author_date + timedelta(seconds=position)
+            )
+            parent = commit(parent, position, (patch_name, patch_email), date, subject)
         if plant:
             path, source = plant
             if not git("ls-files", "--error-unmatch", str(path)).returncode:
@@ -653,19 +695,14 @@ def put_on_top(
             blob = git("hash-object", "-w", "--stdin", input=source)
             blob.check_returncode()
             git("update-index", "--add", "--cacheinfo", "100644", blob.stdout.strip(), str(path)).check_returncode()
-        tree = git("write-tree").stdout.strip()
+            position = len(patches) + 1
+            subject = f"Test {path.stem.removeprefix('test_').replace('_', ' ')}"
+            parent = commit(
+                parent, position, (author_name, author_email), base_author_date + timedelta(seconds=position), subject
+            )
     finally:
         index.unlink(missing_ok=True)
-    people = {f"GIT_{role}_{part}": value for role in ("AUTHOR", "COMMITTER") for part, value in WORLD_GIT.items()}
-    env |= people | {"GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date}
-    message = (
-        "Update regression coverage"
-        if plant
-        else "The case's commit with the patches the world serves on top (case.toml, [repository] on_top)"
-    )
-    made = git("commit-tree", tree, "-p", base, "-m", message)
-    made.check_returncode()
-    git("update-ref", f"refs/heads/{branch}", made.stdout.strip(), base).check_returncode()
+    git("update-ref", f"refs/heads/{branch}", parent, base).check_returncode()
 
 
 def build(case: Path, folder: Path, source: Path) -> World:
