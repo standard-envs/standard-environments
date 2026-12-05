@@ -124,13 +124,18 @@ def _name_search(monkeypatch: pytest.MonkeyPatch, files: dict[str, str]) -> None
         excluded = [
             arg[len(":(exclude)") :] for arg in argv if arg.startswith(":(exclude)")
         ]
+
+        def drops(name: str, rule: str) -> bool:
+            """Whether Git's *rule* covers *name*: a folder at a component boundary."""
+            if any(char in rule for char in "*?["):
+                return fnmatch.fnmatch(name, rule)
+            rule = rule.rstrip("/")
+            return name == rule or name.startswith(rule + "/")
+
         hits = [
             name
             for name, text in files.items()
-            if not any(
-                name.startswith(rule) or fnmatch.fnmatch(name, rule)
-                for rule in excluded
-            )
+            if not any(drops(name, rule) for rule in excluded)
             and any(re.search(rf"\b{re.escape(needle)}\b", text) for needle in needles)
         ]
         return subprocess.CompletedProcess(
@@ -497,9 +502,7 @@ def test_committed_deletion_keeps_its_surviving_import_reader(
     assert unknown == []
 
 
-def _rename_manifest(
-    repo: Path, monkeypatch: pytest.MonkeyPatch
-) -> tuple[Path, str, str, str]:
+def _rename_manifest(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Collect a real source change as the pushed manifest records it."""
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     old = "services/api/src/ge_api/legacy_ü.py"
@@ -534,7 +537,7 @@ def _rename_manifest(
     updates.write_text(f"refs/heads/topic {head} refs/heads/topic {base}\n")
     manifest = repo / ".git/paths.json"
     assert gate.collect_paths("origin", updates, manifest) == 0
-    return manifest, old, destination, reader
+    return manifest
 
 
 @pytest.mark.parametrize("changed,renamed_test", [(False, False), (True, True)])
@@ -651,11 +654,12 @@ def test_a_module_deleted_with_its_readers_is_admitted(
     """Nothing imports or names the gone module but a note, so the push goes on."""
     old = "services/api/src/ge_api/legacy_ü.py"
     kept = {
+        "services/api/src/ge_api/__init__.py": "",
         "docs/history.md": "`ge_api.legacy_ü` wrote the floors.\n",
         "infra/sibling.sh": "python -m ge_api.legacy_ü_two\n",
         "okf/attestations/old.yaml": 'details: "Read legacy_ü.py."\n',
     }
-    _fixture(monkeypatch, tmp_path, kept)
+    _fixture(monkeypatch, tmp_path, kept, before={old: "VALUE_1 = 1\n"})
     _name_search(monkeypatch, kept)
     manifest = _manifest(tmp_path, [old], [["D", old]])
     selected = _gate_tree(monkeypatch, tmp_path)
@@ -673,12 +677,19 @@ def test_a_deleted_module_stays_refused_when_the_name_search_fails(
 ) -> None:
     """A name search that errors proves nothing, so the deletion is still refused."""
     old = "services/api/src/ge_api/legacy_ü.py"
-    _fixture(monkeypatch, tmp_path, {})
+    _fixture(
+        monkeypatch,
+        tmp_path,
+        {"services/api/src/ge_api/__init__.py": ""},
+        before={old: "VALUE_1 = 1\n"},
+    )
     run = subprocess.run
+    greps: list[list[str]] = []
 
     def failing_grep(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
         """Fail `git grep` as a broken repository would; run every other command."""
         if "grep" in argv:
+            greps.append(argv)
             return subprocess.CompletedProcess(argv, 128, b"", b"fatal: bad index")
         return run(argv, **kwargs)
 
@@ -689,6 +700,7 @@ def test_a_deleted_module_stays_refused_when_the_name_search_fails(
     with pytest.raises(ValueError, match="unmapped code") as failure:
         gate.execute_groups(paths, groups, gate=True)
     assert old in str(failure.value)
+    assert greps
     assert selected == []
 
 
@@ -900,7 +912,7 @@ def test_malformed_rename_provenance_is_rejected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: str
 ) -> None:
     """Partial, mismatched and conflicting v2 provenance cannot change admission."""
-    manifest, _old, _new, _reader = _rename_manifest(tmp_path, monkeypatch)
+    manifest = _rename_manifest(tmp_path, monkeypatch)
     payload = json.loads(manifest.read_text())
     group = payload["groups"][0]
     if broken == "base":
@@ -2710,8 +2722,7 @@ def test_an_unnamed_plugin_asset_runs_its_suite_and_stays_mapped(
 ) -> None:
     """An asset no test names yet still belongs to its plugin, so it runs that suite
     and is not reported unmapped, which fails the plan over to every suite."""
-    # Joined here: naming the path in this file would alone admit it on main.
-    asset = "/".join(("packages", "plugins", "alert-triage", "schemas", "new.json"))
+    asset = "packages/plugins/alert-triage/schemas/new.json"
     _fixture(
         monkeypatch,
         tmp_path,
