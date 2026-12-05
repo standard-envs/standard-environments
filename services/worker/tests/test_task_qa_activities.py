@@ -176,6 +176,11 @@ async def test_finish_without_a_handle_stops_the_launch_its_generation_marks() -
     close.assert_awaited_once()
     assert close.await_args.args[2:] == (key, EXECUTION)
     assert jobs.asked == [(key, started)]
+    # STA-456 review: the lookup itself is narrowed to this generation's key.
+    lookup = db.scalars.await_args.args[0].compile(
+        compile_kwargs={"literal_binds": True}
+    )
+    assert f"compute_usage_attempts.attempt_key = '{key}'" in str(lookup)
 
 
 class _FakeQa:

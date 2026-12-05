@@ -867,6 +867,9 @@ async def launched_execution(
         for attempt in attempts:
             if name := await jobs.launched(attempt.attempt_key, attempt.started_at):
                 return name
+    # Review (PR 3581, 2026-12-05): a failed lookup is not retried. Raising would hold
+    # every finish, and its secret, behind a lane that refuses the listing; answering ""
+    # runs finish exactly as it ran before STA-456.
     except Exception:  # noqa: BLE001 -- a failed lookup leaves finish as it was before
         logger.warning(
             "lost-launch lookup failed for %s %s",

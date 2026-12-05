@@ -215,6 +215,46 @@ async def test_launched_execution_asks_open_attempts_newest_first():
     assert sql.endswith("ORDER BY compute_usage_attempts.started_at DESC")
 
 
+@pytest.mark.parametrize(
+    ("attempt_key", "keyed"),
+    [(None, False), ("task_qa:s1:2", True)],
+    ids=["every-open-attempt", "one-generation"],
+)
+async def test_launched_execution_reads_only_the_named_open_attempts(
+    attempt_key, keyed
+):
+    """STA-456 review: a Task QA finish names its generation's key, so the lane is never
+    asked about another generation's attempt, nor about an attempt already closed."""
+    session = AsyncMock()
+    session.scalars.return_value = MagicMock(all=MagicMock(return_value=[]))
+
+    @asynccontextmanager
+    async def sessions():
+        """The mocked session with no open attempts."""
+        yield session
+
+    await metering.launched_execution(
+        sessions,  # type: ignore[arg-type]
+        LeakedJobs("task_qa:s1:2", "e1"),
+        subject_kind="task_qa_session",
+        subject_id="s1",
+        attempt_key=attempt_key,
+    )
+
+    sql = " ".join(
+        str(
+            session.scalars.await_args.args[0].compile(
+                compile_kwargs={"literal_binds": True}
+            )
+        ).split()
+    )
+    assert ("compute_usage_attempts.attempt_key = 'task_qa:s1:2'" in sql) is keyed
+    assert (
+        "NOT (EXISTS (SELECT * FROM compute_usage_closes WHERE "
+        "compute_usage_closes.attempt_id = compute_usage_attempts.attempt_id))"
+    ) in sql
+
+
 async def test_launched_execution_falls_back_when_the_lane_cannot_be_read(caplog):
     """STA-456 review: a lane that refuses the lookup leaves finish as it was before, so
     the secret is still deleted and the attempt closed; the failure is logged."""
