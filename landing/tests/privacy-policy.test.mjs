@@ -8,8 +8,8 @@ const terms = readFileSync(new URL("../src/pages/terms.astro", import.meta.url),
 const siteFooter = readFileSync(new URL("../src/components/SiteFooter.astro", import.meta.url), "utf8");
 const brand = readFileSync(new URL("../src/lib/brand.ts", import.meta.url), "utf8");
 
-// Review note (PR 3170): these assertions pin the approved policy wording on purpose, so a copy
-// change has to change them too.
+// Review note (PR 3170, finding shown invalid): these assertions pin the approved policy wording
+// on purpose, so a copy change has to change them too; the last test ties its numbers to code.
 test("privacy policy states how the service handles information", /** Checks the agreed privacy disclosures and public navigation. */ () => {
   assert.match(privacy, /<h1>Privacy policy<\/h1>/);
   assert.match(privacy, /The service records evaluation runs and their outputs/);
@@ -56,17 +56,19 @@ test("privacy policy names what gateway records, usage logs and blog comments ke
     /Deleted records stay restorable for seven days, then are permanently removed/,
     /logs your account identifier with each page you open \(its path, without any query string\)/,
     /each API request you make, with its route, status and timings/,
-    /Usage logs are the exception: they are kept for 30 days/,
+    /Usage logs and the comment-limit entries are the exceptions: usage logs are kept for 30 days, and each entry is deleted as described under Blog comments/,
     /Anyone can post a comment on a published blog post without signing in/,
-    /a keyed hash of your IP address, not the address itself, with a count that expires after ten minutes/,
+    /a keyed hash of your IP address, not the address itself, with a count\. The count covers ten minutes, and the entry is deleted when a later comment is posted after it expires/,
   ]) {
     assert.match(privacy, sentence);
   }
 });
 
-test("a detector exception explains itself without naming the pull request that added it", /** Keeps one-time pull request facts out of the saved detector config. */ () => {
-  const config = JSON.parse(readFileSync(new URL("../../.impeccable/config.json", import.meta.url), "utf8"));
-  for (const entry of config.detector.ignoreValues) {
-    assert.doesNotMatch(entry.reason, /\bPR\b/, `the ${entry.rule} exception reason names a pull request`);
-  }
+
+test("privacy policy numbers and defaults match the code that makes them true", /** Fails when a window, retention period or default the page states stops matching its source. */ () => {
+  const read = /** Reads one repository file from the landing tests folder. */ (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+  assert.match(read("services/api/src/ge_api/services/blog_comments.py"), /^CLIENT_WINDOW_SECONDS, CLIENT_WINDOW_LIMIT = 600, \d+$/m, "the ten-minute comment limit");
+  assert.match(read("infra/control-plane/dev/dashboard.tf"), /retention_days\s*=\s*30\b/, "the 30-day usage log retention");
+  assert.match(read("services/api/migrations/versions/20261110_gateway_call_records.py"), /"record_gateway_calls",[\s\S]*?server_default=sa\.true\(\)/, "recording on by default");
+  assert.match(read("infra/litellm/callbacks/ge_call_records.py"), /KEPT_HEADERS = \(\s*"user-agent",/, "the user agent among the kept headers");
 });

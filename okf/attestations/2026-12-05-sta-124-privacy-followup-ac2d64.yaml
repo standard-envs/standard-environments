@@ -5,3 +5,10 @@
   status: pass
   method: "Re-read the /privacy/ route sentence against landing/src/pages/privacy.astro; checked each new disclosure against infra/litellm/callbacks/ge_call_records.py (record fields, kept headers, switch default), services/api/migrations/versions/20261110_gateway_call_records.py (default on), okf/architectures/platform-gateway.md (deletion and seven-day restore), web/src/app/api/usage/page-views/route.ts and page-reads/route.ts and services/api/src/ge_api/performance.py (usage log fields), infra/control-plane/dev/dashboard.tf (30 days) and landing/worker/comments.ts with services/api/src/ge_api/services/blog_comments.py (comment fields, hashed client key, 600 s window). The rest of the runbook was not re-read."
   details: "The /privacy/ description names the new gateway record, deletion, usage-log, blog-comment and retention disclosures."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/agent2-sta-124-followup"
+  at: "2026-12-05T12:48:19.199030Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed /privacy/ sentence in main-vm.md against landing/src/pages/privacy.astro and landing/tests/privacy-policy.test.mjs; checked the comment-limit deletion against services/api/src/ge_api/services/blog_comments.py (_prune_rates runs inside add_comment). The rest of the runbook was not re-read."
+  details: "The /privacy/ description names the comment-limit deletion and the test that ties the page's numbers to code."

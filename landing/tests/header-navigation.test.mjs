@@ -9,8 +9,8 @@ test("only the early-access header link has button styling", /** Keeps public he
 
   const links = [...navigation.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)];
   const buttons = links.filter(/** Whether a link's attributes carry the button class. */ ([, attributes]) => /\bclass="[^"]*\bbutton\b[^"]*"/.test(attributes));
-  // Review note (PR 3170): CLAUDE.md UI rule 1 keeps the header nav links (Header.astro) plain
-  // text links except Get early access, the one button, which this test pins.
+  // Review note (PR 3170, finding shown invalid): CLAUDE.md UI rule 1 keeps the header nav links
+  // (Header.astro) plain text links except Get early access, the one button, which this test pins.
   assert.equal(buttons.length, 1, "main navigation should have one button-styled link");
   assert.match(buttons[0][1], /href="\/#access"/, "the button-styled link should open early access");
   assert.match(buttons[0][2], /Get early access/, "the button-styled link should be labeled Get early access");

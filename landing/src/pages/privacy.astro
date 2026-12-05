@@ -5,8 +5,8 @@ import Header from "../components/Header.astro";
 import SiteFooter from "../components/SiteFooter.astro";
 import Base from "../layouts/Base.astro";
 import "../styles/blog.css";
-// Review note (PR 3170): this page names what is recorded and promises no filtering of it. The
-// recorder replaces only a literal provider key of eight or more characters
+// Review note (PR 3170, finding shown invalid): this page names what is recorded and promises no
+// filtering of it. The recorder replaces only a literal provider key of eight or more characters
 // (infra/litellm/callbacks/ge_call_records.py `encode`); the API keys guide states that limit.
 ---
 <Base title={`Privacy policy · ${SITE_NAME}`} description={`How ${SITE_NAME} records information sent through the service and contact form.`}>
@@ -40,10 +40,10 @@ import "../styles/blog.css";
       <p>When you are signed in, the service logs your account identifier with each page you open (its path, without any query string), how long the page takes to load, and each API request you make, with its route, status and timings. We use these logs to see how the service is used and how fast it runs.</p>
 
       <h2>Blog comments</h2>
-      <p>Anyone can post a comment on a published blog post without signing in. A comment is public and holds its text, an optional name (a blank name shows as Anonymous), its post and the time it was posted. To limit how often one visitor can post, the service keeps a keyed hash of your IP address, not the address itself, with a count that expires after ten minutes.</p>
+      <p>Anyone can post a comment on a published blog post without signing in. A comment is public and holds its text, an optional name (a blank name shows as Anonymous), its post and the time it was posted. To limit how often one visitor can post, the service keeps a keyed hash of your IP address, not the address itself, with a count. The count covers ten minutes, and the entry is deleted when a later comment is posted after it expires.</p>
 
       <h2>Retention</h2>
-      <p>We have not set a retention period for information the service records. Usage logs are the exception: they are kept for 30 days.</p>
+      <p>We have not set a retention period for information the service records. Usage logs and the comment-limit entries are the exceptions: usage logs are kept for 30 days, and each entry is deleted as described under Blog comments.</p>
       <p>These privacy practices accompany our <a href="/terms/">Terms of service</a>.</p>
 
       <h2>Contact us</h2>
