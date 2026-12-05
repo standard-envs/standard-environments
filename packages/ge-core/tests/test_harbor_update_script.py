@@ -632,7 +632,8 @@ def test_checkout_orders_two_at_branches_by_their_untagged_upstream_bases(
     the newer upstream commit."""
     mod = _load()
     older = _commit(world.upstream, "upstream after the release", e__txt="e\n")
-    newer = _commit(world.upstream, "upstream later still", e__txt="e\nmore\n")
+    newer = _commit(world.upstream, "upstream later still 1", e__txt="e\nmore\n")
+    assert f"at-{newer}" < f"at-{older}"
     refspecs = []
     for name, base in ((f"at-{newer}", newer), (f"at-{older}", older)):
         message = _patch(f"patch on {name}", "alpha")
@@ -750,7 +751,7 @@ def test_a_fold_that_fails_midway_is_finished_on_the_next_run_not_dropped(
     recorded as absorbed by upstream."""
     mod = _load()
     _begin(mod, world)
-    real = mod._out
+    real = mod.git_output
     failed: list[str] = []
 
     def fail_first_commit(repo: Path, *args: str) -> str:
@@ -760,7 +761,7 @@ def test_a_fold_that_fails_midway_is_finished_on_the_next_run_not_dropped(
             raise mod.UpdateError("git commit failed: gpg failed to sign the data")
         return real(repo, *args)
 
-    monkeypatch.setattr(mod, "_out", fail_first_commit)
+    monkeypatch.setattr(mod, "git_output", fail_first_commit)
     with pytest.raises(mod.UpdateError, match="gpg failed"):
         mod.advance(world.clone)
 

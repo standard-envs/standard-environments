@@ -3,10 +3,19 @@ branches the fork has, the upstream commit each stands on, and which is newest."
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 
 import pytest
-from harbor_fork_world import World, _commit, _git, _load_branches, _patch, build_world
+from harbor_fork_world import (
+    SCRIPTS,
+    World,
+    _commit,
+    _git,
+    _load_branches,
+    _patch,
+    build_world,
+)
 
 
 @pytest.fixture
@@ -183,3 +192,26 @@ def test_two_patched_branches_on_diverging_upstream_commits_are_refused(
     refused = f"patched/v1.1.0 and patched/at-{side} stand on upstream commits"
     with pytest.raises(mod.UpdateError, match=refused):
         mod.newest_patched(world.clone, "origin")
+
+
+def test_harbor_update_uses_only_public_names_from_harbor_branches() -> None:
+    """`harbor_update.py` reaches `harbor_branches` through its public API,
+    not private `_`-prefixed helpers."""
+    tree = ast.parse((SCRIPTS / "harbor_update.py").read_text())
+    imported = [
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module == "harbor_branches"
+        for alias in node.names
+    ]
+    assert [name for name in imported if name.startswith("_")] == []
+
+
+def test_public_url_and_release_tag_helpers() -> None:
+    """Public URL and tag helpers match GitHub remotes and `vX.Y.Z` release tags."""
+    mod = _load_branches()
+    assert mod.github_repo("https://github.com/org/repo.git") == "org/repo"
+    assert mod.github_repo("git@github.com:org/repo/") == "org/repo"
+    assert mod.github_repo("ssh://git@github.com/org/repo") == "org/repo"
+    assert mod.is_release_tag("v0.25.0") is True
+    assert mod.is_release_tag("v0.25.0-rc1") is False
