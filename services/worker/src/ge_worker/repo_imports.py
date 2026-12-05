@@ -128,7 +128,9 @@ class RepoImportActivities:
                 return  # disconnected since the event; nothing to refresh
             # Release the pooled connection before the GitHub reads; commit after them.
             await session.commit()
-            await read_sets(session, source, github, reads=self._github_reads)
+            await read_sets(
+                session, source, github, reads=self._github_reads, keep_manifests=False
+            )
             await session.commit()
 
     @activity.defn(name="repo_import_finish")

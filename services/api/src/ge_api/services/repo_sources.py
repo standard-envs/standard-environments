@@ -367,6 +367,8 @@ async def _read_set(
     commit: str,
     path: str,
     tree: list[TreeEntry] | None,
+    *,
+    keep_manifest: bool = True,
 ) -> ManifestReport:
     """The eval set keyed by *path* at *commit*, read from the newest-named manifest
     there, among the files *tree* lists when one is given: found, missing, invalid."""
@@ -398,13 +400,18 @@ async def _read_set(
         return ManifestReport(
             "invalid", commit, _bounded_reason(str(exc)), path=path, tree=tree
         )
+    digest = "sha256:" + sha256(raw).hexdigest()
+    if not keep_manifest:
+        return ManifestReport(
+            "found", commit, path=path, tree=tree, manifest_digest=digest
+        )
     return ManifestReport(
         "found",
         commit,
         manifest=manifest,
         path=path,
         tree=tree,
-        manifest_digest="sha256:" + sha256(raw).hexdigest(),
+        manifest_digest=digest,
     )
 
 
@@ -435,7 +442,12 @@ def _manifests_listed(tree: list[TreeEntry]) -> list[str]:
 
 
 async def eval_sets(
-    source: RepoSource, github: GithubApp, token: str, ref: str
+    source: RepoSource,
+    github: GithubApp,
+    token: str,
+    ref: str,
+    *,
+    keep_manifests: bool = True,
 ) -> list[ManifestReport]:
     """Each eval set at *ref*: every `se.toml` (or older-named manifest) in the tree for
     a source left at the default path, else its own file; with none, `evals/`."""
@@ -449,7 +461,15 @@ async def eval_sets(
         ]
     if canonical_manifest_path(source.manifest_path) != DEFAULT_MANIFEST_PATH:
         return [
-            await _read_set(source, github, token, commit, source.manifest_path, None)
+            await _read_set(
+                source,
+                github,
+                token,
+                commit,
+                source.manifest_path,
+                None,
+                keep_manifest=keep_manifests,
+            )
         ]
     tree = await _tree_or_none(github, token, source.full_name, commit)
     # Review note (eval sets): every set is read, one at a time, with no cap or pool.
@@ -464,7 +484,12 @@ async def eval_sets(
                 "missing", commit, reason, path=DEFAULT_MANIFEST_PATH, tree=tree
             )
         ]
-    return [await _read_set(source, github, token, commit, p, tree) for p in paths]
+    return [
+        await _read_set(
+            source, github, token, commit, p, tree, keep_manifest=keep_manifests
+        )
+        for p in paths
+    ]
 
 
 async def commit_tree(
@@ -598,6 +623,7 @@ async def read_sets(
     *,
     ref: str | None = None,
     reads: asyncio.Semaphore | None = None,
+    keep_manifests: bool = True,
 ) -> list[ManifestReport]:
     """The source's eval sets at *ref* (its default branch when None); a repository
     renamed or given a new default branch on GitHub is refreshed first."""
@@ -608,7 +634,11 @@ async def read_sets(
         async with reads or nullcontext():
             token = await authorize_source(session, source, github)
             reports = await eval_sets(
-                source, github, token, ref or source.default_branch
+                source,
+                github,
+                token,
+                ref or source.default_branch,
+                keep_manifests=keep_manifests,
             )
     except SourceUnavailable as exc:
         reports = [ManifestReport(exc.status, reason=_bounded_reason(str(exc)))]

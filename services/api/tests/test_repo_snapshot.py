@@ -259,6 +259,28 @@ async def test_an_invalid_reason_is_bounded_while_reading(monkeypatch) -> None:
 
 
 @pytest.mark.anyio
+async def test_a_metadata_read_keeps_no_manifest(monkeypatch) -> None:
+    """A snapshot refresh needs each set's status, not its parsed command strings."""
+
+    class Github:
+        """A reader whose bytes parse to the sentinel below."""
+
+        async def read_file(self, *_args):  # noqa: ANN002, ANN202
+            """The manifest bytes; parsing is replaced below."""
+            return b"x"
+
+    monkeypatch.setattr(repo_sources, "parse_manifest", lambda _raw: object())
+    source = SimpleNamespace(full_name="acme/widgets")
+
+    report = await repo_sources._read_set(  # noqa: SLF001
+        source, Github(), "t", COMMIT, "se.toml", None, keep_manifest=False
+    )
+
+    assert report.status == "found"
+    assert report.manifest is None
+
+
+@pytest.mark.anyio
 async def test_an_oversized_clean_read_marks_the_source_stale(monkeypatch) -> None:
     """An oversized read found the stored snapshot wrong; leave it marked stale."""
     source = _source()
