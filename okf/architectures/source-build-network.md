@@ -265,9 +265,10 @@ GE_TEST_SOURCE_EGRESS_IMAGE=ge-local/egress-sidecar:ge265a \
 ```
 
 The release chain also runs this script: Build images publishes the immutable
-`ge/harbor-egress-sidecar:sha-<commit>` from the pinned Harbor. Promotion to the
-production `:main` tag stays a manual rollout step for now, so a Build cannot
-change the network runtime of a running release. The registry
+`ge/harbor-egress-sidecar:sha-<commit>` from the pinned Harbor. Deploy moves
+`:main` to the release commit's tag after the main VM reports healthy; a rollback
+uses the rolled-back commit's tag, so a Build cannot change the network runtime
+of a running release. The registry
 defaults to the platform's Artifact Registry; the `--registry` form above is for
 a local rehearsal.
 
