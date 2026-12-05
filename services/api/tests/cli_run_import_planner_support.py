@@ -13,6 +13,7 @@ from cli_run_import_test_support import (
     _Rows,
     _Values,
 )
+from sqlalchemy.sql.selectable import CompoundSelect
 
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
@@ -159,6 +160,22 @@ class _PlannerSession:
         self.jobs = jobs or {}
         self.trials = trials or {}
         self.observed_task_run_count = observed_task_run_count
+        self.canonical_families: list[tuple[str, str]] = []
+        self.compound_select_reads = 0
+        self.info: dict[str, object] = {}
+
+    @property
+    def sync_session(self) -> _PlannerSession:
+        """The fake is its own synchronous session for lock-order bookkeeping."""
+        return self
+
+    def get_nested_transaction(self) -> None:
+        """The fake holds no savepoint."""
+        return None
+
+    def get_transaction(self) -> None:
+        """The fake holds no outer transaction."""
+        return None
 
     async def scalar(self, statement):
         """Return the selected publication, membership, projection, or count."""
@@ -224,11 +241,26 @@ class _PlannerSession:
 
     async def execute(self, statement):
         """Return rows matching source IDs or canonical membership fields."""
+        params = statement.compile().params
+        values = tuple(params.values())
+        if isinstance(statement, CompoundSelect):
+            self.compound_select_reads += 1
+            arrays = [value for value in values if isinstance(value, list)]
+            families = (
+                set(zip(arrays[0], arrays[1], strict=False))
+                if len(arrays) == 2
+                else set()
+            )
+            rows = sorted(
+                (task.org, task.name)
+                for task in self.tasks
+                if (task.org, task.name) in families
+            )
+            self.canonical_families.extend(rows)
+            return _Rows(rows)
         entities = tuple(
             description["entity"] for description in statement.column_descriptions
         )
-        params = statement.compile().params
-        values = tuple(params.values())
         if entities[0] is CliJobImport:
             return _Rows(
                 [
