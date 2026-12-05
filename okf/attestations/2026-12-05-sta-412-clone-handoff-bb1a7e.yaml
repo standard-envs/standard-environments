@@ -1,0 +1,14 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-412-clone-handoff"
+  at: "2026-12-05T05:42:30.388630Z"
+  kind: reread
+  status: pass
+  method: "Reread the clone-lock paragraph (Pushes in one clone queue...) and the clone_gate hand-off paragraph against CloneLease, clone_handoff and retake_clone in scripts/suite_lock.py, main in scripts/lanes/bounded_suite.py, and run and run_bounded_suite in scripts/run_touched_tests.py; confirmed gate_temp.py removes the push's own worktree with subprocess.run, not run(). Did not reread the slot, review-receipt, coverage or parser sections of the note."
+  details: "States that the bounded runner leaves the clone released and the classifier retakes it before its next command, only after the runner exits zero (STA-412)."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-412-clone-handoff"
+  at: "2026-12-05T05:51:12.655777Z"
+  kind: reread
+  status: pass
+  method: "Reread the added sentence (a later group whose only command is the bounded runner does not retake the clone) against run_bounded_suite and run in scripts/run_touched_tests.py, and the sentence on refusing a replaced lock file against retake_clone and _exported_clone_fds in scripts/suite_lock.py. Did not reread the rest of the note again."
+  details: "States that a runner-only group does not retake the clone and that a replaced lock file is refused at the retake (STA-412)."
