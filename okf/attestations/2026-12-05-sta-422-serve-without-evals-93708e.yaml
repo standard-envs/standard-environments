@@ -24,3 +24,9 @@
   kind: reread
   status: pass
   method: "Reread the served-commit and shallow_copy sentences against drop_plugin_evals after the fast-forward onto 714f4b9025. The rewrite omits evals, deletes the original object, guards at_support's import-time world load, and drops gpgsig headers. case-commit.git is named as the sidecar's only original. Left the STA-421 reviewer sentences as origin/main has them. Did not reread the rest of the note."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane8/sta-422-serve-without-evals"
+  at: "2026-12-05T21:06:29.980517Z"
+  kind: reread
+  status: pass
+  method: "Reread the served-commit and shallow_copy sentences after rebasing onto origin/main. Kept main's STA-429 no-change verifier text and STA-427 planted-test sentence. The served commit still omits evals, deletes the original object, guards at_support, and drops gpgsig. Did not reread the rest of the note."
