@@ -19,3 +19,10 @@
   status: pass
   method: "Re-read the changed /privacy/ clause in main-vm.md against landing/src/pages/privacy.astro (Usage logs and Blog comments paragraphs); checked request logging against services/api/src/ge_api/performance.py RequestTimingMiddleware (api_request line in finally, user from record_user in deps.py) and comment-limit cleanup against blog_comments.py _prune_rates (bounded batch, skip-locked) and _admit (expired row reset in place). Did not read other main-vm.md sections."
   details: "The /privacy/ clause now says every API request is logged with the caller id when authenticated, and comment-limit hashes are removed in batches and can outlive ten minutes."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/agent2-sta-124-followup"
+  at: "2026-12-05T16:33:35.516738Z"
+  kind: reread
+  status: pass
+  method: "reread /privacy/ clause against privacy.astro and the code it cites"
+  details: "Read the clause after adding the admin-analysis exception, the manifest settings an import keeps and the three new code ties; checked plugin_inputs.py public_inputs, repo_imports.py RepoImport and folder_files, and privacy-policy.test.mjs."

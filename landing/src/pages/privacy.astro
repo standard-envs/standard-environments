@@ -31,10 +31,10 @@ import "../styles/blog.css";
       <p>Cloudflare Turnstile checks each submission. Cloudflare receives the verification response and, when available, your request IP address. The message is sent through Google Workspace to <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>, with your email address as the reply address. The contact form does not store a separate copy.</p>
 
       <h2>Model providers</h2>
-      <p>We do not choose a model provider for you or send information to one on our own. You choose the provider, bring your own key and decide what to route to it. When you save a provider key, the service receives it and keeps it in its secret store, with only a reference to it in the database, and uses it to call that provider for your runs and gateway requests. A provider receives only information you route to it, under its own terms. You can also use a model you serve yourself.</p>
+      <p>We do not choose a model provider for you or send information to one on our own. You choose the provider, bring your own key and decide what to route to it. When you save a provider key, the service receives it and keeps it in its secret store, with only a reference to it in the database, and uses it to call that provider for your runs and gateway requests. A provider receives only information you route to it, under its own terms, except that an administrator can analyze any run they can read, including another member's, with their own provider key. You can also use a model you serve yourself.</p>
 
       <h2>Repository evaluations</h2>
-      <p>For a repository evaluation, you specify the folder to send us. We keep only the evaluation files from that folder; we keep no other contents from your repository.</p>
+      <p>For a repository evaluation, you specify the folder to send us. We keep only the evaluation files from that folder and the settings your manifest gives the import, with the repository's name and commit; we keep no other contents from your repository.</p>
 
       <h2>Usage logs</h2>
       <p>The service logs each API request's route, status and timings, with your account identifier when the request is authenticated. When you are signed in, it also logs each page you open (its path, without any query string) and how long the page takes to load. We use these logs to see how the service is used and how fast it runs.</p>

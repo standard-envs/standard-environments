@@ -59,6 +59,8 @@ test("privacy policy names what gateway records, usage logs and blog comments ke
     /Usage logs and the comment-limit entries are the exceptions: usage logs are kept for 30 days, and comment-limit entries are removed as described under Blog comments/,
     /Anyone can post a comment on a published blog post without signing in/,
     /a keyed hash of your IP address, not the address itself, with a count\. The count covers ten minutes\. Expired entries are removed in batches as later comments are posted, so an entry can stay stored for longer than ten minutes/,
+    /under its own terms, except that an administrator can analyze any run they can read, including another member's, with their own provider key/,
+    /We keep only the evaluation files from that folder and the settings your manifest gives the import, with the repository's name and commit; we keep no other contents from your repository/,
   ]) {
     assert.match(privacy, sentence);
   }
@@ -72,4 +74,7 @@ test("privacy policy numbers and defaults match the code that makes them true", 
   assert.match(read("services/api/migrations/versions/20261110_gateway_call_records.py"), /"record_gateway_calls",[\s\S]*?server_default=sa\.true\(\)/, "recording on by default");
   assert.match(read("infra/litellm/callbacks/ge_call_records.py"), /KEPT_HEADERS = \(\s*"user-agent",/, "the user agent among the kept headers");
   assert.match(read("services/api/src/ge_api/performance.py"), /finally:[\s\S]*?"user": timings\.user_id,[\s\S]*?logger\.info\("api_request %s"/, "every API request logged, with the caller's id when known");
+  assert.match(read("services/api/src/ge_api/plugin_inputs.py"), /async def public_inputs[\s\S]*?JobSubmission\.submitted_by\.is_distinct_from\(launcher\)/, "an analysis can read another member's run");
+  assert.match(read("services/api/src/ge_api/services/repo_imports.py"), /imported = RepoImport\([\s\S]*?gate_evidence=evidence,[\s\S]*?allow_globs=allow,/, "an import keeps its manifest's settings");
+  assert.match(read("services/api/src/ge_api/services/repo_imports.py"), /listing = folder_files\(\s*await github\.tree\(token, source\.full_name, tree_sha\)/, "a folder read lists only that folder's tree");
 });
