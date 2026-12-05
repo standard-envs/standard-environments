@@ -41,6 +41,7 @@ sources:
   - "scripts/suite_lock.py"
   - "scripts/gate_temp.py"
   - "cli/tests/test_gate_temp_group_probe.py"
+  - "cli/tests/test_gate_temp_cleanup.py"
   - "cli/tests/test_prepush_queue.py"
   - "CLAUDE.md"
   - "AGENTS.md"
@@ -763,6 +764,7 @@ command it started still records a live pid under `lanes/` or `children/`, and a
 state starting with Z or X has already exited. A signal-zero probe avoids a process-table
 scan when the kernel says a group is absent or its ID cannot fit a PID; a possible group
 or any other OS error still gets the scan, including the zombie check.
+The group cleanup test checks a live child after its group leader exits.
 `run_touched_tests._pushed_tree` also sets `TMPDIR` there for tier 1. The gate subprocess
 inherits the caller's environment,
 including `PATH`, at launch, then sets `TMPDIR` and Python's temp directory to the gate

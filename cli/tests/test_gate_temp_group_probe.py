@@ -48,6 +48,21 @@ def test_a_reused_live_leader_still_needs_its_recorded_identity(
     assert gate_temp._group_alive("42", "new-owner") is True
 
 
+def test_a_group_with_an_exited_leader_and_live_child_stays_alive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A reparented child keeps its departed leader's group alive."""
+    leader = Mock(side_effect=ProcessLookupError)
+    group = Mock()
+    monkeypatch.setattr(gate_temp.os, "kill", leader)
+    monkeypatch.setattr(gate_temp.os, "killpg", group)
+    monkeypatch.setattr(gate_temp, "_group_members", Mock(return_value={43}))
+
+    assert gate_temp._group_alive("42", "original-leader") is True
+    group.assert_called_once_with(42, 0)
+    leader.assert_not_called()
+
+
 def test_a_group_id_outside_pid_range_is_dead(monkeypatch: pytest.MonkeyPatch) -> None:
     """A malformed marker cannot crash the gate's cleanup pass."""
     killpg = Mock(side_effect=OverflowError)

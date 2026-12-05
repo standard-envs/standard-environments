@@ -629,6 +629,7 @@ def test_a_lane_whose_leader_exited_is_live_while_its_group_runs(tmp_path) -> No
         shares = os.getpgid(member_pid) == group
         assert shares, "the worker must share its leader's group"
         leader.wait()  # the leader is gone; its group still has the worker
+        assert gate_temp.group_alive(group), "the live worker's group was lost"
         lanes = folder / "lanes"
         lanes.mkdir()
         (lanes / str(group)).write_text(f"{group} - {group}", encoding="utf-8")
