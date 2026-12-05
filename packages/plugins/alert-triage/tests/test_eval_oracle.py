@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tomllib
+from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
@@ -62,6 +63,18 @@ def _pull(want: dict[str, Any], *, head: str, title: str, body: str) -> dict[str
     """Pull request 1 as the REST fake's `state` lists an open one."""
     row = new_pull(head=head, base=want["default_branch"], title=title, body=body, author="davidbzyk", created=0.0)
     return {"repo": want["repo"], "number": 1, **row}
+
+
+def test_the_oracles_log_filter_quotes_a_name_that_holds_filter_syntax() -> None:
+    """A log name is one literal in the filter, however it is spelled: escaping keeps a quote in it from ending the
+    value, and the fake's own reader gets the whole name back; a recorded name's filter is unchanged."""
+    entries, start = world_module("logging_filter"), datetime(2026, 12, 5, tzinfo=UTC)
+    name = 'projects/p/logs/stdout" OR severity=ERROR'
+    test = entries.compiled(solve._log_filter(f"log : {name}\n", start))
+
+    assert test({"logName": name})
+    assert not test({"logName": "projects/p/logs/other", "severity": "ERROR"})
+    assert solve._log_filter("log : projects/p/logs/stdout\n", start) == 'logName:"projects/p/logs/stdout"'
 
 
 # Review (headless, 2026-12-03), not changed: the point is that the real recorded fix applies to the real case commit,
