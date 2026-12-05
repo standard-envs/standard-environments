@@ -35,6 +35,7 @@ from migration_dml_guard_sql import (
 
 DEFAULT_SA_ROOTS = frozenset({"sqlalchemy", "sql", "expression"})
 SA_PATCH_ATTRS = frozenset({"text", "sql", "expression"})
+_SA_WRITE_ATTRS = SA_PATCH_ATTRS | {"__class__"}
 BUILTIN_EXEC_ROOTS = frozenset({"builtins", "__builtins__"})
 
 
@@ -237,13 +238,13 @@ def sa_attr_chain_patched(
         segs.append(cur.attr)
         cur = cur.value
     if is_sys_modules_access(cur):
-        return not segs or any(seg in SA_PATCH_ATTRS for seg in segs)
+        return not segs or any(seg in _SA_WRITE_ATTRS for seg in segs)
     if isinstance(cur, ast.Name):
         if cur.id in sa_text_roots:
             return True
-        return cur.id in sa_mod_roots and any(seg in SA_PATCH_ATTRS for seg in segs)
+        return cur.id in sa_mod_roots and any(seg in _SA_WRITE_ATTRS for seg in segs)
     if isinstance(cur, ast.Call):
-        return any(seg in SA_PATCH_ATTRS for seg in segs)
+        return any(seg in _SA_WRITE_ATTRS for seg in segs)
     return False
 
 
@@ -450,8 +451,8 @@ def _collect_return_sa_refs(
                 clear_sa_aliases(loop_cur, mutated_names(sub.body, include_calls=False))
                 drop_sa_attr_and_star(sub.body, loop_cur)
                 _collect_return_sa_refs(sub.body, loop_cur, out)
-                if isinstance(sub, (ast.For, ast.AsyncFor)) and sub.orelse:
-                    _collect_return_sa_refs(sub.orelse, block_cur, out)
+                if sub.orelse:
+                    _collect_return_sa_refs(sub.orelse, loop_cur, out)
             else:
                 for block in child_stmt_blocks(sub):
                     _collect_return_sa_refs(block, block_cur, out)

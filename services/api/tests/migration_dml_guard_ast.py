@@ -643,7 +643,12 @@ def scoped_call_plan(
         for c, _, _ in scoped
     )
     if not has_fx and not walrus_uncond:
-        return scoped, None, {}
+        calls_only = (
+            [item for item in scoped if isinstance(item[0], ast.Call)]
+            if has_walrus
+            else scoped
+        )
+        return calls_only, None, {}
     ranks = expr_eval_ranks(root)
     events: list[tuple[int, str, ast.AST, frozenset[str], tuple[ExprScope, ...]]] = []
     for node, shadows, expr_scopes in scoped:

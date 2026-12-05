@@ -609,6 +609,7 @@ def _record_sa_bind(
         or (isinstance(val, ast.Attribute) and val.attr in _sa.SA_PATCH_ATTRS)
         or _sa.is_sys_modules_access(val)
         or _sa.is_import_module_sa_call(val)
+        or _resolve_getattr_expr(val) is not None
     ):
         alias_binds.append((val, targets))
     if (
@@ -744,17 +745,31 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
     while changed:
         changed = False
         for val, targets in alias_binds:
+            resolved = _resolve_getattr_expr(val) or val
             src_root = (
                 "sqlalchemy"
-                if (_sa.is_sys_modules_access(val) or _sa.is_import_module_sa_call(val))
-                else val.id
-                if isinstance(val, ast.Name)
-                else _sql.attr_root_name(val)
-                if isinstance(val, ast.Attribute) and val.attr in _sa.SA_PATCH_ATTRS
+                if (
+                    _sa.is_sys_modules_access(resolved)
+                    or _sa.is_import_module_sa_call(resolved)
+                )
+                else resolved.id
+                if isinstance(resolved, ast.Name)
+                else "sqlalchemy"
+                if (
+                    isinstance(resolved, ast.Attribute)
+                    and resolved.attr in _sa.SA_PATCH_ATTRS
+                    and (
+                        _sa.is_sys_modules_access(resolved.value)
+                        or _sa.is_import_module_sa_call(resolved.value)
+                    )
+                )
+                else _sql.attr_root_name(resolved)
+                if isinstance(resolved, ast.Attribute)
+                and resolved.attr in _sa.SA_PATCH_ATTRS
                 else None
             )
             if src_root in sa_roots:
-                if isinstance(val, ast.Attribute) and val.attr == "text":
+                if isinstance(resolved, ast.Attribute) and resolved.attr == "text":
                     changed |= _ast.add_target_names(targets, sa_text_roots)
                 else:
                     also = imported_sa_roots if src_root in imported_sa_roots else None

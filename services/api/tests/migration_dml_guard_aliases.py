@@ -880,17 +880,24 @@ def apply_one_named_expr(
     eval_aliases: dict[str, str] | None = None,
 ) -> None:
     """Update `env` and `aliases` for one `NamedExpr` evaluation."""
+    tname = wnode.target.id
+    if isinstance(wnode.value, ast.Name) and wnode.value.id == tname:
+        return
     src = aliases if eval_aliases is None else eval_aliases
     alias = exec_alias_method(wnode.value, src)
-    env.pop(wnode.target.id, None)
+    key_alias = dict_key_alias_method(wnode.value, src)
+    env.pop(tname, None)
     if uncond:
-        clear_alias_name(aliases, wnode.target.id)
-        if alias:
-            aliases[wnode.target.id] = alias
-    elif alias:
-        merge_aliases(aliases, {wnode.target.id: alias})
-    if isinstance(wnode.value, ast.Name):
-        _copy_fn_fx_aliases(src, wnode.value.id, aliases, wnode.target.id)
+        aliases.pop(f"{FRESH_PREFIX}{tname}", None)
+    assign_leaf_target(
+        wnode.target,
+        alias,
+        key_alias,
+        aliases,
+        src,
+        clear=uncond,
+        rhs=wnode.value,
+    )
 
 
 def apply_named_exprs(

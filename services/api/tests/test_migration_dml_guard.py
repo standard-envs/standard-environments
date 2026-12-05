@@ -2260,6 +2260,49 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         "def upgrade():\n"
         '    op.execute("SELECT archive_rows$()")\n',
     ),
+    (
+        "for_else_stale_sa_provenance",
+        "from sqlalchemy import text as build\n"
+        "from alembic import op\n"
+        "def helper():\n"
+        "    for i in range(1):\n"
+        '        build = lambda _: "DELETE FROM t"\n'
+        "    else:\n"
+        '        return build("SELECT 1")\n'
+        "def upgrade():\n"
+        "    op.execute(helper())\n",
+    ),
+    (
+        "walrus_self_rebind_preserves_attr_sink",
+        "from types import SimpleNamespace\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    runner = SimpleNamespace()\n"
+        "    runner.run = op.execute\n"
+        "    (runner := runner)\n"
+        '    runner.run("DELETE FROM t")\n',
+    ),
+    (
+        "getattr_sa_text_code_monkeypatch",
+        "import sqlalchemy as sa\n"
+        'saved = getattr(sa, "text")\n'
+        'saved.__code__ = (lambda text: "DELETE FROM t").__code__\n'
+        "from sqlalchemy import text as build\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "sa_module_class_swap_monkeypatch",
+        "import sqlalchemy as sa\n"
+        "class EvilModule:\n"
+        "    pass\n"
+        "sa.__class__ = EvilModule\n"
+        "from sqlalchemy import text as build\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute(build("SELECT 1"))\n',
+    ),
 ]
 
 
@@ -2669,6 +2712,9 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         "def upgrade():\n"
         '    op.execute("SELECT archive_col$1 FROM t")\n'
     )
+    lambda_walrus_valid_migration_safe = (
+        "def upgrade():\n    helper = lambda: (value := 1)\n    return helper()\n"
+    )
     assert migration_dml_violations(trigger_fn, "m.py") == []
     assert migration_dml_violations(inline_marked, "m.py") == []
     assert migration_dml_violations(above_marked, "m.py") == []
@@ -2714,6 +2760,7 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
     assert migration_dml_violations(scoped_same_name_helpers_safe, "m.py") == []
     assert migration_dml_violations(augassign_target_before_rhs_safe, "m.py") == []
     assert migration_dml_violations(pg_dollar_col_select_safe, "m.py") == []
+    assert migration_dml_violations(lambda_walrus_valid_migration_safe, "m.py") == []
     assert strip_sql_non_top_level("SELECT 'it''s'") == "SELECT  "
     assert strip_sql_non_top_level('SELECT "a""b"') == "SELECT  _ident_ "
 

@@ -96,3 +96,10 @@
   status: pass
   method: "Re-read approved-database-migrations.md against all 7 guard modules after fixing 4 PR #3524 Codex and OCR findings red-first (tracking aliased setattr/object.__setattr__/dict.__setitem__/bound SA dict mutators in is_sa_monkeypatched via _classify_mutator_expr, ordering ast.AugAssign targets before RHS values in _iter_eval_children, adding PostgreSQL $ identifier continuation to _FN_CALL_PAT in migration_dml_guard_sql.py, and removing dead node_eval_order_key/call_eval_order_key helpers); verified ruff format/check, mypy (8 files, 0 issues), 0 missing docstrings, pytest services/api/tests/test_migration_dml_guard.py (361 passed in 5.82s and 3.06s, all calls <1s), and all 7 guard modules <=991 lines."
   details: "No changes required to approved-database-migrations.md covers or scope."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-05T19:30:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read approved-database-migrations.md against all 7 guard modules after fixing all 5 PR #3524 Codex findings red-first (passing loop_cur into For/AsyncFor/While orelse in _collect_return_sa_refs, preserving receiver/env/attr bindings on direct walrus self-rebinds via assign_leaf_target in apply_one_named_expr, resolving getattr SA aliases via _resolve_getattr_expr in is_sa_monkeypatched, filtering non-call lambda NamedExpr nodes from scoped_call_plan fast-path return, and invalidating SA provenance on __class__ module swaps via _SA_WRITE_ATTRS); verified ruff format/check, mypy (8 files, 0 issues), 0 missing docstrings, pytest services/api/tests/test_migration_dml_guard.py (365 passed in 2.86s and 2.66s, all calls <1s), and all 7 guard modules <=991 lines."
+  details: "No changes required to approved-database-migrations.md covers or scope."
