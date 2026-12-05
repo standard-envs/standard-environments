@@ -64,7 +64,9 @@ Upstream's image also locks `pydantic` 2.13.4 and `cryptography` 50.0.0, older t
 - On beast, a local build (`--no-push`) of commit `0ba945302c` ran both `check_overlay.py` checks inside the real base image: `fastapi==0.136.3` was replaced by `0.163.2`, FastAPI's own requirements (starlette, anyio, pydantic, opentelemetry-api and the rest) were met by the base, and the proxy built 729 OpenAPI paths. The source sha256 it printed, `70594575…c19b`, equals the one computed on the Mac.
 - That image, started on beast with `USE_V2_MIGRATION_RESOLVER=false` against `postgres:15-alpine` listening only on a unix socket (no TCP listener) and the service's `?host=` URL form, ran `prisma migrate deploy`, answered `/health/liveliness` 200 and reported `fastapi` 0.163.2. Without a key, `GET /v1/models`, `GET /model/info` and `POST /v1/chat/completions` (bogus bearer) all answered 401. The check used a minimal config (`store_model_in_db` only, no callbacks or provider keys), and production runs Postgres 16.
 
+- The build and push from the clean checkout of `6e8c79643d` on beast ran both checks again and pushed `ge/litellm-proxy@sha256:7975c4d388413ef61fbfc955167a5dd4e596af528ebabec8783a48dab757680c` (the path was empty before); `gcloud artifacts docker images describe` finds that digest, and `litellm_image` in `infra/litellm/gcp/variables.tf` records it beside source sha256 `70594575…c19b`, which turns `cli/tests/test_litellm_proxy_pin.py` green.
+- Before the change, the public gateway (revision `ge-litellm-poc-00012-sn4`, image `litellm-database@sha256:ff314575…`) answered `/model/info` without a key 404, `/v1/models` without a key 401, and a bogus key 401 on `/v1/models` and `/v1/chat/completions`.
+
 ## Not yet verified
 
-- The pushed image's digest and its `variables.tf` record, which wait for the build and push on beast.
-- The before and after public smoke on Cloud Run, and the Cloud Run revision itself starting on the new image.
+- The Cloud Run revision starting on the new image after the merge's `gateway` deploy job, and the same public smoke after it.
