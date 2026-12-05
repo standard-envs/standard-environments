@@ -419,6 +419,8 @@ def helper_sa_refs(
     sub_mutated: Sequence[set[str]],
 ) -> frozenset[str]:
     """Return SQLAlchemy `text` helper keys active inside `stmt`."""
+    if SA_DISABLED_KEY in base_aliases:
+        return frozenset()
     scoped = {k: base_aliases[k] for k in sa_refs(base_aliases, args)}
     for sub, mut in zip(stmt.body, sub_mutated, strict=True):
         if isinstance(sub, (ast.Import, ast.ImportFrom)):

@@ -5,21 +5,7 @@ from __future__ import annotations
 import ast
 from collections.abc import Collection, Iterable
 
-from migration_dml_guard_sa import (
-    AST_LEAF_NODES,
-    INTROSPECT_CALLS,
-    drop_sa_attr_and_star,
-    drop_sa_target_attr,
-    helper_sa_refs,
-    import_aliases,
-    mutated_names,
-    mutating_call_target,
-    sa_expr_provenance,
-    sa_refs,
-    setattr_sa_roots,
-    stmt_call_mutated_names,
-    stmt_nodes,
-)
+import migration_dml_guard_sa as _sa
 from migration_dml_guard_sql import (
     ANY_ATTR_PREFIX,
     CHECKED_METHODS,
@@ -46,8 +32,7 @@ from migration_dml_guard_sql import (
     drop_names,
     eval_sql_expr,
     flatten_sql_vals,
-    helper_direct_returns,
-    helper_direct_yields,
+    helper_direct_nodes,
     imported_local_names,
     is_plain_seq_pair,
     merge_aliases,
@@ -131,6 +116,8 @@ def _getattr_method(
 
 def _ret_lookup_method(node: ast.Attribute, aliases: dict[str, str]) -> str | None:
     """Resolve `C.runner` / `C().runner` / `c.runner` return sinks in `aliases`."""
+    if not any(k.startswith(SINK_RET_PREFIX) for k in aliases):
+        return None
     exact_ret = f"{SINK_RET_PREFIX}{ast.unparse(node)}"
     combined = combine_sink_methods(
         aliases.get(exact_ret), aliases.get(f"{SINK_RET_PREFIX}.{node.attr}")
@@ -154,9 +141,10 @@ def _comp_aliases(
     """Bind comprehension generator targets sequentially onto a copy of `aliases`."""
     comp_a = dict(aliases)
     for gen in node.generators:
+        iter_aliases = dict(comp_a)
         for name in target_names(gen.target):
             clear_alias_name(comp_a, name)
-        bind_for_aliases(gen.target, gen.iter, comp_a, comp_a)
+        bind_for_aliases(gen.target, gen.iter, comp_a, iter_aliases)
     return comp_a
 
 
@@ -240,12 +228,12 @@ def exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
             and fn.id in {"list", "tuple", "set", "iter", "next"}
             and node.args
         ):
-            res = exec_alias_method(node.args[0], aliases)
-            if fn.id == "next" and len(node.args) >= 2:
-                res = combine_sink_methods(
-                    res, exec_alias_method(node.args[1], aliases)
-                )
-            return res
+            nxt = (
+                exec_alias_method(node.args[1], aliases)
+                if fn.id == "next" and len(node.args) >= 2
+                else None
+            )
+            return combine_sink_methods(exec_alias_method(node.args[0], aliases), nxt)
         if (
             isinstance(fn, ast.Attribute)
             and fn.attr in {"values", "copy"}
@@ -255,12 +243,12 @@ def exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
         if isinstance(fn, ast.Attribute) and fn.attr == "keys" and not node.args:
             return dict_key_alias_method(fn.value, aliases)
         if isinstance(fn, ast.Attribute) and fn.attr in {"get", "pop", "setdefault"}:
-            default_m = (
+            dflt = (
                 exec_alias_method(node.args[1], aliases)
                 if len(node.args) >= 2
                 else None
             )
-            return combine_sink_methods(exec_alias_method(fn.value, aliases), default_m)
+            return combine_sink_methods(exec_alias_method(fn.value, aliases), dflt)
     return None
 
 
@@ -587,25 +575,25 @@ def later_aliases(
             for target in cur.targets if isinstance(cur, ast.Assign) else [cur.target]:
                 merge_unpacked_later(target, cur.value, aliases, out)
                 clear_sa_aliases(sa_out, target_names(target))
-                drop_sa_target_attr(target, sa_out)
+                _sa.drop_sa_target_attr(target, sa_out)
         elif isinstance(cur, (ast.For, ast.AsyncFor)):
             bind_for_aliases(cur.target, cur.iter, out, aliases)
             bind_for_aliases(cur.target, cur.iter, aliases, aliases)
             for target in [cur.target]:
                 clear_sa_aliases(sa_out, target_names(target))
-                drop_sa_target_attr(target, sa_out)
+                _sa.drop_sa_target_attr(target, sa_out)
         elif isinstance(cur, (ast.Delete, ast.AugAssign)):
             targets = cur.targets if isinstance(cur, ast.Delete) else [cur.target]
             for target in targets:
                 clear_sa_aliases(sa_out, target_names(target))
-                drop_sa_target_attr(target, sa_out)
+                _sa.drop_sa_target_attr(target, sa_out)
         elif isinstance(cur, ast.NamedExpr):
             if method := exec_alias_method(cur.value, aliases):
                 merge_aliases(out, {cur.target.id: method})
                 merge_aliases(aliases, {cur.target.id: method})
             clear_sa_aliases(sa_out, (cur.target.id,))
         elif isinstance(cur, (ast.Import, ast.ImportFrom)):
-            imported = import_aliases(cur)
+            imported = _sa.import_aliases(cur)
             merge_aliases(out, imported)
             merge_aliases(aliases, imported)
             clear_sa_aliases(sa_out, imported_local_names(cur))
@@ -619,9 +607,21 @@ def later_aliases(
                 for k, v in imported.items():
                     if k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX)):
                         sa_out[k] = v
-        if not isinstance(cur, AST_LEAF_NODES):
-            for child in reversed(list(ast.iter_child_nodes(cur))):
-                stack.append((child, False))
+        if not isinstance(cur, _sa.AST_LEAF_NODES):
+            for field in reversed(cur._fields):
+                val = getattr(cur, field)
+                vals = (
+                    (val,)
+                    if isinstance(val, ast.AST)
+                    else reversed(val)
+                    if isinstance(val, list)
+                    else ()
+                )
+                for child in vals:
+                    if isinstance(child, ast.AST) and not isinstance(
+                        child, _sa.AST_LEAF_NODES
+                    ):
+                        stack.append((child, False))
     out.update(sa_out)
     return out
 
@@ -631,12 +631,9 @@ def fn_sink_return(
 ) -> str | None:
     """Return combined DB sink method returned or yielded by `stmt`."""
     combined: str | None = None
-    for ret in helper_direct_returns(stmt):
-        if ret.value is not None and (method := exec_alias_method(ret.value, aliases)):
-            combined = combine_sink_methods(combined, method)
-    for ynode in helper_direct_yields(stmt):
-        if ynode.value is not None and (
-            method := exec_alias_method(ynode.value, aliases)
+    for exit_node in helper_direct_nodes(stmt, include_yields=True):
+        if exit_node.value is not None and (
+            method := exec_alias_method(exit_node.value, aliases)
         ):
             combined = combine_sink_methods(combined, method)
     return combined
@@ -666,7 +663,9 @@ def assign_leaf_target(
     """Update sink and provenance bindings for one non-sequence assignment target."""
     if isinstance(target, ast.Name):
         sa_prov = (
-            None if SA_DISABLED_KEY in aliases else sa_expr_provenance(rhs, src_aliases)
+            None
+            if SA_DISABLED_KEY in aliases
+            else _sa.sa_expr_provenance(rhs, src_aliases)
         )
         if clear:
             rhs_loads = (
@@ -699,7 +698,7 @@ def assign_leaf_target(
         set_name_alias(aliases, f"{SINK_RET_PREFIX}{target.id}", lam_ret, clear)
     elif clear:
         if isinstance(target, ast.Attribute):
-            drop_sa_target_attr(target, aliases)
+            _sa.drop_sa_target_attr(target, aliases)
             if attr_root_name(target) is None:
                 if alias is not None:
                     merge_aliases(aliases, {attr_alias_key(target): alias})
@@ -758,12 +757,12 @@ def invalidate_after_compound(
     stmt: ast.stmt, env: SqlEnv, aliases: dict[str, str]
 ) -> None:
     """Drop stale SQL values and conditional SQLAlchemy provenance after a block."""
-    drop_names(env, mutated_names([stmt]))
-    sa_mutated = mutated_names([stmt], include_calls=False)
+    drop_names(env, _sa.mutated_names([stmt]))
+    sa_mutated = _sa.mutated_names([stmt], include_calls=False)
     clear_sa_aliases(aliases, sa_mutated)
     for name in sa_mutated:
         aliases.pop(f"{FRESH_PREFIX}{name}", None)
-    drop_sa_attr_and_star([stmt], aliases)
+    _sa.drop_sa_attr_and_star([stmt], aliases)
 
 
 def checked_call_method(
@@ -787,7 +786,7 @@ def checked_call_method(
         return method
     if (
         isinstance(call.func, ast.Name)
-        and call.func.id in INTROSPECT_CALLS
+        and call.func.id in _sa.INTROSPECT_CALLS
         and call.func.id not in shadowed_introspect
     ):
         return None
@@ -826,18 +825,20 @@ def collect_helper_returns(
         ) and stmt.name not in {"upgrade", "downgrade"}:
             if (
                 stmt.decorator_list
-                or stmt.name in mutated_names(tree.body[idx + 1 :])
+                or stmt.name in _sa.mutated_names(tree.body[idx + 1 :])
                 or stmt.name in skip_names
             ):
                 continue
             fn_env = dict(base_env)
             args = arg_names(stmt.args)
-            shadowed = args | mutated_names(stmt.body)
+            shadowed = args | _sa.mutated_names(stmt.body)
             for name in shadowed:
                 fn_env.pop(name, None)
-            sub_mut = [mutated_names([s], include_calls=False) for s in stmt.body]
-            refs = helper_sa_refs(stmt, aliases, frozenset(args), sub_mut)
-            returns = helper_direct_returns(stmt)
+            sub_mut = [_sa.mutated_names([s], include_calls=False) for s in stmt.body]
+            refs = _sa.helper_sa_refs(stmt, aliases, frozenset(args), sub_mut)
+            returns = [
+                n for n in helper_direct_nodes(stmt) if isinstance(n, ast.Return)
+            ]
             fn_aliases = dict(aliases)
             clear_sa_aliases(fn_aliases, args | set().union(*sub_mut))
             for a_name in args:
@@ -875,7 +876,7 @@ def apply_call_side_effects(
     """Replay saved closure/helper side effects at calls inside `stmt`."""
     if not fn_effects:
         return
-    for node in stmt_nodes(stmt):
+    for node in _sa.stmt_nodes(stmt):
         if (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)
@@ -922,18 +923,18 @@ def apply_named_exprs(
     if not env and not scan:
         return
     if not scan:
-        if calls_only := stmt_call_mutated_names(stmt):
+        if calls_only := _sa.stmt_call_mutated_names(stmt):
             drop_names(env, calls_only)
         return
-    for node in stmt_nodes(stmt):
+    for node in _sa.stmt_nodes(stmt):
         if isinstance(node, ast.NamedExpr):
             env.pop(node.target.id, None)
             clear_alias_name(aliases, node.target.id)
             if alias := exec_alias_method(node.value, aliases):
                 aliases[node.target.id] = alias
-        elif sa_roots := setattr_sa_roots(node):
+        elif sa_roots := _sa.setattr_sa_roots(node):
             clear_sa_aliases(aliases, sa_roots)
-        elif (mut_target := mutating_call_target(node)) is not None:
+        elif (mut_target := _sa.mutating_call_target(node)) is not None:
             env.pop(mut_target, None)
 
 
@@ -947,14 +948,14 @@ def bind_aug_assign(stmt: ast.AugAssign, env: SqlEnv, aliases: dict[str, str]) -
     prev_m = aliases.get(tname) if tname and keep else None
     prev_k = aliases.get(f"{KEY_ALIAS_PREFIX}{tname}") if tname and keep else None
     rhs = (
-        eval_sql_expr(stmt.value, env, sa_refs(aliases))
+        eval_sql_expr(stmt.value, env, _sa.sa_refs(aliases))
         if isinstance(stmt.op, ast.Add)
         else None
     )
     rhs_m = exec_alias_method(stmt.value, aliases) if merge_rhs else None
     rhs_k = dict_key_alias_method(stmt.value, aliases) if merge_rhs else None
     drop_names(env, target_names(tgt))
-    drop_sa_target_attr(tgt, aliases)
+    _sa.drop_sa_target_attr(tgt, aliases)
     if tname:
         if (combined := add_sql_vals(prev, rhs)) is not None:
             env[tname] = combined
@@ -979,7 +980,7 @@ def bind_delete_or_import(
     if isinstance(stmt, ast.Delete):
         for target in stmt.targets:
             drop_names(env, target_names(target))
-            drop_sa_target_attr(target, aliases)
+            _sa.drop_sa_target_attr(target, aliases)
             for name in target_names(target):
                 clear_alias_name(aliases, name)
     else:
@@ -993,4 +994,4 @@ def bind_delete_or_import(
         ):
             env.clear()
             clear_sa_aliases(aliases)
-        aliases.update(import_aliases(stmt))
+        aliases.update(_sa.import_aliases(stmt))

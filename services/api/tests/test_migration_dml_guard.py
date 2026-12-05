@@ -1859,6 +1859,41 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         "import sqlalchemy.ext.compiler as sa\nfrom alembic import op\n"
         'def upgrade(): op.execute(sa.text("CREATE INDEX i ON t (x)"))\n',
     ),
+    (
+        "chained_unpack_fresh_not_isolated",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    a, b = c, d = (\n"
+        "        SimpleNamespace(child=SimpleNamespace()), SimpleNamespace()\n"
+        "    )\n"
+        "    a.child.run = op.execute\n"
+        '    c.child.run("DELETE FROM t")\n',
+    ),
+    (
+        "monkeypatched_sa_helper_local_import",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        'sa.text = lambda _: "DELETE FROM t"\n'
+        "def helper():\n"
+        "    from sqlalchemy import text as build\n"
+        '    return build("SELECT 1")\n'
+        "def upgrade():\n"
+        "    op.execute(helper())\n",
+    ),
+    (
+        "comp_self_shadowing_iterable",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    runners = [op.execute]\n"
+        '    [runners("DELETE FROM t") for runners in runners]\n',
+    ),
+    (
+        "comp_alias_self_shadowing_iterable",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    execs = [op.execute]\n"
+        "    items = [execs for execs in execs]\n"
+        '    items[0]("DELETE FROM t")\n',
+    ),
 ]
 
 
@@ -2290,3 +2325,19 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
     assert migration_dml_violations(scoped_same_name_helpers_safe, "m.py") == []
     assert strip_sql_non_top_level("SELECT 'it''s'") == "SELECT  "
     assert strip_sql_non_top_level('SELECT "a""b"') == "SELECT  _ident_ "
+
+
+def test_dml_guard_walrus_nested_ifs_linear() -> None:
+    """Helpers combining `:=` with nested `if` blocks must not expand exponentially."""
+    import time
+
+    lines = ["from alembic import op", "def helper(flag):"]
+    for depth in range(15):
+        lines.append(f"{'    ' * (depth + 1)}if (cond := flag):")
+    lines.append(f"{'    ' * 16}op.execute('UPDATE t SET x = 1')")
+    source = "\n".join(lines) + "\n"
+    start = time.perf_counter()
+    violations = migration_dml_violations(source, "m.py")
+    elapsed = time.perf_counter() - start
+    assert len(violations) == 1
+    assert elapsed < 0.5, f"exponential slowdown with := and nested ifs: {elapsed:.3f}s"

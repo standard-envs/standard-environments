@@ -51,7 +51,6 @@ class LoopAlts(tuple[str, ...]):
     loop_id: int | None
 
     def __new__(cls, items: Iterable[str], loop_id: int | None = None) -> LoopAlts:
-        """Create a `LoopAlts` tuple carrying an optional originating loop id."""
         obj = super().__new__(cls, items)
         obj.loop_id = loop_id
         return obj
@@ -65,7 +64,6 @@ class LoopRows(tuple[str, ...]):
     def __new__(
         cls, items: Iterable[str], rows: tuple[tuple[str, ...], ...]
     ) -> LoopRows:
-        """Create a `LoopRows` tuple preserving aligned row tuples."""
         obj = super().__new__(cls, items)
         obj.rows = rows
         return obj
@@ -226,9 +224,11 @@ def has_top_level_dml(sql: str) -> bool:
 
 def has_val_top_level_dml(val: SqlVal) -> bool:
     """Return True if a resolved SQL string or any tuple element runs top-level DML."""
-    if isinstance(val, tuple):
-        return any(has_top_level_dml(item) for item in val)
-    return has_top_level_dml(val)
+    return (
+        any(has_top_level_dml(item) for item in val)
+        if isinstance(val, tuple)
+        else has_top_level_dml(val)
+    )
 
 
 def flatten_sql_vals(vals: list[SqlVal | None]) -> tuple[str, ...] | None:
@@ -237,10 +237,7 @@ def flatten_sql_vals(vals: list[SqlVal | None]) -> tuple[str, ...] | None:
     for val in vals:
         if val is None:
             return None
-        if isinstance(val, tuple):
-            out.extend(val)
-        else:
-            out.append(val)
+        out.extend(val) if isinstance(val, tuple) else out.append(val)
     return tuple(out)
 
 
@@ -251,13 +248,11 @@ def _eval_sql_str(
     val = eval_sql_expr(node, env, sa_refs)
     if isinstance(val, str):
         return val
-    if isinstance(val, LoopAlts):
+    if isinstance(val, LoopAlts) or not isinstance(val, tuple):
         return None
-    if isinstance(val, tuple):
-        if any(strip_sql_non_top_level(item) is None for item in val):
-            return None
-        return "\n;\n".join(val)
-    return None
+    if any(strip_sql_non_top_level(item) is None for item in val):
+        return None
+    return "\n;\n".join(val)
 
 
 def _map_sql_alts(
@@ -589,35 +584,43 @@ def call_has_bounded_marker(
     )
 
 
-def _helper_direct_nodes(
-    fn: ast.FunctionDef | ast.AsyncFunctionDef,
-    target_types: type[ast.AST] | tuple[type[ast.AST], ...],
-) -> list[ast.AST]:
-    """Return direct `target_types` AST nodes in `fn`, skipping nested defs."""
-    found: list[ast.AST] = []
+_EXIT_SKIP_LEAVES = (
+    ast.Name,
+    ast.Constant,
+    ast.expr_context,
+    ast.operator,
+    ast.unaryop,
+    ast.cmpop,
+    ast.boolop,
+)
+
+
+def helper_direct_nodes(
+    fn: ast.FunctionDef | ast.AsyncFunctionDef, *, include_yields: bool = False
+) -> list[ast.Return | ast.Yield | ast.YieldFrom]:
+    """Return direct `Return` (and `Yield`/`YieldFrom`) nodes owned by `fn`."""
+    found: list[ast.Return | ast.Yield | ast.YieldFrom] = []
     stack: list[ast.AST] = list(fn.body)
     while stack:
         cur = stack.pop()
         if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             continue
-        if isinstance(cur, target_types):
+        if isinstance(cur, ast.Return) or (
+            include_yields and isinstance(cur, (ast.Yield, ast.YieldFrom))
+        ):
             found.append(cur)
-        stack.extend(ast.iter_child_nodes(cur))
+        if not include_yields:
+            for block in child_stmt_blocks(cur):
+                stack.extend(block)
+            continue
+        for field in cur._fields:
+            val = getattr(cur, field)
+            for item in val if isinstance(val, list) else (val,):
+                if isinstance(item, ast.AST) and not isinstance(
+                    item, _EXIT_SKIP_LEAVES
+                ):
+                    stack.append(item)
     return found
-
-
-def helper_direct_returns(
-    fn: ast.FunctionDef | ast.AsyncFunctionDef,
-) -> list[ast.Return]:
-    """Return `Return` nodes owned directly by `fn`, skipping nested definitions."""
-    return _helper_direct_nodes(fn, ast.Return)  # type: ignore[return-value]
-
-
-def helper_direct_yields(
-    fn: ast.FunctionDef | ast.AsyncFunctionDef,
-) -> list[ast.Yield | ast.YieldFrom]:
-    """Return `Yield`/`YieldFrom` nodes owned by `fn`, skipping nested defs."""
-    return _helper_direct_nodes(fn, (ast.Yield, ast.YieldFrom))  # type: ignore[return-value]
 
 
 def execute_sql_arg(call: ast.Call) -> ast.AST | None:
@@ -739,7 +742,7 @@ def pattern_bound_names(pattern: ast.pattern) -> set[str]:
     return names
 
 
-def child_stmt_blocks(stmt: ast.stmt) -> Iterator[list[ast.stmt]]:
+def child_stmt_blocks(stmt: ast.AST) -> Iterator[list[ast.stmt]]:
     """Yield every nested statement list owned by any compound statement."""
     for field in stmt._fields:
         field_val = getattr(stmt, field)
@@ -905,12 +908,8 @@ def clear_sa_aliases(
 
 def attr_prefixes(target_prefix: str) -> tuple[str, ...]:
     """Return all exact/wildcard attribute key prefixes rooted at `target_prefix`."""
-    return (
-        f"attr:{target_prefix}.",
-        f"attr:{target_prefix}[",
-        f"attr*:{target_prefix}.",
-        f"attr*:{target_prefix}[",
-    )
+    p = target_prefix
+    return (f"attr:{p}.", f"attr:{p}[", f"attr*:{p}.", f"attr*:{p}[")
 
 
 def clear_attr_prefix(aliases: dict[str, str], target_prefix: str) -> None:
@@ -961,14 +960,13 @@ def copy_global_aliases(
 ) -> None:
     """Restore module-level sink, attr, and SA aliases for `global` declarations."""
     for gname in global_names:
-        direct_keys = (
+        for direct in (
             gname,
             f"{KEY_ALIAS_PREFIX}{gname}",
             f"{FRESH_PREFIX}{gname}",
             f"{SA_MOD_PREFIX}{gname}",
             f"{SA_TEXT_PREFIX}{gname}",
-        )
-        for direct in direct_keys:
+        ):
             fn_aliases.pop(direct, None)
             if direct in mod_aliases:
                 fn_aliases[direct] = mod_aliases[direct]

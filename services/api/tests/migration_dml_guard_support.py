@@ -75,8 +75,17 @@ def _assign_targets(
     allow_fresh: bool = True,
 ) -> None:
     """Bind or invalidate target names from an assignment RHS expression."""
-    src_env = dict(env) if eval_env is None else eval_env
-    src_aliases = dict(aliases) if eval_aliases is None else eval_aliases
+    need_copy = eval_env is None and (
+        len(targets) > 1 or bool(targets and _sql.is_plain_seq_pair(targets[0], value))
+    )
+    src_env = dict(env) if need_copy else env if eval_env is None else eval_env
+    src_aliases = (
+        dict(aliases)
+        if need_copy
+        else aliases
+        if eval_aliases is None
+        else eval_aliases
+    )
     known_vars = set(src_env) if scope_vars is None else scope_vars
     for target in targets:
         if (
@@ -94,6 +103,7 @@ def _assign_targets(
                     src_env,
                     src_aliases,
                     known_vars,
+                    allow_fresh=allow_fresh,
                 )
             continue
         if (
@@ -105,7 +115,9 @@ def _assign_targets(
             src_env.pop(value.id, None)
             dict_vars.discard(value.id)
             sql: _sql.SqlVal | None = None
-        if value is None or isinstance(value, ast.Constant):
+            alias = key_alias = None
+            is_fresh = False
+        elif value is None or isinstance(value, ast.Constant):
             sql = (
                 value.value
                 if isinstance(value, ast.Constant) and isinstance(value.value, str)
@@ -170,19 +182,16 @@ def _bind_assignment(
     scope_vars: set[str] | None = None,
 ) -> None:
     """Update or invalidate SQL bindings, preserving sink alias tracking."""
-    if isinstance(stmt, ast.Assign):
+    if isinstance(stmt, (ast.Assign, ast.AnnAssign)):
+        tgts = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
         _assign_targets(
-            stmt.targets,
+            tgts,
             stmt.value,
             env,
             aliases,
             dict_vars,
             scope_vars=scope_vars,
-            allow_fresh=len(stmt.targets) == 1,
-        )
-    elif isinstance(stmt, ast.AnnAssign):
-        _assign_targets(
-            [stmt.target], stmt.value, env, aliases, dict_vars, scope_vars=scope_vars
+            allow_fresh=len(tgts) == 1,
         )
     elif isinstance(stmt, ast.AugAssign):
         _al.bind_aug_assign(stmt, env, aliases)
@@ -274,13 +283,11 @@ def _merge_fn_side_effects(
                     )
             stack.extend(reversed(cur.body))
         else:
-            if isinstance(cur, _COMP_CONTAINER_NODES):
-                for block in _sql.child_stmt_blocks(cur):
-                    stack.extend(reversed(block))
-                if not scan_exprs:
-                    continue
             if scan_exprs:
                 stack.extend(reversed(list(ast.iter_child_nodes(cur))))
+            elif isinstance(cur, _COMP_CONTAINER_NODES):
+                for block in _sql.child_stmt_blocks(cur):
+                    stack.extend(reversed(block))
             continue
         if global_names:
             scratch: dict[str, str] = {}
@@ -455,14 +462,12 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
             scope_effects.pop(fn.name, None)
             return
         scope_effects[fn.name] = fx
-        _sql.merge_aliases(
-            out_aliases,
-            {
-                k: v
-                for k, v in fx.items()
-                if not k.startswith((_sql.SUB_PARAM_PREFIX, "drop:"))
-            },
-        )
+        sink_fx = {
+            k: v
+            for k, v in fx.items()
+            if not k.startswith((_sql.SUB_PARAM_PREFIX, "drop:"))
+        }
+        _sql.merge_aliases(out_aliases, sink_fx)
 
     def check_expr_calls(
         roots: Sequence[ast.AST],
@@ -492,11 +497,12 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                             call_aliases.update(bound)
                         else:
                             _, comp_tgt, comp_iter = scope_item
+                            iter_aliases = dict(call_aliases)
                             _clear_alias_names(
                                 call_aliases, _sql.target_names(comp_tgt)
                             )
                             _al.bind_for_aliases(
-                                comp_tgt, comp_iter, call_aliases, call_aliases
+                                comp_tgt, comp_iter, call_aliases, iter_aliases
                             )
                 if (
                     method := _al.checked_call_method(
