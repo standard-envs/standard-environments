@@ -163,12 +163,10 @@ def refusal(plugin_: Plugin, slug: str) -> str | None:
         return f"{slug}: the fix a ready case's oracle applies is not recorded yet"
     if why := mail_refusal(plugin_, case):
         return f"{slug}: {why}"
-    # Review (local, 2026-12-04), not changed: sits after `mail_refusal` so an Aikido case missing `package`
-    # still gets its missing-field refusal, while valid cases without a built oracle name it instead of crashing.
+    # Review (local, 2026-12-04), not changed: sits after `mail_refusal` so a case missing a required
+    # field still gets its missing-field refusal, while valid cases without a built oracle name it instead.
     if case["goal"] != "ready":
         return f"{slug}: no oracle is built for the goal {case['goal']!r} yet"
-    if "package" not in case["alert"]:
-        return f"{slug}: the oracle cannot apply a recorded fix patch yet"
     return None
 
 
@@ -528,12 +526,14 @@ def instruction(b: dict[str, Any], plugin_: Plugin, replay: Replay) -> str:
 
 
 def oracle_case(case: dict[str, Any]) -> dict[str, Any]:
-    """What the oracle reads of its case: the alert's package, the fix's paths, and the name of the fix's patch."""
-    return {
-        "package": case["alert"]["package"],
-        "paths": case["fix"]["paths"],
-        "patch": Path(case["fix"]["patch"]).name,
+    """What the oracle reads of its case: its sender's alert fields beyond `ref`, the fix's paths and its patch."""
+    alert = case["alert"]
+    fields = {
+        field.key: alert[field.key]
+        for field in world.MAIL_FIELDS.get(alert["source"], ())
+        if field.key != "ref" and field.key in alert
     }
+    return {**fields, "paths": case["fix"]["paths"], "patch": Path(case["fix"]["patch"]).name}
 
 
 def step_files(b: dict[str, Any], plugin_: Plugin, case: dict[str, Any], slug: str) -> dict[str, str | bytes]:

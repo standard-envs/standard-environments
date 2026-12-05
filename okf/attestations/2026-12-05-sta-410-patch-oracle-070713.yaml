@@ -1,0 +1,7 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "lane9/sta-410-patch-oracle"
+  at: "2026-12-05T05:33:18.954512Z"
+  kind: reread
+  status: pass
+  method: "Read The eval section against generate.py, oracle/solve.py, bundle.toml and test_eval_{oracle,generate}.py; ran ruff, mypy and pytest."
+  details: "Updated The eval section for STA-410: added error-line-right-fix to bundle.toml, dropped the non-Aikido ready refusal, and documented data-driven oracle_case and live Monitoring/Logging reads on incident_window."
