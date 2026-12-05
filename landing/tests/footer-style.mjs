@@ -482,15 +482,29 @@ export function harborAim(rules) {
     footer.parts.filter(/** Tells whether the declarations show Harbor on one element. */ (element) => declared.some(/** Tells whether one declaration shows Harbor there. */ (declaration) => namesHarbor(declaration, harbor, element)));
 }
 
+/** Matches one `<a>` element, reading each quoted or braced attribute value whole, so a quote or a `>` inside a value never ends the tag early. */
+const ANCHOR = /<a\b((?:"[^"]*"|'[^']*'|\{(?:[^{}]|\{[^{}]*\})*\}|[^"'{}>])*)>[\s\S]*?<\/a>/g;
+
+/** Matches one attribute and its value, reading a quoted or braced value whole, so text inside a value is never taken for an attribute name. */
+const ATTRIBUTE = /([^\s"'=<>\/{}]+)(?:\s*=\s*("[^"]*"|'[^']*'|\{(?:[^{}]|\{[^{}]*\})*\}|[^\s"'=<>`]+))?/g;
+
+/** Matches a value that is exactly the call to action's destination, quoted, or in braces with nothing else inside them. */
+const ACCESS = /^(?:"\/#access"|'\/#access'|\{\s*(?:"\/#access"|'\/#access')\s*\})$/;
+
+/** Tells whether an anchor's attributes give `href` as exactly `/#access`, so a `data-href` or text inside another value does not count. */
+function isCallToAction(attributes) {
+  return [...attributes.matchAll(ATTRIBUTE)].some(([, name, value]) => name === "href" && ACCESS.test(value ?? ""));
+}
+
 /** Reads a Header.astro nav's markup from `<nav` to `</nav>` with its attributes, minus its one call to action: the link to `/#access`, the only nav link that may look like a button. */
 export function headerNavMarkup(source) {
   const start = source.indexOf("<nav");
   const end = source.indexOf("</nav>");
   assert.ok(start >= 0 && end > start && !source.includes("<nav", start + 1), "Header.astro needs exactly one nav element");
   const markup = source.slice(start, end + "</nav>".length);
-  const calls = markup.match(/<a\b[^>]*(?<![\w-])href=\{?(["'])\/#access\1\}?[^>]*>[\s\S]*?<\/a>/g) ?? [];
+  const calls = [...markup.matchAll(ANCHOR)].filter(([, attributes]) => isCallToAction(attributes));
   assert.equal(calls.length, 1, "Header.astro needs exactly one link to /#access");
-  return markup.replace(calls[0], "");
+  return markup.slice(0, calls[0].index) + markup.slice(calls[0].index + calls[0][0].length);
 }
 
 /** Lists each `<a>` left in a Header.astro nav as its HTML and label, so every nav link but the call to action is checked. */
@@ -500,6 +514,8 @@ export function headerNavLinks(source) {
 
 /** Joins the contents of each `<style>` block in a component, so a scoped style in Header.astro is read with the stylesheets. */
 export function styleBlocks(source) {
+  // Kept as an over-flag: Astro's `data-astro-cid-*` attributes are absent from this source, so a scoped selector matches every element it names and can flag a rule the built page would not reach.
+  // A scoped rule is never missed this way, since the unscoped match finds every element the scoped one could.
   return [...source.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)].map(/** Reads one style block's CSS. */ ([, css]) => css).join("\n");
 }
 
@@ -520,7 +536,7 @@ function htmlText(text) {
 
 /** Reads each JavaScript escape in a string literal as the character it names, and joins a backslash line continuation, so an escape that spells `t` reads as `t`. */
 function jsText(literal) {
-  return literal.replace(/\\\r?\n/g, "").replace(/\\u\{([0-9a-f]+)\}|\\u([0-9a-f]{4})|\\x([0-9a-f]{2})/gi, /** Decodes one JavaScript escape. */ (match, long, uni, hex) => codeText(match, parseInt(long ?? uni ?? hex, 16)));
+  return literal.replace(/\\(?:\r\n|[\n\r\p{Zl}\p{Zp}])/gu, "").replace(/\\u\{([0-9a-f]+)\}|\\u([0-9a-f]{4})|\\x([0-9a-f]{2})/gi, /** Decodes one JavaScript escape. */ (match, long, uni, hex) => codeText(match, parseInt(long ?? uni ?? hex, 16)));
 }
 
 /** Finds the `}` that closes the `{` at `at`, skipping quoted text, or the html's length if none does. */
@@ -536,6 +552,8 @@ function expressionEnd(html, at) {
 
 /** Tells whether a header nav link's HTML gives it the button class: a class holding `button` as a whole name, quoted or not, a class expression that is not only string literals, a spread attribute, or a class value still holding a `&` after decoding, since the scanner cannot read what those give. */
 export function buttonClassed(html) {
+  // Kept as an over-flag: the scan reads every element inside the link, as it does for `class`, so a spread on a child counts; a spread can carry a button class the scanner cannot read.
+  // Limiting spreads to the opening tag would let a child's spread pass unread, so the link's markup is read whole, descendants included.
   if (/\{\s*\.\.\./.test(html)) return true;
   // Kept as an over-flag: `\b` also matches the `class` at the end of `data-class`, since `-` is not a word character, so `data-class="button"` counts as the button class.
   // No `data-class` attribute exists in `landing/src`, so the cost is a false alarm on a nav link that carries one; a real `class` attribute is always matched.

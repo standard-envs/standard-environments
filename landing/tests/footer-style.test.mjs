@@ -383,6 +383,15 @@ test("a line continuation in a class expression's string joins its lines", () =>
   assert.equal(buttonClassed('<a class={"but\\\nton"} href="/a">A</a>'), true);
 });
 
+/** Checks a backslash before any JavaScript line terminator continues the line, while a raw U+2028 is kept as written. */
+test("a line continuation joins on every JavaScript line terminator", () => {
+  assert.equal(buttonClassed('<a class={"but\\\r\nton"} href="/a">A</a>'), true);
+  assert.equal(buttonClassed('<a class={"but\\\rton"} href="/b">B</a>'), true);
+  assert.equal(buttonClassed('<a class={"but\\' + String.fromCharCode(0x2028) + 'ton"} href="/c">C</a>'), true);
+  assert.equal(buttonClassed('<a class={"but\\' + String.fromCharCode(0x2029) + 'ton"} href="/d">D</a>'), true);
+  assert.equal(buttonClassed('<a class={"but' + String.fromCharCode(0x2028) + 'ton"} href="/e">E</a>'), false);
+});
+
 /** Checks a spread attribute counts as the button class, since the scanner cannot read what a spread carries. */
 test("a spread attribute counts as the button class", () => {
   assert.equal(buttonClassed('<a {...linkProps} href="/a">A</a>'), true);
@@ -414,6 +423,18 @@ test("the call to action's destination is read in single quotes or braces", () =
 /** Checks a `data-href` pointing at /#access is not the call to action, so the link it sits on is still checked. */
 test("a data-href to /#access is not the call to action", () => {
   assert.throws(/** Reads a nav whose only /#access is a data attribute. */ () => headerNavMarkup('<nav><a href="/join/" data-href="/#access" class="button">Join</a></nav>'), /exactly one link to/);
+});
+
+/** Checks an `href` inside another attribute's value is not the call to action, so the link that carries it is still checked. */
+test("text inside another attribute's value is not the call to action", () => {
+  assert.throws(/** Reads a nav whose only /#access is inside a title. */ () => headerNavMarkup(`<nav><a title="href='/#access'" href="/join/" class="button">Join</a></nav>`), /exactly one link to/);
+  assert.deepEqual(headerNavLinks(`<nav><a title="href='/#access'" href="/join/" class="button">Join</a><a href="/#access">Get early access</a></nav>`).filter(/** Keeps a link with the button class. */ ({ html }) => buttonClassed(html)).map(/** Reads a link's label. */ ({ label }) => label), ["Join"]);
+});
+
+/** Checks a braced destination that concatenates more than `/#access` is not the call to action, since it names another link. */
+test("a braced destination that concatenates more than /#access is not the call to action", () => {
+  assert.throws(/** Reads a nav whose only /#access is a concatenation. */ () => headerNavMarkup(`<nav><a href={"/#access" + "-other"} class="button">Other</a></nav>`), /exactly one link to/);
+  assert.deepEqual(headerNavLinks(`<nav><a href={"/#access" + "-other"} class="button">Other</a><a href="/#access">Get early access</a></nav>`).filter(/** Keeps a link with the button class. */ ({ html }) => buttonClassed(html)).map(/** Reads a link's label. */ ({ label }) => label), ["Other"]);
 });
 
 /** Checks an HTML character reference in a quoted class value is read as the character it names, so `but&#116;on` is the button class. */
