@@ -49,11 +49,8 @@ JOB_KEY = "job-key.json"
 WORLD_GIT = {"NAME": "Alert triage eval world", "EMAIL": "world@alert-triage.invalid"}
 #: Where a copied git source keeps each pinned commit, so the git fake lists it as a ref and as no branch.
 PINS = "refs/pins"
-#: Recorded Cloud Monitoring alert pages searched for a later firing when `alert.fired_again` is true.
-RECORDED_ALERTS = (
-    "tests/data/monitoring/alerts-2026-11-02_03.json",
-    "tests/data/monitoring/alerts.json",
-)
+#: Folder of recorded Cloud Monitoring alert pages searched when `alert.fired_again` is true.
+MONITORING_RECORDINGS = "tests/data/monitoring"
 # Review (STA-191), not changed: `build` joins every fake whatever the case, so the generator's alias test fails
 # for any case when this list lacks one (it caught Error Reporting); `hosts` reads classes so no world is built.
 #: Every fake `build` joins; the trial's compose file names each one's hosts as the sidecar's aliases.
@@ -263,12 +260,33 @@ def _key_pair() -> tuple[str, str]:
     return private.decode(), public.decode()
 
 
+def _recorded_alert_files() -> tuple[str, ...]:
+    """Every recorded `alerts*.json` page under `MONITORING_RECORDINGS` that holds an `alerts` list."""
+    folder = PLUGIN / MONITORING_RECORDINGS
+    if not folder.is_dir():
+        return ()
+    return tuple(
+        rel
+        for path in sorted(folder.glob("alerts*.json"))
+        if path.is_file() and isinstance(_recorded(rel := path.relative_to(PLUGIN).as_posix()).get("alerts"), list)
+    )
+
+
 def _alert_opened(alert: Mapping[str, Any]) -> datetime:
     """When a recorded Monitoring alert opened, requiring a timezone so two alerts can be ordered."""
-    moment = datetime.fromisoformat(alert["openTime"])
+    raw = alert.get("openTime")
+    if not isinstance(raw, str):
+        raise ValueError(f"recorded alert {alert.get('name', '<unnamed>')} has no openTime")
+    moment = datetime.fromisoformat(raw)
     if moment.tzinfo is None:
-        raise ValueError(f"the seeded time {alert['openTime']} has no zone")
+        raise ValueError(f"the seeded time {raw} has no zone")
     return moment
+
+
+def _alert_policy(alert: Mapping[str, Any]) -> Mapping[str, Any]:
+    """An alert's policy mapping, empty when absent or null."""
+    found = alert.get("policy")
+    return found if isinstance(found, Mapping) else {}
 
 
 def _with_later_alert(
@@ -283,30 +301,32 @@ def _with_later_alert(
     ref = str(alert.get("ref", ""))
     mine = next((item for item in alerts if item["name"].rsplit("/", 1)[-1] == ref), None)
     if mine is not None:
-        mine_policy = mine.get("policy", {}).get("displayName")
+        mine_policy = _alert_policy(mine).get("displayName")
         if mine_policy != policy:
             raise ValueError(f"{case.name}'s alert {ref} has policy {mine_policy!r}, not {policy!r}")
         anchor = mine
     else:
-        same = [item for item in alerts if item.get("policy", {}).get("displayName") == policy]
+        # Review (headless, 2026-12-04), not changed: `error-line-right-fix` still uses nearest recorded alerts
+        # until its own alert is seeded (xfail in test_eval_world_build), so anchor on the policy's earliest alert.
+        same = [item for item in alerts if _alert_policy(item).get("displayName") == policy]
         if not same:
             raise ValueError(f"{case.name} sets fired_again, but its alerts hold none for policy {policy!r}")
         anchor = min(same, key=_alert_opened)
-    policy_name = anchor.get("policy", {}).get("name")
+    policy_name = _alert_policy(anchor).get("name")
     if not policy_name:
         raise ValueError(f"{case.name}'s alert for policy {policy!r} names no policy resource")
     opened = _alert_opened(anchor)
-    if any(item.get("policy", {}).get("name") == policy_name and _alert_opened(item) > opened for item in alerts):
+    if any(_alert_policy(item).get("name") == policy_name and _alert_opened(item) > opened for item in alerts):
         return alerts
     existing = {item["name"] for item in alerts}
     candidates = [
         item
-        for path in RECORDED_ALERTS
+        for path in _recorded_alert_files()
         for item in _recorded(path).get("alerts", [])
         if item["name"] not in existing
         and item["name"].split("/")[1] == project
-        and item.get("policy", {}).get("name") == policy_name
-        and item.get("policy", {}).get("displayName") == policy
+        and _alert_policy(item).get("name") == policy_name
+        and _alert_policy(item).get("displayName") == policy
         and _alert_opened(item) > opened
     ]
     if not candidates:
@@ -329,7 +349,7 @@ def inputs(case: Path) -> list[Path]:
                     for key in ("alerts", "log_entries", "policy", "error_groups", "error_events")
                     if key in raw["world"]
                 ),
-                *(RECORDED_ALERTS if raw["alert"].get("fired_again") else ()),
+                *(_recorded_alert_files() if raw["alert"].get("fired_again") else ()),
                 *raw["repository"].get("on_top", []),
             ]
         )

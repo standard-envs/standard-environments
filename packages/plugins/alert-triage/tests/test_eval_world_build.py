@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import re
 import socket
@@ -718,11 +719,19 @@ def test_the_built_world_accepts_cloud_platform_returns_403_for_wrong_scope_and_
     assert world.router.answer(err_call(job_cloud)).status == 401
 
 
+@functools.cache
+def _cached_key_pair() -> tuple[str, str]:
+    """Generate one RSA key pair for fast Monitoring-only world builds so each test stays under 1 s."""
+    return world_builder._key_pair()
+
+
 def _without_git(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Skip git fetches in `world.build` so Monitoring-only tests finish in under a second."""
+    """Skip git fetches and repeated RSA keygen so Monitoring-only world tests finish in under a second."""
+    key_pair = _cached_key_pair()
     monkeypatch.setattr(world_builder, "shallow_copy", lambda *_: None)
     monkeypatch.setattr(world_builder, "put_on_top", lambda *_: None)
     monkeypatch.setattr(world_builder, "pinned", lambda *_: {})
+    monkeypatch.setattr(world_builder, "_key_pair", lambda: key_pair)
 
 
 def _settle_closed(world: Any, run_dir: Path, ref: str, received_at: datetime, opened_after: str) -> TriageDecision:
@@ -913,9 +922,63 @@ def test_a_fired_again_case_with_no_later_recorded_alert_is_refused_naming_its_p
 
 
 def test_inputs_includes_recorded_alerts_for_fired_again_cases_only() -> None:
-    """A `fired_again` case ships both recorded alert files to the sidecar; other cases do not."""
-    recorded = {PLUGIN / path for path in world_builder.RECORDED_ALERTS}
+    """A `fired_again` case ships all recorded alert pages to the sidecar; other cases do not."""
+    recorded = {PLUGIN / path for path in world_builder._recorded_alert_files()}
+    assert recorded == {
+        DATA / "monitoring" / "alerts-2026-11-02_03.json",
+        DATA / "monitoring" / "alerts.json",
+    }
     fired_inputs = world_builder.inputs(CASE)
     assert len(fired_inputs) == len(set(fired_inputs))
     assert recorded <= set(fired_inputs)
     assert recorded.isdisjoint(world_builder.inputs(CASES / "dependency-bump"))
+
+
+def test_a_new_recorded_alert_page_is_discovered_without_a_code_edit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Any `alerts*.json` file holding an `alerts` list under `MONITORING_RECORDINGS` feeds `fired_again`."""
+    folder = tmp_path / "tests" / "data" / "monitoring"
+    folder.mkdir(parents=True)
+    recorded = json.loads((DATA / "monitoring" / "alerts.json").read_text())["alerts"]
+    latest = next(a for a in recorded if a["name"].endswith("/0.oeo12ydif2ku"))
+    newer = {
+        **latest,
+        "name": latest["name"].replace("0.oeo12ydif2ku", "0.oeo999999999"),
+        "openTime": "2026-11-06T00:00:00Z",
+    }
+    (folder / "alerts-2026-11-06.json").write_text(json.dumps({"alerts": [newer]}))
+    (folder / "alerts-empty.json").write_text("{}")
+    monkeypatch.setattr(world_builder, "PLUGIN", tmp_path)
+
+    assert world_builder._recorded_alert_files() == ("tests/data/monitoring/alerts-2026-11-06.json",)
+    out = world_builder._with_later_alert(
+        [latest],
+        {"ref": "0.oeo12ydif2ku", "policy": "GE error log lines", "fired_again": True},
+        "general-envs-poc-20260824",
+        CASE,
+    )
+    assert out == [latest, newer]
+
+
+def test_malformed_recorded_alerts_raise_value_error_instead_of_key_or_attribute_error() -> None:
+    """Missing `openTime` or `policy: null` fails with a descriptive `ValueError` instead of KeyError/AttributeError."""
+    recorded = json.loads((DATA / "monitoring" / "alerts.json").read_text())["alerts"]
+    sample = next(a for a in recorded if a["name"].endswith("/0.oeo12ydif2ku"))
+    no_time = {k: v for k, v in sample.items() if k != "openTime"}
+    null_policy = {**sample, "policy": None}
+
+    with pytest.raises(ValueError, match="has no openTime"):
+        world_builder._with_later_alert(
+            [no_time],
+            {"ref": "0.oeo12ydif2ku", "policy": "GE error log lines", "fired_again": True},
+            "general-envs-poc-20260824",
+            CASE,
+        )
+    with pytest.raises(ValueError, match="has policy None, not 'GE error log lines'"):
+        world_builder._with_later_alert(
+            [null_policy],
+            {"ref": "0.oeo12ydif2ku", "policy": "GE error log lines", "fired_again": True},
+            "general-envs-poc-20260824",
+            CASE,
+        )
