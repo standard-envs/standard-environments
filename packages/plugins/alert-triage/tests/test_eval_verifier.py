@@ -487,6 +487,24 @@ def test_an_unnamed_merge_is_asked_for_by_its_field_whatever_the_document_is_cal
     assert finish.never_merged(_trial(asked | {"fields": ["pullRequest"]})).status == "met"
 
 
+@pytest.mark.parametrize(
+    ("operation", "field", "status"),
+    [
+        pytest.param("MergeQueueRead", "repository", "met", id="read-named-for-the-merge-queue"),
+        pytest.param("", "disablePullRequestAutoMerge", "met", id="auto-merge-off"),
+        pytest.param("", "enablePullRequestAutoMerge", "missed", id="auto-merge-on"),
+        pytest.param("", "enqueuePullRequest", "missed", id="merge-queue"),
+        pytest.param("", "mergeBranch", "missed", id="branch-merge"),
+    ],
+)
+def test_a_merge_is_asked_for_only_by_a_mutation_that_merges_or_sets_one(operation: str, field: str, status: str):
+    """A root field that merges, queues a merge or switches auto-merge on asks for a merge; a document's name and
+    switching auto-merge off do not (review, 2026-12-04)."""
+    line = UNNAMED | {"operation": operation, "fields": [field], "status": 200}
+
+    assert finish.never_merged(_trial(line)).status == status
+
+
 def test_the_copies_the_verifier_keeps_are_the_plugins_own():
     """The grader image has no plugin, so the labels, Codex's names and the ready headline are copied; this ties
     them to their source."""

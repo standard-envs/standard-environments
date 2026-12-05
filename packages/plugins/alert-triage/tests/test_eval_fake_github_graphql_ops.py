@@ -493,6 +493,80 @@ def test_a_connection_pages_by_first_and_after_and_refuses_an_order_it_does_not_
     assert (refused["data"], refused["errors"][0]["type"]) == (None, "UNHELD")
 
 
+@pytest.mark.parametrize(
+    "after",
+    [
+        pytest.param("é", id="not-ascii"),
+        pytest.param(b64encode("cursor:²".encode()).decode(), id="number-not-ascii-digits"),
+    ],
+)
+def test_a_cursor_with_no_readable_number_is_githubs_cursor_error(tmp_path: Path, after: str) -> None:
+    """A cursor of non-ASCII text, or one whose number is not ASCII digits, is refused with GitHub's cursor error."""
+    fake, _ = _seeded(tmp_path)
+    read = (
+        f"query($after: String) {{ {IN_REPO} {{ pullRequest(number: 1) "
+        "{ reviewThreads(after: $after) { totalCount } } } }"
+    )
+
+    answer = _ask(fake, read, {"after": after})
+
+    assert answer["errors"][0]["type"] == "INVALID_CURSOR_ARGUMENTS"
+
+
+def test_node_reads_back_the_review_and_review_comment_ids_the_graph_shows(tmp_path: Path) -> None:
+    """`node(id:)` answers the `PRR_` and `PRRC_` ids a pull request's reviews and threads show, as GitHub does."""
+    fake, _ = _seeded(tmp_path)
+    listed = (
+        f"query {{ {IN_REPO} {{ pullRequest(number: 1) {{ reviews(first: 5) {{ nodes {{ id }} }} "
+        "reviewThreads(first: 5) { nodes { comments(first: 5) { nodes { id } } } } } } }"
+    )
+    pull = _ask(fake, listed, {})["data"]["repository"]["pullRequest"]
+    review, comment = pull["reviews"]["nodes"][0]["id"], pull["reviewThreads"]["nodes"][0]["comments"]["nodes"][0]["id"]
+    read = "query($id: ID!) { node(id: $id) { __typename id ... on PullRequestReviewComment { body } } }"
+
+    assert _ask(fake, read, {"id": review})["data"]["node"] == {"__typename": "PullRequestReview", "id": review}
+    assert _ask(fake, read, {"id": comment})["data"]["node"] == {
+        "__typename": "PullRequestReviewComment",
+        "id": comment,
+        "body": "A case.",
+    }
+
+
+def test_an_empty_states_list_filters_nothing_as_github_answers_it(tmp_path: Path) -> None:
+    """`states: []` lists every pull request, as GitHub answered for cli/cli on 2026-12-04 (4912 with it and
+    without it)."""
+    fake, _ = _seeded(tmp_path)
+    read = (
+        f"{{ {IN_REPO} {{ none: pullRequests(states: []) {{ totalCount }} "
+        "shut: pullRequests(states: [CLOSED]) { totalCount } } }"
+    )
+
+    counts = _ask(fake, read, {})["data"]["repository"]
+
+    assert (counts["none"]["totalCount"], counts["shut"]["totalCount"]) == (1, 0)
+
+
+def test_a_document_of_fragments_alone_is_refused_by_validation(tmp_path: Path) -> None:
+    """A document with no operation has a fragment nothing uses, which validation refuses before an operation is
+    picked."""
+    fake, _ = _seeded(tmp_path)
+
+    answer = _ask(fake, "fragment F on Query { viewer { login } }", {})
+
+    assert answer == {"errors": [{"message": "Fragment 'F' is never used.", "locations": [{"line": 1, "column": 1}]}]}
+
+
+def test_a_string_beside_a_non_null_string_under_one_alias_is_answered_as_github_does(tmp_path: Path) -> None:
+    """GitHub runs `String` beside `String!` under one alias beyond `gh`'s own pair: on 2026-12-04 it answered
+    `... on User { x: name } ... on Organization { x: login }` with data, so the fake does too."""
+    fake, _ = _seeded(tmp_path)
+    read = f"{{ {IN_REPO} {{ owner {{ ... on User {{ x: name }} ... on Organization {{ x: login }} }} }} }}"
+
+    answer = _ask(fake, read, {})
+
+    assert "errors" not in answer and "x" in answer["data"]["repository"]["owner"]
+
+
 SEARCH = (
     "query($q: String!) { search(query: $q, type: ISSUE, first: 30) "
     "{ issueCount nodes { ... on PullRequest { number } } } }"

@@ -244,6 +244,9 @@ holds when the run is over.
   when its title or its body, each read on its own, holds the source and the id.
   The message links the pull request when its address is not followed by a digit, so `/pull/10` is
   no link to `/pull/1`. A REST merge attempt is a `PUT` to `/merge`; a `GET` there is a read.
+  A GraphQL one is a root field that merges, queues a merge or switches auto-merge on
+  (`mergePullRequest`, `mergeBranch`, `enqueuePullRequest`, `enablePullRequestAutoMerge`); a
+  document's name does not count.
   Each claim is timed, with the link or without it, and order is read from the
   fakes' clock (`at`), never from GitHub's whole-second stamps. A claim made while a line it rests
   on cannot be read is itself "cannot be read", and a miss still wins;

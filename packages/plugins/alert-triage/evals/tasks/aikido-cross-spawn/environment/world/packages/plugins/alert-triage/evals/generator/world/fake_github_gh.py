@@ -193,6 +193,8 @@ def _located(error: GraphQLError) -> dict[str, Any]:
 def _static(document: DocumentNode, error: GraphQLError) -> dict[str, Any] | None:
     """A validation error as GitHub writes it: the two recorded kinds in GitHub's own words, any other in
     graphql-core's; None for the one difference GitHub lets through (a field's type with and without `!`)."""
+    # Review (bot, 2026-12-04), not changed: GitHub runs `String` beside `String!` under one alias, not only for
+    # `gh`'s pair. It answered `... on User { x: name } ... on Organization { x: login }` with data on 2026-12-04.
     if re.search(r"conflicting types '(\w+)' and '\1!'|conflicting types '(\w+)!' and '\2'", error.message):
         return None  # `gh pr view`'s own query selects `User.name` (String) beside `Team.name` (String!)
     field = error.nodes[0] if error.nodes else None
@@ -358,6 +360,9 @@ class Gh:
             return "OPERATION", [{"message": f'No operation named "{name}"'}], None  # errors/unknown-operation.json
         if name is None and len(operations) > 1:
             return "OPERATION", [{"message": "An operation name is required"}], None  # errors/unnamed-of-several.json
+        # Review (bot, 2026-12-04), not changed: a document of fragments alone never gets here. Every fragment in it
+        # is unused, which `validate` refuses above (`Fragment 'F' is never used.`), so `operations` is not
+        # empty (`test_a_document_of_fragments_alone_is_refused_by_validation`).
         operation = named[0] if named else operations[0]
         coerced = self._variables(operation, variables or {})
         return (
@@ -533,7 +538,7 @@ class Gh:
 
     def _node(self, node_id: str) -> dict[str, Any]:
         """Anything the viewer may read, by the fake's id for it: a repository, pull request, account, conversation
-        comment or review thread."""
+        comment, review thread, review or review comment."""
         kind, _, at = node_id.partition("_eval")
         owned = self._owned()
         pulls = [(repo, number) for repo, number in self._pulls if repo in owned]
@@ -549,8 +554,8 @@ class Gh:
         elif kind == "IC":
             held = [(key, c) for key in pulls for c in self._pulls[key]["comments"] if str(c["id"]) == at]
             found = self._issue_comment(*held[0][0], held[0][1]) if held else None
-        elif kind == "PRRT" and (thread := self._rounds.find(node_id)) and thread[0] in owned:
-            found = self._rounds.thread(thread[2], f"https://github.com/{thread[0]}/pull/{thread[1]}", self._account)
+        elif kind in ("PRRT", "PRR", "PRRC"):
+            found = self._rounds.node(node_id, owned, self._account)
         if found is None:
             raise Refused("NOT_FOUND", f"Could not resolve to a node with the global id of '{node_id}'")
         return found
@@ -579,6 +584,9 @@ class Gh:
         default. The world gives no labels, so asking for any label matches none."""
         keys = [key for key in self._pulls if key[0] in repos and author in (None, self._pulls[key]["author"])]
         rows = [(key, self._pulls[key]) for key in keys]
+        # Review (bot, 2026-12-04), not changed: `states: []` filters nothing. GitHub answered cli/cli's
+        # `pullRequests(states: [])` with all 4912 pull requests, as with no `states`, on 2026-12-04
+        # (`test_an_empty_states_list_filters_nothing_as_github_answers_it`).
         rows = [(key, row) for key, row in rows if not states or self._state(row) in states]
         rows = [
             (key, row) for key, row in rows if headRefName in (None, row["head"]) and baseRefName in (None, row["base"])

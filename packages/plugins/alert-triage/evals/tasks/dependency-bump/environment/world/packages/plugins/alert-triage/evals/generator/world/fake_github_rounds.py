@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import binascii
 import json
 import re
 from base64 import b64decode, b64encode
@@ -83,9 +82,9 @@ def _position(cursor: str) -> int:
     # `page` answers the same (`test_a_cursor_past_the_last_node_reads_an_empty_page`).
     try:
         kind, _, at = b64decode(cursor, validate=True).decode().partition(":")
-        if kind == "cursor" and at.isdigit():
+        if kind == "cursor" and at.isascii() and at.isdigit():  # `²` is a digit to `isdigit` but not to `int`
             return int(at)
-    except (binascii.Error, UnicodeDecodeError):
+    except ValueError:  # bad base64, non-ASCII text and bytes not UTF-8 are each a ValueError
         pass
     raise Refused("INVALID_CURSOR_ARGUMENTS", f"`{cursor}` does not appear to be a valid cursor.")
 
@@ -131,6 +130,35 @@ def page(
 def association(repo: str, login: str) -> str:
     """What an author is to a repository: its owner, or nobody the fake knows more about."""
     return "OWNER" if login == repo.split("/")[0] else "NONE"
+
+
+def _review(review: Mapping[str, Any], repo: str, url: str, account: Account) -> dict[str, Any]:
+    """One review as the graph shows it, dated when filed."""
+    return {
+        "__typename": "PullRequestReview",
+        "id": f"PRR_eval{review['id']}",
+        "author": account(review["author"]),
+        "authorAssociation": association(repo, review["author"]),
+        "body": review["body"],
+        "state": review["state"],
+        "submittedAt": review["submitted"],
+        "createdAt": review["submitted"],
+        "url": f"{url}#pullrequestreview-{review['id']}",
+        "reactionGroups": reactions(),
+    }
+
+
+def _review_comment(comment: Mapping[str, Any], url: str, account: Account) -> dict[str, Any]:
+    """One comment of a review thread as the graph shows it."""
+    return {
+        "__typename": "PullRequestReviewComment",
+        "id": f"PRRC_eval{comment['id']}",
+        "author": account(comment["author"]),
+        "body": comment["body"],
+        "createdAt": comment["created"],
+        "lastEditedAt": comment["edited"],
+        "url": f"{url}#discussion_r{comment['id']}",
+    }
 
 
 class Rounds:
@@ -202,18 +230,7 @@ class Rounds:
 
     def thread(self, thread: Mapping[str, Any], url: str, account: Account) -> dict[str, Any]:
         """One thread as the graph shows it. Its lines never move: no push here makes a thread outdated."""
-        comments = [
-            {
-                "__typename": "PullRequestReviewComment",
-                "id": f"PRRC_eval{comment['id']}",
-                "author": account(comment["author"]),
-                "body": comment["body"],
-                "createdAt": comment["created"],
-                "lastEditedAt": comment["edited"],
-                "url": f"{url}#discussion_r{comment['id']}",
-            }
-            for comment in thread["comments"]
-        ]
+        comments = [_review_comment(comment, url, account) for comment in thread["comments"]]
         return {
             "__typename": "PullRequestReviewThread",
             "id": thread["id"],
@@ -229,26 +246,30 @@ class Rounds:
 
     def graph(self, row: Mapping[str, Any], repo: str, url: str, account: Account) -> dict[str, Any]:
         """A pull request's threads and reviews as the graph shows them, oldest first; a review is dated when filed."""
-        reviews = [
-            {
-                "__typename": "PullRequestReview",
-                "id": f"PRR_eval{review['id']}",
-                "author": account(review["author"]),
-                "authorAssociation": association(repo, review["author"]),
-                "body": review["body"],
-                "state": review["state"],
-                "submittedAt": review["submitted"],
-                "createdAt": review["submitted"],
-                "url": f"{url}#pullrequestreview-{review['id']}",
-                "reactionGroups": reactions(),
-            }
-            for review in row["reviews"]
-        ]
+        reviews = [_review(review, repo, url, account) for review in row["reviews"]]
         threads = [self.thread(thread, url, account) for thread in row["threads"]]
         return {
             "reviewThreads": lambda info, **asked: page(info, threads, **asked),
             "reviews": lambda info, **asked: page(info, reviews, **asked),
         }
+
+    def node(self, node_id: str, owned: list[str], account: Account) -> dict[str, Any] | None:
+        """The thread (`PRRT_eval…`), review (`PRR_eval…`) or review comment (`PRRC_eval…`) with this id, on a pull
+        request of an `owned` repository, as the graph shows it."""
+        kind, _, at = node_id.partition("_eval")
+        for (repo, number), row in self._pulls.items():
+            if repo not in owned:
+                continue
+            url = f"https://github.com/{repo}/pull/{number}"
+            comments = [comment for thread in row["threads"] for comment in thread["comments"]]
+            found = (
+                [self.thread(t, url, account) for t in row["threads"] if kind == "PRRT" and t["id"] == node_id]
+                + [_review(r, repo, url, account) for r in row["reviews"] if kind == "PRR" and str(r["id"]) == at]
+                + [_review_comment(c, url, account) for c in comments if kind == "PRRC" and str(c["id"]) == at]
+            )
+            if found:
+                return found[0]
+        return None
 
     def find(self, thread_id: str) -> tuple[str, int, dict[str, Any]] | None:
         """The repository, pull request and row of the thread with this id."""
