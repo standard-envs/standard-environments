@@ -2720,6 +2720,31 @@ def test_an_unnamed_plugin_asset_runs_its_suite_and_stays_mapped(
     assert unknown == []
 
 
+def test_a_plugin_test_fixture_is_not_a_plugin_asset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a plugin file outside its `tests/` is an asset; its own test data selects
+    no suite by itself, even when the plugin's suite is there and runnable."""
+    fixture = "packages/plugins/alert-triage/tests/data/fixture.json"
+    asset = "packages/plugins/alert-triage/schemas/new.json"
+    _write(
+        tmp_path,
+        {
+            fixture: "{}\n",
+            asset: "{}\n",
+            "packages/plugins/alert-triage/tests/test_intake.py": (
+                "def test_x(): pass\n"
+            ),
+        },
+    )
+    monkeypatch.chdir(tmp_path)
+
+    assert gate.plugin_asset_path(fixture) is False
+    assert gate.plugin_asset_suites(fixture) == []
+    assert gate.plugin_asset_path(asset) is True
+    assert gate.plugin_asset_suites(asset) == ["packages/plugins/alert-triage/tests"]
+
+
 def test_unrelated_shared_file_does_not_select_storage_guard() -> None:
     """A workflow without a storage-guard input keeps its ordinary readers."""
     roots, _, _ = gate.touched_surfaces([".github/workflows/new-check.yml"])
