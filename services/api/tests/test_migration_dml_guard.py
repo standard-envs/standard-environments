@@ -448,6 +448,11 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         'def upgrade():\n    for run in (op.execute,):\n        run("DELETE FROM t")\n',
     ),
     (
+        "self_shadowed_loop_alias",
+        "from alembic import op\ndef upgrade():\n"
+        '    run = op.execute\n    for run in (run,):\n        run("DELETE FROM t")\n',
+    ),
+    (
         "container_subscript_alias",
         "from alembic import op\ndef upgrade():\n"
         '    runners = (op.execute,)\n    runners[0]("DELETE FROM t")\n',
@@ -656,6 +661,14 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         "    run = op.execute\n"
         '    for run in (print,):\n        run("DELETE FROM t")\n'
     )
+    unrelated_alias_line_count = (
+        "import sqlalchemy as sa\n"
+        "from alembic import op\n"
+        "def unrelated():\n    sql = op.execute\n    return sql\n"
+        "def upgrade():\n"
+        '    sql = "DELETE FROM t"\n'
+        "    op.execute(sa.text(sql))  # bounded: clears one seed row\n"
+    )
     a_vals = ", ".join(f'"{i}"' for i in range(17))
     b_vals = ", ".join(f'"{i}"' for i in range(16))
     many_loop_selects = (
@@ -672,6 +685,7 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
     assert migration_dml_violations(def_time_safe, "m.py") == []
     assert migration_dml_violations(scoped_introspect, "m.py") == []
     assert migration_dml_violations(shadowed_loop_alias, "m.py") == []
+    assert migration_dml_violations(unrelated_alias_line_count, "m.py") == []
     assert migration_dml_violations(many_loop_selects, "m.py") == []
     assert strip_sql_non_top_level("SELECT 'it''s'") == "SELECT  "
     assert strip_sql_non_top_level('SELECT "a""b"') == "SELECT  _ident_ "

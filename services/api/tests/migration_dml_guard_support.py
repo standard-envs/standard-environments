@@ -409,11 +409,15 @@ def _apply_named_exprs(stmt: ast.stmt, env: SqlEnv, aliases: dict[str, str]) -> 
 
 
 def _bind_for_aliases(
-    target: ast.AST, iter_node: ast.AST, aliases: dict[str, str]
+    target: ast.AST,
+    iter_node: ast.AST,
+    aliases: dict[str, str],
+    eval_aliases: dict[str, str] | None = None,
 ) -> None:
     """Propagate DB sink aliases from static tuple/list loop iterables to `target`."""
     if not isinstance(iter_node, (ast.Tuple, ast.List)):
         return
+    src = aliases if eval_aliases is None else eval_aliases
     if (
         isinstance(target, (ast.Tuple, ast.List))
         and iter_node.elts
@@ -431,14 +435,14 @@ def _bind_for_aliases(
                 for row in iter_node.elts
                 if isinstance(row, (ast.Tuple, ast.List))
             ]
-            _bind_for_aliases(sub_target, ast.Tuple(elts=col_nodes), aliases)
+            _bind_for_aliases(sub_target, ast.Tuple(elts=col_nodes), aliases, src)
         return
     combined: str | None = None
     for elt in iter_node.elts:
-        method = _exec_alias_method(elt, aliases)
+        method = _exec_alias_method(elt, src)
         if method is None and isinstance(elt, (ast.Tuple, ast.List)):
             for sub in elt.elts:
-                method = _combine_sink_methods(method, _exec_alias_method(sub, aliases))
+                method = _combine_sink_methods(method, _exec_alias_method(sub, src))
         combined = _combine_sink_methods(combined, method)
     if combined is not None:
         for name in _target_names(target):
@@ -585,98 +589,6 @@ def _later_aliases(nodes: list[ast.stmt], base: dict[str, str]) -> dict[str, str
     return out
 
 
-def _file_checked_call_line_counts(
-    tree: ast.Module, mod_shadows: frozenset[str] = frozenset()
-) -> dict[int, int]:
-    """Count checked DB and alias calls touching each 1-based line in the file."""
-    candidate_aliases: dict[str, str] = {}
-    nodes = list(ast.walk(tree))
-
-    def record(name: str, val_node: ast.AST) -> bool:
-        """Merge candidate alias for `name` from `val_node`; return True if changed."""
-        if (method := _exec_alias_method(val_node, candidate_aliases)) is None:
-            return False
-        prev = candidate_aliases.get(name)
-        _merge_aliases(candidate_aliases, {name: method})
-        return candidate_aliases.get(name) != prev
-
-    def record_target(target: ast.AST, val_node: ast.AST) -> bool:
-        """Unpack tuple/list targets positionally or bind all target names."""
-        if (
-            _is_plain_seq_pair(target, val_node)
-            and isinstance(target, (ast.Tuple, ast.List))
-            and isinstance(val_node, (ast.Tuple, ast.List))
-        ):
-            updated = False
-            for sub_t, sub_v in zip(target.elts, val_node.elts, strict=True):
-                updated |= record_target(sub_t, sub_v)
-            return updated
-        names = _target_names(target)
-        elts = (
-            val_node.elts
-            if isinstance(val_node, (ast.Tuple, ast.List))
-            else (val_node,)
-        )
-        updated = False
-        for elt in elts:
-            for name in names:
-                updated |= record(name, elt)
-        return updated
-
-    for node in nodes:
-        if isinstance(node, ast.ImportFrom):
-            _merge_aliases(candidate_aliases, _import_from_aliases(node))
-    changed = True
-    while changed:
-        changed = False
-        for node in nodes:
-            if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
-                for target in (
-                    node.targets if isinstance(node, ast.Assign) else [node.target]
-                ):
-                    changed |= record_target(target, node.value)
-            elif isinstance(node, ast.NamedExpr):
-                changed |= record(node.target.id, node.value)
-            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
-                for name, default in _param_default_pairs(node.args):
-                    changed |= record(name, default)
-            elif isinstance(node, (ast.For, ast.AsyncFor)):
-                before = dict(candidate_aliases)
-                _bind_for_aliases(node.target, node.iter, candidate_aliases)
-                if candidate_aliases != before:
-                    changed = True
-    counts: dict[int, int] = {}
-
-    def count_stmts(
-        stmts: list[ast.stmt],
-        scope_shadows: frozenset[str],
-        closure_shadows: frozenset[str],
-    ) -> None:
-        """Accumulate per-line checked call counts respecting lexical shadowing."""
-        for stmt in stmts:
-            for node, expr_shadows, _ in _stmt_nodes_scoped(stmt):
-                if isinstance(node, ast.Call) and _checked_call_method(
-                    node, candidate_aliases, scope_shadows | expr_shadows
-                ):
-                    end_line = node.end_lineno or node.lineno
-                    for line in range(node.lineno, end_line + 1):
-                        counts[line] = counts.get(line, 0) + 1
-            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                fn_shadows = closure_shadows | _scope_introspect_shadows(
-                    stmt.body, stmt.args
-                )
-                count_stmts(stmt.body, fn_shadows, fn_shadows)
-            elif isinstance(stmt, ast.ClassDef):
-                cls_shadows = closure_shadows | _scope_introspect_shadows(stmt.body)
-                count_stmts(stmt.body, cls_shadows, closure_shadows)
-            else:
-                for block in _child_stmt_blocks(stmt):
-                    count_stmts(block, scope_shadows, closure_shadows)
-
-    count_stmts(tree.body, mod_shadows, mod_shadows)
-    return counts
-
-
 def _decl_names(tree: ast.AST, *kinds: type[ast.Global | ast.Nonlocal]) -> set[str]:
     """Return variable names declared via `global` / `nonlocal` inside `tree`."""
     return {
@@ -697,7 +609,8 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
     mod_shadows = _scope_introspect_shadows(tree.body) | frozenset(
         _decl_names(tree, ast.Global) & _INTROSPECT_CALLS
     )
-    line_counts = _file_checked_call_line_counts(tree, mod_shadows)
+    line_counts: dict[int, int] = {}
+    pending_checks: list[tuple[ast.Call, int, int, str]] = []
     violations: list[str] = []
 
     def check_expr_calls(
@@ -707,7 +620,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         aliases: dict[str, str],
         scope_shadows: frozenset[str] = mod_shadows,
     ) -> None:
-        """Flag unmarked or dynamic DB execution calls within expression subtrees."""
+        """Record checked calls and queue unmarked/dynamic calls for marker checks."""
         checked: list[tuple[ast.Call, str, frozenset[str], dict[str, str]]] = []
         for root in roots:
             for node, shadows, lam_defs in _stmt_nodes_scoped(root):
@@ -726,6 +639,9 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                     )
                 ) is not None:
                     checked.append((node, method, shadows, call_aliases))
+                    end_line = node.end_lineno or node.lineno
+                    for line in range(node.lineno, end_line + 1):
+                        line_counts[line] = line_counts.get(line, 0) + 1
         for call, method, shadows, call_aliases in checked:
             if (
                 method in ALWAYS_BOUNDED_METHODS
@@ -741,18 +657,8 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 arg = _execute_sql_arg(call)
                 sql = None if arg is None else eval_sql_expr(arg, call_env)
                 needs_marker = sql is None or has_val_top_level_dml(sql)
-            if needs_marker and not call_has_bounded_marker(
-                call,
-                stmt_line,
-                len(checked),
-                line_counts,
-                bounded_lines,
-                source_lines,
-            ):
-                violations.append(
-                    f"{filename}:{call.lineno}: DML or dynamic SQL in "
-                    f"{method}() needs `# bounded: <why>`"
-                )
+            if needs_marker:
+                pending_checks.append((call, stmt_line, len(checked), method))
 
     def check_stmt_calls(
         stmt: ast.stmt,
@@ -887,7 +793,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                     _bind_target_names(stmt.target, iter_sql, for_env, id(stmt))
                 for name in target_names:
                     for_aliases.pop(name, None)
-                _bind_for_aliases(stmt.target, stmt.iter, for_aliases)
+                _bind_for_aliases(stmt.target, stmt.iter, for_aliases, local_aliases)
                 walk_block(stmt.body, for_env, for_aliases)
                 orelse_env = dict(local_env)
                 _invalidate_sql_target(stmt.target, orelse_env)
@@ -981,4 +887,17 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
 
     # Pass 2: walk every function and class entrypoint with finalized bindings.
     walk_stmts(top_defs, mod_env, mod_aliases, check_def_calls=False)
+    for call, stmt_line, stmt_calls_count, method in pending_checks:
+        if not call_has_bounded_marker(
+            call,
+            stmt_line,
+            stmt_calls_count,
+            line_counts,
+            bounded_lines,
+            source_lines,
+        ):
+            violations.append(
+                f"{filename}:{call.lineno}: DML or dynamic SQL in "
+                f"{method}() needs `# bounded: <why>`"
+            )
     return violations
