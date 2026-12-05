@@ -119,8 +119,8 @@ KEY_LINE_SHAPE = re.compile(
     r"|(?:[-*+]|\d{1,9}[.)])[ \t]+(?:`[^`]*`|[\w-]+[ \t]*[(:]))",
     re.M,
 )
-#: A Markdown code fence: up to three spaces in, then three or more backticks or tildes.
-FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+#: A Markdown code fence: up to three spaces in, then three or more tildes, or backticks with no backtick after them.
+FENCE = re.compile(r"^ {0,3}(`{3,}(?!.*`)|~{3,})")
 #: A line of an indented code block: four spaces or a tab in.
 INDENTED = re.compile(r"^(?: {4}| {0,3}\t)")
 #: A Setext underline: up to three spaces in, then only `=` or only `-`.
@@ -131,10 +131,11 @@ ATX_HEADING = re.compile(r"^ {0,3}#{1,6}(?:[ \t]|$)")
 QUOTE = re.compile(r"^ {0,3}> ?")
 #: A thematic break: up to three spaces in, then three or more of one of `-`, `*` or `_`, spaces between allowed.
 THEMATIC_BREAK = re.compile(r"^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$")
-#: A table's delimiter row: only pipes, dashes, colons and spaces, with at least one pipe and one dash.
-TABLE_DELIMITER = re.compile(r"^ {0,3}(?=[^|\n]*\|)(?=[^-\n]*-)[|:\- \t]+$")
-#: A list item: its marker (a bullet, or one to nine digits and `.` or `)`) and the spaces before its text.
-LIST_ITEM = re.compile(r"^( {0,3}(?:[-*+]|\d{1,9}[.)]))( +|$)")
+#: A table's delimiter row: up to three spaces in, at least one pipe, and cells of hyphens with an optional colon at
+#: either end.
+TABLE_DELIMITER = re.compile(r"^ {0,3}(?! )(?=.*\|)\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$")
+#: A list item: its marker (a bullet, or one to nine ASCII digits and `.` or `)`) and the spaces before its text.
+LIST_ITEM = re.compile(r"^( {0,3}(?:[-*+]|[0-9]{1,9}[.)]))( +|$)")
 #: A word in any quote marks prose uses for a name: straight or curly, double or single, or backticks.
 QUOTED = re.compile(r"[\"“”'‘’`](\w+)[\"“”'‘’`]")
 
@@ -143,13 +144,13 @@ def closes(fence: str, line: str) -> bool:
     """Whether *line* closes the code block *fence* opened: a bare fence of its character at least as long, so a
     `~~~` line inside a backtick block is code."""
     mark = FENCE.match(line)
-    return bool(mark and mark.group(1).startswith(fence) and not line.strip().strip(fence[0]))
+    return bool(mark and mark.group(1).startswith(fence) and not line.strip(" ").strip(fence[0]))
 
 
 def cells(row: str) -> int:
     """How many cells a table row holds: its unescaped pipes split it, a pipe inside a code span too, and a pipe at
     either end opens no cell."""
-    parts = re.sub(r"\\.", "", row.strip()).split("|")
+    parts = re.sub(r"\\.", "x", row.strip()).split("|")
     return len(parts) - (len(parts) > 1 and not parts[0]) - (len(parts) > 1 and not parts[-1])
 
 
@@ -162,7 +163,7 @@ def interrupts(text: str) -> bool:
     text whose marker is a bullet or the number 1."""
     if any(block.match(text) for block in OPENERS):
         return True
-    if not (item := LIST_ITEM.match(text)) or not text[item.end() :].strip():
+    if not (item := LIST_ITEM.match(text)) or not text[item.end() :].strip(" "):
         return False
     marker = item.group(1).strip()
     return marker in ("-", "*", "+") or int(marker[:-1]) == 1
@@ -189,12 +190,12 @@ def refuse_setext(lines: list[str]) -> list[bool]:
         for width in boxes:
             if width is None and (mark := QUOTE.match(rest)):
                 rest = rest[mark.end() :]
-            elif width is None or rest[:width].strip():
+            elif width is None or rest[:width].strip(" "):
                 break
             else:
                 rest = rest[width:]
             held += 1
-        if opened_empty and held == len(boxes) and not rest.strip():
+        if opened_empty and held == len(boxes) and not rest.strip(" "):
             held -= 1  # a blank line right under an empty marker line ends the item
         fenced.append(bool(fence) and held == len(boxes))
         if fenced[-1]:
@@ -205,8 +206,8 @@ def refuse_setext(lines: list[str]) -> list[bool]:
             # is in the box this line left: commonmark.py 0.9.1 reads `> a`, `2. b` as a quote, then a list from 2. A
             # `===` here is lazy text, never an underline, since an underline cannot be a lazy line. `- item`, `===`,
             # `---` renders one item holding `item` and `===`, then a rule, so `SETEXT` stays out of this check.
-            if para and rest.strip() and not any(block.match(rest) for block in (*OPENERS, LIST_ITEM)):
-                table, header = False, 0
+            if para and rest.strip(" ") and not any(block.match(rest) for block in (*OPENERS, LIST_ITEM)):
+                table, header = False, cells(rest)
                 continue  # a lazy line: paragraph text that stays in the item or quote above, never an underline
             # Review note (STA-372): a blank line reaches here only when it lacks an open quote's `>` or follows an item
             # opened empty, since its empty columns match every item's width above. So `- outer`, `  - inner`, a blank
@@ -225,7 +226,7 @@ def refuse_setext(lines: list[str]) -> list[bool]:
                 rest, fresh = rest[mark.end() :], False
             elif item and not THEMATIC_BREAK.match(rest) and (not para or interrupts(rest)):
                 marker, gap = item.groups()
-                fresh = not rest[item.end() :].strip()
+                fresh = not rest[item.end() :].strip(" ")
                 width = len(marker) + (len(gap) if len(gap) <= 4 and not fresh else 1)
                 boxes.append(width)  # an empty item, or one opening with indented code, holds its marker + 1 columns
                 rest = rest[width:]
@@ -236,14 +237,16 @@ def refuse_setext(lines: list[str]) -> list[bool]:
             fence, para, table, header = mark.group(1), False, False, 0
             fenced[-1] = True
             continue
-        blank = not rest.strip()
+        blank = not rest.strip(" ")  # a CommonMark blank line holds only spaces, so a nonbreaking space is text
         code = not (blank or para) and bool(INDENTED.match(rest))
         opens = any(block.match(rest) for block in OPENERS)
         # Review note (STA-372): a line without pipes under a table is still a row in GFM (spec example 202), and
         # cmark-gfm renders `| a | b |`, `|---|---|`, `Title`, `---` as a table whose last row is `Title`, then a rule.
-        # So only a blank line or another block ends `table`.
+        # So only a blank line, a line with no cell (`|`), indented code or another block ends `table`.
         delimiter = bool(TABLE_DELIMITER.match(rest))
-        table = not (blank or opens) and (table or delimiter and not spent and cells(rest) == header)
+        table = not (blank or opens or code) and (
+            table and cells(rest) > 0 or delimiter and not spent and cells(rest) == header
+        )
         spent = para and (spent or delimiter)  # `para` is not yet updated, so it says this line is under paragraph text
         para = not (blank or code or table or ATX_HEADING.match(rest) or THEMATIC_BREAK.match(rest))
         spent = spent and para

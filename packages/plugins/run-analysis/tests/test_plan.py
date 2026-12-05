@@ -640,6 +640,19 @@ def test_the_brief_keeps_code_in_every_fence_markdown_allows(fence):
     assert ra_plan.demoted([*fence, "## After"]) == [*fence, "### After"]
 
 
+@pytest.mark.parametrize(
+    ("lines", "want"),
+    [
+        (["```example```", "# Heading"], ["```example```", "## Heading"]),
+        (["~~~", "x", "~~~\u00a0", "# Example"], ["~~~", "x", "~~~\u00a0", "# Example"]),
+    ],
+)
+def test_a_fence_opens_and_closes_only_where_commonmark_says(lines, want):
+    """A backtick run with a backtick after it is a code span, so its `#` line below is demoted, and a closer with a
+    nonbreaking space after it closes nothing, so the `#` line below it stays code."""
+    assert ra_plan.demoted(lines) == want
+
+
 @pytest.mark.parametrize("label", ["Tier III:", "Tier: Basic", "Tier 3 -"])
 def test_a_tier_renamed_past_its_pattern_is_refused_not_dropped(monkeypatch, label):
     """A tier row the pattern cannot read (a roman numeral, no number, no colon) is named, never omitted."""
@@ -777,6 +790,10 @@ def test_two_rules_in_a_row_are_kept_not_read_as_a_setext_heading():
         ["a|", "-|", "Title", "---"],
         ["Title", "|---|", "Text", "---"],
         ["Intro", "Title", "|---|", "Text", "---"],
+        ["\\||", "|---|", "Title", "---"],
+        ["\\*| B", "--- | ---", "Title", "---"],
+        ["> intro", "A | B", "> --- | ---", "> Title", "> ---"],
+        ["| a |", "|---|", "||", "Title", "---"],
     ],
 )
 def test_a_rule_under_another_break_a_list_heading_or_a_table_row_is_kept(lines):
@@ -785,10 +802,10 @@ def test_a_rule_under_another_break_a_list_heading_or_a_table_row_is_kept(lines)
     assert ra_plan.demoted(lines) == lines
 
 
-@pytest.mark.parametrize("opener", ["# Heading", "***"])
-def test_a_heading_or_rule_ends_a_table_so_text_under_it_takes_an_underline(opener):
-    """A table ends at a heading or rule, as a paragraph does, so the text after it is a paragraph again and the
-    `---` under it makes a Setext heading."""
+@pytest.mark.parametrize("opener", ["# Heading", "***", "|", "    code"])
+def test_a_heading_rule_cell_less_line_or_indented_code_ends_a_table(opener):
+    """A table ends at a heading, a rule, a line with no cell (`|`) or indented code, so the text after it is a
+    paragraph again and the `---` under it makes a Setext heading."""
     with pytest.raises(ra_common.Fatal, match="'Title' as a Setext heading"):
         ra_plan.demoted(["| a | b |", "|---|---|", opener, "Title", "---"])
 
@@ -814,6 +831,37 @@ def test_a_paragraph_whose_delimiter_row_headed_no_table_starts_none_later():
     as many cells as the line above is paragraph text too and the `---` under it makes a Setext heading."""
     with pytest.raises(ra_common.Fatal, match="'Title' as a Setext heading"):
         ra_plan.demoted(["x", "|---|---|", "y", "|---|", "Title", "---"])
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ["Header", "|- -|", "Title", "---"],
+        ["A | B", "| --- | : |", "Title", "---"],
+        ["| a | b |", "    |---|---|", "Title", "---"],
+        ["a | b", "    ---|---", "Title", "---"],
+    ],
+)
+def test_a_delimiter_row_with_a_malformed_cell_or_four_spaces_in_makes_no_table(lines):
+    """A GFM delimiter row sits at most three spaces in and each cell is hyphens with an optional colon at either end,
+    so otherwise the lines are paragraph text and the `---` under them makes a Setext heading."""
+    with pytest.raises(ra_common.Fatal, match="'Title' as a Setext heading"):
+        ra_plan.demoted(lines)
+
+
+@pytest.mark.parametrize(
+    ("lines", "title"),
+    [
+        (["\u0661. Heading", "---"], "\u0661. Heading"),
+        (["```example```", "", "Title", "---"], "Title"),
+        (["Title", "\u00a0", "---"], ""),
+    ],
+)
+def test_a_non_ascii_digit_a_code_span_or_a_nonbreaking_space_is_paragraph_text(lines, title):
+    """A list marker takes only ASCII digits, a backtick run with a backtick after it is a code span, not a fence,
+    and a nonbreaking space is not blank, so in each case the `---` underlines paragraph text as a Setext heading."""
+    with pytest.raises(ra_common.Fatal, match=f"'{title}' as a Setext heading"):
+        ra_plan.demoted(lines)
 
 
 def test_a_rule_after_a_blank_line_list_item_or_indented_code_is_kept_not_refused():
