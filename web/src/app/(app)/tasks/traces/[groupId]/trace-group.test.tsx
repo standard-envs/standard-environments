@@ -147,7 +147,20 @@ it("says a group is missing when the API answers 404, as it does for a group the
 
   renderGroup();
 
-  expect(await screen.findByRole("alert")).toHaveTextContent("This trace group was not found.");
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("This trace group was not found.");
+  expect(within(alert).queryByRole("button", { name: "Retry" })).toBeNull();
+});
+
+it("says traces are not open, not loading, when this deployment does not ship the trace-to-skill plugin", async () => {
+  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockRejectedValue(new DatasetRequestError("unknown_plugin", 404));
+  const request = serve({ "/trace-groups/g-1": () => group("ready", []) });
+
+  renderGroup();
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Agent traces are not open to your account.");
+  expect(screen.queryByText("Loading trace group…")).toBeNull();
+  expect(request).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -314,7 +327,9 @@ it("keeps the loaded group and its playing lane when a re-read fails, with Retry
 it("says the group is gone when a re-read answers 404, as it does once the group is deleted", async () => {
   await reReadGroupAs(404);
 
-  expect(await screen.findByRole("alert")).toHaveTextContent("This trace group was not found.");
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("This trace group was not found.");
+  expect(within(alert).queryByRole("button", { name: "Retry" })).toBeNull();
   expect(screen.queryByRole("status", { name: "trajectory viewer" })).toBeNull();
 });
 
