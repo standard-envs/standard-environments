@@ -13,6 +13,9 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+# Module scope: litellm takes ~2 s to import, so it loads at collection, not in a test.
+# rewardkit names stay in each test, so a bad pin fails that test, not collection.
+import litellm
 import pytest
 
 _GRAMMAR_REFUSAL = (
@@ -32,8 +35,6 @@ _LIKERT_TOP = 2
 
 def _bad_request(message: str) -> Any:
     """A LiteLLM bad-request error carrying a provider's refusal text."""
-    import litellm
-
     return litellm.BadRequestError(message=message, model="m", llm_provider="openai")
 
 
@@ -179,7 +180,6 @@ async def test_the_pinned_rewardkit_does_not_split_any_other_bad_request(
 ) -> None:
     """Only the grammar refusal splits a part; a replay that splits on any bad request
     would hide a real error behind a retry."""
-    import litellm
     from rewardkit import judges
     from rewardkit.models import Criterion, LLMJudge
 

@@ -1,0 +1,7 @@
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/sta-264-halving-test-mocked"
+  at: "2026-12-05T09:21:30.734121Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for test_harbor_pin_criteria.py: its sources list and the c21d007a entry, which says test_pinned_rewardkit_builtins_refuse_symlinks_and_escapes fails on 766a95a2 and passes on c21d007a. This PR only adds a module-scope litellm import to that file; its rewardkit import and assertions are unchanged, so the entry still holds. The rest of the note was not read."
+  details: "No change to the note: the criteria pin test imports litellm at module scope."

@@ -7,6 +7,10 @@ import json
 from pathlib import Path
 from typing import Any
 
+# Module scope: AntigravityCli() imports litellm (~2 s) in parse_model_name (cProfile),
+# so this test fell from 1.66 s to under 0.3 s once collection paid it.
+import litellm  # noqa: F401
+
 
 def _convert_stream(tmp_path: Path, *stream_events: dict[str, Any]) -> dict[str, Any]:
     """Run `populate_context_post_run` on *stream_events* and return `final_metrics`."""

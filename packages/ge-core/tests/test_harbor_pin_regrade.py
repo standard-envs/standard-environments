@@ -7,6 +7,10 @@ import json
 from pathlib import Path
 from typing import Any
 
+# Module scope: dirhash takes ~0.3 s to import, so it loads at collection, not in tests.
+# Harbor names stay in the test, so a bad pin fails that test, not collection.
+from dirhash import dirhash
+
 
 def _allowlist_task(tmp_path: Path) -> Path:
     """A task with a separate step and a shared step, on an allowlist environment."""
@@ -40,7 +44,6 @@ def _allowlist_task(tmp_path: Path) -> Path:
 
 def _recorded_source_trial(tmp_path: Path, task_dir: Path) -> Path:
     """The recorded trial of *task_dir* a regrade replays: both steps scored."""
-    from dirhash import dirhash
     from harbor.models.agent.context import AgentContext
     from harbor.models.task.id import LocalTaskId
     from harbor.models.trial.config import AgentConfig, TrialConfig
