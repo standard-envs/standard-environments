@@ -294,3 +294,19 @@ def test_preparation_copies_only_verified_allowlist(
     }
     assert (output / "tts/src/trace_to_skill/example.py").read_bytes() == b"trusted tts"
     assert (output / "assets/xterm.js").read_bytes() == b"trusted xterm"
+
+
+def test_disposable_root_removal_is_bracketed_by_both_verifiers() -> None:
+    """The single build RUN must prove layout before removal and absence after."""
+    dockerfile = Path(__file__).with_name("Dockerfile.phase2").read_text()
+    lines = dockerfile.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("RUN "))
+    end = next(i for i in range(start, len(lines)) if not lines[i].endswith("\\"))
+    run = " ".join(line.removesuffix("\\").strip() for line in lines[start : end + 1])
+    steps = [step.strip() for step in run.split("&&")]
+    before = [i for i, step in enumerate(steps) if step.endswith("--verify-root-home")]
+    removal = [i for i, step in enumerate(steps) if step == "rm -rf -- /root"]
+    after = [i for i, step in enumerate(steps) if step.endswith("--verify-root-absent")]
+    assert len(before) == len(removal) == len(after) == 1
+    assert before[0] < removal[0] < after[0]
+    assert end < lines.index("USER 65534:65534")
