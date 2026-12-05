@@ -251,16 +251,25 @@ def _bind_assignment(
         )
     elif isinstance(stmt, ast.AugAssign):
         prev = env.get(stmt.target.id) if isinstance(stmt.target, ast.Name) else None
-        rhs = (
-            eval_sql_expr(stmt.value, env, _sa_refs(aliases))
-            if isinstance(stmt.op, ast.Add)
+        is_add = isinstance(stmt.op, ast.Add)
+        prev_method = (
+            aliases.get(stmt.target.id)
+            if isinstance(stmt.target, ast.Name) and is_add
             else None
         )
+        rhs = eval_sql_expr(stmt.value, env, _sa_refs(aliases)) if is_add else None
+        rhs_method = exec_alias_method(stmt.value, aliases) if is_add else None
         _invalidate_sql_target(stmt.target, env)
+        drop_sa_target_attr(stmt.target, aliases)
         if isinstance(stmt.target, ast.Name):
             if (combined := add_sql_vals(prev, rhs)) is not None:
                 env[stmt.target.id] = combined
             clear_alias_name(aliases, stmt.target.id)
+            for method in (prev_method, rhs_method):
+                if method is not None:
+                    merge_aliases(aliases, {stmt.target.id: method})
+        elif rhs_method is not None and is_add:
+            merge_target_method(aliases, stmt.target, rhs_method)
     elif isinstance(stmt, ast.Delete):
         for target in stmt.targets:
             _invalidate_sql_target(target, env)
@@ -488,7 +497,7 @@ def _merge_fn_side_effects(
                         exec_alias_method(item.context_expr, fn_aliases),
                     )
             stack.extend(reversed(cur.body))
-        elif isinstance(cur, ast.stmt):
+        else:
             stack.extend(reversed(list(ast.iter_child_nodes(cur))))
             continue
         if global_names:
@@ -624,13 +633,18 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         check_def_calls: bool = True,
         scope_shadows: frozenset[str] = mod_shadows,
         closure_shadows: frozenset[str] = mod_shadows,
+        enclosing_vars: Iterable[str] = (),
     ) -> dict[str, str]:
         """Walk statements sequentially; return union of DB aliases seen in blocks."""
         local_env = dict(env)
         local_aliases = dict(aliases)
         seen_aliases = dict(aliases)
         local_dicts = set(dict_vars or ())
-        scope_vars = set(local_env) | _mutated_names(stmts, include_calls=False)
+        scope_vars = (
+            set(enclosing_vars)
+            | set(local_env)
+            | _mutated_names(stmts, include_calls=False)
+        )
 
         def walk_block(
             block: list[ast.stmt],
@@ -654,6 +668,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                     enclosing_trailing=trailing,
                     scope_shadows=scope_shadows,
                     closure_shadows=closure_shadows,
+                    enclosing_vars=scope_vars,
                 ),
             )
             if rebound:
@@ -670,6 +685,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
             later_stmts = [*stmts[idx + 1 :], *enclosing_trailing]
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 check_header(stmt)
+                invalidate_fresh_loads(stmt, local_aliases, scope_vars)
                 fn_env = dict(enclosing_env if enclosing_env is not None else local_env)
                 fn_aliases = dict(local_aliases)
                 if enclosing_aliases is not None:
@@ -731,6 +747,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                     dict_vars=fn_dicts,
                     scope_shadows=fn_shadows,
                     closure_shadows=fn_shadows,
+                    enclosing_vars=scope_vars | _arg_names(stmt.args),
                 )
                 local_only = (_arg_names(stmt.args) | _mutated_names(stmt.body)) - (
                     global_names | nonlocals
@@ -753,6 +770,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 continue
             if isinstance(stmt, ast.ClassDef):
                 check_header(stmt)
+                invalidate_fresh_loads(stmt, local_aliases, scope_vars)
                 cls_env = dict(local_env)
                 cls_mutated = _mutated_names(later_stmts)
                 cls_sa_mutated = _mutated_names(later_stmts, include_calls=False)
@@ -782,6 +800,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                         enclosing_trailing=later_stmts,
                         scope_shadows=cls_shadows,
                         closure_shadows=closure_shadows,
+                        enclosing_vars=scope_vars,
                     ),
                 )
                 merge_aliases(seen_aliases, local_aliases)
@@ -918,6 +937,9 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         if isinstance(top, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             _apply_named_exprs(top, mod_env, mod_aliases)
             check_stmt_calls(top, mod_env, mod_aliases)
+            invalidate_fresh_loads(top, mod_aliases, mod_vars)
+            mod_env.pop(top.name, None)
+            clear_alias_name(mod_aliases, top.name)
             top_defs.append(top)
         elif list(_child_stmt_blocks(top)):
             merge_aliases(
@@ -928,6 +950,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                     mod_aliases,
                     dict_vars=mod_dicts,
                     enclosing_trailing=tree.body[top_idx + 1 :],
+                    enclosing_vars=mod_vars,
                 ),
             )
             _invalidate_after_compound(top, mod_env, mod_aliases)
@@ -943,15 +966,16 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         mod_aliases, _assigned_global_names(tree, has_global, include_calls=False)
     )
     merge_aliases(mod_aliases, _collect_global_sinks(tree, mod_aliases, has_global))
-    for def_node in top_defs:
-        if hasattr(def_node, "name"):
-            mod_env.pop(def_node.name, None)
-            clear_alias_name(mod_aliases, def_node.name)
     mod_env.update(_collect_helper_returns(tree, mod_env, mod_aliases))
 
     # Pass 2: walk every function and class entrypoint with finalized bindings.
     walk_stmts(
-        top_defs, mod_env, mod_aliases, dict_vars=mod_dicts, check_def_calls=False
+        top_defs,
+        mod_env,
+        mod_aliases,
+        dict_vars=mod_dicts,
+        check_def_calls=False,
+        enclosing_vars=mod_vars,
     )
     marker_ctx = (line_counts, bounded_lines, source_lines)
     for call, stmt_line, stmt_calls_count, method in pending_checks:

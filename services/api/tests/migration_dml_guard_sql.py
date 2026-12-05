@@ -484,7 +484,7 @@ def _is_sa_text_call(func: ast.AST, sa_refs: frozenset[str]) -> bool:
         return (
             isinstance(cur, ast.Name)
             and f"sa_mod:{cur.id}" in sa_refs
-            and tuple(attrs) in {(), ("sql",), ("sql", "expression")}
+            and tuple(attrs) in {(), ("sql",), ("expression",), ("sql", "expression")}
         )
     return False
 

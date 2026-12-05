@@ -1172,6 +1172,69 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         "from alembic import op\n"
         '@dec(op.execute("DELETE FROM t"))\ndef upgrade():\n    pass\n',
     ),
+    (
+        "fresh_def_closure_escape",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "def upgrade():\n    ns = SimpleNamespace()\n"
+        "    def setup():\n        o = ns\n        o.run = op.execute\n"
+        '    setup()\n    ns.run("DELETE FROM t")\n',
+    ),
+    (
+        "fresh_class_ref_escape",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "def upgrade():\n    ns = SimpleNamespace()\n"
+        "    class H:\n        ref = ns\n"
+        '    H.ref.run = op.execute\n    ns.run("DELETE FROM t")\n',
+    ),
+    (
+        "fresh_module_class_ref_escape",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "ns = SimpleNamespace()\n"
+        "class H:\n    ref = ns\n"
+        "H.ref.run = op.execute\n"
+        'def upgrade():\n    ns.run("DELETE FROM t")\n',
+    ),
+    (
+        "except_global_sink",
+        "from alembic import op\nrunner = None\n"
+        "def setup():\n    global runner\n    try:\n        pass\n"
+        "    except Exception:\n        runner = op.execute\n"
+        'def upgrade():\n    setup()\n    runner("DELETE FROM t")\n',
+    ),
+    (
+        "except_attr_sink",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "def upgrade():\n    obj = SimpleNamespace()\n"
+        "    def setup():\n        try:\n            pass\n"
+        "        except Exception:\n            obj.run = op.execute\n"
+        '    setup()\n    obj.run("DELETE FROM t")\n',
+    ),
+    (
+        "match_case_attr_sink",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "def upgrade(k):\n    obj = SimpleNamespace()\n"
+        "    def setup():\n        match k:\n"
+        "            case 1:\n                obj.run = op.execute\n"
+        '    setup()\n    obj.run("DELETE FROM t")\n',
+    ),
+    (
+        "fresh_param_wrapper",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "def helper(target):\n    holder = SimpleNamespace(ref=target)\n"
+        '    target.run = op.execute\n    holder.ref.run("DELETE FROM t")\n',
+    ),
+    (
+        "fresh_module_shared_wrapper",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "shared = C()\n"
+        "def upgrade():\n    holder = SimpleNamespace(ref=shared)\n"
+        '    shared.run = op.execute\n    holder.ref.run("DELETE FROM t")\n',
+    ),
+    (
+        "list_iadd_sink",
+        "from alembic import op\ndef upgrade():\n"
+        '    l = []\n    l += [op.execute]\n    l[0]("DELETE FROM t")\n',
+    ),
 ]
 
 
@@ -1454,6 +1517,11 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         "def upgrade():\n"
         '    op.execute(sa.sql.expression.text("SELECT 1"))\n'
     )
+    sql_submodule_expression_text_safe = (
+        "from sqlalchemy import sql\nfrom alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute(sql.expression.text("CREATE INDEX i ON t(a)"))\n'
+    )
     union_intersect_between_safe = (
         "from alembic import op\n"
         "def upgrade():\n"
@@ -1496,6 +1564,7 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
     assert migration_dml_violations(loop_sa_insert_preserves_sa_text, "m.py") == []
     assert migration_dml_violations(global_sa_readonly_safe, "m.py") == []
     assert migration_dml_violations(sa_sql_expression_text_safe, "m.py") == []
+    assert migration_dml_violations(sql_submodule_expression_text_safe, "m.py") == []
     assert migration_dml_violations(union_intersect_between_safe, "m.py") == []
     assert migration_dml_violations(many_loop_selects, "m.py") == []
     assert strip_sql_non_top_level("SELECT 'it''s'") == "SELECT  "

@@ -363,7 +363,7 @@ def _is_known_fresh_ctor(func: ast.AST) -> bool:
 def is_isolated_fresh_call(
     node: ast.AST | None, aliases: dict[str, str], mutated: set[str]
 ) -> bool:
-    """True when `node` constructs fresh containers via known constructors only."""
+    """True when `node` constructs fresh containers from constants/fresh calls only."""
     if not isinstance(node, ast.Call) or not _is_known_fresh_ctor(node.func):
         return False
     stack: list[ast.AST] = [*node.args, *(kw.value for kw in node.keywords)]
@@ -415,6 +415,11 @@ def invalidate_fresh_loads(
 ) -> None:
     """Drop `fresh:<name>` when `<name>` escapes or aliases another object."""
     if not any(k.startswith(FRESH_PREFIX) for k in aliases):
+        return
+    if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        for node in ast.walk(stmt):
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                aliases.pop(f"{FRESH_PREFIX}{node.id}", None)
         return
     if isinstance(stmt, (ast.Assign, ast.AnnAssign)) and stmt.value is not None:
         targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
