@@ -20,6 +20,9 @@ import re
 from pathlib import Path
 from typing import Any
 
+# Module scope: litellm takes ~2 s to import, so it loads at collection, not in a test.
+# rewardkit names stay in each test, so a bad pin fails that test, not collection.
+import litellm
 import pytest
 
 from ge_core.harbor import pin as pin_module
@@ -898,7 +901,6 @@ async def test_the_pinned_rewardkit_refuses_an_image_for_a_mapped_text_only_mode
 ) -> None:
     """Only an unmapped model skips the media check; a replay that skips it for every
     model would send an image to a judge LiteLLM says cannot read one."""
-    import litellm
     from rewardkit import judges
     from rewardkit.models import Criterion, LLMJudge
 

@@ -7,6 +7,9 @@ import struct
 import zlib
 from pathlib import Path
 
+# Unused here: imported so collection, not the first test, pays litellm's ~2 s load.
+# rewardkit names stay in each test, so a bad pin fails that test, not collection.
+import litellm  # noqa: F401
 import pytest
 
 

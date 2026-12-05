@@ -1,0 +1,7 @@
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/sta-264-halving-test-mocked"
+  at: "2026-12-05T09:31:30.761691Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: ge-okf impact names this note only for test_harbor_pin_criteria.py, its one listed source of the six pin files this PR changes. Searched the note for all six: the body also cites test_harbor_pin.py and test_harbor_pin_refusals.py for what they assert, and the c21d007a entry says test_pinned_rewardkit_builtins_refuse_symlinks_and_escapes fails on 766a95a2 and passes on c21d007a. This PR adds only module-scope litellm or dirhash imports with notes; no assertion or rewardkit import in any of the six files changes, so every cited line still holds. The rest of the note was not read."
+  details: "No change to the note: the six pin test files import litellm or dirhash at module scope."

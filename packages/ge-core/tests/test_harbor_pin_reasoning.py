@@ -7,6 +7,10 @@ import json
 from pathlib import Path
 from typing import Any
 
+# Unused here: AntigravityCli() imports litellm (~2 s) in parse_model_name, so
+# importing it here makes collection, not the first test, pay that load.
+import litellm  # noqa: F401
+
 
 def _convert_stream(tmp_path: Path, *stream_events: dict[str, Any]) -> dict[str, Any]:
     """Run `populate_context_post_run` on *stream_events* and return `final_metrics`."""
