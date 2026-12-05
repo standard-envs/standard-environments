@@ -221,8 +221,9 @@ wrapper folder when the inner paths begin at a canonical harness root (preservin
 `.system_generated` for Antigravity and delegating full layout checks to `POST /uploads`),
 drops recognized Claude session sidecars (`<session>/tool-results/**` and
 `<session>/subagents/*.meta.json` when `<session>.jsonl` is present),
-refuses bare root Codex, Antigravity, Cursor, or Harbor files (scanning up to the
-server's 1 MiB `MAX_CODEX_META_LINE_BYTES` head) so directory-dependent
+refuses bare root Codex, Antigravity, Cursor, or Harbor files (stream-scanning JSONL
+lines across the file with the server's 1 MiB `MAX_CODEX_META_LINE_BYTES` per-line limit)
+so directory-dependent
 formats are never uploaded as Claude Code, refuses credential filenames (`isSecretFileName`
 from `packages/ge-core/src/ge_core/secret-filename-policy.json`, shared with
 `ge_core.secret_scan.secret_name`, and token-bearing paths under `redactSecrets`) and

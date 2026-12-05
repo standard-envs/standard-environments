@@ -190,6 +190,71 @@ const CANCEL_TIMEOUT_MS = 5_000;
 // shared path builder helper would drop all 5 `/uploads` operations from web/rest-inventory.json.
 const API_PUT_PATH = /^\/uploads\/([^/]+)\/files\/(\d+)$/;
 
+/** Throw when a single JSONL line carries a bare Codex or Cursor harness signature. */
+function checkBareJsonlLine(line: string): void {
+  if (!line) return;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    return;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+  const record = parsed as Record<string, unknown>;
+  if (record.type === "session_meta") {
+    throw new Error("Choose or drop the Codex sessions folder (sessions/<YYYY>/<MM>/<DD>/...) so it is not uploaded as Claude Code.");
+  }
+  if ("role" in record && !("type" in record)) {
+    throw new Error("Choose or drop the Cursor projects folder (projects/<project>/agent-transcripts/<id>/...) so it is not uploaded as Claude Code.");
+  }
+}
+
+/** Stream-scan JSONL lines across *file* in bounded chunks, honoring the per-line metadata limit. */
+async function scanBareJsonlForHarness(file: Blob): Promise<void> {
+  const decoder = new TextDecoder("utf-8");
+  let offset = 0;
+  let carry = "";
+  let skipUntilNewline = false;
+  const scanChunk = (chunk: string) => {
+    let cursor = 0;
+    while (cursor < chunk.length) {
+      const nl = chunk.indexOf("\n", cursor);
+      if (nl < 0) {
+        if (!skipUntilNewline) {
+          const piece = chunk.slice(cursor);
+          if (carry.length + piece.length > MAX_CODEX_META_LINE_BYTES) {
+            carry = "";
+            skipUntilNewline = true;
+          } else {
+            carry += piece;
+          }
+        }
+        break;
+      }
+      if (skipUntilNewline) {
+        skipUntilNewline = false;
+        cursor = nl + 1;
+        continue;
+      }
+      const line = (carry + chunk.slice(cursor, nl)).trim();
+      carry = "";
+      cursor = nl + 1;
+      if (line.length <= MAX_CODEX_META_LINE_BYTES) checkBareJsonlLine(line);
+    }
+  };
+  while (offset < file.size) {
+    const end = Math.min(offset + MAX_CODEX_META_LINE_BYTES, file.size);
+    const slice = new Uint8Array(await file.slice(offset, end).arrayBuffer());
+    offset = end;
+    scanChunk(decoder.decode(slice, { stream: offset < file.size }));
+  }
+  const tail = decoder.decode();
+  if (tail) scanChunk(tail);
+  if (!skipUntilNewline && carry.trim().length > 0 && carry.length <= MAX_CODEX_META_LINE_BYTES) {
+    checkBareJsonlLine(carry.trim());
+  }
+}
+
 /** Guard a bare root file against silent Claude Code misclassification when its folder path is required. */
 async function rejectBarePathDependentTrace(files: readonly PickedTraceFile[]): Promise<void> {
   if (files.length !== 1 || files[0]!.path.includes("/")) return;
@@ -201,25 +266,7 @@ async function rejectBarePathDependentTrace(files: readonly PickedTraceFile[]): 
     throw new Error("Choose or drop the Antigravity brain folder so its conversation path is preserved.");
   }
   if (!path.endsWith(".jsonl")) return;
-  const head = await file.slice(0, MAX_CODEX_META_LINE_BYTES).text();
-  for (const rawLine of head.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
-    const record = parsed as Record<string, unknown>;
-    if (record.type === "session_meta") {
-      throw new Error("Choose or drop the Codex sessions folder (sessions/<YYYY>/<MM>/<DD>/...) so it is not uploaded as Claude Code.");
-    }
-    if ("role" in record && !("type" in record)) {
-      throw new Error("Choose or drop the Cursor projects folder (projects/<project>/agent-transcripts/<id>/...) so it is not uploaded as Claude Code.");
-    }
-  }
+  await scanBareJsonlForHarness(file);
 }
 
 /** Parse an upload API JSON body, replacing raw zod dumps with a concise user-facing error. */

@@ -596,6 +596,20 @@ it("refuses a bare Codex rollout whose session_meta line extends past 64 KiB up 
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
+it("refuses a bare Codex rollout when session_meta appears past the first 1 MiB of preceding lines", async () => {
+  const fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+  const padLine = JSON.stringify({ note: "x".repeat(600_000) }) + "\n";
+  const lateMeta = JSON.stringify({ type: "session_meta", payload: { id: "t-late" } }) + "\n";
+
+  await expect(uploadTraceGroup({
+    folderId: "f-1",
+    files: [{ path: "rollout.jsonl", file: new Blob([padLine, padLine, lateMeta]) }],
+  })).rejects.toThrow(/Codex sessions folder/);
+
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
 it("aborts a stalled cleanup DELETE after its deadline so the original finalize error still surfaces", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
