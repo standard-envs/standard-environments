@@ -110,6 +110,9 @@ def test_aikido_serves_the_slot_lock_that_stops_a_helper_before_it_unlocks_a_slo
     lock = subprocess.run(
         [*git_, "cat-file", "blob", ":scripts/suite_lock.py"], env=index, capture_output=True, text=True, check=True
     ).stdout
+    # Review finding shown invalid: the served file is the case commit plus fixed patches, so no edit moves
+    # it, and it holds one such reap and one slot unlock. This checks the patch lands; the lock's behaviour
+    # is tested in cli/tests/test_bounded_suite_lock.py.
     assert lock.index("_reap(waiters, set(busy))") < lock.index("fcntl.flock(slot_fds[index], fcntl.LOCK_UN)")
 
 
