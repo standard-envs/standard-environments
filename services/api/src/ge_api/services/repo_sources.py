@@ -696,7 +696,9 @@ async def read_sets(
                 source.snapshot = payload
                 source.snapshot_stale_at = None
             await session.flush()
-        else:
+        elif stale_at is None:
+            # Mark a clean row stale once; an already-stale marker must not move,
+            # so a completed fallback read cannot trigger itself again.
             now = datetime.now(UTC)
             marked = cast(
                 CursorResult[Any],

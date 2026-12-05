@@ -381,8 +381,8 @@ async def test_a_read_with_an_oversized_snapshot_stores_nothing(monkeypatch) -> 
     await repo_sources.read_sets(session, source, object())
 
     assert source.snapshot is None
-    assert source.snapshot_stale_at is not None
-    session.execute.assert_awaited_once()
+    assert source.snapshot_stale_at == datetime(2026, 12, 4, 12, 0, tzinfo=UTC)
+    session.execute.assert_not_awaited()
     session.flush.assert_not_awaited()
 
 
