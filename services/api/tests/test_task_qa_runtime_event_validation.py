@@ -17,6 +17,39 @@ def test_checkpoint_rejects_non_array_artifacts(artifacts: object) -> None:
         )
 
 
+@pytest.mark.parametrize(
+    "item",
+    [
+        {},
+        "native.jsonl",
+        1,
+        None,
+        {"format": "native", "size_bytes": 128},
+        {"path": "", "format": "native", "size_bytes": 128},
+        {"path": 123, "format": "native", "size_bytes": 128},
+        {"path": "native.jsonl", "size_bytes": 128},
+        {"path": "native.jsonl", "format": "", "size_bytes": 128},
+        {"path": "native.jsonl", "format": 123, "size_bytes": 128},
+        {"path": "native.jsonl", "format": "native"},
+        {"path": "native.jsonl", "format": "native", "size_bytes": "128"},
+        {"path": "native.jsonl", "format": "native", "size_bytes": True},
+        {"path": "native.jsonl", "format": "native", "size_bytes": -1},
+        {
+            "path": "native.jsonl",
+            "format": "native",
+            "size_bytes": 128,
+            "atif_status": 123,
+        },
+    ],
+)
+def test_checkpoint_rejects_malformed_artifact_items(item: object) -> None:
+    """Each checkpoint artifact must provide the fields conversation reads index."""
+    with pytest.raises(ValidationError, match="checkpoint artifact"):
+        QaRuntimeEvent(
+            event_id=uuid4(), kind="checkpoint", payload={"artifacts": [item]}
+        )
+
+
 def test_checkpoint_accepts_omitted_and_ordered_artifacts() -> None:
     """A missing list stays optional and valid descriptors keep their order."""
     omitted = QaRuntimeEvent(event_id=uuid4(), kind="checkpoint")

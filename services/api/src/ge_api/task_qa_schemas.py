@@ -197,6 +197,24 @@ class QaPropose(QaModel):
     changes: list[QaChange] = Field(min_length=1, max_length=200)
 
 
+def _is_checkpoint_artifact(item: object) -> bool:
+    """True when *item* has the trace fields conversation reads and Zero expect."""
+    if not isinstance(item, dict):
+        return False
+    path, fmt, size = item.get("path"), item.get("format"), item.get("size_bytes")
+    atif = item.get("atif_status")
+    return (
+        isinstance(path, str)
+        and bool(path)
+        and isinstance(fmt, str)
+        and bool(fmt)
+        and isinstance(size, int)
+        and not isinstance(size, bool)
+        and size >= 0
+        and (atif is None or isinstance(atif, str))
+    )
+
+
 class QaRuntimeEvent(QaModel):
     """A deduplicated event from the current container generation."""
 
@@ -216,13 +234,17 @@ class QaRuntimeEvent(QaModel):
 
     @model_validator(mode="after")
     def checkpoint_artifacts_are_an_array(self) -> QaRuntimeEvent:
-        """Refuse checkpoint artifacts that cannot be stored as a file list."""
-        if (
-            self.kind == "checkpoint"
-            and "artifacts" in self.payload
-            and not isinstance(self.payload["artifacts"], list)
-        ):
+        """Refuse malformed checkpoint artifact lists or incomplete descriptors."""
+        if self.kind != "checkpoint" or "artifacts" not in self.payload:
+            return self
+        artifacts = self.payload["artifacts"]
+        if not isinstance(artifacts, list):
             raise ValueError("checkpoint artifacts must be an array")
+        if not all(_is_checkpoint_artifact(item) for item in artifacts):
+            raise ValueError(
+                "checkpoint artifact descriptors require non-empty path, format, "
+                "and non-negative integer size_bytes"
+            )
         return self
 
 
