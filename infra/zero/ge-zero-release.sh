@@ -46,7 +46,9 @@ read_env_var() { sed -n "s/^$1=//p" "$config_dir/.env" 2>/dev/null | head -n 1; 
 
 # Create a directory inside data_dir via dir-fd/O_NOFOLLOW so symlinks cannot hijack chmod/chown.
 ensure_slot_dir() {
-  # GE_ZERO_MOCK_SLOT_DIR skips the python fork in tests. Production leaves it unset.
+  # Review (2026-12-05), shown invalid: tests set GE_ZERO_MOCK_SLOT_DIR to skip
+  # this python fork. Production leaves it unset. The symlink case clears it
+  # and still runs the O_NOFOLLOW path below.
   if [ "${GE_ZERO_MOCK_SLOT_DIR:-}" = 1 ]; then
     mkdir -p -- "$1"
     return 0
