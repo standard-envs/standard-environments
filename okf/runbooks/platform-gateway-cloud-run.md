@@ -271,6 +271,12 @@ rows in `packages/ge-core/tests/control_plane_allowlist.toml` and the `Built fro
 comment in `variables.tf`. Read upstream's FastAPI at the new tag first:
 `gh api 'repos/BerriAI/litellm/contents/uv.lock?ref=v<ver>' --jq .content | base64 -d | rg -A1 '^name = "fastapi"$'`.
 
+The facade image (`runtime_proxy_image`) is built the same way with
+`scripts/build_gateway_runtime_image.py` and held by `cli/tests/test_gateway_runtime_pin.py`.
+Both build scripts refuse a dirty checkout and build from a snapshot of the tracked files
+their source sha256 covers, so an edit mid-build cannot reach the image; `--allow-dirty`
+works only with `--no-push`, for a local test image (STA-460, 2026-12-05).
+
 Before moving `litellm_image`, start the built image against a Postgres that
 listens only on a unix socket, with a `?host=` URL like the service's: 1.109.0
 passed review and CI and still could not start on Cloud Run (2026-11-30). Start it

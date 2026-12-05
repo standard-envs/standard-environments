@@ -1,0 +1,7 @@
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/sta-460-facade-clean-build"
+  at: "2026-12-05T22:54:08.084797Z"
+  kind: reread
+  status: pass
+  method: "Reread the proxy-build section (lines 242-285: the mirror commands, the litellm-proxy paragraph, the refusal and retirement paragraph) and the new facade paragraph against scripts/build_gateway_runtime_image.py (_require_clean_checkout, _snapshot, main, WHEEL_PACKAGES), scripts/build_litellm_proxy_image.py (the same two rules, merged in #3568), cli/tests/test_gateway_runtime_pin.py and infra/litellm/gcp/variables.tf (the runtime_proxy_image pin). Ran both facts on beast from a clean checkout of 3432ff6c32: both dirty refusals exit 1 with no docker call, and a clean --no-push build prints the recorded sha256. Not reread: the rest of the runbook outside that section."
+  details: "The facade image is built the same way as litellm_image, with scripts/build_gateway_runtime_image.py and test_gateway_runtime_pin.py; both build scripts refuse a dirty checkout and build from a snapshot of the files their source sha256 covers, and --allow-dirty works only with --no-push (STA-460)."

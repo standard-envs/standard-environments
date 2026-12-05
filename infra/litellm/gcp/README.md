@@ -68,6 +68,10 @@ uv run python scripts/build_gateway_runtime_image.py \
   --registry us-east1-docker.pkg.dev/<project>/ge
 ```
 
+This script and `build_litellm_proxy_image.py` below refuse a dirty checkout, and build
+from a snapshot of the tracked files their source sha256 covers, so an edit mid-build
+cannot reach the image. `--allow-dirty` works only with `--no-push`, for a local test image.
+
 The scheduled sync is idempotent and retires only stale rows marked
 `ge_platform_provider=cheaperinference`. To run it immediately:
 
