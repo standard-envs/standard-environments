@@ -15,6 +15,8 @@ from ge_okf.attestations import (
     ATTESTATIONS_DIR,
     CONFIRMING,
     AttestationRecord,
+    attest_stem,
+    file_stem,
     load_attestations,
     parse_records,
 )
@@ -434,6 +436,82 @@ def _base_records(
     return keys
 
 
+def _branch_name(ref: str) -> str:
+    """The branch a local or remote-tracking ref names."""
+    name = ref.removeprefix("refs/heads/")
+    return name if name != ref else ref.split("/", 3)[-1]
+
+
+def _other_branch_records(
+    workspace_root: Path, files: frozenset[str]
+) -> set[tuple[Path, tuple[object, ...]]]:
+    """Records another branch here holds in a changed file `ge-okf attest` named for
+    it: that branch's stamps, carried by a branch stacked on it, keyed by file."""
+    listed = subprocess.run(
+        ["git", "for-each-ref", "--format=%(refname) %(objectname) %(upstream)"],
+        cwd=workspace_root,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    rows = [line.split(" ") for line in listed.stdout.splitlines()]
+    branch = subprocess.run(
+        ["git", "symbolic-ref", "-q", "HEAD"],
+        cwd=workspace_root,
+        capture_output=True,
+        check=False,
+        text=True,
+    ).stdout.strip()
+    head = subprocess.run(
+        ["git", "rev-parse", "-q", "--verify", "HEAD"],
+        cwd=workspace_root,
+        capture_output=True,
+        check=False,
+        text=True,
+    ).stdout.strip()
+    # Detached (as the pre-push gate's tree is), the local branches at HEAD are its own.
+    mine = [
+        row
+        for row in rows
+        if row[0] == branch
+        or (not branch and row[0].startswith("refs/heads/") and row[1] == head)
+    ]
+    # A renamed branch, a PR carried on under another local name, or a branch still
+    # tracking the one it was cut from tracks that name, so its file stays judged.
+    own = {
+        attest_stem(_branch_name(ref))
+        for row in mine
+        for ref in (row[0], *row[2:])
+        if ref
+    }
+    if not own:
+        return set()
+    # Only refs present here count: a parent ref this clone lacks keeps its file judged.
+    refs: dict[str, list[str]] = {}
+    for row in rows:
+        if row[0].startswith(("refs/heads/", "refs/remotes/")):
+            refs.setdefault(attest_stem(_branch_name(row[0])), []).append(row[0])
+    held: set[tuple[Path, tuple[object, ...]]] = set()
+    for path in sorted(files):
+        stem = file_stem(PurePosixPath(path).name)
+        if stem is None or stem in own:
+            continue
+        for ref in refs.get(stem, ()):
+            shown = subprocess.run(
+                ["git", "show", f"{ref}:{path}"],
+                cwd=workspace_root,
+                capture_output=True,
+                check=False,
+            )
+            if shown.returncode != 0:
+                continue
+            # Only the records that branch holds: one this PR added there stays judged.
+            records, _ = parse_records(shown.stdout.decode(errors="replace"), path)
+            resolved = (workspace_root / path).resolve()
+            held.update((resolved, _record_key(record)) for record in records)
+    return held
+
+
 def check_impact(
     okf_root: str | Path,
     *,
@@ -486,12 +564,20 @@ def check_impact(
     # Review finding shown invalid: a deleted or whitespace-edited note is in `changed`,
     # so removing the record clears this failure; a deleted note's covered sources still
     # need their coverage re-homed, as they did before this rule.
+    edited = [
+        record
+        for record in added
+        if record.kind == "dependency-only" and record.note in changed
+    ]
+    # Another branch's stamps stay its claim, yet count above as updates (STA-369).
+    theirs = _other_branch_records(workspace, attestation_files) if edited else set()
     edited_dependency_only = tuple(
         sorted(
             {
                 record.note
-                for record in added
-                if record.kind == "dependency-only" and record.note in changed
+                for record in edited
+                if ((target.parent / record.source_file).resolve(), _record_key(record))
+                not in theirs
             }
         )
     )

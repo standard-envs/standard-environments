@@ -1,0 +1,7 @@
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/agent1"
+  at: "2026-12-05T01:58:18.503453Z"
+  kind: reread
+  status: pass
+  method: "Read the ge-okf impact paragraphs (the edited dependency-only rule and the new stacked-branch paragraph after it) against impact.py (_other_branch_records, _branch_name, check_impact), attestations.py (attest_stem, file_stem, attestation_path) and the cli.py dependency-only message, all changed in this PR, and against test_attestation_branches.py. The rest of the note was not reread."
+  details: "Stacked branches (STA-369): another branch's held dependency-only records are left out of the edited-note rule; own branches, upstreams, the detached gate tree and the fail-closed cases."

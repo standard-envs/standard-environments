@@ -174,17 +174,29 @@ def load_attestations(
     return records, problems
 
 
-def attestation_path(okf_dir: Path, name: str, today: date | None = None) -> Path:
-    """The file one PR (named *name*, usually its branch) writes its records to."""
+def attest_stem(name: str) -> str:
+    """The part of a PR's file name after its date, for a PR named *name*."""
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "pr"
     # The hash keeps names that slug alike (`okf/foo`, `okf-foo`) in files of their own.
     tag = hashlib.sha1(name.encode(), usedforsecurity=False).hexdigest()[:6]
+    return f"{slug}-{tag}"
+
+
+def file_stem(file_name: str) -> str | None:
+    """The stem of a dated attestation file name, or None for any other name."""
+    dated = re.fullmatch(r"\d{4}-\d{2}-\d{2}-(.+)\.yaml", file_name)
+    return dated[1] if dated else None
+
+
+def attestation_path(okf_dir: Path, name: str, today: date | None = None) -> Path:
+    """The file one PR (named *name*, usually its branch) writes its records to."""
+    stem = attest_stem(name)
     folder = okf_dir / ATTESTATIONS_DIR
     # A branch keeps the file it started, whatever day it records on.
-    for held in sorted(folder.glob(f"????-??-??-{slug}-{tag}.yaml")):
+    for held in sorted(folder.glob(f"????-??-??-{stem}.yaml")):
         return held
     stamp = (today or datetime.now(UTC).date()).isoformat()
-    return folder / f"{stamp}-{slug}-{tag}.yaml"
+    return folder / f"{stamp}-{stem}.yaml"
 
 
 def render_record(record: AttestationRecord) -> str:
