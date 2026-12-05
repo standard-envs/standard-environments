@@ -190,12 +190,15 @@ async def add_repo_source(
     refreshed = ["installation_id", "full_name", "default_branch", "github_user_id"]
     if manifest_path is not None:
         refreshed.append("manifest_path")
-    earlier = await session.scalar(
-        sa.select(RepoSource.manifest_path).where(
-            RepoSource.owner_id == principal.user_id,
-            RepoSource.github_repo_id == github_repo_id,
+    earlier = (
+        await session.execute(
+            sa.select(RepoSource.manifest_path, RepoSource.default_branch).where(
+                RepoSource.owner_id == principal.user_id,
+                RepoSource.github_repo_id == github_repo_id,
+            )
         )
-    )
+    ).first()
+    earlier_path, earlier_branch = earlier if earlier else (None, None)
     statement = insert(RepoSource).values(values)
     source_id = await session.scalar(
         statement.on_conflict_do_update(
@@ -205,15 +208,19 @@ async def add_repo_source(
     )
     row = await session.get(RepoSource, source_id, populate_existing=True)
     assert row is not None
-    _invalidate_moved_snapshot(row, earlier)
-    if earlier is not None and earlier != row.manifest_path:
-        await _move_link(session, row.source_id, earlier, row.manifest_path)
+    _invalidate_moved_snapshot(row, earlier_path, earlier_branch)
+    if earlier_path is not None and earlier_path != row.manifest_path:
+        await _move_link(session, row.source_id, earlier_path, row.manifest_path)
     return row
 
 
-def _invalidate_moved_snapshot(row: RepoSource, earlier: str | None) -> None:
-    """A re-add that moved the manifest path leaves no snapshot for the old path."""
-    if earlier is not None and earlier != row.manifest_path:
+def _invalidate_moved_snapshot(
+    row: RepoSource, earlier_path: str | None, earlier_branch: str | None
+) -> None:
+    """A re-add that moved the path or branch leaves no snapshot for the old read."""
+    if (earlier_path is not None and earlier_path != row.manifest_path) or (
+        earlier_branch is not None and earlier_branch != row.default_branch
+    ):
         row.snapshot = None
         row.snapshot_stale_at = datetime.now(UTC)
 
