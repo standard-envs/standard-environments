@@ -61,8 +61,10 @@ Upstream's image also locks `pydantic` 2.13.4 and `cryptography` 50.0.0, older t
 - The new floor row failed on the old lock (`['0.136.3']`) and passes on the new one.
 - In a scratch environment synced from the new `infra/litellm/uv.lock`, `litellm` 1.109.0 imports `proxy_server` under `fastapi` 0.163.2 and builds 729 OpenAPI paths.
 - The pin test's helper checks (wheel hash selection, base refusal, dist-info assertions) pass as unit tests.
+- On beast, a local build (`--no-push`) of commit `42b73e19ba` ran both `check_overlay.py` checks inside the real base image: `fastapi==0.136.3` was replaced by `0.163.2` and the proxy built 729 OpenAPI paths. The source sha256 it printed, `29b08d54…5835d`, equals the one computed on the Mac.
+- That image, started on beast with `USE_V2_MIGRATION_RESOLVER=false` against `postgres:15-alpine` listening only on a unix socket (no TCP listener) and the service's `?host=` URL form, ran `prisma migrate deploy`, answered `/health/liveliness` 200 and reported `fastapi` 0.163.2. Without a key, `GET /v1/models`, `GET /model/info` and `POST /v1/chat/completions` (bogus bearer) all answered 401. The check used a minimal config (`store_model_in_db` only, no callbacks or provider keys), and production runs Postgres 16.
 
 ## Not yet verified
 
-- The image build, digest and the `check_overlay.py` run inside the real base image happen on beast; this section is updated with the digest once that build exists.
-- The start against a socket-only Postgres and the before and after public smoke on Cloud Run.
+- The pushed image's digest and its `variables.tf` record, which wait for the build and push on beast.
+- The before and after public smoke on Cloud Run, and the Cloud Run revision itself starting on the new image.
