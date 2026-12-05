@@ -1,0 +1,21 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-66-billing-job-follows-migrate"
+  at: "2026-12-04T17:37:36.770908Z"
+  kind: reread
+  status: pass
+  method: "Read the billing-job paragraphs of okf/runbooks/main-vm.md (the third-cause, After-unpausing and failed-Deploy paragraphs) against .github/workflows/deploy.yml's apply and billing jobs, the new keep step and last-release.sh schema-sha exit codes; the rest of the runbook was not re-read."
+  details: "Added the billing-job-image waiting-run residual and the pre-step recheck (keep step, MIGRATED_SHA, BILLING_JOB_KEPT)."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-66-billing-job-follows-migrate"
+  at: "2026-12-04T18:28:31.677197Z"
+  kind: reread
+  status: pass
+  method: "Read the billing-job paragraphs of okf/runbooks/main-vm.md (the third-cause, After-unpausing and failed-Deploy paragraphs) against .github/workflows/deploy.yml's apply and billing jobs, the locked Point the billing job step and last-release.sh schema-sha exit codes; the rest of the runbook was not re-read."
+  details: "Replaced the pre-step recheck (keep step, BILLING_JOB_KEPT) with one host lock around the schema recheck and the image update, and stated the single-host premise, the code-only residual and the billing job's read-only grants."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-66-billing-job-follows-migrate"
+  at: "2026-12-04T18:37:27.162441Z"
+  kind: reread
+  status: pass
+  method: "Read the billing-job paragraphs of okf/runbooks/main-vm.md against .github/workflows/deploy.yml's apply and billing jobs, the locked Point the billing job step and the repo's runner list from gh api actions/runners on 2026-12-04; the rest of the runbook was not re-read."
+  details: "Stated that beast is the only runner with that label and runs one job at a time, so the billing job waits for the running job but not for queued releases."

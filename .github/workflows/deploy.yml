@@ -125,7 +125,7 @@ jobs:
       && (needs.build.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.build.result == 'skipped'))
     environment: production
     runs-on: [self-hosted, beast]
-    env:
+    env: &release-env
       GH_TOKEN: ${{ github.token }}
       COMMIT: ${{ needs.pending.outputs.commit }}
       BUILT: ${{ needs.build.outputs.payload }}
@@ -144,14 +144,16 @@ jobs:
           test -n "$MAIN_VM_ZONE"
           test -n "$MAIN_VM_RELEASE_BUCKET"
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &history-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
       # This queue does not keep merge order, so an older merge arriving after a newer
       # release is skipped, and while paused so is a code-only one (it could undo a rollback).
-      - name: Skip a merge a newer release already carries
+      - &skip-superseded
+        name: Skip a merge a newer release already carries
         if: github.event_name == 'workflow_run'
         env:
           PAUSED: ${{ vars.DEPLOY_PAUSED }}
@@ -167,7 +169,8 @@ jobs:
           fi
           uv run --no-project python scripts/deploy_decide.py superseded "${args[@]}" >> "$GITHUB_ENV"
 
-      - name: Resolve the release (a fresh build, or a rollback's recorded digests)
+      - &resolve-release
+        name: Resolve the release (a fresh build, or a rollback's recorded digests)
         if: env.SUPERSEDED != 'true'
         env:
           EVENT: ${{ github.event_name }}
@@ -193,6 +196,8 @@ jobs:
             jq -n --arg head "$head" '{alembic_head: $head}' > "$RUNNER_TEMP/current.json"
             uv run --no-project python scripts/deploy_decide.py check-head \
               --target "$RUNNER_TEMP/payload.json" --current "$RUNNER_TEMP/current.json"
+            # The migrated commit this release was checked against; the billing step rereads it.
+            echo "MIGRATED_SHA=$applied" >> "$GITHUB_ENV"
           else
             result=$?
             if [ "$result" -ne 75 ] || [ -z "$older_commit" ]; then
@@ -216,7 +221,8 @@ jobs:
           # workflow in this repo listens to deployment_status.
           scripts/retry_network.sh gh api "repos/${GITHUB_REPOSITORY}/deployments/$id/statuses" -f state=in_progress >/dev/null
 
-      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+      - &deployer-auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         if: env.SUPERSEDED != 'true'
         with:
           workload_identity_provider: ${{ env.GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER }}
@@ -287,7 +293,10 @@ jobs:
           gcloud beta run jobs update "$job" --region "$region" \
             --image "$image" --sandbox-launcher --quiet
 
-      - name: Point the billing job at the release
+      # Both jobs write the image under one host lock, after rechecking the schema, so an
+      # older release never moves the job back past a migration that landed since Resolve.
+      - &point-billing-job
+        name: Point the billing job at the release
         if: env.SUPERSEDED != 'true'
         run: |
           set -euo pipefail
@@ -310,6 +319,27 @@ jobs:
           if [ -z "$job" ]; then
             echo "::warning::this VM names no billing job, so the job keeps its image"
             exit 0
+          fi
+          state="${GE_RELEASE_STATE:-${HOME}/.local/state/ge}"
+          # A host lock: it relies on `beast` being the only runner with that label (2026-12-04),
+          # so a second host carrying it needs a lock that spans hosts.
+          mkdir -p "$state"
+          exec 9>"$state/billing-job-image.lock"
+          flock 9
+          # Review note (STA-66), finding shown invalid: Deploy starts only from a successful
+          # Migrate, so a migration landing after this lookup has its own billing step, which
+          # waits on this lock and writes after this one.
+          result=0
+          now="$(infra/main-vm/last-release.sh schema-sha "$COMMIT")" || result=$?
+          # Review note (STA-66), finding shown invalid: a migration that landed before Resolve
+          # moved the head, so check-head refused this older release; a code-only newer release
+          # shares this schema, and its own apply repoints the job. Exit 75 is a newer migration
+          # still running, whose own Deploy moves the job.
+          if [ "$result" -eq 75 ] || { [ "$result" -eq 0 ] && [ "$now" != "$MIGRATED_SHA" ]; }; then
+            echo "a newer migration landed since Resolve, so its release moves the job"
+            exit 0
+          elif [ "$result" -ne 0 ]; then
+            exit "$result"
           fi
           gcloud run jobs update "$job" --region "$region" --image "$image" --quiet
 
@@ -561,6 +591,32 @@ jobs:
           scripts/retry_network.sh gh api "repos/${GITHUB_REPOSITORY}/deployments/${DEPLOYMENT_ID}/statuses" \
             -f state="$OUTCOME" \
             -f log_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
+
+  # The billing job's image moves right after Migrate, ahead of apply's release queue (STA-66).
+  # Skipped unless Build succeeded; a rollback leaves the job to apply's own repoint.
+  billing:
+    needs: [pending, build]
+    # Its own group, so a release in apply never holds it.
+    # Review note (STA-66), finding shown invalid: as in apply, an older merge can replace a newer
+    # one's waiting run and write its image; the release healer then releases the tip, whose apply
+    # repoints the job, and check-head holds both merges to one schema.
+    concurrency:
+      group: billing-job-image
+      cancel-in-progress: false
+    # Reads Deployments, no Actions API; only apply opens a Deployment, so no write grant.
+    permissions:
+      contents: read
+      deployments: read
+      id-token: write
+    environment: production
+    runs-on: [self-hosted, beast]
+    env: *release-env
+    steps:
+      - *history-checkout
+      - *skip-superseded
+      - *resolve-release
+      - *deployer-auth
+      - *point-billing-job
 
   # The LiteLLM gateway's mounted files (config, header filter, callbacks) and the revision
   # that mounts them, applied when infra/litellm/ changed since the last apply.
