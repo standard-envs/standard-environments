@@ -280,8 +280,8 @@ async def notify_benchmark_analyses(
 async def notify_trace_folder(session: AsyncSession, folder_id: UUID) -> None:
     """Queue `trace_folder:<id>` and `trace_folders:<user>` for the owner and each
     sharee read when this statement runs; the notices go out on commit."""
-    # Review note: no group add or status move calls this yet, as no code writes either;
-    # the upload route (STA-281) and conversion worker (STA-283) call it when they land.
+    # Every write that adds a group or moves its status must call this as well
+    # (`okf/architectures/trace-data.md`).
     readers = sa.union(
         sa.select(TraceFolder.owner_id.label("user_id")).where(
             TraceFolder.folder_id == folder_id
