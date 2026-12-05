@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from ge_api.db.base import in_arrays, text_array
 from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
@@ -256,34 +258,31 @@ _JOB_VERSION = sa.table(
 ).alias("job_version")
 
 
+def _shared_run_jobs(shared: Any) -> sa.CompoundSelect[Any]:
+    """The jobs a run in *shared* launched, directly or as a slot's own replacement."""
+    member = (
+        sa.select(RunGroupJob.job_id)
+        .select_from(RunGroupJob)
+        .join(shared, shared.c.group_id == RunGroupJob.group_id)
+    )
+    execution = (
+        sa.select(RunGroupAttemptExecution.job_id)
+        .select_from(RunGroupAttemptExecution)
+        .join(shared, shared.c.group_id == RunGroupAttemptExecution.group_id)
+        .join(_JOB_VERSION, _JOB_VERSION.c.job_id == RunGroupAttemptExecution.job_id)
+        .where(_JOB_VERSION.c.task_id == RunGroupAttemptExecution.task_id)
+    )
+    return sa.union(member, execution)
+
+
 def _in_shared_run(shared: Any, job_id: Any) -> sa.ColumnElement[bool]:
     """Whether a run in `shared` launched this job or holds it as a replacement on
     its slot's own version."""
-    member, execution = aliased(RunGroupJob), aliased(RunGroupAttemptExecution)
-    readable = sa.select(shared.c.group_id)
-    # Review finding (no benchmark context here) shown invalid: only a slot's own
-    # version counts, with no `visible_to`. A regrade onto another version names its
-    # source job or trial, and `shared_job`'s walk takes that step only if
-    # `readable_task`, which holds the benchmark context, sees the newer version.
-    return sa.or_(
-        sa.select(1)
-        .where(member.job_id == job_id, member.group_id.in_(readable))
-        .correlate_except(member)
-        .exists(),
-        sa.select(1)
-        .select_from(execution)
-        .join(_JOB_VERSION, _JOB_VERSION.c.job_id == execution.job_id)
-        .where(
-            execution.job_id == job_id,
-            execution.group_id.in_(readable),
-            _JOB_VERSION.c.task_id == execution.task_id,
-        )
-        .correlate_except(execution, _JOB_VERSION)
-        .exists(),
-    )
+    jobs = _shared_run_jobs(shared).subquery()
+    return job_id.in_(sa.select(jobs.c.job_id))
 
 
-def shared_job(
+def _shared_job_correlated(
     principal: QueryViewer | None,
     job_id: Any,
     *,
@@ -366,6 +365,111 @@ def shared_job(
         .exists()
     )
     return sa.or_(_in_shared_run(shared, job_id), descends)
+
+
+def shared_job(
+    principal: QueryViewer | None,
+    job_id: Any,
+    *,
+    benchmark_id: Any | None = None,
+    families: Sequence[tuple[str, str]] | None = None,
+) -> sa.ColumnElement[bool]:
+    """Share pinned retries; a benchmark context supplies its read grant. *families*
+    limits the walk to those task families without changing the rule."""
+    if families is None:
+        # The set-based form rebuilds a global set; a single-row caller keeps the
+        # correlated walk. Both call the same sharing helpers.
+        return _shared_job_correlated(principal, job_id, benchmark_id=benchmark_id)
+    # One uncorrelated set of shared job ids: the direct run plus every lineage
+    # descent, so a bulk read walks the few lineage rows once (STA-408).
+    orgs = text_array(org for org, _ in (families or ()))
+    names = text_array(name for _, name in (families or ()))
+
+    shared_all = (
+        sa.select(RunGroup.group_id)
+        .where(shared_group(principal, benchmark_id=benchmark_id))
+        .cte()
+    )
+    shared_query = sa.select(RunGroup.group_id).where(
+        shared_group(principal, benchmark_id=benchmark_id)
+    )
+    if families:
+        shared_query = (
+            shared_query.join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
+            .join(Task, Task.task_id == RunGroupTask.task_id)
+            .where(in_arrays((Task.org, Task.name), orgs, names))
+            .distinct()
+        )
+    shared = shared_query.cte()
+    first = aliased(JobSubmission)
+    chain: Any = (
+        sa.select(
+            first.job_id.label("origin_job_id"),
+            first.job_id,
+            first.task_id,
+            first.retry_of_job_id,
+            first.source_agent_job_id,
+            first.retry_of_trial_id,
+        )
+        .select_from(first)
+        .where(
+            sa.or_(
+                first.retry_of_job_id.is_not(None),
+                first.source_agent_job_id.is_not(None),
+                first.retry_of_trial_id.is_not(None),
+            )
+        )
+    )
+    if families:
+        chain = chain.join(Task, Task.task_id == first.task_id).where(
+            in_arrays((Task.org, Task.name), orgs, names)
+        )
+    chain = chain.cte(recursive=True, nesting=True)
+    parent = aliased(JobSubmission)
+    # Keep each recursive lineage step's source lookup on its trial id, instead of
+    # hashing every trial when the planner chooses a set-based join.
+    source_trial = (
+        sa.select(Trial.job_id, Trial.task_id)
+        .where(Trial.trial_id == chain.c.retry_of_trial_id)
+        .correlate(chain)
+        .offset(0)
+        .lateral("shared_source_trial")
+    )
+    readable_task = (
+        sa.select(1)
+        .where(
+            Task.task_id == chain.c.task_id,
+            visible_to(principal, benchmark_id=benchmark_id),
+        )
+        .correlate(chain)
+        .exists()
+    )
+    chain = chain.union(
+        sa.select(
+            chain.c.origin_job_id,
+            parent.job_id,
+            parent.task_id,
+            parent.retry_of_job_id,
+            parent.source_agent_job_id,
+            parent.retry_of_trial_id,
+        )
+        .select_from(chain)
+        .outerjoin(source_trial, sa.true())
+        .join(parent, lineage_parent(chain.c, parent, source_trial.c))
+        .where(sa.or_(same_task_step(chain.c, parent, source_trial.c), readable_task))
+    )
+    direct = _shared_run_jobs(shared).subquery()
+    direct_jobs = sa.select(direct.c.job_id)
+    if families:
+        direct_jobs = (
+            direct_jobs.join(JobSubmission, JobSubmission.job_id == direct.c.job_id)
+            .join(Task, Task.task_id == JobSubmission.task_id)
+            .where(in_arrays((Task.org, Task.name), orgs, names))
+        )
+    descended = sa.select(chain.c.origin_job_id).where(
+        _in_shared_run(shared_all, chain.c.job_id)
+    )
+    return job_id.in_(direct_jobs.union(descended))
 
 
 async def may_read_shared_group(

@@ -1,0 +1,91 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "pi/sta-408-audience-counts"
+  at: "2026-12-05T08:42:32.978741Z"
+  kind: reread
+  status: pass
+  method: "Re-read the shared_job/run_lineage paragraph against services/benchmark_access.py and services/run_visibility.py: shared_job now builds one set of shared jobs for a families argument, starting from direct shared groups and following lineage children; signed_in passes the families. The rest of the note was not re-read."
+  details: "Signed-in graded counts build the shared-job set once per family set."
+- note: "okf/architectures/run-submission.md"
+  by: "pi/sta-408-audience-counts"
+  at: "2026-12-05T08:42:36.064931Z"
+  kind: reread
+  status: pass
+  method: "Re-read the plan_as/graded-count paragraph against services/run_visibility.py and benchmark_access.py: the signed-in baseline passes its family set to shared_job, which builds one set-based clause; the evidence baseline is unchanged. The rest of the note was not re-read."
+  details: "STA-408 makes the signed-in shared-job clause set-based per count statement."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "pi/sta-408-audience-counts"
+  at: "2026-12-05T08:43:48.016554Z"
+  kind: reread
+  status: pass
+  method: "Re-read the custom-member-counts paragraph against services/run_visibility.py and benchmark_access.py and the read-only measurement: the signed-in baseline now builds one family-filtered shared-job set; 362 families fell from 114.9/119.0 s to 40.8/28.3 s and one family is 2.96/1.97 s with identical results. The rest of the note was not re-read."
+  details: "STA-408 after timings and the set-based signed_in clause."
+- note: "okf/architectures/campaigns.md"
+  by: "pi/sta-408-audience-counts"
+  at: "2026-12-05T08:44:22.899130Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md or custom-benchmarks.md changed their shared-job/count text. Searched each note for STA-408, shared_job, audience_graded_counts and signed_in; none describes the changed query, and the rule itself is unchanged. Not re-read otherwise."
+  details: "STA-408 changes the signed-in count query shape, not the documented sharing rule."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "pi/sta-408-audience-counts"
+  at: "2026-12-05T08:44:22.899130Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md or custom-benchmarks.md changed their shared-job/count text. Searched each note for STA-408, shared_job, audience_graded_counts and signed_in; none describes the changed query, and the rule itself is unchanged. Not re-read otherwise."
+  details: "STA-408 changes the signed-in count query shape, not the documented sharing rule."
+- note: "okf/architectures/task-qa.md"
+  by: "pi/sta-408-audience-counts"
+  at: "2026-12-05T08:44:22.899130Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md or custom-benchmarks.md changed their shared-job/count text. Searched each note for STA-408, shared_job, audience_graded_counts and signed_in; none describes the changed query, and the rule itself is unchanged. Not re-read otherwise."
+  details: "STA-408 changes the signed-in count query shape, not the documented sharing rule."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "pi/sta-408-audience-counts"
+  at: "2026-12-05T08:44:22.899130Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md or custom-benchmarks.md changed their shared-job/count text. Searched each note for STA-408, shared_job, audience_graded_counts and signed_in; none describes the changed query, and the rule itself is unchanged. Not re-read otherwise."
+  details: "STA-408 changes the signed-in count query shape, not the documented sharing rule."
+- note: "okf/runbooks/worker-loop.md"
+  by: "pi/sta-408-audience-counts"
+  at: "2026-12-05T08:44:22.899130Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md or custom-benchmarks.md changed their shared-job/count text. Searched each note for STA-408, shared_job, audience_graded_counts and signed_in; none describes the changed query, and the rule itself is unchanged. Not re-read otherwise."
+  details: "STA-408 changes the signed-in count query shape, not the documented sharing rule."
+- note: "okf/architectures/analyze-board.md"
+  by: "pi/sta-408-audience-counts"
+  at: "2026-12-05T08:44:22.899130Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md or custom-benchmarks.md changed their shared-job/count text. Searched each note for STA-408, shared_job, audience_graded_counts and signed_in; none describes the changed query, and the rule itself is unchanged. Not re-read otherwise."
+  details: "STA-408 changes the signed-in count query shape, not the documented sharing rule."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "pi/sta-408-audience-counts"
+  at: "2026-12-05T08:44:22.899130Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md or custom-benchmarks.md changed their shared-job/count text. Searched each note for STA-408, shared_job, audience_graded_counts and signed_in; none describes the changed query, and the rule itself is unchanged. Not re-read otherwise."
+  details: "STA-408 changes the signed-in count query shape, not the documented sharing rule."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "pi/sta-408-audience-counts"
+  at: "2026-12-05T08:44:22.899130Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md or custom-benchmarks.md changed their shared-job/count text. Searched each note for STA-408, shared_job, audience_graded_counts and signed_in; none describes the changed query, and the rule itself is unchanged. Not re-read otherwise."
+  details: "STA-408 changes the signed-in count query shape, not the documented sharing rule."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "pi/sta-408-audience-counts"
+  at: "2026-12-05T08:57:04.027336Z"
+  kind: reread
+  status: pass
+  method: "Re-read the custom-member-counts paragraph against the final read-only measurement: the family-filtered set-based signed-in clause reads 362 families in 38.0/38.4 s and one family in 2.20/1.46 s with identical results. The rest of the note was not re-read."
+  details: "STA-408 final after timings."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "pi/sta-408-audience-counts"
+  at: "2026-12-05T09:25:37.981456Z"
+  kind: reread
+  status: pass
+  method: "Re-read the custom-member-counts paragraph against the final read-only measurement: signed_in 362 families 37.4/38.5 s, one family 3.13/2.10 s; evidence 14.0/16.7 s and 0.70/0.65 s; results identical. The remaining gap is named in the PR body. The rest of the note was not re-read."
+  details: "STA-408 final timings, with the remaining gap."
