@@ -159,13 +159,16 @@ in `remember_deleted_cas_roots`.
 `se traces push <path>... --folder <name> [--label <text>]` discovers complete
 native groups from explicit paths and validates their relative paths and Codex
 ancestry with `ge_core.trace_layout`. Claude session-directory inputs exclude
-native tool results and lane metadata. The CLI stages masked snapshots, hashes
+native tool results and lane metadata. Codex scans JSONL, ignoring unrelated
+unusable metadata while refusing incomplete or ambiguous identifiable ancestry.
+The CLI stages masked snapshots, hashes
 those bytes and sends them through the existing upload session; the task packed
 fallback does not apply to trace groups. Masking covers known credential shapes,
 the SE login key and available provider credential environment values before
 any trace bytes leave the machine, and refuses filenames containing credential
 material. It cleans the temporary snapshot after the
-push, and the API masks again at conversion. The result links to
+push, and the API masks again at conversion. Partial multi-group failures name
+the failed lead and report previously finalized group IDs. The result links to
 `/tasks/traces/{group_id}`. `se traces ls [--folder <name>]` uses authorized
 folder and group reads and prints status and lane count. The same owner-only
 write and no-admin/dev access rules apply to the CLI.

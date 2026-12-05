@@ -173,3 +173,46 @@ def test_list_only_authorized_folder_details():
         rows = _traces.list_traces(LOGIN, client, folder="Work")
     assert rows[0]["groups"][0]["status"] == "ready"
     assert seen == ["/api/ge/trace-folders", "/api/ge/trace-folders/f1"]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [_push.PushRefused("refused"), httpx.ConnectError("offline"), OSError("disk")],
+)
+def test_partial_upload_names_finalized_group(traces, monkeypatch, error):
+    """A failed later upload identifies the completed group for a safe retry."""
+    first = next(iter(traces.values()))
+    other = first.parent / "other.jsonl"
+    other.write_text("{}\n")
+    monkeypatch.setattr(
+        _traces, "discover_groups", lambda _: [traces, {"other.jsonl": other}]
+    )
+    sent = []
+
+    def upload(*args, **kwargs):
+        """Simulate one finalize success and the next failure."""
+        sent.append(args[2])
+        if len(sent) == 2:
+            raise error
+        return {"group_id": "first-group", "status": "uploaded", "lane_count": 2}
+
+    monkeypatch.setattr(_push, "upload_files", upload)
+    with (
+        httpx.Client(
+            transport=httpx.MockTransport(lambda _: pytest.fail("unexpected network"))
+        ) as client,
+        pytest.raises(_push.PushRefused, match="first-group"),
+    ):
+        _traces.push(LOGIN, client, [first, other], folder="Work")
+    assert len(sent) == 2
+
+
+def test_upload_refusal_names_group_not_temporary_ordinal(traces):
+    """A refusal identifies the trace's lead, never its numbered snapshot."""
+    with (
+        httpx.Client(
+            transport=httpx.MockTransport(Platform(traces, fail=True))
+        ) as client,
+        pytest.raises(_push.PushRefused, match="lead.jsonl: upload refused"),
+    ):
+        _traces.push(LOGIN, client, list(traces.values()), folder="Work")

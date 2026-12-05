@@ -106,34 +106,63 @@ def _validate(group: dict[str, Path]) -> dict[str, Path]:
 def _codex(path: Path, canonical: str) -> dict[str, Path]:
     """Resolve one rollout's ancestors and descendants within its sessions tree."""
     root = path.parents[len(Path(canonical).parts) - 2]
-    metadata: dict[str, tuple[Path, str | None]] = {}
+    metadata: dict[str, list[tuple[Path, str | None]]] = {}
+    invalid_parents: set[str] = set()
+    selected: str | None = None
     for candidate in _files(root):
+        if candidate.suffix != ".jsonl":
+            continue
         name = candidate.relative_to(root.parent).as_posix()
-        validate_trace_group_paths([name])
-        thread, parent = codex_thread_meta(_lines(candidate))
+        try:
+            validate_trace_group_paths([name])
+            thread, parent = codex_thread_meta(_lines(candidate))
+        except (TraceLayoutError, UnicodeError, OSError):
+            if candidate == path:
+                raise TraceLayoutError(
+                    "Invalid selected Codex session metadata"
+                ) from None
+            continue
         if not thread or any(
             len(value.encode()) > MAX_CODEX_THREAD_ID_BYTES
             for value in (thread, parent or "")
         ):
-            raise TraceLayoutError("Invalid Codex session metadata")
-        if thread in metadata:
-            raise TraceLayoutError("Duplicate Codex session identifier")
-        metadata[thread] = (candidate, parent)
-    selected = next(thread for thread, (file, _) in metadata.items() if file == path)
+            if candidate == path:
+                raise TraceLayoutError("Invalid selected Codex session metadata")
+            if parent:
+                invalid_parents.add(parent)
+            continue
+        metadata.setdefault(thread, []).append((candidate, parent))
+        if candidate == path:
+            selected = thread
+
+    def one(thread: str) -> tuple[Path, str | None]:
+        """Resolve a thread only when it names one unambiguous rollout."""
+        rows = metadata.get(thread, [])
+        if len(rows) != 1:
+            raise TraceLayoutError("Missing or duplicate Codex session identifier")
+        return rows[0]
+
+    if selected is None:
+        raise TraceLayoutError("Invalid selected Codex session metadata")
     seen: set[str] = set()
-    while (parent := metadata[selected][1]) is not None:
-        if selected in seen or parent not in metadata:
+    while (parent := one(selected)[1]) is not None:
+        if selected in seen:
             raise TraceLayoutError("Invalid Codex session ancestry")
         seen.add(selected)
         selected = parent
     connected = {selected}
     pending = [selected]
     children: dict[str, list[str]] = {}
-    for thread, (_, parent) in metadata.items():
-        if parent is not None:
-            children.setdefault(parent, []).append(thread)
+    for thread, rows in metadata.items():
+        for _, parent in rows:
+            if parent is not None:
+                children.setdefault(parent, []).append(thread)
     while pending:
-        for child in children.get(pending.pop(), []):
+        thread = pending.pop()
+        if thread in invalid_parents:
+            raise TraceLayoutError("Invalid metadata in connected Codex session")
+        for child in children.get(thread, []):
+            one(child)
             if child in connected:
                 raise TraceLayoutError("Invalid Codex session ancestry")
             connected.add(child)
@@ -141,7 +170,7 @@ def _codex(path: Path, canonical: str) -> dict[str, Path]:
     return _validate(
         {
             file.relative_to(root.parent).as_posix(): file
-            for file, _ in sorted(metadata[thread] for thread in connected)
+            for file, _ in sorted(one(thread) for thread in connected)
         }
     )
 

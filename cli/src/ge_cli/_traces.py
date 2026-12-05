@@ -106,17 +106,30 @@ def push(
                     with (root / name).open(encoding="utf-8") as stream:
                         yield from stream
 
-                validate_trace_group_links(layout, open_lines)
-                staged.append((root, files))
+                layout = validate_trace_group_links(layout, open_lines)
+                staged.append((root, files, layout.lead_path))
             if not staged:
                 raise _push.PushRefused("no trace groups found")
             metadata = {"kind": "trace_group", "folder": folder}
             if label is not None:
                 metadata["label"] = label
-            return [
-                _push.upload_files(login, client, root, files, metadata)
-                for root, files in staged
-            ]
+            done: list[dict[str, Any]] = []
+            for root, files, name in staged:
+                try:
+                    done.append(
+                        _push.upload_files(
+                            login, client, root, files, metadata, name=name
+                        )
+                    )
+                except (_push.PushRefused, httpx.HTTPError, OSError) as exc:
+                    ids = ", ".join(str(group["group_id"]) for group in done) or "none"
+                    detail = str(exc)
+                    if not detail.startswith(f"{name}: "):
+                        detail = f"{name}: {detail}"
+                    raise _push.PushRefused(
+                        f"{detail}; already finalized groups: {ids}"
+                    ) from exc
+            return done
     except (TraceLayoutError, UnicodeError, CredentialTooShort, OSError) as exc:
         raise _push.PushRefused(
             "trace input could not be safely staged; nothing further uploaded"

@@ -214,3 +214,45 @@ def test_claude_directory_ignores_recognized_sidecars(
         scope
     ]
     assert list(discover_groups([root])[0].values()) == [lead, lane]
+
+
+@pytest.mark.parametrize("kind", ["sidecar", "empty", "invalid", "duplicate"])
+def test_codex_ignores_unrelated_unusable_rollouts(tmp_path: Path, kind: str) -> None:
+    """Unrelated files or malformed sessions cannot block a valid selected tree."""
+    lead = rollout(tmp_path, "lead", "root")
+    lane = rollout(tmp_path, "lane", "child", "root")
+    if kind == "sidecar":
+        write(tmp_path, "sessions/2026/12/05/notes.json")
+    elif kind == "empty":
+        (lead.parent / "empty.jsonl").touch()
+    elif kind == "invalid":
+        write(
+            tmp_path,
+            "sessions/2026/12/05/invalid.jsonl",
+            {"type": "session_meta", "payload": {"id": "other", "parent_thread_id": 7}},
+        )
+    else:
+        rollout(tmp_path, "unrelated1", "duplicate")
+        rollout(tmp_path, "unrelated2", "duplicate")
+    assert list(discover_groups([lead])[0].values()) == [lead, lane]
+
+
+def test_codex_refuses_identifiable_malformed_child(tmp_path: Path) -> None:
+    """A malformed lane with a known parent cannot be dropped silently."""
+    lead = rollout(tmp_path, "lead", "root")
+    write(
+        tmp_path,
+        "sessions/2026/12/05/lane.jsonl",
+        {"type": "session_meta", "payload": {"parent_thread_id": "root"}},
+    )
+    with pytest.raises(TraceLayoutError):
+        discover_groups([lead])
+
+
+def test_codex_refuses_duplicate_connected_id(tmp_path: Path) -> None:
+    """Duplicate IDs in the selected graph cannot choose an arbitrary child."""
+    lead = rollout(tmp_path, "lead", "root")
+    rollout(tmp_path, "a", "child", "root")
+    rollout(tmp_path, "b", "child", "root")
+    with pytest.raises(TraceLayoutError):
+        discover_groups([lead])

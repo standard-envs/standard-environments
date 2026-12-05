@@ -515,8 +515,11 @@ def upload_files(
     root: Path,
     files: list[dict[str, Any]],
     metadata: dict[str, Any],
+    *,
+    name: str | None = None,
 ) -> dict[str, Any]:
     """Upload listed files through targets, finalize, and cancel on failure."""
+    name = name or root.name
     listing = json.dumps({**metadata, "files": files}).encode()
     if len(listing) > _LIST_BYTES:
         raise PushRefused("the upload file list exceeds what the platform accepts")
@@ -526,9 +529,9 @@ def upload_files(
         content=listing,
     )
     if opened.status_code != 201:
-        raise PushRefused(f"{root.name}: upload refused: {_detail(opened)}")
+        raise PushRefused(f"{name}: upload refused: {_detail(opened)}")
     url = f"{login.url}/uploads/{opened.json()['session_id']}"
-    session = _Session(login, client, url, root.name)
+    session = _Session(login, client, url, name)
     try:
         start: int | None = 0
         while start is not None:
@@ -539,7 +542,7 @@ def upload_files(
             start = page.get("next_start")
         done = client.post(f"{url}/finalize", headers=login.headers)
         if done.status_code not in (200, 201):
-            raise PushRefused(f"{root.name}: upload refused: {_detail(done)}")
+            raise PushRefused(f"{name}: upload refused: {_detail(done)}")
         return dict(done.json())
     except BaseException:
         # A failed or interrupted push frees its slot at once; a finalized session
