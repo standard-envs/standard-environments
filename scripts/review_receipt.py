@@ -639,6 +639,8 @@ def _selected_tests(
     sha: str, manifest: Path | None, classifier: Path | None
 ) -> set[str]:
     """Read the selector's targets for this exact pushed head, else exempt nothing."""
+    # Review (STA-438): an old shared hook supplies no manifest; the first push uses
+    # its reviewed head, and the rebased exception starts after that hook is updated.
     if manifest is None or classifier is None:
         return set()
     result = subprocess.run(
@@ -702,10 +704,7 @@ def _rebased_review_matches(
                 return False
             if selected is None:
                 selected = _selected_tests(sha, manifest, classifier)
-            if not any(
-                owner == item or owner.startswith(item.rstrip("/") + "/")
-                for item in selected
-            ):
+            if owner not in selected:
                 return False
         return True
     except (ImportError, OSError, subprocess.SubprocessError, ValueError):

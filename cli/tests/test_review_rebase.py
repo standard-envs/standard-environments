@@ -140,3 +140,28 @@ def test_selection_uses_the_pushed_heads_own_manifest(tmp_path, monkeypatch):
     ]
     assert selector.selected_tests_for_head(groups, "pushed") == []
     assert selected_for == [(["service.py"], (), "base")]
+
+
+def test_selected_directory_includes_only_existing_test_files(tmp_path, monkeypatch):
+    """A selected directory cannot claim an absent generator test."""
+    from scripts import run_touched_tests as selector
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        selector, "_pushed_tree", lambda _: contextlib.nullcontext(tmp_path)
+    )
+    monkeypatch.setattr(
+        selector, "project_environment", lambda _: contextlib.nullcontext()
+    )
+    monkeypatch.setattr(
+        selector, "touched_surfaces", lambda *_, **__: (["tests"], False, [])
+    )
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_other.py").write_text("def test_other(): pass\n")
+    group = selector.PushedGroup(
+        "pushed", ["service.py"], "base", (("M", "service.py"),)
+    )
+
+    assert selector.selected_tests_for_head([group], "pushed") == [
+        "tests/test_other.py"
+    ]

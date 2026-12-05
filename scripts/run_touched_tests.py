@@ -2212,7 +2212,13 @@ def selected_tests_for_head(groups: list[PushedGroup], sha: str) -> list[str]:
             for path in group.paths
             if test_kind(path) == "python" and Path(path).is_file()
         ]
-    return list(dict.fromkeys([*roots, *changed_tests]))
+        selected = [
+            path
+            for target in [*roots, *changed_tests]
+            for path in test_files(target)
+            if Path(path).is_file()
+        ]
+    return list(dict.fromkeys(selected))
 
 
 def main() -> int:

@@ -98,6 +98,8 @@ whitespace-sensitive edits. Offsets can move. Generated files from the selector'
 generator-owned trees may differ only when that tree's generator test is selected for
 the pushed head. A missing commit or failed comparison requires a new review. The
 existing rule also accepts a reviewed commit still in the push and ahead of its base.
+The generated-file exception requires the updated shared hook: an older hook does not
+provide its test selection, so the first push of this change uses its reviewed head.
 
 The hook hands every push to the `pre-push` task in the `mise.toml` beside it
 (`mise run pre-push`), which finds the interpreter uv gives that checkout's
