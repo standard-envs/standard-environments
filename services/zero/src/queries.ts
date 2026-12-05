@@ -1,4 +1,4 @@
-import {defineQueries, defineQuery, type Query} from '@rocicorp/zero';
+import {defineQueries, defineQuery, type Query, type Row} from '@rocicorp/zero';
 import {z} from 'zod';
 import {isAdminRole} from './benchmark-flags.ts';
 import {zql, type Schema, type SyncContext} from './schema.ts';
@@ -204,6 +204,19 @@ const viewerCountKeys = (ctx: SyncContext) => {
   if (!ctx.keys) return undefined;
   return ctx.keys.includes('audience:evidence') ? ['audience:evidence', `user:${ctx.userId}`] : [`user:${ctx.userId}`];
 };
+/** Ready fork facts include only the account's origin, still readable through both referenced tasks' keys. */
+function readyForkFacts(facts: Query<'benchmarkMemberForkFacts', Schema, Row<Schema>['benchmarkMemberForkFacts'] | undefined>, ctx: SyncContext) {
+  return facts.where('ready', true).related('viewerOrigins', /** The server selects one viewer; the client retains only synced rows. */ origins => {
+    const heldKeys = ctx.keys;
+    if (!heldKeys) return origins;
+    if (!ctx.userId) return origins.where(/** No viewer, no origin. */ ({or}) => or());
+    // Ownership alone does not authorize another owner's private task through a benchmark's share key.
+    const keys = heldKeys.filter(key => !key.startsWith('bench:') || !heldKeys.includes(`bench_owner:${key.slice('bench:'.length)}`));
+    return origins.where('viewerId', ctx.userId)
+      .where(({or, cmp, exists}) => or(cmp('originTaskId', 'IS', null), exists('originTaskKeys', held => held.where('key', 'IN', keys))))
+      .where(({or, cmp, exists}) => or(cmp('latestTaskId', 'IS', null), exists('latestTaskKeys', held => held.where('key', 'IN', keys))));
+  });
+}
 export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'datasetPipelines.definitions': pipelineDefinitionsArgs, 'datasetPipelines.definitionCount': viewerArgs,
   'datasetPipelines.runs': pipelineRunsArgs, 'datasetPipelines.runCount': viewerArgs,
@@ -420,10 +433,11 @@ export const queries = defineQueries({
   },
   canonicalBenchmarks: {
     // The count shares the page argument schema and does not apply its limit.
-    tasks: defineQuery(canonicalTaskArgs, /** One member page with visible counts and readiness. */ ({args, ctx}) => {
+    tasks: defineQuery(canonicalTaskArgs, /** One member page with visible counts, readiness and fork facts. */ ({args, ctx}) => {
       const countKeys = viewerCountKeys(ctx);
       return canonicalTaskRows(args, ctx.keys).related('viewerCounts', /** Limit viewer count overrides to this viewer's keys. */ counts =>
-        countKeys ? counts.where('key', 'IN', countKeys) : counts).orderBy('ordinal', 'asc').limit(args.limit + 1);
+        countKeys ? counts.where('key', 'IN', countKeys) : counts)
+        .related('forkFacts', facts => readyForkFacts(facts, ctx)).orderBy('ordinal', 'asc').limit(args.limit + 1);
     }),
     taskCount: defineQuery(canonicalTaskArgs, /** The filtered member total, without the cursor. */ ({args, ctx}) => canonicalTaskRows({...args, after: undefined}, ctx.keys).count()),
   },
@@ -561,12 +575,13 @@ export const queries = defineQueries({
       return row.one();
     }),
     // Keyset member pages, exact visible total, and visible-page documents, each gated by both benchmark and task keys.
-    members: defineQuery(customMemberArgs, /** One keyset member page with the viewer's run keys and count overrides. */ ({args, ctx}) => {
+    members: defineQuery(customMemberArgs, /** One keyset member page with the viewer's run keys, count overrides and fork facts. */ ({args, ctx}) => {
       const keys = ctx.keys;
       const countKeys = viewerCountKeys(ctx);
       return customMemberRows(args, keys)
         .related('runKeys', /** The run keys the viewer holds: any one is `runnable_to`'s yes. */ held => keys ? held.where('key', 'IN', keys) : held)
         .related('viewerCounts', /** Limit viewer count overrides to this viewer's keys. */ counts => countKeys ? counts.where('key', 'IN', countKeys) : counts)
+        .related('forkFacts', facts => readyForkFacts(facts, ctx))
         .orderBy('ordinal', 'asc').limit(args.limit + 1);
     }),
     memberCount: defineQuery(customMemberArgs, /** The visible member total, without the cursor. */ ({args, ctx}) =>
