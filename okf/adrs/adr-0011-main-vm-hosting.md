@@ -90,8 +90,7 @@ nightly window this ADR first set.
    worktree pinned to the released commit.
 6. **Every merge builds, migrates and releases.** Build images makes the release images
    (control-plane and web, plus plugin-run since 2026-10-11) and an immutable
-   egress sidecar tagged by commit; Deploy moves `:main` only after the VM reports
-   the release healthy, and triggers Migrate database, which triggers Deploy.
+   egress sidecar tagged by commit; its `:main` promotion stays a manual rollout, and triggers Migrate database, which triggers Deploy.
    Deploy reuses the merge's images by digest and releases the commit Migrate decided
    on, so production's code and schema change with the same merge. Dispatching Migrate
    from the Mac makes the same decision by hand.

@@ -1536,24 +1536,6 @@ def test_build_images_publishes_an_immutable_egress_sidecar() -> None:
     assert "Decide whether to publish the egress sidecar" not in names
 
 
-def test_deploy_promotes_the_sidecar_for_the_released_commit() -> None:
-    """Deploy moves :main to the release's immutable sidecar, after the VM reports."""
-    deploy = _workflow(WORKFLOWS / "deploy.yml")
-    steps = deploy["jobs"]["apply"]["steps"]
-    names = [step.get("name") for step in steps]
-    (step,) = [
-        step
-        for step in steps
-        if step.get("name") == "Point the egress sidecar at this release"
-    ]
-    assert names.index("Point the egress sidecar at this release") > names.index(
-        "Release to the main VM and wait for its report"
-    )
-    assert "harbor-egress-sidecar" in step["run"]
-    assert "$RUNNER_TEMP/payload.json" in step["run"]
-    assert ":main" in step["run"]
-
-
 def test_the_sidecar_builder_is_deployable() -> None:
     """A merge that changes only the sidecar builder still starts Build."""
     assert _load().deployable(["scripts/build_egress_sidecar_image.py"])

@@ -269,20 +269,6 @@ jobs:
 
       # Terraform ignores the job's template: its provider has no sandbox launcher field,
       # so each release sets the image and the launcher together. An older rollback has none.
-      - name: Point the egress sidecar at this release
-        if: env.SUPERSEDED != 'true'
-        run: |
-          set -euo pipefail
-          commit="$(jq -r .commit "$RUNNER_TEMP/payload.json")"
-          control="$(jq -r '.control_plane' "$RUNNER_TEMP/payload.json")"
-          registry="${control%/control-plane@*}"
-          repository="${registry}/harbor-egress-sidecar"
-          source="${repository}:sha-${commit}"
-          if ! docker buildx imagetools inspect "$source" >/dev/null 2>&1; then
-            echo "::warning title=Egress sidecar not promoted::no sidecar image for ${commit}; :main is unchanged"
-            exit 0
-          fi
-          docker buildx imagetools create --tag "${repository}:main" "$source"
       - name: Point the plugin-run job at the release
         if: env.SUPERSEDED != 'true'
         run: |
