@@ -1,11 +1,34 @@
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
-import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test, {type TestContext} from 'node:test';
 import {parse as parseYaml} from 'yaml';
 import {LIN, NEW, OLD, REGISTRY, THIRD, composed, hookTimeoutMs, script, trySwapLock, vm, waitStdoutHook} from './release-helpers.ts';
+
+/** Unblock a waiting reader. No reader returns at once. */
+function unblockFifo(gate: string): void {
+  try {
+    const fd = openSync(gate, constants.O_WRONLY | constants.O_NONBLOCK);
+    try { writeSync(fd, 'go\n'); } finally { closeSync(fd); }
+  } catch { /* the child is already gone, so nothing is blocked in read */ }
+}
+
+test('fifo cleanup returns when no reader has the gate open',
+  /** Verify a gate with no reader does not block the way writeFileSync does. */
+  () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ge-zero-fifo-'));
+    try {
+      const gate = join(dir, 'gate');
+      assert.equal(spawnSync('mkfifo', [gate]).status, 0);
+      const started = performance.now();
+      unblockFifo(gate);
+      assert.ok(performance.now() - started < 500);
+    } finally {
+      rmSync(dir, {recursive: true, force: true});
+    }
+  });
 
 test('compose.yaml resolves both blue and green services cleanly with distinct ports, healthchecks, and shared Litestream',
   /** Parse compose YAML anchors/merges via yaml and assert resolved slot service definitions. */
@@ -366,10 +389,10 @@ test('start.sh and ge-zero-release.sh serialize slot selection, container start,
     writeFileSync(join(zero.directory, 'signal-login'), '');
     let releaseProc: ReturnType<typeof spawn> | undefined;
     let startProc: ReturnType<typeof spawn> | undefined;
-    t.after(/** Unblock FIFO and terminate spawned processes on assertion failure. */ () => {
-      try { writeFileSync(gate, 'go\n'); } catch {}
+    t.after(/** Stop both children before the gate, so a missed open cannot block cleanup. */ () => {
       releaseProc?.kill('SIGKILL');
       startProc?.kill('SIGKILL');
+      unblockFifo(gate);
     });
     releaseProc = spawn('bash', [script, '--once'], {env});
     await waitStdoutHook(releaseProc, 'HOOK_UP_zero-green');
@@ -401,9 +424,9 @@ test('start.sh holds the shared swap lock across slot selection through redirect
     const gate = join(zero.directory, 'up-gate-zero-blue');
     assert.equal(spawnSync('mkfifo', [gate]).status, 0);
     let startProc: ReturnType<typeof spawn> | undefined;
-    t.after(/** Unblock FIFO and terminate start.sh child on failure. */ () => {
-      try { writeFileSync(gate, 'go\n'); } catch {}
+    t.after(/** Stop start.sh before the gate, so a missed open cannot block cleanup. */ () => {
       startProc?.kill('SIGKILL');
+      unblockFifo(gate);
     });
     const env = zero.spawnEnv();
     startProc = spawn('bash', [startScript], {env});
