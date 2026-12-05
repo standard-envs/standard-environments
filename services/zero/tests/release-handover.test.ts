@@ -126,6 +126,7 @@ test('a swap creating zero new lineages skips pruning rather than guessing',
 const OLDEST = '1796346813271';
 const SOURCE = '1796433806891';
 const BACKUP = '1796434255136';
+const RESTARTED = '1796434999999';
 
 /** zero-cache's message for the copy a standby restores from. */
 const restoring = (lineage: string) => `restoring replica from file:///data/litestream/${lineage} (ge_display_0_a@1F2/24B15FA0)`;
@@ -159,14 +160,47 @@ test('two new folders record the pair Zero logs and prune the rest',
     assert.equal(result.stderr.includes('prune skipped'), false);
   });
 
-test('a restarted standby that restores its own backup keeps the original source',
-  /** Verify the rollback copy is the last one restored from other than the new backup. */
+test('a restarted standby keeps the copy it first forked from',
+  /** Verify a copy the standby wrote itself is never taken as the rollback copy. */
   t => {
     const zero = twoNewFolders(t);
-    zero.logMessages('zero-green', restoring(SOURCE), settingUp(BACKUP), restoring(BACKUP), settingUp(BACKUP));
+    zero.nextLineage(SOURCE, BACKUP, RESTARTED);
+    zero.logMessages('zero-green', restoring(SOURCE), settingUp(BACKUP), restoring(BACKUP), settingUp(RESTARTED));
     assert.equal(zero.run().status, 0);
-    assert.deepEqual([zero.lineage('active'), zero.lineage('previous')], [BACKUP, SOURCE]);
-    assert.equal(zero.dataExists(`litestream/${SOURCE}`), true);
+    assert.deepEqual([zero.lineage('active'), zero.lineage('previous')], [RESTARTED, SOURCE]);
+    assert.deepEqual(kept(zero), [false, true, false]);
+    assert.equal(zero.dataExists(`litestream/${RESTARTED}`), true);
+  });
+
+test('a logged backup with no folder is not replaced by another new folder',
+  /** Verify the folder count is not trusted when the log names a different backup. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    zero.seedLineage(OLDEST, true);
+    zero.nextLineage(BACKUP);
+    zero.logMessages('zero-green', settingUp(RESTARTED));
+    assert.equal(zero.run().status, 0);
+    assert.equal(zero.lineage('active'), 'unknown');
+  });
+
+test('a deferred prune spares the copy a restarted Zero now writes',
+  /** Verify a later poll deletes nothing once the serving Zero has moved to a new copy. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), undefined, 'green');
+    t.after(zero.clean);
+    writeFileSync(join(zero.config, '.env'), `GE_ZERO_BLUE_IMAGE=${OLD}\nGE_ZERO_GREEN_IMAGE=${NEW}\n`);
+    writeFileSync(join(zero.directory, 'containers', 'zero-green'), `${NEW}\n`);
+    for (const id of [OLDEST, SOURCE, BACKUP, RESTARTED]) zero.seedLineage(id);
+    writeFileSync(join(zero.config, 'previous-lineage'), `${SOURCE}\n`);
+    writeFileSync(join(zero.config, 'active-lineage'), `${BACKUP}\n`);
+    writeFileSync(join(zero.config, 'pending-retire'), `green|blue|${OLD}|${BACKUP}\n`);
+    zero.logMessages('zero-green', restoring(SOURCE), settingUp(BACKUP), settingUp(RESTARTED));
+    const result = zero.run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(zero.dataExists(`litestream/${RESTARTED}`), true);
+    assert.deepEqual(kept(zero), [true, true, true]);
+    assert.match(result.stderr, /zero-green now writes lineage 1796434999999, not 1796434255136; litestream prune skipped/);
   });
 
 test('a reworded log keeps the new-folder rule and says the prune is skipped',
@@ -178,7 +212,7 @@ test('a reworded log keeps the new-folder rule and says the prune is skipped',
     assert.equal(result.status, 0, result.stderr);
     assert.equal(zero.lineage('active'), 'unknown');
     assert.equal(zero.dataExists(`litestream/${OLDEST}`), true);
-    assert.match(result.stderr, /zero-green log names no backup or restore source lineage; litestream prune skipped this release/);
+    assert.match(result.stderr, /zero-green log gave no usable backup or restore source lineage; litestream prune skipped this release/);
   });
 
 test('a logged name with no folder is not recorded',
@@ -189,7 +223,7 @@ test('a logged name with no folder is not recorded',
     const result = zero.run();
     assert.equal(zero.lineage('active'), 'unknown');
     assert.equal(zero.dataExists(`litestream/${OLDEST}`), true);
-    assert.match(result.stderr, /zero-green log names no backup lineage; litestream prune skipped this release/);
+    assert.match(result.stderr, /zero-green log gave no usable backup lineage; litestream prune skipped this release/);
   });
 
 test('crash recovery takes both lineage names from the standby log and prunes',
