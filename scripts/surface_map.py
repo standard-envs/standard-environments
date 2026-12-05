@@ -718,6 +718,7 @@ class Change:
     gone: bool = False
     routes: frozenset[str] = frozenset()
     whole: bool = False
+    adds_code: bool = False
 
 
 def _without_docstrings(module: ast.Module) -> ast.Module:
@@ -915,11 +916,11 @@ def change_in(path: str, before: str | None, after: str | None) -> Change:
     if before is None:
         # A new initializer runs before every module of its folder a test imports.
         runs = Path(path).name == "__init__.py"
-        return Change(path, frozenset(), behaves_differently=runs)
+        return Change(path, frozenset(), behaves_differently=runs, adds_code=True)
     old = _units(before)
     new = _units(after) if after is not None else {}
     if old is None or new is None:
-        return Change(path, frozenset(), behaves_differently=True)
+        return Change(path, frozenset(), behaves_differently=True, adds_code=True)
     # A dropped import matters only if the file still uses the name or re-exports it.
     used = {name for unit in new.values() for name in unit.references}
     package = Path(path).name == "__init__.py"
@@ -954,7 +955,13 @@ def change_in(path: str, before: str | None, after: str | None) -> Change:
             key not in old and not unit.names and not unit.function
             for key, unit in new.items()
         )
-        return Change(path, frozenset(), behaves_differently=runs, gone=after is None)
+        return Change(
+            path,
+            frozenset(),
+            behaves_differently=runs,
+            gone=after is None,
+            adds_code=any(key not in old for key in new),
+        )
     added = {new[key].owner or new[key].reached for key in grown}
     names: set[str] = set(added)
     for key in moved:
@@ -1075,7 +1082,11 @@ def select(current: SurfaceMap, changes: Iterable[Change]) -> dict[str, dict[str
     chosen: dict[str, dict[str, str]] = {}
     for change in changes:
         found: dict[str, str] = {}
-        unknown = _unknown_importers(current, change.path)
+        unknown = (
+            _unknown_importers(current, change.path)
+            if not change.whole and (change.behaves_differently or change.adds_code)
+            else {}
+        )
         if change.behaves_differently:
             direct = {
                 **_through_routes(current, change),

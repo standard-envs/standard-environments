@@ -74,6 +74,35 @@ def test_new_code_is_selected_for_a_test_whose_computed_import_is_unknown() -> N
     assert _chosen(current, change) == {"services/api/tests/test_a.py"}
 
 
+def test_a_comment_only_change_selects_no_unknown_importer() -> None:
+    """An edit a test cannot see does not select every computed loader in its root."""
+    current = _map(
+        {SOURCE: "A = 1\n"},
+        {
+            "services/api/tests/test_a.py": (
+                "import importlib\nimportlib.import_module(resolve_target())\n"
+            ),
+        },
+    )
+    change = sm.change_in(SOURCE, "A = 1\n", "# a note\nA = 1\n")
+    assert not change.behaves_differently and not change.adds_code
+    assert _chosen(current, change) == set()
+
+
+def test_a_whole_file_change_does_not_select_every_unknown_importer() -> None:
+    """A whole-file selection relies on its names, not on every computed loader."""
+    current = _map(
+        {SOURCE: "A = 1\n"},
+        {
+            "services/api/tests/test_a.py": (
+                "import importlib\nimportlib.import_module(resolve_target())\n"
+            ),
+        },
+    )
+    change = sm.Change(SOURCE, frozenset(), behaves_differently=True, whole=True)
+    assert _chosen(current, change) == set()
+
+
 def test_a_scripts_change_selects_its_unknown_importer_test() -> None:
     """A test importing one scripts file is an unknown importer of another."""
     current = _map(
@@ -160,6 +189,17 @@ def test_literal_dynamic_import_resolves_its_importlib_alias() -> None:
     )
 
 
+def test_literal_find_spec_names_the_module_it_probes() -> None:
+    """find_spec names its target, so the probing test maps to that module."""
+    module = ast.parse(
+        "import importlib.util\n"
+        "importlib.util.find_spec('ge_api.routers.prompt_workspaces')\n"
+    )
+    assert "ge_api.routers.prompt_workspaces" in sm.imported(
+        module, "ge_api.routers.jobs"
+    )
+
+
 def test_unresolved_dynamic_import_is_marked_as_unknown() -> None:
     """A computed loader target must not disappear from the import graph."""
     module = ast.parse("import importlib\nimportlib.import_module(resolve_target())\n")
@@ -216,8 +256,8 @@ def test_unresolved_dynamic_import_widens_source_selection(
 
 def test_unresolved_dynamic_import_stays_in_its_source_roots() -> None:
     """Unknown loaders widen within their package, not across unrelated suites."""
-    plugin_source = "packages/plugins/alert-triage/src/alert_triage/runner.py"
-    plugin_test = "packages/plugins/alert-triage/tests/test_dynamic_loader.py"
+    plugin_source = "packages/plugins/demo-plugin/src/demo_plugin/runner.py"
+    plugin_test = "packages/plugins/demo-plugin/tests/test_dynamic_loader.py"
     current = _map(
         {SOURCE: "def count(): ...\n", plugin_source: "def run(): ...\n"},
         {
@@ -241,7 +281,7 @@ def test_unresolved_dynamic_import_stays_in_its_source_roots() -> None:
         (
             "from settings_support import StorageSettings\n",
             {
-                "packages/plugins/alert-triage/tests/settings_support.py": (
+                "packages/plugins/demo-plugin/tests/settings_support.py": (
                     "from ge_api.settings import StorageSettings\n"
                 )
             },
@@ -249,7 +289,7 @@ def test_unresolved_dynamic_import_stays_in_its_source_roots() -> None:
         (
             "def test_it(): ...\n",
             {
-                "packages/plugins/alert-triage/tests/conftest.py": (
+                "packages/plugins/demo-plugin/tests/conftest.py": (
                     "from ge_api.settings import StorageSettings\n"
                     "import importlib\n"
                     "importlib.import_module(resolve_target())\n"
@@ -264,7 +304,7 @@ def test_unresolved_import_keeps_imported_roots_when_named(
     """Named static and helper imports still scope unresolved loaders."""
     imported = "services/api/src/ge_api/settings.py"
     changed = "services/api/src/ge_api/workspaces.py"
-    test = "packages/plugins/alert-triage/tests/test_settings.py"
+    test = "packages/plugins/demo-plugin/tests/test_settings.py"
     current = _map(
         {
             imported: "class StorageSettings: ...\n",
@@ -767,8 +807,9 @@ def test_a_module_under_a_plugin_include_folder_is_importable_from_that_folder()
 ):
     """alert-triage includes `src/graph`, which its tests put on `sys.path`, so an
     `import alert_triage.execute.pr_body` links to the file (nothing did before)."""
-    real = "packages/plugins/alert-triage/src/graph/alert_triage/execute/pr_body.py"
-    package = "packages/plugins/alert-triage/src/graph/alert_triage/__init__.py"
+    plugin = "alert-triage"
+    real = f"packages/plugins/{plugin}/src/graph/alert_triage/execute/pr_body.py"
+    package = f"packages/plugins/{plugin}/src/graph/alert_triage/__init__.py"
     assert "alert_triage.execute.pr_body" in sm.dotted_names(real)
     assert "alert_triage" in sm.dotted_names(package)
     assert sm.dotted_names("packages/plugins/run-analysis/src/scripts/ra_check.py") == [
