@@ -400,9 +400,8 @@ def shared_job(
     families: Sequence[tuple[str, str]] | None = None,
     candidate_job_ids: Sequence[Any] | None = None,
 ) -> sa.ColumnElement[bool]:
-    """Share pinned retries; a benchmark context supplies its read grant. *families*
-    limits the walk to those task families and their returned forks; *candidate_job_ids*
-    keeps a keyed check's lineage anchor on the jobs it can accept."""
+    """Share pinned retries; a benchmark grant supplies read context. *families* narrows
+    the walk to those families and forks; *candidate_job_ids* anchors a keyed check."""
     ids = _shared_job_ids(
         principal,
         benchmark_id=benchmark_id,
