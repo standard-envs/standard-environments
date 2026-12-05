@@ -655,25 +655,19 @@ def test_a_fenced_example_row_is_code_not_a_registry_key(monkeypatch):
     assert ra_common.diagnosis()["ratings"]["good"]["max_gap"] == 0.10
 
 
-@pytest.mark.parametrize(
-    ("old", "new"),
-    [
-        ("0.60", "1.20"),
-        (
-            "| Fair (`fair`) | 0.15 or less |\n| Poor (`poor`) | more than 0.15 |",
-            "| Fair (`fair`) | 1.50 or less |\n| Poor (`poor`) | more than 1.50 |",
-        ),
-        (
-            "| Fair (`fair`) | 0.15 or less |\n| Poor (`poor`) | more than 0.15 |",
-            "| Fair (`fair`) | 1.00 or less |\n| Poor (`poor`) | more than 1.00 |",
-        ),
-    ],
-)
-def test_a_pass_line_or_cutoff_above_the_score_scale_is_refused(monkeypatch, old, new):
-    """Scores run from 0 to 1, so a pass line or gap cutoff past 1 can never be crossed."""
-    edited_method(monkeypatch, old, new)
+def test_a_pass_line_above_the_score_scale_is_refused(monkeypatch):
+    """ra_check holds `own_score` to 0-1, so a pass line past 1 fails every output it could check."""
+    edited_method(monkeypatch, "0.60", "1.20")
     with pytest.raises(ra_common.Fatal, match="0-1 score scale"):
         ra_common.diagnosis()
+
+
+@pytest.mark.parametrize("cutoff", ["1.00", "1.50"])
+def test_a_rating_cutoff_of_1_or_more_is_kept_since_a_recorded_reward_has_no_upper_bound(monkeypatch, cutoff):
+    """`grader_gap` takes the raw recorded reward, which can pass 1, so a band ending at or past 1 is reachable."""
+    old = "| Fair (`fair`) | 0.15 or less |\n| Poor (`poor`) | more than 0.15 |"
+    edited_method(monkeypatch, old, f"| Fair (`fair`) | {cutoff} or less |\n| Poor (`poor`) | more than {cutoff} |")
+    assert ra_common.diagnosis()["ratings"]["fair"]["max_gap"] == float(cutoff)
 
 
 def test_a_method_without_tier_1_is_refused(monkeypatch):
@@ -695,6 +689,24 @@ def test_a_rule_restating_another_pass_line_is_refused(monkeypatch, restated):
     """Rule 1 restates the pass line; moving only one of the two, to any number, splits the brief from ra_check."""
     edited_method(monkeypatch, "at or below 0.60", f"at or below {restated}")
     with pytest.raises(ra_common.Fatal, match=rf"restate the pass line as \['{re.escape(restated)}'\], not 0.60"):
+        ra_common.diagnosis()
+
+
+@pytest.mark.parametrize(
+    ("old", "new"), [("at or below 0.60", "at or below\n0.70"), ("score is above 0.60", "score is\nabove 0.70")]
+)
+def test_a_restatement_broken_across_two_lines_is_still_compared(monkeypatch, old, new):
+    """A soft line break inside the sentence leaves it one sentence in the brief, so its number is still checked."""
+    edited_method(monkeypatch, old, new)
+    with pytest.raises(ra_common.Fatal, match=r"restate the pass line as \['0.70'\]"):
+        ra_common.diagnosis()
+
+
+def test_a_name_one_rating_keys_and_another_labels_is_refused(monkeypatch):
+    """With `Good (fair)` and `Fair (good)`, a quoted "Good" could name either row, so a ban on it is ambiguous."""
+    old = "| Good (`good`) | 0.10 or less |\n| Fair (`fair`) |"
+    edited_method(monkeypatch, old, "| Good (`fair`) | 0.10 or less |\n| Fair (`good`) |")
+    with pytest.raises(ra_common.Fatal, match=r"share the names \['fair', 'good'\]"):
         ra_common.diagnosis()
 
 
@@ -737,6 +749,21 @@ def test_two_rules_in_a_row_are_kept_not_read_as_a_setext_heading():
     assert ra_plan.demoted(["Intro", "", "---", "---"]) == ["Intro", "", "---", "---"]
 
 
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ["Intro", "", "***", "---"],
+        ["Intro", "", "_ _ _", "---"],
+        ["Intro", "", "- # Heading", "  ---"],
+        ["| a | b |", "|---|---|", "| x | y |", "---"],
+    ],
+)
+def test_a_rule_under_another_break_a_list_heading_or_a_table_row_is_kept(lines):
+    """A thematic break, an ATX heading inside a list item and a table row are not text a Setext heading can take,
+    so the `---` under each is a rule."""
+    assert ra_plan.demoted(lines) == lines
+
+
 def test_a_rule_after_a_blank_line_list_item_or_indented_code_is_kept_not_refused():
     """`---` after a blank line, a list item or indented code is a thematic break, not a Setext underline."""
     lines = ["Text", "", "---", "- item", "---", "", "    code", "", "    more code", "---", "## After"]
@@ -751,6 +778,8 @@ def test_a_rule_after_a_blank_line_list_item_or_indented_code_is_kept_not_refuse
         (["1234567890. heading", "---"], "1234567890. heading"),
         (["- Appendix", "  --------"], "- Appendix"),
         (["10. Appendix", "    ===="], "10. Appendix"),
+        (["===", "---"], "==="),
+        (["| Extra rules", "==="], "| Extra rules"),
     ],
 )
 def test_hash_text_or_an_indented_continuation_is_a_title_a_rule_underlines(lines, title):
@@ -781,6 +810,7 @@ def test_a_heading_with_closing_hashes_holds_its_section(monkeypatch):
         ("- `data_error` (", "- data_error  ("),
         ("- `data_error` (", "- data-error ("),
         ("| Good (`good`) | 0.10 or less |", "|Good (`good`)|0.10 or less|"),
+        ("| Good (`good`) | 0.10 or less |", "| Good (very-good) | 0.10 or less |"),
         ("- **Tier 3:", "- **tier 3:"),
         ("- **Tier 3:", "1. **Tier 3:"),
         ("- `data_error` (", "1. `data_error` ("),

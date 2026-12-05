@@ -1737,5 +1737,5 @@ def test_the_digest_covers_every_shared_component_plugin_toml_names(tmp_path):
     for component in ("../shared/a/m", "../shared/b/n"):
         (plugin / component).write_text("v2")
         after = digest()
-        assert before and after != before, component
+        assert before and after and after != before, component
         before = after
