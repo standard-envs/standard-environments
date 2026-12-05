@@ -650,7 +650,8 @@ it("preserves unsaved order and gates selection during a Zero disconnect fallbac
   expect(screen.getByRole("button", { name: "Save order" })).toBeTruthy();
 });
 
-it("refreshes benchmark-wide unrunnableTaskIds when memberCounts is invalidated", async () => {
+it("refreshes benchmark-wide unrunnableTaskIds and gates selection while memberCounts refetch is in flight", async () => {
+  let resolveRefetch!: (value: customBenchmarksApi.CustomBenchmarkTaskCounts) => void;
   const countsSpy = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkTaskCounts")
     .mockResolvedValueOnce({
       items: new Map([
@@ -659,27 +660,32 @@ it("refreshes benchmark-wide unrunnableTaskIds when memberCounts is invalidated"
       ]),
       unrunnableTaskIds: [TASK_B],
     })
-    .mockResolvedValueOnce({
-      items: new Map([
-        [TASK_A, { taskId: TASK_A, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null }],
-        [TASK_B, { taskId: TASK_B, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null }],
-      ]),
-      unrunnableTaskIds: [],
-    });
+    .mockImplementationOnce(() => new Promise((resolve) => { resolveRefetch = resolve; }));
   zeroMocks.memberList.mockReturnValue({
     items: [zeroMember(0, TASK_A, "alpha", "Alpha Task"), zeroMember(1, TASK_B, "beta", "Beta Task")],
     total: 2,
   });
 
   const { client } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
-  await waitFor(() => expect(countsSpy).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select Alpha Task" })).not.toBeDisabled());
   expect(screen.getByRole("checkbox", { name: "Select Beta Task" })).toBeDisabled();
 
-  // Invalidate memberCounts prefix: refetch must request include_unrunnable=true and unlock Beta.
-  await client.invalidateQueries({ queryKey: customBenchmarkKeys.memberCounts("alice", BENCH_ID) });
+  // Invalidate memberCounts prefix: selection stays disabled while the refetch is in flight.
+  void client.invalidateQueries({ queryKey: customBenchmarkKeys.memberCounts("alice", BENCH_ID) });
   await waitFor(() => expect(countsSpy).toHaveBeenCalledTimes(2));
   expect(countsSpy.mock.calls[1][3]).toBe(true);
+  expect(screen.getByRole("checkbox", { name: "Select every task" })).toBeDisabled();
+  expect(screen.getByRole("checkbox", { name: "Select Alpha Task" })).toBeDisabled();
+
+  resolveRefetch({
+    items: new Map([
+      [TASK_A, { taskId: TASK_A, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null }],
+      [TASK_B, { taskId: TASK_B, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null }],
+    ]),
+    unrunnableTaskIds: [],
+  });
   await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select Beta Task" })).not.toBeDisabled());
+  expect(screen.getByRole("checkbox", { name: "Select every task" })).not.toBeDisabled();
 });
 
 it("omits stale visible Zero rows absent from a partial 200 counts response and excludes them from selection", async () => {
@@ -932,4 +938,50 @@ it("resets Refinement evaluation picker to REST page 1 when Zero revokes mid-pag
   expect(membersSpy).toHaveBeenCalledTimes(1);
   expect(membersSpy).toHaveBeenCalledWith(BENCH_ID, { offset: 0, limit: 100 }, expect.any(AbortSignal));
   expect(screen.getByRole("button", { name: "Previous tasks" })).toBeDisabled();
+});
+
+it("retains omitted stale Zero member exclusions in shared cache across page flips", async () => {
+  const members = Array.from({ length: 105 }, (_, i) =>
+    zeroMember(i, `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`, `task-${i}`, `Task ${i}`),
+  );
+  const missingOnPageOne = members[0].taskId;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockResolvedValue(benchmarkHeader(105));
+  const countsSpy = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkTaskCounts")
+    .mockResolvedValueOnce({
+      // Page 1 response omits members[0] (stale Zero row removed/revoked on server).
+      items: new Map(
+        members.slice(1, 100).map((m) => [
+          m.taskId,
+          { taskId: m.taskId, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null },
+        ]),
+      ),
+      unrunnableTaskIds: [],
+    })
+    .mockResolvedValueOnce({
+      items: new Map(
+        members.slice(100).map((m) => [
+          m.taskId,
+          { taskId: m.taskId, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null },
+        ]),
+      ),
+      unrunnableTaskIds: null,
+    });
+  zeroMocks.memberList.mockReturnValue({ items: members, total: 105 });
+
+  renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />, client);
+  await waitFor(() => expect(countsSpy).toHaveBeenCalledTimes(1));
+
+  // Navigate to page 2 before Zero catches up: missingOnPageOne must stay excluded from Select every task.
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  await waitFor(() => expect(countsSpy).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select every task" })).not.toBeDisabled());
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select every task" }));
+  const launch = JSON.parse(screen.getByTestId("launch").textContent ?? "{}") as {
+    selection: { mode: string; taskIds?: string[] };
+    count: string;
+  };
+  expect(launch.count).toBe("104/105");
+  expect(launch.selection.mode).toBe("subset");
+  expect(launch.selection.taskIds).not.toContain(missingOnPageOne);
 });

@@ -246,17 +246,26 @@ export function useCustomBenchmarkMemberCounts(
         signal,
         includeUnrunnable,
       );
+      const missingOnPage = taskIds.filter(
+        /** Collect requested visible ids omitted by the API so other pages exclude them too. */
+        (id) => !result.items.has(id),
+      );
       if (result.unrunnableTaskIds !== null) {
+        const nextUnrunnable =
+          missingOnPage.length === 0
+            ? result.unrunnableTaskIds
+            : [...new Set([...result.unrunnableTaskIds, ...missingOnPage])];
         if (isLatestUnrunnableOrder(queryClient, unrunnableHash, writeOrder)) {
-          queryClient.setQueryData(unrunnableKey, result.unrunnableTaskIds);
+          queryClient.setQueryData(unrunnableKey, nextUnrunnable);
         }
-        return result;
+        return { ...result, unrunnableTaskIds: nextUnrunnable };
       }
-      // Reconcile fresh visible-page readiness into the latest cached benchmark-wide unrunnable list.
+      // Reconcile visible-page readiness and omitted stale ids into the shared unrunnable cache.
       const currentCached = queryClient.getQueryData<readonly string[]>(unrunnableKey) ?? state?.data ?? [];
       const merged = new Set(currentCached);
-      for (const [id, fact] of result.items) {
-        if (fact.runReadiness.runnable) merged.delete(id);
+      for (const id of taskIds) {
+        const fact = result.items.get(id);
+        if (fact?.runReadiness.runnable) merged.delete(id);
         else merged.add(id);
       }
       const nextUnrunnable = [...merged];
@@ -268,12 +277,13 @@ export function useCustomBenchmarkMemberCounts(
   });
   const data = useMemo<CustomBenchmarkTaskCounts | undefined>(
     /** Overlay the live shared unrunnable cache onto cached page counts. */
-    () =>
-      pageQuery.data === undefined
-        ? undefined
-        : sharedUnrunnable.data !== undefined && !pageQuery.isPlaceholderData
-          ? { ...pageQuery.data, unrunnableTaskIds: [...sharedUnrunnable.data] }
-          : pageQuery.data,
+    () => {
+      if (pageQuery.data === undefined) return undefined;
+      if (sharedUnrunnable.data !== undefined && !pageQuery.isPlaceholderData) {
+        return { ...pageQuery.data, unrunnableTaskIds: [...sharedUnrunnable.data] };
+      }
+      return pageQuery.data;
+    },
     [pageQuery.data, pageQuery.isPlaceholderData, sharedUnrunnable.data],
   );
   return { ...pageQuery, data };

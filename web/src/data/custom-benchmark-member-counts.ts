@@ -68,13 +68,14 @@ export function useMemberTableCounts({
   }, [countsNonAccessFailed, onCountsFallback]);
 
   const countsById = fromZero ? memberCounts.data?.items : undefined;
+  const countsSettled =
+    memberCounts.data !== undefined &&
+    !memberCounts.isPlaceholderData &&
+    !memberCounts.isFetching;
   const countsReady =
-    !readinessPending &&
-    (!fromZero ||
-      visibleTaskIds.length === 0 ||
-      (memberCounts.data !== undefined && !memberCounts.isPlaceholderData));
+    !readinessPending && (!fromZero || visibleTaskIds.length === 0 || countsSettled);
   const [countedMembership, setCountedMembership] = useState<ReadonlySet<string>>(() => new Set());
-  if (fromZero && memberCounts.data !== undefined && !memberCounts.isPlaceholderData) {
+  if (fromZero && countsSettled) {
     const matchesSaved =
       saved.length === countedMembership.size && saved.every((id) => countedMembership.has(id));
     if (!matchesSaved) setCountedMembership(new Set(saved));
