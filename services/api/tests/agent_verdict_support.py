@@ -3,18 +3,23 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
+
+from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import (
     EndpointModel,
     ModelEndpoint,
     UserCredential,
 )
-from ge_api.services.agent_verdict_rows import VerdictReads
+from ge_api.services import agent_verdict_rows as rows_service
+from ge_api.services.agent_verdict_rows import VerdictReads, VerdictRow
 from ge_api.testing import InertOpenRouterGateway
 from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.config import IdentityBackend
@@ -114,3 +119,73 @@ def _native_definitions() -> tuple[NativeAgentDefinition, ...]:
         )
         for row in json.loads(DEFINITIONS.read_text())
     )
+
+
+def _statements(session: Any) -> list[Any]:
+    """Every statement the fake session ran, in order."""
+    return [call.args[0] for call in session.execute.await_args_list]
+
+
+def _params(statement: Any) -> dict[str, Any]:
+    """A statement's bound values as PostgreSQL would receive them."""
+    return statement.compile(dialect=postgresql.dialect()).params
+
+
+def _sql(statement: Any) -> str:
+    """A statement as PostgreSQL would receive it."""
+    return str(statement.compile(dialect=postgresql.dialect()))
+
+
+def _rebuild_session(
+    role: str | None,
+    held: object,
+    stored: list[tuple],
+    *,
+    account: bool = True,
+    heartbeats: Sequence[tuple[Any, datetime | None]] = (),
+) -> Any:
+    """A session answering the role, the account's key-share lock (gone unless
+    *account*), the relays' locked *heartbeats*, the held marker and the stored rows."""
+    ran: list[str] = []
+
+    async def scalar(statement: Any) -> object:
+        """Answer each read by the row it selects or locks."""
+        sql = _sql(statement)
+        ran.append(sql)
+        if "FOR KEY SHARE" in sql:
+            return "viewer" if account else None
+        return held if "agent_verdict_viewers" in sql else role
+
+    async def execute(statement: Any) -> Any:
+        """Answer the relays' heartbeat read or the stored rows."""
+        sql = _sql(statement)
+        ran.append(sql)
+        result = MagicMock()
+        result.all.return_value = (
+            list(heartbeats) if "FROM model_endpoints" in sql else stored
+        )
+        return result
+
+    session = MagicMock()
+    session.ran = ran
+    session.scalar = AsyncMock(side_effect=scalar)
+    session.execute = AsyncMock(side_effect=execute)
+    session.commit = AsyncMock()
+    session.rollback = AsyncMock()
+    return session
+
+
+def _built_rows(monkeypatch, rows: list[VerdictRow]) -> None:
+    """Serve *rows* as the viewer's verdicts and an empty vault."""
+
+    async def built(_session, _reads, _user_id, _role, **_options):
+        """The rows this rebuild built."""
+        return rows
+
+    async def nothing(_session, *, user_id):
+        """No credentials or endpoints."""
+        return []
+
+    monkeypatch.setattr(rows_service, "viewer_verdicts", built)
+    monkeypatch.setattr(rows_service, "list_credentials", nothing)
+    monkeypatch.setattr(rows_service, "list_endpoints", nothing)

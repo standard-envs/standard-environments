@@ -39,6 +39,7 @@ from ge_api.services.ask_consumer import (
 )
 from ge_api.services.credentials import list_credentials
 from ge_api.services.endpoints import (
+    effective_status,
     endpoint_catalog,
     endpoint_is_live,
     list_endpoints,
@@ -431,6 +432,16 @@ def verdict_deadline(
     return min(moments, default=None)
 
 
+def _lapsed_relays(read: Sequence[ModelEndpoint], now: datetime) -> list[UUID]:
+    """Relays lapsed by heartbeat age at *now* but not stored so; *now* is no earlier
+    than the build's clock, so these include every relay it counted lapsed."""
+    return [
+        endpoint.endpoint_id
+        for endpoint in read
+        if effective_status(endpoint, now) is not endpoint.status
+    ]
+
+
 async def rebuild_viewer(
     session: AsyncSession,
     reads: VerdictReads,
@@ -454,8 +465,8 @@ async def rebuild_viewer(
         credentials=credentials,
     )
     deadline = verdict_deadline(credentials, endpoints, reads.registry, now)
-    # Lock the account before its marker, the order an account deletion takes, so
-    # the two never deadlock; an account deleted during the build writes nothing.
+    # Lock order: account (as an account deletion does), relays, marker (as a heartbeat
+    # marks at commit), so neither deadlocks; a deleted account writes nothing.
     account = await session.scalar(
         sa.select(User.user_id)
         .where(User.user_id == user_id)
@@ -464,6 +475,21 @@ async def rebuild_viewer(
     if account is None:
         await session.rollback()
         return False
+    if lapsed := _lapsed_relays(endpoints, datetime.now(UTC)):
+        # In `endpoint_id` order, as the lapse pass locks them; a healthy relay is never
+        # held, so its pings and refreshes never wait on a rebuild.
+        heartbeats = await session.execute(
+            sa.select(ModelEndpoint.endpoint_id, ModelEndpoint.last_seen_at)
+            .where(ModelEndpoint.endpoint_id.in_(lapsed))
+            .order_by(ModelEndpoint.endpoint_id)
+            .with_for_update(read=True)
+        )
+        read = {endpoint.endpoint_id: endpoint.last_seen_at for endpoint in endpoints}
+        if any(read[endpoint_id] != at for endpoint_id, at in heartbeats.all()):
+            # A heartbeat under the cutoff landed during the build and marks no one.
+            await session.execute(sa.select(sa.func.agent_verdict_mark(user_id)))
+            await session.commit()
+            return False
     held = await session.scalar(
         sa.select(AgentVerdictViewer.dirty_version)
         .where(AgentVerdictViewer.user_id == user_id)

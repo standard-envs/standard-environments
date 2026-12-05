@@ -219,9 +219,11 @@ rows are never rewritten.
    `disconnected` when its heartbeat is absent or older than `RELAY_LIVE` (three
    minutes), waking at the earliest connected relay's deadline and sleeping with no
    timer when none are connected (woken on commit by `queue:relay-lapses` on
-   `ge_worker_queues` when a relay transitions to `connected`). Its timestamp marks
-   that disconnect as a lapse, so a heartbeat from the owning connector can restore
-   it. A bind, close, probe that sets status, or revoke clears the lapse timestamp.
+   `ge_worker_queues` when a relay transitions to `connected`). It locks the silent
+   relays in `endpoint_id` order, the order a stored-verdict rebuild share-locks the
+   lapsed relays it read, so the two queue instead of deadlocking (STA-391). Its
+   timestamp marks that disconnect as a lapse, so a heartbeat from the owning
+   connector can restore it. A bind, close, probe that sets status, or revoke clears the lapse timestamp.
    The owner's Vault list reads live displays through Zero. Revocation deletes
    the display in the source transaction. **Show revoked** reads the owner's
    history over REST on click and shows the count once loaded. A successful Revoke

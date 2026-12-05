@@ -447,11 +447,19 @@ gap marks its owner and an ordinary heartbeat marks no one. Both comparisons are
 (`effective_status` and the revival mark use `>`), so a heartbeat exactly `RELAY_LIVE`
 after the last marks no one, and no read counted that relay lapsed at that instant. The control worker
 (`agent_verdict_rows` in `ge_worker/main.py`) wakes on `queue:agent-verdicts`. For each
-marked viewer it builds the rows, then takes `FOR KEY SHARE` on the account's `users` row
-and only then locks the marker (STA-383). That is the order an account deletion takes: the
-`users` row first, then its cascade to the marker and the verdict rows. So a rebuild and a
-deletion of the same account queue instead of deadlocking. An account deleted during the
-build is gone by the time of that lock, and nothing is written. When the marker changed during
+marked viewer it builds the rows, then takes `FOR KEY SHARE` on the account's `users` row,
+then `FOR SHARE` in `endpoint_id` order on the relays it can have counted lapsed (stored
+`connected`, heartbeat older than `RELAY_LIVE` at that moment), and only then locks the
+marker (STA-383, STA-391). That is the order an account deletion takes: the `users` row
+first, then its cascade to the marker and the verdict rows. A heartbeat or refresh locks
+its endpoint row and marks at commit, and the lapse pass (`reconcile_relay_lapses`) locks
+its silent relays in `endpoint_id` order. So a rebuild queues behind any of them instead of
+deadlocking, and a healthy relay is never locked, so its pings and refreshes never wait on a
+rebuild. An account deleted during the build is gone by the time of that lock, and nothing
+is written. A locked relay whose `last_seen_at` has moved since the build read it took a
+heartbeat stamped under the cutoff, which marks no one, so the rebuild writes nothing and
+marks the viewer again. A heartbeat that waits on the share lock dates its stamp after the
+rebuild commits, past `RELAY_LIVE`, so its revival mark fires. When the marker changed during
 the build, the viewer is left marked. Otherwise the worker writes only new or changed
 rows, deletes rows for harnesses that are gone, clears the marker, and sets `next_at`.
 `next_at` is the earliest moment a verdict changes with no write: a live endpoint's probe

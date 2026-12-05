@@ -17,10 +17,15 @@ import pytest
 import sqlalchemy as sa
 from agent_verdict_support import (
     NOW,
+    _built_rows,
     _credential,
     _endpoint,
     _native_definitions,
+    _params,
     _reads,
+    _rebuild_session,
+    _sql,
+    _statements,
 )
 from sqlalchemy.dialects import postgresql
 
@@ -434,60 +439,6 @@ async def test_a_degraded_harbor_discovery_reads_no_row(monkeypatch, degraded) -
 
     factory.assert_not_called()
     reads.assert_not_awaited()
-
-
-def _statements(session: Any) -> list[Any]:
-    """Every statement the fake session ran, in order."""
-    return [call.args[0] for call in session.execute.await_args_list]
-
-
-def _params(statement: Any) -> dict[str, Any]:
-    """A statement's bound values as PostgreSQL would receive them."""
-    return statement.compile(dialect=postgresql.dialect()).params
-
-
-def _sql(statement: Any) -> str:
-    """A statement as PostgreSQL would receive it."""
-    return str(statement.compile(dialect=postgresql.dialect()))
-
-
-def _rebuild_session(
-    role: str | None, held: object, stored: list[tuple], *, account: bool = True
-) -> Any:
-    """A session answering the role, the account's key-share lock (gone unless
-    *account*), the held marker and the stored rows."""
-
-    async def scalar(statement: Any) -> object:
-        """Answer each read by the row it selects or locks."""
-        sql = _sql(statement)
-        if "FOR KEY SHARE" in sql:
-            return "viewer" if account else None
-        return held if "agent_verdict_viewers" in sql else role
-
-    session = MagicMock()
-    session.scalar = AsyncMock(side_effect=scalar)
-    result = MagicMock()
-    result.all.return_value = stored
-    session.execute = AsyncMock(return_value=result)
-    session.commit = AsyncMock()
-    session.rollback = AsyncMock()
-    return session
-
-
-def _built_rows(monkeypatch, rows: list[VerdictRow]) -> None:
-    """Serve *rows* as the viewer's verdicts and an empty vault."""
-
-    async def built(_session, _reads, _user_id, _role, **_options):
-        """The rows this rebuild built."""
-        return rows
-
-    async def nothing(_session, *, user_id):
-        """No credentials or endpoints."""
-        return []
-
-    monkeypatch.setattr(rows_service, "viewer_verdicts", built)
-    monkeypatch.setattr(rows_service, "list_credentials", nothing)
-    monkeypatch.setattr(rows_service, "list_endpoints", nothing)
 
 
 async def test_a_change_during_the_build_leaves_the_viewer_marked(monkeypatch) -> None:
