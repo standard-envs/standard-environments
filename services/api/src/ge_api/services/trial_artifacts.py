@@ -1616,7 +1616,7 @@ def read_live_control(resolved: ResolvedTrialArtifacts, name: str) -> bytes | No
         return None
     try:
         return opened.read_exact()
-    except ValueError:  # CorruptObject
+    except _CorruptStoredFile:
         return None
 
 

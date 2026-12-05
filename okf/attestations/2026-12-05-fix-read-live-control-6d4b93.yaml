@@ -1,0 +1,19 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "antigravity/fix-read-live-control"
+  at: "2026-12-05T11:48:00.071993Z"
+  kind: reread
+  status: pass
+  method: "Read lines 570-585 of dataset-loading-pipeline.md against read_live_control in trial_artifacts.py; note already specifies _CorruptStoredFile is treated as a miss while LaneOutputUnavailable propagates. Rest of note not re-read."
+  details: "read_live_control now catches _CorruptStoredFile instead of ValueError, aligning it with the documented _CorruptStoredFile miss contract."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "antigravity/fix-read-live-control"
+  at: "2026-12-05T11:48:02.077567Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for read_live_control, live_control, and corrupt; no mention. Not otherwise re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "antigravity/fix-read-live-control"
+  at: "2026-12-05T11:48:02.077567Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for read_live_control, live_control, and corrupt; no mention. Not otherwise re-read."

@@ -896,3 +896,82 @@ def test_a_tail_cut_inside_a_character_of_a_saved_key_shows_none_of_the_key() ->
     payload = f"{key}\nlast line\n".encode()[1:]
 
     assert _scrubbed_tail(payload, True, Scrubber([key])) == "\nlast line\n"
+
+
+def test_read_live_control_returns_none_on_corrupt_blob_and_propagates_outage() -> None:
+    """A corrupt stored live-control blob returns None; a store outage still raises."""
+    import io
+    from pathlib import PurePosixPath
+    from typing import Any, cast
+
+    from ge_api.services.trial_artifacts import (
+        LIVE_DIR,
+        LaneOutputUnavailable,
+        StoredTree,
+        read_live_control,
+    )
+    from ge_core.layer_manifest import LayerEntry
+    from ge_core.ports.storage import ObjectStorage
+    from ge_core.storage_stream import CorruptObject
+
+    class _FaultyStream(io.RawIOBase):
+        """Raw reader that yields bytes or raises a scripted storage exception."""
+
+        def __init__(self, payload: bytes | Exception) -> None:
+            """Store *payload* or the exception to raise on read."""
+            self._payload = payload
+            self._offset = 0
+
+        def readable(self) -> bool:
+            """Indicate readability for `BufferedReader`."""
+            return True
+
+        def readinto(self, target: Any) -> int:
+            """Fill *target* or raise the scripted fault."""
+            if isinstance(self._payload, Exception):
+                raise self._payload
+            end = min(len(self._payload), self._offset + len(target))
+            n = end - self._offset
+            target[:n] = self._payload[self._offset : end]
+            self._offset = end
+            return n
+
+    class _MemoryStore:
+        """Minimal `ObjectStorage` double for `read_live_control`."""
+
+        def __init__(self, blobs: dict[str, bytes | Exception]) -> None:
+            """Seed digest -> payload or exception mapping."""
+            self._blobs = blobs
+
+        def open_reader(
+            self,
+            digest: str,
+            *,
+            expected_size: int | None = None,
+            chunk_bytes: int | None = None,
+        ) -> io.RawIOBase:
+            """Open a raw stream for *digest*."""
+            del expected_size, chunk_bytes
+            return _FaultyStream(self._blobs[digest])
+
+    trial = PurePosixPath("job-1/trial-1")
+    meta_path = f"{trial}/{LIVE_DIR}/meta.json"
+    digest = "sha256:" + "a" * 64
+    entry = LayerEntry(path=meta_path, digest=digest, size=12)
+
+    def _resolved(outcome: bytes | Exception) -> ResolvedTrialArtifacts:
+        """Build a stored `ResolvedTrialArtifacts` serving *outcome* for meta.json."""
+        store = cast(ObjectStorage, _MemoryStore({digest: outcome}))
+        tree = StoredTree(storage=store, entries={meta_path: entry})
+        return ResolvedTrialArtifacts(
+            trial_id=uuid4(),
+            trial_dir=trial,
+            job_dir=trial.parent,
+            agent_name="agent",
+            tree=tree,
+        )
+
+    assert read_live_control(_resolved(b'{"ok": true}'), "meta.json") == b'{"ok": true}'
+    assert read_live_control(_resolved(CorruptObject("bad sha")), "meta.json") is None
+    with pytest.raises(LaneOutputUnavailable):
+        read_live_control(_resolved(RuntimeError("gcs down")), "meta.json")
