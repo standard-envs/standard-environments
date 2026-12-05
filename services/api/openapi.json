@@ -30087,6 +30087,16 @@
             "title": "Has Structured Prompt",
             "type": "boolean"
           },
+          "member_counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskMemberCountsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -30468,6 +30478,25 @@
         "title": "TaskForkLineageRead",
         "type": "object"
       },
+      "TaskMemberCountsRead": {
+        "description": "Viewer-scoped counts requested for a canonical dataset's task page.",
+        "properties": {
+          "graded_trial_count": {
+            "title": "Graded Trial Count",
+            "type": "integer"
+          },
+          "run_count": {
+            "title": "Run Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "run_count",
+          "graded_trial_count"
+        ],
+        "title": "TaskMemberCountsRead",
+        "type": "object"
+      },
       "TaskProvenance": {
         "description": "Where a task version came from, and therefore what may be done with it.\n\nThis is a *commercial* boundary, not a lifecycle one -- which is why it is\nseparate from `ReviewState`. A task can be fully accepted and still be\nineligible for sale.\n\n`BENCHMARK_REFERENCE` is the case SPEC 8.6 creates: the converted\napex-agents corpus is the first benchmark suite and the seed content for\nthe task explorer. It is ours to run and to publish leaderboards from, and\nit is *not* contributor-owned inventory. Letting it appear in a catalog\nlisting or an RFQ delivery would mean selling work we did not commission and\npaying nobody for it, and it would also leak benchmark content to the labs\nbeing benchmarked.\n\nDefault is `CONTRIBUTED` so every existing row and every ordinary submission\nkeeps its current meaning; promotion out of `BENCHMARK_REFERENCE` is an\nexplicit, deliberate write.",
         "enum": [
@@ -30602,6 +30631,16 @@
           "has_structured_prompt": {
             "title": "Has Structured Prompt",
             "type": "boolean"
+          },
+          "member_counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskMemberCountsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "name": {
             "title": "Name",
@@ -58231,6 +58270,18 @@
               ],
               "description": "Only tasks published by this canonical dataset. Returns the exact versions the publication pinned, including any later superseded, so the result matches GET /datasets/{dataset_id}/tasks.",
               "title": "Dataset Id"
+            }
+          },
+          {
+            "description": "Include viewer-scoped run and graded-trial counts for this page; requires dataset_id.",
+            "in": "query",
+            "name": "include_member_counts",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include viewer-scoped run and graded-trial counts for this page; requires dataset_id.",
+              "title": "Include Member Counts",
+              "type": "boolean"
             }
           },
           {

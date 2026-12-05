@@ -680,6 +680,10 @@ export const taskReadWireSchema = z.object({
   /** The published benchmark a fork's lineage leads to; null on anything else. */
   source_benchmark: z.string().min(1).nullish(),
   fork_origin: forkOriginWireSchema.nullish(),
+  /** Opt-in viewer counts on an authorized dataset-scoped task page. */
+  member_counts: z.object({
+    run_count: z.number().int().nonnegative(), graded_trial_count: z.number().int().nonnegative(),
+  }).nullish(),
   created_at: z.string().datetime({ offset: true }),
   superseded_by_task_id: z.string().uuid().nullable(),
 });

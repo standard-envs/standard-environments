@@ -107,7 +107,7 @@ export const draftMutationKeys = {
 const draftRoot = (draftId: string) => ["draft", draftId] as const;
 
 export { useCorpusTasks } from "./corpus-task-hooks";
-export { useCanonicalTaskPage, useBenchmarkTaskPageCounts } from "./canonical-task-page";
+export { useCanonicalTaskPage } from "./canonical-task-page";
 
 export const queryKeys = {
   taskList: (

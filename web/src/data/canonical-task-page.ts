@@ -6,7 +6,8 @@ import { ZERO_PENDING } from "@/lib/zero-connection";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { isZeroRevoked, useZeroCanonicalMemberPage, type ZeroCanonicalMember, type ZeroCanonicalViewerCount } from "@/lib/zero-reads";
 
-import { useCorpusTasks } from "./corpus-task-hooks";
+import { corpusTasksKey, useCorpusTasks } from "./corpus-task-hooks";
+import { forkOriginFromWire, forkOriginWireSchema } from "./client";
 import * as datasetApi from "./dataset-client";
 
 /** One benchmark's membership/grade-count key. */
@@ -26,14 +27,6 @@ function canonicalTaskFromZero(row: ZeroCanonicalMember): datasetApi.CorpusTask 
   };
 }
 
-/** Whether every page task has a fact; an absent fact map is not a complete answer. */
-export function factsCompleteFor(
-  ids: readonly string[],
-  facts: ReadonlyMap<string, datasetApi.BenchmarkTaskCount> | undefined,
-): boolean {
-  return facts !== undefined && ids.every((id) => facts.has(id));
-}
-
 /** Return the sparse viewer-count entry matching *key*, if present. */
 function findViewerCount(
   entries: readonly ZeroCanonicalViewerCount[] | undefined,
@@ -46,7 +39,7 @@ function findViewerCount(
   return undefined;
 }
 
-/** Resolve stored counts and readiness from Zero rows when present and non-fork, preferring `user:<id>` over `audience:evidence` over `signed_in`. */
+/** Resolve stored counts, readiness and complete viewer fork facts from Zero rows, preferring `user:<id>` over `audience:evidence` over `signed_in`. */
 export function zeroPageFacts(
   userId: string,
   rows: readonly ZeroCanonicalMember[],
@@ -59,9 +52,21 @@ export function zeroPageFacts(
       || typeof row.signedInGradedTrialCount !== "number"
       || row.runReadiness === undefined
       || row.runReadiness === null
-      || (row.forkedFromDigest !== undefined && row.forkedFromDigest !== null)
     ) {
       return undefined;
+    }
+    let sourceBenchmark: string | null = null;
+    let forkOrigin: datasetApi.CorpusTask["forkOrigin"] = null;
+    if (row.forkedFromDigest !== undefined && row.forkedFromDigest !== null) {
+      const fact = row.forkFacts;
+      const viewer = fact?.viewerOrigins?.find(/** Select only this account's stored origin. */ (entry) => entry.viewerId === userId);
+      if (!fact?.ready || fact.sourceBenchmark === undefined || viewer?.origin === undefined) return undefined;
+      sourceBenchmark = fact.sourceBenchmark;
+      if (viewer.origin !== null) {
+        const parsed = forkOriginWireSchema.safeParse(viewer.origin);
+        if (!parsed.success) return undefined;
+        forkOrigin = forkOriginFromWire(parsed.data);
+      }
     }
     const override =
       findViewerCount(row.viewerCounts, viewerKey)
@@ -71,8 +76,8 @@ export function zeroPageFacts(
       runCount: override?.runCount ?? row.signedInRunCount,
       gradedTrialCount: override?.gradedTrialCount ?? row.signedInGradedTrialCount,
       runReadiness: row.runReadiness,
-      sourceBenchmark: null,
-      forkOrigin: null,
+      sourceBenchmark,
+      forkOrigin,
     });
   }
   return out;
@@ -101,99 +106,62 @@ export function useCanonicalTaskPage(
     () => (zeroPage === undefined ? undefined : zeroPageFacts(devUserId, zeroPage.items)),
     [devUserId, zeroPage],
   );
-  const zeroIds = useMemo(() => zeroPage?.items.map((row) => row.taskId) ?? [], [zeroPage]);
-  const needPageCounts = enabled && zeroPage !== undefined && zeroPage.items.length > 0 && storedFacts === undefined;
-  const pageFacts = useBenchmarkTaskPageCounts(devUserId, query.datasetId ?? "", zeroIds, needPageCounts, live);
   const derived = query.datasetId === undefined;
-  const resolvedZeroFacts = storedFacts ?? pageFacts.data;
-  const factsComplete = factsCompleteFor(zeroPage?.items.map((row) => row.taskId) ?? [], resolvedZeroFacts);
-  const countsFailed = storedFacts === undefined && (pageFacts.isError || (zeroPage !== undefined && pageFacts.data !== undefined && !factsComplete));
-  const restEnabled = enabled && (zero === undefined || revoked || countsFailed);
-  const rest = useCorpusTasks(
-    devUserId,
-    query,
-    restEnabled,
-    revokedAt !== undefined ? 0 : undefined,
-    revokedAt,
+  const restQuery = useMemo(
+    /** Count only this canonical Tasks page, preserving the authorized filters and window. */
+    () => derived ? query : { ...query, includeMemberCounts: true },
+    [derived, query],
   );
+  const restEnabled = enabled && (zero === undefined || revoked || (zeroPage !== undefined && storedFacts === undefined));
+  const restKey = corpusTasksKey(devUserId, restQuery);
+  useLiveSubjects([restEnabled && !derived && live && liveSubject.userRuns(devUserId)], restKey);
+  const rest = useCorpusTasks(devUserId, restQuery, restEnabled, revokedAt !== undefined ? 0 : undefined, revokedAt);
   const { revocationGate } = rest;
   const visibleRestData = revocationGate.maskCachedData ? undefined : rest.data;
-  const restIds = useMemo(
-    /** Collect task ids only from authorized REST rows, never pre-revocation cache. */
-    () => visibleRestData?.items.map(/** Select task id. */ (task) => task.id) ?? [],
-    [visibleRestData],
-  );
-  const restPageFacts = useBenchmarkTaskPageCounts(devUserId, query.datasetId ?? "", restIds,
-    enabled && !derived && zeroPage === undefined && visibleRestData !== undefined, live);
-  const restFactsComplete = factsCompleteFor(
-    visibleRestData?.items.map(/** Select task id. */ (task) => task.id) ?? [],
-    restPageFacts.data,
-  );
-  const restCountsFailed = restPageFacts.isError
-    || (visibleRestData !== undefined && restPageFacts.data !== undefined && !restFactsComplete);
   const legacy = useBenchmarkTaskNames(query.datasetId ?? datasetApi.DERIVED_CORPUS_ID, devUserId,
-    enabled && (derived ? visibleRestData !== undefined
-      : (zeroPage === undefined && visibleRestData !== undefined && restCountsFailed)
-        || (zeroPage !== undefined && countsFailed)), { live });
-  const emptyZeroData = useMemo(() => zeroPage === undefined || zeroPage.items.length !== 0 ? undefined : {
-    items: [] as datasetApi.CorpusTask[], total: zeroPage.total, limit: query.limit ?? 50,
-    offset: query.offset ?? 0,
-  }, [zeroPage, query.limit, query.offset]);
+    enabled && derived && visibleRestData !== undefined, { live });
   const zeroData = useMemo(
-    /** Merge replica rows with resolved counts and readiness for the active page. */
-    () => {
-      if (zeroPage === undefined || resolvedZeroFacts === undefined) return undefined;
-      const items: datasetApi.CorpusTask[] = [];
-      for (const row of zeroPage.items) {
-        const task = canonicalTaskFromZero(row);
-        const fact = resolvedZeroFacts.get(task.id);
-        items.push(
-          fact
-            ? {
-                ...task,
-                ...(fact.runReadiness !== undefined ? { runReadiness: fact.runReadiness } : {}),
-                ...(fact.sourceBenchmark ? { sourceBenchmark: fact.sourceBenchmark } : {}),
-                ...(fact.forkOrigin ? { forkOrigin: fact.forkOrigin } : {}),
-              }
-            : task,
-        );
-      }
-      return { items, total: zeroPage.total, limit: query.limit ?? 50, offset: query.offset ?? 0 };
+    /** Join only facts from the same complete replica page. */
+    () => zeroPage === undefined || storedFacts === undefined ? undefined : {
+      items: zeroPage.items.map(/** Attach this member's complete stored facts. */ (row) => {
+        const fact = storedFacts.get(row.taskId)!;
+        return { ...canonicalTaskFromZero(row), runReadiness: fact.runReadiness,
+          sourceBenchmark: fact.sourceBenchmark, forkOrigin: fact.forkOrigin };
+      }),
+      total: zeroPage.total, limit: query.limit ?? 50, offset: query.offset ?? 0,
     },
-    [zeroPage, resolvedZeroFacts, query.limit, query.offset],
+    [zeroPage, storedFacts, query.limit, query.offset],
   );
-  const legacyFacts = useMemo(() => {
-    if (legacy.data === undefined || visibleRestData === undefined) return undefined;
-    return new Map(visibleRestData.items.flatMap((task) => {
-      const graded = legacy.data?.gradedTrialCounts?.get(datasetApi.qualifiedTaskName(task));
-      return graded === undefined ? [] : [[task.id, {
-        taskId: task.id, runCount: legacy.data?.runCounts.get(datasetApi.qualifiedTaskName(task)) ?? 0,
-        gradedTrialCount: graded, runReadiness: task.runReadiness,
-        sourceBenchmark: task.sourceBenchmark ?? null, forkOrigin: task.forkOrigin ?? null,
-      }] as const];
-    }));
-  }, [legacy.data, visibleRestData]);
-  const restFacts = restCountsFailed ? legacyFacts : restPageFacts.data ?? legacyFacts;
-  let restError = rest.error;
-  if (derived || restCountsFailed) restError = legacy.error ?? rest.error;
-  if (emptyZeroData !== undefined) {
-    return {
-      data: emptyZeroData, error: null, isPending: false, isPlaceholderData: false,
-      source: "zero" as const, next: null, facts: EMPTY_PAGE_FACTS, truncated: false,
-    };
-  }
-  if (zeroPage !== undefined && resolvedZeroFacts !== undefined && factsComplete) {
+  const restFacts = useMemo(/** Read viewer facts only from this authorized GET response. */ () => {
+    if (visibleRestData === undefined) return undefined;
+    if (derived) {
+      if (legacy.data === undefined) return undefined;
+      return new Map(visibleRestData.items.flatMap(/** Keep known derived facts when its names walk is truncated. */ (task) => {
+        const name = datasetApi.qualifiedTaskName(task);
+        const graded = legacy.data?.gradedTrialCounts?.get(name);
+        return graded === undefined ? [] : [[task.id, {
+          taskId: task.id, runCount: legacy.data?.runCounts.get(name) ?? 0,
+          gradedTrialCount: graded, runReadiness: task.runReadiness,
+          sourceBenchmark: task.sourceBenchmark ?? null, forkOrigin: task.forkOrigin ?? null,
+        }] as const];
+      }));
+    }
+    const out = new Map<string, datasetApi.BenchmarkTaskCount>();
+    for (const task of visibleRestData.items) {
+      const counts = task.memberCounts;
+      if (counts === undefined || task.runReadiness === undefined) return undefined;
+      out.set(task.id, {
+        taskId: task.id, runCount: counts.runCount, gradedTrialCount: counts.gradedTrialCount,
+        runReadiness: task.runReadiness, sourceBenchmark: task.sourceBenchmark ?? null,
+        forkOrigin: task.forkOrigin ?? null,
+      });
+    }
+    return out;
+  }, [derived, visibleRestData, legacy.data]);
+  if (zeroData !== undefined) {
     return {
       data: zeroData, error: null, isPending: false, isPlaceholderData: false,
-      source: "zero" as const, next: zeroPage.next, facts: resolvedZeroFacts, truncated: false,
-    };
-  }
-  if (zeroPage !== undefined && countsFailed) {
-    return {
-      data: visibleRestData, error: legacy.error ?? rest.error, isPending: rest.isPending,
-      isPlaceholderData: rest.isPlaceholderData, source: "rest" as const, next: undefined,
-      facts: visibleRestData === undefined ? undefined : restPageFacts.data ?? legacyFacts,
-      truncated: visibleRestData === undefined ? false : legacy.data?.truncated ?? false,
+      source: "zero" as const, next: zeroPage?.next ?? null, facts: storedFacts, truncated: false,
     };
   }
   if (revocationGate.awaitingFreshRest) {
@@ -202,18 +170,16 @@ export function useCanonicalTaskPage(
       source: "rest" as const, next: undefined, facts: undefined, truncated: false,
     };
   }
-  if (zero === ZERO_PENDING || (zeroPage !== undefined && resolvedZeroFacts === undefined)) {
-    return { data: undefined, error: null, isPending: true, isPlaceholderData: false, source: undefined, next: null, facts: undefined, truncated: false };
+  if (zero === ZERO_PENDING) {
+    return { data: undefined, error: null, isPending: true, isPlaceholderData: false, source: undefined,
+      next: null, facts: undefined, truncated: false };
   }
-  if (revocationGate.maskCachedData) {
-    return {
-      ...rest, data: undefined, error: restError, source: "rest" as const, next: undefined,
-      facts: undefined, truncated: false,
-    };
-  }
+  const incomplete = !derived && visibleRestData !== undefined && restFacts === undefined;
   return {
-    ...rest, error: restError, source: "rest" as const, next: undefined, facts: restFacts,
-    truncated: legacy.data?.truncated ?? false,
+    ...rest, data: incomplete ? undefined : visibleRestData,
+    error: incomplete ? new Error("Canonical task page facts are unavailable") : derived ? legacy.error ?? rest.error : rest.error,
+    source: "rest" as const, next: undefined, facts: incomplete ? undefined : restFacts,
+    truncated: derived ? legacy.data?.truncated ?? false : false,
   };
 }
 
@@ -233,35 +199,6 @@ function useBenchmarkTaskNames(
       datasetApi.fetchBenchmarkTaskNames(datasetId, signal),
     enabled,
     staleTime: 5 * 60_000,
-  });
-}
-
-
-/** Keep one page's fact map unchanged for an unchanged response. */
-const pageCountFacts = (rows: readonly datasetApi.BenchmarkTaskCount[]) => new Map(rows.map((row) => [row.taskId, row] as const));
-
-/** An empty page has no per-task facts. */
-const EMPTY_PAGE_FACTS: ReadonlyMap<string, datasetApi.BenchmarkTaskCount> = new Map();
-
-/** One page's per-task counts and readiness facts; one batched REST read, never one per task. */
-export function useBenchmarkTaskPageCounts(
-  devUserId: string,
-  datasetId: string,
-  taskIds: readonly string[],
-  enabled: boolean,
-  live = false,
-) {
-  const ids = useMemo(() => [...taskIds].sort(), [taskIds]);
-  const keyIds = ids.join(",");
-  const queryKey = useMemo(() => ["benchmark-task-counts", devUserId, datasetId, keyIds] as const, [devUserId, datasetId, keyIds]);
-  useLiveSubjects([enabled && live && liveSubject.userRuns(devUserId)], queryKey);
-  return useQuery({
-    queryKey,
-    queryFn: ({ signal }) => datasetApi.fetchBenchmarkTaskCounts(datasetId, ids, signal),
-    select: pageCountFacts,
-    enabled: enabled && ids.length > 0,
-    retry: false,
-    staleTime: 30_000,
   });
 }
 

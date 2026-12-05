@@ -4489,7 +4489,11 @@ signed-in account could, for admins too.
 and graded-trial counts from the stored rows. The benchmark members list, dataset reads and
 catalog search call it through `run_visibility.graded_counts`, which imports it where it runs
 (`run_list_rows` reaches those reads, so a module-level import is circular), and get the same
-figures the live statement gives each reader.
+figures the live statement gives each reader. The canonical Tasks fallback opts into
+`GET /tasks?dataset_id=…&include_member_counts=true` (STA-409): the route counts only the
+filtered visible page once and attaches `member_counts` to its task reads, with explicit zeros.
+Without the flag it does not count; the flag without a dataset ID is refused. The existing
+canonical POST remains available to API callers, not the web page.
 `calculate_runs` writes two columns on each row: `counted_trials`, the run's authoritative
 trials that `counted_trial` accepts, and `counted_trials_open`, those among them that every
 reader of the run reads. A trial is

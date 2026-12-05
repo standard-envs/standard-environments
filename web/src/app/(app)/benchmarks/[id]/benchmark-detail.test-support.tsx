@@ -100,6 +100,8 @@ export function task(index: number, org = "apex-agents"): CorpusTask {
     appSlugs: ["sheets"],
     createdAt: "2026-08-21T12:00:00Z",
     provenance: "benchmark_reference",
+    memberCounts: { runCount: 0, gradedTrialCount: 0 },
+    runReadiness: { runnable: true, admission: "accepted", reason: null },
   };
 }
 

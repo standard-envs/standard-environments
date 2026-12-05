@@ -901,7 +901,8 @@ it("composes a canonical member page from the count and the keyset window", asyn
     const page = useZeroCanonicalMemberPage({ datasetId: "11111111-1111-4111-8111-111111111111", limit: 2 }, true);
     return <span data-testid="members">{JSON.stringify(page)}</span>;
   }
-  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  const view = render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  const origin = { version: 1, latest_version: 2, can_update: false };
   await waitFor(() => expect(sync.listeners).toHaveLength(2));
   act(() => sync.listeners[0](2, "complete"));
   act(() => sync.listeners[1]([
@@ -909,6 +910,9 @@ it("composes a canonical member page from the count and the keyset window", asyn
       ordinal: 0, taskId: "a", signedInRunCount: 2, signedInGradedTrialCount: 4,
       runReadiness: { runnable: true, admission: "accepted", reason: null },
       viewerCounts: new Set([{ key: "user:u1", runCount: 3, gradedTrialCount: 5 }]),
+      forkFacts: { ready: true, sourceBenchmark: null, viewerOrigins: new Set([
+        { viewerId: "alice", origin },
+      ]) },
     },
     { ordinal: 1, taskId: "b", signedInRunCount: 0, signedInGradedTrialCount: 0, runReadiness: { runnable: true, admission: "accepted", reason: null }, viewerCounts: [] },
     { ordinal: 2, taskId: "c", signedInRunCount: 0, signedInGradedTrialCount: 0, runReadiness: { runnable: true, admission: "accepted", reason: null }, viewerCounts: [] },
@@ -917,6 +921,11 @@ it("composes a canonical member page from the count and the keyset window", asyn
   expect(screen.getByTestId("members")).toHaveTextContent('"next":1');
   expect(screen.getByTestId("members")).toHaveTextContent('"signedInGradedTrialCount":4');
   expect(screen.getByTestId("members")).toHaveTextContent('"key":"user:u1"');
+  expect(screen.getByTestId("members")).toHaveTextContent('"sourceBenchmark":null');
+  expect(screen.getByTestId("members")).toHaveTextContent('"viewerOrigins":[{"viewerId":"alice","origin":{"version":1,"latest_version":2,"can_update":false}}]');
+  origin.version = 99;
+  view.rerender(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  expect(screen.getByTestId("members")).toHaveTextContent('"origin":{"version":1,');
 });
 
 it("keeps every plugin read's rows through a disconnect, since no live event keeps its REST read current", async () => {

@@ -1,13 +1,10 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
-import { factsCompleteFor, zeroPageFacts } from "./canonical-task-page";
+vi.mock("@/lib/zero-reads", /** Unit facts need no replica connection. */ () => ({
+  isZeroRevoked: vi.fn(), useZeroCanonicalMemberPage: vi.fn(), useZeroReadRevokedAt: vi.fn(),
+}));
 
-it("treats a partial facts map as incomplete", /** A successful response that omits a task is not an answer. */ () => {
-  const fact = { taskId: "a", runCount: 1, gradedTrialCount: 2 };
-  expect(factsCompleteFor(["a"], new Map([["a", fact]]))).toBe(true);
-  expect(factsCompleteFor(["a", "b"], new Map([["a", fact]]))).toBe(false);
-  expect(factsCompleteFor(["a"], undefined)).toBe(false);
-});
+import { zeroPageFacts } from "./canonical-task-page";
 
 it("resolves stored Zero facts in user, evidence, baseline order", /** Prefer `user:<id>` over `audience:evidence` over signed-in baseline, returning undefined when fields are incomplete. */ () => {
   const base = {
@@ -33,4 +30,33 @@ it("resolves stored Zero facts in user, evidence, baseline order", /** Prefer `u
   expect(zeroPageFacts("alice", [{ ...base, signedInRunCount: undefined }])).toBeUndefined();
   expect(zeroPageFacts("alice", [{ ...base, signedInGradedTrialCount: undefined }])).toBeUndefined();
   expect(zeroPageFacts("alice", [{ ...base, forkedFromDigest: "sha256:parent" }])).toBeUndefined();
+});
+
+
+it("uses the ready viewer fork fact, preserving snake-case origin and explicit null", /** Stored lineage facts include permission-sensitive update state. */ () => {
+  const base = {
+    datasetId: "d", ordinal: 0, taskId: "fork", taskDigest: "dig", org: "o", name: "n", title: "T",
+    tags: [], appSlugs: [], visibility: "benchmark", provenance: "benchmark_reference",
+    state: "accepted", version: 1, digest: "dig", createdAt: 0, searchText: "n t",
+    signedInRunCount: 2, signedInGradedTrialCount: 3, forkedFromDigest: "parent",
+    runReadiness: { runnable: false, admission: "blocked", reason: "image" },
+  };
+  const fact = {
+    ready: true, sourceBenchmark: "acme/source", viewerOrigins: [
+      { viewerId: "bob", origin: { version: 9, latest_version: 10, can_update: true } },
+      { viewerId: "alice", origin: { version: 1, latest_version: 3, can_update: false } },
+    ],
+  };
+  expect(zeroPageFacts("alice", [{ ...base, forkFacts: fact }])?.get("fork")).toMatchObject({
+    sourceBenchmark: "acme/source", forkOrigin: { version: 1, latestVersion: 3, canUpdate: false },
+    runCount: 2, gradedTrialCount: 3, runReadiness: base.runReadiness,
+  });
+  expect(zeroPageFacts("alice", [{ ...base, forkFacts: {
+    ready: true, sourceBenchmark: null, viewerOrigins: [{ viewerId: "alice", origin: null }],
+  } }])?.get("fork")).toMatchObject({ sourceBenchmark: null, forkOrigin: null });
+  for (const forkFacts of [undefined, null, { ...fact, ready: false }, { ...fact, sourceBenchmark: undefined },
+    { ...fact, viewerOrigins: [] }, { ...fact, viewerOrigins: [{ viewerId: "bob", origin: null }] },
+    { ...fact, viewerOrigins: [{ viewerId: "alice" }] }]) {
+    expect(zeroPageFacts("alice", [{ ...base, forkFacts }])).toBeUndefined();
+  }
 });
