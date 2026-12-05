@@ -525,7 +525,8 @@ Invalid local verifier evidence also blocks a synthetic zero when it prevented
 reading the grader sidecars. A counted error preserves a successful grade
 recorded on its step.
 Ingest uses `zero_reward_view` to write `reward: 0.0` and
-keeps the raw Harbor result. Only `_ge_timeout_zero` enters the timeout counts. The
+keeps the raw Harbor result. A mix of timeout and another budget-exhaustion error
+uses `_ge_budget_zero`; only timeout-only zeros enter the timeout counts. The
 worker's `_promote_graded_agent_errors` accepts either zero marker for a `harbor_run`
 with full inventory and a counted trial, provided some attempt succeeded
 (`jobs_with_every_attempt_failed`). A verifier that never started, a NOT SCORED
