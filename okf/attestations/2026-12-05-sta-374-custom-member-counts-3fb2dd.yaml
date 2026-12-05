@@ -1,0 +1,63 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-374-custom-member-counts"
+  at: "2026-12-05T03:38:54.889240Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through dependencies only. Searched each note for task_run_keys, TaskRunKey, custom_benchmark_task_members, bench_edit, runnable_to, tasks/counts, canonical_task_counts, user_permission_keys and the two table modules: matches are source-list lines and older attestation text, and runnable_to keeps its behavior (edits_through_shares names the same contributor-or-operator check). The notes' other passages were not read."
+  details: "STA-374 A1 adds TaskRunKey (tables/tasks.py, exported from tables/__init__.py), stored counts and readiness on custom member rows and a bench_edit: account key; none of these notes describes them."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-374-custom-member-counts"
+  at: "2026-12-05T03:38:54.889240Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through dependencies only. Searched each note for task_run_keys, TaskRunKey, custom_benchmark_task_members, bench_edit, runnable_to, tasks/counts, canonical_task_counts, user_permission_keys and the two table modules: matches are source-list lines and older attestation text, and runnable_to keeps its behavior (edits_through_shares names the same contributor-or-operator check). The notes' other passages were not read."
+  details: "STA-374 A1 adds TaskRunKey (tables/tasks.py, exported from tables/__init__.py), stored counts and readiness on custom member rows and a bench_edit: account key; none of these notes describes them."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-374-custom-member-counts"
+  at: "2026-12-05T03:38:54.889240Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through dependencies only. Searched each note for task_run_keys, TaskRunKey, custom_benchmark_task_members, bench_edit, runnable_to, tasks/counts, canonical_task_counts, user_permission_keys and the two table modules: matches are source-list lines and older attestation text, and runnable_to keeps its behavior (edits_through_shares names the same contributor-or-operator check). The notes' other passages were not read."
+  details: "STA-374 A1 adds TaskRunKey (tables/tasks.py, exported from tables/__init__.py), stored counts and readiness on custom member rows and a bench_edit: account key; none of these notes describes them."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-374-custom-member-counts"
+  at: "2026-12-05T03:38:54.889240Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through dependencies only. Searched each note for task_run_keys, TaskRunKey, custom_benchmark_task_members, bench_edit, runnable_to, tasks/counts, canonical_task_counts, user_permission_keys and the two table modules: matches are source-list lines and older attestation text, and runnable_to keeps its behavior (edits_through_shares names the same contributor-or-operator check). The notes' other passages were not read."
+  details: "STA-374 A1 adds TaskRunKey (tables/tasks.py, exported from tables/__init__.py), stored counts and readiness on custom member rows and a bench_edit: account key; none of these notes describes them."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-374-custom-member-counts"
+  at: "2026-12-05T03:38:54.889240Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through dependencies only. Searched each note for task_run_keys, TaskRunKey, custom_benchmark_task_members, bench_edit, runnable_to, tasks/counts, canonical_task_counts, user_permission_keys and the two table modules: matches are source-list lines and older attestation text, and runnable_to keeps its behavior (edits_through_shares names the same contributor-or-operator check). The notes' other passages were not read."
+  details: "STA-374 A1 adds TaskRunKey (tables/tasks.py, exported from tables/__init__.py), stored counts and readiness on custom member rows and a bench_edit: account key; none of these notes describes them."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-374-custom-member-counts"
+  at: "2026-12-05T03:38:54.889240Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through dependencies only. Searched each note for task_run_keys, TaskRunKey, custom_benchmark_task_members, bench_edit, runnable_to, tasks/counts, canonical_task_counts, user_permission_keys and the two table modules: matches are source-list lines and older attestation text, and runnable_to keeps its behavior (edits_through_shares names the same contributor-or-operator check). The notes' other passages were not read."
+  details: "STA-374 A1 adds TaskRunKey (tables/tasks.py, exported from tables/__init__.py), stored counts and readiness on custom member rows and a bench_edit: account key; none of these notes describes them."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-374-custom-member-counts"
+  at: "2026-12-05T03:39:58.296434Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through custom-benchmarks.md only. Searched each note for task_run_keys, bench_edit, custom_benchmark_task_members, tasks/counts, users.permissions and bench_owner:. analyze-board.md's Delivery through Zero passage reads board keys from users.permissions, and no board key is a bench_edit: key, so it holds; benchmark-builder.md and the randombench README have no match. Other passages were not read."
+  details: "STA-374 A1 adds a bench_edit: key to a contributor's stored list for each Edit grant and stores counts, readiness and run keys for custom members."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-374-custom-member-counts"
+  at: "2026-12-05T03:39:58.296434Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through custom-benchmarks.md only. Searched each note for task_run_keys, bench_edit, custom_benchmark_task_members, tasks/counts, users.permissions and bench_owner:. analyze-board.md's Delivery through Zero passage reads board keys from users.permissions, and no board key is a bench_edit: key, so it holds; benchmark-builder.md and the randombench README have no match. Other passages were not read."
+  details: "STA-374 A1 adds a bench_edit: key to a contributor's stored list for each Edit grant and stores counts, readiness and run keys for custom members."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/sta-374-custom-member-counts"
+  at: "2026-12-05T03:39:58.296434Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through custom-benchmarks.md only. Searched each note for task_run_keys, bench_edit, custom_benchmark_task_members, tasks/counts, users.permissions and bench_owner:. analyze-board.md's Delivery through Zero passage reads board keys from users.permissions, and no board key is a bench_edit: key, so it holds; benchmark-builder.md and the randombench README have no match. Other passages were not read."
+  details: "STA-374 A1 adds a bench_edit: key to a contributor's stored list for each Edit grant and stores counts, readiness and run keys for custom members."
