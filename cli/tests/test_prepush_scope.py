@@ -1157,30 +1157,13 @@ def test_static_import_candidates_do_not_attest_runtime_execution(
     assert gate.touched_surfaces([source]) == ([reader], False, [])
 
 
-def _unlinked_source_repo(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    source: str = "services/api/src/ge_api/unlinked.py",
-    text: str = "def value():\n    return 1\n",
-    link: str = "",
-) -> str:
-    """A repo with a source no test links to, beside guards that always run."""
-    _mapped_repo(tmp_path, monkeypatch)
-    _commit(
-        tmp_path,
-        {
-            source: text,
-            "services/api/tests/test_r4b_trust_ingest_boundary.py": (
-                "def test_boundary(): pass\n"
-            ),
-            "services/api/tests/test_row_lock_strength.py": "def test_locks(): pass\n",
-        },
-    )
-    files = {"services/api/tests/test_newer_unrelated.py": "def test_newer(): pass\n"}
-    if link:
-        files["services/api/tests/test_source_link.py"] = link
-    _commit(tmp_path, files)
-    return source
+#: Files beside a source no test links to: guards a source change always runs.
+SOURCE_GUARDS = {
+    "services/api/tests/test_r4b_trust_ingest_boundary.py": (
+        "def test_boundary(): pass\n"
+    ),
+    "services/api/tests/test_row_lock_strength.py": "def test_locks(): pass\n",
+}
 
 
 def test_unlinked_mapped_source_refuses_despite_guards(
@@ -1188,21 +1171,15 @@ def test_unlinked_mapped_source_refuses_despite_guards(
 ) -> None:
     """Generic guards do not establish a source dependency."""
     source = "services/api/src/ge_api/unlinked.py"
-    guards = {
-        "services/api/tests/test_r4b_trust_ingest_boundary.py": (
-            "def test_boundary(): pass\n"
-        ),
-        "services/api/tests/test_row_lock_strength.py": "def test_locks(): pass\n",
-    }
     files = {
         source: "def value():\n    return 1\n",
-        **guards,
+        **SOURCE_GUARDS,
         "services/api/tests/test_newer_unrelated.py": "def test_newer(): pass\n",
     }
     _fixture(monkeypatch, tmp_path, files)
     _no_pick(monkeypatch)
     roots, web, unknown = gate.touched_surfaces([source])
-    assert roots == list(guards)
+    assert roots == list(SOURCE_GUARDS)
     assert web is False
     assert unknown == [source]
     commands: list[list[str]] = []
@@ -1227,21 +1204,15 @@ def test_actual_source_link_repairs_selection(
 ) -> None:
     """Importing or reading the source repairs its link."""
     source = "services/api/src/ge_api/unlinked.py"
-    guards = {
-        "services/api/tests/test_r4b_trust_ingest_boundary.py": (
-            "def test_boundary(): pass\n"
-        ),
-        "services/api/tests/test_row_lock_strength.py": "def test_locks(): pass\n",
-    }
     files = {
         source: "def value():\n    return 1\n",
-        **guards,
+        **SOURCE_GUARDS,
         "services/api/tests/test_newer_unrelated.py": "def test_newer(): pass\n",
         "services/api/tests/test_source_link.py": link,
     }
     _fixture(monkeypatch, tmp_path, files)
     roots, web, unknown = gate.touched_surfaces([source])
-    assert set(roots) == {*guards, "services/api/tests/test_source_link.py"}
+    assert set(roots) == {*SOURCE_GUARDS, "services/api/tests/test_source_link.py"}
     assert web is False
     assert unknown == []
 
@@ -1396,8 +1367,9 @@ def test_all_package_initializers_require_test_links(
     assert gate.touched_surfaces([source])[2] == [source]
 
 
+@pytest.mark.parametrize("base", [None, "base"])
 def test_deleted_package_marker_still_requires_test_links(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base: str | None
 ) -> None:
     """A missing initializer cannot be classified as an empty package marker."""
     source = "services/api/src/ge_api/unlinked/__init__.py"
@@ -1405,34 +1377,43 @@ def test_deleted_package_marker_still_requires_test_links(
     before = subprocess.run
 
     def naming(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
-        """Find a name no import carries, as Git's search does for `__init__.py`."""
+        """Find a name as Git's search does for `__init__.py`, and show its needle."""
         if "grep" not in argv:
             return before(argv, **kwargs)
-        return subprocess.CompletedProcess(argv, 0, b"", b"")
+        needles = [
+            argv[index + 1] for index, arg in enumerate(argv[:-1]) if arg == "-e"
+        ]
+        assert "__init__.py" in needles and "ge_api.unlinked" in needles
+        return subprocess.CompletedProcess(argv, 0, b"pkg/__init__.py\n", b"")
 
     monkeypatch.setattr(gate.subprocess, "run", naming)
     changes = (("D", source),)
-    assert gate.touched_surfaces([source], changes=changes, base="base")[2] == [source]
+    faces = gate.touched_surfaces([source], changes=changes, base=base)
+    assert faces[2] == [source]
 
 
 def test_new_empty_initializer_after_recording_requires_test_links(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Adding an empty initializer can change namespace-package import resolution."""
-    _unlinked_source_repo(tmp_path, monkeypatch)
     source = "services/api/src/ge_api/new_package/__init__.py"
-    _commit(tmp_path, {source: ""})
+    files = {
+        source: "",
+        "services/api/tests/test_newer_unrelated.py": "def test_newer(): pass\n",
+    }
+    _fixture(monkeypatch, tmp_path, files)
     assert gate.touched_surfaces([source])[2] == [source]
 
 
+@pytest.mark.parametrize("base", [None, "base"])
 def test_initializer_cleared_after_recording_requires_test_links(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base: str | None
 ) -> None:
     """An empty current initializer can have removed meaningful package behavior."""
     source = "services/api/src/ge_api/unlinked/__init__.py"
     files = {source: ""}
     _fixture(monkeypatch, tmp_path, files, before={source: "VALUE = 1\n"})
-    assert gate.touched_surfaces([source], base="base")[2] == [source]
+    assert gate.touched_surfaces([source], base=base)[2] == [source]
 
 
 #: A test that loads its module by name, as `test_task_scaffold.py` does.
@@ -2519,16 +2500,16 @@ def test_a_plugin_script_runs_the_plugin_suite_that_can_run() -> None:
     assert unknown == []
 
 
-def test_plugin_code_with_only_a_conftest_suite_fails_closed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("suite", ["conftest", "absent"])
+def test_plugin_code_with_no_runnable_suite_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suite: str
 ) -> None:
-    """A plugin's script is code: a folder of helpers is no suite to run it, so the push
-    is refused rather than admitted with nothing selected."""
+    """A plugin's script is code: a folder of helpers, or none, is no suite to run it,
+    so the push is refused rather than admitted with nothing selected."""
     path = "packages/plugins/no-suite-card/hooks/run.sh"
-    files = {
-        path: "#!/bin/sh\n",
-        "packages/plugins/no-suite-card/tests/conftest.py": "",
-    }
+    files: dict[str, str] = {path: "#!/bin/sh\n"}
+    if suite == "conftest":
+        files["packages/plugins/no-suite-card/tests/conftest.py"] = ""
     _fixture(monkeypatch, tmp_path, files)
     _no_pick(monkeypatch)
     _, _, unknown = gate.touched_surfaces([path])
