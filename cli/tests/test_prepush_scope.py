@@ -2549,14 +2549,18 @@ def test_a_fixture_in_a_folder_ci_does_not_run_selects_the_tests_that_name_it() 
     assert unknown == []
 
 
-def test_an_unowned_fixture_in_an_unregistered_folder_fails_closed() -> None:
+def test_an_unowned_fixture_in_an_unregistered_folder_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A fixture under a folder named `tests` that no registered root holds has no
     suite, so the gate refuses it instead of passing with nothing selected."""
-    for name in ("fixture.json", "fixture.md"):
-        parts = ("services", "api", "src", "tests", name)
-        _, _, unknown = gate.touched_surfaces(["/".join(parts)])
+    paths = [f"services/api/src/tests/fixture.{suffix}" for suffix in ("json", "md")]
+    _fixture(monkeypatch, tmp_path, {path: "{}\n" for path in paths})
+    _no_pick(monkeypatch)
+    for path in paths:
+        _, _, unknown = gate.touched_surfaces([path])
 
-        assert unknown == ["/".join(parts)]
+        assert unknown == [path]
 
 
 def test_a_plugin_manifest_selects_its_own_suite() -> None:
