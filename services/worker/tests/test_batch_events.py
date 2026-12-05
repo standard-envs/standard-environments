@@ -535,13 +535,14 @@ def _call_record_notice(*, ack_id: str = "ack-call", **fields: str | None) -> Re
     return Received(ack_id, attributes, data)
 
 
-async def test_a_notice_with_an_unusable_size_is_refused_and_the_batch_acks() -> None:
-    """`²` is a digit but not decimal: refuse that notice, commit the valid one."""
+async def test_a_notice_with_an_unusable_size_keeps_its_row_with_no_size() -> None:
+    """`²` is not decimal: keep the notice, store no size, ack the batch."""
     good = _call_record_notice(ack_id="good")
     resource = json.loads(good.data)
     resource["size"] = "²"
     bad = Received("bad", dict(good.attributes), json.dumps(resource).encode())
-    assert call_record_notice(bad) is None
+    notice = call_record_notice(bad)
+    assert notice is not None and notice.size_bytes is None
 
     session = Mock()
     session.commit = AsyncMock()
@@ -553,6 +554,7 @@ async def test_a_notice_with_an_unusable_size_is_refused_and_the_batch_acks() ->
     route = Route("gateway-calls", call_record_notice, (), store=store)
     await consumer.handle(route, subscription, [bad, good])
     store.assert_awaited_once()
+    assert len(store.await_args.args[1]) == 2
     assert subscription.acked == ["bad", "good"]
     assert subscription.nacked == []
 

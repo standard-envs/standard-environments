@@ -218,10 +218,6 @@ def call_record_notice(message: Received) -> CallRecordNotice | None:
     ):
         return None
     size = str(resource.get("size", ""))
-    if size and not size.isdecimal():
-        # `isdigit` accepts `²`, which int() refuses; a notice with no decimal size is
-        # malformed, and refusing it keeps the rest of the batch committable.
-        return None
     # Redelivery repeats the same payload, so an unusable time is stored empty and the
     # row's insert queues the backfill that reads it from the object. Review (#3191),
     # shown invalid: tests use no database (Tests rule 9); the insert's SQL test covers
@@ -238,7 +234,7 @@ def call_record_notice(message: Received) -> CallRecordNotice | None:
     return CallRecordNotice(
         name,
         tuple(sorted((str(k), str(v)) for k, v in fields.items())),
-        int(size) if size else None,
+        int(size) if size.isdecimal() else None,
         created,
     )
 
