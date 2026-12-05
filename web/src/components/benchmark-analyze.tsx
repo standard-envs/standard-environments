@@ -2,7 +2,7 @@
 
 import { hashKey, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
-import { isQueryAccessRefused, isQueryScopeAccessRefused, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
+import { isQueryAccessRefused, isQueryScopeAccessRefused, maskRefusedQueryResult, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -757,8 +757,10 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
         .findLast(/** Select latest non-refused cached report with data. */ (entry) => entry.state.data !== undefined && !isQueryAccessRefused(entry))?.state.data as ComparisonReport | undefined;
     },
   });
-  const reports = useQueries({ queries: chosen.map(reportQuery) });
-  const selectionReports = useQueries({ queries: (analyzeRows ? available : []).map(reportQuery) });
+  const chosenQueries = chosen.map(reportQuery);
+  const selectionQueries = (analyzeRows ? available : []).map(reportQuery);
+  const reports = useQueries({ queries: chosenQueries }).map(/** Mask refused report data on same-key refetch. */ (r, i) => maskRefusedQueryResult(client, chosenQueries[i].queryKey, r));
+  const selectionReports = useQueries({ queries: selectionQueries }).map(/** Mask refused selection report data on same-key refetch. */ (r, i) => maskRefusedQueryResult(client, selectionQueries[i].queryKey, r));
   // A queued report re-reads when its analysis is filed; that write notifies its `analysis:` subject.
   useLiveSubjects([...reports, ...selectionReports].map((result) => result.data?.newest?.status === "queued"
     && liveSubject.analysis(result.data.newest.analysisId)), ["analyze-metrics", identity.userId]);

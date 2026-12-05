@@ -158,9 +158,10 @@ const refusal = (error: unknown) => [401, 403, 404].includes(failedStatus(error)
 
 /** The key every read of one board starts with. */
 const boardKey = (userId: string, source: BoardSource) => [...analyzeBoardKey(userId, source.id), ...boardSourceKey(source)];
-/** Return true when *candidate* belongs to *board*'s status or REST query prefix. */
+/** Return true when *candidate* belongs to *board*'s status or REST query prefix (excluding auxiliary keys). */
 const matchesBoardKey = (board: readonly unknown[], candidate: readonly unknown[], isStatus: boolean) =>
   candidate.slice(0, board.length).every(/** Match board prefix segment. */ (part, i) => part === board[i]) &&
+  candidate[board.length] !== "new-trials" &&
   candidate.includes("status") === isStatus;
 /** Keep the same board's previous read drawn while a newer one arrives, unless it or its scope was refused. */
 const keepSameBoard = (queryClient: QueryClient, board: readonly unknown[], isStatus: boolean) => <T,>(
@@ -268,7 +269,11 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const queryCache = queryClient.getQueryCache();
   const statusRefused = isQueryAccessRefused(queryCache.find({ queryKey: statusKey, exact: true }));
   const restRefused = isQueryAccessRefused(queryCache.find({ queryKey: restKey, exact: true }));
-  const boardScopeRefused = useQueryScopeAccessRefused(board);
+  const boardScopeRefused = useQueryScopeAccessRefused(
+    board,
+    /** Match only status and REST board reads, excluding auxiliary queries like new-trials. */
+    (candidate) => matchesBoardKey(board, candidate, true) || matchesBoardKey(board, candidate, false),
+  );
   const boardRefused = refusal(status.error) || refusal(rest.error) || statusRefused || restRefused || boardScopeRefused;
   const fresh = boardRefused ? undefined : (live ?? rest.data);
   if (boardRefused && kept !== undefined) setKept(undefined);

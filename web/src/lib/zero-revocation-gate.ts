@@ -69,16 +69,17 @@ function recordRefusedUpdateCount(
   errorUpdatedAt = 0,
 ): void {
   const previous = refusedByQuery.get(cachedQuery);
+  const resolvedErrorAt = errorUpdatedAt > 0 ? errorUpdatedAt : Date.now();
   if (
     previous &&
     previous.updateCount === updateCount &&
-    previous.errorUpdatedAt === errorUpdatedAt
+    (errorUpdatedAt > 0 ? previous.errorUpdatedAt === errorUpdatedAt : true)
   ) {
     return;
   }
   refusedByQuery.set(cachedQuery, {
     updateCount,
-    errorUpdatedAt,
+    errorUpdatedAt: resolvedErrorAt,
     seq: ++cacheEventSequence,
   });
 }
@@ -121,7 +122,7 @@ export function observeQueryCacheRefusals(client: QueryClient): () => void {
         recordRefusedUpdateCount(event.query, dataUpdateCount, errorUpdatedAt);
         return;
       }
-      if (status === "success") {
+      if (status === "success" && event.action.type === "success") {
         recordSuccessUpdate(event.query, dataUpdateCount, dataUpdatedAt);
         const recorded = getRefusedUpdateCount(event.query);
         if (recorded !== undefined && dataUpdateCount > recorded) {
@@ -190,15 +191,22 @@ export function isQueryScopeAccessRefused(
       });
   let latestRefusalSeq = 0;
   let latestSuccessSeq = 0;
+  let latestObservedRefusalAt = 0;
+  let latestObservedSuccessAt = 0;
   let latestUnobservedRefusalAt = 0;
   let latestUnobservedSuccessAt = 0;
+  let hasObservedRefusal = false;
   let hasUnobservedRefusal = false;
   for (const query of queries) {
     const recSuccess = successByQuery.get(query);
-    if (recSuccess && recSuccess.seq > latestSuccessSeq) {
-      latestSuccessSeq = recSuccess.seq;
-    }
-    if (
+    if (recSuccess) {
+      if (recSuccess.seq > latestSuccessSeq) {
+        latestSuccessSeq = recSuccess.seq;
+      }
+      if (recSuccess.dataUpdatedAt > latestObservedSuccessAt) {
+        latestObservedSuccessAt = recSuccess.dataUpdatedAt;
+      }
+    } else if (
       query.state.status === "success" &&
       query.state.dataUpdateCount > 0 &&
       query.state.dataUpdatedAt > latestUnobservedSuccessAt
@@ -208,8 +216,12 @@ export function isQueryScopeAccessRefused(
     if (!isQueryAccessRefused(query)) continue;
     const recRefusal = refusedByQuery.get(query);
     if (recRefusal) {
+      hasObservedRefusal = true;
       if (recRefusal.seq > latestRefusalSeq) {
         latestRefusalSeq = recRefusal.seq;
+      }
+      if (recRefusal.errorUpdatedAt > latestObservedRefusalAt) {
+        latestObservedRefusalAt = recRefusal.errorUpdatedAt;
       }
     } else {
       hasUnobservedRefusal = true;
@@ -218,29 +230,60 @@ export function isQueryScopeAccessRefused(
       }
     }
   }
-  if (latestRefusalSeq > 0 && latestRefusalSeq > latestSuccessSeq) {
+  if (!hasObservedRefusal && !hasUnobservedRefusal) {
+    return false;
+  }
+  const latestRefusalAt = Math.max(latestObservedRefusalAt, latestUnobservedRefusalAt);
+  // A strictly newer unobserved authorized success clears the scope; equal timestamps fail closed.
+  if (latestUnobservedSuccessAt > latestRefusalAt) {
+    return false;
+  }
+  if (hasObservedRefusal && latestRefusalSeq > latestSuccessSeq) {
     return true;
   }
-  return hasUnobservedRefusal && latestUnobservedRefusalAt >= latestUnobservedSuccessAt;
+  return (
+    hasUnobservedRefusal &&
+    latestUnobservedRefusalAt >= Math.max(latestObservedSuccessAt, latestUnobservedSuccessAt)
+  );
 }
 
-/** Subscribe to QueryCache updates for *queryKey* so background refusals on sibling keys re-render immediately. */
-export function useQueryScopeAccessRefused(queryKey: QueryKey): boolean {
+/** Mask cached query data in place when *queryKey* currently or persistently holds a 401/403/404 refusal. */
+export function maskRefusedQueryResult<
+  T extends { readonly data: unknown; readonly error: unknown; readonly isPlaceholderData: boolean },
+>(client: QueryClient, queryKey: QueryKey, result: T): T {
+  const cached = client.getQueryCache().find({ queryKey, exact: true });
+  if (!accessFailure(result.error) && !isQueryAccessRefused(cached)) {
+    return result;
+  }
+  return { ...result, data: undefined, isPlaceholderData: false };
+}
+
+/** Subscribe to QueryCache updates for *scopeKey* so background refusals on sibling keys re-render immediately. */
+export function useQueryScopeAccessRefused(
+  scopeKey: QueryKey,
+  predicate?: (candidate: readonly unknown[]) => boolean,
+): boolean {
   const queryClient = useQueryClient();
   useObserveQueryRefusals();
-  const scopeHash = hashKey(queryKey);
+  const scopeHash = hashKey(scopeKey);
   const [, setTick] = useState(0);
-  const refused = isQueryScopeAccessRefused(queryClient, { queryKey });
-  useEffect(/** Re-render when any query under *queryKey* updates its refusal or success state. */ () => {
+  const matches = predicate
+    ? predicate
+    : /** Match queries sharing the *scopeKey* prefix. */ (candidate: readonly unknown[]) =>
+        scopeKey.every(/** Match prefix segment. */ (part, i) => candidate[i] === part);
+  const refused = isQueryScopeAccessRefused(queryClient, { predicate: matches });
+  useEffect(/** Re-render when any query in this scope updates its refusal or authorized-success state. */ () => {
     return queryClient.getQueryCache().subscribe(/** Recompute scope refusal on matching cache updates. */ (event) => {
       if (event.type !== "updated") return;
-      const candidate = event.query.queryKey;
-      if (!queryKey.every(/** Match prefix segment. */ (part, i) => candidate[i] === part)) return;
-      if (accessFailure(event.query.state.error) || event.query.state.status === "success") {
+      if (!matches(event.query.queryKey)) return;
+      const isRefusal = accessFailure(event.query.state.error);
+      const isAuthorizedSuccess =
+        event.query.state.status === "success" && event.action.type === "success";
+      if (isRefusal || isAuthorizedSuccess) {
         setTick(/** Re-render to reflect updated scope refusal state. */ (n) => n + 1);
       }
     });
-    // `scopeHash` tracks `queryKey` by value so inline prefix arrays do not resubscribe every render.
+    // `scopeHash` tracks `scopeKey` by value so inline prefix arrays and predicates do not resubscribe every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queryClient, scopeHash]);
   return refused;

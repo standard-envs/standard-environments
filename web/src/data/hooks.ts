@@ -4,7 +4,7 @@ import { useZeroDataset, useZeroDatasetFacets, useZeroDatasets, useZeroTaskDispl
 import { ZERO_PENDING } from "@/lib/zero-connection";
 
 import { useBenchmarkQuery } from "@/lib/benchmark-query";
-import { isQueryAccessRefused, isQueryScopeAccessRefused, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
+import { isQueryAccessRefused, useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
 
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
 
@@ -522,8 +522,7 @@ export function useOwnTaskRows(
   limit: number,
   filters: { readonly provenance: TaskProvenance; readonly forked?: boolean },
 ) {
-  const queryClient = useQueryClient();
-  useObserveQueryRefusals();
+  const scopeRefused = useQueryScopeAccessRefused(["tasks", devUserId, "rows"]);
   const { provenance, forked } = filters;
   return useQuery({
     queryKey: [
@@ -542,8 +541,7 @@ export function useOwnTaskRows(
       ),
     staleTime: 30_000,
     placeholderData: /** Retain previous page while loading unless the prior query or scope was refused. */ (previous, previousQuery) =>
-      isQueryAccessRefused(previousQuery) ||
-      isQueryScopeAccessRefused(queryClient, { queryKey: ["tasks", devUserId, "rows"] })
+      isQueryAccessRefused(previousQuery) || scopeRefused
         ? undefined
         : previous,
   });
@@ -829,7 +827,6 @@ export function useDatasetLeaderboard(
   allCompleted = false,
 ) {
   const queryClient = useQueryClient();
-  useObserveQueryRefusals();
   const leaderboardKey = [...queryKeys.dataset(datasetId, devUserId), "leaderboard"];
   const completedKey = [...leaderboardKey, allCompleted ? "snapshot" : query];
   // Each dataset wake invalidates these reads through the shared query client (okf/architectures/live-events.md).
@@ -849,6 +846,7 @@ export function useDatasetLeaderboard(
     refetchOnWindowFocus: false,
   });
   const progressPage = [...leaderboardKey, "progress", query.incompleteOffset ?? 0, query.missingLimit ?? 20, query.missingOffset ?? 0];
+  const progressScopeRefused = useQueryScopeAccessRefused(progressPage);
   const progressKey = [...progressPage, query.heldRound ?? null];
   const progress = useBenchmarkQuery<datasetApi.DatasetLeaderboardPage | null>({
     queryKey: progressKey,
@@ -859,7 +857,7 @@ export function useDatasetLeaderboard(
     placeholderData: /** Keep same progress page while loading unless the prior query or scope was refused. */ (previous, previousQuery) =>
       JSON.stringify(previousQuery?.queryKey.slice(0, -1)) === JSON.stringify(progressPage) &&
       !isQueryAccessRefused(previousQuery) &&
-      !isQueryScopeAccessRefused(queryClient, { queryKey: progressPage })
+      !progressScopeRefused
         ? previous
         : undefined,
     queryFn: async ({ signal }) => {

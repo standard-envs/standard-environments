@@ -4,7 +4,7 @@ import { partialMatchKey, useQueryClient } from "@tanstack/react-query";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
-import { isQueryAccessRefused, isQueryScopeAccessRefused, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
+import { isQueryAccessRefused, isQueryScopeAccessRefused, maskRefusedQueryResult, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 import { CustomBenchmarkEditReset } from "@/lib/custom-benchmark-edit-reset";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { leaderboardPageKey } from "@/lib/comparison-query-keys";
@@ -259,7 +259,8 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   useLiveSubjects([
     restEnabled && (revision === null ? !live.row : !!restQuery.data?.building) && liveSubject.leaderboard(benchmarkId),
   ], restKey);
-  const result = pageReadResult(restQuery, needsFullPage ? undefined : live.page, freshAfter, live.updatedAt);
+  const maskedRest = maskRefusedQueryResult(queryClient, restKey, restQuery);
+  const result = pageReadResult(maskedRest, needsFullPage || maskedRest !== restQuery ? undefined : live.page, freshAfter, live.updatedAt);
   const query = summaryRefusal ? {
     ...result, data: undefined, error: summaryRefusal, status: "error", isError: true,
     isPending: false, isSuccess: false, isPlaceholderData: false, isLoadingError: true, isRefetchError: false,

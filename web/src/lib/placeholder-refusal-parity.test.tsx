@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { AnalyzeBoard } from "@/components/analyze-board/analyze-board";
@@ -13,6 +13,7 @@ import { analyzeReportKey } from "@/lib/comparison-query-keys";
 import {
   isQueryAccessRefused,
   isQueryScopeAccessRefused,
+  maskRefusedQueryResult,
   observeQueryCacheRefusals,
   useZeroRevocationReset,
 } from "@/lib/zero-revocation-gate";
@@ -183,15 +184,24 @@ it("joins a superseding sweep when an older sweep rejects and handles latest-swe
     expect(screen.getByTestId("rej-y")).toHaveTextContent("y:false");
   });
 
-  // A latest-boundary sweep that rejects stays safely closed without an unhandled rejection.
+  // A latest-boundary sweep that rejects stays safely closed after rejection settles.
   const latestScope = {
     scopeKey: ["reject-latest", "alice", "bench-1"] as const,
     match: /** Match keys under the latest-rejection scope. */ (key: readonly unknown[]) =>
       key[0] === "reject-latest",
   };
-  vi.spyOn(client, "cancelQueries").mockRejectedValueOnce(new Error("latest cancel failed"));
+  let rejectLatestCancel!: (err: Error) => void;
+  const cancelSpy = vi.spyOn(client, "cancelQueries").mockImplementationOnce(
+    /** Defer latest-sweep rejection so we explicitly assert post-settlement state. */
+    () =>
+      new Promise<void>((_resolve, reject) => {
+        rejectLatestCancel = reject;
+      }),
+  );
+  let latestRenders = 0;
   /** Render a single hook whose latest sweep rejects. */
   function LatestHook() {
+    latestRenders += 1;
     const resetting = useZeroRevocationReset(["reject-latest", "p1"], 3000, latestScope);
     return <span data-testid="rej-latest">{`latest:${resetting}`}</span>;
   }
@@ -200,9 +210,16 @@ it("joins a superseding sweep when an older sweep rejects and handles latest-swe
       <LatestHook />
     </QueryClientProvider>,
   );
-  await waitFor(/** Wait for the rejected latest sweep to settle while staying closed. */ () =>
-    expect(screen.getByTestId("rej-latest")).toHaveTextContent("latest:true"),
-  );
+  await waitFor(/** Wait for latest sweep cancelQueries to be invoked. */ () => expect(cancelSpy).toHaveBeenCalled());
+  const rendersBeforeReject = latestRenders;
+  await act(/** Reject latest sweep and flush the hook's catch/then re-render tick. */ async () => {
+    rejectLatestCancel(new Error("latest cancel failed"));
+    await Promise.resolve();
+  });
+  await waitFor(/** Confirm the post-rejection re-render tick ran while staying closed. */ () => {
+    expect(latestRenders).toBeGreaterThan(rendersBeforeReject);
+    expect(screen.getByTestId("rej-latest")).toHaveTextContent("latest:true");
+  });
 });
 
 it("persists 403 refusals across 503 retries for improvementIssuesQuery via observeQueryCacheRefusals", /** QueryCache refusal tracking stops 403->503 issues from leaking as placeholderData on key change. */ async () => {
@@ -655,4 +672,105 @@ it("suppresses Page A placeholder when uncached Page B is 403-refused before mov
     expect(ownSpy).toHaveBeenCalledTimes(4);
     expect(screen.getByTestId("page")).toHaveTextContent("placeholder:true|first:t-c");
   });
+});
+
+it("does not reopen a refused scope on invalidateQueries, recovers on a newer unobserved success, and masks refused same-key results", /** Invalidation never clears a scope refusal, strictly newer unobserved success does, and maskRefusedQueryResult clears refused data. */ async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const stop = observeQueryCacheRefusals(client);
+  const scopePrefix = ["scope-test", "alice"] as const;
+  const keyA = [...scopePrefix, "a"] as const;
+  const keyB = [...scopePrefix, "b"] as const;
+  const keyC = [...scopePrefix, "c"] as const;
+  client.setQueryData(keyA, { rows: ["a"] });
+  const queryB = client.getQueryCache().build(client, { queryKey: keyB });
+  const refusedAt = Date.now();
+  queryB.setState({
+    status: "error",
+    error: new CustomBenchmarkRequestError("Forbidden", 403),
+    errorUpdatedAt: refusedAt,
+  });
+  expect(isQueryScopeAccessRefused(client, { queryKey: scopePrefix })).toBe(true);
+
+  // Invalidating cached success A without refetching must NOT reopen the refused scope.
+  await client.invalidateQueries({ queryKey: keyA, refetchType: "none" });
+  expect(isQueryScopeAccessRefused(client, { queryKey: scopePrefix })).toBe(true);
+
+  // Masking a same-key refetch result clears retained data on 403 and across a later 503.
+  const queryA = client.getQueryCache().find({ queryKey: keyA, exact: true })!;
+  queryA.setState({ status: "error", error: new CustomBenchmarkRequestError("Forbidden", 403), errorUpdatedAt: refusedAt + 1 });
+  queryA.setState({ status: "error", error: new CustomBenchmarkRequestError("Unavailable", 503), errorUpdatedAt: refusedAt + 2 });
+  const masked = maskRefusedQueryResult(client, keyA, {
+    data: { rows: ["a"] },
+    error: new CustomBenchmarkRequestError("Unavailable", 503),
+    isPlaceholderData: false,
+  });
+  expect(masked.data).toBeUndefined();
+
+  // Stopping the observer and recording a strictly newer unobserved authorized success clears scope refusal.
+  stop();
+  client.setQueryData(keyC, { rows: ["c"] }, { updatedAt: refusedAt + 50 });
+  expect(isQueryScopeAccessRefused(client, { queryKey: scopePrefix })).toBe(false);
+});
+
+it("ignores auxiliary new-trials 403 refusals when gating AnalyzeBoard visibility", /** A 403 on the auxiliary new-trials query must not hide an otherwise authorized AnalyzeBoard. */ async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0, staleTime: 30_000 } } });
+  const source: analyzeBoardApi.BoardSource = { kind: "dataset", id: "ds-4", groupId: "g-1", partitionId: "" };
+  type BoardRead = Awaited<ReturnType<typeof analyzeBoardApi.fetchAnalyzeBoard>>;
+  type BoardStatus = Awaited<ReturnType<typeof analyzeBoardApi.fetchAnalyzeBoardStatus>>;
+  const boardRead: BoardRead = {
+    board_id: "b-4",
+    judge_board_id: null,
+    computed_at: "2026-12-01T00:00:00Z",
+    scores_updating: false,
+    scores_stale: false,
+    board: storedBoard as unknown as BoardRead["board"],
+    judge: null,
+  };
+  const statusSnapshot: BoardStatus = {
+    board_id: "b-4",
+    judge_board_id: null,
+    computed_at: "2026-12-01T00:00:00Z",
+    scores_updating: false,
+    scores_stale: false,
+    regrades: { regraded: 0, graded: 0 },
+    replicated: false,
+    building: false,
+  };
+  vi.spyOn(analyzeBoardApi, "fetchAnalyzeBoardStatus").mockResolvedValue(statusSnapshot);
+  vi.spyOn(analyzeBoardApi, "fetchAnalyzeBoard").mockResolvedValue(boardRead);
+
+  render(
+    <QueryClientProvider client={client}>
+      <AnalyzeBoard
+        source={source}
+        userId="alice"
+        selected={[`row:${storedBoard.configurations[0].id}`]}
+        select={/** No-op selection callback. */ () => {}}
+        limit={10}
+      />
+    </QueryClientProvider>,
+  );
+
+  await waitFor(/** Confirm initial board rendered. */ () =>
+    expect(screen.getByRole("heading", { name: "Outcome and quality" })).toBeTruthy(),
+  );
+
+  // Refuse the auxiliary new-trials query sharing the board prefix.
+  const newTrialsKey = [
+    ...analyzeBoardApi.analyzeBoardKey("alice", source.id),
+    ...analyzeBoardApi.boardSourceKey(source),
+    "new-trials",
+    "2026-12-01T00:00:00Z",
+  ];
+  await act(/** Populate a 403 refusal on the auxiliary new-trials query. */ async () => {
+    const aux = client.getQueryCache().build(client, { queryKey: newTrialsKey });
+    aux.setState({
+      status: "error",
+      error: new datasetApi.DatasetRequestError("Forbidden", 403),
+      errorUpdatedAt: Date.now() + 10,
+    });
+  });
+
+  // Board must stay visible because new-trials is excluded from board status/REST refusal gating.
+  expect(screen.getByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
 });
