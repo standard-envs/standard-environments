@@ -82,3 +82,10 @@
   status: pass
   method: "Re-read the custom-member-counts paragraph against the final read-only measurement: the family-filtered set-based signed-in clause reads 362 families in 38.0/38.4 s and one family in 2.20/1.46 s with identical results. The rest of the note was not re-read."
   details: "STA-408 final after timings."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "pi/sta-408-audience-counts"
+  at: "2026-12-05T09:25:37.981456Z"
+  kind: reread
+  status: pass
+  method: "Re-read the custom-member-counts paragraph against the final read-only measurement: signed_in 362 families 37.4/38.5 s, one family 3.13/2.10 s; evidence 14.0/16.7 s and 0.70/0.65 s; results identical. The remaining gap is named in the PR body. The rest of the note was not re-read."
+  details: "STA-408 final timings, with the remaining gap."
