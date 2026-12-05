@@ -181,6 +181,10 @@ type UploadTarget = z.infer<typeof uploadTargetSchema>;
 
 /** Mirrors `_TARGET_FRESH_SECONDS` in `cli/src/ge_cli/_push.py`: refresh 15-min signed URLs after 10 min. */
 const SIGNED_TARGET_FRESH_MS = 600_000;
+// Matches ge_core.trace_layout.MAX_CODEX_META_LINE_BYTES (2026-12-04, PR #3446).
+const MAX_CODEX_META_LINE_BYTES = 1024 * 1024;
+// 2026-12-05 (PR #3548 CodeRabbit review): a stalled cleanup DELETE held the drop zone busy and hid finalize errors.
+const CANCEL_TIMEOUT_MS = 5_000;
 // Review note (PR 3548), finding shown invalid: web/scripts/rest-inventory.mjs only attributes
 // routes from literal `${API_BASE_URL}/uploads...` templates (rest-inventory.md), so extracting a
 // shared path builder helper would drop all 5 `/uploads` operations from web/rest-inventory.json.
@@ -197,7 +201,7 @@ async function rejectBarePathDependentTrace(files: readonly PickedTraceFile[]): 
     throw new Error("Choose or drop the Antigravity brain folder so its conversation path is preserved.");
   }
   if (!path.endsWith(".jsonl")) return;
-  const head = await file.slice(0, 65536).text();
+  const head = await file.slice(0, MAX_CODEX_META_LINE_BYTES).text();
   for (const rawLine of head.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) continue;
@@ -389,12 +393,19 @@ function openedSessionId(payload: unknown): string | null {
   return typeof sessionId === "string" && sessionId.length > 0 ? sessionId : null;
 }
 
-/** Best-effort cancel of an unfinished upload session so the caller's slot is freed. */
+/** Best-effort cancel of an unfinished upload session with a bounded one-shot deadline. */
 async function cancelUploadSession(sessionId: string): Promise<void> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), CANCEL_TIMEOUT_MS);
   try {
-    await fetch(`${API_BASE_URL}/uploads/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
+    await fetch(`${API_BASE_URL}/uploads/${encodeURIComponent(sessionId)}`, {
+      method: "DELETE",
+      signal: controller.signal,
+    });
   } catch {
     // Cleanup is best-effort; never mask the original upload error.
+  } finally {
+    clearTimeout(timer);
   }
 }
 

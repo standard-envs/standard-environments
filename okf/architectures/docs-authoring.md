@@ -105,8 +105,10 @@ show, that live updates refresh folder groups when a group is uploaded or delete
 group page plays the lead lane or a picked lane. Its upload paragraph (`tasks-agent-traces-upload-p`,
 2026-12-05, STA-284-DROP) documents the upload drop zone's Target folder (owned folders only,
 New folder… / New folder name, blank-name refusal), optional Trace label, Choose trace files /
-Choose trace folder buttons, supported trace layouts, `/uploads` session flow with cancel on
-failure, live status updates, and the plain privacy notice that masking catches known secret
+Choose trace folder buttons, supported trace layouts, credential-filename, token-bearing
+path, and binary/non-UTF-8 refusal, pre-upload masking of known shapes and sensitive keys
+only (not env-value secrets), `/uploads` session flow with best-effort cancel on failure,
+live status updates, and the plain privacy notice that masking catches known secret
 shapes, not every secret or personal detail. It gives the group page's
 loading and no-lanes texts, says what stays under the alert and its Retry when a later read
 fails, and shows a `curl` request that creates a folder with an SE key (2026-12-04, STA-284).

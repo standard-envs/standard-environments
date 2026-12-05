@@ -71,6 +71,14 @@
       "pattern": "\\bgh[pousr]_[A-Za-z0-9]{16,}"
     },
     {
+      "name": "github-fine-grained-token",
+      "pattern": "\\bgithub_pat_[A-Za-z0-9_]{30,}"
+    },
+    {
+      "name": "google-oauth",
+      "pattern": "\\bya29\\.(?=[A-Za-z0-9_-]{20})[a-z_-]*[A-Z0-9][A-Za-z0-9_-]*"
+    },
+    {
       "name": "huggingface-token",
       "pattern": "\\bhf_[A-Za-z0-9]{30,}"
     },

@@ -582,3 +582,122 @@ it("refreshes later sibling targets from the same page even after an earlier tar
     "https://storage.googleapis.com/cas/fresh-2",
   ]);
 });
+
+it("refuses a bare Codex rollout whose session_meta line extends past 64 KiB up to 1 MiB", async () => {
+  const fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+  const largeMeta = JSON.stringify({ type: "session_meta", payload: { id: "t-big", pad: "x".repeat(70_000) } }) + "\n";
+
+  await expect(uploadTraceGroup({
+    folderId: "f-1",
+    files: [{ path: "rollout.jsonl", file: new Blob([largeMeta]) }],
+  })).rejects.toThrow(/Codex sessions folder/);
+
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it("aborts a stalled cleanup DELETE after its deadline so the original finalize error still surfaces", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    let deleteAborted = false;
+    let notifyDeleteStarted!: () => void;
+    const deleteStarted = new Promise<void>((resolve) => {
+      notifyDeleteStarted = resolve;
+    });
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (method === "POST" && url.endsWith("/uploads")) {
+        return Promise.resolve(new Response(JSON.stringify({
+          session_id: "s-hang", expires_at: "2026-12-06T10:00:00Z", file_count: 1, needed_count: 0, needed_bytes: 0,
+        }), { status: 201 }));
+      }
+      if (method === "GET" && url.includes("/uploads/s-hang/targets")) {
+        return Promise.resolve(new Response(JSON.stringify({ items: [], next_start: null }), { status: 200 }));
+      }
+      if (method === "POST" && url.endsWith("/uploads/s-hang/finalize")) {
+        return Promise.resolve(new Response(JSON.stringify({ detail: "finalize failed" }), { status: 500 }));
+      }
+      if (method === "DELETE") {
+        notifyDeleteStarted();
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            deleteAborted = true;
+            reject(new DOMException("aborted", "AbortError"));
+          });
+        });
+      }
+      throw new Error(`Unexpected fetch ${method} ${url}`);
+    }));
+
+    const pending = uploadTraceGroup({
+      folderId: "f-1",
+      files: [{ path: "abc.jsonl", file: new Blob(['{"lead":1}\n']) }],
+    });
+    const outcome = pending.then(
+      () => {
+        throw new Error("expected rejection");
+      },
+      (err: unknown) => err,
+    );
+
+    await deleteStarted;
+    vi.advanceTimersByTime(5_000);
+    const err = await outcome;
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toBe("finalize failed");
+    expect(deleteAborted).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("masks fine-grained GitHub PATs and real Google ya29 access tokens while keeping lowercase ya29 placeholders", async () => {
+  const ghPat = "github_pat_" + "A1b2C3d4E5".repeat(4);
+  const googleToken = "ya29.a0AfB_byC7xQ9kL2mN4pR6";
+  const placeholder = "ya29.not-a-real-antigravity-oauth-token";
+  const raw = new Blob([JSON.stringify({ msg: `${ghPat} ${googleToken} ${placeholder}` }) + "\n"]);
+  let createFile: { size: number } | undefined;
+  let putBytes: Uint8Array | undefined;
+
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    if (method === "POST" && url.endsWith("/uploads")) {
+      const body = JSON.parse(String(init?.body)) as { files: { size: number }[] };
+      createFile = body.files[0];
+      return new Response(JSON.stringify({
+        session_id: "s-extra", expires_at: "2026-12-06T10:00:00Z", file_count: 1, needed_count: 1, needed_bytes: createFile!.size,
+      }), { status: 201 });
+    }
+    if (method === "GET" && url.includes("/uploads/s-extra/targets")) {
+      return new Response(JSON.stringify({
+        items: [{ ordinal: 0, path: "abc.jsonl", size: createFile!.size, protocol: "signed-put", url: "https://storage.googleapis.com/cas/s-extra-0" }],
+        next_start: null,
+      }), { status: 200 });
+    }
+    if (method === "PUT") {
+      const body = init?.body;
+      putBytes = body instanceof Blob
+        ? new Uint8Array(await body.arrayBuffer())
+        : new Uint8Array(await new Response(body as BodyInit).arrayBuffer());
+      return new Response(null, { status: 200 });
+    }
+    if (method === "POST" && url.endsWith("/uploads/s-extra/finalize")) {
+      return new Response(JSON.stringify({
+        group_id: "g-extra", folder_id: "f-1", label: "abc", source: "claude-code",
+        status: "uploaded", failure: null, uploaded_at: "2026-12-05T10:00:00Z", byte_count: createFile!.size, lane_count: 1,
+      }), { status: 201 });
+    }
+    throw new Error(`Unexpected fetch ${method} ${url}`);
+  }));
+
+  await uploadTraceGroup({ folderId: "f-1", files: [{ path: "abc.jsonl", file: raw }] });
+
+  const sentText = new TextDecoder().decode(putBytes);
+  expect(sentText).toContain("«redacted:github-fine-grained-token»");
+  expect(sentText).toContain("«redacted:google-oauth»");
+  expect(sentText).toContain(placeholder);
+  expect(sentText).not.toContain(ghPat);
+  expect(sentText).not.toContain(googleToken);
+});

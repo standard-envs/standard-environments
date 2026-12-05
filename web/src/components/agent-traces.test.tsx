@@ -569,3 +569,78 @@ it("captures all dropped entries synchronously before awaiting filesystem reads"
     ],
   })));
 });
+
+it("reserves busy and disables pickers while walking a dropped directory so a picker cannot race", async () => {
+  launchSwitch(null);
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
+  const upload = vi.spyOn(tracesApi, "uploadTraceGroup").mockResolvedValue(group("uploaded", { group_id: "g-walk", label: "lead" }));
+
+  renderSection();
+  const dropZone = await screen.findByRole("region", { name: "Upload traces" });
+  const lead = new File(['{"lead":1}\n'], "lead.jsonl");
+  const pickerFile = new File(['{"other":1}\n'], "other.jsonl");
+
+  let finishRead: (() => void) | null = null;
+  const dirEntry = {
+    isFile: false,
+    isDirectory: true,
+    fullPath: "/wrap",
+    createReader: () => {
+      let done = false;
+      return {
+        readEntries: (cb: (entries: unknown[]) => void) => {
+          if (done) {
+            cb([]);
+            return;
+          }
+          done = true;
+          finishRead = () => cb([{ isFile: true, isDirectory: false, fullPath: "/wrap/lead.jsonl", file: (fCb: (f: File) => void) => fCb(lead) }]);
+        },
+      };
+    },
+  };
+
+  fireEvent.drop(dropZone, {
+    dataTransfer: {
+      items: [{ kind: "file", webkitGetAsEntry: () => dirEntry, getAsFile: () => null }],
+      files: [],
+    },
+  });
+
+  expect(screen.getByRole("button", { name: "Choose trace files" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Choose trace folder" })).toBeDisabled();
+
+  const fileInput = screen.getByLabelText("Trace files input");
+  fireEvent.change(fileInput, { target: { files: [pickerFile] } });
+  expect(upload).not.toHaveBeenCalled();
+
+  finishRead!();
+  await waitFor(() => expect(upload).toHaveBeenCalledTimes(1));
+  expect(upload).toHaveBeenCalledWith(expect.objectContaining({
+    files: [{ path: "wrap/lead.jsonl", file: lead }],
+  }));
+});
+
+it("validates a blank new folder name before walking a dropped directory", async () => {
+  launchSwitch(null);
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
+  const upload = vi.spyOn(tracesApi, "uploadTraceGroup");
+
+  renderSection();
+  const dropZone = await screen.findByRole("region", { name: "Upload traces" });
+  fireEvent.change(screen.getByLabelText("Target folder"), { target: { value: "__new__" } });
+
+  const createReader = vi.fn();
+  fireEvent.drop(dropZone, {
+    dataTransfer: {
+      items: [{ kind: "file", webkitGetAsEntry: () => ({ isFile: false, isDirectory: true, fullPath: "/wrap", createReader }), getAsFile: () => null }],
+      files: [],
+    },
+  });
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Enter a folder name before uploading.");
+  expect(createReader).not.toHaveBeenCalled();
+  expect(upload).not.toHaveBeenCalled();
+});

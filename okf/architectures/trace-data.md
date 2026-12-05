@@ -221,22 +221,27 @@ wrapper folder when the inner paths begin at a canonical harness root (preservin
 `.system_generated` for Antigravity and delegating full layout checks to `POST /uploads`),
 drops recognized Claude session sidecars (`<session>/tool-results/**` and
 `<session>/subagents/*.meta.json` when `<session>.jsonl` is present),
-refuses bare root Codex, Antigravity, Cursor, or Harbor files so directory-dependent
+refuses bare root Codex, Antigravity, Cursor, or Harbor files (scanning up to the
+server's 1 MiB `MAX_CODEX_META_LINE_BYTES` head) so directory-dependent
 formats are never uploaded as Claude Code, refuses credential filenames (`isSecretFileName`
 from `packages/ge-core/src/ge_core/secret-filename-policy.json`, shared with
 `ge_core.secret_scan.secret_name`, and token-bearing paths under `redactSecrets`) and
-binary or non-UTF-8 files before reading or sending bytes, masks each file sequentially
+binary or non-UTF-8 files before any bytes are sent, masks each file sequentially
 using `redactSecrets` (`web/src/lib/credential-patterns.mjs`, reading the same
-`packages/ge-core/src/ge_core/sensitive-key-policy.json` registry as Python and the CLI)
+`packages/ge-core/src/ge_core/sensitive-key-policy.json` registry as Python and the CLI,
+including `github-fine-grained-token` and `google-oauth`)
 before hashing the masked UTF-8 bytes with Web Crypto SHA-256 and staging those masked
 bytes for upload (browser masking covers known secret shapes and sensitive JSON keys
 only, never local environment-variable secrets or CLI login keys, and the server re-masks
 at conversion), opens a `kind: "trace_group"` upload session, pages `GET /uploads/{id}/targets`,
-refreshes aging `signed-put` targets older than 10 minutes via `start=<ordinal>&limit=1`,
+refreshes aging `signed-put` targets older than 10 minutes via `start=<ordinal>&limit=1`
+(retaining each page's original timestamp for sibling targets),
 sends each verified target (`signed-put` directly to HTTPS storage with `credentials: "omit"`
 and `x-goog-content-length-range: <size>,<size>`, or local `put` to
 `/uploads/{id}/files/{ordinal}`), calls `POST /uploads/{id}/finalize`, and issues
-best-effort `DELETE /uploads/{id}` on any failure to free the session slot.
+best-effort `DELETE /uploads/{id}` with a bounded one-shot deadline on failure only when a
+session ID exists (including 2xx open responses carrying `session_id` whose remaining
+fields fail validation) to free the session slot.
 Browser `signed-put` uploads to GCS are enabled by the CAS bucket CORS rule in
 `infra/control-plane/dev/cas_bucket.tf` (`PUT` from `https://${var.public_web_host}`,
 headers `Content-Type` and `x-goog-content-length-range`, `max_age_seconds = 3600`).
