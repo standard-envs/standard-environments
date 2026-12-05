@@ -148,9 +148,9 @@ def closes(fence: str, line: str) -> bool:
 
 
 def cells(row: str) -> int:
-    """How many cells a table row holds: its unescaped pipes split it, a pipe inside a code span too, and a pipe at
-    either end opens no cell."""
-    parts = re.sub(r"\\.", "x", row.strip()).split("|")
+    """How many cells a table row holds: each pipe splits it except one right after a backslash (cmark-gfm's only cell
+    escape), a pipe inside a code span splits too, and a pipe at either end opens no cell."""
+    parts = re.sub(r"\\\|", "x", row.strip()).split("|")
     return len(parts) - (len(parts) > 1 and not parts[0]) - (len(parts) > 1 and not parts[-1])
 
 
@@ -234,6 +234,8 @@ def refuse_setext(lines: list[str]) -> list[bool]:
                 break
             para, table, header = False, False, 0
         if mark := FENCE.match(rest):
+            # Review note (STA-372): `spent` needs no reset here, since the first line after the fence reads `para` as
+            # False and clears it, and a delimiter on that line starts no table, as the fence set `header` to 0.
             fence, para, table, header = mark.group(1), False, False, 0
             fenced[-1] = True
             continue

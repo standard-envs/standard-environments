@@ -794,6 +794,9 @@ def test_two_rules_in_a_row_are_kept_not_read_as_a_setext_heading():
         ["\\*| B", "--- | ---", "Title", "---"],
         ["> intro", "A | B", "> --- | ---", "> Title", "> ---"],
         ["| a |", "|---|", "||", "Title", "---"],
+        ["\\!|a|", "|---|---|", "Title", "---"],
+        ["x", "::---|---::", "y", "|---|", "Text", "---"],
+        ["x", "|---|---|", "```", "```", "y", "|---|", "Title", "---"],
     ],
 )
 def test_a_rule_under_another_break_a_list_heading_or_a_table_row_is_kept(lines):
@@ -817,11 +820,12 @@ def test_a_heading_rule_cell_less_line_or_indented_code_ends_a_table(opener):
         ["| a |", "|---|---|", "Title", "---"],
         ["| a \\| b |", "|---|---|", "Title", "---"],
         ["| `a|b` |", "|---|", "Title", "---"],
+        ["\\\\|a", "---|---", "Title", "---"],
     ],
 )
 def test_a_delimiter_row_whose_cell_count_differs_from_the_row_above_makes_no_table(lines):
-    """GFM starts a table only where the delimiter row has as many cells as the row above, split at unescaped pipes,
-    so otherwise both lines are paragraph text and the `---` under them makes a Setext heading."""
+    """GFM starts a table only where the delimiter row has as many cells as the row above, split at each pipe not
+    after a backslash, so otherwise both lines are paragraph text and the `---` under them makes a Setext heading."""
     with pytest.raises(ra_common.Fatal, match="'Title' as a Setext heading"):
         ra_plan.demoted(lines)
 
