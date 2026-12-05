@@ -280,7 +280,7 @@ enforces this statically on every file
 under `services/api/migrations/versions/`: outside the dated allowlist
 (`_DATED_MIGRATION_DML_ALLOWLIST`), `while` loops are banned and any top-level DML or
 executing statement (`INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE`, `COPY`, `DO`,
-`CALL`, `CLUSTER`, `VACUUM FULL`, `REFRESH MATERIALIZED`,
+`CALL`, `CLUSTER`, `VACUUM FULL` / `VACUUM (FULL ...)`, `REFRESH MATERIALIZED`,
 `CREATE [MATERIALIZED VIEW | [GLOBAL|LOCAL] [TEMP] TABLE] ... AS SELECT/WITH/VALUES/TABLE`,
 `SELECT ... INTO`, `SELECT <fn>(...)` including behind `WITH` CTEs, `VALUES <fn>(...)`, `ALTER TABLE ... USING`,
 `EXPLAIN ... ANALYZE`, `PREPARE`, `EXECUTE`, `op.bulk_insert`, `executemany`, `copy_expert`,

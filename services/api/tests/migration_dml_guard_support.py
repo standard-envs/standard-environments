@@ -10,12 +10,14 @@ import warnings
 from collections.abc import Iterator
 
 from migration_dml_guard_sql import (
+    LoopAlts,
+    SqlEnv,
     SqlVal,
+    add_sql_vals,
+    eval_sql_expr,
+    flatten_sql_vals,
     has_val_top_level_dml,
-    strip_sql_non_top_level,
 )
-
-SqlEnv = dict[str, SqlVal]
 
 _BOUNDED_COMMENT = re.compile(r"^#\s*bounded:\s*\S", re.IGNORECASE)
 _ALWAYS_BOUNDED_METHODS = frozenset(
@@ -83,176 +85,6 @@ def _call_has_bounded_marker(
         and line_counts[call.lineno] == 1
         and _above_bounded_line(stmt_line, comment_lines, source_lines)
     )
-
-
-def _flatten_sql_vals(vals: list[SqlVal | None]) -> tuple[str, ...] | None:
-    """Flatten resolved SQL strings/tuples or fail closed with None."""
-    out: list[str] = []
-    for val in vals:
-        if val is None:
-            return None
-        if isinstance(val, tuple):
-            out.extend(val)
-        else:
-            out.append(val)
-    return tuple(out)
-
-
-def _eval_sql_str(node: ast.AST, env: SqlEnv) -> str | None:
-    """Resolve an expression to a SQL string, joining balanced tuple items with `;`."""
-    val = _eval_sql_expr(node, env)
-    if isinstance(val, str):
-        return val
-    if isinstance(val, tuple):
-        if any(strip_sql_non_top_level(item) is None for item in val):
-            return None
-        return "\n;\n".join(val)
-    return None
-
-
-def _eval_str_dict(node: ast.Dict, env: SqlEnv) -> dict[str, str] | None:
-    """Evaluate a literal string-keyed dict or fail closed with None."""
-    mapping: dict[str, str] = {}
-    for key_node, val_node in zip(node.keys, node.values, strict=True):
-        if key_node is None:
-            return None
-        key = _eval_sql_str(key_node, env)
-        val = _eval_sql_str(val_node, env)
-        if key is None or val is None:
-            return None
-        mapping[key] = val
-    return mapping
-
-
-def _eval_percent_format(
-    left_node: ast.AST, right_node: ast.AST, env: SqlEnv
-) -> str | None:
-    """Resolve `%` SQL formatting only when template and arguments are static."""
-    template = _eval_sql_str(left_node, env)
-    if template is None:
-        return None
-    if isinstance(right_node, ast.Tuple):
-        parts = [_eval_sql_str(elt, env) for elt in right_node.elts]
-        rhs: str | tuple[str, ...] | dict[str, str] | None = (
-            None
-            if any(p is None for p in parts)
-            else tuple(p for p in parts if p is not None)
-        )
-    elif isinstance(right_node, ast.Dict):
-        rhs = _eval_str_dict(right_node, env)
-    else:
-        rhs = _eval_sql_str(right_node, env)
-    if rhs is None:
-        return None
-    try:
-        return template % rhs
-    except (KeyError, TypeError, ValueError):
-        return None
-
-
-def _add_sql_vals(left: SqlVal | None, right: SqlVal | None) -> SqlVal | None:
-    """Concatenate two SQL strings or two SQL tuples, else fail closed with None."""
-    if isinstance(left, str) and isinstance(right, str):
-        return left + right
-    if isinstance(left, tuple) and isinstance(right, tuple):
-        return left + right
-    return None
-
-
-def _eval_sql_expr(node: ast.AST, env: SqlEnv) -> SqlVal | None:
-    """Statically resolve SQL expressions to strings/tuples, else None."""
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return node.value
-    if isinstance(node, ast.Name):
-        return env.get(node.id)
-    if isinstance(node, ast.Subscript):
-        return None
-    if isinstance(node, ast.JoinedStr):
-        parts = [_eval_sql_str(part, env) for part in node.values]
-        if any(part is None for part in parts):
-            return None
-        return "".join(part for part in parts if part is not None)
-    if isinstance(node, ast.FormattedValue):
-        return _eval_sql_str(node.value, env)
-    if isinstance(node, ast.BinOp):
-        if isinstance(node.op, ast.Add):
-            return _add_sql_vals(
-                _eval_sql_expr(node.left, env), _eval_sql_expr(node.right, env)
-            )
-        if isinstance(node.op, ast.Mod):
-            return _eval_percent_format(node.left, node.right, env)
-        return None
-    if isinstance(node, (ast.List, ast.Set)):
-        return None
-    if isinstance(node, ast.Tuple):
-        return _flatten_sql_vals([_eval_sql_expr(elt, env) for elt in node.elts])
-    if isinstance(node, ast.Dict):
-        return _flatten_sql_vals(
-            [None if key is None else _eval_sql_expr(key, env) for key in node.keys]
-        )
-    if isinstance(node, ast.Call):
-        return _eval_sql_call(node, env)
-    return None
-
-
-def _eval_strip_call(node: ast.Call, method: str, env: SqlEnv) -> str | None:
-    """Evaluate `.strip`/`.lstrip`/`.rstrip` with resolved chars or return None."""
-    if len(node.args) > 1 or node.keywords or not isinstance(node.func, ast.Attribute):
-        return None
-    base = _eval_sql_str(node.func.value, env)
-    if base is None:
-        return None
-    if not node.args:
-        return str(getattr(base, method)())
-    chars = _eval_sql_str(node.args[0], env)
-    return None if chars is None else str(getattr(base, method)(chars))
-
-
-def _eval_sql_call(node: ast.Call, env: SqlEnv) -> SqlVal | None:
-    """Resolve string operations, SQLAlchemy text helpers, and local SQL functions."""
-    func = node.func
-    if isinstance(func, ast.Attribute):
-        if func.attr in {"strip", "lstrip", "rstrip"}:
-            return _eval_strip_call(node, func.attr, env)
-        if func.attr in {"bindparams", "execution_options", "columns", "params"}:
-            return _eval_sql_expr(func.value, env)
-        if func.attr == "join" and len(node.args) == 1 and not node.keywords:
-            sep = _eval_sql_str(func.value, env)
-            seq = node.args[0]
-            if sep is None or not isinstance(seq, (ast.List, ast.Tuple)):
-                return None
-            parts = [_eval_sql_str(elt, env) for elt in seq.elts]
-            return (
-                None
-                if any(part is None for part in parts)
-                else sep.join(part for part in parts if part is not None)
-            )
-        if func.attr == "format":
-            if any(isinstance(a, ast.Starred) for a in node.args) or any(
-                k.arg is None for k in node.keywords
-            ):
-                return None
-            base = _eval_sql_str(func.value, env)
-            pos = [_eval_sql_str(a, env) for a in node.args]
-            kw = {k.arg: _eval_sql_str(k.value, env) for k in node.keywords if k.arg}
-            if (
-                base is None
-                or any(p is None for p in pos)
-                or any(v is None for v in kw.values())
-            ):
-                return None
-            try:
-                return base.format(*pos, **kw)
-            except (AttributeError, IndexError, KeyError, TypeError, ValueError):
-                return None
-        if func.attr == "text":
-            return _eval_sql_str(node.args[0], env) if node.args else None
-    if isinstance(func, ast.Name):
-        if func.id == "text":
-            return _eval_sql_str(node.args[0], env) if node.args else None
-        if not node.args and not node.keywords:
-            return env.get(func.id)
-    return None
 
 
 def _stmt_nodes_scoped(
@@ -370,14 +202,13 @@ def _imported_local_names(stmt: ast.Import | ast.ImportFrom) -> list[str]:
     if isinstance(stmt, ast.Import):
         return [alias.asname or alias.name.split(".")[0] for alias in stmt.names]
     if any(alias.name == "*" for alias in stmt.names):
-        return [*_CHECKED_METHODS]
+        return [*_CHECKED_METHODS] if (stmt.module or "") == "alembic.op" else []
     return [alias.asname or alias.name for alias in stmt.names]
 
 
 def _import_from_aliases(stmt: ast.ImportFrom) -> dict[str, str]:
-    """Return `{local_name: method}` for checked DB functions imported from `op`."""
-    mod = stmt.module or ""
-    if mod not in {"alembic.op", "sqlalchemy"} and not mod.endswith(".op"):
+    """Return `{local_name: method}` for checked DB calls imported from `alembic.op`."""
+    if (stmt.module or "") != "alembic.op":
         return {}
     if any(alias.name == "*" for alias in stmt.names):
         return {name: name for name in _CHECKED_METHODS}
@@ -432,6 +263,15 @@ def _mutated_names(nodes: list[ast.stmt]) -> set[str]:
     return mutated
 
 
+def _combine_sink_methods(first: str | None, second: str | None) -> str | None:
+    """Preserve strongest DB sink marker requirement across alternatives."""
+    if first is None and second is None:
+        return None
+    if first in _ALWAYS_BOUNDED_METHODS or second in _ALWAYS_BOUNDED_METHODS:
+        return "bulk_insert"
+    return first if first == second else "execute"
+
+
 def _exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
     """Return checked DB method name when `node` names, aliases, or getattr's one."""
     if isinstance(node, ast.Attribute) and node.attr in _CHECKED_METHODS:
@@ -439,11 +279,10 @@ def _exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
     if isinstance(node, ast.Name) and node.id in aliases:
         return aliases[node.id]
     if isinstance(node, ast.IfExp):
-        left = _exec_alias_method(node.body, aliases)
-        right = _exec_alias_method(node.orelse, aliases)
-        if left is None and right is None:
-            return None
-        return left if left == right else "execute"
+        return _combine_sink_methods(
+            _exec_alias_method(node.body, aliases),
+            _exec_alias_method(node.orelse, aliases),
+        )
     if (
         isinstance(node, ast.Call)
         and isinstance(node.func, ast.Name)
@@ -457,6 +296,11 @@ def _exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
     return None
 
 
+_INTROSPECT_CALLS = frozenset(
+    {"hasattr", "isinstance", "issubclass", "callable", "repr", "str", "id", "type"}
+)
+
+
 def _checked_call_method(call: ast.Call, aliases: dict[str, str]) -> str | None:
     """Return checked DB method called directly, aliased, or escaped as an arg."""
     method = _exec_alias_method(call.func, aliases)
@@ -464,6 +308,8 @@ def _checked_call_method(call: ast.Call, aliases: dict[str, str]) -> str | None:
         return None
     if method is not None:
         return method
+    if isinstance(call.func, ast.Name) and call.func.id in _INTROSPECT_CALLS:
+        return None
     for arg in (*call.args, *(kw.value for kw in call.keywords)):
         if escaped := _exec_alias_method(arg, aliases):
             return escaped
@@ -475,8 +321,8 @@ def _merge_aliases(dst: dict[str, str], src: dict[str, str]) -> None:
     for name, method in src.items():
         if name not in dst:
             dst[name] = method
-        elif dst[name] != method:
-            dst[name] = "execute"
+        elif (merged := _combine_sink_methods(dst[name], method)) is not None:
+            dst[name] = merged
 
 
 def _assign_targets(
@@ -492,7 +338,7 @@ def _assign_targets(
         dict_vars.discard(value.id)
         sql: SqlVal | None = None
     else:
-        sql = None if value is None else _eval_sql_expr(value, env)
+        sql = None if value is None else eval_sql_expr(value, env)
     alias = None if value is None else _exec_alias_method(value, aliases)
     for target in targets:
         _invalidate_sql_target(target, env)
@@ -522,10 +368,10 @@ def _bind_assignment(
         _assign_targets([stmt.target], stmt.value, env, aliases, dict_vars)
     elif isinstance(stmt, ast.AugAssign):
         prev = env.get(stmt.target.id) if isinstance(stmt.target, ast.Name) else None
-        rhs = _eval_sql_expr(stmt.value, env) if isinstance(stmt.op, ast.Add) else None
+        rhs = eval_sql_expr(stmt.value, env) if isinstance(stmt.op, ast.Add) else None
         _invalidate_sql_target(stmt.target, env)
         if isinstance(stmt.target, ast.Name):
-            if (combined := _add_sql_vals(prev, rhs)) is not None:
+            if (combined := add_sql_vals(prev, rhs)) is not None:
                 env[stmt.target.id] = combined
             aliases.pop(stmt.target.id, None)
     elif isinstance(stmt, ast.Delete):
@@ -540,6 +386,8 @@ def _bind_assignment(
             env.pop(name, None)
             aliases.pop(name, None)
         if isinstance(stmt, ast.ImportFrom):
+            if any(alias.name == "*" for alias in stmt.names):
+                env.clear()
             aliases.update(_import_from_aliases(stmt))
 
 
@@ -561,11 +409,18 @@ def _apply_named_exprs(stmt: ast.stmt, env: SqlEnv, aliases: dict[str, str]) -> 
 
 def _bind_target_names(target: ast.AST, sql: SqlVal, env: SqlEnv) -> None:
     """Bind a variable or unpacked tuple of loop variables to resolved SQL value."""
+    loop_sql: SqlVal = (
+        sql
+        if isinstance(sql, LoopAlts)
+        else LoopAlts(sql)
+        if isinstance(sql, tuple)
+        else sql
+    )
     if isinstance(target, ast.Name):
-        env[target.id] = sql
+        env[target.id] = loop_sql
     elif isinstance(target, (ast.Tuple, ast.List)):
         for elt in target.elts:
-            _bind_target_names(elt, sql, env)
+            _bind_target_names(elt, loop_sql, env)
 
 
 def _helper_direct_returns(
@@ -587,13 +442,15 @@ def _helper_direct_returns(
 def _collect_helper_returns(tree: ast.Module, base_env: SqlEnv) -> SqlEnv:
     """Collect helper functions whose every `return` expression resolves statically."""
     out: SqlEnv = {}
-    for stmt in tree.body:
+    for idx, stmt in enumerate(tree.body):
         if isinstance(
             stmt, (ast.FunctionDef, ast.AsyncFunctionDef)
         ) and stmt.name not in {
             "upgrade",
             "downgrade",
         }:
+            if stmt.name in _mutated_names(tree.body[idx + 1 :]):
+                continue
             fn_env = dict(base_env)
             for name in _arg_names(stmt.args) | _mutated_names(stmt.body):
                 fn_env.pop(name, None)
@@ -601,12 +458,12 @@ def _collect_helper_returns(tree: ast.Module, base_env: SqlEnv) -> SqlEnv:
             if not returns:
                 continue
             evals = [
-                None if ret.value is None else _eval_sql_expr(ret.value, fn_env)
+                None if ret.value is None else eval_sql_expr(ret.value, fn_env)
                 for ret in returns
             ]
             if len(evals) == 1 and evals[0] is not None:
                 out[stmt.name] = evals[0]
-            elif (flat := _flatten_sql_vals(evals)) is not None:
+            elif (flat := flatten_sql_vals(evals)) is not None:
                 out[stmt.name] = flat
     return out
 
@@ -688,12 +545,10 @@ def _file_checked_call_line_counts(tree: ast.AST) -> dict[int, int]:
 
     def record(name: str, val_node: ast.AST) -> bool:
         """Merge candidate alias for `name` from `val_node`; return True if changed."""
-        method = _exec_alias_method(val_node, candidate_aliases)
-        if method is None and not isinstance(val_node, ast.Name):
+        if (method := _exec_alias_method(val_node, candidate_aliases)) is None:
             return False
-        resolved = method or candidate_aliases.get(val_node.id, "execute")  # type: ignore[attr-defined]
         prev = candidate_aliases.get(name)
-        _merge_aliases(candidate_aliases, {name: resolved})
+        _merge_aliases(candidate_aliases, {name: method})
         return candidate_aliases.get(name) != prev
 
     for node in nodes:
@@ -777,7 +632,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                     else env
                 )
                 arg = _execute_sql_arg(call)
-                sql = None if arg is None else _eval_sql_expr(arg, call_env)
+                sql = None if arg is None else eval_sql_expr(arg, call_env)
                 needs_marker = sql is None or has_val_top_level_dml(sql)
             if needs_marker and not _call_has_bounded_marker(
                 call,
@@ -875,15 +730,16 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 )
                 _merge_aliases(seen_aliases, local_aliases)
                 continue
-            _bind_assignment(stmt, local_env, local_aliases, local_dicts)
             _apply_named_exprs(stmt, local_env, local_aliases)
             _merge_aliases(seen_aliases, local_aliases)
             if isinstance(stmt, ast.Match):
                 check_expr_calls([stmt.subject], stmt.lineno, local_env, local_aliases)
             else:
                 check_stmt_calls(stmt, local_env, local_aliases)
+            _bind_assignment(stmt, local_env, local_aliases, local_dicts)
+            _merge_aliases(seen_aliases, local_aliases)
             if isinstance(stmt, (ast.For, ast.AsyncFor)):
-                iter_sql = _eval_sql_expr(stmt.iter, local_env)
+                iter_sql = eval_sql_expr(stmt.iter, local_env)
                 target_names: set[str] = set()
                 _collect_target_names(stmt.target, target_names)
                 for_env, for_aliases = dict(local_env), dict(local_aliases)
@@ -976,9 +832,9 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
             for name in _mutated_names([top]):
                 mod_env.pop(name, None)
         else:
-            _bind_assignment(top, mod_env, mod_aliases)
             _apply_named_exprs(top, mod_env, mod_aliases)
             check_stmt_calls(top, mod_env, mod_aliases)
+            _bind_assignment(top, mod_env, mod_aliases)
     for name in _global_decl_names(tree):
         mod_env.pop(name, None)
     for def_node in top_defs:
