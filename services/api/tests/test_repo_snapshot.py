@@ -126,10 +126,15 @@ async def test_explicit_ref_read_stores_nothing(monkeypatch) -> None:
 async def test_a_superseded_read_keeps_the_newer_snapshot(monkeypatch) -> None:
     """A conditional write that lost the marker race publishes nothing."""
     source = _source()
-    session = _RaceSession(source.snapshot_stale_at)
     newer = datetime(2026, 12, 4, 12, 5, tzinfo=UTC)
-    newer_snapshot = {"status": "found", "commit": "newer", "sets": []}
+    newer_snapshot = {
+        "status": "found",
+        "commit": "newer",
+        "reason": None,
+        "sets": [],
+    }
     source.snapshot = newer_snapshot
+    session = _RaceSession(source.snapshot_stale_at, source.snapshot)
 
     async def read(*_args, **_kwargs):
         """Mark the row stale, as a webhook committing mid-read would."""
@@ -178,8 +183,13 @@ async def test_a_read_from_clean_state_cannot_overwrite_a_newer_snapshot(
     """A worker that stores B while clean-state read A runs makes A ineligible."""
     source = _source()
     source.snapshot_stale_at = None
-    session = _RaceSession(None)
-    newer_snapshot = {"status": "found", "commit": "newer", "sets": []}
+    session = _RaceSession(None, source.snapshot)
+    newer_snapshot = {
+        "status": "found",
+        "commit": "newer",
+        "reason": None,
+        "sets": [],
+    }
 
     async def read(*_args, **_kwargs):
         """Store B and clear the marker, as the webhook worker would."""
