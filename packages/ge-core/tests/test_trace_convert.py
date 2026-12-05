@@ -921,3 +921,39 @@ async def test_checkpoint_is_written_before_cas_puts_so_mid_lane_cancel_reclaims
     recorded = json.loads(named.files[ckpt])
     assert cas.put_file_digests[0] in recorded
     assert result_name(GROUP_ID) not in named.files
+
+
+async def test_oversized_cursor_transcript_and_oversized_manifest_are_bounded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Oversized Cursor lines skip ATIF safely; oversized manifests fail before read."""
+    from ge_core import trace_convert
+
+    cursor_line = json.dumps({"role": "user", "message": {"text": "x" * 128}}) + "\n"
+    src = tmp_path / "cursor.jsonl"
+    src.write_text(cursor_line, encoding="utf-8")
+    monkeypatch.setattr(plugin_atif, "MAX_ATIF_BYTES", 64)
+    with pytest.raises(AtifLimitExceeded):
+        trace_convert._normalize_cursor_transcript(src, tmp_path / "out.txt", "sess-1")
+
+    cas = _MemoryCas()
+    manifest_digest = cas.put_raw(b"x" * 128)
+    monkeypatch.setattr(trace_convert, "MAX_LAYER_MANIFEST_BYTES", 64)
+    named = _MemoryNamedStore()
+    order = TraceConvertOrder(
+        group_id=GROUP_ID,
+        source="claude-code",
+        upload_manifest_digest=manifest_digest,
+        cas_bucket="test-bucket",
+        cas_project="test-project",
+    )
+    result = await run_conversion(
+        order,
+        storage=cast(ObjectStorage, cas),
+        named=named,
+        work=tmp_path / "work",
+        launcher=Path("/bin/true"),
+    )
+    assert result.ok is False
+    assert result.error is not None
+    assert "64 byte limit" in result.error

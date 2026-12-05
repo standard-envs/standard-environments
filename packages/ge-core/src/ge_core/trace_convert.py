@@ -28,7 +28,12 @@ from ge_core import plugin_atif
 from ge_core.bundle import MAX_BUNDLE_DECOMPRESSED_BYTES
 from ge_core.file_scrub import READ_BYTES, scrubbed_text_chunks
 from ge_core.gcp_batch.objects import NamedObjectStore
-from ge_core.layer_manifest import LayerEntry, decode_layer_manifest, digest_bytes
+from ge_core.layer_manifest import (
+    MAX_LAYER_MANIFEST_BYTES,
+    LayerEntry,
+    decode_layer_manifest,
+    digest_bytes,
+)
 from ge_core.pinned_clis import PluginRun, pinned_cli
 from ge_core.plugin_exec import (
     ERROR_TAIL_BYTES,
@@ -262,38 +267,55 @@ def _mask_native_file(source: Path, dest: Path) -> None:
 
 
 def _normalize_cursor_transcript(source: Path, dest: Path, session_id: str) -> None:
-    """Normalize Cursor IDE `role`-keyed lines into `cursor-cli` event records."""
+    """Normalize Cursor IDE `role`-keyed lines within `MAX_ATIF_BYTES`."""
+    limit = plugin_atif.MAX_ATIF_BYTES
+    if source.stat().st_size > limit:
+        raise plugin_atif.AtifLimitExceeded("Cursor transcript exceeds MAX_ATIF_BYTES")
+    total_in = 0
+    total_out = 0
     with (
-        source.open("r", encoding="utf-8", errors="replace") as incoming,
+        source.open("rb") as incoming,
         dest.open("w", encoding="utf-8") as outgoing,
     ):
-        for raw_line in incoming:
+        while raw_bytes := incoming.readline(limit + 1):
+            total_in += len(raw_bytes)
+            if len(raw_bytes) > limit or total_in > limit:
+                raise plugin_atif.AtifLimitExceeded(
+                    "Cursor transcript exceeds MAX_ATIF_BYTES"
+                )
+            raw_line = raw_bytes.decode("utf-8", errors="replace")
             stripped = raw_line.strip()
             if not stripped:
                 continue
             try:
                 record = json.loads(stripped)
             except ValueError:
-                outgoing.write(raw_line)
-                continue
-            if (
-                isinstance(record, dict)
-                and "type" not in record
-                and record.get("role") in ("user", "assistant")
-            ):
-                role = record["role"]
-                message = record.get("message")
-                if isinstance(message, dict) and "role" not in message:
-                    message = {"role": role, **message}
-                normalized: dict[str, Any] = {
-                    **record,
-                    "type": role,
-                    "message": message,
-                    "session_id": record.get("session_id") or session_id,
-                }
-                outgoing.write(json.dumps(normalized) + "\n")
+                out_line = raw_line
             else:
-                outgoing.write(raw_line)
+                if (
+                    isinstance(record, dict)
+                    and "type" not in record
+                    and record.get("role") in ("user", "assistant")
+                ):
+                    role = record["role"]
+                    message = record.get("message")
+                    if isinstance(message, dict) and "role" not in message:
+                        message = {"role": role, **message}
+                    normalized: dict[str, Any] = {
+                        **record,
+                        "type": role,
+                        "message": message,
+                        "session_id": record.get("session_id") or session_id,
+                    }
+                    out_line = json.dumps(normalized) + "\n"
+                else:
+                    out_line = raw_line
+            total_out += len(out_line.encode("utf-8"))
+            if total_out > limit:
+                raise plugin_atif.AtifLimitExceeded(
+                    "Normalized Cursor transcript exceeds MAX_ATIF_BYTES"
+                )
+            outgoing.write(out_line)
 
 
 #: Maps trace-group harness names to `pinned_clis.toml` entries.
@@ -581,9 +603,18 @@ def _stage_cas_object(
 def _read_cas_manifest(
     storage: ObjectStorage, digest: str, expected_size: int
 ) -> bytes:
-    """Read and verify a small CAS layer manifest by digest and byte size."""
+    """Read and verify a CAS layer manifest within `MAX_LAYER_MANIFEST_BYTES`."""
+    if expected_size > MAX_LAYER_MANIFEST_BYTES:
+        raise ValueError(
+            f"upload manifest exceeds {MAX_LAYER_MANIFEST_BYTES} byte limit"
+        )
     with storage.open_reader(digest, expected_size=expected_size) as reader:
-        return reader.read()
+        data = reader.read(MAX_LAYER_MANIFEST_BYTES + 1)
+    if len(data) > MAX_LAYER_MANIFEST_BYTES:
+        raise ValueError(
+            f"upload manifest exceeds {MAX_LAYER_MANIFEST_BYTES} byte limit"
+        )
+    return data
 
 
 async def run_conversion(
