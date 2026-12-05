@@ -8,7 +8,10 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 
+from ge_api.db.tables import RepoSource
 from ge_api.services import repo_sources
 from ge_api.services.repo_sources import (
     SNAPSHOT_MAX_BYTES,
@@ -373,6 +376,13 @@ async def test_a_read_with_an_oversized_snapshot_stores_nothing(monkeypatch) -> 
     assert source.snapshot_stale_at is not None
     session.execute.assert_awaited_once()
     session.flush.assert_not_awaited()
+
+
+def test_a_source_listing_does_not_select_the_snapshot_blob() -> None:
+    """The unpaginated list omits the deferred JSONB until a refresh asks for it."""
+    sql = str(sa.select(RepoSource).compile(dialect=postgresql.dialect()))
+
+    assert "repo_sources.snapshot," not in sql
 
 
 def test_one_rule_decides_the_headline_and_the_reason() -> None:

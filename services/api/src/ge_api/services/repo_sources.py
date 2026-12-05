@@ -16,6 +16,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import undefer
 
 from ge_api.db.tables import GithubInstallationGrant, RepoBenchmark, RepoSource
 from ge_api.settings import ApiSettings
@@ -234,7 +235,11 @@ async def load_repo_source(
     session: AsyncSession, principal: Principal, source_id: UUID
 ) -> RepoSource:
     """The source if the caller owns it or is an admin; anyone else gets not found."""
-    query = sa.select(RepoSource).where(RepoSource.source_id == source_id)
+    query = (
+        sa.select(RepoSource)
+        .where(RepoSource.source_id == source_id)
+        .options(undefer(RepoSource.snapshot))
+    )
     if not principal.is_admin:
         query = query.where(RepoSource.owner_id == principal.user_id)
     row = await session.scalar(query)
@@ -610,7 +615,9 @@ def snapshot_of(reports: list[ManifestReport]) -> dict[str, Any] | None:
 
 async def load_repo_source_by_id(session: AsyncSession, source_id: UUID) -> RepoSource:
     """Load a source by id for the worker's event-driven refresh."""
-    source = await session.get(RepoSource, source_id)
+    source = await session.get(
+        RepoSource, source_id, options=[undefer(RepoSource.snapshot)]
+    )
     if source is None:
         raise RepoSourceNotFound("no such repository source")
     return source
