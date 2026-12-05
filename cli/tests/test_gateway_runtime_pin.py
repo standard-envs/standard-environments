@@ -80,17 +80,23 @@ def _checkout(
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_bytes(content)
     seen = SimpleNamespace(
-        build=_build_script(), docker=[], dockerfiles=[], wheels=[], edit=lambda: None
+        build=_build_script(),
+        docker=[],
+        dockerfiles=[],
+        wheels=[],
+        untracked=[],
+        edit=lambda: None,
     )
 
     def git(*args: str) -> str:
         """`status` gives *status*, `rev-parse` a commit, `ls-files` the tracked files
-        under the given paths."""
+        under the given paths, and the untracked ones when asked for `--others`."""
         if args[2] == "ls-files":
             paths = args[args.index("--") + 1 :]
+            names = [*TRACKED, *(seen.untracked if "--others" in args else [])]
             return "\n".join(
                 name
-                for name in TRACKED
+                for name in names
                 if any(name == p or name.startswith(p + "/") for p in paths)
             )
         return {"status": status, "rev-parse": "c0ffee" * 7}[args[2]]
@@ -103,7 +109,7 @@ def _checkout(
         seen.edit()
         source = Path(str(kwargs["cwd"]))
         seen.wheels.append([path.read_bytes() for path in sorted(source.rglob("*.py"))])
-        identity = "identity" in f"{source} {command}"
+        identity = "ge-cloud-run-identity" in [*command, source.name]
         wheel = (
             "ge_cloud_run_identity" if identity else "ge_gateway_runtime"
         ) + "-0.1.0"
@@ -143,6 +149,19 @@ def test_a_dirty_checkout_builds_locally_with_allow_dirty_and_no_push(
     seen = _checkout(monkeypatch, tmp_path, f" M {DOCKERFILE}")
     assert seen.build.main(["--allow-dirty", "--no-push"]) == 0
     assert "--load" in seen.docker[0] and "--push" not in seen.docker[0]
+
+
+def test_a_dirty_local_build_takes_the_working_tree_as_it_is(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A new untracked module is built in, and a file deleted locally is left out."""
+    seen = _checkout(monkeypatch, tmp_path, f" M {FACADE_MAIN}")
+    added = "services/gateway-runtime/src/ge_gateway_runtime/added.py"
+    (tmp_path / added).write_bytes(b"ADDED = 1\n")
+    seen.untracked.append(added)
+    (tmp_path / IDENTITY_INIT).unlink()
+    assert seen.build.main(["--allow-dirty", "--no-push"]) == 0
+    assert sorted(seen.wheels) == [[], [b"ADDED = 1\n", TRACKED[FACADE_MAIN]]]
 
 
 def test_a_clean_checkout_pushes(

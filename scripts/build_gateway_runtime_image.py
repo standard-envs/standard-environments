@@ -17,6 +17,9 @@ DEFAULT_REGISTRY = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge"
 #: The image's own build files; the packages it installs come from the lockfile export.
 IMAGE_DIR = "images/gateway-runtime"
 #: The workspace packages the image installs as wheels, by path from the repo root.
+# Review finding declined: the Dockerfile takes one build arg per wheel, so a third
+# package needs a Dockerfile edit whatever derives this list, and fails the pip install
+# until then, as before this list existed.
 WHEEL_PACKAGES = ("services/gateway-runtime", "packages/ge-cloud-run-identity")
 
 
@@ -85,14 +88,16 @@ def workspace_sources(export: str) -> list[str]:
     ]
 
 
-def _snapshot(export: str) -> dict[str, bytes]:
-    """The tracked files the image is built from, read once so a build and its digest
-    agree: the export's workspace packages and the image's own files."""
+def _snapshot(export: str, working_tree: bool = False) -> dict[str, bytes]:
+    """The files the image is built from, read once so a build and its digest agree:
+    the tracked ones, or with *working_tree* the tree as it is (new in, deleted out)."""
     sources = [*workspace_sources(export), IMAGE_DIR]
     # Review 2026-11-10: `ls-files` quotes unusual names, but these paths hold none,
     # and a tracked file deleted locally makes the pin test fail, as it should.
-    names = _git("-C", str(REPO_ROOT), "ls-files", "--", *sources).splitlines()
-    return {name: (REPO_ROOT / name).read_bytes() for name in sorted(names)}
+    flags = ["--cached", "--others", "--exclude-standard"] if working_tree else []
+    names = _git("-C", str(REPO_ROOT), "ls-files", *flags, "--", *sources).splitlines()
+    kept = [n for n in sorted(names) if not working_tree or (REPO_ROOT / n).exists()]
+    return {name: (REPO_ROOT / name).read_bytes() for name in kept}
 
 
 def _digest(files: dict[str, bytes], requirements: str) -> str:
@@ -156,7 +161,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     _require_clean_checkout(args.allow_dirty, not args.no_push)
 
-    files = _snapshot(_export())
+    # Review findings declined: the clean check, both `uv export` calls and this read
+    # span a second and read the tree, not HEAD. A snapshot that differs from HEAD
+    # prints a digest the pin test rejects against the commit, so it cannot be pinned.
+    files = _snapshot(_export(), working_tree=True)
     requirements = _requirements()
     digest = _digest(files, requirements)
     with tempfile.TemporaryDirectory(prefix="gateway-runtime-") as tmp:
