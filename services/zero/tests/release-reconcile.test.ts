@@ -5,6 +5,9 @@ import {join} from 'node:path';
 import test from 'node:test';
 import {LIN, NEW, OLD, THIRD, composed, script, vm, waitStdoutHook} from './release-helpers.ts';
 
+/** One-shot hang bound for a hook wait. A child that never exits used to run with no deadline (2026-12-05). */
+const hookTimeoutMs = 5000;
+
 test('first cutover skips Litestream lineage pruning when previous-lineage is empty',
   /** Verify prune_lineages preserves existing restore history until a non-empty previous-lineage exists. */
   t => {
@@ -231,14 +234,11 @@ test('failed release deduplication and attempt reporting verify single-field com
     assert.match(zero.reports(), /running .*zero@sha256:c.* attempt a3/);
   });
 
-test('waitStdoutHook rejects on timeout when child stalls without emitting marker',
-  /** Verify FIFO test helper rejects cleanly instead of hanging indefinitely on a stalled child. */
-  async t => {
-    const proc = spawn('sleep', ['30']);
-    t.after(/** Ensure stalled child terminates after test completes. */ () => {
-      proc.kill('SIGKILL');
-    });
-    await assert.rejects(() => waitStdoutHook(proc, 'NEVER_EMITTED', 50), /timed out.*NEVER_EMITTED/i);
+test('waitStdoutHook rejects when the child exits before the marker', {timeout: hookTimeoutMs},
+  /** Verify the hook follows child close and does not wait on a clock. */
+  async () => {
+    const proc = spawn('bash', ['-c', 'exit 3']);
+    await assert.rejects(() => waitStdoutHook(proc, 'NEVER_EMITTED'), /process exited \(3\) before NEVER_EMITTED/);
   });
 
 test('stale-standby cleanup still runs on the next poll after pending-retire clears in the same process',
@@ -287,24 +287,18 @@ test('a swap creating multiple new lineages marks active lineage unknown and ski
     }
   });
 
-test('waitStdoutHook detaches stream and close listeners after settling',
-  /** Verify waitStdoutHook removes stdout, stderr, and close listeners on resolve and timeout. */
-  async t => {
-    const resolved = spawn('bash', ['-c', 'echo READY; sleep 30']);
-    t.after(/** Terminate helper child after resolve assertions. */ () => {
-      resolved.kill('SIGKILL');
-    });
-    await waitStdoutHook(resolved, 'READY', 2000);
+test('waitStdoutHook detaches stream and close listeners after settling', {timeout: hookTimeoutMs},
+  /** Verify waitStdoutHook removes stdout, stderr, and close listeners on resolve and on child exit. */
+  async () => {
+    const resolved = spawn('bash', ['-c', 'echo READY']);
+    await waitStdoutHook(resolved, 'READY');
     assert.equal(resolved.stdout?.listenerCount('data'), 0);
     assert.equal(resolved.stderr?.listenerCount('data'), 0);
     assert.equal(resolved.listenerCount('close'), 0);
 
-    const timedOut = spawn('sleep', ['30']);
-    t.after(/** Terminate helper child after timeout assertions. */ () => {
-      timedOut.kill('SIGKILL');
-    });
-    await assert.rejects(() => waitStdoutHook(timedOut, 'NEVER_EMITTED', 50), /timed out/i);
-    assert.equal(timedOut.stdout?.listenerCount('data'), 0);
-    assert.equal(timedOut.stderr?.listenerCount('data'), 0);
-    assert.equal(timedOut.listenerCount('close'), 0);
+    const closed = spawn('bash', ['-c', 'exit 4']);
+    await assert.rejects(() => waitStdoutHook(closed, 'NEVER_EMITTED'), /process exited \(4\) before NEVER_EMITTED/);
+    assert.equal(closed.stdout?.listenerCount('data'), 0);
+    assert.equal(closed.stderr?.listenerCount('data'), 0);
+    assert.equal(closed.listenerCount('close'), 0);
   });

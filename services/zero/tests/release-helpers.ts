@@ -380,28 +380,20 @@ export function trySwapLock(lockFile: string): number | null {
   ]).status;
 }
 
-/** Wait until a child process emits a marker line on stdout, or fail on early exit or timeout. */
-export function waitStdoutHook(proc: ReturnType<typeof spawn>, marker: string, timeoutMs = 5000): Promise<void> {
+/** Wait until stdout contains marker, or reject when the child exits first. */
+export function waitStdoutHook(proc: ReturnType<typeof spawn>, marker: string): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     let settled = false;
     let out = '';
     let err = '';
     /** Detach capture listeners and keep pipes draining once settled. */
     const cleanup = () => {
-      clearTimeout(timer);
       proc.stdout?.off('data', onStdout);
       proc.stderr?.off('data', onStderr);
       proc.off('close', onClose);
       proc.stdout?.resume();
       proc.stderr?.resume();
     };
-    const timer = setTimeout(/** Fail with diagnostic output if the marker never arrives before timeoutMs. */ () => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      reject(new Error(`timed out after ${timeoutMs}ms waiting for ${marker}: out=${out} err=${err}`));
-    }, timeoutMs);
-    timer.unref();
     /** Resolve once accumulated stdout includes marker. */
     const onStdout = (chunk: Buffer | string) => {
       if (settled) return;
