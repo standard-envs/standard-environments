@@ -336,6 +336,7 @@ def _assign_targets(
             and value.id in dict_vars
         ):
             env.pop(value.id, None)
+            src_env.pop(value.id, None)
             dict_vars.discard(value.id)
             sql: SqlVal | None = None
         else:

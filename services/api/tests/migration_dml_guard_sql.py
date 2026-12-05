@@ -281,15 +281,6 @@ def _map_sql_alts(
             axes.append([(str(part),)])
             part_slots.append((ax_idx, 0))
 
-    # Deduplicate aligned rows inside each axis to keep Cartesian combinations minimal.
-    unique_axes = [list(dict.fromkeys(axis)) for axis in axes]
-    out: list[str] = []
-    try:
-        for choice in product(*unique_axes):
-            args = tuple(choice[ax_idx][col_idx] for ax_idx, col_idx in part_slots)
-            out.append(render(args))
-    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
-        return None
     aligned_lid = (
         next(iter(seen_loop_ids))
         if len(seen_loop_ids) == 1
@@ -306,6 +297,19 @@ def _map_sql_alts(
         )
         else None
     )
+    # Deduplicate axes only when losing row alignment (distinct/merged loops).
+    unique_axes = (
+        axes
+        if aligned_lid is not None
+        else [list(dict.fromkeys(axis)) for axis in axes]
+    )
+    out: list[str] = []
+    try:
+        for choice in product(*unique_axes):
+            args = tuple(choice[ax_idx][col_idx] for ax_idx, col_idx in part_slots)
+            out.append(render(args))
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        return None
     return LoopAlts(out if aligned_lid is not None else dict.fromkeys(out), aligned_lid)
 
 

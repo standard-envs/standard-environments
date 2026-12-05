@@ -418,6 +418,26 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         '    b = "SELECT 1"\n    a, b = b, a\n    op.execute(b)\n',
     ),
     (
+        "dict_unpack_alias_mutation",
+        "from alembic import op\ndef upgrade():\n"
+        '    statements = {"SELECT 1": "read"}\n'
+        "    first, second = statements, statements\n"
+        '    first.update({"DELETE FROM t": "cleanup"})\n'
+        "    for sql in second:\n        op.execute(sql)\n",
+    ),
+    (
+        "loop_dedup_misaligned_dml",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    rows = (\n        ("SELECT ", "1"),\n'
+        '        ("SELECT ", "1; DELETE FROM t"),\n'
+        '        ("--", "1; DELETE FROM t"),\n    )\n'
+        "    for prefix, suffix in rows:\n"
+        '        left = f"{prefix}"\n'
+        '        right = f"{suffix}"\n'
+        "        op.execute(left + right)\n",
+    ),
+    (
         "for_iterable_alias",
         "from alembic import op\n"
         'def upgrade():\n    for run in (op.execute,):\n        run("DELETE FROM t")\n',
