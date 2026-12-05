@@ -84,16 +84,13 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
   // to the REST read. Refresh is the one-shot way to reread a current snapshot.
   const [refreshing, setRefreshing] = useState(false);
   const [refreshFrom, setRefreshFrom] = useState<RepoSource["snapshot"]>();
+  const refreshActive = refreshing && source.snapshot === refreshFrom;
   const stored =
-    source.snapshot !== null && source.snapshot_stale_at === null && !refreshing;
+    source.snapshot !== null && source.snapshot_stale_at === null && !refreshActive;
   const manifest = useQuery({
     ...repoManifestQuery(identity.userId, source, queryClient),
     enabled: !stored,
   });
-  // Hand the row back to the live stored snapshot once it moves past what Refresh read.
-  useEffect(() => {
-    if (refreshing && source.snapshot !== refreshFrom) setRefreshing(false);
-  }, [refreshing, refreshFrom, source.snapshot]);
   const refreshed = manifest.data;
   const moved =
     refreshed !== undefined &&
