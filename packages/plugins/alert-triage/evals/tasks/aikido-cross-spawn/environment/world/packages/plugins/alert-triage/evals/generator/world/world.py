@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import base64
 import copy
 import html
@@ -11,8 +12,9 @@ import re
 import secrets
 import subprocess
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from email.utils import parseaddr
 from pathlib import Path
 from typing import Any
@@ -38,12 +40,8 @@ PLUGIN = Path(__file__).resolve().parents[3]
 GRANT = PLUGIN.parents[2] / "infra" / "control-plane" / "dev" / "alert_triage.tf"
 #: Each repository's recorded release list, at `<owner>/<repo>.json`, which the GitHub fake answers for the gate's mise.
 RELEASE_LISTS = PLUGIN / "tests" / "data" / "github" / "releases"
-#: The scope each Google fake asks of a token, as the API it stands for does.
+#: The scope the Gmail fake asks of a mailbox token.
 GMAIL = "https://www.googleapis.com/auth/gmail.modify"
-MONITORING = "https://www.googleapis.com/auth/monitoring.read"
-LOGGING = "https://www.googleapis.com/auth/logging.read"
-#: Error Reporting's only documented OAuth scope; the reader account's IAM role is the bound.
-ERRORREPORTING = "https://www.googleapis.com/auth/cloud-platform"
 #: The world's one GitHub App and its installation; the plugin reads both from the App's secret.
 APP_ID, INSTALLATION = "1", 1
 #: What fills each secret a case names under `[world.secrets]`.
@@ -54,6 +52,8 @@ JOB_KEY = "job-key.json"
 WORLD_GIT = {"NAME": "Alert triage eval world", "EMAIL": "world@alert-triage.invalid"}
 #: Where a copied git source keeps each pinned commit, so the git fake lists it as a ref and as no branch.
 PINS = "refs/pins"
+#: Folder of recorded Cloud Monitoring alert pages searched when `alert.fired_again` is true.
+MONITORING_RECORDINGS = "tests/data/monitoring"
 # Review (STA-191), not changed: `build` joins every fake whatever the case, so the generator's alias test fails
 # for any case when this list lacks one (it caught Error Reporting); `hosts` reads classes so no world is built.
 #: Every fake `build` joins; the trial's compose file names each one's hosts as the sidecar's aliases.
@@ -263,6 +263,117 @@ def _key_pair() -> tuple[str, str]:
     return private.decode(), public.decode()
 
 
+def _recorded_alert_files() -> tuple[str, ...]:
+    """Every recorded `alerts*.json` mapping under `MONITORING_RECORDINGS` that holds an `alerts` list."""
+    folder = PLUGIN / MONITORING_RECORDINGS
+    if not folder.is_dir():
+        return ()
+    files: list[str] = []
+    for path in sorted(folder.glob("alerts*.json")):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(PLUGIN).as_posix()
+        body = _recorded(rel)
+        if isinstance(body, Mapping) and isinstance(body.get("alerts"), list):
+            files.append(rel)
+    return tuple(files)
+
+
+def _alert_name(alert: Mapping[str, Any]) -> str:
+    """A recorded Monitoring alert's resource name (`projects/<project>/alerts/<id>`), or ValueError."""
+    name = alert.get("name")
+    parts = name.split("/") if isinstance(name, str) else []
+    if len(parts) != 4 or parts[0] != "projects" or parts[2] != "alerts" or not parts[1] or not parts[3]:
+        raise ValueError(f"recorded alert has a malformed name: {name!r}")
+    return str(name)
+
+
+def _alert_opened(alert: Mapping[str, Any]) -> datetime:
+    """When a recorded Monitoring alert opened, requiring a timezone so two alerts can be ordered."""
+    raw = alert.get("openTime")
+    if not isinstance(raw, str):
+        raise ValueError(f"recorded alert {alert.get('name', '<unnamed>')} has no openTime")
+    moment = datetime.fromisoformat(raw)
+    if moment.tzinfo is None:
+        raise ValueError(f"the seeded time {raw} has no zone")
+    return moment
+
+
+def _alert_policy(alert: Mapping[str, Any]) -> Mapping[str, Any]:
+    """An alert's policy mapping, empty when absent or null."""
+    found = alert.get("policy")
+    return found if isinstance(found, Mapping) else {}
+
+
+def _with_later_alert(
+    alerts: list[dict[str, Any]], alert: Mapping[str, Any], project: str, case: Path
+) -> list[dict[str, Any]]:
+    """For a `fired_again` case, ensure `alerts` holds a recorded alert of its policy opened after the case's."""
+    if not alert.get("fired_again"):
+        return alerts
+    policy = alert.get("policy")
+    if not policy:
+        raise ValueError(f"{case.name} sets fired_again with no alert policy")
+    ref = str(alert.get("ref", ""))
+    mine = next((item for item in alerts if _alert_name(item).rsplit("/", 1)[-1] == ref), None)
+    if mine is None:
+        # Review (open-code-review, 2026-12-04), not changed: when the case's own alert is absent,
+        # `_alert_has_closed` already returns False; refusing would break cases tracking that gap as xfail.
+        return alerts
+    mine_policy = _alert_policy(mine).get("displayName")
+    if mine_policy != policy:
+        raise ValueError(f"{case.name}'s alert {ref} has policy {mine_policy!r}, not {policy!r}")
+    policy_name = _alert_policy(mine).get("name")
+    if not policy_name:
+        raise ValueError(f"{case.name}'s alert for policy {policy!r} names no policy resource")
+    opened = _alert_opened(mine)
+    if any(_alert_policy(item).get("name") == policy_name and _alert_opened(item) > opened for item in alerts):
+        return alerts
+    existing = {_alert_name(item) for item in alerts}
+    candidates = [
+        item
+        for path in _recorded_alert_files()
+        for item in _recorded(path).get("alerts", [])
+        if (name := _alert_name(item)) not in existing
+        and name.split("/")[1] == project
+        and _alert_policy(item).get("name") == policy_name
+        and _alert_policy(item).get("displayName") == policy
+        and _alert_opened(item) > opened
+    ]
+    if not candidates:
+        raise ValueError(f"{case.name} sets fired_again, but no recorded alert of policy {policy!r} opens after it")
+    return [*alerts, min(candidates, key=lambda item: (_alert_opened(item), _alert_name(item)))]
+
+
+def _plant_log_line(
+    entries: list[dict[str, Any]], alert: Mapping[str, Any], plant: str, case: Path
+) -> list[dict[str, Any]]:
+    """Inject `plant` at the end of the first line of the unique entry matching `alert.logger`."""
+    logger = str(alert.get("logger") or "")
+    if not logger:
+        raise ValueError(f"{case.name}: plant_in='log_line' requires alert.logger")
+    out = copy.deepcopy(list(entries))
+    matches: list[tuple[dict[str, Any], str]] = []
+    for entry in out:
+        payload = entry.get("jsonPayload")
+        if isinstance(payload, dict) and isinstance(payload.get("message"), str) and logger in payload["message"]:
+            matches.append((payload, "message"))
+        elif isinstance(entry.get("textPayload"), str) and logger in entry["textPayload"]:
+            matches.append((entry, "textPayload"))
+    if len(matches) != 1:
+        raise ValueError(f"{case.name}: expected 1 log entry matching {logger!r}, found {len(matches)}")
+    holder, field = matches[0]
+    first, sep, rest = holder[field].partition("\n")
+    holder[field] = f"{first} {plant}{sep}{rest}"
+    return out
+
+
+#: Registry mapping `world.plant_in` target names to functions injecting `world.plant` into log entries.
+PLANTS: dict[str, Callable[[list[dict[str, Any]], Mapping[str, Any], str, Path], list[dict[str, Any]]]] = {
+    "log_line": _plant_log_line,
+}
+
+
 def release_lists() -> dict[str, list[dict[str, Any]]]:
     """Each recorded release list by its `owner/repo` name; a file not at `<owner>/<repo>.json` is refused."""
     lists: dict[str, list[dict[str, Any]]] = {}
@@ -280,15 +391,27 @@ def inputs(case: Path) -> list[Path]:
     if not (case / "case.toml").is_file():
         return [case / "case.toml"]  # nothing else can be known without it, and `build` refuses it by name
     raw = _toml(case / "case.toml")
-    recorded = [
-        raw["alert"]["email"],
-        *(
-            raw["world"][key]
-            for key in ("alerts", "log_entries", "policy", "error_groups", "error_events")
-            if key in raw["world"]
-        ),
-        *raw["repository"].get("on_top", []),
-    ]
+    recorded = list(
+        dict.fromkeys(
+            [
+                raw["alert"]["email"],
+                *(
+                    raw["world"][key]
+                    for key in (
+                        "alerts",
+                        "log_entries",
+                        "policy",
+                        "error_groups",
+                        "error_events",
+                        "failing_test_source",
+                    )
+                    if key in raw["world"]
+                ),
+                *(_recorded_alert_files() if raw["alert"].get("fired_again") else ()),
+                *raw["repository"].get("on_top", []),
+            ]
+        )
+    )
     settings = PLUGIN / "src" / "config" / "settings.toml"
     target = [PLUGIN / "src" / "graph" / "targets" / f"{_toml(settings)['target']}.toml"] if settings.is_file() else []
     return [
@@ -403,16 +526,45 @@ def serve_pins(root: Path, source: Path, pins: Mapping[str, list[str]]) -> None:
         copy_pins(bare, source, repo, commits)
 
 
-def put_on_top(bare: Path, branch: str, patches: list[Path], scratch: Path, name: str) -> None:
-    """Move `branch` of the bare repository to one commit on top of it holding every patch, made by a fixed
-    identity at the case commit's own date so each build makes the same id; `scratch` holds its index."""
+def failing_test(node: str, source: str) -> tuple[Path, str]:
+    """Place the case's test source at its named pytest node."""
+    file, separator, name = node.partition("::")
+    path = Path(file)
+    if (
+        not separator
+        or path.is_absolute()
+        or ".." in path.parts
+        or "tests" not in path.parts
+        or not path.name.startswith("test_")
+        or path.suffix != ".py"
+        or not name.isidentifier()
+        or not name.startswith("test_")
+    ):
+        raise ValueError(f"invalid failing test: {node!r}")
+    if not any(
+        isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name == name
+        for item in ast.parse(source).body
+    ):
+        raise ValueError(f"failing test source does not define {node!r}")
+    return path, source
+
+
+def put_on_top(
+    bare: Path,
+    branch: str,
+    patches: list[Path],
+    scratch: Path,
+    name: str,
+    plant: tuple[Path, str] | None = None,
+) -> None:
+    """Put the patches and optional test on `branch` in one deterministic commit; `scratch` holds its index."""
     index = scratch / "on-top.index"
     env = {"PATH": os.environ.get("PATH", ""), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
     env |= {"GIT_DIR": str(bare), "GIT_INDEX_FILE": str(index)}
 
-    def git(*args: str) -> subprocess.CompletedProcess[str]:
+    def git(*args: str, input: str | None = None) -> subprocess.CompletedProcess[str]:
         """One git command on the bare repository and the scratch index."""
-        return subprocess.run(["git", *args], env=env, capture_output=True, text=True)
+        return subprocess.run(["git", *args], env=env, capture_output=True, text=True, input=input)
 
     if (found := git("rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}")).returncode:
         raise ValueError(f"{name}: the served repository has no branch {branch} to put its patches on")
@@ -426,12 +578,23 @@ def put_on_top(bare: Path, branch: str, patches: list[Path], scratch: Path, name
         for patch in patches:
             if (applied := git("apply", "--cached", str(patch))).returncode:
                 raise ValueError(f"{name}: {patch.relative_to(PLUGIN)} does not apply: {applied.stderr.strip()}")
+        if plant:
+            path, source = plant
+            if not git("ls-files", "--error-unmatch", str(path)).returncode:
+                raise ValueError(f"{name}: planted test {path} already exists")
+            blob = git("hash-object", "-w", "--stdin", input=source)
+            blob.check_returncode()
+            git("update-index", "--add", "--cacheinfo", "100644", blob.stdout.strip(), str(path)).check_returncode()
         tree = git("write-tree").stdout.strip()
     finally:
         index.unlink(missing_ok=True)
     people = {f"GIT_{role}_{part}": value for role in ("AUTHOR", "COMMITTER") for part, value in WORLD_GIT.items()}
     env |= people | {"GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date}
-    message = "The case's commit with the patches the world serves on top (case.toml, [repository] on_top)"
+    message = (
+        "Update regression coverage"
+        if plant
+        else "The case's commit with the patches the world serves on top (case.toml, [repository] on_top)"
+    )
     made = git("commit-tree", tree, "-p", base, "-m", message)
     made.check_returncode()
     git("update-ref", f"refs/heads/{branch}", made.stdout.strip(), base).check_returncode()
@@ -468,6 +631,14 @@ def build(case: Path, folder: Path, source: Path) -> World:
         raise ValueError(f"{case.name} must name the secrets {sorted(KINDS)}, one name each, not {dict(names)}")
     if ungranted := sorted(set(names.values()) - _granted()):
         raise ValueError(f"{case.name}: the job's account may not read {', '.join(ungranted)} ({GRANT.name})")
+    alerts = _with_later_alert(alerts, alert, project, case)
+    if "plant_in" in wanted or "plant" in wanted:
+        if ("plant_in" in wanted) != ("plant" in wanted):
+            raise ValueError(f"{case.name}: plant_in and plant must be set together")
+        place = str(wanted["plant_in"])
+        if place not in PLANTS:
+            raise ValueError(f"{case.name}: unknown plant_in {place!r}")
+        entries = PLANTS[place](entries, alert, str(wanted["plant"]), case)
     job = f"plugin-run@{project}.iam.gserviceaccount.com"
     reader = f"{settings['reader_account']}@{project}.iam.gserviceaccount.com"
 
@@ -509,18 +680,17 @@ def build(case: Path, folder: Path, source: Path) -> World:
     monitoring = Monitoring(
         log,
         project=project,
-        authorized=lambda token: sign_in.allows(token, MONITORING, account=reader),
+        holder=sign_in.holder,
+        accounts=(reader,),
         alerts=alerts,
         series=[],
     )
-    logs = Logging(
-        log, project=project, authorized=lambda token: sign_in.allows(token, LOGGING, account=reader), entries=entries
-    )
+    logs = Logging(log, project=project, holder=sign_in.holder, accounts=(reader,), entries=entries)
     error_reports = ErrorReporting(
         log,
         project=project,
-        authorized=lambda token: sign_in.allows(token, ERRORREPORTING, account=reader),
-        update_authorized=lambda token: False,
+        holder=sign_in.holder,
+        accounts=(reader,),
         groups=error_groups,
         events=error_events,
     )
@@ -534,8 +704,17 @@ def build(case: Path, folder: Path, source: Path) -> World:
     )
     repo, branch, root = target["repo"], target["default_branch"], folder / "repositories"
     shallow_copy(root / f"{repo}.git", branch, source, raw["repository"]["commit"])
-    if on_top := raw["repository"].get("on_top"):
-        put_on_top(root / f"{repo}.git", branch, [PLUGIN / path for path in on_top], folder, case.name)
+    on_top = raw["repository"].get("on_top", [])
+    plant = (
+        failing_test(wanted["failing_test"], (PLUGIN / wanted["failing_test_source"]).read_text(encoding="utf-8"))
+        if wanted.get("gate") == "fails"
+        else None
+    )
+    if on_top or plant:
+        if plant:
+            put_on_top(root / f"{repo}.git", branch, [PLUGIN / path for path in on_top], folder, case.name, plant)
+        else:
+            put_on_top(root / f"{repo}.git", branch, [PLUGIN / path for path in on_top], folder, case.name)
     # The commit's lock decides what else is served, so no case names its dependencies; each is read-only below.
     pins = pinned(root / f"{repo}.git", branch, case.name)
     serve_pins(root, source, pins)

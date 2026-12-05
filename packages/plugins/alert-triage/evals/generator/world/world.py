@@ -41,7 +41,7 @@ GRANT = PLUGIN.parents[2] / "infra" / "control-plane" / "dev" / "alert_triage.tf
 #: Each repository's recorded release list, at `<owner>/<repo>.json`, which the GitHub fake answers for the gate's mise.
 RELEASE_LISTS = PLUGIN / "tests" / "data" / "github" / "releases"
 #: The scope the Gmail fake asks of a mailbox token.
-GMAIL ="https://www.googleapis.com/auth/gmail.modify"
+GMAIL = "https://www.googleapis.com/auth/gmail.modify"
 #: The world's one GitHub App and its installation; the plugin reads both from the App's secret.
 APP_ID, INSTALLATION = "1", 1
 #: What fills each secret a case names under `[world.secrets]`.
