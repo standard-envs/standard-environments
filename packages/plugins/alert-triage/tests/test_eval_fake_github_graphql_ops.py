@@ -505,6 +505,9 @@ class _ThreeFiles(_StubGit):
         pytest.param(b64encode(b"cursor:1").decode(), ["b.md", "c.md"], id="the-fakes-own-cursor"),
         pytest.param(b64encode(b"9" * 4301).decode(), [], id="a-number-too-long-for-int-is-past-every-file"),
         pytest.param(b64encode(b"0" * 4300 + b"1").decode(), ["b.md", "c.md"], id="leading-zeros-count-for-nothing"),
+        pytest.param(b64encode(b"cursor:" + b"9" * 4301).decode(), [], id="the-fakes-own-too-long-for-int"),
+        pytest.param(b64encode(b"cursor:" + b"0" * 4300 + b"1").decode(), ["b.md", "c.md"], id="the-fakes-own-zeros"),
+        pytest.param(b64encode(b"cursor:1").decode().rstrip("="), ["b.md", "c.md"], id="the-fakes-own-unpadded"),
     ],
 )
 def test_a_cursor_on_files_reads_the_number_its_base64_starts_with_as_cli_cli_12000s_files_did(
