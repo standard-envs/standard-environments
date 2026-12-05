@@ -351,7 +351,7 @@ def test_finish_refuses_what_it_cannot_grade(trial: Trial, tmp_path: Path, broke
     (artifacts / "calls.jsonl").write_text("")
     state = {name: {} for name in finish.APPS if broken != "state" or name != "slack"}
     (artifacts / "state.json").write_text(json.dumps(state))
-    (tests / "expected.json").write_text(json.dumps(trial.want | ({"goal": "needs_you"} if broken == "goal" else {})))
+    (tests / "expected.json").write_text(json.dumps(trial.want | ({"goal": "no_change"} if broken == "goal" else {})))
     assert finish.finish(artifacts, tests, out) == 1
     assert not (out / "reward.json").exists()
 

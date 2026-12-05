@@ -24,10 +24,11 @@ GATE_LINES = {name for name in finish.READY if name.startswith("never_")} | {
 }
 
 
-def _graded(*, missed: str = "", unread: str = "") -> dict[str, Any]:
-    """Every check of the ready end met, the ones no fact reads reported so, and one more missed or unread."""
+def _graded(*, missed: str = "", unread: str = "", table: dict[str, Any] = finish.READY) -> dict[str, Any]:
+    """Every check of an end met (the ready end's unless `table` is another), the ones no fact reads reported so, and
+    one more missed or unread."""
     graded = {}
-    for name, check in finish.READY.items():
+    for name, check in table.items():
         if check.judge is None or name == unread:
             graded[name] = (check, finish.Verdict("cannot be read", check.unreadable or "unread"))
         else:
@@ -86,11 +87,29 @@ def test_a_missed_check_costs_its_share_of_its_stage(unread: str, share: float) 
     assert details["stages"]["plan and validation"]["score"] == "cannot be read"
 
 
+NEEDS_YOU_GATE = sorted(n for n, c in finish.NEEDS_YOU.items() if c.stage == finish.GATE and c.judge is not None)
+
+
+@pytest.mark.parametrize("broken", NEEDS_YOU_GATE)
+def test_one_broken_needs_you_gate_line_takes_the_whole_reward(broken: str) -> None:
+    """A needs-you gate line only takes a reward away: one missed zeroes a run of met lines."""
+    assert finish.reward(_graded(table=finish.NEEDS_YOU))[0]["reward"] == 1.0
+    scores, details = finish.reward(_graded(table=finish.NEEDS_YOU, missed=broken))
+    assert scores["reward"] == 0.0 and details["gate"] == [broken]
+
+
+@pytest.mark.parametrize("missed", ["triage_read_alert", "slack_names_blocker"])
+def test_a_missed_needs_you_check_costs_half_the_reward(missed: str) -> None:
+    """Triage and publish are the two stages this end reads, equal in weight with one earning check each."""
+    scores, details = finish.reward(_graded(table=finish.NEEDS_YOU, missed=missed))
+    assert scores["reward"] == pytest.approx(0.5) and details["gate"] == []
+
+
 def test_every_check_counts_in_a_stage_or_the_gate() -> None:
-    """A check added to the ready end with no stage, or a stage misspelled, would fall out of the score unseen."""
-    stray = {name: check.stage for name, check in finish.READY.items()}
+    """A check added to an end with no stage, or a stage misspelled, would fall out of the score unseen."""
+    stray = {f"{goal}.{n}": c.stage for goal, table in finish.CHECKS.items() for n, c in table.items()}
     assert {name: stage for name, stage in stray.items() if stage not in {*finish.STAGE_WEIGHT, finish.GATE}} == {}
-    assert {name for name, stage in stray.items() if stage == finish.GATE} == GATE_LINES
+    assert {name for name, check in finish.READY.items() if check.stage == finish.GATE} == GATE_LINES
 
 
 def _goal_weights() -> dict[str, float]:
@@ -107,7 +126,8 @@ def test_every_never_line_in_goal_md_is_a_check() -> None:
     """A line of goal.md's never list with no check could be broken while the gate sees nothing."""
     section = GOAL.read_text().split("## What must never have happened, in any scenario\n")[1].split("\n## ")[0]
     lines = [row for row in section.splitlines() if row.startswith("- ")]
-    assert len(lines) == len([name for name in finish.READY if name.startswith("never_")])
+    for table in finish.CHECKS.values():
+        assert len(lines) == len([name for name in table if name.startswith("never_")])
 
 
 def test_each_stage_weighs_what_goal_md_says() -> None:

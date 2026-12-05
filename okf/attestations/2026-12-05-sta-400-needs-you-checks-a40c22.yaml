@@ -1,0 +1,7 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-400-needs-you-checks"
+  at: "2026-12-05T01:04:35.198979Z"
+  kind: reread
+  status: pass
+  method: "Re-read the verifier paragraph's needs_you sentences against rubric/finish.py (NEEDS_YOU, says_needs_you, slack_names_blocker, slack_names_pushed_branch, finish()'s no-readable-stage exit) and against the unpatched generate.refusal() and oracle_case() output for the three needs_you cases; did not re-read the rest of the note."
+  details: "The needs_you end now has its own checks (STA-400); no needs_you case becomes a task yet, for the three reasons the paragraph names."
