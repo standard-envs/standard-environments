@@ -398,6 +398,8 @@ class Gh:
             if tip:
                 ahead = self._git.commits(repo, base, tip) if base else []
                 last: str = row.get("tip") or ""
+                # Review (headless, 2026-12-05), not changed: git is asked about `last` exactly when the old reading
+                # asked it, and a push's own maintenance prunes only objects two weeks old, so `last` is still there.
                 grew = bool(last) and last != tip and not ahead and not self._git.commits(repo, tip, last)
                 grown = self._git.commits(repo, last, tip) if grew else []
                 # Nothing ahead of the base: an unmoved head keeps its list, one that grew from its last tip

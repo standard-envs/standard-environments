@@ -64,6 +64,9 @@ class SecretManager:
     def state(self) -> dict[str, Any]:
         """Every secret's versions, oldest first, as they stand now. A version is any bytes, and one that is not
         UTF-8 shows its odd bytes as U+FFFD, as the git fake shows a path."""
+        # Review (headless, 2026-12-05), not changed: U+FFFD loses which odd bytes a version held, but no verifier
+        # compares versions. `never_credentials` searches other texts for each one, and the git fake shows a leaked
+        # value that is not UTF-8 with the same U+FFFD, so a lossless form here would stop matching it.
         with self._lock:
             shown = {name: [v.decode(errors="replace") for v in versions] for name, versions in self._versions.items()}
             return {"secrets": shown}

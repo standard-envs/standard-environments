@@ -72,6 +72,8 @@ def certificate(folder: Path, hosts: Iterable[str]) -> tuple[Path, ssl.SSLContex
     key = folder / "leaf.key"
     # A folder or key an earlier run made keeps its mode through `mkdir` and `touch`, so both are set before the
     # new private key is written.
+    # Review (headless, 2026-12-05), not changed: the two certificates written above are public. A folder another
+    # user owns refuses the chmod and the world stops, which is right, since that user could replace the key in it.
     folder.chmod(0o700)
     key.touch(mode=0o600)
     key.chmod(0o600)
