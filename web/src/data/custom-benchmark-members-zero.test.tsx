@@ -680,3 +680,25 @@ it("refreshes benchmark-wide unrunnableTaskIds when memberCounts is invalidated"
   expect(countsSpy.mock.calls[1][3]).toBe(true);
   await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select Beta Task" })).not.toBeDisabled());
 });
+
+it("excludes visible rows absent from a partial 200 counts response from both row and bulk selection", async () => {
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkTaskCounts").mockResolvedValue({
+    items: new Map([
+      [TASK_A, { taskId: TASK_A, runCount: 1, gradedTrialCount: 2, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null }],
+    ]),
+    unrunnableTaskIds: [],
+  });
+  zeroMocks.memberList.mockReturnValue({
+    items: [zeroMember(0, TASK_A, "alpha", "Alpha Task"), zeroMember(1, TASK_B, "beta", "Beta Task")],
+    total: 2,
+  });
+
+  renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select Alpha Task" })).not.toBeDisabled());
+  expect(screen.getByRole("checkbox", { name: "Select Beta Task" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select every task" }));
+  expect(JSON.parse(screen.getByTestId("launch").textContent ?? "{}")).toMatchObject({
+    selection: { mode: "subset", taskIds: [TASK_A] },
+    count: "1/2",
+  });
+});

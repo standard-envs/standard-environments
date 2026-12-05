@@ -7,7 +7,7 @@ import { accessFailure } from "@/lib/benchmark-query";
 import { useZeroCustomMemberDocuments } from "@/lib/zero-reads";
 
 import type { CustomBenchmarkMember } from "./custom-benchmarks-client";
-import { useCustomBenchmarkMemberCounts } from "./custom-benchmarks-hooks";
+import { useCustomBenchmarkMemberCounts } from "./custom-benchmark-members-hooks";
 
 /** Enriched visible-page member row ready for `TaskSetTable` rendering. */
 export interface MemberTablePageRow {
@@ -80,29 +80,32 @@ export function useMemberTableCounts({
     if (!matchesSaved) setCountedMembership(new Set(saved));
   }
 
-  const pageRows: MemberTablePageRow[] = visibleTaskIds.flatMap((id, offset) => {
-    const member = byId.get(id);
-    if (!member) return [];
-    const fact = countsById?.get(id);
-    const task: CorpusTask = fact
-      ? {
-          ...member.task,
-          runReadiness: fact.runReadiness,
-          ...(fact.sourceBenchmark !== undefined ? { sourceBenchmark: fact.sourceBenchmark } : {}),
-          ...(fact.forkOrigin !== undefined ? { forkOrigin: fact.forkOrigin } : {}),
-        }
-      : member.task;
-    return [
-      {
-        task,
-        runCount: fact ? fact.runCount : member.runCount,
-        gradedTrialCount: fact ? fact.gradedTrialCount : member.gradedTrialCount,
-        canRun: fact ? fact.canRun : member.canRun === true,
-        index: pageStart + offset,
-      },
-    ];
-  });
+  const pageRows: MemberTablePageRow[] = visibleTaskIds.flatMap(
+    /** Join each visible task id with its member row and viewer-count facts. */ (id, offset) => {
+      const member = byId.get(id);
+      if (!member) return [];
+      const fact = countsById?.get(id);
+      const task: CorpusTask = fact
+        ? {
+            ...member.task,
+            runReadiness: fact.runReadiness,
+            ...(fact.sourceBenchmark !== undefined ? { sourceBenchmark: fact.sourceBenchmark } : {}),
+            ...(fact.forkOrigin !== undefined ? { forkOrigin: fact.forkOrigin } : {}),
+          }
+        : member.task;
+      return [
+        {
+          task,
+          runCount: fact ? fact.runCount : member.runCount,
+          gradedTrialCount: fact ? fact.gradedTrialCount : member.gradedTrialCount,
+          canRun: fact ? fact.canRun : member.canRun === true,
+          index: pageStart + offset,
+        },
+      ];
+    },
+  );
 
+  const visibleSet = new Set(visibleTaskIds);
   const unrunnableSet = new Set(fromZero ? (memberCounts.data?.unrunnableTaskIds ?? []) : []);
   /** True when *id* may enter selection and launch under current Zero/REST readiness state. */
   const isMemberReadinessKnown = (id: string) => {
@@ -110,6 +113,8 @@ export function useMemberTableCounts({
     if (!fromZero) return true;
     if (memberCounts.data === undefined) return false;
     if (!countsReady && !countedMembership.has(id)) return false;
+    // A visible row absent from a partial 200 counts response stays excluded from select-all too.
+    if (visibleSet.has(id) && !countsById?.has(id)) return false;
     return !unrunnableSet.has(id);
   };
   /** True when an unpicked visible row must stay disabled until its page readiness arrives. */

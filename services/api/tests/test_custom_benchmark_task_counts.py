@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
@@ -143,8 +143,15 @@ async def test_member_counts_page_only_filters_sql_and_skips_unrunnable_scan() -
     assert unrunnable is None
     assert list(facts.keys()) == [page_task.task_id]
     assert list(mock_ready.call_args.args[1]) == [page_task]
-    executed_sql = str(session.execute.call_args.args[0])
-    assert "ANY" in executed_sql
+    compiled = session.execute.call_args.args[0].compile()
+    assert "ANY" in str(compiled)
+    uuid_arrays = [
+        v
+        for v in compiled.params.values()
+        if isinstance(v, list) and v and all(isinstance(x, UUID) for x in v)
+    ]
+    assert uuid_arrays == [[page_task.task_id]]
+    assert uuid4() not in uuid_arrays[0]
 
 
 @pytest.mark.asyncio
