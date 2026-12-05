@@ -75,3 +75,10 @@
   status: unknown
   method: "Dependency-only: named only because run-submission.md or custom-benchmarks.md changed their shared-job/count text. Searched each note for STA-408, shared_job, audience_graded_counts and signed_in; none describes the changed query, and the rule itself is unchanged. Not re-read otherwise."
   details: "STA-408 changes the signed-in count query shape, not the documented sharing rule."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "pi/sta-408-audience-counts"
+  at: "2026-12-05T08:57:04.027336Z"
+  kind: reread
+  status: pass
+  method: "Re-read the custom-member-counts paragraph against the final read-only measurement: the family-filtered set-based signed-in clause reads 362 families in 38.0/38.4 s and one family in 2.20/1.46 s with identical results. The rest of the note was not re-read."
+  details: "STA-408 final after timings."

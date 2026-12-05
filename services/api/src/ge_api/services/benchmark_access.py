@@ -296,11 +296,19 @@ def shared_job(
     limits the walk to those task families without changing the rule."""
     # One uncorrelated set of shared job ids: the direct run plus every lineage
     # descent, so a bulk read walks the few lineage rows once (STA-408).
-    shared = (
-        sa.select(RunGroup.group_id)
-        .where(shared_group(principal, benchmark_id=benchmark_id))
-        .cte()
+    orgs = text_array(org for org, _ in (families or ()))
+    names = text_array(name for _, name in (families or ()))
+    shared_query = sa.select(RunGroup.group_id).where(
+        shared_group(principal, benchmark_id=benchmark_id)
     )
+    if families:
+        shared_query = (
+            shared_query.join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
+            .join(Task, Task.task_id == RunGroupTask.task_id)
+            .where(in_arrays((Task.org, Task.name), orgs, names))
+            .distinct()
+        )
+    shared = shared_query.cte()
     first = aliased(JobSubmission)
     chain: Any = (
         sa.select(
@@ -321,10 +329,6 @@ def shared_job(
         )
     )
     if families:
-        orgs, names = (
-            text_array(org for org, _ in families),
-            text_array(name for _, name in families),
-        )
         chain = chain.join(Task, Task.task_id == first.task_id).where(
             in_arrays((Task.org, Task.name), orgs, names)
         )
@@ -362,17 +366,35 @@ def shared_job(
         .join(parent, lineage_parent(chain.c, parent, source_trial.c))
         .where(sa.or_(same_task_step(chain.c, parent, source_trial.c), readable_task))
     )
-    direct = sa.select(JobSubmission.job_id).where(
-        _in_shared_run(shared, JobSubmission.job_id)
+    member = (
+        sa.select(RunGroupJob.job_id)
+        .select_from(RunGroupJob)
+        .join(shared, shared.c.group_id == RunGroupJob.group_id)
+    )
+    execution = (
+        sa.select(RunGroupAttemptExecution.job_id)
+        .select_from(RunGroupAttemptExecution)
+        .join(shared, shared.c.group_id == RunGroupAttemptExecution.group_id)
+        .join(_JOB_VERSION, _JOB_VERSION.c.job_id == RunGroupAttemptExecution.job_id)
+        .where(_JOB_VERSION.c.task_id == RunGroupAttemptExecution.task_id)
     )
     if families:
-        direct = direct.join(Task, Task.task_id == JobSubmission.task_id).where(
-            in_arrays((Task.org, Task.name), orgs, names)
+        member = (
+            member.join(JobSubmission, JobSubmission.job_id == RunGroupJob.job_id)
+            .join(Task, Task.task_id == JobSubmission.task_id)
+            .where(in_arrays((Task.org, Task.name), orgs, names))
+        )
+        execution = (
+            execution.join(
+                JobSubmission, JobSubmission.job_id == RunGroupAttemptExecution.job_id
+            )
+            .join(Task, Task.task_id == JobSubmission.task_id)
+            .where(in_arrays((Task.org, Task.name), orgs, names))
         )
     descended = sa.select(chain.c.origin_job_id).where(
         _in_shared_run(shared, chain.c.job_id)
     )
-    return job_id.in_(direct.union(descended))
+    return job_id.in_(sa.union(member, execution, descended))
 
 
 async def may_read_shared_group(
