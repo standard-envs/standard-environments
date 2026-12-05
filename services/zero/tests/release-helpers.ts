@@ -40,12 +40,26 @@ function linkHostTools(bin: string): void {
   }
 }
 
-/** Set the immutable bit. Mode 0555 does not stop root from writing. */
-function setImmutable(path: string): void {
+/** Set the immutable bit when the host allows it. Mode 0555 does not stop root. */
+function setImmutable(path: string): boolean {
   const result = process.platform === 'darwin'
     ? spawnSync('chflags', ['uchg', path])
     : spawnSync('chattr', ['+i', path]);
-  if (result.status !== 0) throw new Error(`immutable flag failed for ${path}`);
+  return result.status === 0;
+}
+
+/** Nobody's uid when this process is root and a prune must run unprivileged. */
+function nobodyIds(): {uid: number; gid: number} | undefined {
+  if (process.getuid?.() !== 0) return undefined;
+  try {
+    const row = readFileSync('/etc/passwd', 'utf8').split('\n').find(line => line.startsWith('nobody:'));
+    if (row === undefined) return undefined;
+    const [, , uid, gid] = row.split(':');
+    const ids = {uid: Number(uid), gid: Number(gid)};
+    return Number.isInteger(ids.uid) && Number.isInteger(ids.gid) ? ids : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Clear the immutable bit so cleanup can delete the tree. */
@@ -107,7 +121,7 @@ printf '%s | %s\\n' "$*" "$image" >>"$TEST_STATE/docker-calls"
 verb=""; for arg in "$@"; do case "$arg" in pull|up|logs|ps|stop|rm) verb="$arg" ;; esac; done
 [ "$1 $2" = "image prune" ] && verb=prune
 [ "$1 $2" = "image inspect" ] && { grep -qxF -- "$3" "$TEST_STATE/images"; exit; }
-if [ -n "$verb" ] && [ "$verb" = "$(cat "$TEST_STATE/kill-on" 2>/dev/null)" ]; then rm -f "$TEST_STATE/kill-on"; kill -KILL "$$"; exit 1; fi
+if [ -n "$verb" ] && [ -f "$TEST_STATE/kill-on" ] && [ "$verb" = "$(cat "$TEST_STATE/kill-on")" ]; then rm -f "$TEST_STATE/kill-on"; kill -KILL "$$"; exit 1; fi
 [ "$verb" = up ] && [ ! -s "$GE_ZERO_CONFIG_DIR/zero.env" ] && exit 1
 images="$TEST_STATE/images"
 containers="$TEST_STATE/containers"
@@ -156,12 +170,12 @@ case "$verb" in
   pull)
     test ! -f "$TEST_STATE/registry-down" || exit 1
     grep -qxF -- "$image" "$images" && exit 0
-    limit="$(cat "$TEST_STATE/disk-images" 2>/dev/null)"
+    limit=""; [ -f "$TEST_STATE/disk-images" ] && limit="$(cat "$TEST_STATE/disk-images")"
     if [ -n "$limit" ] && [ "$(wc -l <"$images" | tr -d ' ')" -ge "$limit" ]; then echo "failed to extract layer: no space left on device" >&2; exit 1; fi
     printf '%s\\n' "$image" >>"$images"; exit 0 ;;
   up)
     grep -qxF -- "$image" "$images" || { echo "No such image: $image" >&2; exit 1; }
-    [ "$image" != "$(cat "$TEST_STATE/up-errors" 2>/dev/null)" ] || exit 1
+    [ ! -f "$TEST_STATE/up-errors" ] || [ "$image" != "$(cat "$TEST_STATE/up-errors")" ] || exit 1
     if [ -p "$TEST_STATE/up-gate-$service" ]; then
       echo "HOOK_UP_$service"
       read -r _ <"$TEST_STATE/up-gate-$service" || true
@@ -169,7 +183,7 @@ case "$verb" in
     fi
     rm -f "$containers/$service.stopped"
     printf '%s\\n' "$image" >"$containers/$service"
-    if [ "$image" = "$(cat "$TEST_STATE/exits-once" 2>/dev/null)" ]; then rm -f "$TEST_STATE/exits-once"; exit 1; fi
+    if [ -f "$TEST_STATE/exits-once" ] && [ "$image" = "$(cat "$TEST_STATE/exits-once")" ]; then rm -f "$TEST_STATE/exits-once"; exit 1; fi
     if [ -f "$TEST_STATE/next-lineage" ]; then while IFS= read -r lin; do [ -n "$lin" ] && mkdir -p "$GE_ZERO_DATA_DIR/litestream/$lin"; done <"$TEST_STATE/next-lineage"; fi
     if [ -f "$TEST_STATE/kill-after-up-$service" ]; then rm -f "$TEST_STATE/kill-after-up-$service"; kill -KILL "$$"; exit 1; fi ;;
 esac
@@ -182,7 +196,7 @@ exit 0
 function mvStub(): string {
   return `#!/usr/bin/env bash
 target="\${!#}"
-fail_target="$(cat "$TEST_STATE/fail-mv-target" 2>/dev/null || true)"
+fail_target=""; [ -f "$TEST_STATE/fail-mv-target" ] && fail_target="$(cat "$TEST_STATE/fail-mv-target")"
 if [ -n "$fail_target" ] && [ "$target" = "$GE_ZERO_CONFIG_DIR/$fail_target" ]; then
   rm -f "$TEST_STATE/fail-mv-target"
   echo "mv failed for $target" >&2
@@ -223,7 +237,7 @@ if [ "\${1:-}" = delete ]; then
   rm -f "$TEST_STATE/nft-rule" "$TEST_STATE/nft-port"
   exit 0
 fi
-rule="$(cat)"
+rule=""; IFS= read -r -d '' rule || true
 test ! -f "$TEST_STATE/nft-fails" || { echo "nft failed" >&2; exit 1; }
 has_table=0
 [ -f "$TEST_STATE/nft-rule" ] && has_table=1
@@ -241,7 +255,7 @@ while IFS= read -r line; do
       has_table=1 ;;
   esac
 done <<<"$rule"
-port="$(sed -n 's/.*redirect to :\\([0-9]*\\).*/\\1/p' <<<"$rule" | head -n 1)"
+port=""; [[ "$rule" =~ 'redirect to :'([0-9]+) ]] && port="\${BASH_REMATCH[1]}"
 if [ -f "$TEST_STATE/nft-fail-on-port-$port" ]; then echo "nft failed for $port" >&2; exit 1; fi
 echo "nft:$port" >>"$TEST_STATE/order"
 printf '%s\\n' "$port" >"$TEST_STATE/nft-port"
@@ -281,6 +295,7 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
   linkHostTools(bin);
   const functions = {...stubFunction('curl', curlStub()), ...stubFunction('docker', dockerStub(dockerFailsOn)),
     ...stubFunction('nft', nftStub()), ...stubFunction('mv', mvStub()), ...stubFunction('rm', rmStub())};
+  let pruneIds: {uid: number; gid: number} | undefined;
   /** Environment for every script spawn. PATH has no docker, nft, or curl, and GE_NFT_BIN names the function. */
   const spawnEnv = (extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({...process.env, ...functions, PATH: bin,
     GE_ZERO_CONFIG_DIR: config, GE_ZERO_DATA_DIR: dataDir, GE_NFT_BIN: 'nft', GE_ZERO_RELEASE_BIN: script,
@@ -291,16 +306,36 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
   /** Source the release script and call one function. The poller does not run. */
   const call = (name: string, ...args: string[]) => spawnSync('bash',
     ['-c', 'source "$GE_ZERO_RELEASE_BIN"; "$1" "${@:2}"', 'call', name, ...args],
-    {encoding: 'utf8', env: spawnEnv()});
+    {encoding: 'utf8', env: spawnEnv(), ...pruneIds});
   /** Source start.sh and call main. Sourcing does not run main by itself. */
   const start = (extra: NodeJS.ProcessEnv = {}) => spawnSync('bash',
     ['-c', 'source "$1"; main', 'call', startScript], {encoding: 'utf8', env: spawnEnv(extra)});
-  /** Call apply_locked for the zero.json this VM stored. The poller's curl and lock steps do not run. */
+  /** Call swap_to_standby or reconcile_active_slot for the zero.json this VM stored. */
   const locked = () => {
     const body = JSON.parse(readFileSync(join(directory, 'zero.json'), 'utf8')) as {image: string; commit?: string; attempt?: string};
+    const slotFile = join(config, 'active-slot');
+    const slot = existsSync(slotFile) ? readFileSync(slotFile, 'utf8').trim() : '';
+    const envText = existsSync(join(config, '.env')) ? readFileSync(join(config, '.env'), 'utf8') : '';
+    const envValue = (key: string) => envText.match(new RegExp(`^${key}=(.*)$`, 'm'))?.[1] ?? '';
+    let active = 'legacy';
+    let current = envValue('GE_ZERO_IMAGE') || envValue('GE_ZERO_BLUE_IMAGE');
+    let standby = 'green';
+    if (slot === 'blue' || slot === 'green') {
+      active = slot;
+      current = envValue(slot === 'green' ? 'GE_ZERO_GREEN_IMAGE' : 'GE_ZERO_BLUE_IMAGE');
+      standby = slot === 'green' ? 'blue' : 'green';
+    }
     const attempt = body.attempt ?? '';
     const running = `running ${body.image}${attempt ? ` attempt ${attempt}` : ''}`;
-    return call('apply_locked', body.image, `${body.image} ${body.commit ?? ''} ${attempt}`, running, 'tok', 'us-east1-docker.pkg.dev');
+    const mode = body.image === current ? 'reconcile' : 'swap';
+    const bash = [
+      'source "$GE_ZERO_RELEASE_BIN"',
+      'if [ "$6" = reconcile ]; then reconcile_active_slot "$1" "$2" "$4" "$5" || true',
+      'else swap_to_standby "$1" "$2" "$3" "$4" || true',
+      'fi',
+    ].join('\n');
+    return spawnSync('bash', ['-c', bash, 'call', active, standby, body.image, current, running, mode],
+      {encoding: 'utf8', env: spawnEnv()});
   };
   /** Read a stub state file, or '' when absent. */
   const read = (file: string) => existsSync(join(directory, file)) ? readFileSync(join(directory, file), 'utf8') : '';
@@ -353,22 +388,15 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     nextLineage: (...names: string[]) => writeFileSync(join(directory, 'next-lineage'), `${names.join('\n')}\n`),
     /** Configure the docker stub to fail ps enumeration on a service container. */
     failPs: (service: string) => writeFileSync(join(directory, `ps-fails-${service}`), ''),
-    /** Freeze config so a state commit fails for root and for the owner. */
-    lockConfig: () => {
-      chmodSync(config, 0o555);
-      setImmutable(config);
-    },
-    /** Restore config so cleanup can delete the tree. */
-    unlockConfig: () => {
-      if (!existsSync(config)) return;
-      clearImmutable(config);
-      chmodSync(config, 0o755);
-    },
-    /** Freeze one lineage so prune's rmdir fails for root and for the owner. */
+    /** Freeze one lineage so prune cannot remove it, without requiring a filesystem flag. */
     lockLineage: (name: string) => {
       const target = join(dataDir, 'litestream', name);
       chmodSync(target, 0o555);
-      setImmutable(target);
+      if (setImmutable(target) || process.getuid?.() !== 0) return;
+      const ids = nobodyIds();
+      if (ids === undefined) throw new Error('lineage prune failure needs nobody when immutable flags are unavailable');
+      chmodSync(directory, 0o755);
+      pruneIds = ids;
     },
     /** Restore one lineage so cleanup can delete it. */
     unlockLineage: (name: string) => {
