@@ -326,10 +326,13 @@ def test_a_mapped_source_file_selects_the_tests_aimed_at_it_not_its_suite(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The counts fix's shape: one API service file runs the one file that calls it."""
-    _mapped_repo(tmp_path, monkeypatch)
-    source = tmp_path / "services/api/src/ge_api/visibility.py"
-    source.write_text(VISIBILITY.replace("return LIMIT", "return LIMIT + 1"))
-    roots, _, _ = gate.touched_surfaces(["services/api/src/ge_api/visibility.py"])
+    files = {
+        VISIBLE: VISIBILITY.replace("return LIMIT", "return LIMIT + 1"),
+        ROUNDS: ROUNDS_TEXT,
+        "services/api/tests/test_uploads.py": "def test_uploads(): pass\n",
+    }
+    _fixture(monkeypatch, tmp_path, files, tracked=sorted(files))
+    roots, _, _ = gate.touched_surfaces([VISIBLE])
     assert roots == ["services/api/tests/test_rounds.py"]
 
 
@@ -424,39 +427,36 @@ def test_a_test_that_starts_python_selects_on_what_its_child_starts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A child runs its `-m`, script and `-c` imports; deeper ones pass through."""
-    _mapped_repo(tmp_path, monkeypatch)
     launch = "import subprocess, sys\n\n\ndef test_it():\n    subprocess.run({})\n"
-    _commit(
-        tmp_path,
-        {
-            "services/worker/src/ge_worker/main.py": "from ge_api import visibility\n",
-            "scripts/warm.py": "import ge_api.visibility\n",
-            # An eval snapshot shares the name, and `git ls-files` lists it first.
-            "packages/plugins/demo/evals/case/scripts/warm.py": "VALUE = 1\n",
-            "services/worker/tests/test_restart.py": launch.format(
-                "[sys.executable, '-m', 'ge_worker.main']"
-            ),
-            "cli/tests/test_warm.py": launch.format("[sys.executable, 'warm.py']"),
-            "services/api/scripts/rebuild.py": "from ge_api.visibility import count\n",
-            "services/api/tests/test_rebuild.py": launch.format(
-                "[sys.executable, 'rebuild.py']"
-            ),
-            "services/worker/tests/test_snippet.py": launch.format(
-                "[sys.executable, '-c', 'from ge_api.visibility import count']"
-            ),
-            "services/worker/tests/test_inline.py": launch.format(
-                "[sys.executable, '-c', 'print(1)']"
-            ),
-            "services/api/tests/test_router_load.py": (
-                "import subprocess, sys\n\n\ndef test_it():\n    name = 'visibility'\n"
-                '    program = f"""\nimport sys\nfrom ge_api import {name}\n"""\n'
-                "    subprocess.run([sys.executable, '-c', program])\n"
-            ),
-        },
-    )
-    source = tmp_path / "services/api/src/ge_api/visibility.py"
-    source.write_text(VISIBILITY.replace("return LIMIT", "return LIMIT + 1"))
-    roots, _, _ = gate.touched_surfaces(["services/api/src/ge_api/visibility.py"])
+    files = {
+        "services/worker/src/ge_worker/main.py": "from ge_api import visibility\n",
+        "scripts/warm.py": "import ge_api.visibility\n",
+        # An eval snapshot shares the name, and `git ls-files` lists it first.
+        "packages/plugins/demo/evals/case/scripts/warm.py": "VALUE = 1\n",
+        "services/worker/tests/test_restart.py": launch.format(
+            "[sys.executable, '-m', 'ge_worker.main']"
+        ),
+        "cli/tests/test_warm.py": launch.format("[sys.executable, 'warm.py']"),
+        "services/api/scripts/rebuild.py": "from ge_api.visibility import count\n",
+        "services/api/tests/test_rebuild.py": launch.format(
+            "[sys.executable, 'rebuild.py']"
+        ),
+        "services/worker/tests/test_snippet.py": launch.format(
+            "[sys.executable, '-c', 'from ge_api.visibility import count']"
+        ),
+        "services/worker/tests/test_inline.py": launch.format(
+            "[sys.executable, '-c', 'print(1)']"
+        ),
+        "services/api/tests/test_router_load.py": (
+            "import subprocess, sys\n\n\ndef test_it():\n    name = 'visibility'\n"
+            '    program = f"""\nimport sys\nfrom ge_api import {name}\n"""\n'
+            "    subprocess.run([sys.executable, '-c', program])\n"
+        ),
+    }
+    files[VISIBLE] = VISIBILITY.replace("return LIMIT", "return LIMIT + 1")
+    files[ROUNDS] = ROUNDS_TEXT
+    _fixture(monkeypatch, tmp_path, files, tracked=sorted(files))
+    roots, _, _ = gate.touched_surfaces([VISIBLE])
     assert roots == [
         "services/api/tests/test_router_load.py",
         "services/worker/tests/test_snippet.py",
@@ -1252,11 +1252,11 @@ def test_a_child_importing_the_file_further_down_only_passes_through(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A child runs the file it starts; what that file imports only passes through."""
-    _mapped_repo(tmp_path, monkeypatch)
     hub = "services/api/src/ge_api/hub.py"
     entry = "services/api/src/ge_api/entry.py"
     reader = "services/worker/tests/test_start_entry.py"
-    _commit(
+    _fixture(
+        monkeypatch,
         tmp_path,
         {
             hub: "def value():\n    return 1\n",
@@ -1516,28 +1516,41 @@ def _empty_map(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_a_new_migration_selects_the_check_of_the_head_constant(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """No test names a new revision, yet the head constant must move with it."""
+    _write(
+        tmp_path,
+        {
+            "services/api/tests/test_migrations_report.py": "",
+            "services/api/tests/test_migration_dml_guard.py": "",
+            "services/api/tests/test_schema_revision.py": "",
+        },
+    )
+    monkeypatch.chdir(tmp_path)
     _empty_map(monkeypatch)
     roots, _, _ = gate.touched_surfaces(["services/api/migrations/versions/new.py"])
     assert "services/api/tests/test_migrations_report.py" in roots
 
 
 def test_a_new_migration_selects_the_check_of_the_head_file(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A revision that leaves `migrations/HEAD` behind merges beside another head
     without a conflict, as #1907 did beside #1896 (run 43753669719)."""
+    _write(tmp_path, {"services/api/tests/test_schema_revision.py": ""})
+    monkeypatch.chdir(tmp_path)
     _empty_map(monkeypatch)
     roots, _, _ = gate.touched_surfaces(["services/api/migrations/versions/new.py"])
     assert "services/api/tests/test_schema_revision.py" in roots
 
 
 def test_a_new_migration_selects_the_dml_guard(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Any migration edit selects the static DML/while-loop guard."""
+    _write(tmp_path, {"services/api/tests/test_migration_dml_guard.py": ""})
+    monkeypatch.chdir(tmp_path)
     _empty_map(monkeypatch)
     roots, _, _ = gate.touched_surfaces(["services/api/migrations/versions/new.py"])
     assert "services/api/tests/test_migration_dml_guard.py" in roots
@@ -2265,10 +2278,13 @@ def test_a_ge_core_guard_runs_when_the_code_it_reads_changes(
     ],
 )
 def test_the_facade_pin_test_runs_when_an_input_of_its_image_changes(
-    path: str, monkeypatch: pytest.MonkeyPatch
+    path: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A change to what the gateway facade image is built from selects the pin test."""
-    monkeypatch.chdir(ROOT)
+    # The real reader's own text, so a refactor that stops naming an input shows up.
+    pin = (ROOT / "cli/tests/test_gateway_runtime_pin.py").read_text()
+    _write(tmp_path, {"cli/tests/test_gateway_runtime_pin.py": pin})
+    monkeypatch.chdir(tmp_path)
     _no_pick(monkeypatch)
     _quiet(monkeypatch, naming=False)
     roots, _, _ = gate.touched_surfaces([path])
@@ -2469,9 +2485,22 @@ def test_another_plugin_manifest_does_not_select_the_run_analysis_tests(
     assert "packages/ge-core/tests/test_run_plugins.py" not in roots
 
 
-def test_a_plugin_prompt_selects_its_suite() -> None:
+def test_a_plugin_prompt_selects_its_suite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A plugin's Markdown prompt runs that plugin's suite, as its manifest does; the
     manifest test alone cannot catch a broken Markdown path."""
+    _fixture(
+        monkeypatch,
+        tmp_path,
+        {
+            "packages/plugins/alert-triage/src/intake/prompts/triage.md": "# T\n",
+            "packages/plugins/alert-triage/tests/test_intake.py": (
+                "def test_x(): pass\n"
+            ),
+        },
+    )
+    _no_pick(monkeypatch)
     roots, _, _ = gate.touched_surfaces(
         ["packages/plugins/alert-triage/src/intake/prompts/triage.md"]
     )
@@ -2479,10 +2508,24 @@ def test_a_plugin_prompt_selects_its_suite() -> None:
     assert "packages/plugins/alert-triage/tests" in roots
 
 
-def test_a_named_doc_fixture_runs_its_readers_and_not_the_root() -> None:
+def test_a_named_doc_fixture_runs_its_readers_and_not_the_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A fixture a test names runs that test, never the whole owning suite, so a scoped
     push does not grow into unrelated tests."""
     parts = ("services", "api", "tests", "data", "notes.md")
+    _fixture(
+        monkeypatch,
+        tmp_path,
+        {
+            "/".join(parts): "# Notes\n",
+            "services/api/tests/test_prompt_workspaces_api.py": (
+                'NOTES = ROOT / "notes.md"\n'
+            ),
+            "services/api/tests/test_uploads.py": "def test_uploads(): pass\n",
+        },
+    )
+    _no_pick(monkeypatch)
     roots, _, _ = gate.touched_surfaces(["/".join(parts)])
 
     assert "services/api/tests/test_prompt_workspaces_api.py" in roots
@@ -2570,10 +2613,20 @@ def test_a_plugin_fixture_under_a_nested_tests_folder_fails_closed(
     assert unknown == [path]
 
 
-def test_a_fixture_in_a_folder_ci_does_not_run_selects_the_tests_that_name_it() -> None:
+def test_a_fixture_in_a_folder_ci_does_not_run_selects_the_tests_that_name_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A folder no partition holds is no root, but the test that names the fixture
     still runs, so a change is never silently unselected."""
     parts = ("cli", "example", "gateway-smoke-hello", "tests", "test.sh")
+    # The real reader's own text, so a refactor that stops naming the verifier shows up.
+    smoke = (ROOT / "cli/tests/test_gateway_smoke.py").read_text()
+    _fixture(
+        monkeypatch,
+        tmp_path,
+        {"/".join(parts): "#!/bin/sh\n", "cli/tests/test_gateway_smoke.py": smoke},
+    )
+    _no_pick(monkeypatch)
     roots, _, unknown = gate.touched_surfaces(["/".join(parts)])
 
     assert "cli/tests/test_gateway_smoke.py" in roots
@@ -2594,8 +2647,21 @@ def test_an_unowned_fixture_in_an_unregistered_folder_fails_closed(
         assert unknown == [path]
 
 
-def test_a_plugin_manifest_selects_its_own_suite() -> None:
+def test_a_plugin_manifest_selects_its_own_suite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A manifest edit runs the plugin's own tests, as a prompt edit already does."""
+    _fixture(
+        monkeypatch,
+        tmp_path,
+        {
+            "packages/plugins/alert-triage/plugin.toml": 'name = "triage"\n',
+            "packages/plugins/alert-triage/tests/test_intake.py": (
+                "def test_x(): pass\n"
+            ),
+        },
+    )
+    _no_pick(monkeypatch)
     roots, _, _ = gate.touched_surfaces(["packages/plugins/alert-triage/plugin.toml"])
 
     assert "packages/plugins/alert-triage/tests" in roots
@@ -2658,10 +2724,22 @@ def test_only_a_plugin_file_selects_a_plugin_suite() -> None:
     ],
 )
 def test_a_doc_inside_a_test_root_runs_its_suite(
-    parts: tuple[str, ...], suite: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    parts: tuple[str, ...],
+    suite: str,
 ) -> None:
     """A Markdown fixture under a test root is test data: its readers, else its own
     suite, as every other file under `tests/` is selected."""
+    _fixture(
+        monkeypatch,
+        tmp_path,
+        {
+            "/".join(parts): "# Data\n",
+            f"{suite}/test_uploads.py": "def test_uploads(): pass\n",
+        },
+    )
+    _no_pick(monkeypatch)
     roots, _, _ = gate.touched_surfaces(["/".join(parts)])
 
     assert suite in roots
