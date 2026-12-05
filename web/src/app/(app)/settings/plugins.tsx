@@ -4,7 +4,7 @@ import { queryView, useMarkContent } from "@/lib/page-reads";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 
 import { AgentSelector } from "@/components/agent-selector";
 import { FourRowScroll, listedHeight, rowGapBefore } from "@/components/four-row-scroll";
@@ -25,10 +25,10 @@ import {
   fetchPluginRunFiles,
   fetchPluginConversationArchive,
   fetchPluginConversationFile,
-  fetchPluginConversations,
   fetchPluginRuns,
   pickFromRequest,
   pluginCursor,
+  PLUGIN_HISTORY_PAGE_SIZE,
   routeRefusal,
   saveHarborChecksPick,
   saveHarborChecksSettings,
@@ -46,6 +46,8 @@ import {
   type PluginSignIn,
 } from "@/data/plugin-settings-client";
 import { API_BASE_URL } from "@/lib/api-base";
+import { usePluginConversationsPage } from "@/data/plugin-conversations-hooks";
+import type { PluginConversationAfter } from "@/lib/zero-reads";
 import { configuredRunRequest } from "@/data/run-setup";
 import { saveBlob } from "@/lib/download";
 import { displayModelName } from "@/lib/self-hosted";
@@ -660,25 +662,26 @@ function conversationRow(row: PluginConversation): KeptRow {
   };
 }
 
-// Review (PR 2961), not valid: this is a page size, not a cap — every older run or
-// conversation is reached via Load more, and 50 matches the server default.
-const PLUGIN_RUNS_PAGE = 50;
-
 /** A plugin's recent work, each row opening to the files it kept, downloadable one by
  *  one or together: a one-shot plugin's runs, or a chat plugin's conversations. */
 function PluginRuns({ plugin, conversational }: { plugin: string; conversational: boolean }) {
-  const noun = conversational ? "conversations" : "runs";
+  const { identity } = useIdentity();
+  return conversational
+    ? <PluginConversationHistory key={`${identity.userId}:${plugin}`} plugin={plugin} />
+    : <PluginRunHistory plugin={plugin} />;
+}
+
+/** The REST reader and cache for one-shot plugin runs. */
+function PluginRunHistory({ plugin }: { plugin: string }) {
+  const noun = "runs";
   const rows = useInfiniteQuery({
     queryKey: [...PLUGINS_KEY, plugin, noun],
     initialPageParam: undefined as string | undefined,
-    queryFn: async ({ pageParam, signal }) =>
-      conversational
-        ? (await fetchPluginConversations(plugin, { limit: PLUGIN_RUNS_PAGE + 1, cursor: pageParam }, signal)).map(conversationRow)
-        : (await fetchPluginRuns(plugin, { limit: PLUGIN_RUNS_PAGE + 1, cursor: pageParam }, signal)).map(runRow),
+    queryFn: /** Read one page of one-shot plugin runs. */ async ({ pageParam, signal }) => (await fetchPluginRuns(plugin, { limit: PLUGIN_HISTORY_PAGE_SIZE + 1, cursor: pageParam }, signal)).map(runRow),
     /** Request 51 rows and page on the 50th when a 51st confirms another page exists. */
     getNextPageParam: (lastPage) =>
-      lastPage.length > PLUGIN_RUNS_PAGE
-        ? pluginCursor(lastPage[PLUGIN_RUNS_PAGE - 1].createdAt, lastPage[PLUGIN_RUNS_PAGE - 1].id)
+      lastPage.length > PLUGIN_HISTORY_PAGE_SIZE
+        ? pluginCursor(lastPage[PLUGIN_HISTORY_PAGE_SIZE - 1].createdAt, lastPage[PLUGIN_HISTORY_PAGE_SIZE - 1].id)
         : undefined,
   });
   /** Flatten loaded pages to 50 rows each and drop ids already shown on an earlier page. */
@@ -686,7 +689,7 @@ function PluginRuns({ plugin, conversational }: { plugin: string; conversational
     const seen = new Set<string>();
     const combined: KeptRow[] = [];
     for (const page of rows.data?.pages ?? []) {
-      for (const row of page.slice(0, PLUGIN_RUNS_PAGE)) {
+      for (const row of page.slice(0, PLUGIN_HISTORY_PAGE_SIZE)) {
         if (seen.has(row.id)) continue;
         seen.add(row.id);
         combined.push(row);
@@ -694,10 +697,107 @@ function PluginRuns({ plugin, conversational }: { plugin: string; conversational
     }
     return combined;
   }, [rows.data]);
+  return <PluginHistory plugin={plugin} noun={noun} items={items} {...rows} isError={rows.isError || rows.isFetchNextPageError} />;
+}
+
+/** The shared list state for runs and conversation pages. */
+interface PluginHistoryState {
+  readonly items: readonly KeptRow[];
+  readonly isError: boolean;
+  readonly isSuccess: boolean;
+  readonly isFetching: boolean;
+  readonly isFetchingNextPage: boolean;
+  readonly hasNextPage: boolean;
+  readonly fetchNextPage: () => unknown;
+}
+
+const EMPTY_HISTORY: PluginHistoryState = { items: [], isError: false, isSuccess: false, isFetching: true,
+  isFetchingNextPage: false, hasNextPage: false, fetchNextPage: /** Nothing is ready to page yet. */ () => {} };
+
+/** Keep the rendered list mounted while its live cursor subscriptions change. */
+function PluginConversationHistory({ plugin }: { plugin: string }) {
+  const [history, setHistory] = useState(EMPTY_HISTORY);
+  const [pages, setPages] = useState(1);
+  const loadMore = useCallback(/** Keep the requested page count when a live boundary changes. */ () => setPages((count) => count + 1), []);
+  return <>
+    <ConversationPages plugin={plugin} pages={pages} loadMore={loadMore} report={setHistory} />
+    <PluginHistory plugin={plugin} noun="conversations" {...history} />
+  </>;
+}
+
+/** One live page linked to its preceding pages. */
+interface ConversationPageNode {
+  readonly previous?: ConversationPageNode;
+  readonly items: readonly KeptRow[];
+  readonly carried: readonly KeptRow[];
+}
+
+/** Compare an exclusive cursor without dropping its submillisecond timestamp precision. */
+function beforeConversationCursor(row: KeptRow, after: PluginConversationAfter): boolean {
+  const milliseconds = Date.parse(row.createdAt) - Date.parse(after.createdAt);
+  if (milliseconds) return milliseconds < 0;
+  const left = /\.(\d+)/.exec(row.createdAt)?.[1] ?? "";
+  const right = /\.(\d+)/.exec(after.createdAt)?.[1] ?? "";
+  const fraction = left.padEnd(6, "0").slice(3).localeCompare(right.padEnd(6, "0").slice(3));
+  return (fraction || row.id.localeCompare(after.id)) < 0;
+}
+
+/** Keep every loaded cursor subscribed so updates and withdrawals reach earlier pages. */
+function ConversationPages({ plugin, after, previous, pages, loadMore, report, previousError = false, previousFetching = false }: {
+  plugin: string; after?: PluginConversationAfter; previous?: ConversationPageNode; pages: number; loadMore: () => void; previousError?: boolean; previousFetching?: boolean; report: (history: PluginHistoryState) => void;
+}) {
+  const page = usePluginConversationsPage(plugin, after);
+  const cursor = after ? pluginCursor(after.createdAt, after.id) : undefined;
+  const [last, setLast] = useState({ authority: page.authority, cursor, data: page.data, previous: previous?.items });
+  if ((page.data !== undefined || !page.zeroPending || last.authority !== page.authority)
+    && (last.authority !== page.authority || last.cursor !== cursor || last.data !== page.data || last.previous !== previous?.items)) {
+    setLast({ authority: page.authority, cursor, data: page.data, previous: previous?.items });
+  }
+  const retaining = page.zeroPending && !!after && last.cursor !== cursor && last.authority === page.authority;
+  const data = page.data ?? (retaining ? last.data : undefined);
+  const carried = useMemo(/** Keep displayed predecessor rows that moved behind the replacement cursor. */ () =>
+    retaining && after ? (last.previous ?? []).filter(/** Only rows now belonging to this older page. */ (row) => beforeConversationCursor(row, after)) : EMPTY_HISTORY.items,
+  [retaining, after, last.previous]);
+  const local = useMemo(/** Map this page's displayed metadata once. */ () =>
+    (data ?? []).slice(0, PLUGIN_HISTORY_PAGE_SIZE).map(conversationRow), [data]);
+  const node = useMemo(/** Link page-local rows to earlier live pages. */ () => ({ previous, items: local, carried }), [previous, local, carried]);
+  const boundary = data && data.length > PLUGIN_HISTORY_PAGE_SIZE ? data[PLUGIN_HISTORY_PAGE_SIZE - 1] : undefined;
+  const next = useMemo(/** The next page's exact exclusive boundary. */ () => boundary
+    ? { createdAt: boundary.createdAt, id: boundary.sessionId } : undefined, [boundary]);
+  const nested = pages > 1 && !!next;
+  const items = useMemo(/** Flatten and deduplicate once at the loaded leaf. */ () => {
+    if (nested) return EMPTY_HISTORY.items;
+    const chain: ConversationPageNode[] = [];
+    for (let current: ConversationPageNode | undefined = node; current; current = current.previous) chain.push(current);
+    const seen = new Set<string>();
+    const combined: KeptRow[] = [];
+    for (const part of chain.reverse()) {
+      for (const rows of [part.carried, part.items]) {
+        for (const row of rows) {
+          if (seen.has(row.id)) continue;
+          seen.add(row.id);
+          combined.push(row);
+        }
+      }
+    }
+    return combined;
+  }, [nested, node]);
+  const { isError, isSuccess, isFetching, refetch } = page;
+  useLayoutEffect(/** Publish before paint without moving the rendered list under a new cursor component. */ () => {
+    if (nested) return;
+    report({ items, isError: previousError || isError, isSuccess, isFetching: previousFetching || isFetching, isFetchingNextPage: !!after && isFetching,
+      hasNextPage: !!boundary || (!!after && !page.data),
+      fetchNextPage: /** Load another live page, or retry the failed page. */ () => boundary ? loadMore() : void refetch() });
+  }, [nested, items, isError, isSuccess, isFetching, after, boundary, page.data, refetch, loadMore, previousError, previousFetching, report]);
+  return nested && next ? <ConversationPages plugin={plugin} after={next} previous={node} pages={pages - 1} loadMore={loadMore} previousError={previousError || isError} previousFetching={previousFetching || isFetching} report={report} /> : null;
+}
+
+/** The existing expandable rows and download actions for either history reader. */
+function PluginHistory({ plugin, noun, items, ...rows }: PluginHistoryState & { plugin: string; noun: string }) {
   const owners = usePersonNames(items.flatMap(/** The row's owner id, or none for a row that names no owner. */ (row) => (typeof row.what === "string" ? [] : [row.what.userId])));
   return (
     <Panel title={`Recent ${noun}`}>
-      {rows.isError || rows.isFetchNextPageError ? <p role="alert" className="text-[12px] text-err">Could not read the {noun}.</p> : null}
+      {rows.isError ? <p role="alert" className="text-[12px] text-err">Could not read the {noun}.</p> : null}
       {rows.isSuccess && items.length === 0 ? <p className="text-[12px] text-muted">No {noun} yet.</p> : null}
       {items.length ? (
         <FourRowScroll label={`Recent plugin ${noun} for ${plugin}`} rowSelector="li[data-plugin-run-row]" rowHeight={collapsedPluginRunHeight}>

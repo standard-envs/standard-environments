@@ -226,6 +226,8 @@ _DATED_MIGRATION_DML_ALLOWLIST: dict[str, tuple[str, int]] = {
     "20261203_compute_usage_attempt_views.py": ("2026-12-04", 1),
     "20261203_organizations.py": ("2026-12-04", 4),
     "20261203_organizations_launch_cols.py": ("2026-12-04", 4),
+    # PR #3403's migration predates the 2026-12-04 guard and its cutoff.
+    "20261203_plugin_history_zero.py": ("2026-12-04", 2),
     "20261203_vault_endpoint_label.py": ("2026-12-04", 3),
     "20261204_canonical_member_statement_triggers.py": ("2026-12-04", 2),
     "20261204_custom_benchmark_task_members.py": ("2026-12-04", 1),

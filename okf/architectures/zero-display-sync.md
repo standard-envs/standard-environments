@@ -240,6 +240,23 @@ A save commits the list and checks together. **Recheck** makes one explicit POST
 and writes its observation only if the saved revision still matches. **Find senders**
 makes its provider GET only on click. Withdrawal clears the rows, draft and suggestions.
 
+STA-231 adds two narrow plugin histories maintained with the source write.
+`plugin_history_conversations` supplies Recent conversations in Settings >
+Plugins. The query is restricted to stored roles `admin` and `dev` and selects
+sessions for the opened plugin across all owners. It pages newest first, using
+the full PostgreSQL timestamp and session ID so a tie or two sessions within
+one millisecond do not change the REST order. The 51st row tells the page when
+to offer Load more. A ready replica answers without a history GET. REST
+answers when the replica cannot. File and archive downloads remain explicit.
+The projection treats a legacy non-array `artifacts` value as an empty file list.
+
+`plugin_history_runs` publishes only runs that require no per-viewer source
+authorization in the REST list. It excludes owner-only, comparison and
+refinement runs and runs with a skill overlay. Recent runs keeps reading REST,
+which includes allowed scoped results, until the replica can apply those
+source grants. Neither display publishes raw artifacts, file contents,
+conversation messages, credentials or execution data.
+
 Since 2026-12-02 (STA-219), Dataset imports reads its existing pipeline definitions
 and runs through Zero, publishing only the display fields from their existing
 tables. The ordered definition and run windows keep their REST page sizes (50 and

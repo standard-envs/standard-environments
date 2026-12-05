@@ -90,6 +90,14 @@ With `GE_API_ZERO_ENABLED`, each API start writes `plugin_cards` (`plugin_cards.
 
 Who reads which rows is in [Zero display sync](zero-display-sync.md). The web reads cards and picks from them, with REST while the replica gives no answer.
 
+## Plugin histories in Settings (STA-231)
+
+Recent conversations shows admins and devs every user's sessions with the opened conversational plugin. The published display holds the owner, status, harness, model, creation time and kept-file descriptors. Prompts, messages, checkpoint and credential data stay outside the display. Opening a row uses its file descriptors. Choosing a file or the archive still calls the authorized download route.
+
+Runtime checkpoints reject non-array artifact lists. A legacy non-array value publishes no file descriptors, so it cannot prevent the history backfill or later session writes.
+
+Recent runs keeps its REST result while the scoped grants are developed. The shared-run Zero query exposes runs with an agent and a matching plugin producer, excluding owner-only, comparison, refinement and skill-overlay runs. Those exclusions apply to the Zero query. The Settings list still includes a scoped run whenever the current REST source checks allow that administrator to see it.
+
 ## External plugins (2026-11-12)
 
 A plugin whose `plugin.toml` says `external = true` runs outside the app. The app ships its card and nothing else: no skill, no run, no report. `code-review` and `open-code-review` are the two, the pull-request reviews GitHub Actions runs ([the code-review plugin](code-review-plugin.md)).

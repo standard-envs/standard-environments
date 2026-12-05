@@ -290,6 +290,10 @@ from ge_api.db.tables.member_fork_facts import (
 )
 from ge_api.db.tables.model_routes import JobModelRoute, JobModelTarget
 from ge_api.db.tables.platform_catalogs import GatewayPlatformCatalog, PlatformCatalog
+from ge_api.db.tables.plugin_history import (
+    PluginHistoryConversation,
+    PluginHistoryRun,
+)
 from ge_api.db.tables.review import Review, ReviewComment, Submission
 from ge_api.db.tables.run_groups import (
     BenchmarkMembershipSnapshot,
@@ -635,6 +639,8 @@ __all__ = [
     "Submission",
     "SkillOverlay",
     "PluginCard",
+    "PluginHistoryConversation",
+    "PluginHistoryRun",
     "PluginRoleSettings",
     "PluginSettings",
     "PluginSourceDisplay",
