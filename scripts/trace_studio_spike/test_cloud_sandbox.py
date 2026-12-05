@@ -513,6 +513,7 @@ def identity_boundary(monkeypatch):
         sandbox.os, "close", lambda fd: state["events"].append(("close", fd))
     )
     monkeypatch.setattr(sandbox.Path, "stat", stat)
+    monkeypatch.setattr(sandbox.Path, "lstat", stat)
     monkeypatch.setattr(sandbox.Path, "is_symlink", Mock(return_value=False))
     state["mkdir"] = Mock()
     monkeypatch.setattr(sandbox.Path, "mkdir", state["mkdir"])
@@ -605,7 +606,7 @@ def test_boundary_refuses_credential_or_descriptor_failures(
 ):
     """Credential and descriptor failures refuse without reading values."""
     monkeypatch.setattr(sandbox.os, "environ", dict(sandbox.CHILD_ENV))
-    original = sandbox.Path.stat
+    original = sandbox.Path.lstat
 
     def stat(path, **kwargs):
         """Simulate a present or inaccessible protected credential."""
@@ -616,7 +617,7 @@ def test_boundary_refuses_credential_or_descriptor_failures(
         return original(path, **kwargs)
 
     if failure in {"present", "inaccessible"}:
-        monkeypatch.setattr(sandbox.Path, "stat", stat)
+        monkeypatch.setattr(sandbox.Path, "lstat", stat)
     elif failure == "environment":
         sandbox.os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = "secret"
     elif failure == "env_value":
@@ -902,7 +903,7 @@ async def test_ambiguous_start_cannot_delete_or_report_cleanup_confirmed(failure
 def test_credential_absence_requires_actual_enoent(monkeypatch, number):
     """Only a genuine missing-path errno proves credential absence."""
     monkeypatch.setattr(
-        sandbox.Path, "stat", Mock(side_effect=FileNotFoundError(number, "secret"))
+        sandbox.Path, "lstat", Mock(side_effect=FileNotFoundError(number, "secret"))
     )
     with pytest.raises(FileNotFoundError):
         sandbox._credential_absent(
@@ -923,3 +924,16 @@ def test_real_effective_readers_must_match_saved_image_identity(
     assert identity_boundary["events"] == []
     for change in identity_boundary["privilege_changes"].values():
         change.assert_not_called()
+
+
+def test_dangling_protected_credential_link_is_not_absent(monkeypatch):
+    """A dangling link remains a filesystem entry and must refuse admission."""
+    monkeypatch.setattr(
+        sandbox.Path,
+        "stat",
+        Mock(side_effect=FileNotFoundError(errno.ENOENT, "missing")),
+    )
+    monkeypatch.setattr(sandbox.Path, "lstat", Mock(return_value=Mock()))
+    assert not sandbox._credential_absent(
+        "/root/.config/gcloud/application_default_credentials.json"
+    )

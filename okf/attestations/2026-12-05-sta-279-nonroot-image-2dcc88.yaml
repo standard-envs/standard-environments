@@ -12,3 +12,10 @@
   status: pass
   method: "Reread fixed identity guard and four group cases against actual local Docker primary group observation; foreign groups remain refusal"
   details: "Permit only empty or same-primary-GID supplementary groups without identity transition"
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-279-nonroot-image"
+  at: "2026-12-05T21:01:34.353489Z"
+  kind: reread
+  status: pass
+  method: "Reread credential entry guard and runtime lstat against red-first dangling-link regression; no hosted claim"
+  details: "Reject dangling credential-path links as present"

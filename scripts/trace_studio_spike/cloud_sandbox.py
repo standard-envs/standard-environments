@@ -463,9 +463,9 @@ def _connection_denied(host: str, port: int) -> bool:
 
 
 def _credential_absent(path: str) -> bool:
-    """Check existence only; inaccessible credential paths remain a refusal."""
+    """Check entry existence only; inaccessible paths and dangling links refuse."""
     try:
-        Path(path).stat()
+        Path(path).lstat()
     except FileNotFoundError as error:
         if error.errno != errno.ENOENT:
             raise

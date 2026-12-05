@@ -69,9 +69,9 @@ The job starts one named sandbox without network egress. The disposable image
 build verifies protected credential paths are absent and removes the pinned
 base's root home; its final user is 65534:65534. At runtime every fixed sandbox
 action requires real/effective/saved UID and GID 65534 with supplementary
-groups empty or only the same GID, checks actual credential-path absence
-(inaccessible paths refuse), and
-closes inherited extra descriptors. No runtime identity change is attempted.
+groups empty or only the same GID, checks credential-path absence without
+following links (inaccessible paths or links refuse), and closes inherited
+extra descriptors. No runtime identity change is attempted.
 The echo and dashboard children assert the same identity. The probe checks
 non-root, isolated HOME, credential absence, and denied metadata and relay
 connectivity before starting the fixture. The terminal is a fixed byte-echo program inside
