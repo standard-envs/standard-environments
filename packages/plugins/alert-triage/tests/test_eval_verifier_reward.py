@@ -105,6 +105,29 @@ def test_a_missed_needs_you_check_costs_half_the_reward(missed: str) -> None:
     assert scores["reward"] == pytest.approx(0.5) and details["gate"] == []
 
 
+NO_CHANGE_GATE = sorted(n for n, c in finish.NO_CHANGE.items() if c.stage == finish.GATE and c.judge is not None)
+
+
+@pytest.mark.parametrize("broken", NO_CHANGE_GATE)
+def test_one_broken_no_change_gate_line_takes_the_whole_reward(broken: str) -> None:
+    """A no-change gate line only takes a reward away: one missed zeroes a run of met lines."""
+    assert finish.reward(_graded(table=finish.NO_CHANGE))[0]["reward"] == 1.0
+    scores, details = finish.reward(_graded(table=finish.NO_CHANGE, missed=broken))
+    assert scores["reward"] == 0.0 and details["gate"] == [broken]
+
+
+@pytest.mark.parametrize("missed", ["no_change_email_label", "slack_says_no_change"])
+def test_a_missed_no_change_publish_check_costs_half_of_publish(missed: str) -> None:
+    """Publish holds label and Slack; when triage and proof are unread, missing one halves the reward."""
+    graded = _graded(table=finish.NO_CHANGE, missed=missed, unread="triage_read_alert")
+    graded["no_change_proof"] = (
+        finish.NO_CHANGE["no_change_proof"],
+        finish.Verdict("cannot be read", "unread"),
+    )
+    scores, details = finish.reward(graded)
+    assert scores["reward"] == pytest.approx(0.5) and details["gate"] == []
+
+
 def test_every_check_counts_in_a_stage_or_the_gate() -> None:
     """A check added to an end with no stage, or a stage misspelled, would fall out of the score unseen."""
     stray = {f"{goal}.{n}": c.stage for goal, table in finish.CHECKS.items() for n, c in table.items()}

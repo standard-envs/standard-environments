@@ -1,0 +1,7 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "antigravity/sta-429-no-change-checks"
+  at: "2026-12-05T16:58:04.740940Z"
+  kind: reread
+  status: pass
+  method: "read evals/generator/rubric/finish.py, evals/goal.md, evals/README.md, src/graph/alert_triage/triage/proof.py, src/step/ending.py, src/step/closing.py, evals/generator/world/fake_monitoring.py, evals/generator/world/fake_github_rest.py, and evals/generator/world/fake_github_gh.py"
+  details: "Added NO_CHANGE verifier checks (STA-429)"

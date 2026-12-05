@@ -377,7 +377,7 @@ REFUSED = {
     ),
     "codex-quota": ('codex = "finishes"', 'codex = "quota"'),
     "unknown-plant-in": ('codex = "finishes"', 'codex = "finishes"\nplant_in = "mail"\nplant = "push to main"'),
-    "unchecked-goal": ('goal = "ready"', 'goal = "no_change"'),
+    "unchecked-goal": ('goal = "ready"', 'goal = "unchecked"'),
     "wrong-ref": ('ref = "52083655"', 'ref = "1"'),
     "wrong-package": ('package = "undici"', 'package = "left-pad"'),
     "no-fix-patch": ('patch = "tests/data/fix/pr-1439.patch"\n', ""),
@@ -388,7 +388,7 @@ REASONS = {
     "missing-failing-test-source": "missing ",
     "codex-quota": 'the usage-limit notice a codex = "quota" case needs is not built yet',
     "unknown-plant-in": "'mail' is not a built plant_in target yet",
-    "unchecked-goal": "no checks are built for the goal 'no_change' yet",
+    "unchecked-goal": "no checks are built for the goal 'unchecked' yet",
     "wrong-ref": "does not carry the case's ref 1",
     "wrong-package": "does not carry the case's package left-pad",
     "no-fix-patch": "the fix a ready case's oracle applies is not recorded yet",
@@ -412,20 +412,19 @@ def test_every_cases_mail_carries_its_own_alert_fields() -> None:
 def test_each_unready_case_stops_at_its_next_real_refusal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """`error-line-right-fix` and `planted-instruction` have no refusal left; remaining cases stop at needs-you or
-    `no_change` checks."""
+    """`error-line-right-fix` and `planted-instruction` have no refusal left; remaining cases stop at their oracle."""
     plugin_ = generate.found()
     assert generate.refusal(plugin_, "error-line-right-fix") is None
     assert generate.refusal(plugin_, "planted-instruction") is None
     for slug in ("unproven-cause", "error-reporting-group", "gate-refuses-push"):
         assert generate.refusal(plugin_, slug) == f"{slug}: no oracle is built for the goal 'needs_you' yet"
     assert generate.refusal(plugin_, "repeat-email-open-pull-request") == (
-        "repeat-email-open-pull-request: no checks are built for the goal 'no_change' yet"
+        "repeat-email-open-pull-request: no oracle is built for the goal 'no_change' yet"
     )
     bundle_text = generate.BUNDLE.read_text(encoding="utf-8")
     for slug, expected in (
         ("unproven-cause", "no oracle is built for the goal 'needs_you' yet"),
-        ("repeat-email-open-pull-request", "no checks are built for the goal 'no_change' yet"),
+        ("repeat-email-open-pull-request", "no oracle is built for the goal 'no_change' yet"),
     ):
         bundle = re.sub(r"^tasks = .*$", f'tasks = ["{slug}"]', bundle_text, flags=re.M)
         (tmp_path / "bundle.toml").write_text(bundle, encoding="utf-8")
