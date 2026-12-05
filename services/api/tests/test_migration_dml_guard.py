@@ -600,6 +600,115 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         '    run("DELETE FROM t")\n',
     ),
     (
+        "subscript_receiver_var_index_bypass",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    holders = [SimpleNamespace()]\n"
+        "    holders[0].run = op.execute\n"
+        "    i = 0\n"
+        '    holders[i].run("DELETE FROM t")\n',
+    ),
+    (
+        "sa_sql_attr_rebind_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    sa.sql = fake\n"
+        '    op.execute(sa.sql.text("SELECT 1"))\n',
+    ),
+    (
+        "helper_rebound_imported_text_bypass",
+        "from alembic import op\n"
+        "def q():\n"
+        "    from sqlalchemy import text\n"
+        "    text = fake\n"
+        '    return text("SELECT 1")\n'
+        "def upgrade():\n"
+        "    op.execute(q())\n",
+    ),
+    (
+        "walrus_sa_rebind_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    if (sa := fake):\n"
+        '        op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "with_as_sa_rebind_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    with fake() as sa:\n"
+        '        op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "except_as_sa_rebind_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    try:\n        pass\n"
+        "    except Exception as sa:\n"
+        '        op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "match_case_sa_rebind_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade(x=None):\n"
+        "    match x:\n"
+        "        case sa:\n"
+        '            op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "for_later_sa_rebind_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    for _ in range(2):\n"
+        '        op.execute(sa.text("SELECT 1"))\n'
+        "        sa = fake\n",
+    ),
+    (
+        "nested_def_later_sa_rebind_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    def inner():\n"
+        '        op.execute(sa.text("SELECT 1"))\n'
+        "    sa = fake\n"
+        "    inner()\n",
+    ),
+    (
+        "nested_global_sink_bypass",
+        "from alembic import op\n"
+        "run = op.execute\n"
+        "def upgrade():\n"
+        "    run = print\n"
+        "    def inner():\n"
+        "        global run\n"
+        '        run("DELETE FROM t")\n'
+        "    inner()\n",
+    ),
+    (
+        "tuple_unpack_subscript_preserves_sink_alias",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    runners = {"a": op.execute}\n'
+        '    runners["b"], x = pair\n'
+        "    for fn in runners.values():\n"
+        '        fn("DELETE FROM t")\n',
+    ),
+    (
+        "helper_monkeypatch_sa_text_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def patch():\n"
+        "    sa.text = fake\n"
+        "def upgrade():\n"
+        "    patch()\n"
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "setattr_sa_text_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        '    setattr(sa, "text", fake)\n'
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
         "dunder_call_sink",
         "from alembic import op\n"
         "def upgrade():\n"
