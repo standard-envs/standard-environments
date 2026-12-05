@@ -33,3 +33,24 @@
   status: pass
   method: "Read TM-39 against fixed per-stage probe refusal and strict nonzero diagnostic parsing, host receipt filtering and red-first mocked tests; no hosted claim"
   details: "Record structured failure stages and unchanged fail-closed admission"
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/sta-279-phase2"
+  at: "2026-12-05T21:12:50.120383Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched control_plane_allowlist references and temp-folder rules. Two outside rows record only disposable Cloud Run job/sandbox scratch; existing CAS, Skill2Env and VM SCRATCH rows and behavior are unchanged. Rest not reread."
+  details: "Register exact execution-host temp uses; no control-plane storage change"
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/sta-279-phase2"
+  at: "2026-12-05T21:12:50.120383Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched control_plane_allowlist references and temp-folder rules. Two outside rows record only disposable Cloud Run job/sandbox scratch; existing CAS, Skill2Env and VM SCRATCH rows and behavior are unchanged. Rest not reread."
+  details: "Register exact execution-host temp uses; no control-plane storage change"
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-279-phase2"
+  at: "2026-12-05T21:12:50.120383Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched control_plane_allowlist references and temp-folder rules. Two outside rows record only disposable Cloud Run job/sandbox scratch; existing CAS, Skill2Env and VM SCRATCH rows and behavior are unchanged. Rest not reread."
+  details: "Register exact execution-host temp uses; no control-plane storage change"
