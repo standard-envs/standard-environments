@@ -621,16 +621,24 @@ def assign_leaf_target(
                             else f"{ANY_ATTR_PREFIX}."
                         )
                         merge_aliases(aliases, {any_key: alias})
-            elif (root_name := subscript_root_name(target)) is not None:
-                if rhs is None or (
-                    isinstance(rhs, ast.Constant)
-                    or _patch.is_isolated_fresh_call(rhs, src_aliases, set())
-                ):
-                    clear_attr_prefix(aliases, ast.unparse(target))
-                if alias is not None:
-                    merge_aliases(aliases, {root_name: alias})
-                if (key_m := exec_alias_method(target.slice, src_aliases)) is not None:
-                    merge_aliases(aliases, {f"{KEY_ALIAS_PREFIX}{root_name}": key_m})
+            else:
+                base: ast.AST = target.value
+                while isinstance(base, ast.Subscript):
+                    base = base.value
+                if isinstance(base, ast.Name):
+                    if rhs is None or (
+                        isinstance(rhs, ast.Constant)
+                        or _patch.is_isolated_fresh_call(rhs, src_aliases, set())
+                    ):
+                        clear_attr_prefix(aliases, ast.unparse(target))
+                    if alias is not None:
+                        merge_aliases(aliases, {base.id: alias})
+                    if (
+                        key_m := exec_alias_method(target.slice, src_aliases)
+                    ) is not None:
+                        merge_aliases(aliases, {f"{KEY_ALIAS_PREFIX}{base.id}": key_m})
+                elif isinstance(base, ast.Attribute) and alias is not None:
+                    merge_aliases(aliases, {attr_alias_key(base): alias})
 
 
 def assign_leaf_into_aliases(

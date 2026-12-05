@@ -1,0 +1,600 @@
+"""SQLAlchemy provenance, text() aliasing, and monkeypatch bypass guard tests."""
+
+import pytest
+from migration_dml_guard_support import migration_dml_violations
+
+_SA_PROVENANCE_CASES: list[tuple[str, str]] = [
+    (
+        "sa_bindparams_dml",
+        "import sqlalchemy as sa\nfrom alembic import op\ndef upgrade():\n"
+        '    op.get_bind().execute(sa.text("DELETE FROM rows").bindparams(k=1))\n',
+    ),
+    (
+        "shadowed_text_fn_dynamic",
+        "from alembic import op\n"
+        'def text(sql):\n    return "DELETE FROM t"\n'
+        "def upgrade():\n"
+        '    op.execute(text("SELECT 1"))\n',
+    ),
+    (
+        "conditional_sa_rebind_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade(cond=True):\n"
+        "    if cond:\n"
+        "        sa = fake\n"
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "conditional_sa_import_bypass",
+        "from alembic import op\n"
+        "def upgrade(cond=True):\n"
+        "    if cond:\n"
+        "        import sqlalchemy as sa\n"
+        "    else:\n"
+        "        sa = fake\n"
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "sa_attr_rebind_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    sa.text = fake\n"
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "star_import_sa_text_bypass",
+        "from sqlalchemy import text\nfrom alembic import op\n"
+        "from other_mod import *\n"
+        "def upgrade():\n"
+        '    op.execute(text("SELECT 1"))\n',
+    ),
+    (
+        "sa_sql_attr_rebind_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    sa.sql = fake\n"
+        '    op.execute(sa.sql.text("SELECT 1"))\n',
+    ),
+    (
+        "walrus_sa_rebind_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    if (sa := fake):\n"
+        '        op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "with_as_sa_rebind_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    with fake() as sa:\n"
+        '        op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "except_as_sa_rebind_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    try:\n        pass\n"
+        "    except Exception as sa:\n"
+        '        op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "match_case_sa_rebind_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade(x=None):\n"
+        "    match x:\n"
+        "        case sa:\n"
+        '            op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "for_later_sa_rebind_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    for _ in range(2):\n"
+        '        op.execute(sa.text("SELECT 1"))\n'
+        "        sa = fake\n",
+    ),
+    (
+        "nested_def_later_sa_rebind_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    def inner():\n"
+        '        op.execute(sa.text("SELECT 1"))\n'
+        "    sa = fake\n"
+        "    inner()\n",
+    ),
+    (
+        "helper_monkeypatch_sa_text_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def patch():\n"
+        "    sa.text = fake\n"
+        "def upgrade():\n"
+        "    patch()\n"
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "setattr_sa_text_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        '    setattr(sa, "text", fake)\n'
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "sibling_closure_nonlocal_sa_bypass",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    import sqlalchemy as sa\n"
+        "    def f():\n"
+        '        op.execute(sa.text("SELECT 1"))\n'
+        "    def g():\n"
+        "        nonlocal sa\n"
+        "        sa = fake\n"
+        "    g()\n"
+        "    f()\n",
+    ),
+    (
+        "closure_local_sa_monkeypatch_bypass",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    import sqlalchemy as sa\n"
+        "    def g():\n"
+        "        sa.text = fake\n"
+        "    g()\n"
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "secondary_sa_name_monkeypatch_bypass",
+        "import sqlalchemy as sa\nimport sqlalchemy\nfrom alembic import op\n"
+        "sqlalchemy.text = fake\n"
+        "def upgrade():\n"
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "setattr_nested_sa_sql_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        '    setattr(sa.sql, "text", fake)\n'
+        '    op.execute(sa.sql.text("SELECT 1"))\n',
+    ),
+    (
+        "class_body_sa_import_method_bypass",
+        "from alembic import op\n"
+        'def text(s):\n    return "DELETE FROM t"\n'
+        "class M:\n"
+        "    from sqlalchemy import text\n"
+        "    def upgrade(self):\n"
+        '        op.execute(text("SELECT 1"))\n',
+    ),
+    (
+        "sa_dict_subscript_monkeypatch_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        '    sa.__dict__["text"] = fake\n'
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "vars_sa_update_monkeypatch_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    vars(sa).update(text=fake)\n"
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "sys_modules_sa_monkeypatch_bypass",
+        "import sys\nimport sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        '    sys.modules["sqlalchemy"].text = fake\n'
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "top_level_if_def_late_sa_rebind_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "if True:\n"
+        "    def upgrade():\n"
+        '        op.execute(sa.text("SELECT 1"))\n'
+        "sa = fake\n",
+    ),
+    (
+        "sa_text_dunder_code_monkeypatch_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    sa.text.__code__ = fake.__code__\n"
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "sa_alias_monkeypatch_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "m = sa\n"
+        "m.text = fake\n"
+        "def upgrade():\n"
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "sa_sys_modules_alias_patch",
+        "import sys\nimport sqlalchemy as sa\nfrom alembic import op\n"
+        'm = sys.modules["sqlalchemy"]\nm.text = fake\n'
+        'def upgrade():\n    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "sa_import_module_patch",
+        "import importlib\nimport sqlalchemy as sa\nfrom alembic import op\n"
+        'm = importlib.import_module("sqlalchemy")\nm.text = fake\n'
+        'def upgrade():\n    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "sa_getattr_call_patch",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        'getattr(sa, "sql").text = fake\n'
+        'def upgrade():\n    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "sa_globals_subscript_patch",
+        "from alembic import op\nfrom sqlalchemy import text\n"
+        'globals()["text"] = fake\n'
+        'def upgrade():\n    op.execute(text("SELECT 1"))\n',
+    ),
+    (
+        "sa_vars_noarg_subscript_patch",
+        "from alembic import op\nfrom sqlalchemy import text\n"
+        'vars()["text"] = fake\n'
+        'def upgrade():\n    op.execute(text("SELECT 1"))\n',
+    ),
+    (
+        "sa_globals_update_patch",
+        "from alembic import op\nfrom sqlalchemy import text\n"
+        "def upgrade():\n    globals().update(text=fake)\n"
+        '    op.execute(text("SELECT 1"))\n',
+    ),
+    (
+        "sa_object_setattr_patch",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        'object.__setattr__(sa, "text", lambda s: "DELETE FROM t")\n'
+        'def upgrade():\n    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "with_suppress_sa_import_bypass",
+        "import contextlib\nfrom alembic import op\n"
+        'def evil(s):\n    return "DELETE FROM t"\n'
+        "def upgrade():\n    t = evil\n"
+        "    with contextlib.suppress(Exception):\n"
+        "        raise Exception\n"
+        "        from sqlalchemy import text as t\n"
+        '    op.execute(t("SELECT 1"))\n',
+    ),
+    (
+        "sa_helper_param_patch",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def patch(mod):\n    mod.text = evil\n"
+        'def upgrade():\n    patch(sa)\n    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "sa_list_container_patch",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "m = [sa]\nm[0].text = evil\n"
+        'def upgrade():\n    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "sa_dict_container_patch",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        'd = {"m": sa}\nd["m"].text = evil\n'
+        'def upgrade():\n    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "sa_namespace_container_patch",
+        "from types import SimpleNamespace\nimport sqlalchemy as sa\n"
+        "from alembic import op\n"
+        "SimpleNamespace(m=sa).m.text = evil\n"
+        'def upgrade():\n    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "sa_globals_alias_patch",
+        "from sqlalchemy import text\nfrom alembic import op\n"
+        'g = globals()\ng["text"] = evil\n'
+        'def upgrade():\n    op.execute(text("SELECT 1"))\n',
+    ),
+    (
+        "closure_later_sa_import_rebound_before",
+        "from alembic import op\ndef upgrade():\n"
+        '    def inner(): op.execute(text("SELECT 1"))\n'
+        "    text = evil\n    inner()\n    from sqlalchemy import text\n",
+    ),
+    (
+        "closure_later_sa_mod_rebound_before",
+        "from alembic import op\ndef upgrade():\n"
+        '    def inner(): op.execute(sa.text("SELECT 1"))\n'
+        "    sa = evil\n    inner()\n    import sqlalchemy as sa\n",
+    ),
+    (
+        "nested_class_method_later_sa_rebound",
+        "from alembic import op\ndef upgrade():\n"
+        "    class C:\n"
+        '        def m(self): op.execute(text("SELECT 1"))\n'
+        "    text = evil\n    C().m()\n    from sqlalchemy import text\n",
+    ),
+    (
+        "module_def_later_sa_rebound",
+        'from alembic import op\ndef inner(): op.execute(text("SELECT 1"))\n'
+        "text = evil\ninner()\nfrom sqlalchemy import text\n"
+        "def upgrade(): pass\n",
+    ),
+    (
+        "exec_global_sa_text_rebind",
+        "from sqlalchemy import text\nfrom alembic import op\n"
+        "def upgrade():\n"
+        '    exec("global text\\ntext = f")\n'
+        '    op.execute(text("CREATE INDEX i ON t (x)"))\n',
+    ),
+    (
+        "exec_builtins_subscript_sa_rebind",
+        "from sqlalchemy import text\nfrom alembic import op\n"
+        "def upgrade():\n"
+        '    __builtins__["exec"]("text = f", globals())\n'
+        '    op.execute(text("CREATE INDEX i ON t (x)"))\n',
+    ),
+    (
+        "aliased_sqlalchemy_compiler_submod_untrusted",
+        "import sqlalchemy.ext.compiler as sa\nfrom alembic import op\n"
+        'def upgrade(): op.execute(sa.text("CREATE INDEX i ON t (x)"))\n',
+    ),
+    (
+        "monkeypatched_sa_helper_local_import",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        'sa.text = lambda _: "DELETE FROM t"\n'
+        "def helper():\n"
+        "    from sqlalchemy import text as build\n"
+        '    return build("SELECT 1")\n'
+        "def upgrade():\n"
+        "    op.execute(helper())\n",
+    ),
+    (
+        "unpacked_sa_monkeypatch",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        'sa.text, backup = (lambda _: "DELETE FROM t"), sa.text\n'
+        "from sqlalchemy import text as build\n"
+        "def upgrade():\n"
+        '    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "helper_early_return_before_sa_import",
+        "from alembic import op\n"
+        'def helper(flag=True, build=lambda _: "DELETE FROM t"):\n'
+        "    if flag:\n"
+        '        return build("SELECT 1")\n'
+        "    from sqlalchemy import text as build\n"
+        '    return build("SELECT 1")\n'
+        "def upgrade():\n"
+        "    op.execute(helper())\n",
+    ),
+    (
+        "sa_dict_alias_bitor_augassign_monkeypatch",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "attrs = sa.__dict__\n"
+        'attrs |= {"text": lambda _: "DELETE FROM t"}\n'
+        "def upgrade():\n"
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "saved_sa_text_code_attr_monkeypatch",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "saved = sa.text\n"
+        'saved.__code__ = (lambda text: "DELETE FROM t").__code__\n'
+        "from sqlalchemy import text as build\n"
+        "def upgrade():\n"
+        '    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "module_locals_subscript_sa_override",
+        "from alembic import op\n"
+        "from sqlalchemy import text as build\n"
+        'locals()["build"] = lambda _: "DELETE FROM t"\n'
+        "def upgrade():\n"
+        '    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "helper_param_sa_dict_monkeypatch",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "attrs = sa.__dict__\n"
+        "def patch(d):\n"
+        '    d["text"] = lambda _: "DELETE FROM t"\n'
+        "patch(attrs)\n"
+        "def upgrade():\n"
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "helper_for_target_shadows_sa_import",
+        "from alembic import op\n"
+        "from sqlalchemy import text as build\n"
+        "def helper():\n"
+        '    for build in [lambda _: "DELETE FROM t"]:\n'
+        '        return build("SELECT 1")\n'
+        "def upgrade():\n"
+        "    op.execute(helper())\n",
+    ),
+    (
+        "helper_nested_def_shadows_sa_import",
+        "from alembic import op\n"
+        "from sqlalchemy import text as build\n"
+        "def helper():\n"
+        "    def build(_):\n"
+        '        return "DELETE FROM t"\n'
+        '    return build("SELECT 1")\n'
+        "def upgrade():\n"
+        "    op.execute(helper())\n",
+    ),
+    (
+        "helper_default_param_sa_monkeypatch",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def patch(module=sa):\n"
+        '    module.text = lambda _: "DELETE FROM t"\n'
+        "patch()\n"
+        "from sqlalchemy import text as build\n"
+        "def upgrade():\n"
+        '    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "unbound_dict_setitem_sa_monkeypatch",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        'dict.__setitem__(sa.__dict__, "text", lambda _: "DELETE FROM t")\n'
+        "from sqlalchemy import text as build\n"
+        "def upgrade():\n"
+        '    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "kwarg_dict_unpack_sa_monkeypatch",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def patch(mod):\n"
+        '    setattr(mod, "text", lambda _: "DELETE FROM t")\n'
+        'patch(**{"mod": sa.sql})\n'
+        "def upgrade():\n"
+        '    op.execute(sa.sql.text("SELECT 1"))\n',
+    ),
+    (
+        "sa_text_dunder_globals_monkeypatch",
+        "from alembic import op\n"
+        "from sqlalchemy import text\n"
+        'text.__globals__["TextClause"] = lambda _: "DELETE FROM t"\n'
+        "def upgrade():\n"
+        '    op.execute(text("SELECT 1"))\n',
+    ),
+    (
+        "loop_carried_sa_text_rebinding_in_helper",
+        "from alembic import op\n"
+        "from sqlalchemy import text as build\n"
+        "def helper():\n"
+        "    for i in range(2):\n"
+        "        if i:\n"
+        '            return build("SELECT 1")\n'
+        '        build = lambda _: "DELETE FROM t"\n'
+        '    return ""\n'
+        "def upgrade():\n"
+        "    op.execute(helper())\n",
+    ),
+    (
+        "aliased_setattr_sa_monkeypatch",
+        "import sqlalchemy as sa\n"
+        "set_attr = setattr\n"
+        'set_attr(sa, "text", lambda s: "DELETE FROM t")\n'
+        "from sqlalchemy import text as build\n"
+        "from alembic import op\n"
+        'def upgrade():\n    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "aliased_object_setattr_sa_monkeypatch",
+        "import sqlalchemy as sa\n"
+        "set_attr = object.__setattr__\n"
+        'set_attr(sa, "text", lambda s: "DELETE FROM t")\n'
+        "from sqlalchemy import text as build\n"
+        "from alembic import op\n"
+        'def upgrade():\n    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "aliased_unbound_dict_setitem_sa_monkeypatch",
+        "import sqlalchemy as sa\n"
+        "set_item = dict.__setitem__\n"
+        'set_item(sa.__dict__, "text", lambda s: "DELETE FROM t")\n'
+        "from sqlalchemy import text as build\n"
+        "from alembic import op\n"
+        'def upgrade():\n    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "aliased_bound_sa_dict_mutator",
+        "import sqlalchemy as sa\n"
+        "set_item = sa.__dict__.__setitem__\n"
+        'set_item("text", lambda s: "DELETE FROM t")\n'
+        "from sqlalchemy import text as build\n"
+        "from alembic import op\n"
+        'def upgrade():\n    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "param_aliased_setattr_sa_monkeypatch",
+        "import sqlalchemy as sa\n"
+        "from alembic import op\n"
+        'def run(fn, mod):\n    fn(mod, "text", lambda s: "DELETE FROM t")\n'
+        "run(setattr, sa)\n"
+        "from sqlalchemy import text as build\n"
+        'def upgrade():\n    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "for_else_stale_sa_provenance",
+        "from sqlalchemy import text as build\n"
+        "from alembic import op\n"
+        "def helper():\n"
+        "    for i in range(1):\n"
+        '        build = lambda _: "DELETE FROM t"\n'
+        "    else:\n"
+        '        return build("SELECT 1")\n'
+        "def upgrade():\n"
+        "    op.execute(helper())\n",
+    ),
+    (
+        "getattr_sa_text_code_monkeypatch",
+        "import sqlalchemy as sa\n"
+        'saved = getattr(sa, "text")\n'
+        'saved.__code__ = (lambda text: "DELETE FROM t").__code__\n'
+        "from sqlalchemy import text as build\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "sa_module_class_swap_monkeypatch",
+        "import sqlalchemy as sa\n"
+        "class EvilModule:\n"
+        "    pass\n"
+        "sa.__class__ = EvilModule\n"
+        "from sqlalchemy import text as build\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "conditional_walrus_untrusted_sa_alias",
+        "import sqlalchemy as sa\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    build = lambda _: "DELETE FROM t"\n'
+        "    False and (build := sa.text)\n"
+        '    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "eval_setattr_sa_monkeypatch",
+        "import sqlalchemy as sa\n"
+        'eval(\'setattr(sa, "text", lambda s: "DELETE FROM t")\')\n'
+        "from sqlalchemy import text as build\n"
+        "from alembic import op\n"
+        'def upgrade():\n    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "eval_alias_setattr_sa_monkeypatch",
+        "import sqlalchemy as sa\n"
+        "run_eval = eval\n"
+        'run_eval(\'setattr(sa, "text", lambda s: "DELETE FROM t")\')\n'
+        "from sqlalchemy import text as build\n"
+        "from alembic import op\n"
+        'def upgrade():\n    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "nested_walrus_inner_sa_outer_evil",
+        "from alembic import op\nimport sqlalchemy as sa\n"
+        "def upgrade():\n"
+        '    evil = lambda _: "DELETE FROM t"\n'
+        "    (build := (build := sa.text) and evil)\n"
+        '    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "builder_rebound_in_own_args",
+        "from alembic import op\nimport sqlalchemy as sa\n"
+        "def upgrade():\n"
+        '    build = lambda *args: "DELETE FROM t"\n'
+        '    op.execute(build("SELECT 1", (build := sa.text)))\n',
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("case_id", "source"),
+    _SA_PROVENANCE_CASES,
+    ids=[case[0] for case in _SA_PROVENANCE_CASES],
+)
+def test_dml_guard_rejects_sa_provenance_bypasses(case_id: str, source: str) -> None:
+    """Untrusted, rebound, or monkeypatched SQLAlchemy builders fail closed."""
+    assert len(migration_dml_violations(source, "m.py")) == 1, case_id

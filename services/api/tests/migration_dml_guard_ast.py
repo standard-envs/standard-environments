@@ -59,6 +59,14 @@ MUTATING_METHODS = frozenset(
         "reverse",
         "add",
         "discard",
+        "__ior__",
+        "__iadd__",
+        "__imul__",
+        "__isub__",
+        "__iand__",
+        "__ixor__",
+        "__setitem__",
+        "__delitem__",
     }
 )
 SAFE_FRESH_NAMES = frozenset(
@@ -282,52 +290,63 @@ def assign_src_root(node: ast.AST) -> str | None:
 
 def stmt_named_exprs(stmt: ast.AST) -> Iterator[tuple[ast.NamedExpr, bool]]:
     """Yield `(named_expr, unconditional)` pairs in Python evaluation order."""
-    stack: list[tuple[ast.AST, bool]] = []
+    stack: list[tuple[ast.AST, bool, bool]] = []
     if isinstance(stmt, ast.expr):
-        stack.append((stmt, True))
+        stack.append((stmt, True, False))
     else:
         for child in reversed(list(_iter_eval_children(stmt))):
             if not isinstance(child, _SKIP_STMT_EXPR):
-                stack.append((child, True))
+                stack.append((child, True, False))
     while stack:
-        cur, uncond = stack.pop()
+        cur, uncond, ready = stack.pop()
         if isinstance(cur, ast.NamedExpr):
-            yield cur, uncond
-            if not isinstance(cur.value, _SKIP_STMT_EXPR):
-                stack.append((cur.value, uncond))
+            if ready:
+                yield cur, uncond
+            else:
+                stack.append((cur, uncond, True))
+                if not isinstance(cur.value, _SKIP_STMT_EXPR):
+                    stack.append((cur.value, uncond, False))
             continue
         if isinstance(cur, ast.Lambda):
             for d in reversed((*cur.args.defaults, *cur.args.kw_defaults)):
                 if d is not None and not isinstance(d, _SKIP_STMT_EXPR):
-                    stack.append((d, uncond))
+                    stack.append((d, uncond, False))
             continue
         if isinstance(cur, ast.BoolOp) and cur.values:
             for val in reversed(cur.values[1:]):
-                stack.append((val, False))
-            stack.append((cur.values[0], uncond))
+                stack.append((val, False, False))
+            stack.append((cur.values[0], uncond, False))
             continue
         if isinstance(cur, ast.IfExp):
-            stack.extend(((cur.orelse, False), (cur.body, False), (cur.test, uncond)))
+            stack.extend(
+                (
+                    (cur.orelse, False, False),
+                    (cur.body, False, False),
+                    (cur.test, uncond, False),
+                )
+            )
             continue
         if isinstance(cur, ast.Compare):
             for idx in range(len(cur.comparators) - 1, -1, -1):
-                stack.append((cur.comparators[idx], uncond if idx == 0 else False))
-            stack.append((cur.left, uncond))
+                stack.append(
+                    (cur.comparators[idx], uncond if idx == 0 else False, False)
+                )
+            stack.append((cur.left, uncond, False))
             continue
         if isinstance(cur, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
             elts = (cur.key, cur.value) if isinstance(cur, ast.DictComp) else (cur.elt,)
             for elt in reversed(elts):
-                stack.append((elt, False))
+                stack.append((elt, False, False))
             if cur.generators:
                 for idx in range(len(cur.generators) - 1, -1, -1):
                     gen = cur.generators[idx]
                     for cond in reversed(gen.ifs):
-                        stack.append((cond, False))
-                    stack.append((gen.iter, uncond if idx == 0 else False))
+                        stack.append((cond, False, False))
+                    stack.append((gen.iter, uncond if idx == 0 else False, False))
             continue
         for child in reversed(list(_iter_eval_children(cur))):
             if not isinstance(child, _SKIP_STMT_EXPR):
-                stack.append((child, uncond))
+                stack.append((child, uncond, False))
 
 
 def def_scope_ref_names(
@@ -455,28 +474,6 @@ def compound_entry_bound_names(stmt: ast.stmt) -> set[str]:
         for case in stmt.cases:
             out.update(pattern_bound_names(case.pattern))
     return out
-
-
-def _is_builtin_dict_expr(
-    expr: ast.AST, ns_roots: Collection[str], dict_roots: Collection[str]
-) -> bool:
-    """True when `expr` references `__builtins__` or `builtins.__dict__`/`vars`."""
-    if isinstance(expr, ast.Name):
-        return expr.id in dict_roots
-    if (
-        isinstance(expr, ast.Attribute)
-        and isinstance(expr.value, ast.Name)
-        and expr.value.id in ns_roots
-    ):
-        return expr.attr in {"__dict__", "__builtins__"}
-    return (
-        isinstance(expr, ast.Call)
-        and isinstance(expr.func, ast.Name)
-        and expr.func.id == "vars"
-        and len(expr.args) == 1
-        and isinstance(expr.args[0], ast.Name)
-        and expr.args[0].id in ns_roots
-    )
 
 
 def record_target_names(
@@ -684,6 +681,32 @@ def sa_only(aliases: dict[str, str]) -> dict[str, str]:
         k: v
         for k, v in aliases.items()
         if k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX))
+    }
+
+
+COMPOUND_STMT_TYPES = (
+    ast.If,
+    ast.Try,
+    ast.TryStar,
+    ast.For,
+    ast.AsyncFor,
+    ast.While,
+    ast.With,
+    ast.AsyncWith,
+    ast.Match,
+)
+
+
+def effect_target_names(
+    aliases: dict[str, str], effects: dict[str, dict[str, str]] | None, fx_prefix: str
+) -> set[str] | tuple[()]:
+    """Return function and alias names with recorded side effects."""
+    if not effects:
+        return ()
+    return set(effects) | {
+        k.split(":", 2)[1]
+        for k in aliases
+        if k.startswith(fx_prefix) and k.split(":", 2)[2] in effects
     }
 
 

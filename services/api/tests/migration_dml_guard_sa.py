@@ -846,9 +846,14 @@ def eval_scoped_sql(
     shadows: frozenset[str],
     sa_mask: frozenset[str] = frozenset(),
     call_overrides: dict[int, SqlVal | None] | None = None,
+    sa_text_ok: bool | None = None,
 ) -> SqlVal | None:
     """Evaluate `node` after filtering `shadows` out of `env` and SA provenance."""
     masked_env = {k: v for k, v in env.items() if k not in shadows} if shadows else env
     return eval_sql_expr(
-        node, masked_env, sa_refs(aliases, shadows | sa_mask), call_overrides
+        node,
+        masked_env,
+        sa_refs(aliases, shadows | sa_mask),
+        call_overrides,
+        sa_text_ok,
     )

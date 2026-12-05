@@ -394,12 +394,13 @@ def eval_sql_expr(
     env: SqlEnv,
     sa_refs: frozenset[str] = frozenset(),
     call_overrides: Mapping[int, SqlVal | None] | None = None,
+    sa_text_ok: bool | None = None,
 ) -> SqlVal | None:
     """Statically resolve SQL expressions to strings/tuples, else None."""
     if call_overrides is not None:
         tok = _CALL_OVERRIDES.set(call_overrides)
         try:
-            return eval_sql_expr(node, env, sa_refs)
+            return eval_sql_expr(node, env, sa_refs, sa_text_ok=sa_text_ok)
         finally:
             _CALL_OVERRIDES.reset(tok)
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -448,7 +449,7 @@ def eval_sql_expr(
         overrides = _CALL_OVERRIDES.get()
         if overrides is not None and id(node) in overrides:
             return overrides[id(node)]
-        return _eval_sql_call(node, env, sa_refs)
+        return eval_sql_call(node, env, sa_refs, sa_text_ok)
     return None
 
 
@@ -483,7 +484,7 @@ def _eval_text_arg(
     return _eval_sql_str(node, env, sa_refs)
 
 
-def _is_sa_text_call(func: ast.AST, sa_refs: frozenset[str]) -> bool:
+def is_sa_text_call(func: ast.AST, sa_refs: frozenset[str]) -> bool:
     """True when `func` resolves to `text()` or `sa[.sql[.expression]].text()`."""
     if isinstance(func, ast.Name):
         return f"{SA_TEXT_PREFIX}{func.id}" in sa_refs
@@ -502,12 +503,15 @@ def _is_sa_text_call(func: ast.AST, sa_refs: frozenset[str]) -> bool:
     return False
 
 
-def _eval_sql_call(
-    node: ast.Call, env: SqlEnv, sa_refs: frozenset[str] = frozenset()
+def eval_sql_call(
+    node: ast.Call,
+    env: SqlEnv,
+    sa_refs: frozenset[str] = frozenset(),
+    sa_text_ok: bool | None = None,
 ) -> SqlVal | None:
     """Resolve string operations, SQLAlchemy text helpers, and local SQL functions."""
     func = node.func
-    if _is_sa_text_call(func, sa_refs):
+    if is_sa_text_call(func, sa_refs) if sa_text_ok is None else sa_text_ok:
         arg = (
             node.args[0]
             if node.args

@@ -31,6 +31,9 @@ covers:
   - "services/api/tests/migration_dml_guard_sql.py"
   - "services/api/tests/migration_dml_guard_support.py"
   - "services/api/tests/test_migration_dml_guard.py"
+  - "services/api/tests/test_migration_dml_guard_sa.py"
+  - "services/api/tests/test_migration_dml_guard_scopes.py"
+  - "services/api/tests/test_migration_dml_guard_sinks.py"
 verified:
   by: "migrate-in-process-fixes"
   at: "2026-09-30T23:13:43Z"
@@ -275,7 +278,10 @@ Keep migrations bounded to schema and small data changes. Run large backfills
 as resumable application jobs before or after the schema migration rather than
 holding the migration runner indefinitely (on `2026-12-04`, revision `e3b7a9d41c20`
 ran in Migrate `47280581305` from `06:21` to `08:00` UTC).
-`services/api/tests/test_migration_dml_guard.py` (backed by
+`services/api/tests/test_migration_dml_guard.py` (alongside the focused bypass suites
+`services/api/tests/test_migration_dml_guard_sa.py`,
+`services/api/tests/test_migration_dml_guard_scopes.py`, and
+`services/api/tests/test_migration_dml_guard_sinks.py`, all backed by
 `services/api/tests/migration_dml_guard_support.py`,
 `services/api/tests/migration_dml_guard_aliases.py`,
 `services/api/tests/migration_dml_guard_ast.py`,

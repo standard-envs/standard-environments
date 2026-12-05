@@ -67,7 +67,8 @@ def _assign_targets(
             src_env.pop(value.id, None)
             dict_vars.discard(value.id)
             sql: _sql.SqlVal | None = None
-            alias = key_alias = None
+            alias = _al.exec_alias_method(value, src_aliases)
+            key_alias = _al.dict_key_alias_method(value, src_aliases)
             is_fresh = False
         elif value is None or isinstance(value, ast.Constant):
             sql = (
@@ -283,19 +284,6 @@ _DYN_NS_RE = re.compile(r"\b(?:globals|vars|locals|exec|eval)\b|\.modules\b")
 _FRESH_CTOR_RE = re.compile(r"\b(?:SimpleNamespace|dict|list|set|tuple)\b")
 
 
-_COMPOUND_STMT_TYPES = (
-    ast.If,
-    ast.Try,
-    ast.TryStar,
-    ast.For,
-    ast.AsyncFor,
-    ast.While,
-    ast.With,
-    ast.AsyncWith,
-    ast.Match,
-)
-
-
 def migration_dml_violations(source: str, filename: str) -> list[str]:
     """Return violations: `while` loops or unmarked/unresolvable DB DML calls."""
     with warnings.catch_warnings():
@@ -378,16 +366,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
             tuple[ast.Call, str, frozenset[str], dict[str, str], _sql.SqlEnv, bool]
         ] = []
         arg_sqls: dict[int, _sql.SqlVal | None] = {}
-        effect_names: Collection[str] = (
-            set(effects)
-            | {
-                k.split(":", 2)[1]
-                for k in aliases
-                if k.startswith(_sql.FN_FX_PREFIX) and k.split(":", 2)[2] in effects
-            }
-            if effects
-            else ()
-        )
+        effect_names = _ast.effect_target_names(aliases, effects, _sql.FN_FX_PREFIX)
         for root in roots:
             fast_calls, events, walrus_uncond, ranks = _ast.scoped_call_plan(
                 root, has_walrus, effect_names
@@ -407,7 +386,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 continue
             assert events is not None
             eff_env, eff_aliases = dict(env), dict(aliases)
-            func_snaps: dict[int, tuple[str | None, bool]] = {}
+            func_snaps: dict[int, tuple[str | None, bool, bool]] = {}
             call_sqls: dict[int, _sql.SqlVal | None] = {}
             pending_args: list[
                 tuple[int, int, ast.AST, frozenset[str], tuple[_ast.ExprScope, ...]]
@@ -442,13 +421,16 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                         method is not None
                         and _al.exec_alias_method(node.func, call_a) is not None
                     )
-                    func_snaps[id(node)] = (method, has_exec)
+                    func_sa = _sql.is_sa_text_call(
+                        node.func, _sa.sa_refs(call_a, shadows | scope_shadows)
+                    )
+                    func_snaps[id(node)] = (method, has_exec, func_sa)
                     if has_exec and (arg := _sql.execute_sql_arg(node)) is not None:
                         pending_args.append(
                             (ranks.get(id(arg), 0), id(node), arg, shadows, expr_scopes)
                         )
                     continue
-                method, has_exec = func_snaps[id(node)]
+                method, has_exec, func_sa = func_snaps[id(node)]
                 if method is not None:
                     _al.flush_arg_snaps(
                         pending_args,
@@ -466,7 +448,13 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                     _ast.bump_line_counts(line_counts, node)
                 else:
                     call_sqls[id(node)] = _sa.eval_scoped_sql(
-                        node, eff_env, call_a, shadows, scope_shadows, call_sqls
+                        node,
+                        eff_env,
+                        call_a,
+                        shadows,
+                        scope_shadows,
+                        call_sqls,
+                        func_sa,
                     )
                 if (
                     effects
@@ -926,7 +914,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 if ret_m := _al.fn_sink_return(top, top_body_a):
                     mod_aliases[f"{_sql.SINK_RET_PREFIX}{top.name}"] = ret_m
             top_defs.append((top_idx, top, snap_sa))
-        elif isinstance(top, _COMPOUND_STMT_TYPES):
+        elif isinstance(top, _ast.COMPOUND_STMT_TYPES):
             top_seen = walk_stmts(
                 [top],
                 mod_env,
