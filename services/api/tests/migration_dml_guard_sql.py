@@ -7,7 +7,7 @@ import io
 import re
 import tokenize
 from collections.abc import Callable, Iterable
-from functools import lru_cache
+from functools import cache
 from itertools import product
 
 SqlVal = str | tuple[str, ...]
@@ -118,7 +118,7 @@ def _scan_quoted_span(
     return None
 
 
-@lru_cache(maxsize=4096)
+@cache
 def strip_sql_non_top_level(sql: str) -> str | None:
     """Strip comments, quoted spans, and dollar quotes; return None if unclosed."""
     out: list[str] = []
@@ -199,7 +199,7 @@ def strip_sql_non_top_level(sql: str) -> str | None:
     return "".join(out)
 
 
-@lru_cache(maxsize=4096)
+@cache
 def has_top_level_dml(sql: str) -> bool:
     """Return True when SQL runs top-level DML, calls, EXPLAIN ANALYZE, or unclosed."""
     cleaned = strip_sql_non_top_level(sql)

@@ -126,6 +126,10 @@ _SQL_DML_CASES: list[tuple[str, str]] = [
         "e_string_continued_lower",
         "op.execute(\"SELECT e'a'\\n'b\\\\'; -- c'; DELETE FROM t\")",
     ),
+    (
+        "e_string_word_breaks_cont",
+        "op.execute(\"SELECT E'a' x\\n'b\\\\'; DELETE FROM t; -- '\")",
+    ),
     ("cr_line_comment", 'op.execute("-- note\\rDELETE FROM t")'),
     ("qualified_filter_fn", 'op.execute("SELECT public.filter()")'),
     ("qualified_over_fn", 'op.execute("SELECT public.over()")'),
