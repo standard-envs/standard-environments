@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from typing import Any
 
 import httpx
 import jwt
@@ -48,14 +49,14 @@ class Wired:
     """A fake GitHub with its log, and an httpx transport that hands it the plugin's requests."""
 
     def __init__(self, tmp_path) -> None:
-        """One installation on one repository, and one signed-in account."""
+        """Installations on the target repository and on the signed-in account's own `octo/app`, and that account."""
         self.log = Log(tmp_path / "sidecar" / "calls.jsonl")
         self.now = time.time()
         self.fake = FakeGithub(
             self.log,
             app_id="42",
             public_key=PUBLIC,
-            installations={169715718: [REPO]},
+            installations={169715718: [REPO], 169715719: ["octo/app"]},
             users={OAUTH: {"login": "octo", "id": 42, "name": "Octo Cat"}},
             clock=lambda: self.now,
         )
@@ -157,7 +158,8 @@ def test_the_plugin_reads_an_open_pull_request_and_its_head_with_a_token_it_mint
 
 
 def test_a_pull_request_answer_has_only_fields_githubs_recorded_one_has(wired):
-    """The plugin reads `merged`, `state` and `head.ref`; the rest is a subset of the recorded body."""
+    """The plugin reads `merged`, `state` and `head.ref`. With no git server no branch was pushed, so the body is
+    the recorded one less what only a pushed commit gives."""
     real = json.loads((DATA / "github" / "pull-1439.json").read_text())
     wired.fake.open_pull(REPO, 7, head="bot/gcp-0.abc", title="Fix it")
     token = wired.app().token(REPO, READ)
@@ -166,6 +168,11 @@ def test_a_pull_request_answer_has_only_fields_githubs_recorded_one_has(wired):
 
     assert set(answer) <= set(real) and set(answer["head"]) <= set(real["head"])
     assert answer["html_url"] == PULL and answer["draft"] is False
+    assert set(real) - set(answer) == {"statuses_url", "commits", "additions", "deletions", "changed_files"}
+    assert set(real["head"]) - set(answer["head"]) == {"sha"} and set(answer["_links"]) == set(real["_links"]) - {
+        "statuses"
+    }
+    assert (answer["mergeable"], answer["mergeable_state"]) == (None, "unknown")
 
 
 def test_a_pull_request_that_does_not_exist_is_githubs_recorded_404(wired):
@@ -178,6 +185,17 @@ def test_a_pull_request_that_does_not_exist_is_githubs_recorded_404(wired):
     answer = wired.fake.answer(Call("GET", "api.github.com", f"/repos/{REPO}/pulls/7", headers, b""))
     assert answer.status == 404
     assert answer.body == json.loads((DATA / "github" / "pull-missing.json").read_text())
+
+
+@pytest.mark.parametrize("media", ["application/vnd.github.v3.diff; charset=utf-8", "application/vnd.github.patch"])
+def test_a_pull_request_read_as_a_diff_or_patch_is_a_route_the_world_does_not_serve(wired, media):
+    """`gh pr diff` asks the pull request path for text the world holds none of; the JSON body would pass for it."""
+    wired.fake.open_pull(REPO, 7, head="fix/x", title="t", author="octo")
+    headers = {"authorization": f"Bearer {wired.app().token(REPO, READ)}", "accept": media}
+
+    answer = wired.fake.answer(Call("GET", "api.github.com", f"/repos/{REPO}/pulls/7", headers, b""))
+
+    assert (answer.status, wired.logged()[-1]["call"]) == (404, "unknown_route")
 
 
 def test_a_number_in_a_path_too_long_to_read_names_nothing(wired):
@@ -251,12 +269,13 @@ def test_a_minted_token_stops_working_when_it_expires(wired):
 
 
 def test_a_token_without_the_pull_request_permission_is_refused_as_forbidden(wired):
-    """A permission bug reads as 403, so it cannot pass for a pull request that does not exist."""
+    """A permission bug reads as 403, whether or not the pull request exists, so it cannot pass for a missing one."""
     wired.fake.open_pull(REPO, 7, head="bot/x", title="t")
     token = wired.app().token(REPO, {"contents": "read"})
     headers = {"authorization": f"Bearer {token}"}
-    answer = wired.fake.answer(Call("GET", "api.github.com", f"/repos/{REPO}/pulls/7", headers, b""))
-    assert answer.status == 403 and answer.body["message"] == "Resource not accessible by integration"
+    for number in (7, 9):
+        answer = wired.fake.answer(Call("GET", "api.github.com", f"/repos/{REPO}/pulls/{number}", headers, b""))
+        assert answer.status == 403 and answer.body["message"] == "Resource not accessible by integration"
 
 
 def test_the_world_cannot_set_up_a_state_github_could_not_be_in(wired, tmp_path):
@@ -396,6 +415,55 @@ def test_a_search_token_live_on_arrival_is_answered_when_the_git_refresh_outlast
     assert (answer.status, answer.body.get("total_count")) == (200, 1)
 
 
+class Ticking:
+    """A clock that moves `step` seconds every time it is read."""
+
+    def __init__(self, now: float) -> None:
+        """Start at `now`, standing still."""
+        self.now, self.step = now, 0.0
+
+    def __call__(self) -> float:
+        """Return the time, then move it on by `step`."""
+        now, self.now = self.now, self.now + self.step
+        return now
+
+
+def test_a_search_judges_its_token_once_for_every_repository_it_was_minted_for(wired):
+    """A token live when the search arrives finds the pull requests of both its repositories, though the fake's
+    clock passes the token's expiry while the search goes through them."""
+    other, clock = "davidbzyk/other", Ticking(wired.now)
+    fake = FakeGithub(
+        wired.log, app_id="42", public_key=PUBLIC, installations={169715718: [REPO, other]}, users={}, clock=clock
+    )
+    fake.open_pull(REPO, 7, head="fix", title="Fix", author="octo")
+    fake.open_pull(other, 8, head="fix", title="Fix", author="octo")
+    sent = json.dumps({"repositories": ["general-environments", "other"], "permissions": READ}).encode()
+    path = "/app/installations/169715718/access_tokens"
+    token = fake.answer(Call("POST", "api.github.com", path, {"authorization": f"Bearer {_assertion()}"}, sent))
+    clock.now, clock.step = clock.now + world_module("fake_github_rest").TOKEN_SECONDS - 1.5, 1.0
+    headers = {"authorization": f"Bearer {token.body['token']}"}
+
+    answer = fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", "q=is:pr"))
+
+    assert (answer.status, answer.body.get("total_count")) == (200, 2)
+
+
+def test_a_sign_in_finds_no_pull_request_in_a_repository_the_world_does_not_hold(wired):
+    """The read, the review rounds and search share one reach rule, so a pull request the read answers 404 for is
+    not listed by search, and its rounds are a 404 too."""
+    wired.fake.open_pull("octo/elsewhere", 1, head="bot/x", title="t", author="octo")
+    headers = {"authorization": f"Bearer {OAUTH}"}
+
+    def status(path: str, query: str = "") -> tuple[int, Any]:
+        """One read's status and, for a search, how many pull requests it found."""
+        answer = wired.fake.answer(Call("GET", "api.github.com", path, headers, b"", query))
+        return answer.status, answer.body.get("total_count") if isinstance(answer.body, dict) else None
+
+    assert status("/search/issues", "q=is:pr") == (200, 0)
+    assert status("/repos/octo/elsewhere/pulls/1")[0] == 404
+    assert status("/repos/octo/elsewhere/pulls/1/reviews")[0] == 404
+
+
 def test_issue_search_answers_from_pulls_in_the_recorded_shape(wired):
     """`GET /search/issues` searches pulls by ref, repo, qualifiers and quoted text with ISO timestamps."""
     recorded = json.loads((DATA / "github" / "search-aikido-52083655.json").read_text())
@@ -426,6 +494,7 @@ def test_issue_search_answers_from_pulls_in_the_recorded_shape(wired):
     assert hit.status == 200 and [item["number"] for item in hit.body["items"]] == [10]
     item = hit.body["items"][0]
     assert set(item) <= set(recorded["items"][0])
+    assert set(item["user"]) == set(recorded["items"][0]["user"]) and item["user"]["login"] == "octo"
     assert set(item["pull_request"]) == set(recorded["items"][0]["pull_request"])
     assert isinstance(item["created_at"], str) and item["created_at"].endswith("Z")
     assert isinstance(item["updated_at"], str) and item["updated_at"].endswith("Z")
@@ -593,3 +662,49 @@ def test_an_unclosed_quote_leaves_its_words_and_qualifiers_read(wired):
 
     assert words.status == 200 and [row["number"] for row in words.body["items"]] == [20, 21]
     assert narrowed.status == 200 and [row["number"] for row in narrowed.body["items"]] == [20]
+
+
+def _front(wired: Wired, path: str, secret: str | None) -> Any:
+    """One GET of `/` or `/rate_limit`, with `secret` in `gh`'s token scheme or with no credential."""
+    headers = {"authorization": f"token {secret}"} if secret else {}
+    return wired.fake.answer(Call("GET", "api.github.com", path, headers, b""))
+
+
+def test_the_front_page_answers_anyone_and_names_scopes_only_to_a_sign_in(wired):
+    """No credential, a sign-in and a minted token each get GitHub's recorded front page; only the sign-in's answer
+    carries its scopes, and a credential nobody holds or one expired gets the recorded 401."""
+    real, refused = (json.loads((DATA / "github" / name).read_text()) for name in ("root.json", "bad-credentials.json"))
+    token = wired.app().token(REPO, READ)
+
+    bare, signed, app = (_front(wired, "/", secret) for secret in (None, OAUTH, token))
+    assert [(each.status, each.body) for each in (bare, signed, app)] == [(200, real)] * 3
+    assert "X-Oauth-Scopes" not in bare.headers and "X-Oauth-Scopes" not in app.headers
+    assert signed.headers["X-Oauth-Scopes"] == "repo"
+    wired.now += 3601
+    assert [(each.status, each.body) for each in (_front(wired, "/", s) for s in ("gho_junk", token))] == [
+        (401, refused)
+    ] * 2
+
+
+def test_the_rate_limit_answers_in_githubs_recorded_shape_for_each_kind_of_caller(wired):
+    """No credential gets the anonymous limits GitHub gave, a sign-in and a minted token the signed-in ones; nothing
+    is used yet, each window ends an hour on, and a credential nobody holds gets the recorded 401."""
+    anonymous, signed_in = (
+        json.loads((DATA / "github" / name).read_text()) for name in ("rate-limit.json", "rate-limit-signed-in.json")
+    )
+    token = wired.app().token(REPO, READ)
+
+    def limits(body: dict) -> dict[str, int]:
+        """Each resource's limit, `rate` among them."""
+        return {name: row["limit"] for name, row in [*body["resources"].items(), ("rate", body["rate"])]}
+
+    answers = [_front(wired, "/rate_limit", secret) for secret in (None, OAUTH, token)]
+    assert [each.status for each in answers] == [200] * 3
+    assert [limits(each.body) for each in answers] == [limits(anonymous), limits(signed_in), limits(signed_in)]
+    rows = [row for each in answers for row in [*each.body["resources"].values(), each.body["rate"]]]
+    assert {tuple(sorted(row)) for row in rows} == {("limit", "remaining", "reset", "used")}
+    assert all(
+        (row["used"], row["remaining"], row["reset"]) == (0, row["limit"], int(wired.now) + 3600) for row in rows
+    )
+    junk = _front(wired, "/rate_limit", "gho_junk")
+    assert (junk.status, junk.body) == (401, json.loads((DATA / "github" / "bad-credentials.json").read_text()))

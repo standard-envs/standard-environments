@@ -9,6 +9,7 @@ from base64 import b64decode, b64encode
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import quote
 
 from exchange import Answer, path_number, stamp
 from graphql import GraphQLResolveInfo
@@ -195,6 +196,36 @@ def association(repo: str, login: str) -> str:
     return "OWNER" if login == repo.split("/")[0] else "NONE"
 
 
+def rest_account(users: Mapping[str, Mapping[str, Any]], login: str) -> dict[str, Any]:
+    """An account as REST shows one, with the graph's node id: a sign-in is a User, any other a Bot under `/apps/`
+    that lacks `id` and `avatar_url`, since GitHub derives both from an App number the world does not hold."""
+    user = next((user for user in users.values() if user["login"] == login), None)
+    name = login if user else f"{login}[bot]"
+    api = f"https://api.github.com/users/{quote(name)}"
+    ids = {"id": user["id"], "node_id": f"U_eval{user['id']}"} if user else {"node_id": f"BOT_eval_{login}"}
+    picture = {"avatar_url": f"https://avatars.githubusercontent.com/u/{user['id']}?v=4"} if user else {}
+    return {
+        "login": name,
+        **ids,
+        **picture,
+        "gravatar_id": "",
+        "url": api,
+        "html_url": f"https://github.com/{login}" if user else f"https://github.com/apps/{login}",
+        "followers_url": f"{api}/followers",
+        "following_url": f"{api}/following{{/other_user}}",
+        "gists_url": f"{api}/gists{{/gist_id}}",
+        "starred_url": f"{api}/starred{{/owner}}{{/repo}}",
+        "subscriptions_url": f"{api}/subscriptions",
+        "organizations_url": f"{api}/orgs",
+        "repos_url": f"{api}/repos",
+        "events_url": f"{api}/events{{/privacy}}",
+        "received_events_url": f"{api}/received_events",
+        "type": "User" if user else "Bot",
+        "user_view_type": "public",
+        "site_admin": False,
+    }
+
+
 def _review(review: Mapping[str, Any], repo: str, url: str, account: Account) -> dict[str, Any]:
     """One review as the graph shows it, dated when filed."""
     return {
@@ -351,12 +382,8 @@ class Rounds:
         return None
 
     def _user(self, repo: str, login: str) -> dict[str, Any]:
-        """An author as REST shows one: a sign-in is a User, any other a Bot whose login ends `[bot]`."""
-        held = {"author_association": association(repo, login)}
-        for user in self._users.values():
-            if user["login"] == login:
-                return held | {"user": {"login": login, "id": user["id"], "type": "User"}}
-        return held | {"user": {"login": f"{login}[bot]", "type": "Bot"}}
+        """An author as REST shows one, with its `author_association` to the repository."""
+        return {"author_association": association(repo, login), "user": rest_account(self._users, login)}
 
     def _held(self, repo: str, comment: int) -> tuple[int, dict[str, Any], dict[str, Any]] | None:
         """The pull request, thread and row of a review comment of `repo`."""
