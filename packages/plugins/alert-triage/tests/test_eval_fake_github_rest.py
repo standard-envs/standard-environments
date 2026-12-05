@@ -361,6 +361,41 @@ def test_an_app_assertion_sent_with_the_token_scheme_mints_nothing(wired):
     assert wired.fake.answer(wrong).status == 401
 
 
+def test_a_search_token_live_on_arrival_is_answered_when_the_git_refresh_outlasts_it(wired):
+    """The token is checked when the search arrives: one with a second left is answered even when reading the
+    branches then takes two seconds of the fake's clock."""
+
+    class SlowRefs:
+        """One served repository whose branches take two seconds to read."""
+
+        def holds(self, repo: str) -> bool:
+            """Serve the target repository."""
+            return repo == REPO
+
+        def refs(self, repo: str) -> dict[str, str]:
+            """No branch, read two seconds late."""
+            wired.now += 2
+            return {}
+
+    fake = FakeGithub(
+        wired.log,
+        app_id="42",
+        public_key=PUBLIC,
+        installations={169715718: [REPO]},
+        users={},
+        clock=lambda: wired.now,
+        git=SlowRefs(),
+    )
+    fake.open_pull(REPO, 7, head="fix", title="Fix", author="octo", base="main")
+    token = fake.answer(_mint_call(wired, _assertion())).body["token"]
+    wired.now += world_module("fake_github_rest").TOKEN_SECONDS - 1
+    headers = {"authorization": f"Bearer {token}"}
+
+    answer = fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", f"q=repo:{REPO}+is:pr"))
+
+    assert (answer.status, answer.body.get("total_count")) == (200, 1)
+
+
 def test_issue_search_answers_from_pulls_in_the_recorded_shape(wired):
     """`GET /search/issues` searches pulls by ref, repo, qualifiers and quoted text with ISO timestamps."""
     recorded = json.loads((DATA / "github" / "search-aikido-52083655.json").read_text())
