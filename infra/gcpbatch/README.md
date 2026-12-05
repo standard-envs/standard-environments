@@ -274,11 +274,13 @@ three first-apply failures and their fixes: `okf/runbooks/platform-gateway-cloud
 ## Egress sidecar image
 
 Tasks with a non-public network policy make Harbor start an egress-control
-sidecar. The Build images workflow publishes `ge/harbor-egress-sidecar:main`
-with `scripts/build_egress_sidecar_image.py` for the newest commit on every
-release, unless `DEPLOY_PAUSED` holds it; the VM stages that image under Harbor's
-content-addressed name, so nothing is built on the VM and Docker Hub is never
-contacted. A manual run of the script is only needed outside the release chain. Registry tags are mutable on purpose: both this and the
+sidecar. The Build images workflow publishes the immutable
+`ge/harbor-egress-sidecar:sha-<commit>` with `scripts/build_egress_sidecar_image.py`;
+Deploy moves `:main` to that tag after the main VM reports the release healthy,
+and a rollback moves it to the rolled-back commit's tag. The VM stages the image
+under Harbor's content-addressed name, so nothing is built on the VM and Docker
+Hub is never contacted. A manual run of the script is only needed outside the
+release chain. Registry tags are mutable on purpose: both this and the
 runner tag are resolved to digests at every launch.
 
 ## Quota holds

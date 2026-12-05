@@ -264,10 +264,11 @@ GE_TEST_SOURCE_EGRESS_IMAGE=ge-local/egress-sidecar:ge265a \
   uv run pytest -c pyproject.toml packages/ge-core/tests/test_source_network.py -m docker
 ```
 
-The release chain also runs this script: Build images publishes
-`ge/harbor-egress-sidecar:main` from the pinned Harbor on the newest commit of
-every release, unless `DEPLOY_PAUSED` holds it, so the allowlist entrypoint and
-`egress-proxy` cannot lag the pin. The registry
+The release chain also runs this script: Build images publishes the immutable
+`ge/harbor-egress-sidecar:sha-<commit>` from the pinned Harbor, and Deploy moves
+`:main` to the release commit's tag after the main VM reports healthy; a rollback
+uses the rolled-back commit's tag. The allowlist entrypoint and `egress-proxy`
+therefore move with the Harbor release. The registry
 defaults to the platform's Artifact Registry; the `--registry` form above is for
 a local rehearsal.
 

@@ -97,26 +97,12 @@ jobs:
           fi
           jq -s --argjson attempt "$GITHUB_RUN_ATTEMPT" \
             '{run_attempt: $attempt, images: .}' "$rows"/*.json > "$RUNNER_TEMP/hosted-image-build.json"
-      - name: Decide whether to publish the egress sidecar
-        id: sidecar
-        env:
-          GH_TOKEN: ${{ github.token }}
-          DEPLOY_PAUSED: ${{ vars.DEPLOY_PAUSED }}
-        run: |
-          set -euo pipefail
-          tip="$(scripts/retry_network.sh gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
-          if [ "$tip" = "$COMMIT" ] && [ "${DEPLOY_PAUSED:-}" != "true" ]; then
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-          fi
-      # Release-critical: a cached rebuild is cheaper than a pin whose sidecar
-      # never moved. Only the newest commit and an unpaused release publish it.
+      # Release-critical, immutable: a failed sidecar build fails Build before
+      # Migrate and Deploy. Deploy alone moves the live :main tag.
       - name: Build and push the egress sidecar
-        if: steps.sidecar.outputs.publish == 'true'
         run: |
           set -euo pipefail
-          scripts/retry_network.sh uv run python scripts/build_egress_sidecar_image.py --image-version main
+          scripts/retry_network.sh uv run python scripts/build_egress_sidecar_image.py --image-version "sha-${COMMIT}"
       - name: Retain the hosted image build record
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

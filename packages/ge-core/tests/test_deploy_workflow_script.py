@@ -1515,34 +1515,41 @@ def test_both_workflows_build_the_zero_image(filename: str) -> None:
     assert 'build_hosted_image.py zero --image-version "sha-${COMMIT}" --reuse' in text
 
 
-def test_build_images_publishes_the_egress_sidecar() -> None:
-    """The release chain must publish the sidecar #122's allowlist fix needs, but
-    only after the images and only for a sidecar-input change on the newest commit."""
+def test_build_images_publishes_an_immutable_egress_sidecar() -> None:
+    """Build publishes a commit-tagged sidecar; Deploy alone moves the live tag."""
     build = _workflow(WORKFLOWS / "build-images.yml")
     steps = build["jobs"]["build"]["steps"]
     names = [step.get("name") for step in steps]
     (step,) = [
-        step
-        for step in steps
-        if step.get("name") == "Build and push the egress sidecar"
+        step for step in steps if step.get("name") == "Build and push the egress sidecar"
     ]
     assert names.index("Build and push the egress sidecar") > names.index(
         "Build and push the release images for this commit"
     )
     assert "scripts/build_egress_sidecar_image.py" in step["run"]
-    assert "--image-version main" in step["run"]
+    assert '--image-version "sha-${COMMIT}"' in step["run"]
     assert "set -euo pipefail" in step["run"]
     assert "continue-on-error" not in step
-    assert step["if"] == "steps.sidecar.outputs.publish == 'true'"
+    assert "if" not in step
+    assert "Decide whether to publish the egress sidecar" not in names
 
-    decision = next(
+
+def test_deploy_promotes_the_sidecar_for_the_released_commit() -> None:
+    """Deploy moves :main to the release's immutable sidecar, after the VM reports."""
+    deploy = _workflow(WORKFLOWS / "deploy.yml")
+    steps = deploy["jobs"]["apply"]["steps"]
+    names = [step.get("name") for step in steps]
+    (step,) = [
         step
         for step in steps
-        if step.get("name") == "Decide whether to publish the egress sidecar"
+        if step.get("name") == "Point the egress sidecar at this release"
+    ]
+    assert names.index("Point the egress sidecar at this release") > names.index(
+        "Release to the main VM and wait for its report"
     )
-    assert "DEPLOY_PAUSED" in decision["run"]
-    assert "commits/main" in decision["run"]
-    assert "git diff" not in decision["run"]
+    assert "harbor-egress-sidecar" in step["run"]
+    assert "$RUNNER_TEMP/payload.json" in step["run"]
+    assert ":main" in step["run"]
 
 
 def test_the_sidecar_builder_is_deployable() -> None:
