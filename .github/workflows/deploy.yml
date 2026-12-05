@@ -263,11 +263,7 @@ jobs:
           fi
           infra/zero/set-zero-release.sh "$instance" "$zone" "$MAIN_VM_RELEASE_BUCKET" "$image" "$COMMIT"
 
-      - name: Release to the main VM and wait for its report
-        if: env.SUPERSEDED != 'true'
-        run: infra/main-vm/set-release.sh "$MAIN_VM_INSTANCE" "$MAIN_VM_ZONE" "$MAIN_VM_RELEASE_BUCKET" "$(cat "$RUNNER_TEMP/payload.json")"
-
-      - name: Point the egress sidecar at this release
+      - name: Check the egress sidecar for this release
         if: env.SUPERSEDED != 'true'
         env:
           EVENT: ${{ github.event_name }}
@@ -277,8 +273,7 @@ jobs:
           commit="$(jq -r .commit "$RUNNER_TEMP/payload.json")"
           control="$(jq -r '.control_plane' "$RUNNER_TEMP/payload.json")"
           registry="${control%/control-plane@*}"
-          repository="${registry}/harbor-egress-sidecar"
-          source="${repository}:sha-${commit}"
+          source="${registry}/harbor-egress-sidecar:sha-${commit}"
           unset_creds=(env -u CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE -u GOOGLE_APPLICATION_CREDENTIALS)
           outcome=0
           output="$("${unset_creds[@]}" scripts/retry_network.sh docker buildx imagetools inspect "$source" 2>&1)" || outcome=$?
@@ -287,12 +282,8 @@ jobs:
               if { [ "$EVENT" = workflow_dispatch ] || [ "$MIGRATE_EVENT" = workflow_dispatch ]; } \
                 && [ "$commit" = "$(git rev-parse HEAD)" ]; then
                 "${unset_creds[@]}" scripts/retry_network.sh uv run python scripts/build_egress_sidecar_image.py --image-version "sha-${commit}"
-              elif [ "$EVENT" = workflow_dispatch ] || [ "$MIGRATE_EVENT" = workflow_dispatch ]; then
-                # A rollback before sidecar tags existed: its release used this legacy image.
-                source="${repository}:legacy"
-                echo "::warning title=Egress sidecar legacy rollback::${commit} has no tag; using ${source}"
               else
-                echo "::error title=Egress sidecar missing::no sidecar image for ${commit}"
+                echo "::error title=Egress sidecar missing::no sidecar image for ${commit}; refusing to move the VM"
                 exit 1
               fi
             else
@@ -301,9 +292,20 @@ jobs:
               exit 1
             fi
           fi
-          "${unset_creds[@]}" docker buildx imagetools create --tag "${repository}:main" "$source"
-      # Terraform ignores the job's template: its provider has no sandbox launcher field,
-      # so each release sets the image and the launcher together. An older rollback has none.
+      - name: Release to the main VM and wait for its report
+        if: env.SUPERSEDED != 'true'
+        run: infra/main-vm/set-release.sh "$MAIN_VM_INSTANCE" "$MAIN_VM_ZONE" "$MAIN_VM_RELEASE_BUCKET" "$(cat "$RUNNER_TEMP/payload.json")"
+
+      - name: Point the egress sidecar at this release
+        if: env.SUPERSEDED != 'true'
+        run: |
+          set -euo pipefail
+          commit="$(jq -r .commit "$RUNNER_TEMP/payload.json")"
+          control="$(jq -r '.control_plane' "$RUNNER_TEMP/payload.json")"
+          registry="${control%/control-plane@*}"
+          repository="${registry}/harbor-egress-sidecar"
+          env -u CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE -u GOOGLE_APPLICATION_CREDENTIALS \
+            docker buildx imagetools create --tag "${repository}:main" "${repository}:sha-${commit}"
       - name: Point the plugin-run job at the release
         if: env.SUPERSEDED != 'true'
         run: |
