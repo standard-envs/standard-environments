@@ -16,6 +16,7 @@ FIRST = UUID("00000000-0000-0000-0000-000000000011")
 SECOND = UUID("00000000-0000-0000-0000-000000000012")
 THIRD = UUID("00000000-0000-0000-0000-000000000013")
 LISTING = UUID("00000000-0000-0000-0000-000000000020")
+CONFIG = "sha256:" + "a" * 64
 
 
 def _run(job_id: UUID, **changes: object) -> SimpleNamespace:
@@ -24,7 +25,7 @@ def _run(job_id: UUID, **changes: object) -> SimpleNamespace:
         "job_id": job_id,
         "task_id": TASK,
         "task_version": 1,
-        "evaluation_configurations": [SimpleNamespace(digest="config-a")],
+        "evaluation_configurations": [SimpleNamespace(digest=CONFIG)],
         "evaluation_configuration_unresolved_count": 0,
         "trial_ids": [],
         "trial_rewards": {},
@@ -41,7 +42,7 @@ def test_runs_group_only_when_task_version_and_configuration_are_proven() -> Non
     other_task = _run(OTHER_TASK, task_id=OTHER_TASK)
     total = SimpleNamespace(
         task_id=TASK,
-        configuration_digest="config-a",
+        configuration_digest=CONFIG,
         best_trial_id=FIRST,
         best_reward=0.7,
     )
@@ -137,21 +138,32 @@ def test_remembered_digests_keep_existing_and_explicitly_absent_parts() -> None:
 @pytest.mark.asyncio
 async def test_store_deletes_gone_parts_and_writes_only_changed_documents() -> None:
     """Unchanged documents do not produce an unnecessary replicated write."""
-    unchanged = subject._Document("leaderboard:0", {"rows": [1]})
-    changed = subject._Document("tasks:0", {"tasks": ["new"]})
-    created = subject._Document("tasks:1", {"tasks": ["added"]})
+    task = {
+        "ordinal": 1,
+        "org": "acme",
+        "name": "one",
+        "version": 1,
+        "title": "One",
+        "benchmark": None,
+        "domain": None,
+        "capability": None,
+        "graded_trials": 2,
+    }
+    unchanged = subject._Document("tasks:0", {"tasks": [task]})
+    changed = subject._Document("tasks:1", {"tasks": [task | {"ordinal": 51}]})
+    created = subject._Document("tasks:2", {"tasks": [task | {"ordinal": 101}]})
     session = SimpleNamespace(execute=AsyncMock())
 
     written = await subject._store(
         session,
         LISTING,
         [unchanged, changed, created],
-        {"tasks:old"},
+        {"tasks:3"},
         {
-            "leaderboard:0": (
-                "04a9ea2dd3a938dffdb0b8ce8f9d4ad37216a67b193209d521cb364f30db33be"
+            "tasks:0": (
+                "b66e8e5380f905948c48d57cf52e90b21e8cc106d25b2be4fea0ea6313795799"
             ),
-            "tasks:0": "old-digest",
+            "tasks:1": "a" * 64,
         },
     )
 
@@ -163,12 +175,12 @@ async def test_store_deletes_gone_parts_and_writes_only_changed_documents() -> N
             dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
         )
     )
-    assert str(LISTING) in deleted and "tasks:old" in deleted
+    assert str(LISTING) in deleted and "tasks:3" in deleted
     params = [
         statement.compile(dialect=postgresql.dialect()).params
         for statement in statements[1:]
     ]
     assert [(item["part"], item["value"]) for item in params] == [
-        ("tasks:0", {"tasks": ["new"]}),
-        ("tasks:1", {"tasks": ["added"]}),
+        ("tasks:1", {"tasks": [task | {"ordinal": 51}]}),
+        ("tasks:2", {"tasks": [task | {"ordinal": 101}]}),
     ]

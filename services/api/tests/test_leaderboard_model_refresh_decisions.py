@@ -13,22 +13,26 @@ from ge_api.services import leaderboard_model_refresh as subject
 SETUP = UUID("00000000-0000-0000-0000-000000000010")
 BOARD = UUID("00000000-0000-0000-0000-000000000020")
 STAMP = datetime(2026, 1, 1, tzinfo=UTC)
+FIRST = "00000000-0000-0000-0000-000000000001"
+SECOND = "00000000-0000-0000-0000-000000000002"
+THIRD = "00000000-0000-0000-0000-000000000003"
+MISSING = "00000000-0000-0000-0000-000000000004"
 
 
 def test_setup_families_preserves_fixed_empty_and_following_selections() -> None:
     """An old missing family and a following setup both require current members."""
     saved = {
-        "task_ids": ["a", "b", "c"],
+        "task_ids": [FIRST, SECOND, THIRD],
         "task_families": {
-            "a": ["org", "one"],
-            "b": ["org", "two"],
-            "c": ["org", "one"],
+            FIRST: ["org", "one"],
+            SECOND: ["org", "two"],
+            THIRD: ["org", "one"],
         },
     }
     assert subject.setup_families(saved) == {("org", "one"), ("org", "two")}
     assert subject.setup_families({"task_ids": []}) == set()
     assert subject.setup_families(saved | {"follows_members": True}) is None
-    assert subject.setup_families(saved | {"task_ids": ["missing"]}) is None
+    assert subject.setup_families(saved | {"task_ids": [MISSING]}) is None
 
 
 @pytest.mark.asyncio
@@ -83,10 +87,12 @@ async def test_setup_write_requires_the_snapshot_to_still_match(
     """No stale definition, settings stamp or board page may be published."""
     snapshot = subject.SetupBuildSnapshot(
         kind="benchmark",
-        definition_digest=None if damage == "missing-definition" else "def-a",
+        definition_digest=None
+        if damage == "missing-definition"
+        else "sha256:" + "a" * 64,
         settings_computed_at=STAMP,
         board_computed_at=STAMP,
-        page_digest="page-a",
+        page_digest="a" * 64,
     )
     settings = (
         None
@@ -95,7 +101,7 @@ async def test_setup_write_requires_the_snapshot_to_still_match(
     )
     board = (
         STAMP + timedelta(seconds=1) if damage == "board-stamp" else STAMP,
-        "changed" if damage == "page-digest" else "page-a",
+        "b" * 64 if damage == "page-digest" else "a" * 64,
     )
     responses = [
         SimpleNamespace(one_or_none=Mock(return_value=value))
@@ -103,7 +109,11 @@ async def test_setup_write_requires_the_snapshot_to_still_match(
     ]
     session = SimpleNamespace(execute=AsyncMock(side_effect=responses))
     lock = AsyncMock()
-    digest = AsyncMock(return_value="changed" if damage == "definition" else "def-a")
+    digest = AsyncMock(
+        return_value="sha256:" + "b" * 64
+        if damage == "definition"
+        else "sha256:" + "a" * 64
+    )
     monkeypatch.setattr(subject, "lock_setup", lock)
     monkeypatch.setattr(subject, "setup_definition_digest", digest)
 
