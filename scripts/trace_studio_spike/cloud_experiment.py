@@ -243,6 +243,8 @@ class Experiment:
             raise RuntimeError("host controller installed in runtime image")
         manifest = json.loads(checked_bytes(ROOT / SPIKE / "phase2-assets.json"))
         self.base_digest = manifest["base"]["image"].rsplit("@", 1)[1]
+        if not self.launch.asset_root.is_absolute():
+            raise ValueError("Explicit absolute asset root is required")
         for member, digest in manifest["xterm"]["files"].items():
             checked_bytes(self.launch.asset_root / "xterm" / Path(member).name, digest)
         for path in (self.launch.playwright_module, self.launch.chromium_executable):

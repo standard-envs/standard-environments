@@ -690,3 +690,16 @@ def test_effective_job_timeout_accepts_only_expected_provider_number(offline, ti
     ]
     assert stages.index("job_profile_verify") < stages.index("single_job_execution")
     assert any(args[1:4] == ("run", "jobs", "execute") for args in actions)
+
+
+def test_relative_existing_asset_root_refuses_before_provider_work(
+    offline, monkeypatch
+):
+    """Relative assets can hash correctly but must refuse before launching anything."""
+    from dataclasses import replace
+
+    experiment, _, actions, _, _ = offline
+    monkeypatch.chdir(experiment.launch.asset_root.parent)
+    experiment.launch = replace(experiment.launch, asset_root=Path("assets"))
+    assert experiment.run() == 1
+    assert not any(args[0] in {"gcloud", "node"} for args in actions)

@@ -61,3 +61,10 @@
   status: pass
   method: "Reread TM-39 against shared event-driven uvicorn relay/dashboard listener, focused red-first startup selection test; hosted acceptance unchanged"
   details: "Eliminate recurring uvicorn state checks in hosted relay too"
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-279-phase2"
+  at: "2026-12-05T22:11:17.709369Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against absolute asset root preflight, authenticated exact transport rejection tests and actual hosted refusal before PTY; no new cloud run"
+  details: "Pin preflight and transport checks; fixed inner resize is not claimed"

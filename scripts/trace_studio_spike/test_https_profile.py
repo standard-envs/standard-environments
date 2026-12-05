@@ -214,7 +214,7 @@ def test_https_launcher_refuses_foreign_host_browser_origin_or_plaintext(
     host, origin, scheme
 ) -> None:
     """Cloud trusted transport requires its exact TLS host and an absent Origin."""
-    headers = {"host": host}
+    headers = {"host": host, "authorization": "Bearer ephemeral-launcher"}
     if origin:
         headers["origin"] = origin
     with (
@@ -223,6 +223,18 @@ def test_https_launcher_refuses_foreign_host_browser_origin_or_plaintext(
         client.websocket_connect(
             f"{scheme}://synthetic-123.us-east1.run.app/launcher/{SESSION}/7",
             headers=headers,
+        ),
+    ):
+        pass
+
+
+def test_https_launcher_accepts_exact_authenticated_transport() -> None:
+    """The same bearer and valid host/TLS with no Origin can connect."""
+    with (
+        TestClient(create_relay(_relay(ready=False)), base_url=RELAY) as client,
+        client.websocket_connect(
+            f"wss://synthetic-123.us-east1.run.app/launcher/{SESSION}/7",
+            headers={"authorization": "Bearer ephemeral-launcher"},
         ),
     ):
         pass

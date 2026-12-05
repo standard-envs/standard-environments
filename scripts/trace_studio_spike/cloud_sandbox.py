@@ -728,6 +728,8 @@ def _terminal() -> None:
             ),
             CHILD_ENV,
         )
+    # Hosted admission refused before any PTY in the 2026-12-05 provider proof.
+    # The fixed inner size is a known spike limit; this lane remains unavailable.
     fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
     try:
         with selectors.DefaultSelector() as selector:
