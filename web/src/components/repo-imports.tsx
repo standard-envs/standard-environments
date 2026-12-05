@@ -248,7 +248,9 @@ function repoSourceFromZero(row: ZeroRepoSource): RepoSource {
     created_at: new Date(row.createdAt).toISOString(),
     snapshot: row.snapshot ?? null,
     snapshot_stale_at:
-      row.snapshotStaleAt == null ? null : new Date(row.snapshotStaleAt).toISOString(),
+      row.snapshotStaleAt === null || row.snapshotStaleAt === undefined
+        ? null
+        : new Date(row.snapshotStaleAt).toISOString(),
     benchmarks: (row.benchmarks ?? []).map(/** One eval-set link in the page's shape. */ (link) => ({
       manifest_path: link.manifestPath,
       benchmark_id: link.benchmarkId,
