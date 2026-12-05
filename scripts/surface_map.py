@@ -455,6 +455,7 @@ def _helper_links(
     files: dict[str, dict[str, Any]],
     names: dict[str, str],
     helpers: dict[tuple[str, str], str],
+    helper_index: dict[tuple[str, str], tuple[str, ...]],
 ) -> dict[str, set[str]]:
     """Each test-support file with the sources it imports, through other helpers too."""
     direct: dict[str, set[str]] = {}
@@ -463,7 +464,7 @@ def _helper_links(
         direct[path] = {names[i] for i in files[path]["imports"] if i in names}
         if UNRESOLVED_DYNAMIC_IMPORT in files[path]["imports"]:
             direct[path].add(UNRESOLVED_DYNAMIC_IMPORT)
-        uses[path] = _helpers_used(path, files[path]["imports"], helpers)
+        uses[path] = _helpers_used(path, files[path]["imports"], helper_index)
     closed: dict[str, set[str]] = {}
     for path in helpers.values():
         seen, pending, sources = {path}, [path], set()
@@ -478,18 +479,16 @@ def _helper_links(
 
 
 def _helpers_used(
-    path: str, imports: Iterable[str], helpers: dict[tuple[str, str], str]
+    path: str,
+    imports: Iterable[str],
+    helper_index: dict[tuple[str, str], tuple[str, ...]],
 ) -> set[str]:
     """The support files of *path*'s test root that its *imports* name."""
     root = test_root(path)
     found: set[str] = set()
     for name in imports:
         for piece in {name.split(".")[0], name.split(".")[-1]}:
-            found.update(
-                helper
-                for (helper_root, helper_path), helper in helpers.items()
-                if helper_root == root and Path(helper_path).stem == piece
-            )
+            found.update(helper_index.get((root, piece), ()))
     return found
 
 
@@ -534,7 +533,11 @@ def build(files: dict[str, dict[str, Any]], ghosts: Iterable[str] = ()) -> Surfa
         for path in files
         if "/tests/" in f"/{path}" and not is_test(path)
     }
-    helper_sources = _helper_links(files, names, helpers)
+    helper_index: dict[tuple[str, str], tuple[str, ...]] = {}
+    for root, path in helpers:
+        helper_index.setdefault((root, Path(path).stem), ())
+        helper_index[(root, Path(path).stem)] += (path,)
+    helper_sources = _helper_links(files, names, helpers, helper_index)
     fixtures: dict[str, set[str]] = {}
     for helper, reached in helper_sources.items():
         folder = str(Path(helper).parent)
@@ -559,7 +562,7 @@ def build(files: dict[str, dict[str, Any]], ghosts: Iterable[str] = ()) -> Surfa
         for key in facts["paths"]:
             for source in route_paths.get(key, ()):
                 link[source] = "url"
-        for helper in _helpers_used(test, facts["imports"], helpers):
+        for helper in _helpers_used(test, facts["imports"], helper_index):
             for source in helper_sources[helper]:
                 if source == UNRESOLVED_DYNAMIC_IMPORT:
                     unknown_import = True
