@@ -205,9 +205,17 @@ async def add_repo_source(
     )
     row = await session.get(RepoSource, source_id, populate_existing=True)
     assert row is not None
+    _invalidate_moved_snapshot(row, earlier)
     if earlier is not None and earlier != row.manifest_path:
         await _move_link(session, row.source_id, earlier, row.manifest_path)
     return row
+
+
+def _invalidate_moved_snapshot(row: RepoSource, earlier: str | None) -> None:
+    """A re-add that moved the manifest path leaves no snapshot for the old path."""
+    if earlier is not None and earlier != row.manifest_path:
+        row.snapshot = None
+        row.snapshot_stale_at = datetime.now(UTC)
 
 
 async def _move_link(
