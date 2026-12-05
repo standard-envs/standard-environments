@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import errno
 import hashlib
 import json
 import os
+import threading
 from pathlib import Path
 
 import pytest
@@ -450,3 +452,44 @@ async def test_all_exist_distinguishes_absence_from_stat_failure(
         with pytest.raises(OSError) as raised:
             await storage.all_exist([digest])
         assert raised.value.errno == error
+
+
+@pytest.mark.parametrize(
+    ("store", "copy", "rebuild"),
+    [
+        ("put_dir_layered", "_materialise_sync", "materialise_dir"),
+        ("put_dir", "_extract_dir_sync", "extract_dir"),
+    ],
+)
+async def test_a_cancelled_rebuild_waits_for_its_copy_thread(
+    storage: LocalFileStorage,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    store: str,
+    copy: str,
+    rebuild: str,
+) -> None:
+    """A cancel reaches the caller only once the thread writing its folder stops,
+    as on GCS, so the caller never cleans that folder up mid-copy."""
+    stored = await getattr(storage, store)(_write_tree(tmp_path / "source"))
+    real_copy = getattr(storage, copy)
+    started, release, finished = threading.Event(), threading.Event(), threading.Event()
+
+    def held_copy(*args: object) -> None:
+        """The real copy, held until the test releases it."""
+        started.set()
+        release.wait(timeout=5)
+        real_copy(*args)
+        finished.set()
+
+    monkeypatch.setattr(storage, copy, held_copy)
+    pending = asyncio.create_task(
+        getattr(storage, rebuild)(stored.digest, tmp_path / "out")
+    )
+    assert await asyncio.to_thread(started.wait, 5)
+    pending.cancel()
+    returned_early, _ = await asyncio.wait({pending}, timeout=0.05)
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
+    assert not returned_early and finished.is_set()

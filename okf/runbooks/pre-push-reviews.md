@@ -423,7 +423,9 @@ document inside a test root is test data too: it runs the tests that read it, el
 root when it can run, and a nested `tests` folder no registered root holds (a generated
 eval task's own) is never selected. A file under `packages/plugins/shared/<name>/` is in no
 plugin's folder, so since 2026-12-03 it runs the suite of each plugin whose `[skill] shared`
-names it (`plugin_suites`, through `plugin_asset_suites`). These static links are
+names it (`plugin_suites`), Markdown through `plugin_asset_suites` and Python through
+`_tree_owners`; since 2026-12-04 both leave out a baking plugin whose suite is gone or
+holds no tests (`runnable_plugin_suites`). These static links are
 candidates, not proof that the source executed. Empty initializers also require
 links: adding or removing one can change package resolution.
 

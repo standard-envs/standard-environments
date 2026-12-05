@@ -1,0 +1,6 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-372-method-checks"
+  at: "2026-12-05T00:09:46.705132Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because it covers packages/ge-core/src/ge_core/adapters/local_storage.py, whose materialise_dir and extract_dir now wait for their copy thread on cancel. Searched the note for LocalFileStorage, local_storage, materialis, extract_dir and cancel: no sentence describes the local adapter's copy thread or what a cancel waits for, and the change moves no file, so Where run files live stands. The rest of the note was not re-read."

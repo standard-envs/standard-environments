@@ -415,10 +415,10 @@ def test_brief_examples_record_a_failure_tier_or_an_issue_and_recommend_no_chang
 
 
 def test_a_missing_shared_file_names_where_the_skill_bakes_it(tmp_path, monkeypatch):
-    """A packed skill missing its shared component says the baked copy is absent, not
-    only that a checkout path outside the skill is."""
+    """A packed skill missing its shared component says the baked copy is absent, not only that
+    a checkout path outside the skill is, as a `Fatal`, so the step exits 2 with that one line."""
     monkeypatch.setattr(ra_common, "PLUGIN_ROOT", tmp_path / "skills" / "analyze-runs")
-    with pytest.raises(FileNotFoundError, match="analyze-runs/failure-analysis/METHOD.md"):
+    with pytest.raises(ra_common.Fatal, match="analyze-runs/failure-analysis/METHOD.md"):
         ra_common.shared_file("failure-analysis", "METHOD.md")
 
 
@@ -476,6 +476,14 @@ def test_a_method_missing_a_kind_of_key_is_refused(monkeypatch):
     assert stripped != text
     monkeypatch.setattr(ra_common, "shared_file", lambda component, name: stripped)
     with pytest.raises(ra_common.Fatal, match="realism"):
+        ra_common.diagnosis()
+
+
+@pytest.mark.parametrize("stated", ["10.0", "-0.60"])
+def test_a_pass_line_with_a_valid_number_inside_it_is_refused_not_read(monkeypatch, stated):
+    """`10.0` holds `0.0` and `-0.60` holds `0.60`; neither is read as that number, so the method is refused."""
+    edited_method(monkeypatch, "The pass line is 0.60", f"The pass line is {stated}")
+    with pytest.raises(ra_common.Fatal, match="states no pass_line line"):
         ra_common.diagnosis()
 
 
@@ -645,6 +653,193 @@ def test_a_fenced_example_row_is_code_not_a_registry_key(monkeypatch):
     row = "| Good (`good`) | 0.10 or less |"
     edited_method(monkeypatch, "### Grader Rating\n", f"### Grader Rating\n\n~~~md\n{row}\n- `x` y\n~~~\n")
     assert ra_common.diagnosis()["ratings"]["good"]["max_gap"] == 0.10
+
+
+def test_a_pass_line_above_the_score_scale_is_refused(monkeypatch):
+    """ra_check holds `own_score` to 0-1, so a pass line past 1 fails every output it could check."""
+    edited_method(monkeypatch, "0.60", "1.20")
+    with pytest.raises(ra_common.Fatal, match="0-1 score scale"):
+        ra_common.diagnosis()
+
+
+@pytest.mark.parametrize("cutoff", ["1.00", "1.50"])
+def test_a_rating_cutoff_of_1_or_more_is_kept_since_a_recorded_reward_has_no_upper_bound(monkeypatch, cutoff):
+    """`grader_gap` takes the raw recorded reward, which can pass 1, so a band ending at or past 1 is reachable."""
+    old = "| Fair (`fair`) | 0.15 or less |\n| Poor (`poor`) | more than 0.15 |"
+    edited_method(monkeypatch, old, f"| Fair (`fair`) | {cutoff} or less |\n| Poor (`poor`) | more than {cutoff} |")
+    assert ra_common.diagnosis()["ratings"]["fair"]["max_gap"] == float(cutoff)
+
+
+def test_a_method_without_tier_1_is_refused(monkeypatch):
+    """Every task must fail on a Tier 1 call, so a tier list without one leaves ra_check no such tier."""
+    edited_method(monkeypatch, "- **Tier 1: Domain reasoning**", "- **Tier 4: Domain reasoning**")
+    with pytest.raises(ra_common.Fatal, match="no Tier 1"):
+        ra_common.diagnosis()
+
+
+def test_a_zero_padded_tier_number_is_refused(monkeypatch):
+    """ra_check looks a failure's tier up as `str(1)`, so a `Tier 01` key could never match it."""
+    edited_method(monkeypatch, "- **Tier 1: Domain reasoning**", "- **Tier 01: Domain reasoning**")
+    with pytest.raises(ra_common.Fatal, match=r"cannot read: \['- \*\*Tier 01: Domain reasoning"):
+        ra_common.diagnosis()
+
+
+@pytest.mark.parametrize("restated", ["0.70", "10.0", "-0.60", "1"])
+def test_a_rule_restating_another_pass_line_is_refused(monkeypatch, restated):
+    """Rule 1 restates the pass line; moving only one of the two, to any number, splits the brief from ra_check."""
+    edited_method(monkeypatch, "at or below 0.60", f"at or below {restated}")
+    with pytest.raises(ra_common.Fatal, match=rf"restate the pass line as \['{re.escape(restated)}'\], not 0.60"):
+        ra_common.diagnosis()
+
+
+@pytest.mark.parametrize(
+    ("old", "new"), [("at or below 0.60", "at or below\n0.70"), ("score is above 0.60", "score is\nabove 0.70")]
+)
+def test_a_restatement_broken_across_two_lines_is_still_compared(monkeypatch, old, new):
+    """A soft line break inside the sentence leaves it one sentence in the brief, so its number is still checked."""
+    edited_method(monkeypatch, old, new)
+    with pytest.raises(ra_common.Fatal, match=r"restate the pass line as \['0.70'\]"):
+        ra_common.diagnosis()
+
+
+def test_a_name_one_rating_keys_and_another_labels_is_refused(monkeypatch):
+    """With `Good (fair)` and `Fair (good)`, a quoted "Good" could name either row, so a ban on it is ambiguous."""
+    old = "| Good (`good`) | 0.10 or less |\n| Fair (`fair`) |"
+    edited_method(monkeypatch, old, "| Good (`fair`) | 0.10 or less |\n| Fair (`good`) |")
+    with pytest.raises(ra_common.Fatal, match=r"share the names \['fair', 'good'\]"):
+        ra_common.diagnosis()
+
+
+@pytest.mark.parametrize("stated", ["0.606", "0.6000000001", "0.5999999995"])
+def test_a_pass_line_past_two_decimals_is_refused(monkeypatch, stated):
+    """The brief shows the pass line to two decimals, so `0.606` would read as `0.61` there but hold as 0.606,
+    and a digit far past the second one still makes ra_check hold a different line from the brief's."""
+    edited_method(monkeypatch, "The pass line is 0.60:", f"The pass line is {stated}:")
+    with pytest.raises(ra_common.Fatal, match=f"pass line {stated} has more than two decimals"):
+        ra_common.diagnosis()
+
+
+def test_a_restated_pass_line_is_compared_as_a_number(monkeypatch):
+    """`0.6` and `0.60` are the same pass line, so a rule writing it either way is accepted."""
+    edited_method(monkeypatch, "at or below 0.60", "at or below 0.6")
+    assert ra_common.diagnosis()["pass_line"] == 0.60
+
+
+def test_a_setext_heading_is_refused_by_the_check_and_the_brief(monkeypatch):
+    """An underlined title is a heading the brief shows but the ATX section bounds miss, so both refuse it."""
+    tier_3 = next(
+        line
+        for line in ra_common.shared_file("failure-analysis", "METHOD.md").split("\n")
+        if line.startswith("- **Tier 3:")
+    )
+    edited_method(monkeypatch, f"{tier_3}\n", f"{tier_3}\n\nAppendix\n--------\n\n- **Tier 4: More** (extra).\n")
+    with pytest.raises(ra_common.Fatal, match="'Appendix' as a Setext heading"):
+        ra_common.diagnosis()
+    with pytest.raises(ra_common.Fatal, match="'Appendix' as a Setext heading"):
+        ra_plan.demoted(["Appendix", "========"])
+
+
+def test_indented_code_right_under_a_heading_is_code_a_rule_follows():
+    """An indented line straight after an ATX heading opens a code block, so the `---` below it is a rule."""
+    assert ra_plan.demoted(["## Example", "    code", "---"]) == ["### Example", "    code", "---"]
+
+
+def test_two_rules_in_a_row_are_kept_not_read_as_a_setext_heading():
+    """A `---` rule is not text, so a second `---` straight under it is another rule, never a Setext underline."""
+    assert ra_plan.demoted(["Intro", "", "---", "---"]) == ["Intro", "", "---", "---"]
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ["Intro", "", "***", "---"],
+        ["Intro", "", "_ _ _", "---"],
+        ["Intro", "", "- # Heading", "  ---"],
+        ["| a | b |", "|---|---|", "| x | y |", "---"],
+    ],
+)
+def test_a_rule_under_another_break_a_list_heading_or_a_table_row_is_kept(lines):
+    """A thematic break, an ATX heading inside a list item and a table row are not text a Setext heading can take,
+    so the `---` under each is a rule."""
+    assert ra_plan.demoted(lines) == lines
+
+
+def test_a_rule_after_a_blank_line_list_item_or_indented_code_is_kept_not_refused():
+    """`---` after a blank line, a list item or indented code is a thematic break, not a Setext underline."""
+    lines = ["Text", "", "---", "- item", "---", "", "    code", "", "    more code", "---", "## After"]
+    assert ra_plan.demoted(lines) == [*lines[:-1], "### After"]
+
+
+@pytest.mark.parametrize(
+    ("lines", "title"),
+    [
+        (["#topic", "---"], "#topic"),
+        (["Title", "    continued", "---"], "continued"),
+        (["1234567890. heading", "---"], "1234567890. heading"),
+        (["- Appendix", "  --------"], "- Appendix"),
+        (["10. Appendix", "    ===="], "10. Appendix"),
+        (["===", "---"], "==="),
+        (["| Extra rules", "==="], "| Extra rules"),
+    ],
+)
+def test_hash_text_or_an_indented_continuation_is_a_title_a_rule_underlines(lines, title):
+    """`#topic` (no space) and a ten-digit number are text, an indented line right after text continues it, and an
+    underline indented to a list item's text sits in the item, so `---` or `===` makes each a Setext heading."""
+    with pytest.raises(ra_common.Fatal, match=f"'{title}' as a Setext heading"):
+        ra_plan.demoted(lines)
+
+
+def test_a_heading_with_closing_hashes_holds_its_section(monkeypatch):
+    """`### Grader Rating ###` is the same heading in Markdown, so its ratings are read, not reported missing."""
+    edited_method(monkeypatch, "\n### Grader Rating\n", "\n### Grader Rating ###\n")
+    assert list(ra_common.diagnosis()["ratings"]) == ["great", "good", "fair", "poor"]
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("- `data_error` (", "    - `data_error` ("),
+        ("- `data_error` (", "- data_error ("),
+        ("- `data_error` (", "* `data_error` ("),
+        ("- `agent`: ", "- agent: "),
+        ("| Good (`good`) |", "| Good (good) |"),
+        ("- **Tier 3:", "- **Tier3:"),
+        ("- **Tier 3:", "- Tier 3:"),
+        ("- `data_error` (", "-  `data_error` ("),
+        ("- `data_error` (", "-\t`data_error` ("),
+        ("- `data_error` (", "- data_error  ("),
+        ("- `data_error` (", "- data-error ("),
+        ("| Good (`good`) | 0.10 or less |", "|Good (`good`)|0.10 or less|"),
+        ("| Good (`good`) | 0.10 or less |", "| Good (very-good) | 0.10 or less |"),
+        ("- **Tier 3:", "- **tier 3:"),
+        ("- **Tier 3:", "1. **Tier 3:"),
+        ("- `data_error` (", "1. `data_error` ("),
+    ],
+)
+def test_a_keyed_line_in_a_shape_the_patterns_skip_is_refused_not_dropped(monkeypatch, old, new):
+    """A key indented, unbackticked or hyphenated, under any bullet marker and spacing, or a tier unbolded or
+    with a digit right after `Tier`, is shown in the brief but read by no pattern, so it is refused by name."""
+    edited_method(monkeypatch, old, new)
+    with pytest.raises(ra_common.Fatal, match="cannot read"):
+        ra_common.diagnosis()
+
+
+def test_a_repeated_section_heading_is_refused(monkeypatch):
+    """The brief shows both `### Important rules` sections, but ra_check would read only the first."""
+    edited_method(monkeypatch, "## Task realism\n", "### Important rules\n\n5. Another rule.\n\n## Task realism\n")
+    with pytest.raises(ra_common.Fatal, match="repeats '### Important rules'"):
+        ra_common.diagnosis()
+
+
+@pytest.mark.parametrize(
+    ("quoted", "name"), [('"Good"', "Good"), ("'Good'", "Good"), ("‘Good’", "Good"), ("`good`", "good")]
+)
+def test_a_ban_worded_past_the_false_pass_clause_is_refused(monkeypatch, quoted, name):
+    """A rule barring "Good" in other words, in any quote marks, binds the brief while ra_check would miss it."""
+    rule = 'you cannot rate its performance as "Great".**'
+    edited_method(monkeypatch, rule, f"{rule} Nor may it be rated {quoted}.")
+    with pytest.raises(ra_common.Fatal, match=rf"\['{name}'\]"):
+        ra_common.diagnosis()
 
 
 def unflagged_registry(monkeypatch):

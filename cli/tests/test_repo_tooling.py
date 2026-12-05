@@ -1700,6 +1700,7 @@ def test_pre_push_code_review_plugin_code_runs_its_own_suite(tmp_path: Path):
         tmp_path,
         "packages/plugins/code-review/generator/generate.py",
         capture_all=True,
+        extra_base_paths=("packages/plugins/code-review/tests/test_generate.py",),
     )
     assert "<packages/plugins/code-review/tests>" in calls[-1]
     assert "running the full gate" not in output
