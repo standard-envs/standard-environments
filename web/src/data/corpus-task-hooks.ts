@@ -26,8 +26,9 @@ export function useCorpusTasks(
     candidate[0] === "corpus-tasks" &&
     candidate[1] === devUserId &&
     candidate[5] === datasetId;
-  const datasetScopeRefused = useQueryScopeAccessRefused(["corpus-tasks-scope", devUserId, datasetId], matchScope);
+  const datasetScopeRefused = useQueryScopeAccessRefused(["corpus-tasks-scope", devUserId, datasetId], matchScope, datasetId !== "");
   const scopeRefused = datasetId !== "" && datasetScopeRefused;
+  const cachedRefused = datasetId !== "" && isQueryAccessRefused(queryClient.getQueryCache().find({ queryKey, exact: true }));
   const resetting = useZeroRevocationReset(queryKey, revokedAt, {
     scopeKey: ["corpus-tasks-scope", devUserId, datasetId] as const,
     match: matchScope,
@@ -37,7 +38,7 @@ export function useCorpusTasks(
     queryFn: /** Read one corpus task page from REST. */ ({ signal }) =>
       datasetApi.fetchCorpusTaskPage(query, signal),
     enabled: enabled && !resetting,
-    ...(scopeRefused ? { staleTime: 0 } : staleTime !== undefined ? { staleTime } : {}),
+    ...(scopeRefused || cachedRefused ? { staleTime: 0 } : staleTime !== undefined ? { staleTime } : {}),
     // Keeps `1–50 of 480` steady while the next page loads instead of
     // collapsing the header to a dash on every click, unless this scope was refused.
     placeholderData: /** Retain previous page while loading unless the prior query or scope was refused. */ (

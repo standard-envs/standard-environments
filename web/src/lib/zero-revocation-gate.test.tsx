@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { useRefinementEvalMembers } from "@/components/task-qa/refinement-eval-members";
@@ -726,6 +726,86 @@ it("protects direct useCorpusTasks consumers against provider revocation and sha
     expect(fetchSpy).toHaveBeenCalledTimes(6);
   });
   expect(screen.getByTestId("launcher")).toHaveTextContent("rows:0");
+});
+
+it("keeps the old uncounted cache closed after the counted variant reauthorizes", async () => {
+  const query = { datasetId: DATASET_ID, limit: 50, offset: 0 };
+  const countedKey = corpusTasksKey("alice", { ...query, includeMemberCounts: true });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  client.setQueryData(corpusTasksKey("alice", query), makeCanonicalPage("stale-uncounted"));
+  zeroMocks.canonicalPage.mockReturnValue(undefined);
+  let resolveLauncher!: (page: datasetApi.CorpusTaskPage) => void;
+  const fetchPage = vi.spyOn(datasetApi, "fetchCorpusTaskPage")
+    .mockResolvedValueOnce(makeCanonicalPage("counted-first"))
+    .mockRejectedValueOnce(new customApi.CustomBenchmarkRequestError("403 Forbidden", 403))
+    .mockResolvedValueOnce(makeCanonicalPage("counted-fresh"))
+    .mockImplementationOnce(() => new Promise(resolve => { resolveLauncher = resolve; }));
+
+  /** Render counted and uncounted data independently, enabling the launcher later. */
+  function Probe({ showLauncher }: { readonly showLauncher: boolean }) {
+    const canonical = useCanonicalTaskPage("alice", query);
+    const launcher = useCorpusTasks("alice", query, showLauncher);
+    return <><span data-testid="counted">{canonical.data?.items[0]?.name ?? "hidden"}</span>
+      <span data-testid="uncounted">{launcher.data?.items[0]?.name ?? "hidden"}</span></>;
+  }
+  const { rerender } = render(<QueryClientProvider client={client}><Probe showLauncher={false} /></QueryClientProvider>);
+  await waitFor(() => expect(screen.getByTestId("counted")).toHaveTextContent("counted-first"));
+  await client.refetchQueries({ queryKey: countedKey });
+  await waitFor(() => expect(screen.getByTestId("counted")).toHaveTextContent("hidden"));
+  await client.refetchQueries({ queryKey: countedKey });
+  await waitFor(() => expect(screen.getByTestId("counted")).toHaveTextContent("counted-fresh"));
+  rerender(<QueryClientProvider client={client}><Probe showLauncher={true} /></QueryClientProvider>);
+  expect(screen.getByTestId("uncounted")).toHaveTextContent("hidden");
+  await waitFor(() => expect(fetchPage).toHaveBeenCalledTimes(4));
+  resolveLauncher(makeCanonicalPage("launcher-fresh"));
+  await waitFor(() => expect(screen.getByTestId("uncounted")).toHaveTextContent("launcher-fresh"));
+});
+
+it("cancels a sibling GET begun before refusal and rejects its late page", /** A counted success cannot authorize a sibling's older in-flight response. */ async () => {
+  const query = { datasetId: DATASET_ID, limit: 50, offset: 0 };
+  const countedKey = corpusTasksKey("alice", { ...query, includeMemberCounts: true });
+  const uncountedKey = corpusTasksKey("alice", query);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  zeroMocks.canonicalPage.mockReturnValue(undefined);
+  let oldSignal: AbortSignal | undefined;
+  let resolveOld!: (page: datasetApi.CorpusTaskPage) => void;
+  let countedCalls = 0;
+  const fetchPage = vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
+    /** Hold the first uncounted GET past a counted refusal and recovery. */ (request, signal) => {
+      if (request?.includeMemberCounts) {
+        countedCalls += 1;
+        return countedCalls === 2
+          ? Promise.reject(new customApi.CustomBenchmarkRequestError("403 Forbidden", 403))
+          : Promise.resolve(makeCanonicalPage("counted-authorized"));
+      }
+      if (oldSignal === undefined) {
+        oldSignal = signal;
+        return new Promise(/** Keep the pre-refusal request open. */ resolve => { resolveOld = resolve; });
+      }
+      return Promise.resolve(makeCanonicalPage("launcher-fresh"));
+    },
+  );
+  /** Render both active variants while the launcher's first request waits. */
+  function Probe() {
+    const canonical = useCanonicalTaskPage("alice", query);
+    const launcher = useCorpusTasks("alice", query);
+    return <><span data-testid="counted">{canonical.data?.items[0]?.name ?? "hidden"}</span>
+      <span data-testid="uncounted">{launcher.data?.items[0]?.name ?? "hidden"}</span></>;
+  }
+  render(<QueryClientProvider client={client}><Probe /></QueryClientProvider>);
+  await waitFor(/** Both variants have started. */ () => expect(fetchPage).toHaveBeenCalledTimes(2));
+  await client.refetchQueries({ queryKey: countedKey });
+  expect(oldSignal?.aborted).toBe(true);
+  await client.refetchQueries({ queryKey: countedKey });
+  await act(/** A canceled promise resolving late must not replace its fenced generation. */ async () => {
+    resolveOld(makeCanonicalPage("late-pre-refusal"));
+  });
+  expect(client.getQueryData(uncountedKey)).toBeUndefined();
+  expect(screen.getByTestId("uncounted")).toHaveTextContent("hidden");
+  await client.refetchQueries({ queryKey: uncountedKey });
+  await waitFor(/** Only the sibling's new authorized GET releases its fence. */ () =>
+    expect(screen.getByTestId("uncounted")).toHaveTextContent("launcher-fresh"));
+  expect(fetchPage).toHaveBeenCalledTimes(5);
 });
 
 it("keeps placeholderData masked under provider-only revocation until a real post-revocation result settles", /** Provider revocation hides prior-page placeholderData on useCorpusTasks even after reset completes. */ async () => {

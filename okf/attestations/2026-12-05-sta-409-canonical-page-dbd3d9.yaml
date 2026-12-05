@@ -103,3 +103,10 @@
   status: unknown
   method: "Dependency-only: Searched these notes for member_counts, include_member_counts, canonical-task-page, benchmark member facts and canonical Tasks; no matching references. Named via run-submission/zero-display-sync dependencies, no campaign/review/Temporal/worker/comparison implementation changed. Did not reread these notes."
   details: "Dependency notes describe only canonical viewer count transport and fallback."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/agent4"
+  at: "2026-12-05T16:42:30.437581Z"
+  kind: reread
+  status: pass
+  method: "Read canonical member fallback and revocation section against useQueryScopeAccessRefused opt-in fence, existing exact Query refusal registry, and counted/uncounted stale-generation/cancellation regression."
+  details: "Scope refusal fences each sibling generation and cancels older reads; another variant succeeding does not reopen stale rows."
