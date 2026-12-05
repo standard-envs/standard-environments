@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from ge_okf.attestations import attestation_path
+from ge_okf.cli import app
 from ge_okf.impact import check_impact
 
 from .attestation_test_support import (
@@ -18,6 +19,7 @@ from .attestation_test_support import (
     _attest,
     _bundle,
     _commit,
+    runner,
 )
 
 
@@ -56,14 +58,16 @@ def stacked(tmp_path: Path) -> tuple[Path, str]:
     return tmp_path, base
 
 
+@pytest.mark.parametrize("detached", [False, True])
 @pytest.mark.parametrize("own_file", [False, True])
 @pytest.mark.parametrize(
     "parent_ref", ["refs/heads/parent", "refs/remotes/origin/parent"]
 )
 def test_a_branch_stacked_on_a_parent_may_edit_a_note_the_parent_stamped(
-    stacked: tuple[Path, str], own_file: bool, parent_ref: str
+    stacked: tuple[Path, str], own_file: bool, parent_ref: str, detached: bool
 ) -> None:
-    """The parent's dependency-only record is the parent's claim, not the child's."""
+    """The parent's dependency-only record is the parent's claim, not the child's,
+    also in the detached tree the pre-push gate checks out at the branch's tip."""
     root, base = stacked
     if parent_ref != "refs/heads/parent":
         _git(root, "update-ref", parent_ref, "parent")
@@ -72,6 +76,8 @@ def test_a_branch_stacked_on_a_parent_may_edit_a_note_the_parent_stamped(
     if own_file:
         _stamp(root, "child", PASS)
     _commit(root)
+    if detached:
+        _git(root, "checkout", "-q", "--detach", "child")
 
     report = check_impact(root / "okf", base=base, workspace_root=root)
 
@@ -99,10 +105,26 @@ def _child_stamps_a_branch_that_lacks_the_file(root: Path) -> None:
     _commit(root)
 
 
-def _parent_on_a_detached_head(root: Path) -> None:
-    """With no branch checked out, its own file cannot be told from another's."""
+def _child_adds_to_the_parent_file(root: Path) -> None:
+    """The child's own record, added to the parent's file, is not the parent's."""
+    path = attestation_path(root / "okf", "parent")
+    child = DEPENDENCY.replace("by: claude/b", "by: claude/child")
+    path.write_text(path.read_text() + child, encoding="utf-8")
+    _commit(root)
+
+
+def _child_tracks_the_parent(root: Path) -> None:
+    """A branch tracking the one it was cut from (as a renamed branch tracks its old
+    name) may be that branch's PR, so that branch's file stays judged."""
+    _commit(root)
+    _git(root, "branch", "-q", "--set-upstream-to=parent")
+
+
+def _detached_with_no_branch_at_head(root: Path) -> None:
+    """With no branch to name the work, its own file cannot be told from another's."""
     _commit(root)
     _git(root, "checkout", "-q", "--detach", "child")
+    _git(root, "branch", "-q", "-D", "child")
 
 
 def _parent_ref_missing(root: Path) -> None:
@@ -117,14 +139,16 @@ def _parent_ref_missing(root: Path) -> None:
         _child_stamps_its_own_file,
         _child_stamps_a_custom_file,
         _child_stamps_a_branch_that_lacks_the_file,
-        _parent_on_a_detached_head,
+        _child_adds_to_the_parent_file,
+        _child_tracks_the_parent,
+        _detached_with_no_branch_at_head,
         _parent_ref_missing,
     ],
 )
 def test_a_dependency_only_record_not_shown_to_be_another_branchs_still_fails(
     stacked: tuple[Path, str], setup: Callable[[Path], None]
 ) -> None:
-    """Only a file another branch here holds under its own name is left out."""
+    """Only records another branch here holds, under its own name, are left out."""
     root, base = stacked
     _edit_note(root)
     setup(root)
@@ -145,3 +169,22 @@ def test_the_parent_stamp_still_covers_the_parent_source(
 
     assert report.missing_updates == ()
     assert report.is_current
+
+
+def test_the_failure_says_how_to_clear_a_parent_record(
+    stacked: tuple[Path, str],
+) -> None:
+    """A stacked branch that fails closed is told to fetch the parent, not delete it."""
+    root, base = stacked
+    _edit_note(root)
+    _parent_ref_missing(root)
+
+    shown = runner.invoke(
+        app,
+        ["impact", str(root / "okf"), "--base", base, "--workspace-root", str(root)],
+        catch_exceptions=False,
+        env={"COLUMNS": "400"},
+    )
+
+    assert shown.exit_code == 1
+    assert "fetch that branch and stop tracking it as upstream" in shown.stdout

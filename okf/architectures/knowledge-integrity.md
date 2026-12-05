@@ -69,13 +69,17 @@ It fails a dependency-only record the PR adds for a note the PR also edits, nami
 note: the edit already counts, and the record would move the note's drift clock without a
 read, so the record is removed, and a reread stamped too if the note was read; a reread
 added beside the record does not clear it (2026-11-26, #2809).
-That rule leaves out another branch's file, which a branch stacked on another PR carries:
-a file whose name is `ge-okf attest`'s default for an existing local or remote branch
-other than the one checked out, and which that branch's ref holds. Those records are that
-branch's claim, so the stacked branch may edit their notes, and they still count as note
-updates (2026-12-04, STA-369). The result depends on which refs are present locally: a
-parent ref the clone lacks, an absent file, or a detached HEAD fails closed, judging the
-file as the PR's own.
+That rule leaves out the records of another branch, which a branch stacked on another PR
+carries: records in a file whose name is `ge-okf attest`'s default for an existing local
+or remote branch, which that branch's ref holds in its copy of the file. Those records are
+that branch's claim, so the stacked branch may edit their notes, and they still count as
+note updates (2026-12-04, STA-369). The work's own branches are the one checked out, or on
+a detached HEAD (as in the pre-push gate's tree) the local branches at HEAD, together with
+each one's upstream, so a renamed branch or a branch still tracking the one it was cut from
+keeps that file judged. The result depends on which refs are present locally: a parent ref
+the clone lacks, a record its copy does not hold, or no branch to name the work fails
+closed, judging the record as the PR's own, and the failure message says to fetch the
+parent branch and stop tracking it as upstream rather than remove its record.
 A record any attestation file already held at the merge base does not count, under any file name. The graph's trust tier counts a note's own `verified` entries and its
 attestation records together, only those with `pass` or `warning`, so a stable note whose
 every record is `unknown` is `unverified` and draws FRS-004. A note's drift clock is its

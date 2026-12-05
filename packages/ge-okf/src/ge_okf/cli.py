@@ -132,7 +132,9 @@ def impact_cmd(
                 f"{strip_terminal_controls(note)}: edited here, so a dependency-only"
                 " record does not apply;"
                 " remove the dependency-only record (the edit already counts), then"
-                " stamp a reread if you read the note",
+                " stamp a reread if you read the note; if a branch this one is"
+                " stacked on wrote it, fetch that branch and stop tracking it as"
+                " upstream instead",
                 style="red",
                 markup=False,
             )

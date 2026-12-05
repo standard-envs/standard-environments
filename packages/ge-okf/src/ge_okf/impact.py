@@ -436,56 +436,80 @@ def _base_records(
     return keys
 
 
-def _other_branch_files(workspace_root: Path, files: frozenset[str]) -> frozenset[str]:
-    """Changed attestation files `ge-okf attest` named for another branch whose ref
-    here holds them: that branch's stamps, carried by a branch stacked on it."""
-    branch = subprocess.run(
-        ["git", "symbolic-ref", "-q", "--short", "HEAD"],
-        cwd=workspace_root,
-        capture_output=True,
-        check=False,
-        text=True,
-    )
-    if branch.returncode != 0:
-        # Detached, the branch's own file, held by its own ref, would look foreign.
-        return frozenset()
-    own = attest_stem(branch.stdout.strip())
-    # Only refs present here count: a parent ref this clone lacks keeps its file judged.
+def _branch_name(ref: str) -> str:
+    """The branch a local or remote-tracking ref names."""
+    name = ref.removeprefix("refs/heads/")
+    return name if name != ref else ref.split("/", 3)[-1]
+
+
+def _other_branch_records(
+    workspace_root: Path, files: frozenset[str]
+) -> set[tuple[Path, tuple[object, ...]]]:
+    """Records another branch here holds in a changed file `ge-okf attest` named for
+    it: that branch's stamps, carried by a branch stacked on it, keyed by file."""
     listed = subprocess.run(
-        ["git", "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes"],
+        ["git", "for-each-ref", "--format=%(refname) %(objectname) %(upstream)"],
         cwd=workspace_root,
         capture_output=True,
         check=False,
         text=True,
     )
+    rows = [line.split(" ") for line in listed.stdout.splitlines()]
+    branch = subprocess.run(
+        ["git", "symbolic-ref", "-q", "HEAD"],
+        cwd=workspace_root,
+        capture_output=True,
+        check=False,
+        text=True,
+    ).stdout.strip()
+    head = subprocess.run(
+        ["git", "rev-parse", "-q", "--verify", "HEAD"],
+        cwd=workspace_root,
+        capture_output=True,
+        check=False,
+        text=True,
+    ).stdout.strip()
+    # Detached (as the pre-push gate's tree is), the local branches at HEAD are its own.
+    mine = [
+        row
+        for row in rows
+        if row[0] == branch
+        or (not branch and row[0].startswith("refs/heads/") and row[1] == head)
+    ]
+    # A renamed branch, a PR carried on under another local name, or a branch still
+    # tracking the one it was cut from tracks that name, so its file stays judged.
+    own = {
+        attest_stem(_branch_name(ref))
+        for row in mine
+        for ref in (row[0], *row[2:])
+        if ref
+    }
+    if not own:
+        return set()
+    # Only refs present here count: a parent ref this clone lacks keeps its file judged.
     refs: dict[str, list[str]] = {}
-    for ref in listed.stdout.split():
-        name = ref.removeprefix("refs/heads/")
-        if name == ref:
-            name = ref.split("/", 3)[-1]
-        refs.setdefault(attest_stem(name), []).append(ref)
-    asked: list[tuple[str, str]] = []
+    for row in rows:
+        if row[0].startswith(("refs/heads/", "refs/remotes/")):
+            refs.setdefault(attest_stem(_branch_name(row[0])), []).append(row[0])
+    held: set[tuple[Path, tuple[object, ...]]] = set()
     for path in sorted(files):
         stem = file_stem(PurePosixPath(path).name)
-        if stem is not None and stem != own:
-            asked.extend((path, ref) for ref in refs.get(stem, ()))
-    if not asked:
-        return frozenset()
-    held = subprocess.run(
-        ["git", "cat-file", "--batch-check"],
-        cwd=workspace_root,
-        input="".join(f"{ref}:{path}\n" for path, ref in asked),
-        capture_output=True,
-        check=False,
-        text=True,
-    )
-    # Anything but a blob answer (missing, an error, no output) keeps the file judged.
-    answers = held.stdout.splitlines()
-    return frozenset(
-        path
-        for (path, _), answer in zip(asked, answers, strict=False)
-        if answer.split()[1:2] == ["blob"]
-    )
+        if stem is None or stem in own:
+            continue
+        for ref in refs.get(stem, ()):
+            shown = subprocess.run(
+                ["git", "show", f"{ref}:{path}"],
+                cwd=workspace_root,
+                capture_output=True,
+                check=False,
+            )
+            if shown.returncode != 0:
+                continue
+            # Only the records that branch holds: one this PR added there stays judged.
+            records, _ = parse_records(shown.stdout.decode(errors="replace"), path)
+            resolved = (workspace_root / path).resolve()
+            held.update((resolved, _record_key(record)) for record in records)
+    return held
 
 
 def check_impact(
@@ -546,18 +570,14 @@ def check_impact(
         if record.kind == "dependency-only" and record.note in changed
     ]
     # Another branch's stamps stay its claim, yet count above as updates (STA-369).
-    theirs = {
-        (workspace / path).resolve()
-        for path in (
-            _other_branch_files(workspace, attestation_files) if edited else ()
-        )
-    }
+    theirs = _other_branch_records(workspace, attestation_files) if edited else set()
     edited_dependency_only = tuple(
         sorted(
             {
                 record.note
                 for record in edited
-                if (target.parent / record.source_file).resolve() not in theirs
+                if ((target.parent / record.source_file).resolve(), _record_key(record))
+                not in theirs
             }
         )
     )
