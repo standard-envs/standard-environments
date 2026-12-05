@@ -535,16 +535,12 @@ def _capture_rename_gate(
     return selected
 
 
-@pytest.mark.parametrize(
-    "changed,renamed_test,other_tree",
-    [(False, False, False), (True, True, False), (False, False, True)],
-)
+@pytest.mark.parametrize("changed,renamed_test", [(False, False), (True, True)])
 def test_rename_manifest_executes_only_the_updated_reader(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     changed: bool,
     renamed_test: bool,
-    other_tree: bool,
 ) -> None:
     """A pushed rename runs the reader it updated, in the tree its own sha names."""
     old = "services/api/src/ge_api/legacy_ü.py"
@@ -560,10 +556,11 @@ def test_rename_manifest_executes_only_the_updated_reader(
     )
     files = {new: f"VALUE_1 = {2 if changed else 1}\n", reader: body}
     _fixture(monkeypatch, tmp_path, files, before={old: "VALUE_1 = 1\n"}, run_in=False)
+    status = "R087" if changed else "R100"
     manifest = _manifest(
         tmp_path,
         [old, new, reader],
-        [["R100", old, new], ["M", reader]],
+        [[status, old, new], ["M", reader]],
         sha="c" * 40,
     )
     selected = _gate_tree(monkeypatch, tmp_path)
@@ -972,10 +969,10 @@ def test_a_pushed_group_hands_the_gate_its_base(
 @pytest.mark.parametrize(
     "changed,stale_import", [(False, False), (False, True), (True, True)]
 )
-def test_case_only_rename_retains_exact_git_identity_and_old_imports(
+def test_case_only_rename_keeps_old_imports_and_the_updated_reader(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed: bool, stale_import: bool
 ) -> None:
-    """Case-insensitive aliases must neither block R100 nor hide stale imports."""
+    """A case-only rename keeps a reader of the old name beside the updated one."""
     old = "services/api/src/ge_api/constants.py"
     new = "services/api/src/ge_api/Constants.py"
     reader = "services/api/tests/test_updated.py"
@@ -1915,18 +1912,17 @@ def test_a_web_test_edit_selects_the_seed_reader_guard(
 
 
 def test_a_guide_edit_selects_the_python_tests_that_check_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """An edit to the Settings guide alone runs its content checks, which load every
-    guide through `load_seed_guides`."""
-    guide = "services/api/src/ge_api/docs_seed/settings-credentials.json"
-    reader = "services/api/tests/test_docs_seed_content.py"
-    files = {guide: "{}\n", reader: f'GUIDE = "{guide}"\n'}
-    _fixture(monkeypatch, tmp_path, files)
+    guide through `load_seed_guides` without naming one."""
+    monkeypatch.chdir(ROOT)
     _no_pick(monkeypatch)
+    _quiet(monkeypatch, naming=False)
+    guide = "services/api/src/ge_api/docs_seed/settings-credentials.json"
     roots, _, unknown = gate.touched_surfaces([guide])
 
-    assert reader in roots
+    assert "services/api/tests/test_docs_seed_content.py" in roots
     assert unknown == []
 
 
