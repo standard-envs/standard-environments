@@ -36,7 +36,6 @@ from ge_core.harbor.attempt_outcome import (
     classify_verifier_phase,
     graded_agent_error,
     graded_error_scoring_view,
-    scored_agent_error,
 )
 from ge_core.harbor.reward_dimensions import collect_reward_dimensions
 from ge_core.harbor.reward_errors import normalize_reward_error_kind
@@ -873,6 +872,7 @@ def _newest_non_errored_candidate(
             candidate.result,
             agent_record=candidate.evidence.agent_record,
             reward_errors=candidate.evidence.reward_errors,
+            allow_budget_zero=candidate.evidence.allow_budget_zero,
         ):
             continue
         if scored_error:
@@ -1244,21 +1244,24 @@ def _inventory_dataset(
 
 
 def _scored_error(payload: Mapping[str, Any], evidence: _TrialEvidence | None) -> bool:
-    """`scored_agent_error` with the evidence's agent record and reward errors."""
-    return scored_agent_error(
-        payload,
+    """Whether an agent error counts on its own grade or an admitted budget zero."""
+    return graded_agent_error(
+        _scored_result(payload, evidence),
         agent_record=evidence.agent_record if evidence else None,
         reward_errors=evidence.reward_errors if evidence else None,
     )
 
 
-def _scored_result(candidate: _TrialCandidate) -> Mapping[str, Any]:
-    """The candidate as ingestion scores it: a rewardless graded agent error is a 0."""
-    evidence = candidate.evidence
+def _scored_result(
+    payload: Mapping[str, Any], evidence: _TrialEvidence | None
+) -> Mapping[str, Any]:
+    """The candidate as ingestion scores it, with any budget zero admitted."""
+    if evidence is not None and not evidence.allow_budget_zero:
+        return payload
     return graded_error_scoring_view(
-        cast(Mapping[str, Any], candidate.result),
-        agent_record=evidence.agent_record,
-        reward_errors=evidence.reward_errors,
+        payload,
+        agent_record=evidence.agent_record if evidence else None,
+        reward_errors=evidence.reward_errors if evidence else None,
     )
 
 
@@ -1274,6 +1277,7 @@ def _completed_grade_attempt_failure(
             payload,
             agent_record=evidence.agent_record,
             reward_errors=evidence.reward_errors,
+            allow_budget_zero=evidence.allow_budget_zero,
         )
         or classify_agent_phase(
             evidence.agent_record if evidence.agent_record is not None else payload,
@@ -1294,8 +1298,8 @@ def _validate_completed_grade(candidate: _TrialCandidate) -> None:
     """The explicit repair path accepts sealed, successful graded snapshots only."""
     if not isinstance(candidate.result, Mapping):
         raise ValueError("trial failed or has no result")
-    payload = _scored_result(candidate)
     evidence = candidate.evidence
+    payload = _scored_result(candidate.result, evidence)
     scored_error = graded_agent_error(
         payload,
         agent_record=evidence.agent_record,

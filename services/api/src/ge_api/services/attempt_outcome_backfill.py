@@ -46,6 +46,7 @@ from ge_core.harbor.attempt_outcome import (
     SCORE_REASON_KEY,
     TIMEOUT_ZERO_KEY,
     AttemptFailure,
+    budget_zero_key,
     classify_agent_phase,
     classify_grader_attestation,
     classify_score_reason,
@@ -54,7 +55,6 @@ from ge_core.harbor.attempt_outcome import (
     recorded_agent_failure,
     refusal_scored_zero,
     scored_agent_error,
-    ungraded_agent_error,
 )
 from ge_core.harbor.batch_evidence import inspect_batch_runs
 from ge_core.harbor.evidence import inspect_completed_runs
@@ -752,7 +752,8 @@ async def _backfill_graded_agent_errors(
             # Ingestion's mark is trusted; a fresh 0 needs a null result (ingestion
             # failed a NOT SCORED one). Review: a stored failed attempt isn't re-read.
             zero = payload.get(TIMEOUT_ZERO_KEY) is True or (
-                payload.get("verifier_result") is None and ungraded_agent_error(payload)
+                payload.get("verifier_result") is None
+                and budget_zero_key(payload) == TIMEOUT_ZERO_KEY
             )
             if (
                 trial.finished_at is None

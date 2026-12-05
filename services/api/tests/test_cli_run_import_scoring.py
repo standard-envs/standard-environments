@@ -1,0 +1,84 @@
+"""Check CLI import outcomes for provider refusals and exhausted budgets."""
+
+from __future__ import annotations
+
+import pytest
+
+from ge_api.services import cli_run_import
+from ge_api.services.results import _TrialEvidence
+from ge_core.harbor.evidence import EvidenceAuthority, EvidenceReason
+from ge_core.ports.runner import RunStatus
+
+
+@pytest.mark.parametrize(
+    ("kind", "status"),
+    [
+        ("ContentPolicyViolationError", RunStatus.SUCCEEDED),
+        ("AgentSafetyRefusalError", RunStatus.FAILED),
+    ],
+)
+def test_import_distinguishes_provider_rejection_from_a_call_free_safety_refusal(
+    kind: str, status: RunStatus
+) -> None:
+    """The provider's rejection proves a model call when usage is zero."""
+    finished = "2026-10-07T13:00:00Z"
+    payload = {
+        "finished_at": finished,
+        "exception_info": {"exception_type": kind},
+        "agent_execution": {"finished_at": finished},
+        "agent_result": {
+            "n_input_tokens": 0,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+        },
+        "verifier_result": {"rewards": {"reward": 0.0}},
+    }
+
+    assert cli_run_import._status(payload) == status
+
+
+@pytest.mark.parametrize("stepped", [False, True])
+@pytest.mark.parametrize(
+    ("authority", "reason", "read_sidecars", "status"),
+    [
+        ("batch_attested", None, True, RunStatus.SUCCEEDED),
+        ("invalid", "batch_source_trial_mismatch", False, RunStatus.FAILED),
+    ],
+)
+def test_import_scores_a_split_budget_error_only_with_readable_grader_evidence(
+    authority: EvidenceAuthority,
+    reason: EvidenceReason | None,
+    read_sidecars: bool,
+    status: RunStatus,
+    stepped: bool,
+) -> None:
+    """An import needs readable Batch grading evidence to synthesize a zero."""
+    finished = "2026-10-07T13:00:00Z"
+    agent = {
+        "finished_at": finished,
+        "exception_info": {"exception_type": "OutputLengthExceededError"},
+        "agent_execution": {"finished_at": finished},
+        "agent_result": {
+            "n_input_tokens": 5,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+        },
+    }
+    grader = {
+        "finished_at": finished,
+        "verifier": {"started_at": "2026-10-07T12:59:00Z"},
+        "verifier_result": None,
+    }
+    evidence = _TrialEvidence(
+        agent_record=(
+            {"finished_at": finished, "step_results": [{"step_name": "solve", **agent}]}
+            if stepped
+            else agent
+        ),
+        authority=authority,
+        reason=reason,
+        batch_tree=True,
+        reward_details_present=read_sidecars,
+    )
+
+    assert cli_run_import._status(grader, evidence=evidence) == status

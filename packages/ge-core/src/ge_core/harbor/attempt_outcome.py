@@ -24,6 +24,8 @@ from harbor.agents.installed.base import (
 
 from ge_core.harbor.error_policy import (
     REWARD_VALID_TYPES,
+    FailureCause,
+    error_policy,
     refused,
     retry_can_help,
     reward_counts,
@@ -210,6 +212,7 @@ def classify_agent_phase(
     )
     if not records:  # No agent started, so no usage can name an agent failure.
         return None
+    provider_refusal = _provider_refusal(info)
     counts: list[Any] = []
     costs: list[Any] = []
     for record in records:
@@ -221,8 +224,11 @@ def classify_agent_phase(
             return None
         if execution.get("finished_at") is None:
             return None
+        provider_refusal |= _provider_refusal(record.get("exception_info"))
         counts.extend(agent_result.get(field) for field in USAGE_FIELDS)
         costs.extend(_recorded_costs(agent_result))
+    if graded_error and provider_refusal:
+        return None
     if graded_error and gateway_requests_scope == "job" and gateway_requests != 0:
         gateway_requests = None
     if gateway_requests is not None:
@@ -242,6 +248,16 @@ def classify_agent_phase(
     if any(count != 0 for count in counts):
         return None
     return AttemptFailure("agent", AGENT_NO_MODEL_CALLS, final_message, True)
+
+
+def _provider_refusal(info: object) -> bool:
+    """A recorded provider policy rejection proves the request reached the model."""
+    # Harbor gives provider rejection and call-free safety refusal the same cause;
+    # its policy has no request-evidence field, so only the provider type proves a call.
+    return (
+        isinstance(info, Mapping)
+        and info.get("exception_type") == "ContentPolicyViolationError"
+    )
 
 
 _JUDGE_AUTH_MARKS = (
@@ -318,9 +334,9 @@ GRADER_EXCEPTION_TYPES = frozenset(
     }
 )
 
-#: Marks a trial ingestion scored 0: a timeout ended it before any reward, the only
-#: agent error scored 0 (issue 1863). The timeout counts read it.
+#: Marks a synthetic zero caused only by timeouts. The timeout counts read it.
 TIMEOUT_ZERO_KEY = "_ge_timeout_zero"
+BUDGET_ZERO_KEY = "_ge_budget_zero"
 
 
 def _recorded_exceptions(
@@ -438,28 +454,52 @@ def ungraded_agent_error(
     agent_record: Mapping[str, Any] | None = None,
     reward_errors: Mapping[str, Any] | None = None,
 ) -> bool:
-    """A timed-out attempt whose verifier started but wrote no reward and no reward
-    error: the attempt is finished and scores 0, as Harbor graded it."""
+    """An exhausted budget whose verifier ran without writing a reward scores zero."""
+    return (
+        budget_zero_key(
+            trial_result, agent_record=agent_record, reward_errors=reward_errors
+        )
+        is not None
+    )
+
+
+def budget_zero_key(
+    trial_result: Mapping[str, Any],
+    *,
+    agent_record: Mapping[str, Any] | None = None,
+    reward_errors: Mapping[str, Any] | None = None,
+) -> str | None:
+    """The ingest marker for a valid budget zero, retaining the timeout-only count."""
     kinds = _recorded_exceptions(trial_result, agent_record)
-    if not kinds or reward_errors or any(kind != AGENT_TIMEOUT for kind in kinds):
-        return False
+    if (
+        not kinds
+        or reward_errors
+        or any(
+            not isinstance(kind, str)
+            or error_policy(kind).cause is not FailureCause.AGENT_EXHAUSTED_BUDGET
+            for kind in kinds
+        )
+    ):
+        return None
     steps = trial_result.get("step_results")
     records = [trial_result, *(steps if isinstance(steps, list) else [])]
-    # A verifier that never started (teardown failed after the timeout) graded nothing.
+    # A verifier that never started graded nothing.
     if not any(_verifier_started(record) for record in records):
-        return False
+        return None
     verifier = trial_result.get("verifier_result")
     if verifier is not None and not isinstance(verifier, Mapping):
-        return False
+        return None
     try:
         dimensions, _ = collect_reward_dimensions(trial_result)
     except ValueError:
-        return False
-    # Review: no verifier-emitted 0 is required. The principal's rule is that a
-    # timed-out attempt is finished and, with no reward, scores 0, whatever it did
-    # (hung, unknown usage); a deliberate timeout earns the lowest grade, so nothing
-    # is gained. NOT SCORED and reward errors still fail it.
-    return not dimensions and not (verifier and verifier.get("rewards"))
+        return None
+    if dimensions or (verifier and verifier.get("rewards")):
+        return None
+    return (
+        TIMEOUT_ZERO_KEY
+        if all(kind == AGENT_TIMEOUT for kind in kinds)
+        else BUDGET_ZERO_KEY
+    )
 
 
 def _verifier_started(record: Any) -> bool:
@@ -546,19 +586,32 @@ def classify_step_failures(
     agent_record: Mapping[str, Any] | None = None,
     reward_errors: Mapping[str, Any] | None = None,
     grading_only: bool = False,
+    allow_budget_zero: bool = True,
 ) -> AttemptFailure | None:
     """A multi-step trial is a failed attempt when a step raised other than a counted
     agent error or a cancellation; a split run's agent steps are in its agent record."""
     if _cancelled(trial_result.get("exception_info")):
         return None  # the run's cancellation outranks any step's earlier failure
-    graded = _successful_grade(trial_result, reward_errors)
+    graded = _successful_grade(trial_result, reward_errors) or (
+        allow_budget_zero
+        and ungraded_agent_error(
+            trial_result, agent_record=agent_record, reward_errors=reward_errors
+        )
+    )
     failed = [
         (step.get("step_name") or "unnamed", failure)
         for record in (None if grading_only else agent_record, trial_result)
         if record is not None and isinstance(record.get("step_results"), list)
         for step in record["step_results"]
         if isinstance(step, Mapping)
-        and (failure := _step_failure(step, graded=graded, grading_only=grading_only))
+        and (
+            failure := _step_failure(
+                step,
+                graded=graded,
+                grading_only=grading_only,
+                reward_errors=reward_errors,
+            )
+        )
         is not None
     ]
     if not failed:
@@ -586,15 +639,20 @@ def _cancelled(info: object) -> bool:
 
 
 def _step_failure(
-    step: Mapping[str, Any], *, graded: bool, grading_only: bool
+    step: Mapping[str, Any],
+    *,
+    graded: bool,
+    grading_only: bool,
+    reward_errors: Mapping[str, Any] | None,
 ) -> AttemptFailure | None:
-    """One step's failure: a verifier exception, an unbuilt grader image or the agent
-    mapping; None when clean or Harbor counts it beside a *graded* trial's reward."""
+    """Classify a step error. Counted agent errors keep successful root or step grades,
+    or qualify for a rewardless budget zero."""
     info = step.get("exception_info")
     kind = info.get("exception_type") if isinstance(info, Mapping) else None
-    # A timeout without a reward is the 0 rule (`ungraded_agent_error`); no other is.
     counted = isinstance(kind, str) and reward_counts(kind)
-    if not isinstance(info, Mapping) or (counted and (graded or kind == AGENT_TIMEOUT)):
+    if not isinstance(info, Mapping) or (counted and graded):
+        return None
+    if counted and _successful_grade(step, reward_errors):
         return None
     if _cancelled(info):
         return None

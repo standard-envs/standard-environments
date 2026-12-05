@@ -1,0 +1,202 @@
+"""STA-345: agent scoring reaches the persisted trial outcome."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
+
+from ge_api.services import results
+from ge_core.harbor.evidence import EvidenceAuthority, EvidenceReason
+
+
+@pytest.mark.parametrize(
+    ("kind", "usage", "marker", "value"),
+    [
+        ("ContentPolicyViolationError", 0, "_ge_score_reason", "refusal"),
+        ("AgentSafetyRefusalError", 0, "_ge_attempt_outcome", "failed"),
+        ("OutputTokenExceededError", 10, "_ge_budget_zero", True),
+        ("AgentTimeoutError", 10, "_ge_timeout_zero", True),
+    ],
+)
+async def test_ingest_records_the_agent_scoring_outcome(
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    usage: int,
+    marker: str,
+    value: str | bool,
+) -> None:
+    """Persist the score reason or zero marker without miscounting other limits."""
+    finished = "2026-12-03T12:01:00Z"
+    payload = {
+        "id": str(uuid4()),
+        "finished_at": finished,
+        "exception_info": {"exception_type": kind},
+        "agent_execution": {"finished_at": finished},
+        "agent_result": {
+            "n_input_tokens": usage,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+        },
+        "verifier_result": None if usage else {"rewards": {"reward": 0.0}},
+        "verifier": {"started_at": "2026-12-03T12:00:00Z"} if usage else None,
+    }
+
+    stored, rewards = await _capture_grade(
+        monkeypatch, payload, results._TrialEvidence()
+    )
+    projected = stored["harbor_payload"]
+    assert projected[marker] == value
+    assert ("_ge_timeout_zero" in projected) == (kind == "AgentTimeoutError")
+    assert projected["verifier_result"] == payload["verifier_result"]
+    if kind != "AgentSafetyRefusalError":
+        assert stored["exception_type"] is None
+        assert rewards == [("reward", 0.0, "scored")]
+
+
+@pytest.mark.parametrize(
+    ("authority", "reason", "read_sidecars", "earned", "expected"),
+    [
+        ("batch_attested", None, True, None, 0.0),
+        ("invalid", "batch_regrade_agent_elsewhere", True, None, 0.0),
+        ("invalid", "batch_task_digest_mismatch", False, None, None),
+        ("invalid", "batch_output_digest_mismatch", False, None, None),
+        ("invalid", "batch_phase_not_succeeded", False, None, None),
+        ("invalid", "batch_source_trial_mismatch", False, None, None),
+        ("invalid", "batch_task_digest_mismatch", False, 0.5, 0.5),
+    ],
+)
+async def test_ingest_persists_a_split_budget_zero_only_with_readable_grader_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+    authority: EvidenceAuthority,
+    reason: EvidenceReason | None,
+    read_sidecars: bool,
+    earned: float | None,
+    expected: float | None,
+) -> None:
+    """A split run's raw grade stands, and a synthetic zero needs checked sidecars."""
+    finished = "2026-12-03T12:01:00Z"
+    payload = {
+        "id": str(uuid4()),
+        "finished_at": finished,
+        "verifier": {"started_at": "2026-12-03T12:00:00Z"},
+        "verifier_result": None if earned is None else {"rewards": {"reward": earned}},
+    }
+    evidence = results._TrialEvidence(
+        authority=authority,
+        reason=reason,
+        batch_tree=True,
+        reward_details_present=read_sidecars,
+        agent_record={
+            "finished_at": finished,
+            "exception_info": {"exception_type": "OutputTokenExceededError"},
+            "agent_execution": {"finished_at": finished},
+            "agent_result": {
+                "n_input_tokens": 10,
+                "n_cache_tokens": 0,
+                "n_output_tokens": 0,
+            },
+        },
+    )
+
+    stored, rewards = await _capture_grade(monkeypatch, payload, evidence)
+
+    assert ("_ge_budget_zero" in stored["harbor_payload"]) == (expected == 0.0)
+    assert rewards == ([] if expected is None else [("reward", expected, "scored")])
+
+
+@pytest.mark.parametrize("earned", [None, 0.5])
+async def test_ingest_does_not_synthesize_zero_after_a_local_verifier_refusal(
+    monkeypatch: pytest.MonkeyPatch, earned: float | None
+) -> None:
+    """Blocked local verifier evidence leaves any recorded grade as written."""
+    finished = "2026-12-03T12:01:00Z"
+    payload = {
+        "id": str(uuid4()),
+        "finished_at": finished,
+        "exception_info": {"exception_type": "OutputTokenExceededError"},
+        "agent_execution": {"finished_at": finished},
+        "agent_result": {
+            "n_input_tokens": 10,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+        },
+        "verifier": {"started_at": "2026-12-03T12:00:00Z"},
+        "verifier_result": None if earned is None else {"rewards": {"reward": earned}},
+    }
+    evidence = results._TrialEvidence(
+        authority="invalid",
+        reason="verifier_resource_bounds_exceeded",
+        reward_details_present=False,
+    )
+
+    stored, rewards = await _capture_grade(monkeypatch, payload, evidence)
+
+    assert "_ge_budget_zero" not in stored["harbor_payload"]
+    assert rewards == ([] if earned is None else [("reward", earned, "scored")])
+
+
+async def _capture_grade(
+    monkeypatch: pytest.MonkeyPatch,
+    payload: dict[str, Any],
+    evidence: results._TrialEvidence,
+) -> tuple[dict[str, Any], list[tuple[str, float | None, str]]]:
+    """Run live ingest through its PostgreSQL reward writes against a mocked session."""
+
+    class GradeCaptured(Exception):
+        """Stop before the criterion writes, after the reward insert."""
+
+    stored: dict[str, Any] = {}
+    rewards: list[tuple[str, float | None, str]] = []
+
+    async def scalar(statement: Any) -> Any:
+        """Capture the trial upsert and return its credential source."""
+        assert isinstance(statement, sa.Insert) and statement.table.name == "trials"
+        stored.update(statement.compile(dialect=postgresql.dialect()).params)
+        return stored["credential_source"]
+
+    async def execute(statement: Any) -> Mock:
+        """Capture the actual reward insert values, if ingest generates one."""
+        if isinstance(statement, sa.Insert) and statement.table.name == "trial_rewards":
+            params = statement.compile(dialect=postgresql.dialect()).params
+            assert str(params["trial_id_m0"]) == payload["id"]
+            rewards.append(
+                (params["dimension_m0"], params["value_m0"], params["status_m0"])
+            )
+        return Mock(one_or_none=Mock(return_value=None))
+
+    writer: Any = SimpleNamespace(
+        execute=AsyncMock(side_effect=execute), scalar=AsyncMock(side_effect=scalar)
+    )
+    monkeypatch.setattr(results, "_intern_agent", AsyncMock(return_value=None))
+    monkeypatch.setattr(results, "_intern_model", AsyncMock(return_value=None))
+    monkeypatch.setattr(results, "notify_leaderboard_pages", AsyncMock())
+    monkeypatch.setattr(
+        results, "_ingest_criterion_results", AsyncMock(side_effect=GradeCaptured)
+    )
+
+    with pytest.raises(GradeCaptured):
+        await results.ingest_trial_result(
+            writer,
+            payload,
+            job_id=uuid4(),
+            _evidence=evidence,
+            _quality_run=None,
+            _judge_env={},
+            _gateway_quantizations=(None, None),
+            _uses_gateway_route=False,
+            _agent_route=(None, False),
+            _agent_credential_provider=None,
+            _judge_credential_source=None,
+            _judge_credential_provider=None,
+            _judge_credential_exposed=False,
+            _judge_isolation_unproven=False,
+            _judge_model_exposed=False,
+        )
+
+    return stored, rewards

@@ -700,6 +700,30 @@ async def test_a_timeout_the_verifier_left_without_a_reward_is_scored_zero(
     assert trial.exception_type is None
 
 
+async def test_the_timeout_backfill_skips_a_historical_output_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The new scoring policy does not enlarge the historical zero repair."""
+    _patching(monkeypatch)
+    _demoting(monkeypatch)
+    kind = "OutputTokenExceededError"
+    trial = _graded_timeout(
+        extra={
+            "exception_info": {"exception_type": kind},
+            "verifier_result": None,
+            "verifier": {"started_at": FINISHED["started_at"]},
+        }
+    )
+    trial.exception_type = kind
+    session = _repairing([trial])
+
+    assert await _backfill_graded_agent_errors(
+        session, trial_ids=[trial.trial_id], dry_run=False
+    ) == ([], [])
+    session.add.assert_not_called()
+    assert trial.exception_type == kind
+
+
 @pytest.mark.parametrize("stored_rows", [False, True])
 async def test_a_zero_ingest_marked_is_trusted_and_adds_a_row_only_when_none_exist(
     monkeypatch: pytest.MonkeyPatch, stored_rows: bool
