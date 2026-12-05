@@ -24,3 +24,10 @@
   status: pass
   method: "Re-read the custom member counts paragraph (line 366) after the per-pass limit change against startup_reconcile.py (SCAN_TIME_LIMITS_MS, run_startup_reconcile_pass) and the four lock_name callers in canonical_task_counts.py and publication_ranking.py; the rest of the note was not re-read."
   details: "Each startup scan runs under its pass's row of SCAN_TIME_LIMITS_MS: 60 s canonical and custom, 60 min for the two publication scans until STA-443."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-441-private-family-query"
+  at: "2026-12-05T18:49:41.233134Z"
+  kind: reread
+  status: pass
+  method: "Re-read the custom member counts paragraph (line 366) after the review round against startup_reconcile.py (SCAN_TIME_LIMITS_MS rows, the None path) and the four lock_name callers; the rest of the note was not re-read."
+  details: "Canonical, custom and publication current-flag scans run under 60 s; the publication run-count scan has no limit until STA-443."

@@ -964,6 +964,8 @@ def _private_family(model: MemberModel) -> sa.ColumnElement[bool]:
     task_ids = sa.select(private_tasks.c.task_id)
     families = sa.union(
         sa.select(Task.org, Task.name).where(Task.task_id.in_(task_ids)),
+        # Review (headless, 2026-12-05), not changed: no Task join is needed, as
+        # `fork_task_id` cascades on `tasks` delete, so no return outlives its fork.
         sa.select(TaskRunReturn.parent_org, TaskRunReturn.parent_name).where(
             TaskRunReturn.fork_task_id.in_(task_ids)
         ),
@@ -980,6 +982,9 @@ async def refresh_all_canonical_task_counts(
     from ge_api.services.publication_ranking import returned_fork_families
 
     member = CanonicalDatasetTaskMember
+    # Review (headless, 2026-12-05), not changed: one scan is measured on the production
+    # database at 7.54 s under its 60 s limit, and the separate private read it replaces
+    # never finished, so the sweep and custom pass after it never ran (STA-441).
     drift_stmt = (
         sa.select(member.dataset_id)
         .where(sa.or_(member.run_readiness.is_(None), _private_family(member)))
