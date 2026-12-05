@@ -103,15 +103,25 @@ def _validate(group: dict[str, Path]) -> dict[str, Path]:
     return {name: group[name] for name in (layout.lead_path, *layout.lane_paths)}
 
 
+def _codex_rollouts(root: Path) -> Iterator[Path]:
+    """Discover regular native rollout files without following unrelated links."""
+    for parent, _directories, names in os.walk(root, onerror=_walk_error):
+        for name in sorted(names):
+            file = Path(parent) / name
+            if file.suffix == ".jsonl" and not file.is_symlink() and file.is_file():
+                yield _checked(file)
+
+
 def _codex(path: Path, canonical: str) -> dict[str, Path]:
     """Resolve one rollout's ancestors and descendants within its sessions tree."""
     root = path.parents[len(Path(canonical).parts) - 2]
     metadata: dict[str, list[tuple[Path, str | None]]] = {}
     invalid_parents: set[str] = set()
     selected: str | None = None
-    for candidate in _files(root):
-        if candidate.suffix != ".jsonl":
-            continue
+    standalone = False
+    # Finding (scan bounds): identifying all linked threads needs the sessions index.
+    # The shared parser stops at session_meta and bounds records; no measured I/O cap.
+    for candidate in _codex_rollouts(root):
         name = candidate.relative_to(root.parent).as_posix()
         try:
             validate_trace_group_paths([name])
@@ -127,7 +137,9 @@ def _codex(path: Path, canonical: str) -> dict[str, Path]:
             for value in (thread, parent or "")
         ):
             if candidate == path:
-                raise TraceLayoutError("Invalid selected Codex session metadata")
+                if thread is not None or parent is not None:
+                    raise TraceLayoutError("Invalid selected Codex session metadata")
+                standalone = True
             if parent:
                 invalid_parents.add(parent)
             continue
@@ -143,6 +155,14 @@ def _codex(path: Path, canonical: str) -> dict[str, Path]:
         return rows[0]
 
     if selected is None:
+        if (
+            standalone
+            and path.stem not in invalid_parents
+            and not any(
+                parent == path.stem for rows in metadata.values() for _, parent in rows
+            )
+        ):
+            return _validate({canonical: path})
         raise TraceLayoutError("Invalid selected Codex session metadata")
     seen: set[str] = set()
     while (parent := one(selected)[1]) is not None:

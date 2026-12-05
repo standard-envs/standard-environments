@@ -256,3 +256,28 @@ def test_codex_refuses_duplicate_connected_id(tmp_path: Path) -> None:
     rollout(tmp_path, "b", "child", "root")
     with pytest.raises(TraceLayoutError):
         discover_groups([lead])
+
+
+def test_codex_explicit_rollout_ignores_unrelated_symlinks(tmp_path: Path) -> None:
+    """Automatic discovery does not read or reject an unrelated symlink."""
+    lead = rollout(tmp_path, "lead", "root")
+    unrelated = write(tmp_path, "outside.jsonl")
+    (lead.parent / "alias.jsonl").symlink_to(unrelated)
+    (lead.parent / "alias-dir").symlink_to(tmp_path, target_is_directory=True)
+    assert list(discover_groups([lead])[0].values()) == [lead]
+    with pytest.raises(TraceLayoutError, match="symlinks"):
+        discover_groups([lead.parent / "alias.jsonl"])
+
+
+def test_codex_metadata_less_selected_rollout_is_standalone(tmp_path: Path) -> None:
+    """The converter accepts a lone rollout without session metadata."""
+    lead = write(tmp_path, "sessions/2026/12/05/lead.jsonl", {"type": "event_msg"})
+    assert list(discover_groups([lead])[0].values()) == [lead]
+
+
+def test_codex_metadata_less_lead_cannot_drop_identified_child(tmp_path: Path) -> None:
+    """A known child linked to the fallback stem still needs valid lead metadata."""
+    lead = write(tmp_path, "sessions/2026/12/05/lead.jsonl", {"type": "event_msg"})
+    rollout(tmp_path, "lane", "child", "lead")
+    with pytest.raises(TraceLayoutError):
+        discover_groups([lead])

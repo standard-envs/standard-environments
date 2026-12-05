@@ -159,8 +159,9 @@ in `remember_deleted_cas_roots`.
 `se traces push <path>... --folder <name> [--label <text>]` discovers complete
 native groups from explicit paths and validates their relative paths and Codex
 ancestry with `ge_core.trace_layout`. Claude session-directory inputs exclude
-native tool results and lane metadata. Codex scans JSONL, ignoring unrelated
+native tool results and lane metadata. Codex scans regular JSONL without following unrelated symlinks, ignoring
 unusable metadata while refusing incomplete or ambiguous identifiable ancestry.
+A selected metadata-less rollout with no identifiable children is standalone.
 The CLI stages masked snapshots, hashes
 those bytes and sends them through the existing upload session; the task packed
 fallback does not apply to trace groups. Masking covers known credential shapes,
