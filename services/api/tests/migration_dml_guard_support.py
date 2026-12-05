@@ -483,7 +483,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                         ev_rank,
                     )
                     _al.apply_call_side_effects(
-                        ast.Call(func=node.func, args=[], keywords=[]),
+                        node,
                         eff_aliases,
                         effects,
                         eff_env,

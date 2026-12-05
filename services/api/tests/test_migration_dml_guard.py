@@ -2350,6 +2350,28 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         "from alembic import op\n"
         'def upgrade():\n    op.execute(build("SELECT 1"))\n',
     ),
+    (
+        "nested_subscript_fresh_shadow",
+        "from types import SimpleNamespace\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    shared = SimpleNamespace()\n"
+        "    a = SimpleNamespace(children={})\n"
+        "    b = SimpleNamespace(children={})\n"
+        '    a.children["x"] = shared\n'
+        '    b.children["x"] = shared\n'
+        '    a.children["x"].run = op.execute\n'
+        '    b.children["x"].run("DELETE FROM t")\n',
+    ),
+    (
+        "helper_sub_param_replay_in_expr",
+        "from alembic import op\n"
+        "def mutate(d):\n"
+        '    d["run"] = op.execute\n'
+        "def upgrade():\n"
+        "    d = {}\n"
+        '    _ = (mutate(d), d["run"]("DELETE FROM t"))\n',
+    ),
 ]
 
 

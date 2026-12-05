@@ -944,13 +944,17 @@ def invalidate_fresh_loads(
     discard_call = _ast.stmt_discard_attr_call(stmt)
     if isinstance(stmt, (ast.Assign, ast.AnnAssign)) and stmt.value is not None:
         targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
-        if not is_isolated_fresh_call(stmt.value, aliases, mutated):
-            for tgt in targets:
-                if (
-                    isinstance(tgt, ast.Attribute)
-                    and (root := _sql.attr_root_name(tgt)) is not None
-                ):
-                    aliases.pop(f"{_sql.FRESH_PREFIX}{root}", None)
+        if not (
+            isinstance(stmt.value, ast.Constant)
+            or is_isolated_fresh_call(stmt.value, aliases, mutated)
+        ):
+            for tgt in _ast.iter_write_leaf_targets(targets):
+                if isinstance(tgt, (ast.Attribute, ast.Subscript)):
+                    cur: ast.AST = tgt
+                    while isinstance(cur, (ast.Attribute, ast.Subscript)):
+                        cur = cur.value
+                    if isinstance(cur, ast.Name):
+                        aliases.pop(f"{_sql.FRESH_PREFIX}{cur.id}", None)
         exprs: list[ast.AST] = [stmt.value]
         exprs.extend(
             sub for t in targets for sub in ast.walk(t) if isinstance(sub, ast.Call)
