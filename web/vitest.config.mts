@@ -9,6 +9,9 @@ const authkitRequire = createRequire(import.meta.resolve("@workos-inc/authkit-ne
 // 2026-11-28: 31 workers on a 32-thread box timed out 5 s tests in 4 of 4 full runs; 16 passed
 // 4 of 4, no slower. From 32 threads neither `vitest run` nor watch defaults below 16.
 const MAX_WORKERS = 16;
+// 2026-12-05 dependency-bump__AnQLftz: reorder/skill2env timed out at ~1.8 cores with 3 workers.
+const SMALL_CONTAINER_CORES = 4;
+const SMALL_CONTAINER_MAX_WORKERS = 1;
 
 // jsdom exercises component and data behavior without a browser server.
 export default defineConfig({
@@ -28,6 +31,10 @@ export default defineConfig({
     include: ["src/**/*.test.ts", "src/**/*.test.tsx", "scripts/**/*.test.mjs"],
     exclude: ["node_modules/**", ".next/**"],
     restoreMocks: true,
-    ...(availableParallelism() >= 2 * MAX_WORKERS ? { maxWorkers: MAX_WORKERS } : {}),
+    ...(availableParallelism() >= 2 * MAX_WORKERS
+      ? { maxWorkers: MAX_WORKERS }
+      : availableParallelism() <= SMALL_CONTAINER_CORES
+        ? { maxWorkers: SMALL_CONTAINER_MAX_WORKERS }
+        : {}),
   },
 });

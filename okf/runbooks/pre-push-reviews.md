@@ -342,9 +342,11 @@ contract or importing Zero's queries was skipped when only the API or Zero chang
 
 Since 2026-11-28 `web/vitest.config.mts` runs at most 16 workers on a machine with 32 threads or
 more, for the hook and `pnpm test` alike. On a 32-thread box the default of 31 timed out tests
-with the 5 s default limit in 4 of 4 full runs; 16 passed 4 of 4 and ran no slower. A smaller
-machine keeps vitest's default, so the limit never raises a worker count, in watch mode either.
-`VITEST_MAX_WORKERS`, which vitest applies itself, still sets the count.
+with the 5 s default limit in 4 of 4 full runs; 16 passed 4 of 4 and ran no slower. Since
+2026-12-05 (STA-414) it caps `availableParallelism() <= 4` at 1 worker because 3 workers on a
+4-core pinned trial container timed out 5 s reorder and 90 s `skill2env` tests under host load
+(~1.8 effective cores) while 1 worker passed. Machines between 5 and 31 threads keep vitest's
+default, and `VITEST_MAX_WORKERS`, which vitest applies itself, still sets the count.
 
 Since 2026-11-28 a push that changes `web/` runs one `vitest related --run` in place of the full web
 suite. It is given the changed modules (every changed file under `web/src`, Markdown included, that

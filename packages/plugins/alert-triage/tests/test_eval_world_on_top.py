@@ -116,6 +116,22 @@ def test_aikido_serves_the_slot_lock_that_stops_a_helper_before_it_unlocks_a_slo
     assert lock.index("_reap(waiters, set(busy))") < lock.index("fcntl.flock(slot_fds[index], fcntl.LOCK_UN)")
 
 
+@pytest.mark.parametrize("slug", ["dependency-bump", "aikido-cross-spawn"])
+def test_cases_serve_the_small_container_vitest_worker_cap(slug: str, tmp_path: Path) -> None:
+    """With its patches on, each bundle case's vitest config caps <=4-core containers at 1 worker."""
+    repository = world._toml(CASES / slug / "case.toml")["repository"]
+    git_, index = ["git", "-C", str(REPO_ROOT)], {**os.environ, "GIT_INDEX_FILE": str(tmp_path / "index")}
+    subprocess.run([*git_, "read-tree", repository["commit"]], env=index, check=True)
+    for path in repository["on_top"]:
+        subprocess.run([*git_, "apply", "--cached", str(PLUGIN / path)], env=index, check=True)
+    config = subprocess.run(
+        [*git_, "cat-file", "blob", ":web/vitest.config.mts"], env=index, capture_output=True, text=True, check=True
+    ).stdout
+    assert "const SMALL_CONTAINER_CORES = 4;" in config
+    assert "const SMALL_CONTAINER_MAX_WORKERS = 1;" in config
+    assert "availableParallelism() <= SMALL_CONTAINER_CORES" in config
+
+
 def test_a_patch_that_does_not_apply_fails_the_build_naming_the_case_and_the_patch(tmp_path: Path) -> None:
     """A patch that does not apply to the served file fails the build and leaves the branch where it was."""
     work, base = case_commit(tmp_path, "print('another checker')\n")

@@ -1,0 +1,14 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/sta-414-vitest-workers"
+  at: "2026-12-05T07:13:07.191447Z"
+  kind: reread
+  status: pass
+  method: "Reread lines 343-358 (vitest worker cap) against web/vitest.config.mts and web/scripts/vitest-workers.test.mjs; updated the worker-cap paragraph to document the <=4-core 1-worker cap (STA-414). Did not reread the receipt, classifier, lock or coverage sections."
+  details: "Documents the <=4-core 1-worker cap in web/vitest.config.mts (STA-414)."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/sta-414-vitest-workers"
+  at: "2026-12-05T07:13:08.697466Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by impact check because web/vitest.config.mts changed. Searched okf/runbooks/local-workos-setup.md for vitest, worker, maxWorkers and availableParallelism; none appears, and WorkOS setup does not depend on vitest worker concurrency. Did not reread the whole note."
+  details: "No WorkOS setup behavior changed."

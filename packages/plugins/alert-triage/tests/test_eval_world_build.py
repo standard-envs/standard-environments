@@ -343,8 +343,8 @@ def test_a_case_without_codex_names_what_it_lacks(tmp_path):
 
 
 def test_the_build_puts_a_cases_on_top_patches_on_the_branch_it_served(tmp_path, monkeypatch):
-    """`dependency-bump` names PR 1773's checker and the later fixes to its red gate (PRs 1467, 1473, 1443) in `on_top`,
-    so its build puts those patches, in order, on the branch the copy serves; a case naming none gets none."""
+    """`dependency-bump` names PR 1773's checker and the fixes to its gate (PRs 1467, 1473, 1443, STA-414) in
+    `on_top`, so its build puts those patches, in order, on the branch served; a case naming none gets none."""
     copied: list[tuple[Any, ...]] = []
     put: list[tuple[Any, ...]] = []
     monkeypatch.setattr(world_builder, "shallow_copy", lambda *given: copied.append(given))
@@ -358,6 +358,7 @@ def test_the_build_puts_a_cases_on_top_patches_on_the_branch_it_served(tmp_path,
         "zero-link-after-1467",
         "plugin-manifests-after-1473",
         "plugin-launch-test-after-1443",
+        "vitest-workers-dependency-bump-after-sta-414",
     )
     patches = [PLUGIN / "tests" / "data" / "gate" / f"{name}.patch" for name in names]
     bare, branch = copied[0][:2]
