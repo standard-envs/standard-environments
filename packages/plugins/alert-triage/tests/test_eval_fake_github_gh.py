@@ -340,10 +340,10 @@ def test_gh_auth_status_gets_the_front_page_and_the_scopes(world):
     signed = world.fake.answer(Call("GET", "api.github.com", "/", {"authorization": f"token {OWNER}"}, b""))
     unsigned = world.fake.answer(Call("GET", "api.github.com", "/", {}, b""))
 
-    assert signed.status == 200 and set(signed.body) <= set(recorded("root")["answer"])
+    assert signed.status == 200 and signed.body == recorded("root")["answer"]
     assert signed.headers["X-Oauth-Scopes"] == step_module("intake.github_sign_in").SCOPE == "repo"
-    assert unsigned.status == 401
-    assert [(line["call"], line["status"]) for line in world.logged()] == [("root", 200), ("root", 401)]
+    assert (unsigned.status, unsigned.body) == (200, signed.body) and "X-Oauth-Scopes" not in unsigned.headers
+    assert [(line["call"], line["status"]) for line in world.logged()] == [("root", 200), ("root", 200)]
 
 
 def test_a_create_the_fake_cannot_answer_opens_nothing(world):
@@ -599,8 +599,9 @@ def test_a_branch_view_leaves_out_a_pull_request_from_another_branch(world):
         assert [node["number"] for node in answer["data"]["repository"]["pullRequests"]["nodes"]] == [1]
 
 
-def test_an_installation_token_is_refused_on_both_routes_gh_uses(world):
-    """The App's token is live but no sign-in: `GET /` and `POST /graphql` answer 403 in either scheme."""
+def test_an_installation_token_gets_the_front_page_but_no_graph(world):
+    """The App's token is live but no sign-in: `GET /` answers as it does anyone, with no scopes, and
+    `POST /graphql` is 403 in either scheme."""
     token, call = world.app_token(), recorded("repository-info")
     body = json.dumps({"query": call["query"], "variables": call["variables"]}).encode()
 
@@ -608,8 +609,8 @@ def test_an_installation_token_is_refused_on_both_routes_gh_uses(world):
         headers = {"authorization": f"{scheme} {token}"}
         root = world.fake.answer(Call("GET", "api.github.com", "/", headers, b""))
         graph = world.fake.answer(Call("POST", "api.github.com", "/graphql", headers, body))
-        assert (root.status, graph.status) == (403, 403)
-    assert [(line["call"], line["status"]) for line in world.logged()[-2:]] == [("root", 403), ("graphql", 403)]
+        assert (root.status, "X-Oauth-Scopes" in root.headers, graph.status) == (200, False, 403)
+    assert [(line["call"], line["status"]) for line in world.logged()[-2:]] == [("root", 200), ("graphql", 403)]
 
 
 def test_a_pull_request_seeded_without_a_base_is_against_the_branch_the_repository_opens_on(world):

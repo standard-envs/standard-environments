@@ -27,9 +27,29 @@ Notes on use:
 - No call sets or reads `draft`, `mergeable`, labels, reviews or check runs. The plugin never writes with a REST call.
 - The only retry is in `git.py` for clones, not here (`git.py:17-33`).
 
+## Other reads the fake answers
+`gh` and the agent's own `gh api` calls send these with the fixer's sign-in or with no credential (STA-384 rows R5, R7, R8 and G11).
+
+| Method and path | Who may read | Answer |
+| --- | --- | --- |
+| GET `/repos/{owner}/{repo}/pulls/{number}` | One rule for this read, the review-round routes and `/search/issues`: a sign-in reads the pull requests of its own repositories, a live App token those of the repositories it was minted for. Another repository is a 404; an App token without `pull_requests` is a 403. | The body `pull-1439.json` records, with its keys at every level. `Gh.rest_pull` builds it from the facts the graph's pull request read uses, so REST and GraphQL agree on one pull request. Git is read first, so the head commit, merge test and diff counts are the branch's now. |
+| GET `/` | Anyone. A credential nobody holds, or one expired, is the recorded 401 `Bad credentials`. | The 33 keys `root.json` records. Only a sign-in's answer carries `X-Oauth-Scopes`. |
+| GET `/rate_limit` | As `/`. | `resources` and `rate` in the recorded shape: the 5 resources `rate-limit.json` shows with no credential, the 15 of `rate-limit-signed-in.json` with one. Each has `used` 0, `remaining` its limit and `reset` an hour ahead on the fake's clock, since the fake refuses nothing for rate. |
+
+A `/search/issues` item's `user` is the same REST account as the pull request read's. A pull request read that asks for the diff or patch media type (`gh pr diff`) is a 404 logged as `unknown_route`: the world holds no diff text, and `gh` would print the JSON body as the diff.
+
+## The fake's own choices in the pull request body
+- `id` is the number, and `node_id` the graph's `PR_eval<n>`. `merge_commit_sha`, `milestone`, `auto_merge`, `rebaseable`, `assignee` and `active_lock_reason` are null, the label, assignee and reviewer lists empty, and `locked` false: the world holds none of them.
+- `merged_by` is the repository's owner, since `close_pull` names no actor.
+- A key only a pushed commit gives is left out while the world holds no commit for that branch: `head.sha` and `base.sha`, `statuses_url` and `_links.statuses`, and `commits`, `additions`, `deletions` and `changed_files`, which need both. GitHub never answers these null or 0 for a real branch. A run's pull request always has them: it comes only from `gh pr create`, which the fake refuses unless both branches are pushed, and the fake copies both commits as it opens one (orchestrator ruling, 2026-12-05). Only a world without git, or a pull request a test seeds with `open_pull` on a branch never pushed, lacks them.
+- A Bot account has no `id` or `avatar_url`: GitHub derives both from the App's number (`gitar-bot`'s picture is `/in/827041` in `tests/data/gh/rest-reviews.json`), which the world does not hold. Its other keys are the recording's.
+- `head.repo` and `base.repo` are one repository. Its `id` is its place among the installations' repositories (`R_eval<n>`). It is private and no fork, with an empty description and homepage, no language, and every count and its size 0, except `open_issues_count`, which counts its open pull requests as GitHub counts them among issues. `has_projects` and `allow_forking` are true, as recorded.
+- The repository's `created_at` is its earliest pull request's `created`, and `pushed_at` and `updated_at` are the last push any of its pull requests saw (orchestrator ruling, 2026-12-05). A repository always predates its first pull request, so no pull request contradicts these.
+- An App token's 200 on `/` is inferred from the no-credential answer, not recorded.
+
 ## State the fake must keep
 - App installation `169715718` (recorded; any id works if the credential JSON agrees) that issues tokens only for repositories it is installed on and answers 201 with `token`, `expires_at`, `permissions`, `repository_selection`, `repositories`.
-- A token table, so the pull read can check that the bearer is a token the fake minted (the plugin sends one it got from the first call).
+- A token table and the user table, so the pull read can check that the bearer reaches the repository: a token the fake minted for it (the plugin sends one it got from the first call) or a sign-in that owns it.
 - Pull requests keyed by repo and number, with `state`, `merged`, `head.ref`. Pull requests the `gh pr create` call opens must show up here with `state: "open"`, `merged: false`, and `head.ref` equal to the pushed branch.
 - A user table keyed by OAuth token: `login`, `name`, `id`.
 - An unknown pull request must answer 404 with a JSON body (recorded shape below); a revoked OAuth token must answer 401.
@@ -45,7 +65,8 @@ Notes on use:
 
 ## Recorded bodies we hold
 - `tests/data/github-app/access-token-scoped.json`: answer to the token mint. Fields `status` (201) and `body` with `token` (a credential; name only), `expires_at`, `permissions` (`contents: write`, `metadata: read`, `pull_requests: write`), `repository_selection: "selected"`, `repositories` (one row, `davidbzyk/general-environments`). Read by `tests/test_eval_fake_github_rest.py::test_a_mint_answer_has_the_fields_githubs_recorded_answer_has`; `tests/test_github_app.py`, which also read it, was deleted in STA-107. It was recorded with write permissions; the plugin now asks for read.
-- `tests/data/github/pull-1439.json`: a full pull request body (merged, `draft: false`, `head.ref: fix/aikido-52083655`), the answer to `GET /repos/davidbzyk/general-environments/pulls/1439`. No test in the plugin reads it.
+- `tests/data/github/pull-1439.json`: a full pull request body (merged, `draft: false`, `head.ref: fix/aikido-52083655`), the answer to `GET /repos/davidbzyk/general-environments/pulls/1439`. The fake's pull request body is held to its keys at every level and to its account and repository links (`tests/test_eval_fake_github_rest_pulls.py`, `tests/test_eval_fake_github_rest.py`).
+- `tests/data/github/root.json`, `rate-limit.json`, `rate-limit-signed-in.json` and `bad-credentials.json`, recorded 2026-12-05: the front page and rate limit with no credential, the 15 resources a sign-in sees (its `used` set to 0 and `remaining` to the limit, so no account data is kept), and the 401 a junk token gets on both.
 - `tests/data/github/pull-missing.json`: the 404 body (`message: "Not Found"`, `documentation_url`, `status: "404"`).
 - `tests/data/github/pulls-open.json`, `pulls-open-page1-per5.json` (`status`, `link`, `body`), `pull-1439-files.json`: pull list and files bodies. The plugin makes no such calls; no test in the plugin reads them.
 - `tests/data/github/search-aikido-52083655.json`: a search result, see `github-mcp.md`.

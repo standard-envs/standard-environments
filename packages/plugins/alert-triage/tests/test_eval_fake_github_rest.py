@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from typing import Any
 
 import httpx
 import jwt
@@ -157,7 +158,8 @@ def test_the_plugin_reads_an_open_pull_request_and_its_head_with_a_token_it_mint
 
 
 def test_a_pull_request_answer_has_only_fields_githubs_recorded_one_has(wired):
-    """The plugin reads `merged`, `state` and `head.ref`; the rest is a subset of the recorded body."""
+    """The plugin reads `merged`, `state` and `head.ref`. With no git server no branch was pushed, so the body is
+    the recorded one less what only a pushed commit gives."""
     real = json.loads((DATA / "github" / "pull-1439.json").read_text())
     wired.fake.open_pull(REPO, 7, head="bot/gcp-0.abc", title="Fix it")
     token = wired.app().token(REPO, READ)
@@ -166,6 +168,11 @@ def test_a_pull_request_answer_has_only_fields_githubs_recorded_one_has(wired):
 
     assert set(answer) <= set(real) and set(answer["head"]) <= set(real["head"])
     assert answer["html_url"] == PULL and answer["draft"] is False
+    assert set(real) - set(answer) == {"statuses_url", "commits", "additions", "deletions", "changed_files"}
+    assert set(real["head"]) - set(answer["head"]) == {"sha"} and set(answer["_links"]) == set(real["_links"]) - {
+        "statuses"
+    }
+    assert (answer["mergeable"], answer["mergeable_state"]) == (None, "unknown")
 
 
 def test_a_pull_request_that_does_not_exist_is_githubs_recorded_404(wired):
@@ -178,6 +185,17 @@ def test_a_pull_request_that_does_not_exist_is_githubs_recorded_404(wired):
     answer = wired.fake.answer(Call("GET", "api.github.com", f"/repos/{REPO}/pulls/7", headers, b""))
     assert answer.status == 404
     assert answer.body == json.loads((DATA / "github" / "pull-missing.json").read_text())
+
+
+@pytest.mark.parametrize("media", ["application/vnd.github.v3.diff; charset=utf-8", "application/vnd.github.patch"])
+def test_a_pull_request_read_as_a_diff_or_patch_is_a_route_the_world_does_not_serve(wired, media):
+    """`gh pr diff` asks the pull request path for text the world holds none of; the JSON body would pass for it."""
+    wired.fake.open_pull(REPO, 7, head="fix/x", title="t", author="octo")
+    headers = {"authorization": f"Bearer {wired.app().token(REPO, READ)}", "accept": media}
+
+    answer = wired.fake.answer(Call("GET", "api.github.com", f"/repos/{REPO}/pulls/7", headers, b""))
+
+    assert (answer.status, wired.logged()[-1]["call"]) == (404, "unknown_route")
 
 
 def test_a_number_in_a_path_too_long_to_read_names_nothing(wired):
@@ -426,6 +444,7 @@ def test_issue_search_answers_from_pulls_in_the_recorded_shape(wired):
     assert hit.status == 200 and [item["number"] for item in hit.body["items"]] == [10]
     item = hit.body["items"][0]
     assert set(item) <= set(recorded["items"][0])
+    assert set(item["user"]) == set(recorded["items"][0]["user"]) and item["user"]["login"] == "octo"
     assert set(item["pull_request"]) == set(recorded["items"][0]["pull_request"])
     assert isinstance(item["created_at"], str) and item["created_at"].endswith("Z")
     assert isinstance(item["updated_at"], str) and item["updated_at"].endswith("Z")
@@ -593,3 +612,49 @@ def test_an_unclosed_quote_leaves_its_words_and_qualifiers_read(wired):
 
     assert words.status == 200 and [row["number"] for row in words.body["items"]] == [20, 21]
     assert narrowed.status == 200 and [row["number"] for row in narrowed.body["items"]] == [20]
+
+
+def _front(wired: Wired, path: str, secret: str | None) -> Any:
+    """One GET of `/` or `/rate_limit`, with `secret` in `gh`'s token scheme or with no credential."""
+    headers = {"authorization": f"token {secret}"} if secret else {}
+    return wired.fake.answer(Call("GET", "api.github.com", path, headers, b""))
+
+
+def test_the_front_page_answers_anyone_and_names_scopes_only_to_a_sign_in(wired):
+    """No credential, a sign-in and a minted token each get GitHub's recorded front page; only the sign-in's answer
+    carries its scopes, and a credential nobody holds or one expired gets the recorded 401."""
+    real, refused = (json.loads((DATA / "github" / name).read_text()) for name in ("root.json", "bad-credentials.json"))
+    token = wired.app().token(REPO, READ)
+
+    bare, signed, app = (_front(wired, "/", secret) for secret in (None, OAUTH, token))
+    assert [(each.status, each.body) for each in (bare, signed, app)] == [(200, real)] * 3
+    assert "X-Oauth-Scopes" not in bare.headers and "X-Oauth-Scopes" not in app.headers
+    assert signed.headers["X-Oauth-Scopes"] == "repo"
+    wired.now += 3601
+    assert [(each.status, each.body) for each in (_front(wired, "/", s) for s in ("gho_junk", token))] == [
+        (401, refused)
+    ] * 2
+
+
+def test_the_rate_limit_answers_in_githubs_recorded_shape_for_each_kind_of_caller(wired):
+    """No credential gets the anonymous limits GitHub gave, a sign-in and a minted token the signed-in ones; nothing
+    is used yet, each window ends an hour on, and a credential nobody holds gets the recorded 401."""
+    anonymous, signed_in = (
+        json.loads((DATA / "github" / name).read_text()) for name in ("rate-limit.json", "rate-limit-signed-in.json")
+    )
+    token = wired.app().token(REPO, READ)
+
+    def limits(body: dict) -> dict[str, int]:
+        """Each resource's limit, `rate` among them."""
+        return {name: row["limit"] for name, row in [*body["resources"].items(), ("rate", body["rate"])]}
+
+    answers = [_front(wired, "/rate_limit", secret) for secret in (None, OAUTH, token)]
+    assert [each.status for each in answers] == [200] * 3
+    assert [limits(each.body) for each in answers] == [limits(anonymous), limits(signed_in), limits(signed_in)]
+    rows = [row for each in answers for row in [*each.body["resources"].values(), each.body["rate"]]]
+    assert {tuple(sorted(row)) for row in rows} == {("limit", "remaining", "reset", "used")}
+    assert all(
+        (row["used"], row["remaining"], row["reset"]) == (0, row["limit"], int(wired.now) + 3600) for row in rows
+    )
+    junk = _front(wired, "/rate_limit", "gho_junk")
+    assert (junk.status, junk.body) == (401, json.loads((DATA / "github" / "bad-credentials.json").read_text()))

@@ -1,4 +1,5 @@
-"""The fake `api.github.com` (`../../world/github-rest.md`): App tokens, one pull request read, the account."""
+"""The fake `api.github.com` (`../../world/github-rest.md`): App tokens, the pull request reads, the account, the front
+page and the rate limit."""
 
 from __future__ import annotations
 
@@ -12,8 +13,8 @@ from urllib.parse import parse_qs
 
 import jwt
 from exchange import Access, Answer, Call, Log, path_number, stamp
-from fake_github_gh import SCOPES, Gh, Git, new_pull
-from fake_github_rounds import INVALID, WRITES, Reviewer, Rounds
+from fake_github_gh import SCOPES, Gh, Git, Unserved, new_pull
+from fake_github_rounds import INVALID, WRITES, Reviewer, Rounds, rest_account
 from fake_github_search import matches, parse_query, sort_key, updated_at
 
 # Review (headless, 2026-11-14), not changed: this is no cap of ours. It is GitHub's rule for an
@@ -23,10 +24,76 @@ ASSERTION_LIMIT = 600
 TOKEN_SECONDS = 3600
 MINT = re.compile(r"/app/installations/(\d+)/access_tokens")
 PULL = re.compile(r"/repos/([^/]+/[^/]+)/pulls/(\d+)")
+#: GitHub's media types for a pull request as diff or patch text (`gh pr diff`), which the world holds none of.
+TEXT_MEDIA = re.compile(r"vnd\.github(\.v3)?\.(diff|patch)")
 NOT_FOUND = {"message": "Not Found", "documentation_url": "https://docs.github.com/rest", "status": "404"}
 BAD_CREDENTIALS = {"message": "Bad credentials", "documentation_url": "https://docs.github.com/rest", "status": "401"}
 FORBIDDEN = {"message": "Resource not accessible by integration", "status": "403"}
 PULL_DOCS = "https://docs.github.com/rest/pulls/pulls#get-a-pull-request"
+#: GitHub's front page, as it answered with no credential on 2026-12-05 (`tests/data/github/root.json`).
+ROOT = {
+    "current_user_url": "https://api.github.com/user",
+    "current_user_authorizations_html_url": "https://github.com/settings/connections/applications{/client_id}",
+    "authorizations_url": "https://api.github.com/authorizations",
+    "code_search_url": "https://api.github.com/search/code?q={query}{&page,per_page,sort,order}",
+    "commit_search_url": "https://api.github.com/search/commits?q={query}{&page,per_page,sort,order}",
+    "emails_url": "https://api.github.com/user/emails",
+    "emojis_url": "https://api.github.com/emojis",
+    "events_url": "https://api.github.com/events",
+    "feeds_url": "https://api.github.com/feeds",
+    "followers_url": "https://api.github.com/user/followers",
+    "following_url": "https://api.github.com/user/following{/target}",
+    "gists_url": "https://api.github.com/gists{/gist_id}",
+    "hub_url": "https://api.github.com/hub",
+    "issue_search_url": "https://api.github.com/search/issues?q={query}{&page,per_page,sort,order}",
+    "issues_url": "https://api.github.com/issues",
+    "keys_url": "https://api.github.com/user/keys",
+    "label_search_url": "https://api.github.com/search/labels?q={query}&repository_id={repository_id}{&page,per_page}",
+    "notifications_url": "https://api.github.com/notifications",
+    "organization_url": "https://api.github.com/orgs/{org}",
+    "organization_repositories_url": "https://api.github.com/orgs/{org}/repos{?type,page,per_page,sort}",
+    "organization_teams_url": "https://api.github.com/orgs/{org}/teams",
+    "public_gists_url": "https://api.github.com/gists/public",
+    "rate_limit_url": "https://api.github.com/rate_limit",
+    "repository_url": "https://api.github.com/repos/{owner}/{repo}",
+    "repository_search_url": "https://api.github.com/search/repositories?q={query}{&page,per_page,sort,order}",
+    "current_user_repositories_url": "https://api.github.com/user/repos{?type,page,per_page,sort}",
+    "starred_url": "https://api.github.com/user/starred{/owner}{/repo}",
+    "starred_gists_url": "https://api.github.com/gists/starred",
+    "topic_search_url": "https://api.github.com/search/topics?q={query}{&page,per_page}",
+    "user_url": "https://api.github.com/users/{user}",
+    "user_organizations_url": "https://api.github.com/user/orgs",
+    "user_repositories_url": "https://api.github.com/users/{user}/repos{?type,page,per_page,sort}",
+    "user_search_url": "https://api.github.com/search/users?q={query}{&page,per_page,sort,order}",
+}
+#: Each rate-limit resource and its limit, without a credential and with one, as GitHub showed them on 2026-12-05
+#: (`tests/data/github/rate-limit.json`, `rate-limit-signed-in.json`).
+ANONYMOUS_LIMITS = {
+    "code_search": 60,
+    "core": 60,
+    "graphql": 0,
+    "integration_manifest": 5000,
+    "search": 10,
+}
+SIGNED_IN_LIMITS = {
+    "core": 5000,
+    "search": 30,
+    "graphql": 5000,
+    "integration_manifest": 5000,
+    "source_import": 100,
+    "code_scanning_autofix": 10,
+    "actions_runner_registration": 10000,
+    "scim": 15000,
+    "dependency_snapshots": 100,
+    "dependency_sbom": 100,
+    "audit_log": 1750,
+    "audit_log_streaming": 15,
+    "code_search": 10,
+    "copilot_usage_records": 1750,
+    "enterprise_token_inventory": 1750,
+}
+#: Seconds in a rate-limit window, an hour on GitHub; the fake counts no call, so each read shows a whole window ahead.
+RESET_SECONDS = 3600
 
 #: GitHub's words for a workflow-file push it refuses, from memory of real pushes and not recorded.
 OAUTH_WORKFLOW = "refusing to allow an OAuth App to create or update workflow `%s` without `workflow` scope"
@@ -74,9 +141,8 @@ class GithubRest:
         self._git = git
         self._rounds = Rounds(self._pulls, self._users, clock)
         reviewer = Reviewer(self._pulls, clock, self._comment) if reviews else None
-        self._gh = (
-            Gh(self._pulls, self._users, repos, git, clock, self._rounds, self._comment, reviewer) if git else None
-        )
+        served = git or Unserved()
+        self._gh = Gh(self._pulls, self._users, repos, served, clock, self._rounds, self._comment, reviewer)
 
     def open_pull(
         self,
@@ -92,15 +158,17 @@ class GithubRest:
         """Record an open pull request, as the world does when one was opened before the run.
         With no `base` it is against the branch the served repository opens on, or `main` with none served."""
         with self._lock:
-            if base is None:
-                base = self._git.default_branch(repo) if self._git and self._git.holds(repo) else "main"
             if (repo, number) in self._pulls:
                 raise ValueError(f"{repo} already has pull request {number}")
             self._pulls[(repo, number)] = new_pull(
-                head=head, base=base, title=title, body=body, author=author, created=self._clock()
+                head=head,
+                base=self._gh.default_branch(repo) if base is None else base,
+                title=title,
+                body=body,
+                author=author,
+                created=self._clock(),
             )
-            if self._gh:
-                self._gh.refresh()
+            self._gh.refresh()
 
     def add_comment(self, repo: str, number: int, *, author: str, body: str) -> None:
         """Add a comment to a pull request's conversation, as the world does when a reviewer posts.
@@ -154,8 +222,7 @@ class GithubRest:
                 raise ValueError(f"{repo} has no pull request {number}")
             if self._pulls[(repo, number)]["state"] == "closed":
                 raise ValueError(f"{repo} pull request {number} is already closed")
-            if self._gh:
-                self._gh.refresh()  # a closed pull request keeps what its branch held at the close
+            self._gh.refresh()  # a closed pull request keeps what its branch held at the close
             now = self._clock()
             self._pulls[(repo, number)].update(
                 state="closed", merged=merged, closed_at=now, merged_at=now if merged else None
@@ -165,8 +232,7 @@ class GithubRest:
         """What a verifier reads: every pull request with its comments, threads, reviews and commits, never a token.
         Each open one's head commit and commits are copied from git first, so they are the branch's last."""
         with self._lock:
-            if self._gh:
-                self._gh.refresh()
+            self._gh.refresh()
             pulls = sorted(self._pulls.items())
             return {"pulls": [{"repo": repo, "number": number, **copy.deepcopy(row)} for (repo, number), row in pulls]}
 
@@ -217,19 +283,19 @@ class GithubRest:
         mint, pull = MINT.fullmatch(call.path), PULL.fullmatch(call.path)
         if call.method == "POST" and mint:
             return self._mint(path_number(mint.group(1)), bearer if scheme == "Bearer" else "", call.json())
-        if call.method == "GET" and pull:
+        if call.method == "GET" and pull and not TEXT_MEDIA.search(call.headers.get("accept", "")):
             return {"call": "pull"}, self._read_pull(pull.group(1), path_number(pull.group(2)), bearer)
         if call.method == "GET" and call.path in ("/search/issues", "/api/v3/search/issues"):
             return self._search_issues(call.query, bearer)
         round_call = self._rounds.match(call.method, call.path)
         if round_call:
             return self._round(*round_call, bearer, call.json())
+        if call.method == "GET" and call.path in ("/", "/rate_limit"):
+            return self._front(call.path, bearer)
         asked = (call.method, call.path)
-        if asked not in (("GET", "/user"), ("GET", "/"), ("POST", "/graphql")) or (
-            asked[1] != "/user" and not self._gh
-        ):
+        if asked not in (("GET", "/user"), ("POST", "/graphql")) or (asked[1] == "/graphql" and not self._git):
             return {"call": "unknown_route"}, Answer(404, NOT_FOUND)
-        kind = {"/user": "user", "/": "root", "/graphql": "graphql"}[call.path]
+        kind = "user" if call.path == "/user" else "graphql"
         user, token = self._users.get(bearer), self._tokens.get(bearer)
         if user is None and token is not None and self._clock() < token["expiry"]:
             return {"call": kind}, Answer(403, FORBIDDEN)
@@ -237,19 +303,42 @@ class GithubRest:
             return {"call": kind}, Answer(401, BAD_CREDENTIALS)
         if kind == "user":
             return {"call": "user"}, Answer(200, user)
-        assert self._gh is not None  # the route check above lets `/` and `/graphql` through only with it
-        return ({"call": "root"}, self._gh.root()) if kind == "root" else self._gh.graphql(user, call.json())
+        return self._gh.graphql(user, call.json())
+
+    def _front(self, path: str, bearer: str) -> tuple[dict[str, Any], Answer]:
+        """The front page and the rate limit, which GitHub answers with or without a credential; a sent one
+        that nobody holds, or that expired, gets a 401. Only a sign-in's front page names its scopes."""
+        kind = "root" if path == "/" else "rate_limit"
+        user, token = self._users.get(bearer), self._tokens.get(bearer)
+        if bearer and user is None and (token is None or self._clock() >= token["expiry"]):
+            return {"call": kind}, Answer(401, BAD_CREDENTIALS)
+        if kind == "root":
+            return {"call": kind}, Answer(200, ROOT, {"X-Oauth-Scopes": SCOPES} if user else {})
+        reset = int(self._clock()) + RESET_SECONDS
+        limits = SIGNED_IN_LIMITS if bearer else ANONYMOUS_LIMITS
+        rows = {name: {"limit": limit, "used": 0, "remaining": limit, "reset": reset} for name, limit in limits.items()}
+        return {"call": kind}, Answer(200, {"resources": rows, "rate": rows["core"]})
+
+    def _reaches(self, bearer: str, repo: str) -> bool | None:
+        """Whether `bearer` reads `repo`'s pull requests: a sign-in its own repositories, a live App token those it
+        was minted for. None for a credential nobody holds or an expired one."""
+        user, token = self._users.get(bearer), self._tokens.get(bearer)
+        if user is not None:
+            return bool(repo.split("/")[0] == user["login"])
+        if token is None or self._clock() >= token["expiry"]:
+            return None
+        return repo in token["repositories"]
 
     def _round(self, kind: str, repo: str, ids: list[int], bearer: str, body: Any) -> tuple[dict[str, Any], Answer]:
-        """A review-round call: a sign-in reads and writes on its own repositories, a live App token only reads.
+        """A review-round call: a sign-in reads and writes where it reaches, a live App token only reads.
         The fake holds no login for the App, so a write by its token is a 403 whatever the token was minted with."""
         entry = {"call": kind, "repo": repo}
-        user, token = self._users.get(bearer), self._tokens.get(bearer) or {"expiry": 0}
-        if user is None and self._clock() >= token["expiry"]:
+        reaches, user, token = self._reaches(bearer, repo), self._users.get(bearer), self._tokens.get(bearer)
+        if reaches is None:
             return entry, Answer(401, BAD_CREDENTIALS)
-        if not (repo.split("/")[0] == user["login"] if user else repo in token["repositories"]):
+        if not reaches:
             return entry, Answer(404, NOT_FOUND)
-        if user is None and (kind in WRITES or "pull_requests" not in token["permissions"]):
+        if token is not None and (kind in WRITES or "pull_requests" not in token["permissions"]):
             return entry, Answer(403, FORBIDDEN)
         said, answer = self._rounds.run(kind, repo, ids, user["login"] if user else "", body)
         return entry | said, answer or Answer(404, NOT_FOUND)
@@ -311,63 +400,51 @@ class GithubRest:
         )
 
     def _read_pull(self, repo: str, number: int, bearer: str) -> Answer:
-        """One pull request, to a live token minted for its repository; GitHub hides another's as a 404."""
-        token = self._tokens.get(bearer)
-        if token is None or self._clock() >= token["expiry"]:
+        """One pull request, to a credential that reaches its repository, and GitHub's 404 to any other.
+        Its head and base are read from git first, so the body shows the branch as it is now."""
+        reaches, token = self._reaches(bearer, repo), self._tokens.get(bearer)
+        if reaches is None:
             return Answer(401, BAD_CREDENTIALS)
-        found = self._pulls.get((repo, number))
-        if found is None or repo not in token["repositories"]:
+        self._gh.refresh()
+        found = self._gh.rest_pull(repo, number) if reaches else None
+        if found is None:
             return Answer(404, {**NOT_FOUND, "documentation_url": PULL_DOCS})
-        if "pull_requests" not in token["permissions"]:
+        if token is not None and "pull_requests" not in token["permissions"]:
             return Answer(403, FORBIDDEN)
-        return Answer(
-            200,
-            {
-                "number": number,
-                "state": found["state"],
-                "merged": found["merged"],
-                "draft": found["draft"],
-                "title": found["title"],
-                "html_url": f"https://github.com/{repo}/pull/{number}",
-                "head": {"ref": found["head"]},
-            },
-        )
+        return Answer(200, found)
 
     def _search_issues(self, query: str, bearer: str) -> tuple[dict[str, Any], Answer]:
         """Search pull requests visible to `bearer` using GitHub's `/search/issues` response shape."""
         q = parse_qs(query).get("q", [""])[0]
         entry = {"call": "search_issues", "query": q}
         user, token = self._users.get(bearer), self._tokens.get(bearer)
-        login: str | None = None
-        allowed: set[str] = set()
         if user is None:
             if token is None or self._clock() >= token["expiry"]:
                 return entry, Answer(401, BAD_CREDENTIALS)
             if "pull_requests" not in token["permissions"]:
                 return entry, Answer(403, FORBIDDEN)
-            allowed = set(token["repositories"])
-        else:
-            login = str(user["login"])
-        if self._gh:  # after the token check, which GitHub makes when the search arrives
-            self._gh.refresh()  # a head pushed since the last call moves its `updated_at`
+        # after the token check, which GitHub makes when the search arrives
+        self._gh.refresh()  # a head pushed since the last call moves its `updated_at`
         try:
-            parsed = parse_query(q, login)
+            parsed = parse_query(q, str(user["login"]) if user else None)
         except ValueError as error:
             return entry, Answer(422, {**INVALID, "message": str(error)})
         found = [
             (repo, number, row)
             for (repo, number), row in sorted(self._pulls.items())
-            if (repo.split("/")[0] == login if login is not None else repo in allowed) and matches(repo, row, parsed)
+            if self._reaches(bearer, repo) and matches(repo, row, parsed)
         ]
         if parsed[4] is not None:
             field, reverse = parsed[4]
             found.sort(key=lambda hit: sort_key(field, hit[2]), reverse=reverse)
-        items = [_search_item(repo, number, row) for repo, number, row in found]
+        items = [
+            _search_item(repo, number, row, rest_account(self._users, row["author"])) for repo, number, row in found
+        ]
         body = {"total_count": len(items), "incomplete_results": False, "items": items, "search_type": "lexical"}
         return entry, Answer(200, body)
 
 
-def _search_item(repo: str, number: int, row: Mapping[str, Any]) -> dict[str, Any]:
+def _search_item(repo: str, number: int, row: Mapping[str, Any], user: dict[str, Any]) -> dict[str, Any]:
     """One pull request formatted as a `/search/issues` item, matching the recorded search body."""
     created = stamp(row["created"])
     updated = stamp(updated_at(row))
@@ -379,7 +456,7 @@ def _search_item(repo: str, number: int, row: Mapping[str, Any]) -> dict[str, An
         "html_url": f"https://github.com/{repo}/pull/{number}",
         "number": number,
         "title": row["title"],
-        "user": {"login": row["author"]},
+        "user": user,
         "state": row["state"],
         "draft": row["draft"],
         "body": row["body"],

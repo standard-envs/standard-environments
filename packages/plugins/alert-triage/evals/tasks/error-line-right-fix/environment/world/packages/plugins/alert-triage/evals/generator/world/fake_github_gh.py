@@ -1,5 +1,5 @@
-"""What `gh` asks of `api.github.com` (`../../world/github-git-and-cli.md`): the root, and any GraphQL document run
-against GitHub's own schema (`github.graphql`), with the review rounds of `../../world/github-review-rounds.md`."""
+"""What `gh` asks of `api.github.com` (`../../world/github-git-and-cli.md`): any GraphQL document run against GitHub's
+own schema (`github.graphql`), with the review rounds of `../../world/github-review-rounds.md`, and REST's pull body."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from exchange import Answer, stamp
-from fake_github_rounds import Post, Refused, Reviewer, Rounds, association, cursor, page, reactions
+from fake_github_rounds import Post, Refused, Reviewer, Rounds, association, cursor, page, reactions, rest_account
 from fake_github_search import ORDER_FIELDS, matches, parse_query, sort_key, updated_at
 from graphql import (
     BooleanValueNode,
@@ -48,15 +48,49 @@ from graphql.execution.values import VariableValues, get_variable_values
 # Review (bot, 2026-11-14), not changed: not read from the plugin. A fake imports none of the code it
 # is there to test, and its sidecar holds none; the gh test fails when this and the plugin's `SCOPE` differ.
 SCOPES = "repo"
-ROOT = {
-    "current_user_url": "https://api.github.com/user",
-    "repository_url": "https://api.github.com/repos/{owner}/{repo}",
-    "user_url": "https://api.github.com/users/{user}",
-}
 #: GitHub's public schema, written by `../fetch_github_schema.py`; every document is validated and run against it.
 SCHEMA = Path(__file__).resolve().parent / "github.graphql"
 #: The merge state each merge test gives, and what `mergeable` reads for it.
 MERGEABLE = {"CLEAN": "MERGEABLE", "DIRTY": "CONFLICTING", "UNKNOWN": "UNKNOWN"}
+#: Each REST repository link under the repository's API URL, as `tests/data/github/pull-1439.json` lists them.
+REPOSITORY_LINKS = (
+    ("archive_url", "/{archive_format}{/ref}"),
+    ("assignees_url", "/assignees{/user}"),
+    ("blobs_url", "/git/blobs{/sha}"),
+    ("branches_url", "/branches{/branch}"),
+    ("collaborators_url", "/collaborators{/collaborator}"),
+    ("comments_url", "/comments{/number}"),
+    ("commits_url", "/commits{/sha}"),
+    ("compare_url", "/compare/{base}...{head}"),
+    ("contents_url", "/contents/{+path}"),
+    ("contributors_url", "/contributors"),
+    ("deployments_url", "/deployments"),
+    ("downloads_url", "/downloads"),
+    ("events_url", "/events"),
+    ("forks_url", "/forks"),
+    ("git_commits_url", "/git/commits{/sha}"),
+    ("git_refs_url", "/git/refs{/sha}"),
+    ("git_tags_url", "/git/tags{/sha}"),
+    ("issue_comment_url", "/issues/comments{/number}"),
+    ("issue_events_url", "/issues/events{/number}"),
+    ("issues_url", "/issues{/number}"),
+    ("keys_url", "/keys{/key_id}"),
+    ("labels_url", "/labels{/name}"),
+    ("languages_url", "/languages"),
+    ("merges_url", "/merges"),
+    ("milestones_url", "/milestones{/number}"),
+    ("notifications_url", "/notifications{?since,all,participating}"),
+    ("pulls_url", "/pulls{/number}"),
+    ("releases_url", "/releases{/id}"),
+    ("stargazers_url", "/stargazers"),
+    ("statuses_url", "/statuses/{sha}"),
+    ("subscribers_url", "/subscribers"),
+    ("subscription_url", "/subscription"),
+    ("tags_url", "/tags"),
+    ("teams_url", "/teams"),
+    ("trees_url", "/git/trees{/sha}"),
+    ("hooks_url", "/hooks"),
+)
 
 
 @functools.cache
@@ -94,6 +128,34 @@ class Git(Protocol):
     def merges(self, repo: str, base: str, head: str) -> bool | None:
         """Whether commit `head` merges into commit `base` with no conflict; None when git cannot tell."""
         ...
+
+
+class Unserved:
+    """The git server of a world that serves no repository, so no branch was ever pushed."""
+
+    def refs(self, repo: str) -> dict[str, str]:
+        """No refs, since nothing is served."""
+        return {}
+
+    def holds(self, repo: str) -> bool:
+        """No copy of any repository."""
+        return False
+
+    def default_branch(self, repo: str) -> str:
+        """Never asked: `Gh.default_branch` asks only a server that holds the repository."""
+        raise LookupError(f"no git server holds {repo}")
+
+    def commits(self, repo: str, base: str, head: str) -> list[dict[str, str]]:
+        """No commits, since no branch was pushed."""
+        return []
+
+    def changes(self, repo: str, base: str, head: str) -> list[dict[str, Any]]:
+        """No changed files, since no branch was pushed."""
+        return []
+
+    def merges(self, repo: str, base: str, head: str) -> bool | None:
+        """No merge test, since no branch was pushed."""
+        return None
 
 
 # Review (bot, 2026-11-14), not changed: the row stays a plain dict, like every table the fakes keep
@@ -346,9 +408,9 @@ class Gh:
                     row["pushed_at"] = self._clock()
                 row["tip"] = tip
 
-    def root(self) -> Answer:
-        """The API's front page, with the sign-in's scopes in the header `gh auth status` reads."""
-        return Answer(200, ROOT, {"X-Oauth-Scopes": SCOPES})
+    def default_branch(self, repo: str) -> str:
+        """The branch the served copy of `repo` opens on, or `main` when none is served."""
+        return self._git.default_branch(repo) if self._git.holds(repo) else "main"
 
     def graphql(self, viewer: Mapping[str, Any], body: Any) -> tuple[dict[str, Any], Answer]:
         """Run one GraphQL document against GitHub's schema over the world's rows, as `viewer`."""
@@ -750,6 +812,143 @@ class Gh:
             "commits": lambda info, **asked: page(info, self._commits(repo, row), **asked),
             "comments": lambda info, **asked: self._conversation(info, repo, number, **asked),
             **self._rounds.graph(row, repo, url, self._account),
+        }
+
+    def rest_pull(self, repo: str, number: int) -> dict[str, Any] | None:
+        """One pull request as REST shows it, from the facts `_pull` reads; None when it or its repository does not
+        exist. A key only a pushed commit gives is left out while the world holds no such commit."""
+        row = self._pulls.get((repo, number))
+        if row is None or repo not in self._repos:
+            return None
+        api, site = f"https://api.github.com/repos/{repo}", f"https://github.com/{repo}/pull/{number}"
+        head, base = row.get("tip"), row.get("base_tip")
+        state = self._merge_state(repo, row) if self._git.holds(repo) else "UNKNOWN"
+        repository, owner = self._rest_repository(repo), rest_account(self._users, repo.split("/")[0])
+        statuses = {"statuses_url": f"{api}/statuses/{head}"} if head else {}
+        files = self._git.changes(repo, base, head) if head and base else None
+        diff = (
+            {
+                "commits": len(self._commits(repo, row)),
+                "additions": sum(file["additions"] for file in files),
+                "deletions": sum(file["deletions"] for file in files),
+                "changed_files": len(files),
+            }
+            if files is not None
+            else {}
+        )
+
+        def side(name: str, tip: str | None) -> dict[str, Any]:
+            """The head or base: its branch, and its commit once the branch was pushed."""
+            pushed = {"sha": tip} if tip else {}
+            return {"label": f"{owner['login']}:{name}", "ref": name, "repo": repository, **pushed, "user": owner}
+
+        links = {
+            "comments": f"{api}/issues/{number}/comments",
+            "commits": f"{api}/pulls/{number}/commits",
+            **({"statuses": statuses["statuses_url"]} if head else {}),
+            "html": site,
+            "issue": f"{api}/issues/{number}",
+            "review_comments": f"{api}/pulls/{number}/comments",
+            "review_comment": f"{api}/pulls/comments{{/number}}",
+            "self": f"{api}/pulls/{number}",
+        }
+        return {
+            "url": links["self"],
+            "id": number,
+            "node_id": f"PR_eval{number}",
+            "html_url": site,
+            "diff_url": f"{site}.diff",
+            "patch_url": f"{site}.patch",
+            "issue_url": links["issue"],
+            "commits_url": links["commits"],
+            "review_comments_url": links["review_comments"],
+            "review_comment_url": links["review_comment"],
+            "comments_url": links["comments"],
+            **statuses,
+            "number": number,
+            "state": row["state"],
+            "locked": False,
+            "title": row["title"],
+            "user": rest_account(self._users, row["author"]),
+            "body": row["body"],
+            "labels": [],
+            "milestone": None,
+            "active_lock_reason": None,
+            "created_at": stamp(row["created"]),
+            "updated_at": stamp(updated_at(row)),
+            "closed_at": stamp(row["closed_at"]) if row.get("closed_at") else None,
+            "merged_at": stamp(row["merged_at"]) if row.get("merged_at") else None,
+            "merge_commit_sha": None,
+            "assignee": None,
+            "assignees": [],
+            "requested_reviewers": [],
+            "requested_teams": [],
+            "head": side(row["head"], head),
+            "base": side(row["base"], base),
+            "_links": {name: {"href": href} for name, href in links.items()},
+            "author_association": association(repo, row["author"]),
+            "auto_merge": None,
+            "draft": row["draft"],
+            "merged": row["merged"],
+            "mergeable": {"MERGEABLE": True, "CONFLICTING": False}.get(MERGEABLE[state]),
+            "rebaseable": None,
+            "mergeable_state": state.lower(),
+            "merged_by": owner if row["merged"] else None,  # `close_pull` names no actor, so the owner merged
+            "comments": len(row["comments"]),
+            "review_comments": sum(len(thread["comments"]) for thread in row["threads"]),
+            "maintainer_can_modify": False,
+            **diff,
+        }
+
+    def _rest_repository(self, repo: str) -> dict[str, Any]:
+        """A repository as REST shows one, from `_repository`'s facts. Its dates are the fake's own choice: created
+        with its first pull request, pushed and updated at the last push any of its pull requests saw."""
+        owner, name = repo.split("/")
+        index = self._repos.index(repo) + 1
+        api, site = f"https://api.github.com/repos/{repo}", f"https://github.com/{repo}"
+        rows = [row for (held, _), row in self._pulls.items() if held == repo]
+        pushed = stamp(max(row.get("pushed_at") or row["created"] for row in rows))
+        opened = sum(row["state"] == "open" for row in rows)  # GitHub counts open pull requests as issues
+        return {
+            "id": index,
+            "node_id": f"R_eval{index}",
+            "name": name,
+            "full_name": repo,
+            "owner": rest_account(self._users, owner),
+            "private": True,
+            "fork": False,
+            "archived": False,
+            "disabled": False,
+            "description": "",
+            "homepage": "",
+            "language": None,
+            "visibility": "private",
+            "is_template": False,
+            "topics": [],
+            **dict.fromkeys(("forks_count", "forks", "stargazers_count", "watchers_count", "watchers", "size"), 0),
+            "open_issues_count": opened,
+            "open_issues": opened,
+            "default_branch": self.default_branch(repo),
+            "has_issues": True,
+            "has_projects": True,
+            "has_wiki": False,
+            **dict.fromkeys(("has_pages", "has_downloads", "has_discussions"), False),
+            "has_pull_requests": True,
+            "pushed_at": pushed,
+            "created_at": stamp(min(row["created"] for row in rows)),
+            "updated_at": pushed,
+            "allow_forking": True,
+            "web_commit_signoff_required": False,
+            "pull_request_creation_policy": "all",
+            "license": None,
+            "url": api,
+            "html_url": site,
+            **{key: f"{api}{path}" for key, path in REPOSITORY_LINKS},
+            "git_url": f"git://github.com/{repo}.git",
+            "ssh_url": f"git@github.com:{repo}.git",
+            "clone_url": f"{site}.git",
+            "mirror_url": None,
+            "svn_url": site,
         }
 
     def _commits(self, repo: str, row: Mapping[str, Any]) -> list[dict[str, Any]]:
