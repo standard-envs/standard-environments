@@ -1,6 +1,7 @@
 """The STA-316 migration queues the families a benchmark's reader access opens or closes
 outside a run, so the drain rewrites the totals of every board counting them."""
 
+import ast
 import re
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
@@ -10,10 +11,15 @@ from uuid import uuid4
 
 from sqlalchemy.dialects import postgresql
 
+import ge_api
 from ge_api.services.task_access import public_benchmark
 from ge_core.ports.identity import ADMIN_ROLES
 
 MIGRATIONS = Path(__file__).parents[1] / "migrations/versions"
+
+#: The follow path: each of these can repoint benchmark members in its caller's
+#: transaction, which then holds the locks the repoint takes.
+FOLLOW_PATH = {"repoint_members", "_follow", "follow_pushed_version"}
 
 #: One `CREATE TRIGGER` of `queue_score_refresh()`: name, event, table, then its SQL,
 #: columns and optional flags, quotes doubled as SQL writes them.
@@ -160,17 +166,21 @@ async def test_a_repoint_moves_members_before_queued_scores_project() -> None:
         side_effect=[MagicMock(all=lambda: [moved]), [], []],
     )
     before_projection: list[str] = []
+    order: list[str] = []
 
     async def project(*_args, **_kwargs):
         """Record what the repoint executed before it projected."""
+        order.append("projection")
         before_projection.extend(str(c.args[0]) for c in session.execute.call_args_list)
         return set(), set()
 
+    marks = AsyncMock(side_effect=lambda *_: order.append("marks"))
+    campaigns = AsyncMock(side_effect=lambda *_: order.append("campaigns"))
     old, new = MagicMock(task_id=uuid4()), MagicMock(task_id=uuid4())
     with (
         patch("ge_api.services.score_projection.project_before_locks", project),
-        patch.object(custom_benchmarks, "_mark_member_boards_batch", AsyncMock()),
-        patch("ge_api.services.campaign_cells.follow_queued_jobs", AsyncMock()),
+        patch.object(custom_benchmarks, "_mark_member_boards_batch", marks),
+        patch("ge_api.services.campaign_cells.follow_queued_jobs", campaigns),
         patch("ge_api.services.campaign_cells.follow_new_versions", AsyncMock()),
         patch("ge_api.services.comparison_verdicts.follow_comparisons", AsyncMock()),
         patch("ge_api.services.live_changes.notify_comparison_definition", AsyncMock()),
@@ -178,6 +188,51 @@ async def test_a_repoint_moves_members_before_queued_scores_project() -> None:
         await custom_benchmarks.repoint_members(session, MagicMock(), old, new)
 
     assert any(s.startswith("UPDATE custom_benchmark_tasks") for s in before_projection)
+    assert order == ["projection", "marks", "campaigns"]
+
+
+def _callers() -> dict[str, set[tuple[str, str]]]:
+    """Each of `FOLLOW_PATH` to its (file, function) callers under ge_api. Only a file
+    whose text names one is parsed, which keeps this under a second."""
+    root = Path(ge_api.__file__).parent
+    named = re.compile(rf"\b({'|'.join(sorted(FOLLOW_PATH))})\b".encode())
+    found: dict[str, set[tuple[str, str]]] = {name: set() for name in FOLLOW_PATH}
+    for path in root.rglob("*.py"):
+        source = path.read_bytes()
+        if not named.search(source):
+            continue
+        for func in ast.walk(ast.parse(source)):
+            if not isinstance(func, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            for call in ast.walk(func):
+                if isinstance(call, ast.Call):
+                    called = getattr(call.func, "id", getattr(call.func, "attr", None))
+                    if called in FOLLOW_PATH:
+                        found[called].add((str(path.relative_to(root)), func.name))
+    return found
+
+
+def test_every_path_that_repoints_members_enters_a_sealed_boundary() -> None:
+    """A new caller of the follow path fails here until its lock order is checked."""
+    callers = _callers()
+
+    # Review finding (pin `save_private_version` and `apply_prepared_update` callers
+    # too) does not hold: STA-367 pins these three. Those two enter `repoint_members`,
+    # which projects before its own locks, and `lock_order.reach` raises for a caller
+    # that already began a later stage.
+    assert callers["repoint_members"] == {
+        ("services/private_versions.py", "_follow"),
+        ("services/fork_updates.py", "apply_prepared_update"),
+    }
+    assert callers["_follow"] == {
+        ("services/private_versions.py", "follow_pushed_version"),
+        ("services/private_versions.py", "save_private_version"),
+    }
+    assert callers["follow_pushed_version"] == {
+        ("routers/bundles.py", "ingest"),
+        ("services/repo_imports.py", "index_folder"),
+        ("services/upload_sessions.py", "_finalize"),
+    }
 
 
 def test_the_queue_function_records_the_drain_only_argument() -> None:
