@@ -3,19 +3,19 @@ import {spawn, spawnSync} from 'node:child_process';
 import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import test from 'node:test';
-import {NEW, OLD, THIRD, composed, script, vm, waitStdoutHook} from './release-helpers.ts';
+import {LIN, NEW, OLD, THIRD, composed, script, vm, waitStdoutHook} from './release-helpers.ts';
 
 test('first cutover skips Litestream lineage pruning when previous-lineage is empty',
   /** Verify prune_lineages preserves existing restore history until a non-empty previous-lineage exists. */
   t => {
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), undefined, 'legacy');
     t.after(zero.clean);
-    zero.seedLineage('lin-preexisting');
-    zero.nextLineage('lin-green');
+    zero.seedLineage(LIN.prev);
+    zero.nextLineage(LIN.green);
     const res = zero.run();
     assert.equal(res.status, 0, res.stderr);
-    assert.equal(zero.dataExists('litestream/lin-green'), true);
-    assert.equal(zero.dataExists('litestream/lin-preexisting'), true);
+    assert.equal(zero.dataExists(`litestream/${LIN.green}`), true);
+    assert.equal(zero.dataExists(`litestream/${LIN.prev}`), true);
   });
 
 test('nftables output chain restricts port 4848 redirect to local destinations',
@@ -275,14 +275,14 @@ test('a swap creating multiple new lineages marks active lineage unknown and ski
   t => {
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
     t.after(zero.clean);
-    zero.seedLineage('lin-prev');
-    zero.seedLineage('lin-active-blue', true);
-    zero.nextLineage('lin-new-1', 'lin-new-2');
+    zero.seedLineage(LIN.prev);
+    zero.seedLineage(LIN.active, true);
+    zero.nextLineage(LIN.green, LIN.blue);
     const res = zero.run();
     assert.equal(res.status, 0, res.stderr);
     assert.equal(readFileSync(join(zero.config, 'active-lineage'), 'utf8').trim(), 'unknown');
-    assert.equal(readFileSync(join(zero.config, 'previous-lineage'), 'utf8').trim(), 'lin-active-blue');
-    for (const lin of ['lin-prev', 'lin-active-blue', 'lin-new-1', 'lin-new-2']) {
+    assert.equal(readFileSync(join(zero.config, 'previous-lineage'), 'utf8').trim(), LIN.active);
+    for (const lin of [LIN.prev, LIN.active, LIN.green, LIN.blue]) {
       assert.equal(zero.dataExists(`litestream/${lin}`), true, `expected ${lin} to remain`);
     }
   });

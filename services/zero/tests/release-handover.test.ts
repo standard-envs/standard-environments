@@ -3,9 +3,9 @@ import {spawn, spawnSync} from 'node:child_process';
 import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import test from 'node:test';
+import test, {type TestContext} from 'node:test';
 import {parse as parseYaml} from 'yaml';
-import {NEW, OLD, REGISTRY, THIRD, composed, script, trySwapLock, vm, waitStdoutHook} from './release-helpers.ts';
+import {LIN, NEW, OLD, REGISTRY, THIRD, composed, script, trySwapLock, vm, waitStdoutHook} from './release-helpers.ts';
 
 test('compose.yaml resolves both blue and green services cleanly with distinct ports, healthchecks, and shared Litestream',
   /** Parse compose YAML anchors/merges via yaml and assert resolved slot service definitions. */
@@ -44,16 +44,16 @@ test('a healthy swap prunes old Litestream lineages, keeping active and just-ret
   t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
   t.after(zero.clean);
-  zero.seedLineage('lin-oldest');
-  zero.seedLineage('lin-prev');
-  zero.seedLineage('lin-active-blue', true);
-  zero.nextLineage('lin-new-green');
+  zero.seedLineage(LIN.oldest);
+  zero.seedLineage(LIN.prev);
+  zero.seedLineage(LIN.active, true);
+  zero.nextLineage(LIN.green);
   const result = zero.run();
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(zero.dataExists('litestream/lin-new-green'), true);
-  assert.equal(zero.dataExists('litestream/lin-active-blue'), true);
-  assert.equal(zero.dataExists('litestream/lin-prev'), false);
-  assert.equal(zero.dataExists('litestream/lin-oldest'), false);
+  assert.equal(zero.dataExists(`litestream/${LIN.green}`), true);
+  assert.equal(zero.dataExists(`litestream/${LIN.active}`), true);
+  assert.equal(zero.dataExists(`litestream/${LIN.prev}`), false);
+  assert.equal(zero.dataExists(`litestream/${LIN.oldest}`), false);
 });
 
 test('a failed Litestream lineage prune is logged and never fails the swap',
@@ -61,13 +61,13 @@ test('a failed Litestream lineage prune is logged and never fails the swap',
   t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
   t.after(() => {
-    zero.unlockLineage('lin-locked');
+    zero.unlockLineage(LIN.oldest);
     zero.clean();
   });
-  zero.seedLineage('lin-locked');
-  zero.lockLineage('lin-locked');
-  zero.seedLineage('lin-active-blue', true);
-  zero.nextLineage('lin-new-green');
+  zero.seedLineage(LIN.oldest);
+  zero.lockLineage(LIN.oldest);
+  zero.seedLineage(LIN.active, true);
+  zero.nextLineage(LIN.green);
   const result = zero.run();
   assert.equal(result.status, 0, result.stderr);
   assert.equal(zero.activeSlot(), 'green');
@@ -106,10 +106,10 @@ test('a failed standby does not delete a new lineage created by the running slot
   t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), NEW);
   t.after(zero.clean);
-  zero.seedLineage('lin-active-blue', true);
-  zero.nextLineage('lin-rotated-by-active');
+  zero.seedLineage(LIN.active, true);
+  zero.nextLineage(LIN.rotated);
   assert.equal(zero.run().status, 0);
-  assert.equal(zero.dataExists('litestream/lin-rotated-by-active'), true);
+  assert.equal(zero.dataExists(`litestream/${LIN.rotated}`), true);
 });
 
 test('a swap creating zero new lineages skips pruning rather than guessing',
@@ -117,11 +117,156 @@ test('a swap creating zero new lineages skips pruning rather than guessing',
   t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
   t.after(zero.clean);
-  zero.seedLineage('lin-prev');
-  zero.seedLineage('lin-active-blue', true);
+  zero.seedLineage(LIN.prev);
+  zero.seedLineage(LIN.active, true);
   assert.equal(zero.run().status, 0);
-  assert.equal(zero.dataExists('litestream/lin-prev'), true);
+  assert.equal(zero.dataExists(`litestream/${LIN.prev}`), true);
 });
+
+const OLDEST = '1796346813271';
+const SOURCE = '1796433806891';
+const BACKUP = '1796434255136';
+const RESTARTED = '1796434999999';
+
+/** zero-cache's message for the copy a standby restores from. */
+const restoring = (lineage: string) => `restoring replica from file:///data/litestream/${lineage} (ge_display_0_a@1F2/24B15FA0)`;
+
+/** zero-cache's message for the copy it writes. */
+const settingUp = (lineage: string) => `setting up backup to file:///data/litestream/${lineage}`;
+
+/** Which of the three copies are still on disk, oldest first. */
+const kept = (zero: ReturnType<typeof vm>) => [OLDEST, SOURCE, BACKUP]
+  .map(/** Whether its folder is there. */ id => zero.dataExists(`litestream/${id}`));
+
+/** A VM whose lineage files are lost, with one old copy; the next start adds the source and backup folders. */
+function twoNewFolders(t: {after: (clean: () => void) => void}) {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+  t.after(zero.clean);
+  zero.seedLineage(OLDEST);
+  writeFileSync(join(zero.config, 'active-lineage'), 'unknown\n');
+  zero.nextLineage(SOURCE, BACKUP);
+  return zero;
+}
+
+test('two new folders record the pair Zero logs and prune the rest',
+  /** Verify both names come from the standby's log, even when the state files read unknown. */
+  t => {
+    const zero = twoNewFolders(t);
+    zero.logMessages('zero-green', restoring(SOURCE), settingUp(BACKUP));
+    const result = zero.run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual([zero.lineage('active'), zero.lineage('previous')], [BACKUP, SOURCE]);
+    assert.deepEqual(kept(zero), [false, true, true]);
+    assert.equal(result.stderr.includes('prune skipped'), false);
+  });
+
+test('a restarted standby keeps the copy it first forked from',
+  /** Verify a copy the standby wrote itself is never taken as the rollback copy. */
+  t => {
+    const zero = twoNewFolders(t);
+    zero.nextLineage(SOURCE, BACKUP, RESTARTED);
+    zero.logMessages('zero-green', restoring(SOURCE), settingUp(BACKUP), restoring(BACKUP), settingUp(RESTARTED));
+    assert.equal(zero.run().status, 0);
+    assert.deepEqual([zero.lineage('active'), zero.lineage('previous')], [RESTARTED, SOURCE]);
+    assert.deepEqual(kept(zero), [false, true, false]);
+    assert.equal(zero.dataExists(`litestream/${RESTARTED}`), true);
+  });
+
+test('a logged backup with no folder is not replaced by another new folder',
+  /** Verify the folder count is not trusted when the log names a different backup. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    zero.seedLineage(OLDEST, true);
+    zero.nextLineage(BACKUP);
+    zero.logMessages('zero-green', settingUp(RESTARTED));
+    assert.equal(zero.run().status, 0);
+    assert.equal(zero.lineage('active'), 'unknown');
+  });
+
+/** A green VM whose swap crashed before retiring blue, with an extra copy a prune could delete. */
+function deferredPrune(t: TestContext) {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), undefined, 'green');
+  t.after(zero.clean);
+  writeFileSync(join(zero.config, '.env'), `GE_ZERO_BLUE_IMAGE=${OLD}\nGE_ZERO_GREEN_IMAGE=${NEW}\n`);
+  writeFileSync(join(zero.directory, 'containers', 'zero-green'), `${NEW}\n`);
+  for (const id of [OLDEST, SOURCE, BACKUP, RESTARTED]) zero.seedLineage(id);
+  writeFileSync(join(zero.config, 'previous-lineage'), `${SOURCE}\n`);
+  writeFileSync(join(zero.config, 'active-lineage'), `${BACKUP}\n`);
+  writeFileSync(join(zero.config, 'pending-retire'), `green|blue|${OLD}|${BACKUP}\n`);
+  return zero;
+}
+
+test('a deferred prune spares the copy a restarted Zero now writes',
+  /** Verify a later poll keeps a restarted Zero's new copy and still deletes older ones. */
+  t => {
+    const zero = deferredPrune(t);
+    zero.logMessages('zero-green', restoring(SOURCE), settingUp(BACKUP), settingUp(RESTARTED));
+    const result = zero.run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(zero.dataExists(`litestream/${RESTARTED}`), true);
+    assert.deepEqual(kept(zero), [false, true, true]);
+  });
+
+test('a deferred prune never deletes a copy later than the active one',
+  /** Verify a copy a restart wrote survives although the log no longer names it. */
+  t => {
+    const zero = deferredPrune(t);
+    const result = zero.run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(zero.dataExists(`litestream/${RESTARTED}`), true);
+    assert.deepEqual(kept(zero), [false, true, true]);
+  });
+
+test('a prune never deletes a folder whose name is not a number',
+  /** Verify a folder Zero did not name is left where it is. */
+  t => {
+    const zero = deferredPrune(t);
+    zero.seedLineage('1796000000001.bak');
+    const result = zero.run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual([OLDEST, '1796000000001.bak'].map(id => zero.dataExists(`litestream/${id}`)), [false, true]);
+  });
+
+test('a reworded log keeps the new-folder rule and says the prune is skipped',
+  /** Verify unreadable names leave unknown recorded, delete nothing, and say so. */
+  t => {
+    const zero = twoNewFolders(t);
+    zero.logMessages('zero-green', `backing up to file:///data/litestream/${BACKUP}`);
+    const result = zero.run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(zero.lineage('active'), 'unknown');
+    assert.equal(zero.dataExists(`litestream/${OLDEST}`), true);
+    assert.match(result.stderr, /zero-green log gave no usable backup or restore source lineage; litestream prune skipped this release/);
+  });
+
+test('a logged name with no folder is not recorded',
+  /** Verify a name is trusted only when its folder exists. */
+  t => {
+    const zero = twoNewFolders(t);
+    zero.logMessages('zero-green', restoring(SOURCE), settingUp('1796999999999'));
+    const result = zero.run();
+    assert.equal(zero.lineage('active'), 'unknown');
+    assert.equal(zero.dataExists(`litestream/${OLDEST}`), true);
+    assert.match(result.stderr, /zero-green log gave no usable backup lineage; litestream prune skipped this release/);
+  });
+
+test('crash recovery takes both lineage names from the standby log and prunes',
+  /** Verify the resumed handover names its copies like a normal swap. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    for (const id of [OLDEST, SOURCE, BACKUP]) zero.seedLineage(id);
+    mkdirSync(join(zero.directory, 'data', 'green'), {recursive: true});
+    writeFileSync(join(zero.directory, 'containers', 'zero-green'), `${NEW}\n`);
+    writeFileSync(join(zero.directory, 'images'), `${OLD}\n${NEW}\n`);
+    writeFileSync(join(zero.directory, 'nft-port'), '24848\n');
+    writeFileSync(join(zero.directory, 'nft-rule'), 'table inet ge_zero_redirect {\n  chain prerouting { tcp dport 4848 redirect to :24848 }\n}\n');
+    zero.logMessages('zero-green', restoring(SOURCE), settingUp(BACKUP));
+    assert.equal(zero.run().status, 0);
+    assert.deepEqual([zero.lineage('active'), zero.lineage('previous')], [BACKUP, SOURCE]);
+    assert.deepEqual(kept(zero), [false, true, true]);
+  });
 
 test('a failed lineage-marker write does not leave active-slot or .env pointing at the torn-down standby',
   /** Verify active-slot and .env remain unchanged if lineage persistence fails. */
@@ -129,7 +274,7 @@ test('a failed lineage-marker write does not leave active-slot or .env pointing 
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
     t.after(zero.clean);
     mkdirSync(join(zero.config, 'active-lineage.new'));
-    zero.nextLineage('lin-new-green');
+    zero.nextLineage(LIN.green);
     assert.equal(zero.run().status, 0);
     assert.equal(zero.activeSlot(), 'blue');
     assert.equal(zero.activeImage(), OLD);
@@ -335,8 +480,8 @@ test('crash recovery marks active-lineage unknown when prior backup lineage is i
   t => {
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
     t.after(zero.clean);
-    zero.seedLineage('lin-active-blue', true);
-    zero.seedLineage('lin-new-green');
+    zero.seedLineage(LIN.active, true);
+    zero.seedLineage(LIN.green);
     mkdirSync(join(zero.directory, 'data', 'green'), {recursive: true});
     writeFileSync(join(zero.directory, 'containers', 'zero-green'), `${NEW}\n`);
     writeFileSync(join(zero.directory, 'images'), `${OLD}\n${NEW}\n`);
@@ -353,11 +498,11 @@ test('unknown active-lineage prevents pruning of prior slot backups on the next 
     t.after(zero.clean);
     writeFileSync(join(zero.config, '.env'), `GE_ZERO_BLUE_IMAGE=${OLD}\nGE_ZERO_GREEN_IMAGE=${NEW}\n`);
     writeFileSync(join(zero.config, 'active-lineage'), 'unknown\n');
-    zero.seedLineage('lin-new-green');
-    zero.nextLineage('lin-new-blue');
+    zero.seedLineage(LIN.green);
+    zero.nextLineage(LIN.blue);
     assert.equal(zero.run().status, 0);
-    assert.equal(zero.dataExists('litestream/lin-new-green'), true);
-    assert.equal(zero.dataExists('litestream/lin-new-blue'), true);
+    assert.equal(zero.dataExists(`litestream/${LIN.green}`), true);
+    assert.equal(zero.dataExists(`litestream/${LIN.blue}`), true);
   });
 
 test('crash recovery rejects an unhealthy standby, restores redirect, and keeps active serving',
@@ -387,9 +532,9 @@ test('prune_lineages skips directory-fd pruning if litestream becomes a symlink'
     const outside = join(zero.directory, 'outside-target');
     mkdirSync(outside);
     writeFileSync(join(outside, 'keep.txt'), 'safe');
-    zero.seedLineage('lin-oldest');
-    zero.seedLineage('lin-active-blue', true);
-    zero.nextLineage('lin-new-green');
+    zero.seedLineage(LIN.oldest);
+    zero.seedLineage(LIN.active, true);
+    zero.nextLineage(LIN.green);
     writeFileSync(join(zero.directory, 'symlink-litestream-on-stop'), outside);
     const res = zero.run();
     assert.equal(res.status, 0);
@@ -402,7 +547,7 @@ test('ambiguous zero-lineage swap records unknown active-lineage so next swap pr
   t => {
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
     t.after(zero.clean);
-    zero.seedLineage('lin-active-blue', true);
+    zero.seedLineage(LIN.active, true);
     assert.equal(zero.run().status, 0);
     assert.equal(readFileSync(join(zero.config, 'active-lineage'), 'utf8').trim(), 'unknown');
   });
@@ -427,7 +572,7 @@ test('redirect rollback failure keeps the serving standby alive instead of causi
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
     t.after(zero.clean);
     mkdirSync(join(zero.config, 'active-lineage.new'));
-    zero.nextLineage('lin-new-green');
+    zero.nextLineage(LIN.green);
     zero.failNftPort('14848');
     const res = zero.run();
     assert.equal(res.status, 0);
@@ -491,17 +636,17 @@ test('partial state-commit rename failure after .env move restores prior .env, a
   t => {
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
     t.after(zero.clean);
-    zero.seedLineage('lin-prev');
-    writeFileSync(join(zero.config, 'previous-lineage'), 'lin-prev\n');
-    zero.seedLineage('lin-active-blue', true);
-    zero.nextLineage('lin-new-green');
+    zero.seedLineage(LIN.prev);
+    writeFileSync(join(zero.config, 'previous-lineage'), `${LIN.prev}\n`);
+    zero.seedLineage(LIN.active, true);
+    zero.nextLineage(LIN.green);
     zero.failMv('active-slot');
     assert.equal(zero.run().status, 0);
     assert.equal(zero.activeSlot(), 'blue');
     assert.equal(zero.activeImage(), OLD);
     assert.match(zero.env(), new RegExp(`GE_ZERO_BLUE_IMAGE=${OLD}\nGE_ZERO_GREEN_IMAGE=${OLD}`));
-    assert.equal(readFileSync(join(zero.config, 'previous-lineage'), 'utf8').trim(), 'lin-prev');
-    assert.equal(readFileSync(join(zero.config, 'active-lineage'), 'utf8').trim(), 'lin-active-blue');
+    assert.equal(readFileSync(join(zero.config, 'previous-lineage'), 'utf8').trim(), LIN.prev);
+    assert.equal(readFileSync(join(zero.config, 'active-lineage'), 'utf8').trim(), LIN.active);
     assert.equal(existsSync(join(zero.config, 'pending-retire')), false);
     assert.equal(zero.nftPort(), '14848');
     assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});

@@ -1,0 +1,12 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-403-zero-litestream-prune"
+  at: "2026-12-05T01:53:56.594592Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because zero-display-sync.md's release-swap pruning text changed. Searched both for litestream, lineage, prune, ge-zero-release and release swap: nothing about Zero's backups. The rest of each note was not read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-403-zero-litestream-prune"
+  at: "2026-12-05T01:53:56.594592Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because zero-display-sync.md's release-swap pruning text changed. Searched both for litestream, lineage, prune, ge-zero-release and release swap: nothing about Zero's backups. The rest of each note was not read."

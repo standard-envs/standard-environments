@@ -7,6 +7,9 @@ export const REGISTRY = 'us-east1-docker.pkg.dev/general-envs-poc-20260824/ge';
 export const OLD = `${REGISTRY}/zero@sha256:${'a'.repeat(64)}`;
 export const NEW = `${REGISTRY}/zero@sha256:${'b'.repeat(64)}`;
 export const THIRD = `${REGISTRY}/zero@sha256:${'c'.repeat(64)}`;
+/** Lineage folder names shaped as Zero writes them (a millisecond each), oldest first. */
+export const LIN = {oldest: '1796000000001', prev: '1796000000002', active: '1796000000003', rotated: '1796000000004',
+  green: '1796000000005', blue: '1796000000006'} as const;
 export const script = new URL('../../../infra/zero/ge-zero-release.sh', import.meta.url).pathname;
 
 type Slot = 'blue' | 'green' | 'legacy';
@@ -78,6 +81,7 @@ case "$verb" in
     fi
     exit 0 ;;
   logs)
+    [ -f "$TEST_STATE/log-$service" ] && { cat "$TEST_STATE/log-$service"; exit 0; }
     [ -f "$containers/$service" ] && echo "zero log of $(cat "$containers/$service")" || echo "zero log of $service (not started)"
     exit 0 ;;
   stop|rm)
@@ -274,6 +278,11 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
       writeFileSync(join(dataDir, 'litestream', name, 'snapshot.ltx'), 'ltx');
       if (active) writeFileSync(join(config, 'active-lineage'), `${name}\n`);
     },
+    /** Give a service's compose log these messages, shaped as zero-cache writes them. */
+    logMessages: (service: string, ...messages: string[]) => writeFileSync(join(directory, `log-${service}`), messages
+      .map(/** One compose log line. */ message => `${service}-1  | {"level":"INFO","worker":"change-streamer","message":"${message}"}\n`).join('')),
+    /** Return a recorded lineage state file, trimmed. */
+    lineage: (name: 'active' | 'previous') => readFileSync(join(config, `${name}-lineage`), 'utf8').trim(),
     /** Configure the docker stub to create new lineage dir(s) on the next up. */
     nextLineage: (...names: string[]) => writeFileSync(join(directory, 'next-lineage'), `${names.join('\n')}\n`),
     /** Configure the docker stub to fail ps enumeration on a service container. */
