@@ -12,25 +12,33 @@ import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = REPO_ROOT / "services" / "gateway-runtime"
 DOCKERFILE = REPO_ROOT / "images" / "gateway-runtime" / "Dockerfile"
 DEFAULT_REGISTRY = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge"
 #: The image's own build files; the packages it installs come from the lockfile export.
 IMAGE_DIR = "images/gateway-runtime"
+#: The workspace packages the image installs as wheels, by path from the repo root.
+WHEEL_PACKAGES = ("services/gateway-runtime", "packages/ge-cloud-run-identity")
 
 
 def _git(*args: str) -> str:
+    """Run git and return its stripped stdout."""
     return subprocess.run(
         ["git", *args], check=True, capture_output=True, text=True
     ).stdout.strip()
 
 
-def _require_clean_checkout(allow_dirty: bool) -> None:
-    if not allow_dirty and _git("-C", str(REPO_ROOT), "status", "--porcelain"):
+def _require_clean_checkout(allow_dirty: bool, push: bool) -> None:
+    """Refuse a dirty checkout unless `--allow-dirty` keeps it local (`--no-push`):
+    the tag and `GE_SOURCE_COMMIT` label would name a commit it was not built from."""
+    if not _git("-C", str(REPO_ROOT), "status", "--porcelain"):
+        return
+    if not allow_dirty:
         raise SystemExit(
             "refusing to build from a dirty checkout; commit first or pass "
-            "--allow-dirty"
+            "--allow-dirty with --no-push"
         )
+    if push:
+        raise SystemExit("a dirty build stays local: pass --no-push with --allow-dirty")
 
 
 def _export(*flags: str) -> str:
@@ -77,44 +85,42 @@ def workspace_sources(export: str) -> list[str]:
     ]
 
 
-def source_digest() -> str:
-    """SHA-256 of every tracked file the image is built from, plus its requirements;
-    `infra/litellm/gcp/variables.tf` records it beside the pinned image."""
-    sources = [*workspace_sources(_export()), IMAGE_DIR]
+def _snapshot(export: str) -> dict[str, bytes]:
+    """The tracked files the image is built from, read once so a build and its digest
+    agree: the export's workspace packages and the image's own files."""
+    sources = [*workspace_sources(export), IMAGE_DIR]
     # Review 2026-11-10: `ls-files` quotes unusual names, but these paths hold none,
     # and a tracked file deleted locally makes the pin test fail, as it should.
-    files = _git("-C", str(REPO_ROOT), "ls-files", "--", *sources).splitlines()
+    names = _git("-C", str(REPO_ROOT), "ls-files", "--", *sources).splitlines()
+    return {name: (REPO_ROOT / name).read_bytes() for name in sorted(names)}
+
+
+def _digest(files: dict[str, bytes], requirements: str) -> str:
+    """SHA-256 of *files* and the exported *requirements*."""
     digest = hashlib.sha256()
-    for path in sorted(files):
-        digest.update(path.encode() + b"\0" + (REPO_ROOT / path).read_bytes() + b"\0")
-    digest.update(_requirements().encode())
+    for path, content in files.items():
+        digest.update(path.encode() + b"\0" + content + b"\0")
+    digest.update(requirements.encode())
     return digest.hexdigest()
 
 
-def _stage(context: Path) -> tuple[str, str]:
-    """Stage both wheels and the requirements in *context*; return the wheel names."""
+def source_digest() -> str:
+    """SHA-256 of every tracked file the image is built from, plus its requirements;
+    `infra/litellm/gcp/variables.tf` records it beside the pinned image."""
+    return _digest(_snapshot(_export()), _requirements())
+
+
+def _stage(context: Path, source: Path, requirements: str) -> tuple[str, str]:
+    """Build both wheels from the snapshot in *source*, and stage them and the
+    requirements in *context*; return the wheel names."""
     stage = context / "stage"
     stage.mkdir()
-    subprocess.run(
-        ["uv", "build", "--quiet", "--wheel", "--out-dir", str(stage)],
-        cwd=PACKAGE,
-        check=True,
-    )
-    subprocess.run(
-        [
-            "uv",
-            "build",
-            "--quiet",
-            "--wheel",
-            "--package",
-            "ge-cloud-run-identity",
-            "--out-dir",
-            str(stage),
-        ],
-        cwd=REPO_ROOT,
-        check=True,
-    )
-    requirements = _requirements()
+    for package in WHEEL_PACKAGES:
+        subprocess.run(
+            ["uv", "build", "--quiet", "--wheel", "--out-dir", str(stage)],
+            cwd=source / package,
+            check=True,
+        )
     (stage / "requirements.txt").write_text(requirements)
     wheels = list(stage.glob("ge_gateway_runtime-*.whl"))
     if len(wheels) != 1:
@@ -126,6 +132,7 @@ def _stage(context: Path) -> tuple[str, str]:
 
 
 def _pushed_ref(metadata: Path, tag: str) -> str:
+    """The digest reference of the image buildx just pushed."""
     digest = json.loads(metadata.read_text())["containerimage.digest"]
     return f"{tag.rsplit(':', 1)[0]}@{digest}"
 
@@ -147,11 +154,21 @@ def main(argv: list[str] | None = None) -> int:
     if args.print_only:
         print(json.dumps({"tag": tag, "dockerfile": str(DOCKERFILE)}, indent=2))
         return 0
-    _require_clean_checkout(args.allow_dirty)
+    _require_clean_checkout(args.allow_dirty, not args.no_push)
 
+    files = _snapshot(_export())
+    requirements = _requirements()
+    digest = _digest(files, requirements)
     with tempfile.TemporaryDirectory(prefix="gateway-runtime-") as tmp:
-        context = Path(tmp)
-        wheel, identity_wheel = _stage(context)
+        # The build reads only these copies, so an edit mid-build cannot reach the
+        # image, and the digest printed below names exactly what was built.
+        source = Path(tmp) / "source"
+        for name, content in files.items():
+            (source / name).parent.mkdir(parents=True, exist_ok=True)
+            (source / name).write_bytes(content)
+        context = Path(tmp) / "context"
+        context.mkdir()
+        wheel, identity_wheel = _stage(context, source, requirements)
         metadata = context / "metadata.json"
         command = [
             "docker",
@@ -162,7 +179,7 @@ def main(argv: list[str] | None = None) -> int:
             "--tag",
             tag,
             "--file",
-            str(DOCKERFILE),
+            str(source / IMAGE_DIR / "Dockerfile"),
             "--build-arg",
             f"GE_GATEWAY_RUNTIME_WHEEL={wheel}",
             "--build-arg",
@@ -183,7 +200,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"loaded {tag}")
         else:
             print(f"pushed {_pushed_ref(metadata, tag)}")
-        print(f"facade source sha256:{source_digest()}")
+        print(f"facade source sha256:{digest}")
     return 0
 
 
