@@ -23,6 +23,7 @@ from ge_api.db.tables import (
     UploadSessionFile,
 )
 from ge_api.services import upload_sessions
+from ge_api.services.trace_upload_finalize import iter_bounded_utf8_lines
 from ge_api.services.upload_sessions import UploadRefused, finalize
 from ge_core.layer_manifest import digest_bytes
 from ge_core.ports.identity import Principal, Role
@@ -260,6 +261,25 @@ def test_iter_bounded_utf8_lines_enforces_exact_max_byte_limit() -> None:
     assert len(over_multibyte) > MAX_CODEX_META_LINE_BYTES
     with pytest.raises(TraceLayoutError, match="limit"):
         list(upload_sessions._iter_bounded_utf8_lines(io.BytesIO(over_multibyte)))
+
+
+def test_iter_bounded_utf8_lines_rejects_first_line_one_byte_over_max_bytes() -> None:
+    """First-line readers reject a single line of N+1 bytes when `max_bytes=N`."""
+    declared = 32
+    over_line = b"a" * declared + b"\n"
+    assert len(over_line) == declared + 1
+    with pytest.raises(TraceLayoutError, match="declared file size"):
+        next(iter_bounded_utf8_lines(io.BytesIO(over_line), max_bytes=declared))
+
+
+def test_iter_bounded_utf8_lines_accepts_first_line_at_exact_max_bytes() -> None:
+    """First-line readers yield a single line of exactly N bytes when `max_bytes=N`."""
+    declared = 32
+    exact_line = b"a" * (declared - 1) + b"\n"
+    assert len(exact_line) == declared
+    assert next(
+        iter_bounded_utf8_lines(io.BytesIO(exact_line), max_bytes=declared)
+    ) == exact_line.decode("utf-8")
 
 
 async def test_finalize_trace_group_notifies_live_folder_before_commit() -> None:
