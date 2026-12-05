@@ -818,6 +818,9 @@ class Gh:
         """One pull request as REST shows it, from the facts `_pull` reads; None when it or its repository does not
         exist. A key only a pushed commit gives is left out while the world holds no such commit."""
         row = self._pulls.get((repo, number))
+        # Review (pre-push, 2026-12-05), not changed: a repository outside `self._repos` is a 404 here, as the
+        # graph's `_repo` answers it, since a repository's ids come from its place in that list. Only a test's
+        # `open_pull` can hold a pull request there.
         if row is None or repo not in self._repos:
             return None
         api, site = f"https://api.github.com/repos/{repo}", f"https://github.com/{repo}/pull/{number}"

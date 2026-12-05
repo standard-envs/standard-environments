@@ -283,6 +283,8 @@ class GithubRest:
         mint, pull = MINT.fullmatch(call.path), PULL.fullmatch(call.path)
         if call.method == "POST" and mint:
             return self._mint(path_number(mint.group(1)), bearer if scheme == "Bearer" else "", call.json())
+        # Review (pre-push, 2026-12-05), not changed: a diff or patch read logs `unknown_route` with its verb and
+        # path, and any other GET of that path logs `pull`, so the log tells it from a mistyped path.
         if call.method == "GET" and pull and not TEXT_MEDIA.search(call.headers.get("accept", "")):
             return {"call": "pull"}, self._read_pull(pull.group(1), path_number(pull.group(2)), bearer)
         if call.method == "GET" and call.path in ("/search/issues", "/api/v3/search/issues"):
@@ -405,6 +407,8 @@ class GithubRest:
         reaches, token = self._reaches(bearer, repo), self._tokens.get(bearer)
         if reaches is None:
             return Answer(401, BAD_CREDENTIALS)
+        # Review (pre-push, 2026-12-05), not changed: a refused read still refreshes. A refresh dates a push by
+        # when it first sees the new tip, so an earlier one only dates it nearer the push, and tells the caller nothing.
         self._gh.refresh()
         found = self._gh.rest_pull(repo, number) if reaches else None
         if found is None:

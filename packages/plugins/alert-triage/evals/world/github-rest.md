@@ -46,6 +46,7 @@ A `/search/issues` item's `user` is the same REST account as the pull request re
 - `head.repo` and `base.repo` are one repository. Its `id` is its place among the installations' repositories (`R_eval<n>`). It is private and no fork, with an empty description and homepage, no language, and every count and its size 0, except `open_issues_count`, which counts its open pull requests as GitHub counts them among issues. `has_projects` and `allow_forking` are true, as recorded.
 - The repository's `created_at` is its earliest pull request's `created`, and `pushed_at` and `updated_at` are the last push any of its pull requests saw (orchestrator ruling, 2026-12-05). A repository always predates its first pull request, so no pull request contradicts these.
 - An App token's 200 on `/` is inferred from the no-credential answer, not recorded.
+- An App token's `/rate_limit` is the sign-in's 15 resources, also not recorded.
 
 ## State the fake must keep
 - App installation `169715718` (recorded; any id works if the credential JSON agrees) that issues tokens only for repositories it is installed on and answers 201 with `token`, `expires_at`, `permissions`, `repository_selection`, `repositories`.
