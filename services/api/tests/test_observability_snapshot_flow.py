@@ -281,7 +281,8 @@ async def test_a_lineage_past_the_entry_limit_is_refused_before_the_next_page(
         observability, "read_run_group", AsyncMock(return_value=_Group(name="g"))
     )
     task_id = uuid4()
-    rows = [_attempt(uuid4(), task_id), _attempt(uuid4(), task_id)]
+    job_ids = [uuid4(), uuid4()]
+    rows = [_attempt(job_id, task_id) for job_id in job_ids]
     history = AsyncMock(return_value=(rows, 2, None if not refused else "more"))
     monkeypatch.setattr(
         observability, "list_run_group_attempt_execution_history", history
@@ -295,7 +296,8 @@ async def test_a_lineage_past_the_entry_limit_is_refused_before_the_next_page(
         assert (over.value.status_code, over.value.detail) == (413, TOO_BIG)
         assert history.await_count == 1
     else:
-        assert (await _resolve(session, "run_group", uuid4()))[1] != []
+        kept = (await _resolve(session, "run_group", uuid4()))[1]
+        assert [row["job_id"] for row in kept] == [str(j) for j in job_ids]
 
 
 @pytest.mark.parametrize("fails", ["group", "history"])
@@ -418,7 +420,7 @@ def test_a_job_read_names_its_trials_failure_and_regrade() -> None:
     assert read["source_agent_job_id"] is None
 
 
-def test_a_regrade_whose_root_walk_was_refused_names_its_source_but_no_root() -> None:
+def test_a_regrade_absent_from_the_graded_map_names_its_source_but_no_root() -> None:
     """With no root found the job still names its source trial, and never a root."""
     source = uuid4()
     job = _job(retry_of_trial_id=source)
@@ -636,7 +638,10 @@ async def test_a_snapshot_carries_its_six_parts_for_the_resolved_trials(
     assert (projected["model_name"], projected["reward"]) == ("gpt-6", 1.0)
     assert [c["criterion_id"] for c in projected["criterion_results"]] == ["c1"]
     assert projected["judge"] == {"backend": "rewardkit", "model": "m", "effort": None}
-    assert projected["leaderboard_unrecorded"] is not None
+    assert projected["leaderboard_unrecorded"] == {
+        "reason": "no_model_info",
+        "text": "Harbor recorded no model information.",
+    }
     assert snapshot["jobs"][str(world["job"].job_id)]["graded_trial_of"] == str(
         world["root"]
     )
@@ -655,6 +660,9 @@ async def test_a_jobs_copied_gateway_usage_stays_only_on_its_sole_trial(
     monkeypatch: pytest.MonkeyPatch, job_trials: int | None, kept: bool
 ) -> None:
     """A job-wide usage total is a trial's own only when it was the job's sole trial."""
+    # Review note: test_observability_snapshot.py hands `_project_trial` its count and
+    # job. This pins where `indexed_snapshot` gets them; mutants on that wiring
+    # (missing-count default, dropped GROUP BY, job not passed) passed that file.
     seen: list[tuple[str, str]] = []
     session, world = await _snapshot_world(
         monkeypatch,
@@ -694,6 +702,8 @@ async def test_a_snapshot_refused_at_admission_resolves_no_target(
 ) -> None:
     """A request the admission gate refuses ends there, whatever the target holds."""
     session, _ = await _snapshot_world(monkeypatch, [])
+    resolve = AsyncMock()
+    monkeypatch.setattr(observability, "_resolve_target", resolve)
     monkeypatch.setattr(
         observability,
         "_admit_snapshot",
@@ -704,6 +714,7 @@ async def test_a_snapshot_refused_at_admission_resolves_no_target(
         await observability.indexed_snapshot(session, OWNER, "run_group", uuid4())
 
     assert (refused.value.status_code, refused.value.detail) == (413, TOO_BIG)
+    resolve.assert_not_awaited()
 
 
 async def test_a_payload_past_the_byte_limit_is_refused(
