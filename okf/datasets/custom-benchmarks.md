@@ -34,6 +34,9 @@ sources:
   - "services/api/src/ge_api/services/leaderboard_settings.py"
   - "services/api/src/ge_api/services/leaderboard_groups.py"
   - "services/api/src/ge_api/services/leaderboard_model_groups.py"
+  - "services/api/tests/test_leaderboard_scoring_decisions.py"
+  - "services/api/tests/test_leaderboard_sources_decisions.py"
+  - "services/api/tests/test_leaderboard_usage_decisions.py"
   - "services/api/tests/test_leaderboard_settings_decisions.py"
   - "services/api/tests/test_leaderboard_group_decisions.py"
   - "services/api/tests/test_leaderboard_model_group_decisions.py"
@@ -1676,6 +1679,9 @@ judge settings. Public benchmark pages are unchanged. See
 [Task QA](../architectures/task-qa.md) for authorization and refusal rules.
 
 ## Overall leaderboard
+
+Database-free decision tests cover competition rank ties, pass@k eligibility, per-task
+usage means, and first-version selection for an any-version task family.
 
 Private list/detail reads, leaderboard pages and saved group summaries use the
 [shared browser benchmark read client](../architectures/run-outcome-classification.md#browser-benchmark-reads).
