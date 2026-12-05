@@ -19,6 +19,7 @@ sources:
   - resource: "infra/control-plane/dev/plugin_run.tf"
   - resource: "infra/control-plane/dev/plugin_trigger.tf"
   - resource: "infra/control-plane/dev/alert_triage.tf"
+  - resource: "infra/control-plane/dev/cas_bucket.tf"
   - resource: ".github/workflows/migrate-database.yml"
   - resource: "infra/control-plane/scripts/migrate_ge_database.sh"
   - resource: "okf/runbooks/cloud-sql-database-cutover.md"
@@ -251,6 +252,17 @@ VM in its own VPC, reached through IAP, with its `temporal` and
 `temporal_visibility` databases on `ge-dev-pg` under an IAM user that cannot
 connect to `ge` ([runbook](../runbooks/temporal-server.md)).
 
+
+## Shared CAS bucket (2026-12-05)
+
+`cas_bucket.tf` imports the pre-existing `${var.project_id}-cas` bucket under Terraform
+management with `prevent_destroy = true`, preserving its live settings (`US-EAST1`,
+`STANDARD`, uniform bucket-level access, enforced public access prevention, versioning
+enabled, 7-day soft delete, no lifecycle rules, and labels `data_class=cas`,
+`environment=poc`, `system=general-environments`). It adds a single CORS rule allowing
+`PUT` from `https://${var.public_web_host}` only (derived from `var.public_web_host`, no
+wildcard), response headers `Content-Type` and `x-goog-content-length-range`, and
+`max_age_seconds = 3600`, so browser trace uploads can `PUT` directly to signed GCS URLs.
 
 ## Billing export dataset (2026-10-04)
 

@@ -213,7 +213,7 @@ an object, that set let a `put_*` skip the upload and acknowledge an object that
 gone. A client's own upload lands in staging before any content address: `upload_url(name)`
 signs a V4 PUT of `staging/uploads/<name>` (header
 `x-goog-content-length-range: <size>,<size>`, at most 15 minutes; a PUT because storage
-ignores that header on a resumable session's start), so the client never writes a digest key it could poison nor more bytes than it listed; a local store signs nothing (None) and the API takes the bytes itself through
+ignores that header on a resumable session's start), so the client never writes a digest key it could poison nor more bytes than it listed; `infra/control-plane/dev/cas_bucket.tf` imports the `${var.project_id}-cas` bucket with `prevent_destroy = true` and configures CORS (`PUT` from `https://${var.public_web_host}`, `Content-Type` and `x-goog-content-length-range`, `max_age_seconds = 3600`) so browser uploads can PUT directly to signed GCS URLs. A local store signs nothing (None) and the API takes the bytes itself through
 `put_staged`, which writes `tmp/upload-<name>` (GCS: deletes any earlier copy, then writes
 create-only). The client can write its staging object again for as long as its signed URL
 lasts, so a staged read is of one version: `open_staged` returns the
