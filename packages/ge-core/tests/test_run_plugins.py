@@ -13,8 +13,10 @@ import pytest
 from ge_core import runner_contract
 from ge_core.run_plugins import (
     DEFAULT_ROLE,
+    SHARED_FOLDER,
     PluginManifestError,
     load_plugins,
+    parse_skill_manifest,
     plugin,
     plugins_root,
     published_skill_files,
@@ -81,7 +83,11 @@ def test_the_shipped_run_analysis_manifest_loads() -> None:
     assert found.targets == ("round", "run_group", "jobs", "comparison")
     assert found.skill.name == "analyze-runs"
     assert found.skill_entry.name == "SKILL.md" and found.skill_entry.is_file()
-    assert [path.name for path in found.skill_folders] == ["scripts", "config"]
+    assert [path.name for path in found.skill_folders] == [
+        "scripts",
+        "config",
+        "failure-analysis",
+    ]
     assert "SUMMARY.md" in found.report.files
     assert ".tar.gz" in found.omit_suffixes
 
@@ -310,6 +316,7 @@ async def test_the_runner_rebuilds_the_packed_skill_folder(tmp_path: Path) -> No
     # A copy, so the compiled folder this test plants never lands in the checkout.
     copied = tmp_path / "plugins"
     shutil.copytree(REPO_PLUGINS / "run-analysis", copied / "run-analysis")
+    shutil.copytree(REPO_PLUGINS / SHARED_FOLDER, copied / SHARED_FOLDER)
     found = plugin("run-analysis", copied)
     (found.folder / "src" / "scripts" / "__pycache__").mkdir(exist_ok=True)
     reference = await publish_skill(found, store)
@@ -325,6 +332,7 @@ async def test_the_runner_rebuilds_the_packed_skill_folder(tmp_path: Path) -> No
         "VERSION",
         "scripts/ra_plan.py",
         "config/fetch-rules.toml",
+        "failure-analysis/METHOD.md",
     } <= files
     assert not any("__pycache__" in name or name.endswith(".pyc") for name in files)
     assert (folder / "VERSION").read_text() == f"{found.version}\n"
@@ -468,6 +476,103 @@ def test_editable_declarations_cannot_name_code_or_unshipped_files(tmp_path, pat
     )
     with pytest.raises(PluginManifestError):
         load_plugins(tmp_path)
+
+
+def _with_shared(root: Path, skill_lines: str, component: str = "method") -> Path:
+    """A plugin whose `[skill]` adds *skill_lines*, beside a shared component folder
+    holding `METHOD.md`."""
+    shared = root / "shared" / component
+    shared.mkdir(parents=True)
+    (shared / "METHOD.md").write_text("# Method\n")
+    folder = _write_plugin(root, "sharer")
+    manifest = folder / "plugin.toml"
+    manifest.write_text(
+        manifest.read_text().replace("[skill]\n", f"[skill]\n{skill_lines}")
+    )
+    return folder
+
+
+def test_a_shared_component_bakes_beside_the_skill_entry(tmp_path: Path) -> None:
+    """A component under the plugins root's `shared/` is baked at its own name."""
+    from ge_core.run_plugins import copy_skill
+
+    _with_shared(tmp_path, 'shared = ["method"]\n')
+    found = plugin("sharer", tmp_path)
+    copy_skill(found, tmp_path / "laid")
+
+    assert (tmp_path / "laid" / "method" / "METHOD.md").read_text() == "# Method\n"
+    assert "method/METHOD.md" in published_skill_files(found)
+    assert [path.name for path in found.skill_folders] == ["scripts", "method"]
+
+
+def test_the_shared_folder_is_never_loaded_as_a_plugin(tmp_path: Path) -> None:
+    """`shared/` has no manifest, so the plugins root still lists only plugins."""
+    _with_shared(tmp_path, 'shared = ["method"]\n')
+    assert [found.name for found in load_plugins(tmp_path)] == ["sharer"]
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        'shared = ["missing"]\n',
+        'shared = ["../method"]\n',
+        'shared = ["scripts"]\n',
+    ],
+    ids=["unknown component", "a path, not a name", "a name an include bakes"],
+)
+def test_a_shared_component_must_be_a_distinct_existing_name(
+    tmp_path: Path, lines: str
+) -> None:
+    """Only a name under `shared/` is accepted, and it may not collide at bake."""
+    (tmp_path / "shared" / "scripts").mkdir(parents=True)
+    _with_shared(tmp_path, lines)
+    with pytest.raises(PluginManifestError):
+        load_plugins(tmp_path)
+
+
+def test_a_shared_file_may_be_declared_editable(tmp_path: Path) -> None:
+    """Task QA may propose an edit to a shared component's prose."""
+    _with_shared(tmp_path, 'shared = ["method"]\neditable = ["method/METHOD.md"]\n')
+    assert plugin("sharer", tmp_path).skill.editable == ("method/METHOD.md",)
+
+
+@pytest.mark.parametrize(
+    ("entry", "include"),
+    [
+        ("src/skills/go/SKILL.md", "../../internal-docs"),
+        ("src/skills/go/SKILL.md", "src/../../docs"),
+        ("../other/SKILL.md", "src/scripts"),
+    ],
+)
+def test_a_repository_manifest_cannot_bake_files_outside_its_plugin(
+    entry: str, include: str
+) -> None:
+    """Prompts normalizes manifest paths against the tree, so an entry or include
+    that climbs out would list another folder's files; only `shared` reaches beside."""
+    text = (
+        f'version = "1.0.0"\n[skill]\nname = "go"\nentry = "{entry}"\n'
+        f'include = ["{include}"]\n'
+    )
+    assert parse_skill_manifest(text) is None
+
+
+def test_a_link_in_a_shared_component_is_refused(tmp_path: Path) -> None:
+    """A link could bake a file outside the component, as it could from an include."""
+    _with_shared(tmp_path, 'shared = ["method"]\n')
+    (tmp_path / "shared" / "method" / "out.md").symlink_to(tmp_path / "secret.md")
+    with pytest.raises(PluginManifestError, match="link"):
+        published_skill_files(plugin("sharer", tmp_path))
+
+
+def test_a_linked_shared_root_is_refused(tmp_path: Path) -> None:
+    """A `shared/` that links outside the plugins root would bake that folder's files,
+    so its components are checked against the real plugins root, not the link target."""
+    root = tmp_path / "plugins"
+    _with_shared(root, 'shared = ["method"]\n')
+    (root / "shared").rename(tmp_path / "outside")
+    (root / "shared").symlink_to(tmp_path / "outside")
+    with pytest.raises(PluginManifestError, match="outside the plugin folder"):
+        plugin("sharer", root)
 
 
 def test_the_shipped_rules_leave_lz4_with_the_archives() -> None:

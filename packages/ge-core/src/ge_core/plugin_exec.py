@@ -1198,9 +1198,32 @@ def copy_check_report(
             raise ReportWithheld("report changed during trusted copy")
 
 
+async def _revised_prose(
+    storage: ObjectStorage, skill: tuple[str, str], found: Plugin, fresh: Path
+) -> None:
+    """Lay the run's stored copies of the editable prose over *fresh*: a Prompts
+    revision changes only those, so the check reads what the agent ran, code as is."""
+    editable = {f"{skill[1]}/{path}" for path in found.skill.editable}
+    if not editable:
+        return
+    staging = Path(tempfile.mkdtemp(prefix="ge-plugin-revision-", dir=fresh.parent))
+    try:
+        await storage.materialise_dir(
+            skill[0],
+            staging,
+            select=lambda entry: entry.path in editable and entry.link is None,
+        )
+        for path in found.skill.editable:
+            if (revised := staging / skill[1] / path).is_file():
+                shutil.copyfile(revised, fresh / path)
+    finally:
+        shutil.rmtree(staging)
+
+
 async def final_check(
     found: Plugin,
     *,
+    storage: ObjectStorage,
     skill: tuple[str, str],
     home: Path,
     out: Path,
@@ -1218,10 +1241,11 @@ async def final_check(
             "declared input integrity requires a final check" if input_digest else None
         )
     # The agent could edit the skill it ran; the check runs this image's untouched copy
-    # of the skill, without the staged inputs, which may be gigabytes.
+    # of the skill and the run's stored prose, without the staged inputs (gigabytes).
     deadline = asyncio.get_running_loop().time() + CHECK_TIMEOUT_SEC
     fresh = Path(tempfile.mkdtemp(prefix="ge-plugin-check-", dir=home)) / skill[1]
     copy_skill(found, fresh)
+    await _revised_prose(storage, skill, found, fresh)
     fields = {"skill_dir": str(fresh), "out": str(out), **(preparation_fields or {})}
     if found.report.prepare_check:
         preparation = [part.format(**fields) for part in found.report.prepare_check]
@@ -2006,6 +2030,7 @@ async def _finish_role(
         if first:
             failed = await final_check(
                 found,
+                storage=job.storage,
                 skill=job.skill,
                 home=check_home,
                 out=check_out,

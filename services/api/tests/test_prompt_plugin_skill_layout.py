@@ -121,6 +121,44 @@ def test_an_edit_maps_back_and_to_every_mirror() -> None:
     )
 
 
+def test_a_shared_file_maps_to_the_mirrors_of_every_skill_that_bakes_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Task QA and run-analysis both bake the shared method; an edit reaches the
+    analyze-runs eval copies even when Task QA, which has none, is listed first."""
+    repo = _repo("run-analysis")
+    plugins = {
+        "packages/plugins/task-qa/plugin.toml": (
+            PLUGINS / "task-qa/plugin.toml"
+        ).read_text(),
+        **repo.plugins,
+    }
+    task_qa = "packages/plugins/task-qa/src/plugin/skills"
+    prompts = repo.prompts.model_copy(
+        update={"skills": [*repo.prompts.skills, task_qa]}
+    )
+    repo = workspace.RepoPrompts("token", repo.tree, prompts, plugins=plugins)
+    listed = workspace.RepoPrompts.skills
+    monkeypatch.setattr(
+        workspace.RepoPrompts,
+        "skills",
+        lambda self: dict(reversed(listed(self).items())),
+    )
+    method = "packages/plugins/shared/failure-analysis/METHOD.md"
+    tree = {e.path: e for e in repo.tree}
+    assert list(repo.skills()) == [
+        f"{task_qa}/task-qa",
+        f"{RUN_ANALYSIS}/src/plugin/skills/analyze-runs",
+    ]
+
+    mirrored = workspace._mirror_targets(repo, tree, [method])
+
+    assert any(
+        t.endswith("environment/skills/analyze-runs/failure-analysis/METHOD.md")
+        for t in mirrored
+    )
+
+
 @pytest.mark.parametrize(
     "plugin",
     sorted(
@@ -175,6 +213,22 @@ def test_an_unreadable_or_foreign_plugin_manifest_leaves_the_folder_plain() -> N
         skill = odd.skills()[f"{RUN_ANALYSIS}/src/plugin/skills/analyze-runs"]
         assert list(skill.baked.values()) == ["analyze-runs/SKILL.md"]
         assert skill.version is None
+
+
+def test_a_root_plugin_manifest_naming_a_shared_component_refuses_the_read() -> None:
+    """A repository-root `plugin.toml` has no folder beside it for `shared`, so its
+    component would leave the repository; the read refuses instead of dropping it."""
+    folder = "src/plugin/skills/go"
+    tree = [TreeEntry(f"{folder}/SKILL.md", "100644", "blob", "1" * 40, 1)]
+    text = (
+        f'version = "1.0.0"\n[skill]\nname = "go"\nentry = "{folder}/SKILL.md"\n'
+        'shared = ["method"]\n'
+    )
+    repo = workspace.RepoPrompts(
+        "token", tree, prompts_from_picks([folder], []), plugins={"plugin.toml": text}
+    )
+    with pytest.raises(WorkspaceRefused, match="outside the repository"):
+        repo.skills()
 
 
 class _Blobs:

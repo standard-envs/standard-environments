@@ -74,16 +74,147 @@ def load_config(name: str) -> dict[str, Any]:
     return tomllib.loads((PLUGIN_ROOT / "config" / name).read_text(encoding="utf-8"))
 
 
+def shared_file(component: str, name: str) -> str:
+    """A file of a shared component (`[skill] shared`): baked beside `scripts/` in a packed skill
+    folder, or under the plugins root's `shared/` in the app's checkout."""
+    baked = PLUGIN_ROOT / component / name
+    checkout = PLUGIN_ROOT.parent.parent / "shared" / component / name
+    for path in (baked, checkout):
+        if path.is_file():
+            return path.read_text(encoding="utf-8")
+    raise FileNotFoundError(f"shared file {component}/{name} is neither baked at {baked} nor at {checkout}")
+
+
+#: Each Task QA key's line in the shared METHOD.md and the heading or lead line of the section it must
+#: sit in (None: anywhere), so the method is their one source.
+METHOD_LINES = {
+    "pass_line": (None, re.compile(r"The pass line is (\d\.\d+)")),
+    "tiers": ("### Three tiers of failure", re.compile(r"^- \*\*Tier (\d+): ([^*]+)\*\* \(([^)]+)\)\.", re.M)),
+    "ratings": (
+        "### Grader Rating",
+        re.compile(r"^\| (\w+) \(`(\w+)`\) \| (?:(\d\.\d+) or less|more than (\d\.\d+)) \|$", re.M),
+    ),
+    "false_pass": (
+        "### Important rules",
+        re.compile(r"you cannot rate its performance as ([^.\n]+)\."),
+    ),
+    "issues": ("### Issues that are not the agent's", re.compile(r"^- `(\w+)` \(([^;)]+); owner ([\w ]+)\): ", re.M)),
+    "owners": ("The owners:", re.compile(r"^- `(\w+)`: ", re.M)),
+    "realism": (
+        "## Task realism",
+        re.compile(r"^- `(\w+)` \(([^,)]+), a (point|flaw) the task should (?:meet|not show)\): ", re.M),
+    ),
+}
+#: A line shaped like a tier of any label, rating or keyed bullet, indented or with an empty key; one no pattern
+#: above reads is refused, never dropped.
+KEY_LINE_SHAPE = re.compile(r"^ {0,3}(?:- \*\*Tier\b|\| [^|]*\(`[^`]*`\) \||- `[^`]*`)", re.M)
+#: A Markdown code fence: up to three spaces in, then three or more backticks or tildes.
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+def in_fence(lines: list[str]) -> list[bool]:
+    """Whether each of *lines* is a fence or code inside one; a block closes only on a bare fence of its
+    opener's character at least as long, so a `~~~` line inside a backtick block is code."""
+    fence, out = "", []
+    for line in lines:
+        mark = FENCE.match(line)
+        out.append(bool(fence or mark))
+        if fence and mark and mark.group(1).startswith(fence) and not line.strip().strip(fence[0]):
+            fence = ""
+        elif not fence and mark:
+            fence = mark.group(1)
+    return out
+
+
+def method_section(text: str, heading: str | None) -> tuple[int, str]:
+    """The offset and text of *heading*'s section of *text* (a plain line: up to any heading), ending at
+    the next heading of its level or above; all of *text* for None, and nothing when it is absent."""
+    if heading is None:
+        return 0, text
+    found = re.search(rf"^ {{0,3}}{re.escape(heading)}[ \t]*$", text, re.M)
+    if not found:
+        return 0, ""
+    level = len(heading) - len(heading.lstrip("#")) or 6
+    end = re.compile(rf"^ {{0,3}}#{{1,{level}}}(?:[ \t]|$)", re.M).search(text, found.end())
+    return found.start(), text[found.start() : end.start() if end else len(text)]
+
+
+def method_rows(text: str) -> dict[str, list[Any]]:
+    """Each METHOD_LINES kind's rows in *text* (fenced lines blanked); refused when a kind has none or a line
+    shaped like a key is one no pattern read."""
+    found: dict[str, list[Any]] = {}
+    read: set[int] = set()
+    for kind, (heading, pattern) in METHOD_LINES.items():
+        offset, section = method_section(text, heading)
+        matches = list(pattern.finditer(section))
+        found[kind] = [match.groups() if len(match.groups()) > 1 else match.group(1) for match in matches]
+        read |= {offset + match.start() for match in matches}
+    if missing := [kind for kind, rows in found.items() if not rows]:
+        raise Fatal(f"METHOD.md states no {', '.join(missing)} line in the form the run-analysis checks read")
+    shaped = (line.start() for line in KEY_LINE_SHAPE.finditer(text))
+    if unread := [text[start:].split("\n", 1)[0] for start in shaped if start not in read]:
+        raise Fatal(f"METHOD.md has key lines the run-analysis checks cannot read: {unread}")
+    return found
+
+
+def check_method_names(found: dict[str, list[Any]]) -> None:
+    """Refuse a repeated key, rating label, owner or pass line in *found*, and an issue owner that
+    `The owners:` lacks."""
+    keys = {kind: [row[0] for row in found[kind]] for kind in ("tiers", "issues", "realism")}
+    keys |= {"ratings": [row[1] for row in found["ratings"]], "rating labels": [row[0] for row in found["ratings"]]}
+    for kind, names in (keys | {"owners": found["owners"]}).items():
+        if repeated := sorted({name for name in names if names.count(name) > 1}):
+            raise Fatal(f"METHOD.md repeats {kind} {repeated}; ra_check would hold only the last")
+    named = {owner for *_, owners in found["issues"] for owner in owners.split(" or ")}
+    if stray := sorted(named - set(found["owners"])):
+        raise Fatal(f"METHOD.md's issues name owners {stray} that `The owners:` lacks, so no report could file them")
+    if len(found["pass_line"]) > 1:
+        raise Fatal(f"METHOD.md repeats pass_line {found['pass_line']}; ra_check would hold only the first")
+
+
+def method_ratings(found: dict[str, list[Any]]) -> dict[str, dict[str, Any]]:
+    """The rating table by key, its gap bands checked to rise and join, each rating rule 2 quotes marked
+    `refused_on_false_pass`."""
+    ratings = {
+        key: {"label": label, "max_gap": float(gap) if gap else math.inf} for label, key, gap, _ in found["ratings"]
+    }
+    cutoffs = [row["max_gap"] for row in ratings.values()]
+    if any(low >= high for low, high in zip(cutoffs, cutoffs[1:], strict=False)):
+        raise Fatal(f"METHOD.md's rating cutoffs {cutoffs} do not rise, so a later rating never applies")
+    for at, (*_, floor) in enumerate(found["ratings"]):
+        if floor and (not at or float(floor) != cutoffs[at - 1]):
+            raise Fatal(f"METHOD.md's rating 'more than {floor}' does not start where the rating above it ends")
+    clauses = {clause: re.findall(r"[\"“](\w+)[\"”]", clause) for clause in found["false_pass"]}
+    if bare := [clause for clause, labels in clauses.items() if not labels]:
+        raise Fatal(f"METHOD.md's rule 2 clauses {bare} quote no rating to mark `refused_on_false_pass`")
+    refused = [label for labels in clauses.values() for label in labels]
+    if unknown := sorted(set(refused) - {row["label"] for row in ratings.values()}):
+        raise Fatal(f"METHOD.md's rule 2 names {unknown}, which its rating table lacks")
+    for row in ratings.values():
+        if row["label"] in refused:
+            row["refused_on_false_pass"] = True
+    if not any(row.get("refused_on_false_pass") for row in ratings.values()):
+        raise Fatal(f"METHOD.md's rule 2 names {refused}, no rating of its table (`refused_on_false_pass`)")
+    if list(ratings.values())[-1]["max_gap"] != math.inf:
+        raise Fatal("METHOD.md's last rating must take any gap (`max_gap` of 'more than'), or a wide gap has none")
+    return ratings
+
+
 def diagnosis() -> dict[str, Any]:
-    """The Task QA registry of issue #2341 that the briefs render and ra_check holds each block to, refused
-    when no rating is flagged `refused_on_false_pass` (rule 2) or the last rating's `max_gap` is not inf."""
-    registry = load_config("diagnosis.toml")
-    ratings = list(registry["ratings"].values())
-    if not any(row.get("refused_on_false_pass") for row in ratings):
-        raise Fatal("diagnosis.toml flags no rating `refused_on_false_pass`; the method's rule 2 needs one")
-    if ratings[-1]["max_gap"] != math.inf:
-        raise Fatal("diagnosis.toml's last rating must take any gap (`max_gap = inf`), or a wide gap has none")
-    return registry
+    """The Task QA keys (issue #2341) read from the shared METHOD.md, which alone states them, for ra_check; refused
+    when a kind is missing, a key repeats or goes unread, rule 2 names no rating, or the gap bands do not join."""
+    lines = shared_file("failure-analysis", "METHOD.md").split("\n")
+    found = method_rows("\n".join("" if code else line for line, code in zip(lines, in_fence(lines), strict=True)))
+    check_method_names(found)
+    ratings = method_ratings(found)
+    return {
+        "pass_line": float(found["pass_line"][0]),
+        "owners": found["owners"],
+        "tiers": {number: {"label": label, "note": note} for number, label, note in found["tiers"]},
+        "ratings": ratings,
+        "issues": {key: {"label": label, "owners": owners.split(" or ")} for key, label, owners in found["issues"]},
+        "realism": {key: {"label": label, "want": kind == "point"} for key, label, kind in found["realism"]},
+    }
 
 
 def grader_gap(own_score: float, reward: float) -> float:

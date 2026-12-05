@@ -1,0 +1,105 @@
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/shared-method-sole-source"
+  at: "2026-12-03T05:15:25.349322Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "METHOD.md is the only source of the diagnosis keys (2026-12-03): diagnosis.toml deleted, ra_common.diagnosis() parses METHOD_LINES; Registries and failure-analysis paragraphs reread against ra_common.py and the new tests."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/shared-method-sole-source"
+  at: "2026-12-03T05:15:28.406191Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "The Task QA method paragraph now says the keys come from the shared METHOD.md; reread against the docs_seed block and ra_common.diagnosis()."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/shared-method-sole-source"
+  at: "2026-12-03T05:25:25.644951Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Pre-push review fixes (2026-12-03): METHOD_LINES section headings, KEY_LINE_SHAPE refusal of unread key lines, fence-aware ra_plan.demoted; reread against ra_common.py, ra_plan.py and the new tests."
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "claude/shared-method-sole-source"
+  at: "2026-12-03T05:25:27.230801Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "The pipeline digest reads [skill] shared from plugin.toml (2026-12-03); reread against se.toml and test_the_digest_covers_every_shared_component_plugin_toml_names."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/shared-method-sole-source"
+  at: "2026-12-03T05:53:50.865953Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Rule 2 read to its sentence end, a comma list flags each rating, a label the table lacks is refused (Greptile on fd46eb2); reread against ra_common.diagnosis and the two rule-2 tests."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/shared-method-sole-source"
+  at: "2026-12-03T06:55:15.101530Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the Registries paragraph against ra_common.diagnosis and ra_plan.demoted after the duplicate-key, rating-band, owner-scope and fence fixes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/shared-method-sole-source"
+  at: "2026-12-03T19:14:42.626662Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "The final check now lays the run's stored [skill] editable prose over the image's skill copy (plugin_exec._revised_prose); re-read both changed sentences against final_check, publish_override and test_final_check_reads_the_revision_the_agent_ran."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/shared-method-sole-source"
+  at: "2026-12-03T19:14:44.248913Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Final check step now says the run's stored editable prose, METHOD.md included, replaces the image's copy; read against plugin_exec.final_check and _revised_prose."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/shared-method-sole-source"
+  at: "2026-12-03T19:36:53.080614Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Registries paragraph now says every false-pass clause marks its ratings; read against ra_common.diagnosis and test_every_false_pass_clause_marks_its_ratings."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/shared-method-sole-source"
+  at: "2026-12-03T20:48:26.919579Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread Registries paragraph against ra_common.KEY_LINE_SHAPE, method_section and ra_plan.demoted after widening them to indented lines, empty keys and level-6 refusal."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/shared-method-sole-source"
+  at: "2026-12-03T21:21:49.099983Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the owners clause against ra_common.diagnosis's issue-owner check and ra_report's owners.index; test_an_issue_owner_missing_from_the_owner_list_is_refused red then green."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/shared-method-sole-source"
+  at: "2026-12-03T21:21:51.132893Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the hosted-image sentence against build_hosted_image._plugin_paths (running manifests' [skill] shared only); test_the_image_ships_only_the_shared_components_a_plugin_bakes red then green. Only that sentence was re-read."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/shared-method-sole-source"
+  at: "2026-12-03T21:57:18.714033Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Re-read the Registries paragraph against ra_common.diagnosis(): curly-quoted false-pass labels are read and a clause quoting no rating is refused."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/shared-method-sole-source"
+  at: "2026-12-03T22:42:18.225718Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Re-read the Registries paragraph against ra_common.in_fence, diagnosis() and ra_plan.demoted(): fenced lines are code to both."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/shared-method-sole-source"
+  at: "2026-12-03T23:35:15.105973Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Re-read the Registries paragraph against KEY_LINE_SHAPE: any **Tier row, whatever its label, is checked and refused when unread."

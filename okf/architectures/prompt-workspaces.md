@@ -307,7 +307,14 @@ whose child folders count only when they hold `SKILL.md` (an unrelated sibling f
 is skipped rather than failing the overlay build). A skill folder is its own files unless a
 `plugin.toml` in a folder above it has a `[skill]` whose `entry` is that `SKILL.md`: the skill
 is then what `ge_core.run_plugins.skill_layout` bakes for that plugin (the entry, each
-`include` folder under its own name, and a `VERSION` made from the manifest), so the listing,
+`include` folder and each `shared` component from the plugins root's `shared/` under its own
+name, and a `VERSION` made from the manifest; `_joined` normalizes the component's
+`../shared/<name>` to the tree path the repository lists; since 2026-12-03 `SkillSpec`
+refuses an `entry` or `include` that is not a normalized relative path, so a manifest whose
+path climbs out of its plugin folder does not parse and no other folder's files join the skill;
+and `_joined` refuses the Prompts read with `WorkspaceRefused` when a path leaves the repository,
+as a repository-root `plugin.toml` naming a `shared` component does, since that root has no folder
+beside it), so the listing,
 the overlay, Refine's editable set and the pull request's mirrors cover scripts, config and
 brief templates that sit outside the skill folder. `RepoPrompts.skills` builds it from the manifests
 `fetch_repo_read` reads with the tree, at or above every declared or picked skill root (`plugin_manifest_paths`), each through `fetch_verified_blob` like any other repository blob, so a manifest GitHub no longer has refuses the read. If the owner changes picks while that read is in flight and the new picks need a manifest it did not fetch, `open_repo` refuses with "Prompt picks changed; reload before continuing" rather than lay a plugin skill out as a plain folder. An overlay with two skills of one name is refused, as the listing refuses it. A `plugin.toml` that does not parse, or names another entry,
@@ -496,7 +503,9 @@ edited skill file is written, with the same blob, to `<mirror>/<skill>/<path>` i
 matching folder on `main` whose copy of that skill has its own `SKILL.md`, at the path the
 skill's overlay gives the file (a plugin skill's `scripts/...` file lands under
 `<mirror>/<skill>/scripts/...`), so the pull keeps the evals in
-step and the repository's staleness test passes. Picks keep the manifest's mirrors, and
+step and the repository's staleness test passes. A shared component's file is baked by
+every skill that declares it, so since 2026-12-03 its edit is mirrored for each of those
+skills, not only the first one listed. Picks keep the manifest's mirrors, and
 the mirrored paths join `pr_paths`, so discarding the edit reverts them too.
 The first push makes branch `ge/prompts/<benchmark>-<commit>` off `main` and opens the
 pull request, deleting the branch again if GitHub refuses the pull. The pull is titled

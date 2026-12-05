@@ -324,10 +324,11 @@ def test_a_grader_left_unrated_is_named_and_only_an_explicit_null_passes():
 def test_a_registry_whose_last_rating_leaves_a_gap_uncovered_is_refused(monkeypatch, last_gap):
     """Review (Sonnet, then Devin on #2608): a finite last `max_gap`, 1.0 included since a recorded
     reward has no upper bound, left a wider gap no rating and `best_rating` a bare StopIteration."""
-    real = ra_common.load_config
-    registry = real("diagnosis.toml")
-    registry["ratings"]["poor"]["max_gap"] = last_gap
-    monkeypatch.setattr(ra_common, "load_config", lambda name: registry if name == "diagnosis.toml" else real(name))
+    text = ra_common.shared_file("failure-analysis", "METHOD.md")
+    row = "| Poor (`poor`) | more than 0.15 |"
+    assert row in text
+    edited = text.replace(row, f"| Poor (`poor`) | {last_gap:.2f} or less |")
+    monkeypatch.setattr(ra_common, "shared_file", lambda component, name: edited)
 
     with pytest.raises(ra_common.Fatal, match="max_gap"):
         ra_common.diagnosis()

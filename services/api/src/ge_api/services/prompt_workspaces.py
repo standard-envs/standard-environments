@@ -4,6 +4,7 @@ the imported commit, and the edits the owner keeps on the platform before commit
 from __future__ import annotations
 
 import hashlib
+import posixpath
 import tarfile
 import zlib
 from collections.abc import (
@@ -218,9 +219,9 @@ class RepoPrompts:
         """The plugin's `skill_layout` read from the repository tree."""
         blobs = {e.path: e for e in _regular(self.tree)}
 
-        def listing(include: str) -> list[str]:
-            """The files under one include folder, relative to it."""
-            prefix = _joined(root, include) + "/"
+        def listing(folder: str) -> list[str]:
+            """The files under one of the skill's folders, relative to it."""
+            prefix = _joined(root, folder) + "/"
             return [p[len(prefix) :] for p in blobs if p.startswith(prefix)]
 
         files: list[TreeEntry] = []
@@ -232,7 +233,7 @@ class RepoPrompts:
             if source is not None and (entry := blobs.get(_joined(root, source))):
                 files.append(entry)
                 baked[entry.path] = f"{spec.name}/{relative}"
-        folders = tuple(_joined(root, include) for include in spec.include)
+        folders = tuple(_joined(root, folder) for folder in spec.folders)
         entry_folder = _joined(root, spec.entry).rpartition("/")[0]
         return Skill(
             spec.name,
@@ -257,8 +258,17 @@ class RepoPrompts:
 
 
 def _joined(root: str, path: str) -> str:
-    """*path* inside the repository folder *root*."""
-    return f"{root}/{path}" if root else path
+    """*path* from the repository folder *root*, normalized, so a shared component's
+    `../shared/<name>` names the tree path; refused when it leaves the repository."""
+    joined = posixpath.normpath(f"{root}/{path}" if root else path)
+    # Review (one bad root manifest refuses the whole Prompts read) does not hold:
+    # the refusal names that manifest and path, and serving the rest would show a
+    # skill whose baked component is silently missing.
+    if joined == ".." or joined.startswith("../"):
+        raise WorkspaceRefused(
+            f"{path} in {root or 'the root'}/plugin.toml is outside the repository"
+        )
+    return joined
 
 
 def _plain_skill(folder: str, files: list[TreeEntry]) -> Skill:
@@ -1695,8 +1705,8 @@ def _forget_committed_overlay(workspace: PromptWorkspace) -> None:
 def _mirror_targets(
     repo: RepoPrompts, at_head: dict[str, TreeEntry], paths: list[str]
 ) -> dict[str, str]:
-    """Each mirrored copy of an edited skill file, mapped to its edit: its overlay path
-    in every `[prompts].mirrors` folder on main that has the skill's `SKILL.md`."""
+    """Each mirrored copy of an edited skill file, mapped to its edit: its overlay path,
+    for every skill baking it, in each `[prompts].mirrors` folder holding that skill."""
     if not repo.prompts.mirrors:
         return {}
     skills = list(repo.skills().values())
@@ -1708,12 +1718,10 @@ def _mirror_targets(
     )
     targets: dict[str, str] = {}
     for path in paths:
-        skill = next((s for s in skills if path in s.baked), None)
-        if skill is None:
-            continue
-        for holder in holders:
-            if f"{holder}/{skill.name}/{SKILL_FILE}" in at_head:
-                targets[f"{holder}/{skill.baked[path]}"] = path
+        for skill in (s for s in skills if path in s.baked):
+            for holder in holders:
+                if f"{holder}/{skill.name}/{SKILL_FILE}" in at_head:
+                    targets[f"{holder}/{skill.baked[path]}"] = path
     return targets
 
 

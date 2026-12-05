@@ -38,6 +38,14 @@ tool calls as a diagnostic hint, not proof of waste. Do not claim business ROI f
 token spend alone. A smaller benchmark should retain useful capability and difficulty
 coverage; selection using observed results can bias subsequent model comparisons.
 
+## Judge an output
+
+When the user asks whether an attempt failed, whether a failure is worth keeping in a benchmark,
+whether its grader scored it accurately, or whether the task is realistic, read
+`failure-analysis/METHOD.md` beside this file and apply it: score the output yourself before
+reading the grader's score, label each failure with its tier, name issues that are not the agent's
+with their owners, and rate the grader. Cite the GE file and step ID for each claim; never guess.
+
 ## Propose
 
 Inspect the current prompt and its execution role before proposing an edit. Only paths

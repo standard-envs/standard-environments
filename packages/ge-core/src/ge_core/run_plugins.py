@@ -10,7 +10,7 @@ import tomllib
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
-from typing import Literal, cast
+from typing import Annotated, Literal, cast
 from uuid import UUID, uuid5
 
 from pydantic import (
@@ -49,6 +49,9 @@ STAGE_CONCURRENCY = 16
 
 #: Where `plugins_root` looks below a checkout or the image's `/app`.
 _PLUGINS_RELATIVE = Path("packages") / "plugins"
+#: The folder under the plugins root holding components several skills bake
+#: (`SkillSpec.shared`); it has no `plugin.toml`, so it never loads as a plugin.
+SHARED_FOLDER = "shared"
 
 #: The analysis targets a plugin may accept (`ge_api.analysis_targets.AnalysisTarget`).
 TargetKind = Literal["round", "run_group", "jobs", "comparison", "refinement", "event"]
@@ -100,12 +103,38 @@ class _Strict(BaseModel):
 
 
 class SkillSpec(_Strict):
-    """The folder the agent installs: `entry` at its root, `include` beside it."""
+    """The folder the agent installs: `entry` at its root, `include` and the `shared`
+    components (folders under the plugins root's `shared/`) beside it."""
 
     name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
     entry: str
     include: tuple[str, ...] = ()
+    shared: tuple[Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")], ...] = ()
     editable: tuple[str, ...] = ()
+
+    @property
+    def folders(self) -> tuple[str, ...]:
+        """Every folder baked beside the entry, relative to the plugin folder: each
+        include, then each shared component as `../shared/<name>`."""
+        return (*self.include, *(f"../{SHARED_FOLDER}/{name}" for name in self.shared))
+
+    @model_validator(mode="after")
+    def inside_the_plugin(self) -> SkillSpec:
+        """`entry` and each include stay under the plugin folder; only `shared`
+        reaches beside it, so a repository's manifest bakes no file outside both."""
+        if not all(map(is_normalized_relative, (self.entry, *self.include))):
+            raise ValueError(
+                "skill entry and include must be normalized relative paths"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def one_baked_name(self) -> SkillSpec:
+        """Each folder bakes at its own name, so two of one name would collide."""
+        names = [PurePosixPath(folder).name for folder in self.folders]
+        if len(set(names)) != len(names):
+            raise ValueError("skill include and shared folders need distinct names")
+        return self
 
     @model_validator(mode="after")
     def editable_prose(self) -> SkillSpec:
@@ -689,9 +718,13 @@ class Plugin:
 
 
 def _inside(folder: Path, relative: str, name: str) -> Path:
-    """*relative* resolved under *folder*; a path that escapes it is refused."""
+    """*relative* resolved under *folder*; a path that escapes it is refused, as is one
+    reached through *folder* itself being a link (a linked `shared/` root)."""
     path = (folder / relative).resolve()
-    if not path.is_relative_to(folder.resolve()):
+    # Review (a linked plugin folder now refuses its includes) does not hold: that
+    # link escapes the plugins root just as a linked `shared/` does, and no plugin
+    # folder in the tree or images is one.
+    if not path.is_relative_to(folder.parent.resolve() / folder.name):
         raise PluginManifestError(f"{name}: {relative!r} is outside the plugin folder")
     return path
 
@@ -713,7 +746,11 @@ def _load(folder: Path) -> Plugin:
         raise PluginManifestError(
             f"{name}: skill entry {manifest.skill.entry} is missing"
         )
-    folders = tuple(_inside(folder, path, name) for path in manifest.skill.include)
+    shared = folder.parent / SHARED_FOLDER
+    folders = (
+        *(_inside(folder, path, name) for path in manifest.skill.include),
+        *(_inside(shared, part, name) for part in manifest.skill.shared),
+    )
     missing = [path.name for path in folders if not path.is_dir()]
     if missing:
         raise PluginManifestError(f"{name}: skill folders {missing} are missing")
@@ -848,16 +885,16 @@ def skill_layout(
     spec: SkillSpec, listing: Callable[[str], Iterable[str]]
 ) -> dict[str, str | None]:
     """Each file a baked skill holds, by path in its folder, mapped to its source path
-    under the plugin folder (None for `VERSION`); *listing* names an include's files."""
+    under the plugin folder (None for `VERSION`); *listing* names one folder's files."""
     layout: dict[str, str | None] = {"SKILL.md": spec.entry}
-    for include in spec.include:
-        for relative in listing(include):
-            # Review (PR 1447, two includes of one name) does not hold: every shipped
-            # plugin's include folders have distinct names (scripts, config), so no
-            # baked path is written twice.
+    for folder in spec.folders:
+        for relative in listing(folder):
+            # Review (PR 1447, two folders of one name) does not hold: `one_baked_name`
+            # refuses a manifest whose includes and shared components share a name, so
+            # no baked path is written twice.
             if _shipped(relative):
-                name = PurePosixPath(include).name
-                layout[f"{name}/{relative}"] = f"{include}/{relative}"
+                name = PurePosixPath(folder).name
+                layout[f"{name}/{relative}"] = f"{folder}/{relative}"
     layout["VERSION"] = None
     return layout
 
@@ -865,9 +902,9 @@ def skill_layout(
 def _disk_layout(found: Plugin) -> dict[str, str | None]:
     """`skill_layout` of the plugin folder as it sits on disk; a link is refused."""
 
-    def listing(include: str) -> list[str]:
-        """The files under one include folder, relative to it."""
-        root = found.folder / include
+    def listing(folder: str) -> list[str]:
+        """The files under one of the skill's folders, relative to it."""
+        root = found.folder / folder
         files = [p for p in root.rglob("*") if p.is_file() or p.is_symlink()]
         if links := [p for p in files if p.is_symlink()]:
             raise PluginManifestError(f"{found.name}: skill file is a link: {links[0]}")

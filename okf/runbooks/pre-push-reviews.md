@@ -417,7 +417,9 @@ keeps the map's import selection as every other source does, and before then a m
 edit ran only the CLI test that names `plugin.toml` and never the plugin's own suite. A
 document inside a test root is test data too: it runs the tests that read it, else that
 root when it can run, and a nested `tests` folder no registered root holds (a generated
-eval task's own) is never selected. These static links are
+eval task's own) is never selected. A file under `packages/plugins/shared/<name>/` is in no
+plugin's folder, so since 2026-12-03 it runs the suite of each plugin whose `[skill] shared`
+names it (`plugin_suites`, through `plugin_asset_suites`). These static links are
 candidates, not proof that the source executed. Empty initializers also require
 links: adding or removing one can change package resolution.
 

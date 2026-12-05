@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -306,38 +307,35 @@ def unit_section(run: ra_report.Run, unit_id: str) -> str:
 
 
 def diagnosis_slots(registry: dict[str, Any]) -> dict[str, str]:
-    """The task brief's method tables, rendered from the diagnosis registry, so a new tier, rating,
-    issue kind, owner or realism point is one registry row."""
-    ratings, ceiling = [], 0.0
-    for key, row in registry["ratings"].items():
-        bound = f"more than {ceiling:.2f}" if row["max_gap"] == float("inf") else f"{row['max_gap']:.2f} or less"
-        ratings.append(f"| {row['label']} (`{key}`) | {bound} |")
-        ceiling = row["max_gap"]
+    """The task brief's block rules, rendered from the diagnosis registry, and the shared Task QA
+    method (`failure-analysis/METHOD.md`), its headings one level under the brief's."""
     keys = [f"`{key}`" for key in registry["ratings"]]
-    flagged = [key for key, row in registry["ratings"].items() if row.get("refused_on_false_pass")]
-    refused = [f"`{key}`" for key in flagged]
-    realism = {True: "a point the task should meet", False: "a flaw the task should not show"}
+    refused = [f"`{key}`" for key, row in registry["ratings"].items() if row.get("refused_on_false_pass")]
+    method = ra_common.shared_file("failure-analysis", "METHOD.md").rstrip("\n").splitlines()
     return {
         "pass_line": f"{registry['pass_line']:.2f}",
         "false_pass_rule": f", and {' or '.join(refused)} is refused when the reward is above"
         f" {registry['pass_line']:.2f} and your `own_score` is not",
-        "false_pass_labels": " or ".join(f'"{registry["ratings"][key]["label"]}"' for key in flagged),
-        "tiers": "\n".join(
-            f"- **Tier {key}: {row['label']}** ({row['note']}). {row['definition']}"
-            for key, row in registry["tiers"].items()
-        ),
-        "ratings": "\n".join(["| Rating | Gap between the grader's score and yours |", "|---|---|", *ratings]),
         "rating_keys": ", ".join(keys[:-1]) + f" or {keys[-1]}",
-        "issues": "\n".join(
-            f"- `{key}` ({row['label']}; owner {' or '.join(row['owners'])}): {row['definition']}"
-            for key, row in registry["issues"].items()
-        ),
-        "owners": "\n".join(f"- `{key}`: {text}" for key, text in registry["owners"].items()),
-        "realism": "\n".join(
-            f"- `{key}` ({row['label']}, {realism[row['want']]}): {row['definition']}"
-            for key, row in registry["realism"].items()
-        ),
+        "method": "\n".join(demoted(method)),
     }
+
+
+#: An ATX heading: up to three spaces in, one to six `#`, then a space or the line's end.
+HEADING = re.compile(r"^( {0,3})(#{1,6})(?:[ \t]|$)")
+
+
+def demoted(lines: list[str]) -> list[str]:
+    """*lines* with each Markdown heading one level deeper (refused at level 6); a fenced block's `#` line is
+    code and kept, and a block closes only on a fence of its own character at least as long as its opener."""
+    out = []
+    for line, code in zip(lines, ra_common.in_fence(lines), strict=True):
+        if not code and (heading := HEADING.match(line)):
+            if len(heading.group(2)) == 6:
+                raise ra_common.Fatal(f"METHOD.md heading {line.strip()!r} is level 6 and cannot nest under the brief")
+            line = f"{heading.group(1)}#{line[heading.end(1) :]}"
+        out.append(line)
+    return out
 
 
 @cli

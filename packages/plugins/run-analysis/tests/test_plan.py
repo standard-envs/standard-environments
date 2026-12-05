@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import re
 from pathlib import Path
 
@@ -413,28 +414,242 @@ def test_brief_examples_record_a_failure_tier_or_an_issue_and_recommend_no_chang
     assert [r for r in reports if "Tier" not in r and not any(f"`{key}`" in r for key in issues)] == []
 
 
-def test_the_briefs_false_pass_rule_names_the_ratings_the_registry_flags(api, out, capsys, monkeypatch):
-    """Review (Devin, PR B): the method's rule 2 named "Great" by hand, so moving the registry flag
-    left the brief refusing a rating the check allows."""
-    registry = copy.deepcopy(ra_common.diagnosis())
-    registry["ratings"]["great"]["refused_on_false_pass"] = False
-    registry["ratings"]["good"]["refused_on_false_pass"] = True
-    monkeypatch.setattr(ra_common, "diagnosis", lambda: registry)
-    fetch(out, EARLY, RERUN)
-    text = " ".join(Path(plan(out, capsys)["briefs"][0]).read_text().split())
-    assert 'you cannot rate its performance as "Good".' in text
-    assert 'performance as "Great' not in text
-    # Review (Devin, PR B, round 3): its second sentence still withheld "the top rating".
-    assert 'doesn\'t earn "Good", no matter' in text and "top rating" not in text
+def test_a_missing_shared_file_names_where_the_skill_bakes_it(tmp_path, monkeypatch):
+    """A packed skill missing its shared component says the baked copy is absent, not
+    only that a checkout path outside the skill is."""
+    monkeypatch.setattr(ra_common, "PLUGIN_ROOT", tmp_path / "skills" / "analyze-runs")
+    with pytest.raises(FileNotFoundError, match="analyze-runs/failure-analysis/METHOD.md"):
+        ra_common.shared_file("failure-analysis", "METHOD.md")
+
+
+def test_a_packed_skill_reads_its_baked_shared_file(tmp_path, monkeypatch):
+    """The copy baked under the skill wins over a checkout copy beside it, so a deployed
+    skill's own method is the one its brief inlines."""
+    skill = tmp_path / "skills" / "analyze-runs"
+    (skill / "failure-analysis").mkdir(parents=True)
+    (skill / "failure-analysis" / "METHOD.md").write_text("baked method\n", encoding="utf-8")
+    (tmp_path / "shared" / "failure-analysis").mkdir(parents=True)
+    (tmp_path / "shared" / "failure-analysis" / "METHOD.md").write_text("checkout method\n", encoding="utf-8")
+    monkeypatch.setattr(ra_common, "PLUGIN_ROOT", skill)
+    assert ra_common.shared_file("failure-analysis", "METHOD.md") == "baked method\n"
+
+
+def test_the_registry_is_read_from_the_shared_method():
+    """METHOD.md alone states the Task QA keys, so ra_check holds blocks to what the analyst was told."""
+    registry = ra_common.diagnosis()
+    assert registry["pass_line"] == 0.60
+    assert registry["owners"] == ["agent", "task", "grader", "environment", "harness", "platform"]
+    assert registry["tiers"]["1"] == {"label": "Domain reasoning", "note": "what we want"}
+    assert {key: row["max_gap"] for key, row in registry["ratings"].items()} == {
+        "great": 0.05,
+        "good": 0.10,
+        "fair": 0.15,
+        "poor": math.inf,
+    }
+    assert [key for key, row in registry["ratings"].items() if row.get("refused_on_false_pass")] == ["great"]
+    assert registry["issues"]["penalized_alternative"] == {
+        "label": "Penalized alternative",
+        "owners": ["grader", "task"],
+    }
+    assert len(registry["issues"]) == 8 and len(registry["realism"]) == 7
+    assert registry["realism"]["ai_written_prompt"]["want"] is False
+    assert registry["realism"]["real_ask"]["want"] is True
+
+
+def edited_method(monkeypatch, old: str, new: str) -> None:
+    """The shipped METHOD.md with one passage replaced, as a refined revision might write it."""
+    text = ra_common.shared_file("failure-analysis", "METHOD.md")
+    assert old in text
+    monkeypatch.setattr(ra_common, "shared_file", lambda component, name: text.replace(old, new))
+
+
+def test_a_refined_method_changes_the_gaps_ra_check_holds(monkeypatch):
+    """A revision that moves a cutoff in METHOD.md moves the check with it; there is no second copy."""
+    edited_method(monkeypatch, "| Good (`good`) | 0.10 or less |", "| Good (`good`) | 0.12 or less |")
+    assert ra_common.diagnosis()["ratings"]["good"]["max_gap"] == 0.12
+
+
+def test_a_method_missing_a_kind_of_key_is_refused(monkeypatch):
+    """A revision that drops every realism line leaves ra_check nothing to hold a summary's points to."""
+    text = ra_common.shared_file("failure-analysis", "METHOD.md")
+    stripped = re.sub(r"^- `\w+` \([^,\n]+, a (?:point|flaw) [^\n]*\n", "", text, flags=re.M)
+    assert stripped != text
+    monkeypatch.setattr(ra_common, "shared_file", lambda component, name: stripped)
+    with pytest.raises(ra_common.Fatal, match="realism"):
+        ra_common.diagnosis()
+
+
+def test_a_reworded_key_line_is_refused_not_dropped(monkeypatch):
+    """One rating row its pattern no longer reads is named, so `good` cannot vanish from ra_check."""
+    edited_method(monkeypatch, "| Good (`good`) | 0.10 or less |", "| Good (`good`) | 0.10 or fewer |")
+    with pytest.raises(ra_common.Fatal, match=r"cannot read: \['\| Good \(`good`\) \| 0.10 or fewer \|'\]"):
+        ra_common.diagnosis()
+
+
+def test_rule_2_reads_every_rating_its_list_names(monkeypatch):
+    """A rule 2 widened to a comma list refuses each rating it names, not only the first."""
+    edited_method(monkeypatch, 'as "Great".', 'as "Great", "Good" or "Fair".')
+    flagged = [key for key, row in ra_common.diagnosis()["ratings"].items() if row.get("refused_on_false_pass")]
+    assert flagged == ["great", "good", "fair"]
+
+
+def test_rule_2_naming_a_rating_outside_the_table_is_refused(monkeypatch):
+    """A label rule 2 names that the rating table lacks would refuse nothing, so the method is refused."""
+    edited_method(monkeypatch, 'as "Great".', 'as "Great" or "Superb".')
+    with pytest.raises(ra_common.Fatal, match="Superb"):
+        ra_common.diagnosis()
+
+
+def test_the_brief_demotes_the_methods_headings_but_not_a_comment_in_its_code():
+    """The method's headings sit one level under the brief's; a `# comment` in a fenced example stays code."""
+    lines = ["## Rules", "```sh", "# list the files", "ls", "```", "### After"]
+    assert ra_plan.demoted(lines) == ["### Rules", "```sh", "# list the files", "ls", "```", "#### After"]
+
+
+def test_a_keyed_bullet_outside_its_section_is_refused_not_read_as_an_owner(monkeypatch):
+    """A `- `key`: ...` bullet under another heading is no owner; the owners come from their section only."""
+    edited_method(monkeypatch, "## Task realism\n", "## Task realism\n\n- `real_ask`: an example.\n")
+    with pytest.raises(ra_common.Fatal, match="- `real_ask`: an example."):
+        ra_common.diagnosis()
+
+
+@pytest.mark.parametrize("bullet", ["  - `data_error` (", "- `` ("])
+def test_an_indented_or_empty_keyed_bullet_is_refused_not_dropped(monkeypatch, bullet):
+    """Markdown allows a bullet three spaces in, and a key may be left empty; neither form is read, so it is refused."""
+    edited_method(monkeypatch, "- `data_error` (", bullet)
+    with pytest.raises(ra_common.Fatal, match="cannot read"):
+        ra_common.diagnosis()
+
+
+def test_a_curly_quoted_false_pass_clause_marks_its_rating(monkeypatch):
+    """A clause quoting its rating with typographic quotes binds ra_check like a straight-quoted one."""
+    rule = 'you cannot rate its performance as "Great".**'
+    edited_method(monkeypatch, rule, f"{rule} Likewise, you cannot rate its performance as “Good”.")
+    assert ra_common.diagnosis()["ratings"]["good"].get("refused_on_false_pass")
+
+
+def test_a_false_pass_clause_naming_no_quoted_rating_is_refused(monkeypatch):
+    """A clause whose rating the checks cannot read is refused, never silently left unenforced."""
+    rule = 'you cannot rate its performance as "Great".**'
+    edited_method(monkeypatch, rule, f"{rule} Likewise, you cannot rate its performance as Good.")
+    with pytest.raises(ra_common.Fatal, match=r"\['Good'\] quote no rating"):
+        ra_common.diagnosis()
+
+
+def test_an_issue_owner_missing_from_the_owner_list_is_refused(monkeypatch):
+    """The report orders issues by `The owners:`; an issue naming an owner that list lacks could never be filed."""
+    edited_method(monkeypatch, "Error in the data; owner task)", "Error in the data; owner nobody)")
+    with pytest.raises(ra_common.Fatal, match="nobody"):
+        ra_common.diagnosis()
+
+
+def test_an_indented_section_heading_still_holds_its_keys(monkeypatch):
+    """A heading up to three spaces in is still a heading; its section's keys are read, not reported missing."""
+    edited_method(monkeypatch, "\n### Grader Rating\n", "\n  ### Grader Rating\n")
+    assert "great" in ra_common.diagnosis()["ratings"]
+
+
+def test_the_brief_demotes_an_indented_heading_and_refuses_one_it_cannot_nest():
+    """An indented heading nests one level deeper too; a level-six heading has no deeper level, so it is refused."""
+    assert ra_plan.demoted(["  ## Rules", "#hashtag"]) == ["  ### Rules", "#hashtag"]
+    with pytest.raises(ra_common.Fatal, match="###### Deepest"):
+        ra_plan.demoted(["###### Deepest"])
+
+
+@pytest.mark.parametrize(
+    ("before", "repeat", "kind"),
+    [
+        ("- **Tier 3: Basic", "- **Tier 2: Again** (x). Text.\n", "tiers"),
+        ("| Fair (`fair`)", "| Okay (`good`) | 0.12 or less |\n", "ratings"),
+        ("| Fair (`fair`)", "| Good (`okay`) | 0.12 or less |\n", "rating labels"),
+        ("- `data_error` (", "- `data_error` (Data again; owner task): Text.\n", "issues"),
+        ("- `platform`: ", "- `task`: Again.\n", "owners"),
+        ("- `real_workflow` (", "- `real_ask` (Again, a point the task should meet): Text.\n", "realism"),
+    ],
+)
+def test_a_repeated_key_is_refused_not_overwritten(monkeypatch, before, repeat, kind):
+    """A key stated twice would leave one of its two rules out of ra_check while the brief shows both."""
+    edited_method(monkeypatch, before, repeat + before)
+    with pytest.raises(ra_common.Fatal, match=rf"repeats {kind} \["):
+        ra_common.diagnosis()
+
+
+def test_a_second_pass_line_is_refused(monkeypatch):
+    """Two pass lines would leave ra_check on the first while the brief shows both."""
+    edited_method(monkeypatch, "## Task realism\n", "## Task realism\n\nThe pass line is 0.70 here.\n")
+    with pytest.raises(ra_common.Fatal, match=r"repeats pass_line \["):
+        ra_common.diagnosis()
+
+
+def test_every_false_pass_clause_marks_its_ratings(monkeypatch):
+    """A second clause barring another rating binds ra_check too, not only the brief."""
+    rule = 'you cannot rate its performance as "Great".**'
+    edited_method(monkeypatch, rule, f'{rule} Likewise, you cannot rate its performance as "Good".')
+    ratings = ra_common.diagnosis()["ratings"]
+    assert ratings["great"].get("refused_on_false_pass") and ratings["good"].get("refused_on_false_pass")
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("| Poor (`poor`) | more than 0.15 |", "| Poor (`poor`) | more than 0.30 |"),
+        ("| Good (`good`) | 0.10 or less |", "| Good (`good`) | 0.20 or less |"),
+    ],
+)
+def test_rating_bands_that_leave_a_gap_or_overlap_are_refused(monkeypatch, old, new):
+    """An open row starting past the last cutoff, or cutoffs that fall, rate a gap the table excludes."""
+    edited_method(monkeypatch, old, new)
+    with pytest.raises(ra_common.Fatal, match="rating"):
+        ra_common.diagnosis()
+
+
+def test_an_issue_reworded_as_an_owner_bullet_is_refused(monkeypatch):
+    """Owners come from the list under `The owners:` only, so a reworded issue row is unread, not an owner."""
+    edited_method(monkeypatch, "- `data_error` (Error in the data; owner task): ", "- `data_error`: ")
+    with pytest.raises(ra_common.Fatal, match="cannot read: \\['- `data_error`: A value"):
+        ra_common.diagnosis()
+
+
+def test_a_key_that_is_not_a_word_is_refused_not_skipped(monkeypatch):
+    """A `new-kind` row neither parses nor passes as prose: any backticked key is checked."""
+    edited_method(monkeypatch, "- `data_error` (", "- `new-kind` (New kind; owner task): Text.\n- `data_error` (")
+    with pytest.raises(ra_common.Fatal, match="new-kind"):
+        ra_common.diagnosis()
+
+
+@pytest.mark.parametrize(
+    "fence",
+    [
+        ["~~~", "# code", "~~~"],
+        ["   ```", "# code", "   ```"],
+        ["````md", "```", "# code", "````"],
+        ["```", "~~~", "# code", "```"],
+        ["~~~", "```", "# code", "~~~"],
+    ],
+)
+def test_the_brief_keeps_code_in_every_fence_markdown_allows(fence):
+    """Tilde and indented fences hold code too, and a shorter fence inside a longer one closes nothing."""
+    assert ra_plan.demoted([*fence, "## After"]) == [*fence, "### After"]
+
+
+@pytest.mark.parametrize("label", ["Tier III:", "Tier: Basic", "Tier 3 -"])
+def test_a_tier_renamed_past_its_pattern_is_refused_not_dropped(monkeypatch, label):
+    """A tier row the pattern cannot read (a roman numeral, no number, no colon) is named, never omitted."""
+    edited_method(monkeypatch, "- **Tier 3:", f"- **{label}")
+    with pytest.raises(ra_common.Fatal, match="cannot read"):
+        ra_common.diagnosis()
+
+
+def test_a_fenced_example_row_is_code_not_a_registry_key(monkeypatch):
+    """A fenced example repeating a rating row is shown, not read, so it neither repeats a key nor goes unread."""
+    row = "| Good (`good`) | 0.10 or less |"
+    edited_method(monkeypatch, "### Grader Rating\n", f"### Grader Rating\n\n~~~md\n{row}\n- `x` y\n~~~\n")
+    assert ra_common.diagnosis()["ratings"]["good"]["max_gap"] == 0.10
 
 
 def unflagged_registry(monkeypatch):
-    """diagnosis.toml as shipped but with no rating flagged `refused_on_false_pass`."""
-    real = ra_common.load_config
-    registry = copy.deepcopy(real("diagnosis.toml"))
-    for row in registry["ratings"].values():
-        row.pop("refused_on_false_pass", None)
-    monkeypatch.setattr(ra_common, "load_config", lambda name: registry if name == "diagnosis.toml" else real(name))
+    """The shipped METHOD.md with rule 2 quoting no rating label, so none is `refused_on_false_pass`."""
+    edited_method(monkeypatch, 'cannot rate its performance as "Great"', "cannot rate its performance as top-tier")
 
 
 def test_a_registry_that_flags_no_rating_for_false_passes_is_refused(monkeypatch):

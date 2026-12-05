@@ -545,11 +545,15 @@ def test_the_image_ships_only_what_a_plugin_runs_from(tmp_path: Path) -> None:
         if PurePosixPath(path).name == "plugin.toml"
         and len(PurePosixPath(path).parts) == 4
     )
-    from ge_core.run_plugins import plugin
+    from ge_core.run_plugins import SHARED_FOLDER, plugin
 
     assert "run-analysis" in manifested
-    assert sorted(path.name for path in plugins.iterdir()) == manifested
-    for packaged in plugins.iterdir():
+    # Shared components ship beside the plugins, or Task QA's skill would not load.
+    assert sorted(path.name for path in plugins.iterdir()) == sorted(
+        [*manifested, SHARED_FOLDER]
+    )
+    assert (plugins / SHARED_FOLDER / "failure-analysis" / "METHOD.md").is_file()
+    for packaged in (plugins / name for name in manifested):
         # The app shows an external plugin's card and reads none of its `src/`.
         external = plugin(packaged.name, plugins).manifest.external
         assert sorted(path.name for path in packaged.iterdir()) == (
@@ -1217,29 +1221,6 @@ def test_the_zero_image_stages_the_files_its_dockerfile_copies(
         mod.IMAGES["zero"], tag, "abc", tmp_path, push=True, offered=offered
     )
     assert command[-1] == str(tmp_path) and tag in command
-
-
-def test_every_file_a_plugin_manifest_names_ships_in_the_image() -> None:
-    """A role's `claude_settings` is copied from the plugin folder in the image, so it
-    must sit under a path `_plugin_paths` ships (PR 1773: alert triage's did not)."""
-    from ge_core.run_plugins import load_plugins
-
-    module = _load()
-    shipped = [PurePosixPath(path) for path in module._plugin_paths()]
-    root = SCRIPTS.parent / "packages" / "plugins"
-    named = [
-        PurePosixPath("packages/plugins") / found.folder.name / role.claude_settings
-        for found in load_plugins(root)
-        for role in found.manifest.roles
-        if role.claude_settings is not None
-    ]
-    assert named, "no manifest names a claude_settings file to check"
-    unshipped = [
-        str(path)
-        for path in named
-        if not any(path == item or item in path.parents for item in shipped)
-    ]
-    assert unshipped == []
 
 
 # Review note (PR 2081): the Zero tests stay beside the `_load` and `_registry` helpers

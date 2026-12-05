@@ -2171,6 +2171,30 @@ def test_a_plugin_with_no_suite_selects_no_folder_that_does_not_exist() -> None:
     assert "packages/plugins/no-suite-card/tests" not in roots
 
 
+def test_a_shared_component_selects_the_suite_of_every_plugin_that_bakes_it() -> None:
+    """A file under `packages/plugins/shared/<name>/` sits in no plugin's folder, so
+    each plugin whose `[skill] shared` names it runs its suite, or an edit runs none."""
+    # Joined here: naming the path in this file would alone count as a reader.
+    path = "packages/plugins/" + "shared/failure-analysis/METHOD.md"
+    roots, _, _ = gate.touched_surfaces([path])
+    assert "packages/plugins/run-analysis/tests" in roots
+    assert "packages/plugins/task-qa/tests" in roots
+    assert "packages/plugins/shared/tests" not in roots
+    # alert-triage has a suite but bakes no shared component, so it stays out.
+    assert "packages/plugins/alert-triage/tests" not in roots
+
+
+def test_shared_component_code_is_owned_by_every_plugin_that_bakes_it() -> None:
+    """Python under a shared component takes the `_tree_owners` path, not the Markdown
+    one, and must still select each declaring plugin's suite."""
+    # Joined here: naming the path in this file would alone count as a reader.
+    path = "packages/plugins/" + "shared/failure-analysis/helper.py"
+    suites = ["packages/plugins/run-analysis/tests", "packages/plugins/task-qa/tests"]
+    assert gate._tree_owners(path) == suites
+    roots, _, _ = gate.touched_surfaces([path])
+    assert set(suites) <= set(roots)
+
+
 def test_another_plugin_manifest_does_not_select_the_run_analysis_tests() -> None:
     """The ge-core plugin tests load only run-analysis; task-qa's manifest skips."""
     roots, _, _ = gate.touched_surfaces(["packages/plugins/task-qa/plugin.toml"])
@@ -2305,14 +2329,14 @@ def test_only_a_plugin_file_selects_a_plugin_suite() -> None:
         "packages/ge-core/src/ge_core/plugin_exec.py",
         "packages/plugins/alert-triage/src/intake/__init__.py",
     ):
-        assert gate.plugin_asset_suite(source) is None
+        assert gate.plugin_asset_suites(source) == []
     manifest = "packages/plugins/alert-triage/plugin.toml"
-    assert gate.plugin_asset_suite(manifest) == "packages/plugins/alert-triage/tests"
+    assert gate.plugin_asset_suites(manifest) == ["packages/plugins/alert-triage/tests"]
     # The doc beside the plugins is in no plugin, and pytest cannot run that folder.
-    assert gate.plugin_asset_suite("packages/plugins/README.md") is None
+    assert gate.plugin_asset_suites("packages/plugins/README.md") == []
     # Only the plugin's own `tests/` is a test folder; a folder merely named one is not.
     nested = "packages/plugins/alert-triage/src/tests/schema.json"
-    assert gate.plugin_asset_suite(nested) == "packages/plugins/alert-triage/tests"
+    assert gate.plugin_asset_suites(nested) == ["packages/plugins/alert-triage/tests"]
 
 
 @pytest.mark.parametrize(

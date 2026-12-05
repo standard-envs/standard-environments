@@ -29,10 +29,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import tomllib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 import httpx
 from build_batch_runner_image import (
@@ -42,10 +41,10 @@ from build_batch_runner_image import (
     harbor_fork_pin,
     stage_harbor_wheels,
 )
+from hosted_image_plugins import plugin_paths
 from zero_runtime_inputs import normalize_zero_input
 
 from ge_core.baked_clis import baked_rows, render_rows
-from ge_core.run_plugins import MANIFEST_NAME
 from ge_core.runner_code import build_wheels, workspace_members, write_manifest
 from ge_core.runner_contract import runner_contract_digest
 
@@ -133,41 +132,6 @@ def _stage_clis(context: Path) -> None:
     (context / "clis" / "baked_clis.toml").write_text(_baked_clis_toml())
 
 
-def _is_external(manifest: PurePosixPath) -> bool:
-    """Whether the manifest at HEAD is an external plugin's: the app only shows its
-    card, so the image needs none of its `src/` (and it may have none)."""
-    text = subprocess.run(
-        ["git", "-C", str(REPO_ROOT), "show", f"HEAD:{manifest}"],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
-    return bool(tomllib.loads(text).get("external"))
-
-
-def _plugin_paths() -> list[str]:
-    """Each plugin's manifest at HEAD, with `src/` for one the app runs, all the loader
-    reads; its tests and evals, and folders with no manifest, stay out of the image."""
-    listed = subprocess.run(
-        ["git", "-C", str(REPO_ROOT), "ls-tree", "-r", "--name-only", "HEAD"]
-        + ["packages/plugins"],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.split()
-    manifests = [
-        PurePosixPath(path)
-        for path in listed
-        if PurePosixPath(path).name == MANIFEST_NAME
-        and len(PurePosixPath(path).parts) == 4
-    ]
-    return [
-        str(path)
-        for item in manifests
-        for path in ((item,) if _is_external(item) else (item, item.parent / "src"))
-    ]
-
-
 def _stage_app(context: Path) -> None:
     """WORKDIR: the committed smoke ledger, `packages/plugins` (plugins the worker
     publishes and runs) and the migrations naming the schema head it expects."""
@@ -179,7 +143,7 @@ def _stage_app(context: Path) -> None:
         "services/api/scripts",
         "services/api/migrations",
         "okf/research/gateway-smokes.json",
-        *_plugin_paths(),
+        *plugin_paths(),
     )
 
 
