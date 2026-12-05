@@ -36,6 +36,13 @@ def test_main_builds_and_pushes_the_commit_tag_with_the_default_registry(
         return 0
 
     monkeypatch.setattr(module.shutil, "copytree", copy)
+    monkeypatch.setattr(
+        module.subprocess,
+        "run",
+        lambda command, **kwargs: subprocess.CompletedProcess(
+            command, 1, "", "missing"
+        ),
+    )
     monkeypatch.setattr(module.subprocess, "call", run)
     monkeypatch.setattr(module, "pushed_digest", lambda tag: "sha256:" + "a" * 64)
 
@@ -46,6 +53,27 @@ def test_main_builds_and_pushes_the_commit_tag_with_the_default_registry(
         f"{module.DEFAULT_REGISTRY}/harbor-egress-sidecar:sha-" + "b" * 40
     )
     assert "--push" in command
+
+
+def test_main_rebuilds_the_mutable_main_tag(monkeypatch) -> None:
+    """A manual `main` rebuild must not reuse the published mutable tag."""
+    module = _module()
+    monkeypatch.setattr(
+        module.subprocess,
+        "run",
+        lambda command, **kwargs: subprocess.CompletedProcess(command, 0, "", ""),
+    )
+    built = []
+    monkeypatch.setattr(
+        module.shutil, "copytree", lambda source, target: target.mkdir()
+    )
+    monkeypatch.setattr(
+        module.subprocess, "call", lambda command, **kwargs: built.append(command) or 0
+    )
+    monkeypatch.setattr(module, "pushed_digest", lambda tag: "sha256:" + "a" * 64)
+
+    assert module.main([]) == 0
+    assert built
 
 
 def test_main_reuses_an_existing_immutable_tag(monkeypatch) -> None:

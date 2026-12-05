@@ -77,7 +77,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     tag = f"{args.registry}/{args.repository}:{args.image_version}"
-    if not args.no_push:
+    if not args.no_push and args.image_version.startswith("sha-"):
         existing = subprocess.run(
             ["docker", "buildx", "imagetools", "inspect", tag],
             capture_output=True,
