@@ -216,6 +216,10 @@ class CloudRunJobs:
             for item in items:
                 if _marked(item, attempt_key):
                     return str(item["name"])
+            # Review (STA-456) on clock skew: `since` is stamped before the usage
+            # commit and the `:run` POST, so `createTime` trails it by both round
+            # trips, and the worker runs on GCE on Google's clock, as Cloud Run does;
+            # no margin is added without a skew incident behind it (Code 12).
             older = any(
                 (_timestamp(item.get("createTime")) or since) < since for item in items
             )

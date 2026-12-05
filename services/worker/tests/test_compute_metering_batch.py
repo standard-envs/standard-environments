@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -13,7 +14,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_plugin_run_activities import LeakedJobs
 
 from ge_api.db.tables import ComputeUsageAttempt, ComputeUsageClose, JobSubmission
-from ge_core.adapters.cloud_run_jobs import JobShape
+from ge_core.adapters.cloud_run_jobs import CloudRunJobError, JobShape
 from ge_core.gcp_batch.testing import Harness
 from ge_core.lanes import METERED_LANES
 from ge_core.ports.runner import (
@@ -212,3 +213,30 @@ async def test_launched_execution_asks_open_attempts_newest_first():
     assert "compute_usage_closes" in sql
     assert "subject_kind = 'analysis'" in sql and "subject_id = 'a1'" in sql
     assert sql.endswith("ORDER BY compute_usage_attempts.started_at DESC")
+
+
+async def test_launched_execution_falls_back_when_the_lane_cannot_be_read(caplog):
+    """STA-456 review: a lane that refuses the lookup leaves finish as it was before, so
+    the secret is still deleted and the attempt closed; the failure is logged."""
+    attempt = ComputeUsageAttempt(attempt_key="task_qa:s1:2", started_at=NOW)
+    session = AsyncMock()
+    session.scalars.return_value = MagicMock(all=MagicMock(return_value=[attempt]))
+
+    @asynccontextmanager
+    async def sessions():
+        """The mocked session holding one open attempt."""
+        yield session
+
+    refused = CloudRunJobError("Cloud Run 403: permission denied")
+    jobs = MagicMock(launched=AsyncMock(side_effect=refused))
+
+    with caplog.at_level(logging.WARNING, logger="ge_worker.metering"):
+        found = await metering.launched_execution(
+            sessions,  # type: ignore[arg-type]
+            jobs,
+            subject_kind="task_qa_session",
+            subject_id="s1",
+        )
+
+    assert found == ""
+    assert "s1" in caplog.text

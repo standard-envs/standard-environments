@@ -70,7 +70,7 @@ class BatchPluginShape:
 
 
 class BatchPluginJobs:
-    """Plugin runs as Batch jobs: `run`, `get`, `executions` and `cancel`."""
+    """Plugin runs as Batch jobs: `run`, `get`, `executions`, `cancel`, `launched`."""
 
     def __init__(
         self, *, batch: BatchClient, images: ImageSource, shape: BatchPluginShape

@@ -149,7 +149,9 @@ Task QA finishes call `launched_execution`, which asks the lane about the subjec
 attempts, newest first. Cloud Run lists the job's executions newest first and stops after the
 page that reaches back past the attempt's `started_at`; a Batch plugin run reads the job its
 attempt key names. A found execution is cancelled, confirmed stopped and closed from its own
-times. Until 2026-12-05 (STA-456), such an execution ran until its timeout and its attempt
+times. A lookup that fails (the lane or the database refuses it) is logged and returns
+nothing, so finish still deletes the secret, files the result and closes the attempt as never
+started. Until 2026-12-05 (STA-456), such an execution ran until its timeout and its attempt
 closed as never started. A plugin on the
 `gcpbatch` lane (`BatchPluginJobs`) records its job with lane `gcpbatch`, its machine type
 and boot disk, so pricing reads its cores and RAM from the machine type and the Compute

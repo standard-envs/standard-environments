@@ -846,8 +846,8 @@ async def launched_execution(
     subject_id: str,
     attempt_key: str | None = None,
 ) -> str:
-    """The execution the lane finds for the subject's newest open attempt, or "" when it
-    finds none; for a finish whose launch died before the handle write (STA-456)."""
+    """The execution the lane finds for the subject's open attempts, newest first; ""
+    when none is found or the lookup fails (STA-456: a finish that lost its handle)."""
     query = (
         sa.select(ComputeUsageAttempt)
         .where(
@@ -861,11 +861,19 @@ async def launched_execution(
     )
     if attempt_key is not None:
         query = query.where(ComputeUsageAttempt.attempt_key == attempt_key)
-    async with sessions() as session:
-        attempts = (await session.scalars(query)).all()
-    for attempt in attempts:
-        if name := await jobs.launched(attempt.attempt_key, attempt.started_at):
-            return name
+    try:
+        async with sessions() as session:
+            attempts = (await session.scalars(query)).all()
+        for attempt in attempts:
+            if name := await jobs.launched(attempt.attempt_key, attempt.started_at):
+                return name
+    except Exception:  # noqa: BLE001 -- a failed lookup leaves finish as it was before
+        logger.warning(
+            "lost-launch lookup failed for %s %s",
+            subject_kind,
+            subject_id,
+            exc_info=True,
+        )
     return ""
 
 
