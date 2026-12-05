@@ -444,11 +444,11 @@
     {"method":"POST","path":"/trials/{trial_id}/retry-grading","tag":"trials","summary":"Retry grading against retained agent evidence","kind":"write","files":["src/data/trial-stream.ts"]},
     {"method":"GET","path":"/trials/{trial_id}/rewards","tag":"trials","summary":"Per-dimension rewards for a trial","kind":"page-read","files":["src/data/trial-stream.ts"]},
     {"method":"GET","path":"/trials/{trial_id}/stream","tag":"trials","summary":"Live ATIF trajectory preview","kind":"file-or-stream","files":["src/data/trial-stream.ts"]},
-    {"method":"POST","path":"/uploads","tag":"bundles","summary":"Open a task or trace-group upload from its file list","kind":"write","files":[]},
-    {"method":"DELETE","path":"/uploads/{session_id}","tag":"bundles","summary":"Cancel an open upload, freeing its slot","kind":"write","files":[]},
-    {"method":"PUT","path":"/uploads/{session_id}/files/{ordinal}","tag":"bundles","summary":"Send one file through the API, where the store signs no upload URL","kind":"write","files":[]},
-    {"method":"POST","path":"/uploads/{session_id}/finalize","tag":"bundles","summary":"Verify the upload's files and index the task or create the trace group","kind":"write","files":[]},
-    {"method":"GET","path":"/uploads/{session_id}/targets","tag":"bundles","summary":"Where to send the upload's missing files","kind":"api-read","files":[]}
+    {"method":"POST","path":"/uploads","tag":"bundles","summary":"Open a task or trace-group upload from its file list","kind":"write","files":["src/data/traces-client.ts"]},
+    {"method":"DELETE","path":"/uploads/{session_id}","tag":"bundles","summary":"Cancel an open upload, freeing its slot","kind":"write","files":["src/data/traces-client.ts"]},
+    {"method":"PUT","path":"/uploads/{session_id}/files/{ordinal}","tag":"bundles","summary":"Send one file through the API, where the store signs no upload URL","kind":"write","files":["src/data/traces-client.ts"]},
+    {"method":"POST","path":"/uploads/{session_id}/finalize","tag":"bundles","summary":"Verify the upload's files and index the task or create the trace group","kind":"write","files":["src/data/traces-client.ts"]},
+    {"method":"GET","path":"/uploads/{session_id}/targets","tag":"bundles","summary":"Where to send the upload's missing files","kind":"page-read","files":["src/data/traces-client.ts"]}
   ],
   "unresolved": [
     {"file":"src/data/analyses-client.ts","text":"`/analyses/launch-options${query}`"},

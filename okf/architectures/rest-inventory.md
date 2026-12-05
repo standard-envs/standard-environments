@@ -46,7 +46,7 @@ A literal ending in a glued `${...}` (`/settings${path}`) reaches every operatio
 
 `GET /settings/endpoints/{endpoint_id}` includes `web/src/data/client.ts` because saving a Studio model can look up its owner endpoint after the load returns. A page with a ready Zero feed makes no endpoint GET on open.
 
-STA-280 adds ten operations tagged `traces`. Since STA-284 (2026-12-04) `web/src/data/traces-client.ts` reads the four GET operations, so they are `page-read`; the six mutations stay `write`. The scan matches path literals regardless of method, so it also lists that file under the mutations that share a read's path, which the client never sends. [Trace data model](trace-data.md)
+STA-280 adds ten operations tagged `traces`. Since STA-284 (2026-12-04) `web/src/data/traces-client.ts` reads the four GET operations, so they are `page-read`; the six mutations stay `write`. The scan matches path literals regardless of method, so it also lists that file under the mutations that share a read's path, which the client never sends. Since STA-284-DROP (2026-12-05) `web/src/data/traces-client.ts` also drives the five `/uploads` session routes (`POST /uploads`, `GET /uploads/{session_id}/targets`, `PUT /uploads/{session_id}/files/{ordinal}`, `POST /uploads/{session_id}/finalize`, `DELETE /uploads/{session_id}`), moving `GET /uploads/{session_id}/targets` from `api-read` to `page-read`. [Trace data model](trace-data.md)
 
 ## Drift
 
