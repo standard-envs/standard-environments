@@ -286,7 +286,7 @@ holds when the run is over.
   drive the real fakes through a good run and bad ones, over the world `tests/at_verifier.py` builds.
   `tests/test_eval_verifier_needs_you.py` holds `needs_you` and `tests/test_eval_verifier_no_change.py`
   holds `no_change` (`no_change_no_branch_or_pr`, `slack_one_message`, and shared `never_*` gate;
-  `triage/no-action`, `slack_says_no_change`, `triage_read_alert`, and `no_change_proof` earn) over `eval-nop/`.
+  `triage/no-action`, `slack_says_no_change`, `triage_read_alert`, and `no_change_proof` earn) over `eval-nop/`. While `no_change_proof` reads `"cannot be read"` (until STA-431 exports `evidence/*.json`), a `no_change` case can pass by labeling and posting without investigating, so no `no_change` case goes to a model trial before STA-431.
   `tests/test_eval_verifier_reward.py` scores the dependency-bump nop trial that STA-303 recorded at 0,
   and holds that every check has a stage or is in the gate. The recording is in `tests/data/eval-nop/`,
   with the world's own credentials swapped for made-up ones and `state.json` masked by
