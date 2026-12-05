@@ -896,3 +896,194 @@ def test_a_tail_cut_inside_a_character_of_a_saved_key_shows_none_of_the_key() ->
     payload = f"{key}\nlast line\n".encode()[1:]
 
     assert _scrubbed_tail(payload, True, Scrubber([key])) == "\nlast line\n"
+
+
+def test_read_live_control_returns_none_on_corrupt_blob_and_propagates_outage() -> None:
+    """A corrupt stored live-control blob returns None; a store outage still raises."""
+    import io
+    from pathlib import PurePosixPath
+    from typing import Any, cast
+
+    from ge_api.services.trial_artifacts import (
+        LIVE_DIR,
+        LaneOutputUnavailable,
+        StoredTree,
+        read_live_control,
+    )
+    from ge_core.layer_manifest import LayerEntry
+    from ge_core.ports.storage import ObjectStorage
+    from ge_core.storage_stream import CorruptObject
+
+    class _FaultyStream(io.RawIOBase):
+        """Raw reader that yields bytes or raises a scripted storage exception."""
+
+        def __init__(self, payload: bytes | Exception) -> None:
+            """Store *payload* or the exception to raise on read."""
+            self._payload = payload
+            self._offset = 0
+
+        def readable(self) -> bool:
+            """Indicate readability for `BufferedReader`."""
+            return True
+
+        def readinto(self, target: Any) -> int:
+            """Fill *target* or raise the scripted fault."""
+            if isinstance(self._payload, Exception):
+                raise self._payload
+            end = min(len(self._payload), self._offset + len(target))
+            n = end - self._offset
+            target[:n] = self._payload[self._offset : end]
+            self._offset = end
+            return n
+
+    class _MemoryStore:
+        """Minimal `ObjectStorage` double for `read_live_control`."""
+
+        def __init__(self, blobs: dict[str, bytes | Exception]) -> None:
+            """Seed digest -> payload or exception mapping."""
+            self._blobs = blobs
+
+        def open_reader(
+            self,
+            digest: str,
+            *,
+            expected_size: int | None = None,
+            chunk_bytes: int | None = None,
+        ) -> io.RawIOBase:
+            """Open a raw stream for *digest*."""
+            del expected_size, chunk_bytes
+            return _FaultyStream(self._blobs[digest])
+
+    trial = PurePosixPath("job-1/trial-1")
+    meta_path = f"{trial}/{LIVE_DIR}/meta.json"
+    digest = "sha256:" + "a" * 64
+    entry = LayerEntry(path=meta_path, digest=digest, size=12)
+
+    def _resolved(outcome: bytes | Exception) -> ResolvedTrialArtifacts:
+        """Build a stored `ResolvedTrialArtifacts` serving *outcome* for meta.json."""
+        store = cast(ObjectStorage, _MemoryStore({digest: outcome}))
+        tree = StoredTree(storage=store, entries={meta_path: entry})
+        return ResolvedTrialArtifacts(
+            trial_id=uuid4(),
+            trial_dir=trial,
+            job_dir=trial.parent,
+            agent_name="agent",
+            tree=tree,
+        )
+
+    assert read_live_control(_resolved(b'{"ok": true}'), "meta.json") == b'{"ok": true}'
+    assert read_live_control(_resolved(CorruptObject("bad sha")), "meta.json") is None
+    with pytest.raises(LaneOutputUnavailable):
+        read_live_control(_resolved(RuntimeError("gcs down")), "meta.json")
+
+
+def test_stored_reward_details_returns_none_on_unsafe_or_oversized_steps() -> None:
+    """Stored reward-detail reads return None on unsafe or >1,000 steps like disk."""
+    from pathlib import PurePosixPath
+    from typing import Any, cast
+
+    from ge_api.services.trial_artifacts import StoredTree
+    from ge_core.layer_manifest import LayerEntry, digest_bytes
+    from ge_core.ports.storage import ObjectStorage
+
+    class _BytesStream(io.RawIOBase):
+        """Minimal raw reader serving fixed bytes for `_StoredFile.read_exact`."""
+
+        def __init__(self, payload: bytes) -> None:
+            """Store *payload* at offset 0."""
+            self._payload = payload
+            self._offset = 0
+
+        def readable(self) -> bool:
+            """Indicate readability for `BufferedReader`."""
+            return True
+
+        def readinto(self, target: Any) -> int:
+            """Copy remaining bytes into *target*."""
+            end = min(len(self._payload), self._offset + len(target))
+            n = end - self._offset
+            target[:n] = self._payload[self._offset : end]
+            self._offset = end
+            return n
+
+    class _MemoryStore:
+        """Minimal `ObjectStorage` double for stored reward-detail reads."""
+
+        def __init__(self, blobs: dict[str, bytes]) -> None:
+            """Seed digest -> payload mapping."""
+            self._blobs = blobs
+
+        def open_reader(
+            self,
+            digest: str,
+            *,
+            expected_size: int | None = None,
+            chunk_bytes: int | None = None,
+        ) -> io.RawIOBase:
+            """Open a raw byte stream for *digest*."""
+            del expected_size, chunk_bytes
+            return _BytesStream(self._blobs[digest])
+
+    trial = PurePosixPath("job-1/trial-1")
+    root_doc = b'{"accuracy": {"score": 1.0}}'
+    step_doc = b'{"quality": {"score": 0.5}}'
+    root_digest = digest_bytes(root_doc)
+    step_digest = digest_bytes(step_doc)
+    file_digest = digest_bytes(b"stray")
+
+    def _resolved(entries: dict[str, LayerEntry]) -> ResolvedTrialArtifacts:
+        """Build a stored `ResolvedTrialArtifacts` with *entries*."""
+        store = cast(
+            ObjectStorage,
+            _MemoryStore(
+                {root_digest: root_doc, step_digest: step_doc, file_digest: b"stray"}
+            ),
+        )
+        return ResolvedTrialArtifacts(
+            trial_id=uuid4(),
+            trial_dir=trial,
+            job_dir=trial.parent,
+            agent_name="agent",
+            tree=StoredTree(storage=store, entries=entries),
+        )
+
+    root_entry = LayerEntry(
+        path=f"{trial}/verifier/reward-details.json",
+        digest=root_digest,
+        size=len(root_doc),
+    )
+    valid_step = LayerEntry(
+        path=f"{trial}/steps/s1/verifier/reward-details.json",
+        digest=step_digest,
+        size=len(step_doc),
+    )
+    assert read_retained_reward_details(
+        _resolved({root_entry.path: root_entry, valid_step.path: valid_step})
+    ) == {"accuracy": {"score": 1.0}, "s1/quality": {"score": 0.5}}
+
+    # Plain file directly under `steps/` must return None, matching the disk path,
+    # even when the manifest also carries a nested reward-details entry under it.
+    stray = LayerEntry(
+        path=f"{trial}/steps/s1",
+        digest=file_digest,
+        size=5,
+    )
+    assert (
+        read_retained_reward_details(
+            _resolved(
+                {
+                    root_entry.path: root_entry,
+                    valid_step.path: valid_step,
+                    stray.path: stray,
+                }
+            )
+        )
+        is None
+    )
+
+    # More than 1,000 step directories must return None, matching the disk path.
+    oversized: dict[str, LayerEntry] = {root_entry.path: root_entry}
+    for idx in range(1_001):
+        path = f"{trial}/steps/s{idx:04d}/verifier/reward-details.json"
+        oversized[path] = LayerEntry(path=path, digest=step_digest, size=len(step_doc))
+    assert read_retained_reward_details(_resolved(oversized)) is None
