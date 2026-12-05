@@ -303,7 +303,7 @@ def rederive_harness_provider_support() -> dict[str, HarnessProviderSupport]:
             if not _custom_routing_symbol_is_called(
                 binding,
                 agent_class=agent_class,
-                validated_source=True,
+                source_sha256=source_sha256,
                 parsed_methods=parsed_methods,
             ):
                 support = replace(
@@ -363,6 +363,7 @@ def provider_support_drift(
 def _custom_provider_support(
     binding: CustomAgentBinding, *, source_sha256: str | None = None
 ) -> HarnessProviderSupport:
+    """Build the source-bound provider support row for one custom agent binding."""
     return HarnessProviderSupport(
         harness=binding.name,
         module=binding.import_path.partition(":")[0],
@@ -393,11 +394,11 @@ def _custom_routing_symbol_is_called(
     *,
     agent_class: type[object] | None = None,
     source_root: Path | None = None,
-    validated_source: bool = False,
+    source_sha256: str | None = None,
     parsed_methods: dict[Callable[..., object], ast.Module | None] | None = None,
 ) -> bool:
     """Confirm ``run`` reaches the declared model-routing seam."""
-    if not validated_source:
+    if source_sha256 is None:
         root = source_root or Path(__file__).resolve().parents[1]
         # Validate the complete closure before inspecting the loaded entry point.
         custom_agent_source_sha256(binding, source_root=root)
@@ -498,6 +499,7 @@ def _derive_accepted_providers(
     *,
     parsed_sources: dict[str, ast.Module] | None = None,
 ) -> frozenset[str]:
+    """Derive accepted providers for *row* from *source*, parsing at most once."""
     if any(fragment not in source for fragment in row.evidence):
         # A gate whose own source has moved is a gate we have not measured.
         return frozenset()

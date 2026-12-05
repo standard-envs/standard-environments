@@ -579,6 +579,35 @@ def test_an_explicit_handoff_records_every_provider_its_source_configures() -> N
     assert rederived["mini-swe-agent"].accepted_providers == {"openai"}
 
 
+def test_rederive_parses_each_module_once_per_call_without_cross_call_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each rederive call parses a module once and never reuses ASTs across calls."""
+    import ast
+
+    real_parse = ast.parse
+    parsed_this_call: list[str] = []
+
+    def spy_parse(source: str, *args: object, **kwargs: object) -> ast.AST:
+        """Record each parsed source string and delegate to real `ast.parse`."""
+        parsed_this_call.append(source)
+        return real_parse(source, *args, **kwargs)  # type: ignore[arg-type]
+
+    row = PINNED_HARNESS_PROVIDER_SUPPORT["codex"]
+    monkeypatch.setattr(
+        provider_support, "PINNED_HARNESS_PROVIDER_SUPPORT", {"codex": row}
+    )
+    monkeypatch.setattr(provider_support.ast, "parse", spy_parse)
+
+    first = provider_support.rederive_harness_provider_support()
+    assert len(parsed_this_call) == 1
+    assert first["codex"].accepted_providers == row.accepted_providers
+
+    second = provider_support.rederive_harness_provider_support()
+    assert len(parsed_this_call) == 2
+    assert second["codex"].accepted_providers == row.accepted_providers
+
+
 def test_codex_leaves_the_gateway_workflow_if_its_provider_turns_openai(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
