@@ -20,6 +20,7 @@ from scripts.trace_studio_spike.cloud_sandbox import (
     NamedCloudSandbox,
     SandboxIsolationRefused,
     SandboxUnavailable,
+    run_event_server,
 )
 from scripts.trace_studio_spike.launcher import LauncherConfig, PtySession, run_launcher
 from scripts.trace_studio_spike.relay import Binding, LocalRelay, create_relay
@@ -160,13 +161,15 @@ def main() -> None:
     """Select only the fixed hosted entrypoints, never a caller-provided command."""
     if sys.argv[1:] == ["relay"] and os.environ.get("K_SERVICE"):
         settings = Settings.from_environment(os.environ, relay=True)
-        uvicorn.run(
-            relay_app(settings),
-            host="0.0.0.0",
-            port=int(os.environ["PORT"]),
-            proxy_headers=False,
-            access_log=False,
-            log_level="warning",
+        run_event_server(
+            uvicorn.Config(
+                relay_app(settings),
+                host="0.0.0.0",
+                port=int(os.environ["PORT"]),
+                proxy_headers=False,
+                access_log=False,
+                log_level="warning",
+            )
         )
     elif sys.argv[1:] == ["job"] and os.environ.get("CLOUD_RUN_JOB"):
         settings = Settings.from_environment(os.environ, relay=False)

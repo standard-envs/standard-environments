@@ -54,3 +54,10 @@
   status: unknown
   method: "Dependency-only: Searched control_plane_allowlist references and temp-folder rules. Two outside rows record only disposable Cloud Run job/sandbox scratch; existing CAS, Skill2Env and VM SCRATCH rows and behavior are unchanged. Rest not reread."
   details: "Register exact execution-host temp uses; no control-plane storage change"
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-279-phase2"
+  at: "2026-12-05T21:31:26.033780Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against shared event-driven uvicorn relay/dashboard listener, focused red-first startup selection test; hosted acceptance unchanged"
+  details: "Eliminate recurring uvicorn state checks in hosted relay too"

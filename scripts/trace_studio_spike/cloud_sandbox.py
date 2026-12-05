@@ -26,10 +26,13 @@ import tty
 from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlsplit
 
 from scripts.trace_studio_spike.launcher import REQUEST_HEADERS, RESPONSE_HEADERS
+
+if TYPE_CHECKING:
+    import uvicorn
 
 # CLI contract checked before implementation, 2026-12-05; no undocumented PTY flags.
 CLI_REFERENCE = "https://docs.cloud.google.com/run/docs/reference/sandbox-cli"
@@ -603,17 +606,15 @@ def _start_dashboard() -> str:
             os.close(write_fd)
 
 
-def _serve(ready_fd: int) -> None:
-    """Publish readiness only after uvicorn has bound the fixed loopback listener."""
+def run_event_server(config: uvicorn.Config, ready_fd: int | None = None) -> None:
+    """Run either disposable listener without uvicorn's recurring shutdown tick."""
     import uvicorn
-
-    from scripts.trace_studio_spike.dashboard_fixture import create_dashboard
 
     class ReadyServer(uvicorn.Server):
         """Use startup and shutdown events without uvicorn's recurring main tick."""
 
         def __init__(self, config: uvicorn.Config) -> None:
-            """Own one process-shutdown event for this disposable dashboard."""
+            """Own one process-shutdown event for this disposable listener."""
             super().__init__(config)
             self.stopped = asyncio.Event()
 
@@ -638,19 +639,33 @@ def _serve(ready_fd: int) -> None:
         async def startup(self, sockets=None) -> None:
             """Complete lifespan and listener startup before notifying the pipe."""
             await super().startup(sockets=sockets)
-            if self.started:
-                os.write(ready_fd, b"1")
-            os.close(ready_fd)
+            if ready_fd is not None:
+                if self.started:
+                    os.write(ready_fd, b"1")
+                os.close(ready_fd)
 
-    ReadyServer(
+    server = ReadyServer(config)
+    server.run()
+    if not server.started:
+        raise SystemExit(3)
+
+
+def _serve(ready_fd: int) -> None:
+    """Publish readiness only after uvicorn has bound the fixed loopback listener."""
+    import uvicorn
+
+    from scripts.trace_studio_spike.dashboard_fixture import create_dashboard
+
+    run_event_server(
         uvicorn.Config(
             create_dashboard(),
             host="127.0.0.1",
             port=9093,
             access_log=False,
             log_config=None,
-        )
-    ).run()
+        ),
+        ready_fd,
+    )
 
 
 def _write_all(fd: int, data: bytes) -> None:

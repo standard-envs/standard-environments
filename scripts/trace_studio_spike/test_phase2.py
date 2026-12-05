@@ -218,3 +218,31 @@ async def test_refusal_stage_errno_logs_never_construct_terminal(
     ]
     terminal.assert_not_called()
     launcher.assert_not_awaited()
+
+
+def test_hosted_relay_uses_event_driven_server(monkeypatch):
+    """The hosted relay must not start uvicorn's recurring shutdown tick."""
+    monkeypatch.setattr(phase2.sys, "argv", ["phase2", "relay"])
+    monkeypatch.setenv("K_SERVICE", "synthetic")
+    monkeypatch.setenv("PORT", "8080")
+    monkeypatch.setattr(
+        phase2.Settings, "from_environment", Mock(return_value=_settings())
+    )
+    instances = []
+
+    def capture(server):
+        """Record the selected server without binding a listener."""
+        instances.append(server)
+        server.started = True
+
+    monkeypatch.setattr(phase2.uvicorn.Server, "run", capture)
+    phase2.main()
+    assert len(instances) == 1
+    server = instances[0]
+    assert type(server).main_loop is not phase2.uvicorn.Server.main_loop
+    assert (
+        type(server)._wait_tasks_to_complete
+        is not phase2.uvicorn.Server._wait_tasks_to_complete
+    )
+    assert server.config.host == "0.0.0.0" and server.config.port == 8080
+    assert server.config.proxy_headers is False and server.config.access_log is False

@@ -75,6 +75,7 @@ and relay connectivity before starting the fixture. The terminal is a fixed byte
 private tmux, not an arbitrary command shell. The dashboard request adapter
 accepts only the pinned synthetic dashboard's exact methods and paths over the
 provider command channel. No model or private traces are needed for this test.
+Both hosted listeners share the signal-driven shutdown path, without polling.
 The provider CLI is required; unsupported isolation or command transport fails
 closed. Refused isolation emits only a fixed category, known boolean check results,
 and an allowlisted failing step and symbolic errno if available. No provider
