@@ -1,8 +1,9 @@
-"""Stored per-task run/graded counts and readiness for Zero benchmark Tasks pages."""
+"""Stored per-task run/graded counts and readiness for Zero benchmark Tasks pages,
+on canonical and custom benchmark member rows alike."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -18,6 +19,7 @@ from ge_api.db.tables import (
     CanonicalDatasetTaskMember,
     CanonicalTaskViewerCount,
     CustomBenchmark,
+    CustomBenchmarkTaskMember,
     JobSubmission,
     RunGroup,
     RunGroupAttemptExecution,
@@ -25,6 +27,7 @@ from ge_api.db.tables import (
     RunGroupTask,
     ScoreRefreshQueue,
     Task,
+    TaskKey,
     TaskRunReturn,
     TaskShare,
     Trial,
@@ -47,6 +50,33 @@ from ge_core.ports.identity import ADMIN_ROLES, Principal
 
 Family = tuple[str, str]
 CountPair = tuple[int, int]
+type Member = CanonicalDatasetTaskMember | CustomBenchmarkTaskMember
+type MemberModel = type[CanonicalDatasetTaskMember] | type[CustomBenchmarkTaskMember]
+
+
+@dataclass(frozen=True)
+class _MemberTable:
+    """A member table: its model, the id its rows lock by before `ordinal`, and whether
+    its projection locks the task's operator key row before writing a row."""
+
+    model: MemberModel
+    owner: InstrumentedAttribute[UUID]
+    key_first: bool
+
+
+#: The tables whose rows carry their family's counts and task's readiness, in the order
+#: a transaction locks them (`refresh_custom_benchmark_member_tasks` locks keys first).
+MEMBER_TABLES = (
+    _MemberTable(
+        CanonicalDatasetTaskMember, CanonicalDatasetTaskMember.dataset_id, False
+    ),
+    _MemberTable(
+        CustomBenchmarkTaskMember, CustomBenchmarkTaskMember.benchmark_id, True
+    ),
+)
+#: Custom families repaired per startup transaction: on 2026-12-04 production read the
+#: signed-in counts of 10 families in 2.4 s and of one 362-family benchmark in 120 s.
+CUSTOM_REPAIR_FAMILIES = 10
 
 
 @dataclass(frozen=True)
@@ -142,21 +172,65 @@ async def _resolve_target_families(
     )
     expanded.update((org, name) for org, name in via_child.all())
 
+    # Review (defer custom-only families on every request path) does not hold: a score
+    # change counts its families inline at the per-family cost canonical families pay
+    # there; only an account's refresh, which changes no count, defers them.
     exp_ordered = sorted(expanded)
     exp_orgs = text_array(org for org, _ in exp_ordered)
     exp_names = text_array(name for _, name in exp_ordered)
-    canonical_rows = await session.execute(
-        sa.select(CanonicalDatasetTaskMember.org, CanonicalDatasetTaskMember.name)
-        .where(
-            in_arrays(
-                (CanonicalDatasetTaskMember.org, CanonicalDatasetTaskMember.name),
-                exp_orgs,
-                exp_names,
+    member_rows = await session.execute(
+        sa.union(
+            *(
+                sa.select(table.model.org, table.model.name).where(
+                    in_arrays((table.model.org, table.model.name), exp_orgs, exp_names)
+                )
+                for table in MEMBER_TABLES
             )
         )
-        .distinct()
     )
-    return sorted({(org, name) for org, name in canonical_rows.all()})
+    return sorted({(org, name) for org, name in member_rows.all()})
+
+
+def _family_rows(families: Sequence[Family]) -> Callable[[MemberModel], Any]:
+    """Pick each member table's rows of *families*."""
+    orgs = text_array(org for org, _ in families)
+    names = text_array(name for _, name in families)
+    return lambda model: in_arrays((model.org, model.name), orgs, names)
+
+
+async def _lock_member_rows(
+    session: AsyncSession, pick: Callable[[MemberModel], Any], *, load: bool = True
+) -> list[Member]:
+    """Lock the member rows *pick* chooses, table by table, loading them when *load*; a
+    custom row's task key goes first, as the member projection locks it first."""
+    # Review (one lock order everywhere) does not hold: `task_keys` triggers lock a
+    # written task's key row first, in no family order, so a family in both tables can
+    # still deadlock (Postgres aborts one side); production held none on 2026-12-04.
+    locked: list[Member] = []
+    for table in MEMBER_TABLES:
+        model = table.model
+        if table.key_first:
+            await session.execute(
+                sa.select(TaskKey.task_id)
+                .where(
+                    TaskKey.key == EVIDENCE_KEY,
+                    TaskKey.task_id.in_(sa.select(model.task_id).where(pick(model))),
+                )
+                .order_by(TaskKey.task_id.asc())
+                .with_for_update()
+            )
+        columns = (model,) if load else (table.owner, model.ordinal)
+        rows = (
+            sa.select(*columns)
+            .where(pick(model))
+            .order_by(table.owner.asc(), model.ordinal.asc())
+            .with_for_update()
+        )
+        if load:
+            locked.extend((await session.scalars(rows)).all())
+        else:
+            await session.execute(rows)
+    return locked
 
 
 def _family_task_ids_select(
@@ -262,7 +336,7 @@ def _readiness_payload(read: Any) -> dict[str, Any]:
 
 async def _update_member_rows(
     session: AsyncSession,
-    members: Sequence[CanonicalDatasetTaskMember],
+    members: Sequence[Member],
     signed_in_counts: dict[Family, CountPair],
     public_counts: dict[Family, CountPair],
     readiness_by_task: dict[UUID, dict[str, Any]] | None,
@@ -515,33 +589,12 @@ async def refresh_canonical_task_counts(
     target_families = await _resolve_target_families(
         session, families=families, task_ids=task_ids, dataset_ids=dataset_ids
     )
+    if user_ids is not None:
+        target_families = await _defer_custom_only(session, target_families)
     if not target_families:
         return 0
 
-    orgs = text_array(org for org, _ in target_families)
-    names = text_array(name for _, name in target_families)
-    locked_members = list(
-        (
-            await session.scalars(
-                sa.select(CanonicalDatasetTaskMember)
-                .where(
-                    in_arrays(
-                        (
-                            CanonicalDatasetTaskMember.org,
-                            CanonicalDatasetTaskMember.name,
-                        ),
-                        orgs,
-                        names,
-                    )
-                )
-                .order_by(
-                    CanonicalDatasetTaskMember.dataset_id.asc(),
-                    CanonicalDatasetTaskMember.ordinal.asc(),
-                )
-                .with_for_update()
-            )
-        ).all()
-    )
+    locked_members = await _lock_member_rows(session, _family_rows(target_families))
     if not locked_members:
         return 0
 
@@ -590,7 +643,7 @@ async def lock_canonical_members(
     dataset_ids: Iterable[UUID] = (),
     run_job_ids: Iterable[UUID] = (),
 ) -> list[Family]:
-    """Lock `CanonicalDatasetTaskMember` rows before `lock_families`."""
+    """Lock canonical and custom member rows before `lock_families`."""
     from ge_api.services.lock_order import reach
 
     target_families = await _resolve_target_families(
@@ -604,51 +657,20 @@ async def lock_canonical_members(
         return []
     for org, name in target_families:
         reach(session, "rows", f"canonical_members:{org}/{name}")
-    orgs = text_array(org for org, _ in target_families)
-    names = text_array(name for _, name in target_families)
-    await session.execute(
-        sa.select(
-            CanonicalDatasetTaskMember.dataset_id, CanonicalDatasetTaskMember.ordinal
-        )
-        .where(
-            in_arrays(
-                (CanonicalDatasetTaskMember.org, CanonicalDatasetTaskMember.name),
-                orgs,
-                names,
-            )
-        )
-        .order_by(
-            CanonicalDatasetTaskMember.dataset_id.asc(),
-            CanonicalDatasetTaskMember.ordinal.asc(),
-        )
-        .with_for_update()
-    )
+    await _lock_member_rows(session, _family_rows(target_families), load=False)
     return target_families
 
 
 async def refresh_canonical_member_readiness(
     session: AsyncSession, task_ids: Iterable[UUID]
 ) -> int:
-    """Refresh stored `run_readiness` JSONB for canonical members of *task_ids*."""
+    """Refresh stored `run_readiness` JSONB for member rows of *task_ids*."""
     ordered_ids = sorted(set(task_ids))
     if not ordered_ids:
         return 0
     await lock_canonical_members(session, task_ids=ordered_ids)
-    members = list(
-        (
-            await session.scalars(
-                sa.select(CanonicalDatasetTaskMember)
-                .where(
-                    CanonicalDatasetTaskMember.task_id
-                    == sa.any_(uuid_array(ordered_ids))
-                )
-                .order_by(
-                    CanonicalDatasetTaskMember.dataset_id.asc(),
-                    CanonicalDatasetTaskMember.ordinal.asc(),
-                )
-                .with_for_update()
-            )
-        ).all()
+    members = await _lock_member_rows(
+        session, lambda model: model.task_id == sa.any_(uuid_array(ordered_ids))
     )
     if not members:
         return 0
@@ -665,6 +687,10 @@ async def refresh_canonical_member_readiness(
     readiness_map = await run_readiness(session, tasks)
     changed = 0
     for member in members:
+        # A pending row's readiness would mark its zero counts filled; the family
+        # refresh that fills it (startup, drain) writes both together.
+        if member.run_readiness is None:
+            continue
         if (read := readiness_map.get(member.task_id)) is None:
             continue
         payload = _readiness_payload(read)
@@ -779,7 +805,14 @@ async def invalidate_viewer_overrides(
 
 async def queue_benchmark_families(session: AsyncSession, benchmark_id: UUID) -> int:
     """Queue `(org, name)` families touched by runs or members of *benchmark_id*."""
-    fams = _benchmark_families_select(benchmark_id).subquery("benchmark_families")
+    return await _queue_families(
+        session, _benchmark_families_select(benchmark_id).subquery("benchmark_families")
+    )
+
+
+async def _queue_families(session: AsyncSession, fams: sa.Subquery) -> int:
+    """Queue the `(org, name)` rows of *fams* for the drain as reader-access changes,
+    once per transaction."""
     already_queued_in_tx = sa.exists().where(
         ScoreRefreshQueue.task_org == fams.c.org,
         ScoreRefreshQueue.task_name == fams.c.name,
@@ -795,6 +828,35 @@ async def queue_benchmark_families(session: AsyncSession, benchmark_id: UUID) ->
     )
     result = await session.execute(stmt)
     return int(getattr(result, "rowcount", 0) or 0)
+
+
+async def _defer_custom_only(
+    session: AsyncSession, families: Sequence[Family]
+) -> list[Family]:
+    """*families* a canonical member holds; the rest are queued for the drain, since an
+    account's refresh runs in an admin's request (362 took 120 s on 2026-12-04)."""
+    canonical = CanonicalDatasetTaskMember
+    held = {
+        (org, name)
+        for org, name in (
+            await session.execute(
+                sa.select(canonical.org, canonical.name)
+                .where(_family_rows(families)(canonical))
+                .distinct()
+            )
+        ).all()
+    }
+    if custom_only := [family for family in families if family not in held]:
+        await _queue_families(
+            session,
+            sa.select(
+                sa.func.unnest(text_array(org for org, _ in custom_only)).label("org"),
+                sa.func.unnest(text_array(name for _, name in custom_only)).label(
+                    "name"
+                ),
+            ).subquery("custom_only_families"),
+        )
+    return [family for family in families if family in held]
 
 
 async def refresh_user_canonical_task_counts(
@@ -869,10 +931,55 @@ async def refresh_user_canonical_task_counts(
     )
 
 
+def _private_family(model: MemberModel) -> sa.ColumnElement[bool]:
+    """Whether the family of a *model* row has a private run, an owner-only trial, a
+    share or a live private or shared benchmark: startup recounts those each time."""
+    family_task_match = sa.or_(
+        sa.and_(Task.org == model.org, Task.name == model.name),
+        sa.exists().where(
+            TaskRunReturn.fork_task_id == Task.task_id,
+            TaskRunReturn.parent_org == model.org,
+            TaskRunReturn.parent_name == model.name,
+        ),
+    )
+    return sa.or_(
+        sa.exists().where(
+            Task.task_id == JobSubmission.task_id,
+            family_task_match,
+            JobSubmission.kind == HARBOR_RUN_KIND,
+            JobSubmission.purged_at.is_(None),
+            ~AUDIENCES["signed_in"](),
+        ),
+        sa.exists().where(
+            Task.task_id == Trial.task_id,
+            family_task_match,
+            Trial.owner_only.is_(True),
+        ),
+        sa.exists().where(
+            Task.task_id == TaskShare.task_id,
+            family_task_match,
+        ),
+        sa.exists().where(
+            Task.task_id == CustomBenchmarkTask.task_id,
+            family_task_match,
+            CustomBenchmark.benchmark_id == CustomBenchmarkTask.benchmark_id,
+            CustomBenchmark.archived_at.is_(None),
+            CustomBenchmark.deletion_started_at.is_(None),
+            sa.or_(
+                CustomBenchmark.visibility != "public",
+                sa.exists().where(
+                    CustomBenchmarkShare.benchmark_id == CustomBenchmark.benchmark_id
+                ),
+            ),
+        ),
+    )
+
+
 async def refresh_all_canonical_task_counts(
     sessions: async_sessionmaker[AsyncSession],
 ) -> int:
-    """Reconcile missing readiness or drifted counts at startup, one dataset per tx."""
+    """Reconcile missing readiness or drifted counts at startup, one dataset or
+    `CUSTOM_REPAIR_FAMILIES` custom families per transaction."""
     from ge_api.services.lock_order import lock_families
     from ge_api.services.publication_ranking import returned_fork_families
 
@@ -884,8 +991,15 @@ async def refresh_all_canonical_task_counts(
         .order_by(member.dataset_id.asc())
     )
 
+    async def _lock(session: AsyncSession, families: set[Family]) -> None:
+        """Lock member rows then score families in canonical order."""
+        if families:
+            fork_families = await returned_fork_families(session, families)
+            await lock_canonical_members(session, families=families | fork_families)
+            await lock_families(session, families | fork_families)
+
     async def _repair_dataset(session: AsyncSession, dataset_id: UUID) -> int:
-        """Lock canonical members then score families in canonical order and refresh."""
+        """Lock one dataset's families and refresh them."""
         fam_rows = (
             await session.execute(
                 sa.select(member.org, member.name)
@@ -893,12 +1007,14 @@ async def refresh_all_canonical_task_counts(
                 .distinct()
             )
         ).all()
-        families = {(org, name) for org, name in fam_rows}
-        if families:
-            fork_families = await returned_fork_families(session, families)
-            await lock_canonical_members(session, families=families | fork_families)
-            await lock_families(session, families | fork_families)
+        await _lock(session, {(org, name) for org, name in fam_rows})
         return await refresh_canonical_task_counts(session, dataset_ids=[dataset_id])
+
+    async def _repair_custom(session: AsyncSession, chunk: list[list[str]]) -> int:
+        """Lock one chunk of pending custom families and refresh them."""
+        families = {(org, name) for org, name in chunk}
+        await _lock(session, families)
+        return await refresh_canonical_task_counts(session, families=families)
 
     repaired = await run_startup_reconcile_pass(
         sessions,
@@ -907,54 +1023,12 @@ async def refresh_all_canonical_task_counts(
         drift_stmt=drift_stmt,
         repair=_repair_dataset,
     )
-    family_task_match = sa.or_(
-        sa.and_(Task.org == member.org, Task.name == member.name),
-        sa.exists().where(
-            TaskRunReturn.fork_task_id == Task.task_id,
-            TaskRunReturn.parent_org == member.org,
-            TaskRunReturn.parent_name == member.name,
-        ),
-    )
     async with sessions() as session:
         private_rows = (
             (
                 await session.execute(
                     sa.select(member.dataset_id)
-                    .where(
-                        sa.or_(
-                            sa.exists().where(
-                                Task.task_id == JobSubmission.task_id,
-                                family_task_match,
-                                JobSubmission.kind == HARBOR_RUN_KIND,
-                                JobSubmission.purged_at.is_(None),
-                                ~AUDIENCES["signed_in"](),
-                            ),
-                            sa.exists().where(
-                                Task.task_id == Trial.task_id,
-                                family_task_match,
-                                Trial.owner_only.is_(True),
-                            ),
-                            sa.exists().where(
-                                Task.task_id == TaskShare.task_id,
-                                family_task_match,
-                            ),
-                            sa.exists().where(
-                                Task.task_id == CustomBenchmarkTask.task_id,
-                                family_task_match,
-                                CustomBenchmark.benchmark_id
-                                == CustomBenchmarkTask.benchmark_id,
-                                CustomBenchmark.archived_at.is_(None),
-                                CustomBenchmark.deletion_started_at.is_(None),
-                                sa.or_(
-                                    CustomBenchmark.visibility != "public",
-                                    sa.exists().where(
-                                        CustomBenchmarkShare.benchmark_id
-                                        == CustomBenchmark.benchmark_id
-                                    ),
-                                ),
-                            ),
-                        )
-                    )
+                    .where(_private_family(member))
                     .distinct()
                     .order_by(member.dataset_id.asc())
                 )
@@ -970,12 +1044,44 @@ async def refresh_all_canonical_task_counts(
     async with sessions() as session:
         deleted = await session.execute(
             sa.delete(CanonicalTaskViewerCount).where(
-                ~sa.exists().where(
-                    member.org == CanonicalTaskViewerCount.task_org,
-                    member.name == CanonicalTaskViewerCount.task_name,
+                *(
+                    ~sa.exists().where(
+                        table.model.org == CanonicalTaskViewerCount.task_org,
+                        table.model.name == CanonicalTaskViewerCount.task_name,
+                    )
+                    for table in MEMBER_TABLES
                 )
             )
         )
         repaired += int(getattr(deleted, "rowcount", 0) or 0)
         await session.commit()
+    # Last, so a failing custom chunk cannot stop the canonical passes or the sweep.
+    custom = CustomBenchmarkTaskMember
+    due = (
+        sa.select(custom.org, custom.name)
+        .where(sa.or_(custom.run_readiness.is_(None), _private_family(custom)))
+        .distinct()
+        .subquery("due_custom_families")
+    )
+    numbered = sa.select(
+        due.c.org,
+        due.c.name,
+        (
+            (sa.func.row_number().over(order_by=(due.c.org, due.c.name)) - 1)
+            // CUSTOM_REPAIR_FAMILIES
+        ).label("chunk"),
+    ).subquery("numbered_custom_families")
+    repaired += await run_startup_reconcile_pass(
+        sessions,
+        caller="refresh_all_canonical_task_counts",
+        lock_name="ge.custom_member_counts.startup",
+        drift_stmt=sa.select(
+            sa.func.jsonb_agg(
+                sa.func.jsonb_build_array(numbered.c.org, numbered.c.name)
+            )
+        )
+        .group_by(numbered.c.chunk)
+        .order_by(numbered.c.chunk),
+        repair=_repair_custom,
+    )
     return repaired

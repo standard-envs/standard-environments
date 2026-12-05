@@ -199,6 +199,11 @@ const customMemberRows = (args: z.output<typeof customMemberArgs>, keys: string[
   const rows = accessibleCustomMemberRows(args.benchmarkId, keys);
   return args.after !== undefined ? rows.where('ordinal', '>', args.after) : rows;
 };
+/** A viewer's count override keys: its own, and operators' evidence audience; all without keys. */
+const viewerCountKeys = (ctx: SyncContext) => {
+  if (!ctx.keys) return undefined;
+  return ctx.keys.includes('audience:evidence') ? ['audience:evidence', `user:${ctx.userId}`] : [`user:${ctx.userId}`];
+};
 export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'datasetPipelines.definitions': pipelineDefinitionsArgs, 'datasetPipelines.definitionCount': viewerArgs,
   'datasetPipelines.runs': pipelineRunsArgs, 'datasetPipelines.runCount': viewerArgs,
@@ -416,10 +421,8 @@ export const queries = defineQueries({
   canonicalBenchmarks: {
     // The count shares the page argument schema and does not apply its limit.
     tasks: defineQuery(canonicalTaskArgs, /** One member page with visible counts and readiness. */ ({args, ctx}) => {
-      const keys = ctx.keys;
-      const isAdmin = keys?.includes('audience:evidence') ?? false;
-      const countKeys = keys ? (isAdmin ? ['audience:evidence', `user:${ctx.userId}`] : [`user:${ctx.userId}`]) : undefined;
-      return canonicalTaskRows(args, keys).related('viewerCounts', /** Limit viewer count overrides to this viewer's keys. */ counts =>
+      const countKeys = viewerCountKeys(ctx);
+      return canonicalTaskRows(args, ctx.keys).related('viewerCounts', /** Limit viewer count overrides to this viewer's keys. */ counts =>
         countKeys ? counts.where('key', 'IN', countKeys) : counts).orderBy('ordinal', 'asc').limit(args.limit + 1);
     }),
     taskCount: defineQuery(canonicalTaskArgs, /** The filtered member total, without the cursor. */ ({args, ctx}) => canonicalTaskRows({...args, after: undefined}, ctx.keys).count()),
@@ -558,8 +561,14 @@ export const queries = defineQueries({
       return row.one();
     }),
     // Keyset member pages, exact visible total, and visible-page documents, each gated by both benchmark and task keys.
-    members: defineQuery(customMemberArgs, /** One keyset member page, ordered by ordinal. */ ({args, ctx}) =>
-      customMemberRows(args, ctx.keys).orderBy('ordinal', 'asc').limit(args.limit + 1)),
+    members: defineQuery(customMemberArgs, /** One keyset member page with the viewer's run keys and count overrides. */ ({args, ctx}) => {
+      const keys = ctx.keys;
+      const countKeys = viewerCountKeys(ctx);
+      return customMemberRows(args, keys)
+        .related('runKeys', /** The run keys the viewer holds: any one is `runnable_to`'s yes. */ held => keys ? held.where('key', 'IN', keys) : held)
+        .related('viewerCounts', /** Limit viewer count overrides to this viewer's keys. */ counts => countKeys ? counts.where('key', 'IN', countKeys) : counts)
+        .orderBy('ordinal', 'asc').limit(args.limit + 1);
+    }),
     memberCount: defineQuery(customMemberArgs, /** The visible member total, without the cursor. */ ({args, ctx}) =>
       customMemberRows({...args, after: undefined}, ctx.keys).count()),
     memberDocuments: defineQuery(customMemberDocumentsArgs, /** Visible-page member rows with their ready v1 task documents. */ ({args, ctx}) =>

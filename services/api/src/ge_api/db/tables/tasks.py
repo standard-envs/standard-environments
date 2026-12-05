@@ -453,6 +453,18 @@ class TaskKey(Base):
     key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
 
 
+class TaskRunKey(Base):
+    """One key a custom benchmark member runs through, the rule `runnable_to` answers;
+    an account may run the task when its stored permission list holds one."""
+
+    __tablename__ = "task_run_keys"
+    __table_args__ = (sa.Index("ix_task_run_keys_key", "key", "task_id"),)
+
+    # No foreign key, for the reason `TaskKey` gives; the delete trigger drops keys.
+    task_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+
+
 class TaskOwnerTrust(Base):
     """An author's trust in one private version, admitting its on-demand builds.
 

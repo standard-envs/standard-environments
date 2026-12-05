@@ -42,6 +42,13 @@ EXPECTED_COLUMNS = [
     "version",
     "visibility",
 ]
+#: Counts and readiness STA-374 stores per row; the signed-out counts stay unpublished.
+STORED_FACTS = ["public_graded_trial_count", "public_run_count"]
+PUBLISHED_FACTS = [
+    "run_readiness",
+    "signed_in_graded_trial_count",
+    "signed_in_run_count",
+]
 
 # Review note: CLAUDE.md Tests rule 5 forbids database-backed tests, so migration
 # contracts are pinned offline by capturing mocked Alembic DDL statements.
@@ -68,7 +75,7 @@ def _capture_upgrade() -> tuple[MagicMock, str, str]:
 
 def test_orm_model_has_no_foreign_keys_and_matches_published_columns() -> None:
     """No FK keeps `tasks` UPDATE triggers from locking `custom_benchmarks`, and the
-    ORM columns match the published projection."""
+    ORM columns are the projection plus its stored counts and readiness."""
     table = CustomBenchmarkTaskMember.__table__
     assert table.name == "custom_benchmark_task_members"
     assert not table.foreign_keys
@@ -76,7 +83,9 @@ def test_orm_model_has_no_foreign_keys_and_matches_published_columns() -> None:
         "benchmark_id",
         "ordinal",
     ]
-    assert sorted(col.name for col in table.columns) == EXPECTED_COLUMNS
+    assert sorted(col.name for col in table.columns) == sorted(
+        EXPECTED_COLUMNS + STORED_FACTS + PUBLISHED_FACTS
+    )
 
 
 def test_migration_creates_table_index_and_pins_projection_mapping() -> None:
@@ -282,9 +291,12 @@ def test_migration_trigger_order_seed_sequence_and_downgrade() -> None:
 
 
 def test_zero_publication_publishes_member_projection_without_raw_memberships() -> None:
-    """Zero publishes the exact 22 columns of custom_benchmark_task_members and
-    keeps raw custom_benchmark_tasks unpublished."""
+    """Zero publishes the 22 projected columns with the signed-in counts and readiness,
+    and keeps raw custom_benchmark_tasks and the signed-out counts unpublished."""
     published = json.loads(ZERO_PUBLICATION.read_text(encoding="utf-8"))
     by_name = {entry["table"]: entry["columns"] for entry in published["tables"]}
     assert "custom_benchmark_tasks" not in by_name
-    assert sorted(by_name["custom_benchmark_task_members"]) == EXPECTED_COLUMNS
+    assert sorted(by_name["custom_benchmark_task_members"]) == sorted(
+        EXPECTED_COLUMNS + PUBLISHED_FACTS
+    )
+    assert by_name["task_run_keys"] == ["key", "task_id"]

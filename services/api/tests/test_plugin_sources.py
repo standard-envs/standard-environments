@@ -507,12 +507,17 @@ async def test_consent_refresh_requires_verified_provider_success(
 
 
 def test_source_display_migration_has_one_head_and_matches_the_orm(monkeypatch) -> None:
-    """The migration creates the snapshot columns and advances the sole Alembic head."""
+    """The migration creates the snapshot columns and sits on the sole Alembic line,
+    whichever later revision heads it."""
     migrations = Path(__file__).parents[1] / "migrations"
     config = Config()
     config.set_main_option("script_location", str(migrations))
-    assert ScriptDirectory.from_config(config).get_heads() == ["c83b7a149d52"]
-    assert (migrations / "HEAD").read_text().strip() == "c83b7a149d52"
+    script = ScriptDirectory.from_config(config)
+    heads = script.get_heads()
+    assert len(heads) == 1
+    assert (migrations / "HEAD").read_text().strip() == heads[0]
+    line = {rev.revision for rev in script.iterate_revisions(heads[0], "base")}
+    assert "c83b7a149d52" in line
     created, dropped = [], []
     monkeypatch.setattr(
         op,
