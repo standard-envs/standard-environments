@@ -239,18 +239,21 @@ it.each([503, 429])("keeps a lane whose display read fails with %i retryable, an
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("shows a lane over the playback limit as refused, with no Retry", async () => {
+it.each([
+  [404, "Trace not found"],
+  [413, "Trace display exceeds the playback limit"],
+])("shows a lane whose display read the route refuses with %i as final, with no Retry", async (code, detail) => {
   launchSwitch(null);
   vi.stubGlobal("fetch", vi.fn(async (url: string) => (
     String(url).includes("/trace-lanes/")
-      ? new Response(JSON.stringify({ detail: "Trace display exceeds the playback limit" }), { status: 413 })
+      ? new Response(JSON.stringify({ detail }), { status: code })
       : new Response(JSON.stringify(group("ready", [lane("l-1")])), { status: 200 })
   )));
 
   renderGroup();
 
   const alert = await screen.findByRole("alert");
-  expect(alert).toHaveTextContent("Trace display exceeds the playback limit");
+  expect(alert).toHaveTextContent(detail);
   expect(within(alert).queryByRole("button", { name: "Retry" })).toBeNull();
 });
 
