@@ -407,6 +407,11 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         "def upgrade():\n    callable(op.execute)\n",
     ),
     (
+        "lambda_shadowed_introspect",
+        "from alembic import op\n"
+        "def upgrade():\n    return (lambda callable: callable(op.execute))\n",
+    ),
+    (
         "tuple_unpack_alias",
         "from alembic import op\n"
         "def upgrade():\n    run, other = (op.execute, None)\n"
@@ -441,6 +446,11 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         "for_iterable_alias",
         "from alembic import op\n"
         'def upgrade():\n    for run in (op.execute,):\n        run("DELETE FROM t")\n',
+    ),
+    (
+        "container_subscript_alias",
+        "from alembic import op\ndef upgrade():\n"
+        '    runners = (op.execute,)\n    runners[0]("DELETE FROM t")\n',
     ),
     (
         "walrus_direct_call",
@@ -624,12 +634,27 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         '    (walrus_run := op.execute)("DELETE FROM t")  # bounded: 1 row\n'
         '    for ix in ("a", "b"):\n'
         '        op.execute(sa.text(f"CREATE INDEX ix_{ix} ON t ({ix})"))\n'
+        '        op.execute(f"  CREATE INDEX ix_{ix}_s ON t ({ix})  ".strip())\n'
     )
     def_time_safe = (
         'SQL = "SELECT 1"\n'
         "def upgrade(result=op.execute(SQL)):\n"
         "    pass\n"
         'SQL = "DELETE FROM t"\n'
+    )
+    scoped_introspect = (
+        "from alembic import op\n"
+        "def unrelated(callable):\n    return callable\n"
+        "def upgrade():\n"
+        '    if callable(op.execute):\n        op.execute("SELECT 1")\n'
+        "    fn = lambda callable: 1\n"
+        '    if callable(op.execute):\n        op.execute("SELECT 1")\n'
+    )
+    shadowed_loop_alias = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    run = op.execute\n"
+        '    for run in (print,):\n        run("DELETE FROM t")\n'
     )
     a_vals = ", ".join(f'"{i}"' for i in range(17))
     b_vals = ", ".join(f'"{i}"' for i in range(16))
@@ -645,6 +670,8 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
     assert migration_dml_violations(above_marked, "m.py") == []
     assert migration_dml_violations(safe_generated, "m.py") == []
     assert migration_dml_violations(def_time_safe, "m.py") == []
+    assert migration_dml_violations(scoped_introspect, "m.py") == []
+    assert migration_dml_violations(shadowed_loop_alias, "m.py") == []
     assert migration_dml_violations(many_loop_selects, "m.py") == []
     assert strip_sql_non_top_level("SELECT 'it''s'") == "SELECT  "
     assert strip_sql_non_top_level('SELECT "a""b"') == "SELECT  _ident_ "

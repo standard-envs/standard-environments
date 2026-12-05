@@ -397,17 +397,27 @@ def eval_sql_expr(node: ast.AST, env: SqlEnv) -> SqlVal | None:
     return None
 
 
-def _eval_strip_call(node: ast.Call, method: str, env: SqlEnv) -> str | None:
-    """Evaluate `.strip`/`.lstrip`/`.rstrip` with resolved chars or return None."""
+def _eval_strip_call(node: ast.Call, method: str, env: SqlEnv) -> SqlVal | None:
+    """Evaluate `.strip`/`.lstrip`/`.rstrip`, keeping `LoopAlts` correlated."""
     if len(node.args) > 1 or node.keywords or not isinstance(node.func, ast.Attribute):
         return None
-    base = _eval_sql_str(node.func.value, env)
-    if base is None:
-        return None
+    base = eval_sql_expr(node.func.value, env)
+    if not isinstance(base, (str, LoopAlts)):
+        base = _eval_sql_str(node.func.value, env)
     if not node.args:
-        return str(getattr(base, method)())
-    chars = _eval_sql_str(node.args[0], env)
-    return None if chars is None else str(getattr(base, method)(chars))
+        if isinstance(base, LoopAlts):
+            return _map_sql_alts([base], lambda vals: str(getattr(vals[0], method)()))
+        return None if base is None else str(getattr(base, method)())
+    chars = eval_sql_expr(node.args[0], env)
+    if not isinstance(chars, (str, LoopAlts)):
+        chars = _eval_sql_str(node.args[0], env)
+    if base is None or chars is None:
+        return None
+    if isinstance(base, LoopAlts) or isinstance(chars, LoopAlts):
+        return _map_sql_alts(
+            [base, chars], lambda vals: str(getattr(vals[0], method)(vals[1]))
+        )
+    return str(getattr(base, method)(chars))
 
 
 def _eval_text_arg(node: ast.AST, env: SqlEnv) -> SqlVal | None:
