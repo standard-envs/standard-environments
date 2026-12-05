@@ -812,6 +812,8 @@ def test_hash_text_or_an_indented_continuation_is_a_title_a_rule_underlines(line
         (["- item text", "lazy line", "  ---"], "lazy line"),
         (["- a", "  - b", "", "      Deep", "      ---"], "Deep"),
         (["> Title", "> ---"], "> Title"),
+        ([">    Title", "> ---"], ">    Title"),
+        (["-", "     Title", "     ---"], "Title"),
     ],
 )
 def test_a_setext_heading_inside_a_list_item_or_quote_is_refused(lines, title):
@@ -889,6 +891,20 @@ def test_indented_lines_under_an_item_that_opened_empty_and_a_blank_line_are_cod
     """The blank line ends the empty item, so a line four spaces in is indented code, never a title or its underline."""
     lines = ["-", "", "    code", "     ---"]
     assert ra_plan.demoted(lines) == lines
+
+
+@pytest.mark.parametrize(("lines", "title"), [(["Title", "+", "---"], "+"), (["Title", "1.", "---"], "1.")])
+def test_an_empty_item_cannot_interrupt_a_paragraph_so_an_underline_ends_both(lines, title):
+    """An item marker with no text stays paragraph text under an open paragraph, so the `---` below underlines it."""
+    with pytest.raises(ra_common.Fatal, match=f"{re.escape(repr(title))} as a Setext heading"):
+        ra_plan.demoted(lines)
+
+
+def test_an_item_opening_with_indented_code_holds_its_text_one_column_past_the_marker():
+    """Five or more spaces after a marker open indented code, so the item's text column is the marker's width plus
+    one and a title indented there sits in the item over its underline."""
+    with pytest.raises(ra_common.Fatal, match="'Title' as a Setext heading"):
+        ra_plan.demoted(["-     code", "  Title", "  ---"])
 
 
 def test_an_item_starting_at_1_interrupts_the_paragraph_and_a_rule_below_closes_it():
