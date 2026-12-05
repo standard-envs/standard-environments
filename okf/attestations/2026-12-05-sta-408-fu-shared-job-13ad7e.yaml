@@ -82,3 +82,17 @@
   status: unknown
   method: "Dependency-only: named only because run-submission.md, zero-display-sync.md or custom-benchmarks.md changed their shared-job/count text. Searched each note for STA-418, shared_job, audience_graded_counts and returned fork; none describes the changed query. Not re-read otherwise."
   details: "STA-418 changes the shared-job count shape, not the documented sharing rule."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "pi/sta-408-fu-shared-job"
+  at: "2026-12-05T11:19:30.270617Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because trial_stream.py changed only to pass the current job into the keyed shared-job candidate; searched both notes for shared_job, candidate_job_ids and trial stream sharing; neither describes the changed anchor."
+  details: "STA-418 keeps the existing stream authorization; only the keyed lineage anchor is constrained."
+- note: "okf/architectures/live-events.md"
+  by: "pi/sta-408-fu-shared-job"
+  at: "2026-12-05T11:19:30.270617Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because trial_stream.py changed only to pass the current job into the keyed shared-job candidate; searched both notes for shared_job, candidate_job_ids and trial stream sharing; neither describes the changed anchor."
+  details: "STA-418 keeps the existing stream authorization; only the keyed lineage anchor is constrained."
