@@ -12,6 +12,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID
 
+import pytest
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -534,6 +535,7 @@ async def test_finish_ignores_already_ready_row_and_retires_partial_digests() ->
     ready_group = _group(status=TraceGroupStatus.READY, execution=None)
     session = AsyncMock(spec=AsyncSession)
     session.begin = MagicMock(return_value=_session_factory(session)())
+    session.scalar.return_value = None
     session.get.return_value = ready_group
     named = _FakeNamed()
     jobs = AsyncMock()
@@ -656,3 +658,112 @@ async def test_dispatch_without_deps_skips_claim_and_finish_catches_db_error() -
     assert group.failure is not None
     assert remember_roots.await_args is not None
     assert remember_roots.await_args.args[1] == {MANIFEST_DIGEST, NATIVE_1, ATIF_1}
+
+
+async def test_finish_stops_execution_before_reading_result_and_retries_running() -> (
+    None
+):
+    """Non-SUCCEEDED finish cancels and confirms stopped before reading/deleting."""
+    events: list[str] = []
+
+    class _OrderedNamed(_FakeNamed):
+        """Track read/delete ordering relative to job cancel/get."""
+
+        async def read(self, name: str) -> bytes:
+            """Record read before delegating."""
+            events.append("named.read")
+            return await super().read(name)
+
+        async def delete_prefix(self, prefix: str) -> int:
+            """Record delete before delegating."""
+            events.append("named.delete_prefix")
+            return await super().delete_prefix(prefix)
+
+    result = TraceConvertResult(
+        ok=False, error="cancelled", published_digests=[NATIVE_1]
+    )
+    named = _OrderedNamed({result_name(GROUP_ID): result.model_dump_json().encode()})
+    session = AsyncMock(spec=AsyncSession)
+    session.begin = MagicMock(return_value=_session_factory(session)())
+    session.get.return_value = None
+
+    jobs = AsyncMock()
+
+    async def cancel_job(_name: str) -> None:
+        """Record cancel call."""
+        events.append("jobs.cancel")
+
+    async def get_running(_name: str) -> ExecutionView:
+        """Simulate execution still stopping."""
+        events.append("jobs.get")
+        return ExecutionView(name=EXECUTION, state=ExecutionState.RUNNING)
+
+    jobs.cancel.side_effect = cancel_job
+    jobs.get.side_effect = get_running
+    deps = SimpleNamespace(
+        sessions=_session_factory(session),
+        jobs=jobs,
+        named=named,
+        cas_bucket="test-bucket",
+        cas_project="test-project",
+    )
+    activities = TraceConversionActivities(
+        deps, AsyncMock(), "ge-control", "dev", _session_factory(session)
+    )
+    with pytest.raises(RuntimeError, match="still stopping"):
+        await activities.finish(
+            str(GROUP_ID), Seen(state=ExecutionState.CANCELLED), EXECUTION
+        )
+    assert events == ["jobs.cancel", "jobs.get"]
+    assert result_name(GROUP_ID) in named.files
+
+    events.clear()
+
+    async def get_cancelled(_name: str) -> ExecutionView:
+        """Simulate confirmed stopped execution."""
+        events.append("jobs.get")
+        return ExecutionView(name=EXECUTION, state=ExecutionState.CANCELLED)
+
+    jobs.get.side_effect = get_cancelled
+    with (
+        patch(
+            "ge_worker.trace_conversions.remember_deleted_cas_roots",
+            new=AsyncMock(),
+        ) as remember_roots,
+        patch("ge_worker.trace_conversions.close_cloud_run", new=AsyncMock()),
+    ):
+        await activities.finish(
+            str(GROUP_ID), Seen(state=ExecutionState.CANCELLED), EXECUTION
+        )
+    assert events == ["jobs.cancel", "jobs.get", "named.read", "named.delete_prefix"]
+    assert remember_roots.await_args is not None
+    assert remember_roots.await_args.args[1] == {NATIVE_1}
+
+
+async def test_mark_cloud_run_looks_includes_converting_trace_groups() -> None:
+    """`JobService.mark_cloud_run_looks` wakes converting trace groups on lost event."""
+    from ge_worker.service import JobService
+
+    session = AsyncMock(spec=AsyncSession)
+    empty = MagicMock()
+    empty.all.return_value = []
+    trace_rows = MagicMock()
+    trace_rows.all.return_value = [(GROUP_ID, EXECUTION, None)]
+    # Analysis -> [], TaskQaSession -> [], TraceGroup -> [(GROUP_ID, EXECUTION, None)],
+    # then UPDATE trace_groups SET look_at=now().
+    session.execute.side_effect = [empty, empty, trace_rows, MagicMock()]
+    jobs = AsyncMock()
+    jobs.executions.return_value = {
+        EXECUTION: ExecutionView(name=EXECUTION, state=ExecutionState.SUCCEEDED)
+    }
+    svc = object.__new__(JobService)
+    svc._sessionmaker = _session_factory(session)
+    svc.cloud_run_jobs = jobs
+    svc._settings = SimpleNamespace(deployment="dev", run_events_subscription="")
+    svc._services = SimpleNamespace(settings=svc._settings)
+
+    due = await svc.mark_cloud_run_looks()
+    assert due == [GROUP_ID]
+    update_sql = _sql(session.execute.await_args_list[-1].args[0])
+    assert "UPDATE trace_groups" in update_sql
+    assert "look_at" in update_sql

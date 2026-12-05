@@ -89,6 +89,7 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.db.tables.task_qa import TaskQaSession
+from ge_api.db.tables.traces import TraceGroup, TraceGroupStatus
 from ge_api.services.access_looks import runs_spending
 from ge_api.services.activity import (
     maintain_activity_counts as fold_and_prune_activity_counts,
@@ -8182,8 +8183,8 @@ class JobService:
         return runs, conversations
 
     async def mark_cloud_run_looks(self) -> list[Any]:
-        """Set `look_at` on running plugin runs and Task QA sessions whose Cloud Run
-        execution ended or vanished with no event; a late one logs as missed."""
+        """Set `look_at` on running plugin runs, Task QA sessions and trace conversions
+        whose Cloud Run execution ended or vanished with no event."""
         jobs = self.cloud_run_jobs
         if jobs is None:
             return []
@@ -8195,6 +8196,11 @@ class JobService:
                 TaskQaSession,
                 TaskQaSession.session_id,
                 TaskQaSession.status.in_(("starting", "running")),
+            ),
+            (
+                TraceGroup,
+                TraceGroup.group_id,
+                TraceGroup.status == TraceGroupStatus.CONVERTING,
             ),
         )
         due: list[Any] = []

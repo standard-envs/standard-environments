@@ -112,30 +112,36 @@ finalize returns HTTP 200 with the same `TraceGroupRead`.
 
 When `TraceGroup.status` commits as `uploaded`, `dispatch_wakes()` wakes
 `JobDispatcherWorkflow`, whose `dispatch_trace_conversions` pass claims
-unassigned rows for the active deployment, transitions `uploaded` to
-`converting`, and starts `TraceConversionWorkflow`. That workflow launches one
-offline `ge-plugin-run` Cloud Run execution (`GE_TRACE_CONVERT_ORDER`) and
-waits without timers until `RUN_EVENTS` matches `trace_groups.execution`
-through the `TRACE_CONVERSIONS` `WakeTable` and signals `wake()`.
+unassigned rows for the active deployment (paged in `uploaded_at` order by
+`_PASS_LIMIT`), transitions `uploaded` to `converting`, and starts
+`TraceConversionWorkflow`. That workflow launches one offline `ge-plugin-run`
+Cloud Run execution (`GE_TRACE_CONVERT_ORDER`) and waits without timers until
+`RUN_EVENTS` matches `trace_groups.execution` through the `TRACE_CONVERSIONS`
+`WakeTable` and signals `wake()`; `JobService.mark_cloud_run_looks()` covers
+`TraceGroup` in the shared lost-event reconcile pass.
 
 Inside `ge-plugin-run`, the trusted parent stages each validated lane from
 `upload_manifest_digest` into an isolated input directory and runs Harbor
-conversion inside `sandboxed(..., egress=False)`. Every lane converts on its
-own through `harbor_conversion` (with Cursor IDE `role`-keyed lines normalized
-to `cursor-cli` events and Harbor ATIF validated directly), so subagent lanes
-never fold into their lead. Both native bytes (`scrubbed_text_chunks`) and ATIF
-outputs (`plugin_atif.mask_trajectory`) are D4-masked before the trusted parent
-reads outputs with `O_NOFOLLOW` and publishes them to CAS. A lane that exceeds
-`plugin_atif` limits or fails Harbor conversion keeps its masked native copy
-with `atif_digest` NULL and the group still becomes `ready`.
+conversion inside `sandboxed(..., egress=False)` bounded by `STAGE_RESERVE_SEC`.
+Every lane converts on its own through `harbor_conversion` (with Cursor IDE
+`role`-keyed lines normalized to `cursor-cli` events and Harbor ATIF validated
+directly), so subagent lanes never fold into their lead. Both native bytes
+(`scrubbed_text_chunks`) and ATIF outputs (`plugin_atif.mask_trajectory`) are
+D4-masked before the trusted parent reads outputs with `O_NOFOLLOW`, streams
+masked native files to CAS, and checkpoints published digests under the
+worker-authorized `plugin-runs/trace-conversions/` prefix after each lane. A lane
+that exceeds `plugin_atif` limits or fails Harbor conversion keeps its masked
+native copy with `atif_digest` NULL and the group still becomes `ready`.
 
-`trace_conversion_finish` inserts parent-before-child `TraceLane` rows, sets
-`status` to `ready` (or `failed` with scrubbed `failure`), clears
-`upload_manifest_digest`/`execution`/`look_at`, records the retired raw upload
-manifest in `remember_deleted_cas_roots` so the CAS sweep reclaims unmasked
-uploads, and calls `ge_api.services.live_changes.notify_trace_folder(session, folder_id)`.
-Mid-run group deletion cancels the execution and records any newly published
-lane digests in `remember_deleted_cas_roots`.
+`trace_conversion_finish` cancels and confirms any non-`SUCCEEDED` execution has
+stopped before reading its final result, inserts parent-before-child `TraceLane`
+rows inside a savepoint, sets `status` to `ready` (or `failed` with scrubbed
+`failure`), clears `upload_manifest_digest`/`execution`/`look_at`, records the
+retired raw upload manifest in `remember_deleted_cas_roots` so the CAS sweep
+reclaims unmasked uploads, deletes the result object, and calls
+`ge_api.services.live_changes.notify_trace_folder(session, folder_id)`. Mid-run
+group deletion stops the execution and records any newly published lane digests
+in `remember_deleted_cas_roots`.
 
 ## Retention
 

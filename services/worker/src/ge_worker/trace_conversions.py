@@ -36,7 +36,7 @@ from ge_worker.metering import (
     cloud_run_recorder,
     trace_conversion_attempt_key,
 )
-from ge_worker.plugin_runs import PluginRunDeps, Seen
+from ge_worker.plugin_runs import _PASS_LIMIT, PluginRunDeps, Seen
 
 logger = logging.getLogger(__name__)
 
@@ -129,6 +129,8 @@ class TraceConversionActivities:
                             ),
                         ),
                     )
+                    .order_by(TraceGroup.uploaded_at)
+                    .limit(_PASS_LIMIT)
                     .with_for_update(skip_locked=True)
                 )
             )
@@ -246,10 +248,29 @@ class TraceConversionActivities:
 
     @activity.defn(name="trace_conversion_finish")
     async def finish(self, group_id: str, seen: Seen, execution: str) -> None:
-        """File masked lanes or failure, retire raw manifest, and notify folder."""
+        """Stop any live execution, file lanes or failure, retire roots, and notify."""
         assert self.deps is not None
         deps = self.deps
         gid = UUID(group_id)
+        exec_name = execution
+        if not exec_name:
+            async with deps.sessions() as db:
+                exec_name = (
+                    await db.scalar(
+                        sa.select(TraceGroup.execution).where(
+                            TraceGroup.group_id == gid
+                        )
+                    )
+                    or ""
+                )
+        if exec_name and seen.state is not ExecutionState.SUCCEEDED:
+            # Stop the execution before reading result.json so no late write slips past.
+            await deps.jobs.cancel(exec_name)
+            stopped = await deps.jobs.get(exec_name)
+            if stopped is not None and stopped.state is ExecutionState.RUNNING:
+                raise RuntimeError(
+                    "trace conversion execution is still stopping; retry finish"
+                )
         object_name = result_name(gid)
         result: TraceConvertResult | None = None
         read_error: str | None = None
@@ -261,14 +282,8 @@ class TraceConversionActivities:
         except ValueError as exc:
             read_error = f"invalid trace conversion result: {exc}"
 
-        exec_name = execution
-        if exec_name and seen.state is not ExecutionState.SUCCEEDED:
-            await deps.jobs.cancel(exec_name)
-
         async with deps.sessions() as db, db.begin():
             row = await db.get(TraceGroup, gid, with_for_update=True)
-            if not exec_name and row is not None and row.execution:
-                exec_name = row.execution
             if row is None or row.status != TraceGroupStatus.CONVERTING:
                 published = _lane_digests(result)
                 if published and (row is None or row.status != TraceGroupStatus.READY):
@@ -329,8 +344,6 @@ class TraceConversionActivities:
                         await remember_deleted_cas_roots(db, {old_manifest})
                 await notify_trace_folder(db, row.folder_id)
 
-        if exec_name and not execution and seen.state is not ExecutionState.SUCCEEDED:
-            await deps.jobs.cancel(exec_name)
         await deps.named.delete_prefix(object_name)
         if exec_name:
             await close_cloud_run(

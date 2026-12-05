@@ -34,6 +34,7 @@ from ge_core.plugin_exec import (
     ERROR_TAIL_BYTES,
     MAX_REPORT_MANIFEST_BYTES,
     SANDBOX_PATH,
+    STAGE_RESERVE_SEC,
     Launcher,
     harbor_conversion,
     sandbox_launcher,
@@ -91,8 +92,8 @@ def trace_conversion_workflow_id(group_id: UUID | str) -> str:
 
 
 def result_name(group_id: UUID | str) -> str:
-    """Named-store object path holding one conversion's `TraceConvertResult` JSON."""
-    return f"trace-conversions/{group_id}/result.json"
+    """Named-store object path under the worker's `plugin-runs/` cleanup prefix."""
+    return f"plugin-runs/trace-conversions/{group_id}/result.json"
 
 
 class TraceConvertOrder(BaseModel):
@@ -651,6 +652,7 @@ async def run_conversion(
             },
             launcher=launcher or sandbox_launcher(),
             egress=False,
+            timeout=float(STAGE_RESERVE_SEC),
         )
         if exit_code != 0:
             raise RuntimeError(f"trace conversion sandbox failed (exit {exit_code})")
@@ -696,6 +698,17 @@ async def run_conversion(
                 )
                 published.append(atif_obj.digest)
                 atif_digest = atif_obj.digest
+            # Checkpoint published CAS digests so finish retires them even on SIGKILL.
+            await named.write(
+                result_name(order.group_id),
+                TraceConvertResult(
+                    ok=False,
+                    error="trace conversion interrupted during publish",
+                    published_digests=list(published),
+                )
+                .model_dump_json()
+                .encode("utf-8"),
+            )
             converted_lanes.append(
                 ConvertedLane(
                     lane_id=lane.lane_id,

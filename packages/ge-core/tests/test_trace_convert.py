@@ -89,10 +89,12 @@ class _MemoryNamedStore:
     def __init__(self) -> None:
         """Initialize named-object map."""
         self.files: dict[str, bytes] = {}
+        self.writes: list[bytes] = []
 
     async def write(self, name: str, data: bytes) -> None:
         """Write *data* under *name*."""
         self.files[name] = data
+        self.writes.append(data)
 
     async def read(self, name: str) -> bytes:
         """Read *name* or raise `FileNotFoundError`."""
@@ -188,13 +190,21 @@ async def test_claude_code_converts_lead_and_subagent_separately_and_masks(
         return plugin_exec.Converted(traj)
 
     egress_flags: list[bool] = []
+    timeouts: list[float | None] = []
 
     async def run_local_sandbox(
-        argv: list[str], *, home: Path, env: dict[str, str], launcher: Any, egress: bool
+        argv: list[str],
+        *,
+        home: Path,
+        env: dict[str, str],
+        launcher: Any,
+        egress: bool,
+        timeout: float | None = None,
     ) -> int:
         """Run sandbox-convert locally in-process while verifying `egress=False`."""
         del home, env, launcher
         egress_flags.append(egress)
+        timeouts.append(timeout)
         idx = argv.index("--sandbox-convert")
         convert_sandbox_dir(Path(argv[idx + 1]))
         return 0
@@ -220,6 +230,13 @@ async def test_claude_code_converts_lead_and_subagent_separately_and_masks(
     )
     assert result.ok is True
     assert egress_flags == [False]
+    assert timeouts == [float(plugin_exec.STAGE_RESERVE_SEC)]
+    assert result_name(GROUP_ID).startswith("plugin-runs/")
+    # One incremental checkpoint per lane plus the final ok=True result write.
+    assert len(named.writes) == 3
+    first_ckpt = TraceConvertResult.model_validate_json(named.writes[0])
+    assert first_ckpt.ok is False
+    assert len(first_ckpt.published_digests) == 2
     assert len(result.lanes) == 2
     assert len(seen_calls) == 2
     assert all(agent == "claude-code" for agent, _, _ in seen_calls)
@@ -290,10 +307,16 @@ async def test_codex_builds_three_level_tree_from_parent_thread_id(
         return plugin_exec.Converted(traj)
 
     async def run_local(
-        argv: list[str], *, home: Path, env: dict[str, str], launcher: Any, egress: bool
+        argv: list[str],
+        *,
+        home: Path,
+        env: dict[str, str],
+        launcher: Any,
+        egress: bool,
+        timeout: float | None = None,
     ) -> int:
         """Run sandbox conversion inline."""
-        del home, env, launcher, egress
+        del home, env, launcher, egress, timeout
         convert_sandbox_dir(Path(argv[argv.index("--sandbox-convert") + 1]))
         return 0
 
@@ -377,10 +400,16 @@ async def test_cursor_ide_transcript_normalizes_and_converts_through_harbor(
         return plugin_exec.Converted(traj)
 
     async def run_local(
-        argv: list[str], *, home: Path, env: dict[str, str], launcher: Any, egress: bool
+        argv: list[str],
+        *,
+        home: Path,
+        env: dict[str, str],
+        launcher: Any,
+        egress: bool,
+        timeout: float | None = None,
     ) -> int:
         """Run sandbox conversion inline."""
-        del home, env, launcher, egress
+        del home, env, launcher, egress, timeout
         convert_sandbox_dir(Path(argv[argv.index("--sandbox-convert") + 1]))
         return 0
 
@@ -426,10 +455,16 @@ async def test_harbor_passthrough_and_atif_limit_keeps_masked_native(
     named = _MemoryNamedStore()
 
     async def run_local(
-        argv: list[str], *, home: Path, env: dict[str, str], launcher: Any, egress: bool
+        argv: list[str],
+        *,
+        home: Path,
+        env: dict[str, str],
+        launcher: Any,
+        egress: bool,
+        timeout: float | None = None,
     ) -> int:
         """Run sandbox conversion inline."""
-        del home, env, launcher, egress
+        del home, env, launcher, egress, timeout
         convert_sandbox_dir(Path(argv[argv.index("--sandbox-convert") + 1]))
         return 0
 
@@ -493,10 +528,16 @@ async def test_antigravity_and_harbor_conversion_error_keep_masked_native(
         raise AtifLimitExceeded("too large")
 
     async def run_local(
-        argv: list[str], *, home: Path, env: dict[str, str], launcher: Any, egress: bool
+        argv: list[str],
+        *,
+        home: Path,
+        env: dict[str, str],
+        launcher: Any,
+        egress: bool,
+        timeout: float | None = None,
     ) -> int:
         """Run sandbox conversion inline."""
-        del home, env, launcher, egress
+        del home, env, launcher, egress, timeout
         convert_sandbox_dir(Path(argv[argv.index("--sandbox-convert") + 1]))
         return 0
 
@@ -620,10 +661,16 @@ async def test_antigravity_preserves_order_lead_path_across_sorted_manifest(
         return SimpleNamespace(trajectory=traj)
 
     async def run_local(
-        argv: list[str], *, home: Path, env: dict[str, str], launcher: Any, egress: bool
+        argv: list[str],
+        *,
+        home: Path,
+        env: dict[str, str],
+        launcher: Any,
+        egress: bool,
+        timeout: float | None = None,
     ) -> int:
         """Run sandbox conversion inline."""
-        del home, env, launcher, egress
+        del home, env, launcher, egress, timeout
         convert_sandbox_dir(Path(argv[argv.index("--sandbox-convert") + 1]))
         return 0
 
@@ -671,10 +718,16 @@ async def test_unexpected_harbor_error_keeps_masked_native_without_failing_group
         raise KeyError("unexpected_field")
 
     async def run_local(
-        argv: list[str], *, home: Path, env: dict[str, str], launcher: Any, egress: bool
+        argv: list[str],
+        *,
+        home: Path,
+        env: dict[str, str],
+        launcher: Any,
+        egress: bool,
+        timeout: float | None = None,
     ) -> int:
         """Run sandbox conversion inline."""
-        del home, env, launcher, egress
+        del home, env, launcher, egress, timeout
         convert_sandbox_dir(Path(argv[argv.index("--sandbox-convert") + 1]))
         return 0
 
@@ -776,10 +829,16 @@ async def test_post_masking_atif_expansion_drops_atif_without_failing_group(
     named = _MemoryNamedStore()
 
     async def run_local(
-        argv: list[str], *, home: Path, env: dict[str, str], launcher: Any, egress: bool
+        argv: list[str],
+        *,
+        home: Path,
+        env: dict[str, str],
+        launcher: Any,
+        egress: bool,
+        timeout: float | None = None,
     ) -> int:
         """Run sandbox conversion inline."""
-        del home, env, launcher, egress
+        del home, env, launcher, egress, timeout
         convert_sandbox_dir(Path(argv[argv.index("--sandbox-convert") + 1]))
         return 0
 
