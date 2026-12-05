@@ -747,7 +747,7 @@ A task version whose `archive_digest` is NULL is refused before a launch publish
 - `_run_job_submit` in `cli.py`, as the first statement inside its `try`, before `resolve_sandbox`. Its existing handler prints the refusal and exits 2.
 - `submit_task_job`, as its first statement, which backstops every caller that reaches it directly.
 
-Each raises `JobSubmissionRefused` with the text in `NO_STORED_ARCHIVE_REFUSAL`. `create_job` and the run-group routes answer 409 with that text. The run-setup guide quotes the same text under Execution. A draft revision cannot carry an empty archive digest (`manifest_digest` has the `sha256:` format check), so no draft case is refused.
+Each raises `JobSubmissionRefused` with the text in `NO_STORED_ARCHIVE_REFUSAL`, followed by the task's org, name and version (`_no_archive_refusal`; a draft revision names its revision and org instead, since a draft has no name or version). `create_job` and the run-group routes answer 409 with that text. The run-setup guide quotes the sentence under Execution and says the identity follows it. A stored draft cannot reach the draft branch: a draft revision cannot carry an empty archive digest (`manifest_digest` has the `sha256:` format check), so that branch only guards a direct call.
 
 Lanes affected: every lane, because the check runs before lane selection. A SQL count on 2026-12-05 found 0 of 356,552 task versions with no archive, so no existing run is refused today. The exact writable-mount count is still queued; it does not change this rule.
 

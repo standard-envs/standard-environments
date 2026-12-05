@@ -1629,6 +1629,15 @@ NO_STORED_ARCHIVE_REFUSAL = (
 )
 
 
+def _no_archive_refusal(subject: Task | DraftRunSubject) -> str:
+    """The approved sentence, then the task version or draft revision it is about."""
+    if isinstance(subject, Task):
+        named = f"Task: {subject.org}/{subject.name}, version {subject.version}."
+    else:
+        named = f"Draft revision: {subject.draft_revision_id} of {subject.org}."
+    return f"{NO_STORED_ARCHIVE_REFUSAL} {named}"
+
+
 def require_stored_archive(subject: Task | DraftRunSubject) -> None:
     """Refuse a subject with no stored bundle before any launch step starts.
 
@@ -1636,7 +1645,7 @@ def require_stored_archive(subject: Task | DraftRunSubject) -> None:
     cannot run. Callers check this before resolve_sandbox can start an image publish.
     """
     if not subject.archive_digest:
-        raise JobSubmissionRefused(NO_STORED_ARCHIVE_REFUSAL)
+        raise JobSubmissionRefused(_no_archive_refusal(subject))
 
 
 async def _lock_current_draft_revision(

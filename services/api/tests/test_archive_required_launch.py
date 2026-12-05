@@ -12,16 +12,27 @@ from ge_api import cli
 from ge_api.db.tables import Task
 from ge_api.routers import jobs as jobs_router
 from ge_api.routers import run_groups as groups_router
-from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
+from ge_api.services.jobs import (
+    DraftRunSubject,
+    JobSubmissionRefused,
+    require_stored_archive,
+    submit_task_job,
+)
 
 DIGEST = "sha256:" + "ab" * 32
 REFUSAL = "This task version has no stored archive, so it cannot be launched."
+REFUSED = f"{REFUSAL} Task: acme/widget, version 3."
 
 
 def _no_archive_task() -> Task:
     """A stored task version whose archive was never written."""
     return Task(
-        task_id=uuid4(), digest=DIGEST, archive_digest=None, org="acme", name="widget"
+        task_id=uuid4(),
+        digest=DIGEST,
+        archive_digest=None,
+        org="acme",
+        name="widget",
+        version=3,
     )
 
 
@@ -56,7 +67,7 @@ async def test_submit_refuses_a_version_with_no_archive_before_any_read() -> Non
             agents=["claude-code"],
             may_spend_owner_keys=False,
         )
-    assert str(refused.value) == REFUSAL
+    assert str(refused.value) == REFUSED
     assert session.mock_calls == []
 
 
@@ -109,7 +120,7 @@ async def test_create_job_returns_409_before_resolve_sandbox_starts_a_publish(
             image_liveness=Mock(),
         )
     assert refused.value.status_code == 409
-    assert refused.value.detail == REFUSAL
+    assert refused.value.detail == REFUSED
     resolve.assert_not_awaited()
 
 
@@ -135,12 +146,12 @@ async def test_a_run_group_refuses_before_any_sandbox_is_resolved(
             run=Mock(sandbox=None, gateway="platform"),
             prepared=prepared,
         )
-    assert str(refused.value) == REFUSAL
+    assert str(refused.value) == REFUSED
     resolve.assert_not_awaited()
 
 
 async def test_cli_job_submit_refuses_before_resolve_sandbox_starts_a_publish(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """`job submit` prints the refusal and exits 2 before an image publish can start."""
 
@@ -178,5 +189,22 @@ async def test_cli_job_submit_refuses_before_resolve_sandbox_starts_a_publish(
         machine_type=None,
     )
     assert await cli._run_job_submit(args) == 2
+    assert capsys.readouterr().err == f"error: {REFUSED}\n"
     resolve.assert_not_awaited()
     session.rollback.assert_awaited()
+
+
+def test_a_draft_revision_refusal_names_the_revision() -> None:
+    """A draft has no name or version, so its refusal names the revision and org."""
+    revision = uuid4()
+    draft = DraftRunSubject(
+        task_id=None,
+        draft_id=uuid4(),
+        draft_revision_id=revision,
+        archive_digest="",
+        digest=DIGEST,
+        org="acme",
+    )
+    with pytest.raises(JobSubmissionRefused) as refused:
+        require_stored_archive(draft)
+    assert str(refused.value) == (f"{REFUSAL} Draft revision: {revision} of acme.")
