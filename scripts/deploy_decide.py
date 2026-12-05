@@ -15,8 +15,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 # Reruns a gh call a network blip failed (STA-198); it sits beside this script.
 RETRY_NETWORK = Path(__file__).with_name("retry_network.sh")
 RETRY_NOTICE = "::warning title=Network retry::"
-#: Paths whose change ships in the images or beast's worktree. infra/main-vm is
-#: not here: the VM reads it at boot, so it rolls out through Terraform.
+#: Main VM boot files and their Terraform inputs trigger Deploy so startup sync checks
+#: the guest hash after Terraform applies, even when no image changes.
 DEPLOYABLE = (
     "services/",
     "packages/",
@@ -32,6 +32,18 @@ DEPLOYABLE = (
     "scripts/hosted_build_record.py",
     "scripts/temporal-dev.sh",
     "scripts/build_batch_runner_image.py",
+    "infra/main-vm/startup.sh",
+    "infra/main-vm/compose.yaml",
+    "infra/main-vm/ge-release.sh",
+    "infra/control-plane/dev/main_vm.tf",
+    "infra/control-plane/dev/main.tf",
+    "infra/control-plane/dev/deployer.tf",
+    "infra/control-plane/dev/temporal.tf",
+    "infra/control-plane/dev/plugin_run.tf",
+    "infra/control-plane/dev/variables.tf",
+    "infra/control-plane/modules/cloud-sql/",
+    "infra/control-plane/modules/temporal-server/",
+    "scripts/sync_vm_startup.sh",
     # Beast's units, release.sh and the release healer run from its release worktree.
     "infra/beast/",
     "scripts/release_healer.py",

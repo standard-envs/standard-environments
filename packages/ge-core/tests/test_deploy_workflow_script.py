@@ -94,12 +94,41 @@ def test_a_change_the_images_carry_deploys(repo: Path, path: str) -> None:
     assert mod.should_deploy(base, head, cwd=repo) is True
 
 
-def test_boot_time_vm_files_roll_out_through_terraform_not_a_deploy(
+@pytest.mark.parametrize(
+    "path",
+    [
+        "infra/main-vm/startup.sh",
+        "infra/main-vm/compose.yaml",
+        "infra/main-vm/ge-release.sh",
+        "infra/control-plane/dev/main_vm.tf",
+        "infra/control-plane/dev/main.tf",
+        "infra/control-plane/dev/deployer.tf",
+        "infra/control-plane/dev/temporal.tf",
+        "infra/control-plane/dev/plugin_run.tf",
+        "infra/control-plane/dev/variables.tf",
+        "infra/control-plane/modules/cloud-sql/main.tf",
+        "infra/control-plane/modules/temporal-server/main.tf",
+        "infra/control-plane/modules/cloud-sql/outputs.tf",
+        "infra/control-plane/modules/temporal-server/outputs.tf",
+        "scripts/sync_vm_startup.sh",
+    ],
+)
+def test_main_vm_boot_input_changes_admit_a_deploy_for_startup_sync(
+    repo: Path, path: str
+) -> None:
+    mod = _load()
+    base = _git(repo, "rev-parse", "HEAD")
+    head = _commit(repo, path)
+
+    assert mod.should_deploy(base, head, cwd=repo) is True
+
+
+def test_an_unrelated_control_plane_change_does_not_admit_a_vm_release(
     repo: Path,
 ) -> None:
     mod = _load()
     base = _git(repo, "rev-parse", "HEAD")
-    head = _commit(repo, "infra/main-vm/compose.yaml")
+    head = _commit(repo, "infra/control-plane/dev/alerting.tf")
 
     assert mod.should_deploy(base, head, cwd=repo) is False
 

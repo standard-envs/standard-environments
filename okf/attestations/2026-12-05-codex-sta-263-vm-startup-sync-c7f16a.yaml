@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "codex/sta-263-vm-startup-sync"
+  at: "2026-12-05T00:55:59.620165Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0011 decision 7 and the runbook's startup-sync and release-admission paragraphs against main_vm.tf, startup.sh, deploy.yml, deploy_decide.py, sync_vm_startup.sh, and release_healer.py; the new admission regression cases failed before the fix."
+  details: "Recorded that main-VM boot file and metadata input changes admit Deploy even when images do not change."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-263-vm-startup-sync"
+  at: "2026-12-05T00:55:59.620165Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0011 decision 7 and the runbook's startup-sync and release-admission paragraphs against main_vm.tf, startup.sh, deploy.yml, deploy_decide.py, sync_vm_startup.sh, and release_healer.py; the new admission regression cases failed before the fix."
+  details: "Recorded that main-VM boot file and metadata input changes admit Deploy even when images do not change."
