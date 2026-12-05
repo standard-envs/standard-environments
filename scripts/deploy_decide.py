@@ -15,8 +15,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 # Reruns a gh call a network blip failed (STA-198); it sits beside this script.
 RETRY_NETWORK = Path(__file__).with_name("retry_network.sh")
 RETRY_NOTICE = "::warning title=Network retry::"
-#: Main VM boot files and their Terraform inputs trigger Deploy so startup sync checks
-#: the guest hash after Terraform applies, even when no image changes.
+#: Main VM boot files and Terraform metadata inputs trigger Deploy, even without an
+#: image change, so startup sync checks the guest hash after Terraform applies.
 DEPLOYABLE = (
     "services/",
     "packages/",
@@ -36,6 +36,7 @@ DEPLOYABLE = (
     "infra/main-vm/compose.yaml",
     "infra/main-vm/ge-release.sh",
     "infra/control-plane/dev/main_vm.tf",
+    "infra/control-plane/dev/dev.auto.tfvars",
     "infra/control-plane/dev/main.tf",
     "infra/control-plane/dev/deployer.tf",
     "infra/control-plane/dev/temporal.tf",

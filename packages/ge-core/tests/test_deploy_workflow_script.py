@@ -101,6 +101,7 @@ def test_a_change_the_images_carry_deploys(repo: Path, path: str) -> None:
         "infra/main-vm/compose.yaml",
         "infra/main-vm/ge-release.sh",
         "infra/control-plane/dev/main_vm.tf",
+        "infra/control-plane/dev/dev.auto.tfvars",
         "infra/control-plane/dev/main.tf",
         "infra/control-plane/dev/deployer.tf",
         "infra/control-plane/dev/temporal.tf",

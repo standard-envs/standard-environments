@@ -423,9 +423,9 @@ Before this job no workflow applied these two roots. On 2026-11-30 a plan of `ma
 alert filter, #2620's and #2623's Error Reporting grants and #2639's deployer grant never
 applied, and #2977's `kernel_boot_images` output missing from state.
 
-Deploy runs for changes to the main VM's boot files and the Terraform files that supply
-their boot metadata, even when no image changes. Deploy's Terraform job applies main-VM
-metadata in place without rebooting the VM. The release job's apply step then compares
+Deploy runs for changes to the main VM's boot files and Terraform source or input files
+that supply their boot metadata, even when no image changes. Deploy's Terraform job applies
+main-VM metadata in place without rebooting the VM. The release job's apply step then compares
 `ge-startup-hash` with the VM's guest attribute and runs startup before any release write
 when the hash changed. On 2026-11-03 the API had the
 landing KV token but not the account and namespace IDs that #1415 added to `compose.yaml`,

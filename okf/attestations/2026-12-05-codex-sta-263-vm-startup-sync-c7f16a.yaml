@@ -12,3 +12,10 @@
   status: pass
   method: "Read ADR-0011 decision 7 and the runbook's startup-sync and release-admission paragraphs against main_vm.tf, startup.sh, deploy.yml, deploy_decide.py, sync_vm_startup.sh, and release_healer.py; the new admission regression cases failed before the fix."
   details: "Recorded that main-VM boot file and metadata input changes admit Deploy even when images do not change."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-263-vm-startup-sync"
+  at: "2026-12-05T01:04:27.102787Z"
+  kind: reread
+  status: pass
+  method: "Read the release-admission sentence and surrounding startup-sync paragraph against deploy_decide.py, dev.auto.tfvars, main_vm.tf, and deploy.yml; the dev.auto.tfvars regression case failed before the classifier fix."
+  details: "Clarified that Terraform source files and input files both admit boot-only changes to Deploy."
