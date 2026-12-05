@@ -104,6 +104,8 @@ class GithubGit:
         """Each file commit `head` changes since it left commit `base`, as a pull request's diff shows it: its path,
         the lines added and removed (none for a binary file) and GitHub's name for the change."""
         span = f"{base}...{head}"
+        # Review (bot, 2026-12-04), not changed: no `-C`. Files that `git diff -C -C` reads as copies in PRs 3256
+        # and 3303 are `added` in GitHub's own file lists for those PRs, as `-M` alone reports them.
         kinds = self._read(repo, "diff", "--name-status", "-z", "-M", span, "--").split("\x00")[:-1]
         counts = self._read(repo, "diff", "--numstat", "-z", "-M", span, "--").split("\x00")[:-1]
         files = []

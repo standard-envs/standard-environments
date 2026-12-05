@@ -526,3 +526,35 @@ def test_at_me_names_a_user_only_in_a_qualifier_the_search_reads(wired):
 
     assert word.status == 200 and [row["number"] for row in word.body["items"]] == [20]
     assert mine.status == 422
+
+
+def test_head_and_base_match_a_branch_name_by_its_start_in_any_case(wired):
+    """GitHub's `head:` and `base:` find a branch by the start of its name in any case (`head:sta` found 399 pull
+    requests on 2026-12-04), never by a middle part."""
+    headers = {"authorization": f"Bearer {wired.app().token(REPO, READ)}"}
+    wired.fake.open_pull(REPO, 20, head="bot/fix-capture", base="main", title="Fix it", author="octo")
+
+    def found(query: str) -> list[int]:
+        """The pull request numbers the REST search answers for `query`."""
+        answer = wired.fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", f"q={query}"))
+        assert answer.status == 200
+        return [row["number"] for row in answer.body["items"]]
+
+    assert found("head:BOT/fix+base:mai") == [20]
+    assert found("head:fix-capture") == []
+    assert found("-head:bot/fix") == []
+
+
+def test_an_unclosed_quote_leaves_its_words_and_qualifiers_read(wired):
+    """GitHub answers a search whose quote never closes, reading what follows the quote as plain words and
+    qualifiers (`"schema GraphQL` found PR 3481, titled with those words the other way round, on 2026-12-04)."""
+    headers = {"authorization": f"Bearer {wired.app().token(REPO, READ)}"}
+    wired.fake.open_pull(REPO, 20, head="bot/a", title="Fix the capture", author="octo")
+    wired.fake.open_pull(REPO, 21, head="bot/b", title="Fix the capture again", author="octo")
+    sent = "q=%22capture+fix+head%3Abot%2Fa"
+
+    words = wired.fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", 'q="capture+fix'))
+    narrowed = wired.fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", sent))
+
+    assert words.status == 200 and [row["number"] for row in words.body["items"]] == [20, 21]
+    assert narrowed.status == 200 and [row["number"] for row in narrowed.body["items"]] == [20]

@@ -57,10 +57,12 @@ def _tokenize_query(query: str) -> list[tuple[str, bool]]:
     lexer = shlex.shlex(query, posix=False)
     lexer.commenters = ""
     lexer.whitespace_split = True
+    raw: list[str] = []
     try:
-        raw = list(lexer)
-    except ValueError:
-        raw = query.split()
+        for part in lexer:
+            raw.append(part)
+    except ValueError:  # GitHub reads what follows a quote that never closes as words and qualifiers
+        raw += lexer.token[1:].split()  # `token` holds the quote and the rest of the query (shlex docs)
     tokens: list[tuple[str, bool]] = []
     for part in raw:
         unquoted = _unquote(part)
@@ -117,10 +119,8 @@ def _match_qualifier(key: str, val: str, row: Mapping[str, Any]) -> bool:
         return not row["draft"]
     if key == "author":
         return str(row["author"]).lower() == low_val
-    if key == "head":
-        return row["head"] == val
-    if key == "base":
-        return row["base"] == val
+    if key in ("head", "base"):  # GitHub matches the start of the branch name, in any case
+        return str(row[key]).lower().startswith(low_val)
     if key == "review-requested":  # nothing seeds a review request and no mutation the world runs makes one
         return False
     raise ValueError(f"unsupported search qualifier {key}:{val}")
