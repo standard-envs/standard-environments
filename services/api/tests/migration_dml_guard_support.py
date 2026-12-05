@@ -7,32 +7,28 @@ import warnings
 from collections.abc import Iterable, Iterator, Sequence
 
 from migration_dml_guard_aliases import (
+    ANY_ATTR_PREFIX,
     FRESH_PREFIX,
     KEY_ALIAS_PREFIX,
-    SA_DISABLED_KEY,
-    SA_MOD_PREFIX,
-    SA_TEXT_PREFIX,
     assign_leaf_into_aliases,
     assign_leaf_target,
+    attr_key_root,
     bind_for_aliases,
     clear_alias_name,
-    clear_attr_and_sa,
-    clear_sa_aliases,
     copy_global_aliases,
     dict_key_alias_method,
-    drop_sa_attr_and_star,
-    drop_sa_target_attr,
     exec_alias_method,
-    import_aliases,
-    imported_local_names,
     invalidate_fresh_loads,
     is_isolated_fresh_call,
     is_plain_seq_pair,
-    is_sa_monkeypatched,
     merge_aliases,
     merge_target_method,
-    setattr_sa_root,
-    target_names,
+)
+from migration_dml_guard_aliases import (
+    INTROSPECT_CALLS as _INTROSPECT_CALLS,
+)
+from migration_dml_guard_aliases import (
+    arg_names as _arg_names,
 )
 from migration_dml_guard_aliases import (
     assigned_global_names as _assigned_global_names,
@@ -50,9 +46,34 @@ from migration_dml_guard_aliases import (
     mutating_call_target as _mutating_call_target,
 )
 from migration_dml_guard_aliases import (
+    param_default_pairs as _param_default_pairs,
+)
+from migration_dml_guard_aliases import (
     pattern_bound_names as _pattern_bound_names,
 )
 from migration_dml_guard_aliases import (
+    scope_introspect_shadows as _scope_introspect_shadows,
+)
+from migration_dml_guard_aliases import (
+    stmt_nodes as _stmt_nodes,
+)
+from migration_dml_guard_aliases import (
+    stmt_nodes_scoped as _stmt_nodes_scoped,
+)
+from migration_dml_guard_sa import (
+    SA_DISABLED_KEY,
+    SA_MOD_PREFIX,
+    SA_TEXT_PREFIX,
+    clear_sa_aliases,
+    drop_sa_attr_and_star,
+    drop_sa_target_attr,
+    import_aliases,
+    imported_local_names,
+    is_sa_monkeypatched,
+    setattr_sa_root,
+    target_names,
+)
+from migration_dml_guard_sa import (
     sa_refs as _sa_refs,
 )
 from migration_dml_guard_sql import (
@@ -72,56 +93,6 @@ from migration_dml_guard_sql import (
 _LamScope = tuple[frozenset[str], tuple[tuple[str, ast.AST], ...]]
 
 
-def _stmt_nodes_scoped(
-    node: ast.AST,
-) -> Iterator[tuple[ast.AST, frozenset[str], tuple[_LamScope, ...]]]:
-    """Yield `(node, shadowed_names, lambda_scopes)` within `node`."""
-    stack: list[tuple[ast.AST, frozenset[str], tuple[_LamScope, ...]]] = [
-        (node, frozenset(), ())
-    ]
-    while stack:
-        current, shadows, lam_scopes = stack.pop()
-        yield current, shadows, lam_scopes
-        if isinstance(current, ast.Lambda):
-            for d in [*current.args.defaults, *current.args.kw_defaults]:
-                if d is not None:
-                    stack.append((d, shadows, lam_scopes))
-            params = frozenset(_arg_names(current.args))
-            new_scope: _LamScope = (params, tuple(_param_default_pairs(current.args)))
-            stack.append((current.body, shadows | params, (*lam_scopes, new_scope)))
-            continue
-        if isinstance(
-            current, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
-        ):
-            comp_shadows = set(shadows)
-            for gen_idx, gen in enumerate(current.generators):
-                gen_shadows = shadows if gen_idx == 0 else frozenset(comp_shadows)
-                stack.append((gen.iter, gen_shadows, lam_scopes))
-                comp_shadows.update(target_names(gen.target))
-                for cond in gen.ifs:
-                    stack.append((cond, frozenset(comp_shadows), lam_scopes))
-            body_shadows = frozenset(comp_shadows)
-            for child in ast.iter_child_nodes(current):
-                if not isinstance(child, ast.comprehension):
-                    stack.append((child, body_shadows, lam_scopes))
-            continue
-        for child in ast.iter_child_nodes(current):
-            if isinstance(child, (ast.stmt, ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            stack.append((child, shadows, lam_scopes))
-
-
-def _stmt_nodes(node: ast.AST) -> Iterator[ast.AST]:
-    """Yield AST nodes owned directly by `node`, stopping at nested definitions."""
-    return (child for child, _, _ in _stmt_nodes_scoped(node))
-
-
-def _arg_names(args: ast.arguments) -> set[str]:
-    """Return every parameter name declared on a function signature."""
-    extra = {s.arg for s in (args.vararg, args.kwarg) if s is not None}
-    return extra | {a.arg for a in (*args.posonlyargs, *args.args, *args.kwonlyargs)}
-
-
 def _drop_names(env: SqlEnv, names: Iterable[str]) -> None:
     """Drop stale SQL bindings for every name in `names`."""
     for name in names:
@@ -132,10 +103,13 @@ def _copy_aliases_dropping_sa(
     aliases: dict[str, str],
     drop_names: Iterable[str],
     nodes: Sequence[ast.stmt] = (),
+    drop_fresh: Iterable[str] = (),
 ) -> dict[str, str]:
-    """Copy `aliases` and clear SQLAlchemy provenance for mutated/rebound names."""
+    """Copy `aliases` and clear SA/fresh provenance for mutated/rebound names."""
     copied = dict(aliases)
     clear_sa_aliases(copied, drop_names)
+    for name in drop_fresh:
+        copied.pop(f"{FRESH_PREFIX}{name}", None)
     if nodes:
         drop_sa_attr_and_star(nodes, copied)
     return copied
@@ -156,21 +130,6 @@ def _invalidate_after_compound(
 def _invalidate_sql_target(target: ast.AST, env: SqlEnv) -> None:
     """Drop stale SQL bindings for variables written by `target`."""
     _drop_names(env, target_names(target))
-
-
-_INTROSPECT_CALLS = frozenset(
-    {"hasattr", "isinstance", "issubclass", "callable", "repr", "str", "id", "type"}
-)
-
-
-def _scope_introspect_shadows(
-    stmts: list[ast.stmt], args: ast.arguments | None = None
-) -> frozenset[str]:
-    """Return builtin introspection names bound directly within a lexical scope."""
-    bound = _mutated_names(stmts)
-    if args is not None:
-        bound |= _arg_names(args)
-    return frozenset(bound & _INTROSPECT_CALLS)
 
 
 def _checked_call_method(
@@ -254,7 +213,13 @@ def _assign_targets(
             if sql is not None:
                 env[target.id] = sql
             assign_leaf_target(
-                target, alias, key_alias, aliases, src_aliases, value is not None
+                target,
+                alias,
+                key_alias,
+                aliases,
+                src_aliases,
+                value is not None,
+                rhs=value,
             )
             if value is not None and is_isolated_fresh_call(
                 value, src_aliases, known_vars
@@ -263,7 +228,9 @@ def _assign_targets(
             elif value is not None:
                 aliases.pop(f"{FRESH_PREFIX}{target.id}", None)
         elif value is not None:
-            assign_leaf_into_aliases(target, alias, key_alias, aliases, src_aliases)
+            assign_leaf_into_aliases(
+                target, alias, key_alias, aliases, src_aliases, rhs=value
+            )
 
 
 def _bind_assignment(
@@ -319,7 +286,7 @@ def _apply_named_exprs(stmt: ast.stmt, env: SqlEnv, aliases: dict[str, str]) -> 
     for node in _stmt_nodes(stmt):
         if isinstance(node, ast.NamedExpr):
             env.pop(node.target.id, None)
-            clear_attr_and_sa(aliases, node.target.id)
+            clear_alias_name(aliases, node.target.id)
             if alias := exec_alias_method(node.value, aliases):
                 aliases[node.target.id] = alias
         elif (sa_root := setattr_sa_root(node)) is not None:
@@ -490,55 +457,77 @@ def _child_stmt_blocks(stmt: ast.stmt) -> Iterator[list[ast.stmt]]:
                             yield nested
 
 
-def _param_default_pairs(args: ast.arguments) -> Iterator[tuple[str, ast.AST]]:
-    """Yield `(param_name, default_expr)` pairs declared on `args`."""
-    pos = [*args.posonlyargs, *args.args]
-    if args.defaults:
-        for arg, default in zip(pos[-len(args.defaults) :], args.defaults, strict=True):
-            yield arg.arg, default
-    for arg, kw_default in zip(args.kwonlyargs, args.kw_defaults, strict=True):
-        if kw_default is not None:
-            yield arg.arg, kw_default
+def _merge_fn_side_effects(
+    fn: ast.FunctionDef | ast.AsyncFunctionDef,
+    base_aliases: dict[str, str],
+    out: dict[str, str],
+    global_names: set[str],
+    local_bound: set[str],
+) -> set[str]:
+    """Propagate `global` sinks and non-local attr sinks across `fn.body`."""
+    fn_aliases = dict(base_aliases)
+    fn_env: SqlEnv = {}
+    touched_fresh: set[str] = set()
+    stack: list[ast.AST] = list(reversed(fn.body))
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, (ast.Assign, ast.AnnAssign)):
+            _bind_assignment(cur, fn_env, fn_aliases)
+        elif isinstance(cur, ast.NamedExpr):
+            if alias := exec_alias_method(cur.value, fn_aliases):
+                fn_aliases[cur.target.id] = alias
+        elif isinstance(cur, (ast.For, ast.AsyncFor)):
+            bind_for_aliases(cur.target, cur.iter, fn_aliases)
+            stack.extend(reversed([*cur.body, *cur.orelse]))
+        elif isinstance(cur, (ast.With, ast.AsyncWith)):
+            for item in cur.items:
+                if item.optional_vars is not None:
+                    merge_target_method(
+                        fn_aliases,
+                        item.optional_vars,
+                        exec_alias_method(item.context_expr, fn_aliases),
+                    )
+            stack.extend(reversed(cur.body))
+        elif isinstance(cur, ast.stmt):
+            stack.extend(reversed(list(ast.iter_child_nodes(cur))))
+            continue
+        if global_names:
+            scratch: dict[str, str] = {}
+            copy_global_aliases(scratch, fn_aliases, global_names)
+            merge_aliases(out, scratch)
+        for key, val in fn_aliases.items():
+            if base_aliases.get(key) != val and key.startswith(
+                ("attr:", "attr*:", ANY_ATTR_PREFIX)
+            ):
+                root = (
+                    key.split(":", 1)[1]
+                    if key.startswith(ANY_ATTR_PREFIX)
+                    else attr_key_root(key)
+                )
+                if root is None or root not in local_bound:
+                    merge_aliases(out, {key: val})
+                    if root is not None:
+                        touched_fresh.add(root)
+    return touched_fresh
 
 
 def _collect_global_sinks(
-    tree: ast.Module, base_aliases: dict[str, str], enabled: bool
+    tree: ast.Module, base_aliases: dict[str, str], has_global: bool
 ) -> dict[str, str]:
-    """Propagate DB sink aliases assigned to `global` variables across helpers."""
-    if not enabled:
-        return {}
+    """Propagate DB sink aliases from module helper `global` and attr writes."""
     out: dict[str, str] = {}
     for fn in ast.walk(tree):
-        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and (
-            fn_globals := _decl_names(fn, ast.Global, enabled=True)
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        fn_globals = _decl_names(fn, ast.Global, enabled=has_global)
+        fn_nonlocals = _decl_names(fn, ast.Nonlocal, enabled=True)
+        local_only = (_arg_names(fn.args) | _mutated_names(fn.body)) - (
+            fn_globals | fn_nonlocals
+        )
+        for root in _merge_fn_side_effects(
+            fn, base_aliases, out, fn_globals, local_only
         ):
-            fn_aliases = dict(base_aliases)
-            fn_env: SqlEnv = {}
-            stack: list[ast.AST] = list(reversed(fn.body))
-            while stack:
-                cur = stack.pop()
-                if isinstance(cur, (ast.Assign, ast.AnnAssign)):
-                    _bind_assignment(cur, fn_env, fn_aliases)
-                elif isinstance(cur, ast.NamedExpr):
-                    if alias := exec_alias_method(cur.value, fn_aliases):
-                        fn_aliases[cur.target.id] = alias
-                elif isinstance(cur, (ast.For, ast.AsyncFor)):
-                    bind_for_aliases(cur.target, cur.iter, fn_aliases)
-                    stack.extend(reversed([*cur.body, *cur.orelse]))
-                elif isinstance(cur, (ast.With, ast.AsyncWith)):
-                    for item in cur.items:
-                        if item.optional_vars is not None:
-                            merge_target_method(
-                                fn_aliases,
-                                item.optional_vars,
-                                exec_alias_method(item.context_expr, fn_aliases),
-                            )
-                    stack.extend(reversed(cur.body))
-                elif isinstance(cur, ast.stmt):
-                    stack.extend(reversed(list(ast.iter_child_nodes(cur))))
-            scratch: dict[str, str] = {}
-            copy_global_aliases(scratch, fn_aliases, fn_globals)
-            merge_aliases(out, scratch)
+            base_aliases.pop(f"{FRESH_PREFIX}{root}", None)
     return out
 
 
@@ -743,6 +732,14 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                     scope_shadows=fn_shadows,
                     closure_shadows=fn_shadows,
                 )
+                local_only = (_arg_names(stmt.args) | _mutated_names(stmt.body)) - (
+                    global_names | nonlocals
+                )
+                touched = _merge_fn_side_effects(
+                    stmt, fn_aliases, local_aliases, set(), local_only
+                )
+                for root in touched:
+                    local_aliases.pop(f"{FRESH_PREFIX}{root}", None)
                 if check_def_calls:
                     decls = _decl_names(
                         stmt,
@@ -863,7 +860,10 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                     h_env = dict(local_env)
                     _drop_names(h_env, try_mutated | h_names)
                     h_aliases = _copy_aliases_dropping_sa(
-                        local_aliases, try_sa_mutated | h_names, stmt.body
+                        local_aliases,
+                        try_sa_mutated | h_names,
+                        stmt.body,
+                        drop_fresh=h_names,
                     )
                     walk_block(handler.body, h_env, h_aliases, h_names, later_stmts)
                     handler_stmts.extend(handler.body)
@@ -890,9 +890,10 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                         for item in stmt.items:
                             if item.optional_vars is not None:
                                 _invalidate_sql_target(item.optional_vars, child_env)
-                                clear_sa_aliases(
-                                    child_aliases, target_names(item.optional_vars)
-                                )
+                                wnames = target_names(item.optional_vars)
+                                clear_sa_aliases(child_aliases, wnames)
+                                for wname in wnames:
+                                    child_aliases.pop(f"{FRESH_PREFIX}{wname}", None)
                     if isinstance(stmt, ast.While):
                         _drop_names(child_env, _mutated_names(stmt.body))
                         clear_sa_aliases(

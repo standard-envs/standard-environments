@@ -1,0 +1,367 @@
+"""SQLAlchemy `text` provenance and monkeypatch detection for migration DML guard."""
+
+from __future__ import annotations
+
+import ast
+from collections.abc import Iterable, Sequence
+
+from migration_dml_guard_sql import CHECKED_METHODS
+
+SA_MOD_PREFIX = "sa_mod:"
+SA_TEXT_PREFIX = "sa_text:"
+SA_DISABLED_KEY = "meta:sa_disabled"
+DEFAULT_SA_ROOTS = frozenset({"sqlalchemy", "sql", "expression"})
+_SA_PATCH_ATTRS = frozenset({"text", "sql", "expression"})
+
+
+def subscript_root_name(node: ast.AST) -> str | None:
+    """Return base variable name for nested `obj[k]` subscript targets."""
+    cur = node
+    while isinstance(cur, ast.Subscript):
+        cur = cur.value
+    return cur.id if isinstance(cur, ast.Name) else None
+
+
+def target_names(target: ast.AST) -> set[str]:
+    """Return variable names written directly or via subscript by `target`."""
+    names: set[str] = set()
+    stack = [target]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, ast.Name):
+            names.add(cur.id)
+        elif isinstance(cur, ast.Subscript) and (root := subscript_root_name(cur)):
+            names.add(root)
+        elif isinstance(cur, ast.Starred):
+            stack.append(cur.value)
+        elif isinstance(cur, (ast.Tuple, ast.List)):
+            stack.extend(cur.elts)
+    return names
+
+
+def attr_root_name(node: ast.Attribute) -> str | None:
+    """Return root `Name.id` of an attribute/subscript path, else None."""
+    cur: ast.AST = node
+    while isinstance(cur, (ast.Attribute, ast.Subscript)):
+        cur = cur.value
+    return cur.id if isinstance(cur, ast.Name) else None
+
+
+def imported_local_names(stmt: ast.Import | ast.ImportFrom) -> list[str]:
+    """Return local names bound by an `import` or `from ... import ...` statement."""
+    if isinstance(stmt, ast.Import):
+        return [alias.asname or alias.name.split(".")[0] for alias in stmt.names]
+    if any(alias.name == "*" for alias in stmt.names):
+        return [*CHECKED_METHODS] if (stmt.module or "") == "alembic.op" else []
+    return [alias.asname or alias.name for alias in stmt.names]
+
+
+def import_aliases(stmt: ast.Import | ast.ImportFrom) -> dict[str, str]:
+    """Return tracked `alembic.op` sinks and `sqlalchemy` text bindings from imports."""
+    if isinstance(stmt, ast.Import):
+        return {
+            f"{SA_MOD_PREFIX}{a.asname or a.name.split('.')[0]}": "sqlalchemy"
+            for a in stmt.names
+            if a.name == "sqlalchemy" or a.name.startswith("sqlalchemy.")
+        }
+    mod = stmt.module or ""
+    if mod == "alembic.op":
+        if any(a.name == "*" for a in stmt.names):
+            return {name: name for name in CHECKED_METHODS}
+        return {
+            a.asname or a.name: a.name for a in stmt.names if a.name in CHECKED_METHODS
+        }
+    if mod in {"sqlalchemy", "sqlalchemy.sql", "sqlalchemy.sql.expression"}:
+        out: dict[str, str] = {}
+        for a in stmt.names:
+            if a.name == "*":
+                out[f"{SA_TEXT_PREFIX}text"] = "text"
+            elif a.name == "text":
+                out[f"{SA_TEXT_PREFIX}{a.asname or 'text'}"] = "text"
+            elif a.name in {"sql", "expression"}:
+                out[f"{SA_MOD_PREFIX}{a.asname or a.name}"] = "sqlalchemy"
+        return out
+    return {}
+
+
+def clear_sa_aliases(
+    aliases: dict[str, str], names: Iterable[str] | None = None
+) -> None:
+    """Drop SQLAlchemy `sa_mod:`/`sa_text:` provenance for `names` or all keys."""
+    if names is None:
+        for key in [
+            k for k in aliases if k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX))
+        ]:
+            aliases.pop(key, None)
+        return
+    for name in names:
+        aliases.pop(f"{SA_MOD_PREFIX}{name}", None)
+        aliases.pop(f"{SA_TEXT_PREFIX}{name}", None)
+
+
+def sa_refs(
+    aliases: dict[str, str], shadows: frozenset[str] = frozenset()
+) -> frozenset[str]:
+    """Return active SQLAlchemy `text` helper keys unshadowed in current scope."""
+    if SA_DISABLED_KEY in aliases:
+        return frozenset()
+    return frozenset(
+        k
+        for k in aliases
+        if (
+            k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX))
+            and k.split(":", 1)[1] not in shadows
+        )
+    )
+
+
+def _is_sys_modules_access(node: ast.AST) -> bool:
+    """True for `sys.modules` or `sys.modules[...]`."""
+    target = node.value if isinstance(node, ast.Subscript) else node
+    return (
+        isinstance(target, ast.Attribute)
+        and target.attr == "modules"
+        and isinstance(target.value, ast.Name)
+        and target.value.id == "sys"
+    )
+
+
+def _sa_target_obj_patched(
+    node: ast.AST,
+    sa_mod_roots: set[str],
+    sa_text_roots: set[str] | frozenset[str] = frozenset(),
+) -> bool:
+    """True when `node` names a tracked SQLAlchemy object or `sys.modules[...]`."""
+    if _is_sys_modules_access(node):
+        return True
+    if isinstance(node, ast.Name):
+        return node.id in sa_mod_roots or node.id in sa_text_roots
+    if isinstance(node, ast.Attribute):
+        if isinstance(node.value, ast.AST) and _is_sys_modules_access(node.value):
+            return True
+        root = attr_root_name(node)
+        return root in sa_mod_roots or root in sa_text_roots
+    return False
+
+
+def _sa_dict_expr(node: ast.AST, sa_mod_roots: set[str]) -> bool:
+    """True for `<sa>.__dict__`, `vars(<sa>)`, or `sys.modules[...]`."""
+    if _is_sys_modules_access(node):
+        return True
+    if (
+        isinstance(node, ast.Attribute)
+        and node.attr == "__dict__"
+        and attr_root_name(node) in sa_mod_roots
+    ):
+        return True
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "vars"
+        and bool(node.args)
+        and _sa_target_obj_patched(node.args[0], sa_mod_roots)
+    )
+
+
+def setattr_sa_root(node: ast.AST) -> str | None:
+    """Return `root` when `node` calls `setattr` or `__setattr__` on module/attr."""
+    if not isinstance(node, ast.Call):
+        return None
+    target: ast.AST | None = None
+    if isinstance(node.func, ast.Name) and node.func.id == "setattr" and node.args:
+        target = node.args[0]
+    elif (
+        isinstance(node.func, ast.Attribute)
+        and node.func.attr == "__setattr__"
+        and node.args
+    ):
+        target = node.func.value
+    if target is None:
+        return None
+    if _is_sys_modules_access(target):
+        return "sqlalchemy"
+    if isinstance(target, ast.Name):
+        return target.id
+    if isinstance(target, ast.Attribute):
+        return attr_root_name(target)
+    return None
+
+
+def _sa_mod_roots(aliases: dict[str, str]) -> set[str]:
+    """Return active SQLAlchemy module/submodule root names plus built-in defaults."""
+    return set(DEFAULT_SA_ROOTS) | {
+        k.split(":", 1)[1] for k in aliases if k.startswith(SA_MOD_PREFIX)
+    }
+
+
+def _sa_text_roots(aliases: dict[str, str]) -> set[str]:
+    """Return active imported SQLAlchemy `text` function names in `aliases`."""
+    return {k.split(":", 1)[1] for k in aliases if k.startswith(SA_TEXT_PREFIX)}
+
+
+def _sa_attr_chain_patched(
+    tgt: ast.Attribute,
+    sa_mod_roots: set[str],
+    sa_text_roots: set[str] | frozenset[str],
+) -> bool:
+    """True when attribute write hits a tracked SQLAlchemy text helper or submodule."""
+    segs: list[str] = []
+    cur: ast.AST = tgt
+    while isinstance(cur, ast.Attribute):
+        segs.append(cur.attr)
+        cur = cur.value
+    if _is_sys_modules_access(cur):
+        return not segs or any(seg in _SA_PATCH_ATTRS for seg in segs)
+    if isinstance(cur, ast.Name):
+        if cur.id in sa_text_roots:
+            return True
+        return cur.id in sa_mod_roots and any(seg in _SA_PATCH_ATTRS for seg in segs)
+    return False
+
+
+def drop_sa_target_attr(target: ast.AST, aliases: dict[str, str]) -> None:
+    """Drop SQLAlchemy provenance when `sa.text`/submodule/module dict is patched."""
+    mod_roots = _sa_mod_roots(aliases)
+    if (
+        isinstance(target, ast.Attribute)
+        and _sa_attr_chain_patched(target, mod_roots, _sa_text_roots(aliases))
+        or isinstance(target, ast.Subscript)
+        and (_is_sys_modules_access(target) or _sa_dict_expr(target.value, mod_roots))
+    ):
+        clear_sa_aliases(aliases)
+
+
+def drop_sa_attr_and_star(nodes: Sequence[ast.stmt], aliases: dict[str, str]) -> None:
+    """Drop SQLAlchemy text provenance on `sa.text=`/`setattr` and `*` imports."""
+    sa_mod_roots = _sa_mod_roots(aliases)
+    sa_text_roots = _sa_text_roots(aliases)
+    stack: list[ast.AST] = list(nodes)
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        if (
+            isinstance(cur, ast.ImportFrom)
+            and any(a.name == "*" for a in cur.names)
+            and (cur.module or "") != "alembic.op"
+        ):
+            clear_sa_aliases(aliases)
+            return
+        if isinstance(cur, (ast.Assign, ast.Delete)):
+            for target in cur.targets:
+                drop_sa_target_attr(target, aliases)
+        elif isinstance(cur, (ast.AnnAssign, ast.AugAssign)):
+            drop_sa_target_attr(cur.target, aliases)
+        elif (
+            (sa_root := setattr_sa_root(cur)) is not None
+            and (sa_root in sa_mod_roots or sa_root in sa_text_roots)
+            or (
+                isinstance(cur, ast.Call)
+                and isinstance(cur.func, ast.Attribute)
+                and _sa_dict_expr(cur.func.value, sa_mod_roots)
+            )
+        ):
+            clear_sa_aliases(aliases)
+        stack.extend(ast.iter_child_nodes(cur))
+
+
+def is_sa_monkeypatched(tree: ast.Module) -> bool:
+    """True when `sqlalchemy` mod/submod/`text`/alias/dict/`sys.modules` is patched."""
+    sa_roots = set(DEFAULT_SA_ROOTS)
+    sa_text_roots: set[str] = set()
+    alias_binds: list[tuple[ast.expr, list[ast.expr]]] = []
+    call_candidates: list[ast.Call] = []
+    write_targets: list[ast.Attribute | ast.Subscript] = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            for key in import_aliases(node):
+                if key.startswith(SA_MOD_PREFIX):
+                    sa_roots.add(key.split(":", 1)[1])
+                elif key.startswith(SA_TEXT_PREFIX):
+                    sa_text_roots.add(key.split(":", 1)[1])
+            continue
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            val = node.value
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if isinstance(val, ast.Name) or (
+                isinstance(val, ast.Attribute) and val.attr in _SA_PATCH_ATTRS
+            ):
+                alias_binds.append((val, targets))
+            for tgt in targets:
+                if isinstance(tgt, (ast.Attribute, ast.Subscript)):
+                    write_targets.append(tgt)
+        elif isinstance(node, ast.Delete):
+            for tgt in node.targets:
+                if isinstance(tgt, (ast.Attribute, ast.Subscript)):
+                    write_targets.append(tgt)
+        elif isinstance(node, ast.AugAssign):
+            if isinstance(node.target, (ast.Attribute, ast.Subscript)):
+                write_targets.append(node.target)
+        elif isinstance(node, ast.NamedExpr):
+            val = node.value
+            if isinstance(val, ast.Name) or (
+                isinstance(val, ast.Attribute) and val.attr in _SA_PATCH_ATTRS
+            ):
+                alias_binds.append((val, [node.target]))
+        elif isinstance(node, ast.Call):
+            fn = node.func
+            if (isinstance(fn, ast.Name) and fn.id == "setattr" and node.args) or (
+                isinstance(fn, ast.Attribute)
+                and (
+                    (fn.attr == "__setattr__" and node.args)
+                    or (
+                        isinstance(fn.value, ast.Attribute)
+                        and fn.value.attr == "__dict__"
+                    )
+                    or (
+                        isinstance(fn.value, ast.Call)
+                        and isinstance(fn.value.func, ast.Name)
+                        and fn.value.func.id == "vars"
+                    )
+                )
+            ):
+                call_candidates.append(node)
+    if not call_candidates and not write_targets:
+        return False
+    changed = bool(alias_binds)
+    while changed:
+        changed = False
+        for val, targets in alias_binds:
+            src_root = (
+                val.id
+                if isinstance(val, ast.Name)
+                else attr_root_name(val)
+                if isinstance(val, ast.Attribute) and val.attr in _SA_PATCH_ATTRS
+                else None
+            )
+            if src_root in sa_roots:
+                for tgt in targets:
+                    for name in target_names(tgt):
+                        if name not in sa_roots:
+                            sa_roots.add(name)
+                            changed = True
+            elif src_root in sa_text_roots:
+                for tgt in targets:
+                    for name in target_names(tgt):
+                        if name not in sa_text_roots:
+                            sa_text_roots.add(name)
+                            changed = True
+    for call in call_candidates:
+        if (sa_root := setattr_sa_root(call)) is not None and (
+            sa_root in sa_roots or sa_root in sa_text_roots
+        ):
+            return True
+        if isinstance(call.func, ast.Attribute) and _sa_dict_expr(
+            call.func.value, sa_roots
+        ):
+            return True
+    for tgt in write_targets:
+        if isinstance(tgt, ast.Attribute) and _sa_attr_chain_patched(
+            tgt, sa_roots, sa_text_roots
+        ):
+            return True
+        if isinstance(tgt, ast.Subscript) and (
+            _is_sys_modules_access(tgt) or _sa_dict_expr(tgt.value, sa_roots)
+        ):
+            return True
+    return False

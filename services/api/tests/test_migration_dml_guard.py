@@ -925,6 +925,119 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         '    op.execute("SELECT 1 EXCEPT (SELECT pg_terminate_backend(1))")\n',
     ),
     (
+        "self_rebind_fallback_attr_bypass",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    x = make()\n"
+        "    x.run = op.execute\n"
+        "    x = x or fallback\n"
+        '    x.run("DELETE FROM t")\n',
+    ),
+    (
+        "ensure_rebind_attr_bypass",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    x = make()\n"
+        "    x.run = op.execute\n"
+        "    x = ensure(x)\n"
+        '    x.run("DELETE FROM t")\n',
+    ),
+    (
+        "class_body_global_dml_bypass",
+        "from alembic import op\n"
+        'q = "SELECT 1"\n'
+        "class C:\n"
+        "    global q\n"
+        '    q = "DELETE FROM t"\n'
+        "def upgrade():\n"
+        "    op.execute(q)\n",
+    ),
+    (
+        "global_conditional_sink_bypass",
+        "from alembic import op\n"
+        "def setup(c):\n"
+        "    global g\n"
+        "    if c:\n"
+        "        g = op.execute\n"
+        "    else:\n"
+        "        g = print\n"
+        "def upgrade():\n"
+        "    setup(True)\n"
+        '    g("DELETE FROM t")\n',
+    ),
+    (
+        "with_stale_fresh_attr_bypass",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    x = make()\n"
+        "    x.run = op.execute\n"
+        "    w = SimpleNamespace()\n"
+        "    with x as w:\n"
+        '        w.run("DELETE FROM t")\n',
+    ),
+    (
+        "walrus_stale_fresh_attr_bypass",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    x = make()\n"
+        "    x.run = op.execute\n"
+        "    w = SimpleNamespace()\n"
+        "    print(w := x)\n"
+        '    w.run("DELETE FROM t")\n',
+    ),
+    (
+        "helper_free_attr_sink_bypass",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "c = SimpleNamespace()\n"
+        "def setup():\n"
+        "    c.run = op.execute\n"
+        "def upgrade():\n"
+        "    setup()\n"
+        '    c.run("DELETE FROM t")\n',
+    ),
+    (
+        "closure_enclosing_attr_sink_bypass",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    w = SimpleNamespace()\n"
+        "    def f():\n"
+        "        w.run = op.execute\n"
+        "    f()\n"
+        '    w.run("DELETE FROM t")\n',
+    ),
+    (
+        "for_attr_target_sink_bypass",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    h = SimpleNamespace()\n"
+        "    for h.run in (op.execute,):\n"
+        '        h.run("DELETE FROM t")\n',
+    ),
+    (
+        "dunder_dict_attr_sink_bypass",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    w = SimpleNamespace()\n"
+        '    w.__dict__["run"] = op.execute\n'
+        '    w.run("DELETE FROM t")\n',
+    ),
+    (
+        "vars_dynamic_dict_attr_sink_bypass",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        'def upgrade(k="run"):\n'
+        "    w = SimpleNamespace()\n"
+        "    vars(w)[k] = op.execute\n"
+        '    w.run("DELETE FROM t")\n',
+    ),
+    (
+        "sa_alias_monkeypatch_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "m = sa\n"
+        "m.text = fake\n"
+        "def upgrade():\n"
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
         "dunder_call_sink",
         "from alembic import op\n"
         "def upgrade():\n"
