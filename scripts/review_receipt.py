@@ -8,6 +8,7 @@ import argparse
 import bisect
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -583,7 +584,144 @@ def _markdown_only(sha: str, base: str) -> bool:
     )
 
 
-def refusal(review_dir: Path, sha: str, base: str) -> str | None:
+def _merge_base(head: str, main: str) -> str:
+    """Find the reviewed head's own merge base with the push's remote main."""
+    return subprocess.run(
+        ["git", "merge-base", head, main], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def _review_diffs(base: str, head: str) -> dict[str, tuple[str, str, str, bytes]]:
+    """Get path, mode and exact patch bytes for each change, without rename guesses."""
+    raw = subprocess.run(
+        ["git", "diff", "--raw", "--no-renames", "-z", base, head],
+        check=True,
+        capture_output=True,
+    ).stdout.split(b"\0")
+    result = {}
+    for index in range(0, len(raw) - 1, 2):
+        old_mode, new_mode, _, _, status = raw[index].decode("ascii").split()
+        path = os.fsdecode(raw[index + 1])
+        patch = subprocess.run(
+            [
+                "git",
+                "--literal-pathspecs",
+                "diff",
+                "--binary",
+                "--full-index",
+                "--no-renames",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-color",
+                "-U3",
+                base,
+                head,
+                "--",
+                path,
+            ],
+            check=True,
+            capture_output=True,
+        ).stdout
+        result[path] = (status, old_mode.removeprefix(":"), new_mode, patch)
+    return result
+
+
+def _generated_trees() -> dict[str, str]:
+    """Read generator ownership from the selector's existing registry."""
+    try:
+        from run_touched_tests import GENERATED_TREES
+    except ModuleNotFoundError:
+        from scripts.run_touched_tests import GENERATED_TREES
+    return GENERATED_TREES
+
+
+def _selected_tests(
+    sha: str, manifest: Path | None, classifier: Path | None
+) -> set[str]:
+    """Read the selector's targets for this exact pushed head, else exempt nothing."""
+    # Review (STA-438): an old shared hook supplies no manifest; the first push uses
+    # its reviewed head, and the rebased exception starts after that hook is updated.
+    if manifest is None or classifier is None:
+        return set()
+    result = subprocess.run(
+        [sys.executable, str(classifier), "--selected-tests", sha, str(manifest)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    selected = json.loads(result.stdout)
+    if not isinstance(selected, list) or not all(
+        isinstance(path, str) for path in selected
+    ):
+        raise ValueError("invalid selected tests")
+    return set(selected)
+
+
+def _patch_id(patch: bytes) -> bytes:
+    """Ignore hunk offsets while retaining every byte of handwritten text."""
+    result = subprocess.run(
+        ["git", "patch-id", "--verbatim"], input=patch, check=True, capture_output=True
+    ).stdout.split()
+    if not result:
+        raise ValueError("no patch ID")
+    return result[0]
+
+
+def _rebased_review_matches(
+    head: str,
+    sha: str,
+    base: str,
+    main: str,
+    manifest: Path | None,
+    classifier: Path | None,
+) -> bool:
+    """Compare reviewed and pushed edits, exempting only selected generator output."""
+    try:
+        reviewed_base = _merge_base(head, main)
+        if not reviewed_base or reviewed_base == head:
+            return False
+        old = _review_diffs(reviewed_base, head)
+        new = _review_diffs(base, sha)
+        if not old or not new:
+            return False
+        generated = _generated_trees()
+        selected: set[str] | None = None
+        for path in old.keys() | new.keys():
+            before, after = old.get(path), new.get(path)
+            if before is not None and after is not None and before[:3] == after[:3]:
+                first, second = before[3], after[3]
+                if first == second:
+                    continue
+                # Review (#3562): conflict resolution can move an edit between identical
+                # three-line contexts without changing its patch ID or being noticed.
+                if b"GIT binary patch\n" not in first + second and _patch_id(
+                    first
+                ) == _patch_id(second):
+                    continue
+            owner = next(
+                (test for tree, test in generated.items() if path.startswith(tree)),
+                None,
+            )
+            if owner is None:
+                return False
+            if selected is None:
+                selected = _selected_tests(sha, manifest, classifier)
+            if owner not in selected:
+                return False
+        return True
+    except (ImportError, OSError, subprocess.SubprocessError, ValueError):
+        return False
+
+
+def refusal(
+    review_dir: Path,
+    sha: str,
+    base: str,
+    main: str = "origin/main",
+    manifest: Path | None = None,
+    classifier: Path | None = None,
+) -> str | None:
+    """Explain why no completed review covers the pushed changes, if any."""
     if _markdown_only(sha, base):
         return None
     receipts = sorted(review_dir.glob("*.json"))
@@ -593,6 +731,12 @@ def refusal(review_dir: Path, sha: str, base: str) -> str | None:
     for receipt in receipts:
         head, why = reviewed_head(receipt, base)
         if head is not None and _contains(sha, head) and not _contains(base, head):
+            return None
+        if (
+            head is not None
+            and not _contains(base, head)
+            and _rebased_review_matches(head, sha, base, main, manifest, classifier)
+        ):
             return None
         if head is not None and not why:
             why = f"{head} is not in this push or is not ahead of the merge base"
@@ -607,7 +751,16 @@ def main(argv: list[str]) -> int:
     if len(argv) != 4:
         print(__doc__, file=sys.stderr)
         return 2
-    reason = refusal(Path(argv[1]), argv[2], argv[3])
+    manifest = os.environ.get("GE_REVIEW_MANIFEST")
+    classifier = os.environ.get("GE_REVIEW_CLASSIFIER")
+    reason = refusal(
+        Path(argv[1]),
+        argv[2],
+        argv[3],
+        os.environ.get("GE_REVIEW_MAIN", "origin/main"),
+        Path(manifest) if manifest else None,
+        Path(classifier) if classifier else None,
+    )
     if reason is None:
         return 0
     print(f"pre-push: {reason}", file=sys.stderr)
