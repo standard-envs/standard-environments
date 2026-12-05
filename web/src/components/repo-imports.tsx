@@ -165,6 +165,7 @@ export function repoManifestQuery(
       source.snapshot_stale_at,
       version,
     ] as const,
+    // A new key for the same source keeps the last successful manifest while it reads.
     queryFn: async ({ signal }: { signal: AbortSignal }) => {
       const read = await fetchRepoManifest(source.source_id, signal);
       const imports = queryClient

@@ -54,3 +54,10 @@
   status: pass
   method: "Re-read the stored-snapshot paragraph against services/repo_sources.py after the oversized-marker review: a refused oversized read marks only a clean row, and leaves an existing stale marker unchanged. The rest of the note was not re-read."
   details: "An oversized fallback does not move an already-stale marker."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "pi/sta-216-prb-zero-snapshot"
+  at: "2026-12-05T05:35:54.562087Z"
+  kind: reread
+  status: pass
+  method: "Re-read the owner-tables paragraph against web/src/app/(app)/settings/repositories.tsx: the page uses the published snapshot while current, and falls back to the manifest when absent/stale or when Refresh is clicked. The rest of the note was not re-read."
+  details: "Refresh is named as the manual exception to the snapshot path."

@@ -115,6 +115,35 @@ describe("Repositories", () => {
     expect(within(row).getByText("old/se.toml")).toBeInTheDocument();
   });
 
+  it("keeps the last manifest visible when a later Refresh fails without a snapshot", async () => {
+    let calls = 0;
+    routes({
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([sourceWire]),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
+        ++calls === 1
+          ? response({
+              status: "found",
+              commit: "old",
+              reason: null,
+              manifest: null,
+              sets: [{ path: "old/se.toml", status: "found", reason: null }],
+              full_name: "davidbzyk/Ollama",
+              default_branch: "main",
+            })
+          : response({ detail: "GitHub is unavailable" }, 502),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/imports`)}`]: () => response([]),
+    });
+    const user = userEvent.setup();
+    mount();
+
+    const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
+    expect(await within(row).findByText("old/se.toml")).toBeInTheDocument();
+    await user.click(within(row).getByRole("button", { name: "Refresh" }));
+
+    expect(await within(row).findByRole("alert")).toHaveTextContent("GitHub is unavailable");
+    expect(within(row).getByText("old/se.toml")).toBeInTheDocument();
+  });
+
   it("rereads the manifest on Refresh after a failed fallback", async () => {
     let calls = 0;
     routes({
