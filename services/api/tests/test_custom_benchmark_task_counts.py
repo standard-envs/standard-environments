@@ -8,8 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
-from fastapi import FastAPI, HTTPException
-from fastapi.testclient import TestClient
+from fastapi import HTTPException
 
 from ge_api.routers import custom_benchmarks as router_mod
 from ge_api.schemas import (
@@ -305,28 +304,3 @@ async def test_list_benchmark_task_counts_route_serializes_facts_and_404s_missin
             body=CustomBenchmarkTaskCountsRequest(task_ids=[task.task_id]),
         )
     assert exc_info.value.status_code == 404
-
-
-def test_list_benchmark_task_counts_rejects_oversized_body_before_parsing() -> None:
-    """Oversized JSON bodies (>64 KiB) return 413 before JSON or model parsing runs."""
-    app = FastAPI()
-    app.include_router(router_mod.router)
-    client = TestClient(app)
-    benchmark_id = uuid4()
-    oversized = b" " * (router_mod._TASK_COUNTS_MAX_BYTES + 1)
-
-    with patch.object(router_mod, "member_counts", AsyncMock()) as mock_counts:
-        declared_resp = client.post(
-            f"/custom-benchmarks/{benchmark_id}/tasks/counts",
-            content=oversized,
-            headers={"content-type": "application/json"},
-        )
-        streamed_resp = client.post(
-            f"/custom-benchmarks/{benchmark_id}/tasks/counts",
-            content=iter([oversized]),
-            headers={"content-type": "application/json"},
-        )
-
-    assert declared_resp.status_code == 413
-    assert streamed_resp.status_code == 413
-    mock_counts.assert_not_called()

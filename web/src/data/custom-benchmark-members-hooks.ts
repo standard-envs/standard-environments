@@ -3,6 +3,7 @@
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
+import { accessFailure } from "@/lib/benchmark-query";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { isZeroRevoked, useZeroCustomMemberList, type ZeroCustomMember } from "@/lib/zero-reads";
 
@@ -18,7 +19,8 @@ import {
 const UNRUNNABLE_STALE_MS = 30_000;
 
 let nextUnrunnableOrder = 0;
-const latestUnrunnableOrder = new WeakMap<object, Map<string, number>>();
+type UnrunnableOrderEntry = { latest: number; inFlight: number };
+const latestUnrunnableOrder = new WeakMap<object, Map<string, UnrunnableOrderEntry>>();
 
 /** Track the newest write order per `(QueryClient, unrunnableKey)` so overlapping scans never clobber newer data. */
 function claimUnrunnableOrder(client: object, keyHash: string): number {
@@ -28,13 +30,23 @@ function claimUnrunnableOrder(client: object, keyHash: string): number {
     latestUnrunnableOrder.set(client, byKey);
   }
   const order = ++nextUnrunnableOrder;
-  byKey.set(keyHash, order);
+  const existing = byKey.get(keyHash);
+  byKey.set(keyHash, { latest: order, inFlight: (existing?.inFlight ?? 0) + 1 });
   return order;
 }
 
 /** Return true when *order* is still the latest started counts write for `(client, keyHash)`. */
 function isLatestUnrunnableOrder(client: object, keyHash: string, order: number): boolean {
-  return latestUnrunnableOrder.get(client)?.get(keyHash) === order;
+  return latestUnrunnableOrder.get(client)?.get(keyHash)?.latest === order;
+}
+
+/** Release one in-flight counts request and prune the key once no overlapping requests remain. */
+function releaseUnrunnableOrder(client: object, keyHash: string): void {
+  const byKey = latestUnrunnableOrder.get(client);
+  const entry = byKey?.get(keyHash);
+  if (!byKey || !entry) return;
+  entry.inFlight -= 1;
+  if (entry.inFlight <= 0) byKey.delete(keyHash);
 }
 
 /** Map one replicated custom member row into the `CustomBenchmarkMember` UI shape. */
@@ -137,6 +149,7 @@ export function useCustomBenchmarkMembers(
     sameRetainedEntry === undefined
       ? rest.error !== null
       : rest.error !== null && rest.errorUpdateCount > sameRetainedEntry.restErrorUpdateCount;
+  const restAccessRefusedSinceZero = restErroredSinceZero && accessFailure(rest.error);
   if (zeroMembers !== undefined && zeroKey !== undefined) {
     if (
       retainedZero?.key !== zeroKey ||
@@ -155,7 +168,7 @@ export function useCustomBenchmarkMembers(
   } else if (
     retainedZero !== null &&
     (zeroRevoked ||
-      (restFallbackActive && (restFreshSinceZero || restErroredSinceZero)) ||
+      (restFallbackActive && (restFreshSinceZero || restAccessRefusedSinceZero)) ||
       retainedZero.devUserId !== devUserId ||
       retainedZero.benchmarkId !== benchmarkId)
   ) {
@@ -175,19 +188,23 @@ export function useCustomBenchmarkMembers(
       restFallbackPending: false as const,
     };
   }
-  // Keep settled Zero rows mounted during a non-access REST fallback (counts error or disconnect)
-  // until fresh REST answers or fails, while signalling `restFallbackPending` to gate selection.
-  if (
-    restFallbackActive &&
-    !zeroRevoked &&
-    !restFreshSinceZero &&
-    !restErroredSinceZero &&
-    sameRetained !== undefined
-  ) {
+  // Fail closed on access refusal so stale cached REST rows never stay visible.
+  if (restFallbackActive && restAccessRefusedSinceZero) {
+    return {
+      ...rest,
+      data: undefined,
+      isPending: false,
+      fromZero: false as const,
+      restFallbackPending: false as const,
+    };
+  }
+  // Keep settled Zero rows mounted during a non-access REST fallback (including non-access REST
+  // errors) until fresh REST succeeds or access is revoked, keeping selection gated throughout.
+  if (restFallbackActive && !zeroRevoked && !restFreshSinceZero && sameRetained !== undefined) {
     return {
       ...rest,
       data: sameRetained,
-      error: null,
+      error: restErroredSinceZero ? rest.error : null,
       isPending: false,
       fromZero: false as const,
       restFallbackPending: true as const,
@@ -240,39 +257,43 @@ export function useCustomBenchmarkMemberCounts(
         Date.now() - state.dataUpdatedAt < UNRUNNABLE_STALE_MS;
       const includeUnrunnable = !cacheFresh;
       const writeOrder = claimUnrunnableOrder(queryClient, unrunnableHash);
-      const result = await fetchCustomBenchmarkTaskCounts(
-        benchmarkId,
-        taskIds,
-        signal,
-        includeUnrunnable,
-      );
-      const missingOnPage = taskIds.filter(
-        /** Collect requested visible ids omitted by the API so other pages exclude them too. */
-        (id) => !result.items.has(id),
-      );
-      if (result.unrunnableTaskIds !== null) {
-        const nextUnrunnable =
-          missingOnPage.length === 0
-            ? result.unrunnableTaskIds
-            : [...new Set([...result.unrunnableTaskIds, ...missingOnPage])];
+      try {
+        const result = await fetchCustomBenchmarkTaskCounts(
+          benchmarkId,
+          taskIds,
+          signal,
+          includeUnrunnable,
+        );
+        const missingOnPage = taskIds.filter(
+          /** Collect requested visible ids omitted by the API so other pages exclude them too. */
+          (id) => !result.items.has(id),
+        );
+        if (result.unrunnableTaskIds !== null) {
+          const nextUnrunnable =
+            missingOnPage.length === 0
+              ? result.unrunnableTaskIds
+              : [...new Set([...result.unrunnableTaskIds, ...missingOnPage])];
+          if (isLatestUnrunnableOrder(queryClient, unrunnableHash, writeOrder)) {
+            queryClient.setQueryData(unrunnableKey, nextUnrunnable);
+          }
+          return { ...result, unrunnableTaskIds: nextUnrunnable };
+        }
+        // Reconcile visible-page readiness and omitted stale ids into the shared unrunnable cache.
+        const currentCached = queryClient.getQueryData<readonly string[]>(unrunnableKey) ?? state?.data ?? [];
+        const merged = new Set(currentCached);
+        for (const id of taskIds) {
+          const fact = result.items.get(id);
+          if (fact?.runReadiness.runnable) merged.delete(id);
+          else merged.add(id);
+        }
+        const nextUnrunnable = [...merged];
         if (isLatestUnrunnableOrder(queryClient, unrunnableHash, writeOrder)) {
           queryClient.setQueryData(unrunnableKey, nextUnrunnable);
         }
         return { ...result, unrunnableTaskIds: nextUnrunnable };
+      } finally {
+        releaseUnrunnableOrder(queryClient, unrunnableHash);
       }
-      // Reconcile visible-page readiness and omitted stale ids into the shared unrunnable cache.
-      const currentCached = queryClient.getQueryData<readonly string[]>(unrunnableKey) ?? state?.data ?? [];
-      const merged = new Set(currentCached);
-      for (const id of taskIds) {
-        const fact = result.items.get(id);
-        if (fact?.runReadiness.runnable) merged.delete(id);
-        else merged.add(id);
-      }
-      const nextUnrunnable = [...merged];
-      if (isLatestUnrunnableOrder(queryClient, unrunnableHash, writeOrder)) {
-        queryClient.setQueryData(unrunnableKey, nextUnrunnable);
-      }
-      return { ...result, unrunnableTaskIds: nextUnrunnable };
     },
   });
   const data = useMemo<CustomBenchmarkTaskCounts | undefined>(

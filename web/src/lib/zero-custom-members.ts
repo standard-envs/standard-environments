@@ -40,7 +40,10 @@ export function openCountedKeysetPage<MemberRow extends { ordinal: number }>(
   return {
     /** Publish only when the count and keyset window are both complete and mutually consistent. */
     addListener(listener) {
+      let active = true;
+      let queued = false;
       const emit = /** Share the composed keyset page once count and rows agree. */ () => {
+        if (!active) return;
         if (total === undefined || rows === undefined) { listener([], "unknown"); return; }
         const items = rows.slice(0, limit);
         const hasMore = items.length > 0 && rows.length > limit;
@@ -57,15 +60,25 @@ export function openCountedKeysetPage<MemberRow extends { ordinal: number }>(
         const next = hasMore ? items[items.length - 1].ordinal : null;
         listener([{ items, total, next }], "complete");
       };
+      // Coalesce same-commit count and rows updates so a later page never briefly emits removed rows.
+      const scheduleEmit = /** Flush once per microtask when consistency checks are enabled. */ () => {
+        if (consistency === undefined) { emit(); return; }
+        if (queued) return;
+        queued = true;
+        queueMicrotask(/** Emit the settled count and rows snapshot. */ () => {
+          queued = false;
+          emit();
+        });
+      };
       const stopCount = countView.addListener(/** Take the scalar visible count. */ (value, resultType) => {
         total = resultType === "complete" && typeof value === "number" ? value : undefined;
-        emit();
+        scheduleEmit();
       });
       const stopRows = rowsView.addListener(/** Take the keyset member window. */ (value, resultType) => {
         rows = resultType === "complete" && Array.isArray(value) ? value as MemberRow[] : undefined;
-        emit();
+        scheduleEmit();
       });
-      return /** Unsubscribe both views. */ () => { stopCount(); stopRows(); };
+      return /** Unsubscribe both views. */ () => { active = false; stopCount(); stopRows(); };
     },
     /** Release both views. */
     destroy() { countView.destroy(); rowsView.destroy(); },

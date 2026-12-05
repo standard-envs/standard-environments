@@ -797,7 +797,7 @@ function MemberTable({
     setSelected(new Set([...selected].filter((id) => byId.has(id))));
   }
   const membersMoved = dirty && base.join() !== savedKey;
-  const membershipKey = members.map(/** Key membership cache by id and digest. */ (member) => `${member.task.id}:${member.task.digest}`).join();
+  const membershipKey = members.map(/** Key membership cache by id, digest, and review state. */ (member) => `${member.task.id}:${member.task.digest}:${member.task.state}`).join();
   const visibleTaskIds = order.slice(pageStart, pageStart + pageSize);
   const {
     countsAccessError,

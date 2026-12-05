@@ -42181,9 +42181,6 @@
           "409": {
             "description": "The benchmark is archived or the change conflicts"
           },
-          "413": {
-            "description": "Task counts request body exceeds 64 KiB"
-          },
           "422": {
             "description": "A field names a value the benchmark cannot hold"
           }

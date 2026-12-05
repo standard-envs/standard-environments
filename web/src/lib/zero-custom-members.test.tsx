@@ -68,6 +68,35 @@ it("holds page emission when count and keyset window momentarily disagree across
   await waitFor(() => expect(screen.getByTestId("custom-page-sync")).toHaveTextContent("2:2:null"));
 });
 
+it("coalesces same-commit count and later-page row updates so removed members are never emitted", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
+  const seen: string[] = [];
+  /** Record every emitted later-page total and length. */
+  function Probe() {
+    const page = useZeroCustomMemberPage({ benchmarkId: BENCH_ID, after: 99, limit: 100 }, true);
+    if (page && page !== ZERO_PENDING && "items" in page) {
+      seen.push(`${page.total}:${page.items.length}`);
+    }
+    return <span data-testid="later-page">{seen.at(-1) ?? "pending"}</span>;
+  }
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(2));
+  act(() => {
+    sync.listeners[0](120, "complete");
+    sync.listeners[1](Array.from({ length: 20 }, (_, i) => ({ ordinal: 100 + i, taskId: `t-${i}`, name: `task-${i}` })), "complete");
+  });
+  await waitFor(() => expect(screen.getByTestId("later-page")).toHaveTextContent("120:20"));
+
+  // Same commit drops the last member: count updates first, rows update second -> never emit 119:20.
+  act(() => {
+    sync.listeners[0](119, "complete");
+    sync.listeners[1](Array.from({ length: 19 }, (_, i) => ({ ordinal: 100 + i, taskId: `t-${i}`, name: `task-${i}` })), "complete");
+  });
+  await waitFor(() => expect(screen.getByTestId("later-page")).toHaveTextContent("119:19"));
+  expect(seen).not.toContain("119:20");
+});
+
 it("chains 500-row custom member keyset windows without capping large benchmarks", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));

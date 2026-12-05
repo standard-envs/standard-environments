@@ -985,3 +985,81 @@ it("retains omitted stale Zero member exclusions in shared cache across page fli
   expect(launch.selection.mode).toBe("subset");
   expect(launch.selection.taskIds).not.toContain(missingOnPageOne);
 });
+
+it("keeps Zero rows and readiness gating on a failed fallback fetch even when stale REST rows are cached", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  const staleRestMember: customBenchmarksApi.CustomBenchmarkMember = {
+    ordinal: 0, runCount: 0, gradedTrialCount: 0, canRun: true,
+    task: {
+      id: TASK_A, org: "acme", name: "alpha", title: "Stale Cached Alpha",
+      domain: null, category: null, difficulty: null, state: "accepted",
+      version: 1, digest: "sha256:alpha", tags: [], appSlugs: [],
+      createdAt: "2026-12-01T00:00:00Z", provenance: "contributed", visibility: "private",
+      contributorId: "alice", isFork: false, sourceBenchmark: null, forkOrigin: null,
+      runReadiness: { runnable: true, admission: "accepted", reason: null },
+    },
+  };
+  client.setQueryData(customBenchmarkKeys.members("alice", BENCH_ID), [staleRestMember]);
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkTaskCounts").mockResolvedValue({
+    items: new Map([
+      [TASK_A, { taskId: TASK_A, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null }],
+    ]),
+    unrunnableTaskIds: [],
+  });
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockRejectedValue(
+    new customBenchmarksApi.CustomBenchmarkRequestError("temporarily unavailable", 503),
+  );
+  zeroMocks.memberList.mockReturnValue({
+    items: [zeroMember(0, TASK_A, "alpha", "Zero Alpha")],
+    total: 1,
+  });
+
+  const { rerender } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />, client);
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select Zero Alpha" })).not.toBeDisabled());
+
+  // Zero disconnects and REST fails with 503: keep Zero row mounted, show error, and keep selection disabled.
+  zeroMocks.memberList.mockReturnValue(undefined);
+  rerender(
+    <QueryClientProvider client={client}>
+      <CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(screen.getByText(/temporarily unavailable/i)).toBeTruthy());
+  expect(screen.getByText("Zero Alpha")).toBeTruthy();
+  expect(screen.queryByText("Stale Cached Alpha")).toBeNull();
+  expect(screen.getByRole("checkbox", { name: "Select Zero Alpha" })).toBeDisabled();
+  expect(screen.getByRole("checkbox", { name: "Select every task" })).toBeDisabled();
+});
+
+it("refreshes counts when a member review state changes in place in Zero", async () => {
+  const pendingRow = { ...zeroMember(0, TASK_A, "alpha", "Alpha Task"), state: "pending_review" };
+  const acceptedRow = { ...zeroMember(0, TASK_A, "alpha", "Alpha Task"), state: "accepted" };
+  const countsSpy = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkTaskCounts")
+    .mockResolvedValueOnce({
+      items: new Map([
+        [TASK_A, { taskId: TASK_A, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: false, admission: "unapproved", reason: "awaiting review" }, sourceBenchmark: null, forkOrigin: null }],
+      ]),
+      unrunnableTaskIds: [TASK_A],
+    })
+    .mockResolvedValueOnce({
+      items: new Map([
+        [TASK_A, { taskId: TASK_A, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null }],
+      ]),
+      unrunnableTaskIds: [],
+    });
+  zeroMocks.memberList.mockReturnValue({ items: [pendingRow], total: 1 });
+
+  const { rerender, client } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
+  await waitFor(() => expect(countsSpy).toHaveBeenCalledTimes(1));
+  expect(screen.getByRole("checkbox", { name: "Select Alpha Task" })).toBeDisabled();
+
+  // Review state updates in place with same id and digest -> counts refetch unlocks selection.
+  zeroMocks.memberList.mockReturnValue({ items: [acceptedRow], total: 1 });
+  rerender(
+    <QueryClientProvider client={client}>
+      <CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(countsSpy).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select Alpha Task" })).not.toBeDisabled());
+});
