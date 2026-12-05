@@ -3,21 +3,66 @@
 from __future__ import annotations
 
 import ast
+import io
 import re
-from collections.abc import Callable
+import tokenize
+from collections.abc import Callable, Iterable
 from itertools import product
 
 SqlVal = str | tuple[str, ...]
 SqlEnv = dict[str, SqlVal]
 
+_BOUNDED_COMMENT = re.compile(r"^#\s*bounded:\s*\S", re.IGNORECASE)
+ALWAYS_BOUNDED_METHODS = frozenset(
+    {
+        "bulk_insert",
+        "executemany",
+        "copy_expert",
+        "copy_from",
+        "copy_to",
+        "executescript",
+        "bulk_insert_mappings",
+        "bulk_update_mappings",
+    }
+)
+CHECKED_METHODS = ALWAYS_BOUNDED_METHODS | {
+    "execute",
+    "exec_driver_sql",
+    "scalar",
+    "scalars",
+}
+
 
 class LoopAlts(tuple[str, ...]):
     """Distinct alternatives for one loop target; string ops broadcast cleanly."""
 
+    loop_id: int | None
+
+    def __new__(cls, items: Iterable[str], loop_id: int | None = None) -> LoopAlts:
+        """Create a `LoopAlts` tuple carrying an optional originating loop id."""
+        obj = super().__new__(cls, items)
+        obj.loop_id = loop_id
+        return obj
+
+
+class LoopRows(tuple[str, ...]):
+    """Flattened SQL tuple preserving uniform row columns for `for` unpacking."""
+
+    rows: tuple[tuple[str, ...], ...]
+
+    def __new__(
+        cls, items: Iterable[str], rows: tuple[tuple[str, ...], ...]
+    ) -> LoopRows:
+        """Create a `LoopRows` tuple preserving aligned row tuples."""
+        obj = super().__new__(cls, items)
+        obj.rows = rows
+        return obj
+
 
 _TOP_LEVEL_DML = re.compile(
-    r"^\s*(?:(?:INSERT|UPDATE|DELETE|MERGE|TRUNCATE|COPY|DO|CALL|CLUSTER"
-    r"|VACUUM\s+(?:FULL\b|\([^)]*\bFULL\b)|REFRESH\s+MATERIALIZED)\b"
+    r"^[(\s]*(?:(?:INSERT|UPDATE|DELETE|MERGE|TRUNCATE|COPY|DO|CALL|CLUSTER"
+    r"|VACUUM\s+FULL|REFRESH\s+MATERIALIZED)\b"
+    r"|VACUUM\s*\([^)]*\bFULL\b[^)]*\)"
     r"|CREATE\s+(?:MATERIALIZED\s+VIEW"
     r"|(?:(?:GLOBAL|LOCAL)\s+)?(?:TEMP(?:ORARY)?\s+|UNLOGGED\s+)?TABLE)\b"
     r".*\bAS\s+\(*\s*(?:SELECT|WITH|VALUES|TABLE)\b"
@@ -179,34 +224,89 @@ def _eval_sql_str(node: ast.AST, env: SqlEnv) -> str | None:
 def _map_sql_alts(
     parts: list[SqlVal | None], render: Callable[[tuple[str, ...]], str]
 ) -> SqlVal | None:
-    """Apply `render` across `LoopAlts` options (up to 256), else return one str."""
-    groups: list[tuple[str, ...]] = []
-    cap = 1
-    for part in parts:
-        if part is None:
+    """Apply `render` across `LoopAlts` options, zipping aligned same-loop bindings."""
+    if any(part is None for part in parts):
+        return None
+    has_alts = any(isinstance(part, LoopAlts) for part in parts)
+    if not has_alts:
+        plain = tuple(
+            "\n;\n".join(part) if isinstance(part, tuple) else str(part)
+            for part in parts
+            if part is not None
+        )
+        for part in parts:
+            if isinstance(part, tuple) and any(
+                strip_sql_non_top_level(item) is None for item in part
+            ):
+                return None
+        try:
+            return render(plain)
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError):
             return None
+
+    # Group LoopAlts sharing one non-None loop_id so unpacked rows stay aligned.
+    axes: list[list[tuple[str, ...]]] = []
+    part_slots: list[tuple[int, int]] = []
+    loop_axes: dict[int, tuple[int, list[int]]] = {}
+    seen_loop_ids: set[int | None] = set()
+    for part in parts:
         if isinstance(part, LoopAlts):
-            opts = tuple(dict.fromkeys(part))
-            if not opts:
+            if not part:
                 return None
-            cap *= len(opts)
-            if cap > 256:
-                return None
-            groups.append(opts)
+            seen_loop_ids.add(part.loop_id)
+            lid = part.loop_id
+            if lid is not None and lid in loop_axes:
+                ax_idx, member_indices = loop_axes[lid]
+                if len(part) == len(axes[ax_idx]):
+                    col_idx = len(axes[ax_idx][0])
+                    axes[ax_idx] = [
+                        (*row, val) for row, val in zip(axes[ax_idx], part, strict=True)
+                    ]
+                    member_indices.append(len(part_slots))
+                    part_slots.append((ax_idx, col_idx))
+                    continue
+            ax_idx = len(axes)
+            axes.append([(val,) for val in part])
+            if lid is not None and lid not in loop_axes:
+                loop_axes[lid] = (ax_idx, [len(part_slots)])
+            part_slots.append((ax_idx, 0))
         elif isinstance(part, tuple):
             if any(strip_sql_non_top_level(item) is None for item in part):
                 return None
-            groups.append(("\n;\n".join(part),))
+            ax_idx = len(axes)
+            axes.append([("\n;\n".join(part),)])
+            part_slots.append((ax_idx, 0))
         else:
-            groups.append((part,))
+            ax_idx = len(axes)
+            axes.append([(str(part),)])
+            part_slots.append((ax_idx, 0))
+
+    # Deduplicate aligned rows inside each axis to keep Cartesian combinations minimal.
+    unique_axes = [list(dict.fromkeys(axis)) for axis in axes]
+    out: list[str] = []
     try:
-        if any(isinstance(part, LoopAlts) for part in parts):
-            return LoopAlts(
-                dict.fromkeys(render(choice) for choice in product(*groups))
-            )
-        return render(tuple(group[0] for group in groups))
+        for choice in product(*unique_axes):
+            args = tuple(choice[ax_idx][col_idx] for ax_idx, col_idx in part_slots)
+            out.append(render(args))
     except (AttributeError, IndexError, KeyError, TypeError, ValueError):
         return None
+    aligned_lid = (
+        next(iter(seen_loop_ids))
+        if len(seen_loop_ids) == 1
+        and None not in seen_loop_ids
+        and len(loop_axes) == 1
+        and all(
+            not isinstance(p, LoopAlts)
+            or (
+                p.loop_id is not None
+                and p.loop_id == next(iter(seen_loop_ids))
+                and len(p) == len(axes[loop_axes[p.loop_id][0]])
+            )
+            for p in parts
+        )
+        else None
+    )
+    return LoopAlts(out if aligned_lid is not None else dict.fromkeys(out), aligned_lid)
 
 
 def _eval_percent_format(
@@ -271,7 +371,19 @@ def eval_sql_expr(node: ast.AST, env: SqlEnv) -> SqlVal | None:
     if isinstance(node, (ast.List, ast.Set)):
         return None
     if isinstance(node, ast.Tuple):
-        return flatten_sql_vals([eval_sql_expr(elt, env) for elt in node.elts])
+        elt_vals = [eval_sql_expr(elt, env) for elt in node.elts]
+        flat = flatten_sql_vals(elt_vals)
+        if (
+            flat is not None
+            and elt_vals
+            and all(
+                isinstance(v, tuple) and not isinstance(v, LoopAlts) for v in elt_vals
+            )
+        ):
+            rows = tuple(v for v in elt_vals if isinstance(v, tuple))
+            if len({len(r) for r in rows}) == 1:
+                return LoopRows(flat, rows)
+        return flat
     if isinstance(node, ast.Dict):
         return flatten_sql_vals(
             [None if key is None else eval_sql_expr(key, env) for key in node.keys]
@@ -292,6 +404,14 @@ def _eval_strip_call(node: ast.Call, method: str, env: SqlEnv) -> str | None:
         return str(getattr(base, method)())
     chars = _eval_sql_str(node.args[0], env)
     return None if chars is None else str(getattr(base, method)(chars))
+
+
+def _eval_text_arg(node: ast.AST, env: SqlEnv) -> SqlVal | None:
+    """Resolve `sa.text(arg)`, keeping `LoopAlts` options intact across loop bodies."""
+    val = eval_sql_expr(node, env)
+    if isinstance(val, (str, LoopAlts)):
+        return val
+    return _eval_sql_str(node, env)
 
 
 def _eval_sql_call(node: ast.Call, env: SqlEnv) -> SqlVal | None:
@@ -328,10 +448,57 @@ def _eval_sql_call(node: ast.Call, env: SqlEnv) -> SqlVal | None:
                 ),
             )
         if func.attr == "text":
-            return _eval_sql_str(node.args[0], env) if node.args else None
+            return _eval_text_arg(node.args[0], env) if node.args else None
     if isinstance(func, ast.Name):
         if func.id == "text":
-            return _eval_sql_str(node.args[0], env) if node.args else None
+            return _eval_text_arg(node.args[0], env) if node.args else None
         if not node.args and not node.keywords:
             return env.get(func.id)
     return None
+
+
+def bounded_comment_lines(source: str) -> set[int]:
+    """Return 1-based line numbers carrying a `# bounded: <why>` Python comment."""
+    bounded: set[int] = set()
+    try:
+        tokens = tokenize.generate_tokens(io.StringIO(source).readline)
+        for tok_type, tok_str, start, _, _ in tokens:
+            if tok_type == tokenize.COMMENT and _BOUNDED_COMMENT.match(tok_str):
+                bounded.add(start[0])
+    except tokenize.TokenError:
+        return bounded
+    return bounded
+
+
+def _above_bounded_line(
+    stmt_line: int, comment_lines: set[int], lines: list[str]
+) -> bool:
+    """True when the `#` block above `stmt_line` carries `# bounded:`."""
+    cursor = stmt_line - 1
+    while cursor >= 1 and lines[cursor - 1].lstrip().startswith("#"):
+        if cursor in comment_lines:
+            return True
+        cursor -= 1
+    return False
+
+
+def call_has_bounded_marker(
+    call: ast.Call,
+    stmt_line: int,
+    stmt_calls_count: int,
+    line_counts: dict[int, int],
+    comment_lines: set[int],
+    source_lines: list[str],
+) -> bool:
+    """True when a single DB call unambiguously owns an inline or preceding marker."""
+    end_line = call.end_lineno or call.lineno
+    if any(
+        line in comment_lines and line_counts[line] == 1
+        for line in range(call.lineno, end_line + 1)
+    ):
+        return True
+    return (
+        stmt_calls_count == 1
+        and line_counts[call.lineno] == 1
+        and _above_bounded_line(stmt_line, comment_lines, source_lines)
+    )

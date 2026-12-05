@@ -26,3 +26,10 @@
   status: pass
   method: "Re-read guard modules and test_migration_dml_guard.py after Round-1 fixes (VACUUM (FULL), LoopAlts broadcasting + allowlist precision updates, non-ASCII dollar tags, CR comments, continued E-strings, f-string format_spec, sink alias merging, class/closure scoping, rhs-before-rebind, shrunk support < 850 lines, split parametrized rejection tests); ran ruff, mypy, and pytest (--durations=0, all passed)."
   details: "Document VACUUM (FULL ...) in approved-database-migrations.md"
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "antigravity/migration-dml-guard-followup"
+  at: "2026-12-05T01:11:40.046465Z"
+  kind: reread
+  status: pass
+  method: "Rebased #3476 onto origin/main (#3487); fixed all 6 Round-2 threads and local /review findings (NamedExpr/For/Lambda/Subscript aliases, def-time Pass-1 checks, nonlocal/global outer invalidation, shadowed introspection helper check, LoopRows alignment removing cap, VACUUM/REFRESH regex fix); verified ruff, mypy, 118/118 pytest cases (7.55s), and both quote plants killed."
+  details: "Document out-of-scope table rewrite DDL (ALTER COLUMN TYPE without USING, ADD COLUMN DEFAULT, GENERATED STORED) and aligned allowlist count pinning in approved-database-migrations.md"

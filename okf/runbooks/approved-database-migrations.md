@@ -288,10 +288,9 @@ executing statement (`INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE`, `COPY`, 
 or unresolvable dynamic SQL in `.execute(...)`, `.exec_driver_sql(...)`, `.scalar(stmt)`,
 `.scalars(stmt)`, aliases thereof, or sink references passed as call arguments outside trigger/function/view DDL requires an unambiguous inline or immediately
 preceding `# bounded: <why>` Python comment. Pure constant `SELECT` statements without `INTO`
-or function calls and `CREATE INDEX` DDL inside `.execute(...)` are not flagged statically.
+or function calls and schema DDL such as `CREATE INDEX`, `ALTER TABLE ... TYPE` without `USING`,
+`ADD COLUMN ... DEFAULT`, or `GENERATED ... STORED` inside `.execute(...)` are not flagged statically.
 The test enforces only marker presence rather than verifying the stated bound; pre-existing
-allowlisted revisions from on or before `2026-12-04` (including the pre-guard
-`20261203_agent_verdicts.py`, `20261204_custom_benchmark_task_members.py`, and
-`20261204_vault_endpoint_label_only.py` revisions dated `2026-12-04`) are pinned by total
+allowlisted revisions from on or before `2026-12-04` are pinned by total
 violation count per file rather than per-statement or standalone `while`-loop checks, while
 revisions outside the allowlist are checked per statement and for `while` loops.

@@ -70,6 +70,7 @@ _SQL_DML_CASES: list[tuple[str, str]] = [
     ("matview_dml", 'op.execute("CREATE MATERIALIZED VIEW mv AS SELECT * FROM items")'),
     ("select_into", 'op.execute("SELECT * INTO copy_t FROM src")'),
     ("select_fn", 'op.execute("SELECT refresh_user_permissions()")'),
+    ("paren_select_fn", 'op.execute("(SELECT refresh_user_permissions())")'),
     ("quoted_fn_call", "op.execute('SELECT \"refresh_permissions\"()')"),
     ("values_fn", "op.execute(\"VALUES (setval('seq', 1, false))\")"),
     ("alter_using", 'op.execute("ALTER TABLE t ALTER COLUMN c TYPE int USING c::int")'),
@@ -77,6 +78,7 @@ _SQL_DML_CASES: list[tuple[str, str]] = [
     ("cluster_ddl", 'op.execute("CLUSTER items")'),
     ("vacuum_full", 'op.execute("VACUUM FULL items")'),
     ("vacuum_paren_full", 'op.execute("VACUUM (FULL, ANALYZE) items")'),
+    ("vacuum_paren_only", 'op.execute("VACUUM (FULL);")'),
     ("explain_analyze", 'op.execute("EXPLAIN ANALYZE DELETE FROM t")'),
     ("prepare_stmt", 'op.execute("PREPARE p AS DELETE FROM t")'),
     ("execute_prepared", 'op.execute("EXECUTE p")'),
@@ -392,6 +394,56 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         "    match x:\n        case sql:\n            op.execute(sql)\n",
     ),
     (
+        "def_time_default_unsafe_before_rebind",
+        'SQL = "DELETE FROM t"\n'
+        "def upgrade(result=op.execute(SQL)):\n"
+        "    pass\n"
+        'SQL = "SELECT 1"\n',
+    ),
+    (
+        "shadowed_introspect_helper",
+        "from alembic import op\n"
+        'def callable(fn):\n    fn("DELETE FROM t")\n'
+        "def upgrade():\n    callable(op.execute)\n",
+    ),
+    (
+        "tuple_unpack_alias",
+        "from alembic import op\n"
+        "def upgrade():\n    run, other = (op.execute, None)\n"
+        '    run("DELETE FROM t")\n',
+    ),
+    (
+        "tuple_swap_dml",
+        'from alembic import op\ndef upgrade():\n    a = "DELETE FROM t"\n'
+        '    b = "SELECT 1"\n    a, b = b, a\n    op.execute(b)\n',
+    ),
+    (
+        "for_iterable_alias",
+        "from alembic import op\n"
+        'def upgrade():\n    for run in (op.execute,):\n        run("DELETE FROM t")\n',
+    ),
+    (
+        "walrus_direct_call",
+        "from alembic import op\ndef upgrade():\n"
+        '    (run := op.execute)("DELETE FROM t")\n',
+    ),
+    (
+        "lambda_default_alias",
+        "from alembic import op\n"
+        'def upgrade():\n    (lambda s, r=op.execute: r(s))("DELETE FROM t")\n',
+    ),
+    (
+        "subscript_literal_sink",
+        "from alembic import op\ndef upgrade():\n"
+        '    [op.execute][0]("DELETE FROM t")\n',
+    ),
+    (
+        "nonlocal_rebind",
+        'from alembic import op\ndef upgrade():\n    s = "SELECT 1"\n'
+        '    def g():\n        nonlocal s\n        s = "DELETE FROM t"\n'
+        "    g()\n    op.execute(s)\n",
+    ),
+    (
         "match_subject_dml",
         "from alembic import op\ndef upgrade():\n"
         '    match op.execute("DELETE FROM t"):\n        case _:\n            pass\n',
@@ -543,10 +595,36 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         '    read_scalar(); op.execute("UPDATE seed SET ok=1")  # bounded: 1 row\n'
         "    sql = SQL\n"
         "    op.execute(sa.text(sql))  # bounded: 1 seed row\n"
+        "    run = op.execute\n"
+        '    if (other := run):\n        other("DELETE FROM t")  # bounded: 1 row\n'
+        "    unpacked_run, _ = (op.execute, None)\n"
+        '    unpacked_run("DELETE FROM t")  # bounded: 1 row\n'
+        "    for iter_run in (op.execute,):\n"
+        '        iter_run("DELETE FROM t")  # bounded: 1 row\n'
+        '    (walrus_run := op.execute)("DELETE FROM t")  # bounded: 1 row\n'
+        '    for ix in ("a", "b"):\n'
+        '        op.execute(sa.text(f"CREATE INDEX ix_{ix} ON t ({ix})"))\n'
+    )
+    def_time_safe = (
+        'SQL = "SELECT 1"\n'
+        "def upgrade(result=op.execute(SQL)):\n"
+        "    pass\n"
+        'SQL = "DELETE FROM t"\n'
+    )
+    a_vals = ", ".join(f'"{i}"' for i in range(17))
+    b_vals = ", ".join(f'"{i}"' for i in range(16))
+    many_loop_selects = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        f"    for a in ({a_vals}):\n"
+        f"        for b in ({b_vals}):\n"
+        '            op.execute("SELECT " + a + b)\n'
     )
     assert migration_dml_violations(trigger_fn, "m.py") == []
     assert migration_dml_violations(inline_marked, "m.py") == []
     assert migration_dml_violations(above_marked, "m.py") == []
     assert migration_dml_violations(safe_generated, "m.py") == []
+    assert migration_dml_violations(def_time_safe, "m.py") == []
+    assert migration_dml_violations(many_loop_selects, "m.py") == []
     assert strip_sql_non_top_level("SELECT 'it''s'") == "SELECT  "
     assert strip_sql_non_top_level('SELECT "a""b"') == "SELECT  _ident_ "
