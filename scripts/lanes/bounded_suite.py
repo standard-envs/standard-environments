@@ -405,7 +405,7 @@ def _group_members(groups: Collection[int]) -> dict[int, int]:
     return {
         int(pid): int(group)
         for pid, group, state in rows
-        if int(group) in groups and not state.startswith("Z")
+        if int(group) in groups and not state.startswith(("Z", "X"))
     }
 
 

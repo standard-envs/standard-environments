@@ -405,14 +405,14 @@ def _reachable(pid: int) -> bool:
 
 
 def _zombie(pid: int) -> bool:
-    """Whether *pid* has exited and only its table row is left."""
+    """Whether *pid* has exited: ps state Z or X, so its row does not keep a folder."""
     done = subprocess.run(
         ["ps", "-o", "stat=", "-p", str(pid)],
         capture_output=True,
         text=True,
         check=False,
     )
-    return done.returncode == 0 and done.stdout.strip().startswith("Z")
+    return done.returncode == 0 and done.stdout.strip().startswith(("Z", "X"))
 
 
 def _write_marker(marker: Path, text: str) -> None:
@@ -462,7 +462,7 @@ def _group_members(group: int) -> set[int]:
         if len(fields) != 3 or not fields[0].isdigit() or not fields[1].isdigit():
             continue
         pid, pgid, state = fields
-        if int(pgid) == group and not state.startswith("Z"):
+        if int(pgid) == group and not state.startswith(("Z", "X")):
             live.add(int(pid))
     return live
 
@@ -474,7 +474,7 @@ def group_alive(group: int) -> bool:
 
 def _group_alive(group_text: str, identity_text: str | None) -> bool:
     """Whether process group *group_text* still holds a live member of the lane that
-    named it: a zombie-only group, or a group id another process reused, is dead."""
+    named it: a group of only Z or X rows, or a reused group id, is dead."""
     try:
         group = int(group_text)
     except ValueError:

@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/sta-416-exit-state"
+  at: "2026-12-05T08:44:40.575853Z"
+  kind: reread
+  status: pass
+  method: "Reread the killed-owner sentence in the merge-result section against scripts/gate_temp.py _group_members and scripts/lanes/bounded_suite.py _group_members. Updated that sentence: a ps state starting with Z or X has exited. Did not reread the receipt, classifier, lock, or coverage sections."
+  details: "A recorded pid whose ps state starts with Z or X does not keep the gate folder (STA-416)."
