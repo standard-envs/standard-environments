@@ -1586,6 +1586,7 @@ async def test_a_republish_reuses_the_rows_the_previous_version_stored(
     tally = ClassificationTally()
 
     async def load_results(digests):
+        """Read the durable rows the way the classify activity does."""
         return read_progress_results(cache, digests)
 
     report = await build_report(
@@ -1897,6 +1898,36 @@ async def test_cache_rows_are_loaded_for_the_current_batch_only(
     )
 
     assert asked == [1, 1]
+
+
+@pytest.mark.asyncio
+async def test_classify_rebuilds_a_report_whose_evidence_digests_are_stale(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A report from before an evidence change is classified again, not refused."""
+    primary = FakeClassifier(_accepted_response())
+    activities, request = _activity_with_cache(tmp_path, monkeypatch, primary)
+    _envelope_for(tmp_path, request.run_id)
+    envelope = tmp_path / request.run_id
+    stale = await build_report(
+        envelope,
+        _manifest(),
+        FakeClassifier(_accepted_response()),
+        FakeClassifier(_accepted_response()),
+    )
+    write_report(envelope / REPORT_NAME, stale)
+    (tmp_path / "tasks" / "incident-1" / "README.md").write_text("Use the CLI.")
+
+    await activities.classify(request)
+
+    rebuilt = read_report(envelope / REPORT_NAME, task_total=2)
+    manifest = _manifest()
+    assert primary.calls == 2
+    assert [row.evidence_digest for row in rebuilt.tasks] == [
+        evidence_digest(evidence_from_task(envelope, manifest["dataset"], task))
+        for task in manifest["tasks"]
+    ]
+    assert rebuilt.tasks[0].evidence_digest != stale.tasks[0].evidence_digest
 
 
 @pytest.mark.asyncio
