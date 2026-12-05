@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from scripts.trace_studio_spike import local
+from scripts.trace_studio_spike import local, trusted_inputs
 
 
 @pytest.mark.parametrize(
@@ -106,7 +106,7 @@ def test_trusted_path_requires_installed_input(
 
 def test_metadata_grants_exact_selected_ancestors() -> None:
     """Grant metadata only on the deduplicated ancestors of selected inputs."""
-    assert local._sandbox_metadata(
+    assert trusted_inputs._sandbox_metadata(
         (
             Path("/trusted/tts/src"),
             Path("/trusted/xterm/lib/xterm.js"),
@@ -121,7 +121,7 @@ def test_metadata_grants_exact_selected_ancestors() -> None:
 
 def test_metadata_quotes_spaces_quotes_and_backslashes() -> None:
     """Keep special path characters inside selected SBPL string literals."""
-    assert local._sandbox_metadata(
+    assert trusted_inputs._sandbox_metadata(
         (Path('/trusted/with space/"quoted"/back\\slash/xterm.js'),)
     ) == (
         '(allow file-read-metadata (literal "/") (literal "/trusted") '
@@ -144,7 +144,7 @@ def test_profile_combines_trusted_policy_and_selected_metadata(
         return "(version 1)\n(deny file-link)\n"
 
     monkeypatch.setattr(Path, "read_text", read_text)
-    assert local._sandbox_profile(
+    assert trusted_inputs._sandbox_profile(
         policy, (Path("/trusted/tts/src"), Path("/trusted/xterm.js"))
     ) == (
         "(version 1)\n(deny file-link)\n\n"
@@ -157,16 +157,53 @@ def test_profile_combines_trusted_policy_and_selected_metadata(
 def test_wrapper_uses_composed_selected_profile() -> None:
     """Pass the selected canonical inputs through the composed-profile seam."""
     wrapper = Path(local.__file__).with_name("run-isolated.sh").read_text()
-    assert "from scripts.trace_studio_spike.local import _sandbox_profile" in wrapper
     assert (
-        "print(_sandbox_profile(Path(sys.argv[1]), "
-        "tuple(Path(value) for value in sys.argv[2:])))" in wrapper
-    )
-    assert (
-        '\' "$workspace/scripts/trace_studio_spike/loopback.sb" '
+        '"$python_env/bin/python" -I -S -B "$trusted_inputs" profile \\\n'
+        '    "$workspace/scripts/trace_studio_spike/loopback.sb" '
         '"$tts_src" "$xterm_js" "$xterm_css")' in wrapper
     )
     assert '/usr/bin/sandbox-exec -p "$sandbox_profile"' in wrapper
+
+
+def test_wrapper_preflight_uses_isolated_site_free_trusted_script() -> None:
+    """Load only the explicit stdlib preflight script before sandbox startup."""
+    wrapper = Path(local.__file__).with_name("run-isolated.sh").read_text()
+    preflight = wrapper.partition("\numask 077\n")[0]
+    assert (
+        'trusted_inputs="$workspace/scripts/trace_studio_spike/trusted_inputs.py"'
+        in preflight
+    )
+    assert preflight.count('"$python_env/bin/python" -I -S -B "$trusted_inputs"') == 2
+    assert "PYTHONPATH=" not in preflight
+    assert "from scripts.trace_studio_spike.local" not in preflight
+    assert '"$python_env/bin/python" -c' not in preflight
+
+
+@pytest.mark.parametrize("kind", ["asset", "tts"])
+def test_trusted_path_command_refuses_writable_inputs(
+    monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """Apply the supplied writable-root boundary to either CLI input kind."""
+    monkeypatch.setattr(
+        Path, "resolve", Mock(return_value=Path("/cache/runs/previous/input"))
+    )
+    with pytest.raises(ValueError, match="outside"):
+        trusted_inputs._main(["path", "/installed/input", "/cache/runs", kind])
+
+
+def test_trusted_profile_command_composes_selected_inputs(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Parse selected inputs into the exact sandbox profile printed for the wrapper."""
+    monkeypatch.setattr(Path, "read_text", Mock(return_value="(version 1)"))
+    trusted_inputs._main(
+        ["profile", "/worktree/loopback.sb", "/trusted/tts/src", "/trusted/xterm.js"]
+    )
+    assert capsys.readouterr().out == (
+        "(version 1)\n"
+        '(allow file-read-metadata (literal "/") (literal "/trusted") '
+        '(literal "/trusted/tts"))\n'
+    )
 
 
 def test_policy_explicitly_denies_file_link_after_writable_scratch() -> None:

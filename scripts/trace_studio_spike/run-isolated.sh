@@ -26,28 +26,20 @@ done
 workspace=$(git rev-parse --show-toplevel)
 worktrees=$(dirname "$workspace")
 repository=$(dirname "$worktrees")
-# Resolve inputs before sandbox startup; never import from any prior scratch run.
+trusted_inputs="$workspace/scripts/trace_studio_spike/trusted_inputs.py"
+# Resolve inputs before sandbox startup without loading site or application code.
 trusted_path() {
-    env -i PATH=/usr/bin:/bin PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$workspace" \
-        "$python_env/bin/python" -c '
-import sys
-from pathlib import Path
-from scripts.trace_studio_spike.local import _trusted_path
-print(_trusted_path(Path(sys.argv[1]), Path(sys.argv[2]), package=sys.argv[3] == "tts"))
-' "$1" "$scratch_root" "$2"
+    env -i PATH=/usr/bin:/bin \
+        "$python_env/bin/python" -I -S -B "$trusted_inputs" path "$1" "$scratch_root" "$2"
 }
 tts_src=$(trusted_path "$4" tts)
 xterm_js=$(trusted_path "$5" asset)
 xterm_css=$(trusted_path "$6" asset)
 shift 6
 # realpath needs only metadata for these selected inputs' ancestor directories.
-sandbox_profile=$(env -i PATH=/usr/bin:/bin PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$workspace" \
-    "$python_env/bin/python" -c '
-import sys
-from pathlib import Path
-from scripts.trace_studio_spike.local import _sandbox_profile
-print(_sandbox_profile(Path(sys.argv[1]), tuple(Path(value) for value in sys.argv[2:])))
-' "$workspace/scripts/trace_studio_spike/loopback.sb" "$tts_src" "$xterm_js" "$xterm_css")
+sandbox_profile=$(env -i PATH=/usr/bin:/bin \
+    "$python_env/bin/python" -I -S -B "$trusted_inputs" profile \
+    "$workspace/scripts/trace_studio_spike/loopback.sb" "$tts_src" "$xterm_js" "$xterm_css")
 
 umask 077
 mkdir -p "$scratch/home" "$scratch/tmp"

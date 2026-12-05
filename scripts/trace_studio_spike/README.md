@@ -13,7 +13,8 @@ Create a dedicated runtime directory beneath `~/.cache/ge-trace-studio/` for
 trusted installed xterm assets. Keep both installations outside the scratch
 tree. Use xterm files and TTS package files with a single hard link each.
 The TTS package must be a real directory with no symlinks. Run from the
-worktree with an existing repository virtual environment and its Python runtime.
+worktree with a trusted repository virtual environment and its Python runtime.
+Preflight runs with Python site initialization disabled before the sandbox starts.
 
 ```sh
 scripts/trace_studio_spike/run-isolated.sh "$SCRATCH" "$VENV" "$PYTHON_RUNTIME" \

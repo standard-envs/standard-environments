@@ -26,3 +26,10 @@
   status: pass
   method: "Reread TM-39 against the trusted-path checks and shared dashboard outcome code. Checked mocked refusal, dispatch and wire behavior, then opened the selected installed files through the macOS wrapper."
   details: "The wrapper rejects multi-link startup files, and both sides use one wire code for an unconfirmed write. An absent launcher returns 503 before dispatch."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/agent4"
+  at: "2026-12-05T03:22:30.534303Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against the stdlib-only preflight and disabled site initialization. The wrapper-boundary regression was red before the change, and the actual macOS wrapper opened all selected files."
+  details: "Both preflight commands run with isolated Python and no site initialization; the fixture continues to validate its selected paths using the same standard-library implementation."
