@@ -389,6 +389,11 @@ class CanonicalDatasetTaskMember(Base):
         sa.CheckConstraint("public_graded_trial_count >= 0", name="pub_trials_nonneg"),
         sa.Index("ix_canonical_task_members_task", "task_id"),
         sa.Index("ix_canonical_task_members_family", "org", "name"),
+        sa.Index(
+            "ix_canonical_task_members_pending_readiness",
+            "dataset_id",
+            postgresql_where=sa.text("run_readiness IS NULL"),
+        ),
     )
 
     dataset_id: Mapped[UUID] = mapped_column(

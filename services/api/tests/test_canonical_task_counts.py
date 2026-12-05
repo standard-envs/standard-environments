@@ -373,19 +373,16 @@ async def test_candidate_user_ids_avoids_triple_outer_join() -> None:
 
 
 @pytest.mark.asyncio
-async def test_startup_scan_covers_family_versions_and_returned_forks(
+async def test_startup_reconcile_only_reads_pending_readiness(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Startup drift scan checks whole task family & returned forks, not task_id."""
-    monkeypatch.setattr(
-        canonical_task_counts,
-        "run_startup_reconcile_pass",
-        AsyncMock(return_value=0),
-    )
+    """Startup runs only the two partial-index pending-readiness passes."""
+    passes = AsyncMock(return_value=0)
+    monkeypatch.setattr(canonical_task_counts, "run_startup_reconcile_pass", passes)
     executed: list[str] = []
 
     class _Session:
-        """Minimal async session context stub for startup scan SQL tests."""
+        """Minimal async session context stub for startup SQL assertions."""
 
         async def __aenter__(self):
             """Enter the stub async context."""
@@ -411,10 +408,145 @@ async def test_startup_scan_covers_family_versions_and_returned_forks(
             return None
 
     await canonical_task_counts.refresh_all_canonical_task_counts(lambda: _Session())  # type: ignore[arg-type]
-    scan_sql = executed[0]
-    assert "LEFT OUTER JOIN job_submissions" not in scan_sql
-    assert "task_run_returns" in scan_sql
-    assert "custom_benchmark_tasks" in scan_sql
+    assert executed == []
+    assert passes.await_count == 2
+    canonical_pass = passes.await_args_list[0].kwargs
+    custom_pass = passes.await_args_list[1].kwargs
+    assert canonical_pass["lock_name"] == "ge.canonical_task_counts.startup"
+    assert custom_pass["lock_name"] == "ge.custom_member_counts.startup"
+    canonical_sql = str(canonical_pass["drift_stmt"])
+    custom_sql = str(custom_pass["drift_stmt"])
+    assert "canonical_dataset_task_members.run_readiness IS NULL" in canonical_sql
+    assert "custom_benchmark_task_members.run_readiness IS NULL" in custom_sql
+    for forbidden in (
+        "job_submissions",
+        "trials",
+        "task_shares",
+        "custom_benchmarks",
+        "task_run_returns",
+        "canonical_task_viewer_counts",
+    ):
+        assert forbidden not in canonical_sql
+        assert forbidden not in custom_sql
+
+
+def test_member_tables_declare_pending_readiness_partial_indexes() -> None:
+    """Both member models declare the partial index serving startup recovery."""
+    from ge_api.db.tables import (
+        CanonicalDatasetTaskMember,
+        CustomBenchmarkTaskMember,
+    )
+
+    canonical_idx = {
+        idx.name: idx for idx in CanonicalDatasetTaskMember.__table__.indexes
+    }
+    pending_canonical = canonical_idx["ix_canonical_task_members_pending_readiness"]
+    assert [c.name for c in pending_canonical.columns] == ["dataset_id"]
+    assert (
+        str(pending_canonical.dialect_options["postgresql"]["where"])
+        == "run_readiness IS NULL"
+    )
+
+    custom_idx = {idx.name: idx for idx in CustomBenchmarkTaskMember.__table__.indexes}
+    pending_custom = custom_idx["ix_custom_benchmark_task_members_pending_readiness"]
+    assert [c.name for c in pending_custom.columns] == ["org", "name"]
+    assert (
+        str(pending_custom.dialect_options["postgresql"]["where"])
+        == "run_readiness IS NULL"
+    )
+
+
+def test_pending_readiness_migration_uses_concurrent_indexes_without_dml() -> None:
+    """The STA-441 PR 1 migration creates partial indexes concurrently with no DML."""
+    from contextlib import contextmanager
+    from pathlib import Path
+    from runpy import run_path
+
+    migration_path = (
+        Path(__file__).resolve().parents[1]
+        / "migrations"
+        / "versions"
+        / "20261205_pending_readiness_partial_indexes.py"
+    )
+    source = migration_path.read_text()
+    for forbidden in ("INSERT ", "UPDATE ", "DELETE "):
+        assert forbidden not in source.upper()
+
+    mod = run_path(str(migration_path))
+    events: list[tuple[str, object]] = []
+    in_autocommit = False
+
+    @contextmanager
+    def autocommit_block():
+        """Track autocommit block boundaries for concurrent DDL checks."""
+        nonlocal in_autocommit
+        in_autocommit = True
+        events.append(("autocommit_enter", None))
+        try:
+            yield
+        finally:
+            in_autocommit = False
+            events.append(("autocommit_exit", None))
+
+    fake_ctx = SimpleNamespace(as_sql=False, autocommit_block=autocommit_block)
+
+    def execute_validity(stmt, params):
+        """Return False for the first index to exercise INVALID index recovery."""
+        assert in_autocommit
+        assert "pg_index" in str(stmt)
+        canonical_idx_name = "ix_canonical_task_members_pending_readiness"
+        val = False if params["name"] == canonical_idx_name else None
+        return SimpleNamespace(scalar=lambda: val)
+
+    fake_bind = SimpleNamespace(execute=execute_validity)
+
+    def fake_drop_index(name, **kwargs):
+        """Record a DROP INDEX; concurrent drops must run in autocommit."""
+        if kwargs.get("postgresql_concurrently"):
+            assert in_autocommit
+        events.append(("drop", (name, kwargs)))
+
+    def fake_create_index(name, table, columns, **kwargs):
+        """Record a concurrent partial CREATE INDEX inside the autocommit block."""
+        assert in_autocommit
+        assert kwargs["postgresql_concurrently"] is True
+        assert kwargs["if_not_exists"] is True
+        assert str(kwargs["postgresql_where"]) == "run_readiness IS NULL"
+        events.append(("create", (name, table, list(columns))))
+
+    fake_op = SimpleNamespace(
+        get_context=lambda: fake_ctx,
+        get_bind=lambda: fake_bind,
+        drop_index=fake_drop_index,
+        create_index=fake_create_index,
+    )
+    mod["upgrade"].__globals__["op"] = fake_op
+    mod["downgrade"].__globals__["op"] = fake_op
+
+    mod["upgrade"]()
+    assert [e[0] for e in events] == [
+        "autocommit_enter",
+        "drop",
+        "create",
+        "create",
+        "autocommit_exit",
+    ]
+    assert events[2][1] == (
+        "ix_canonical_task_members_pending_readiness",
+        "canonical_dataset_task_members",
+        ["dataset_id"],
+    )
+    assert events[3][1] == (
+        "ix_custom_benchmark_task_members_pending_readiness",
+        "custom_benchmark_task_members",
+        ["org", "name"],
+    )
+
+    events.clear()
+    mod["downgrade"]()
+    assert [e[0] for e in events] == ["drop", "drop"]
+    assert events[0][1][0] == "ix_custom_benchmark_task_members_pending_readiness"
+    assert events[1][1][0] == "ix_canonical_task_members_pending_readiness"
 
 
 @pytest.mark.asyncio

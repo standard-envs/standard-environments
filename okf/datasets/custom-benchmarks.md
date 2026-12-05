@@ -1399,7 +1399,9 @@ revoked, or counts hits a non-access error, with `useZeroRevocationGate` masking
 `memberCounts` when run groups settle, and the Task QA refinement evaluation picker
 (`web/src/components/task-qa/refinement.tsx`) pages custom members from `useZeroCustomMemberPage`
 with REST fallback. Since 2026-12-04 (STA-374 A1) each member row also stores its family's run and
-graded-trial counts and its task's readiness, filled by the shared counts refresh and kept through a
+graded-trial counts and its task's readiness, filled by the shared counts refresh (with startup
+recovery reading only `run_readiness IS NULL` rows through `ix_custom_benchmark_task_members_pending_readiness`
+since 2026-12-05, STA-441 PR 1) and kept through a
 reorder or repin, and `task_run_keys` stores each member's `runnable_to` keys (a View grant gives
 none, an Edit grant `bench_edit:<benchmark>` while the benchmark is live), which `customBenchmarks.members`
 relates for the viewer ([zero display sync](../architectures/zero-display-sync.md), Custom member

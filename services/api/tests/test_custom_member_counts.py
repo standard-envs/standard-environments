@@ -303,39 +303,30 @@ async def test_startup_fills_due_custom_families_in_dated_chunks(
 
 
 @pytest.mark.asyncio
-async def test_startup_repairs_private_custom_families_as_private_datasets(
+async def test_startup_custom_pass_reads_only_pending_readiness(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Each start repairs a custom family on the private datasets' conditions, as well
-    as a pending one, so a filled row a missed refresh left behind is recounted."""
+    """Each start reads only pending custom rows via the partial index, with no
+    private-family scan."""
     passes = AsyncMock(return_value=0)
     monkeypatch.setattr(canonical_task_counts, "run_startup_reconcile_pass", passes)
     seen: list[str] = []
     await canonical_task_counts.refresh_all_canonical_task_counts(
         lambda: _StartupSession(seen)
     )
-    private = next(
-        sql
-        for sql in seen
-        if sql.startswith("SELECT DISTINCT canonical_dataset_task_members.dataset_id")
-    )
-    conditions = private.split("\nWHERE ", 1)[1].rsplit(" ORDER BY", 1)[0]
-    assert "trials.owner_only IS true" in conditions
+    assert seen == []
     drift = _sql(passes.await_args_list[1].kwargs["drift_stmt"])
-    assert (
-        "WHERE custom_benchmark_task_members.run_readiness IS NULL OR "
-        + conditions.replace(
-            "canonical_dataset_task_members", "custom_benchmark_task_members"
-        )
-    ) in drift
+    assert "WHERE custom_benchmark_task_members.run_readiness IS NULL)" in drift
+    for forbidden in ("trials", "job_submissions", "task_shares", "custom_benchmarks"):
+        assert forbidden not in drift
 
 
 @pytest.mark.asyncio
 async def test_startup_runs_the_custom_pass_after_the_canonical_work(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A failing custom chunk raises only after the canonical passes and the orphan
-    sweep have run, so the new pass cannot stop the work main already did."""
+    """A failing custom chunk raises only after the canonical pass has run, and no
+    unlocked private or orphan scan runs between them."""
     seen: list[str] = []
 
     async def passes(*_args: object, lock_name: str, **_kwargs: object) -> int:
@@ -352,33 +343,10 @@ async def test_startup_runs_the_custom_pass_after_the_canonical_work(
         if sql.startswith("pass ge.canonical")
         else "custom"
         if sql.startswith("pass ge.custom")
-        else "private"
-        if "canonical_dataset_task_members.dataset_id" in sql.split("\n")[0]
-        else "sweep"
-        if sql.startswith("DELETE FROM canonical_task_viewer_counts")
         else sql
         for sql in seen
     ]
-    assert order == ["pass", "private", "sweep", "custom"]
-
-
-@pytest.mark.asyncio
-async def test_startup_keeps_viewer_counts_of_custom_only_families(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The orphan sweep deletes a viewer row only when no member table holds its
-    family, so custom-only overrides survive each start."""
-    monkeypatch.setattr(
-        canonical_task_counts, "run_startup_reconcile_pass", AsyncMock(return_value=0)
-    )
-    seen: list[str] = []
-    await canonical_task_counts.refresh_all_canonical_task_counts(
-        lambda: _StartupSession(seen)
-    )
-    sweep = seen[-1]
-    assert sweep.startswith("DELETE FROM canonical_task_viewer_counts")
-    assert "FROM canonical_dataset_task_members" in sweep
-    assert "FROM custom_benchmark_task_members" in sweep
+    assert order == ["pass", "custom"]
 
 
 @pytest.mark.asyncio
