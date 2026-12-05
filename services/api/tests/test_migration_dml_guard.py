@@ -1527,6 +1527,146 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         "from alembic import op\ndef upgrade():\n"
         '    list({"a": op.execute}.values())[0]("UPDATE t SET x = 1")\n',
     ),
+    (
+        "closure_later_sa_import_rebound_before",
+        "from alembic import op\ndef upgrade():\n"
+        '    def inner(): op.execute(text("SELECT 1"))\n'
+        "    text = evil\n    inner()\n    from sqlalchemy import text\n",
+    ),
+    (
+        "closure_later_sa_mod_rebound_before",
+        "from alembic import op\ndef upgrade():\n"
+        '    def inner(): op.execute(sa.text("SELECT 1"))\n'
+        "    sa = evil\n    inner()\n    import sqlalchemy as sa\n",
+    ),
+    (
+        "nested_class_method_later_sa_rebound",
+        "from alembic import op\ndef upgrade():\n"
+        "    class C:\n"
+        '        def m(self): op.execute(text("SELECT 1"))\n'
+        "    text = evil\n    C().m()\n    from sqlalchemy import text\n",
+    ),
+    (
+        "module_def_later_sa_rebound",
+        'from alembic import op\ndef inner(): op.execute(text("SELECT 1"))\n'
+        "text = evil\ninner()\nfrom sqlalchemy import text\n"
+        "def upgrade(): pass\n",
+    ),
+    (
+        "staticmethod_sink_return",
+        "from alembic import op\nclass C:\n    @staticmethod\n"
+        "    def runner(): return op.execute\n"
+        'def upgrade(): C.runner()("DELETE FROM t")\n',
+    ),
+    (
+        "instance_method_sink_return",
+        "from alembic import op\nclass C:\n"
+        "    def runner(self): return op.execute\n"
+        'def upgrade():\n    f = C().runner()\n    f("DELETE FROM t")\n',
+    ),
+    (
+        "module_helper_default_sink_return",
+        'from alembic import op\ndef get(f=op.execute): return f\n'
+        'def upgrade(): get()("DELETE FROM t")\n',
+    ),
+    (
+        "boolop_or_sink",
+        "from alembic import op\ndef upgrade():\n"
+        '    (None or op.execute)("DELETE FROM t")\n',
+    ),
+    (
+        "boolop_assigned_or_sink",
+        "from alembic import op\ndef upgrade():\n"
+        '    f = None or op.execute\n    f("DELETE FROM t")\n',
+    ),
+    (
+        "comprehension_loop_sink_call",
+        "from alembic import op\ndef upgrade():\n"
+        '    [f("DELETE FROM t") for f in [op.execute]]\n',
+    ),
+    (
+        "comprehension_list_sink_subscript",
+        "from alembic import op\ndef upgrade():\n"
+        '    fs = [op.execute for _ in range(1)]\n    fs[0]("DELETE FROM t")\n',
+    ),
+    (
+        "generator_comp_tuple_sink",
+        "from alembic import op\ndef upgrade():\n"
+        '    tuple(op.execute for _ in range(1))[0]("DELETE FROM t")\n',
+    ),
+    (
+        "dictcomp_values_sink",
+        "from alembic import op\ndef upgrade():\n"
+        '    list({1: op.execute for _ in range(1)}.values())[0]("DELETE FROM t")\n',
+    ),
+    (
+        "helper_param_alias_attr_sink",
+        "from alembic import op\ndef setup(ns):\n    x = ns\n    x.run = op.execute\n"
+        'def upgrade():\n    ns = type("N", (), {})()\n    setup(ns)\n'
+        '    ns.run("DELETE FROM t")\n',
+    ),
+    (
+        "helper_module_ns_alias_attr_sink",
+        "from alembic import op\nNS = object()\ndef setup():\n"
+        "    x = NS\n    x.run = op.execute\n"
+        'def upgrade():\n    setup()\n    NS.run("DELETE FROM t")\n',
+    ),
+    (
+        "helper_self_alias_attr_sink",
+        "from alembic import op\nclass C:\n    def setup(self):\n"
+        "        me = self\n        me.run = op.execute\n"
+        'def upgrade():\n    c = C()\n    c.setup()\n    c.run("DELETE FROM t")\n',
+    ),
+    (
+        "helper_alias_dict_subscript_sink",
+        'from alembic import op\nd = {}\ndef setup():\n    x = d\n'
+        '    x["run"] = op.execute\ndef upgrade():\n    setup()\n'
+        '    d["run"]("DELETE FROM t")\n',
+    ),
+    (
+        "global_rebound_helper_sql",
+        'from alembic import op\ndef q(): return "SELECT 1"\n'
+        'def patch():\n    global q\n    q = lambda: "DELETE FROM t"\n'
+        "def upgrade():\n    patch()\n    op.execute(q())\n",
+    ),
+    (
+        "module_generator_yield_sink",
+        "from alembic import op\ndef gen(): yield op.execute\n"
+        'def upgrade():\n    for f in gen(): f("DELETE FROM t")\n',
+    ),
+    (
+        "module_generator_next_sink",
+        "from alembic import op\ndef gen(): yield op.execute\n"
+        'def upgrade(): next(gen())("DELETE FROM t")\n',
+    ),
+    (
+        "nested_generator_yield_sink",
+        "from alembic import op\ndef upgrade():\n"
+        '    def gen(): yield op.execute\n    for f in gen(): f("DELETE FROM t")\n',
+    ),
+    (
+        "globals_subscript_mod_sql_invalidation",
+        'from alembic import op\nSQL = "SELECT 1"\n'
+        'def upgrade():\n    globals()["SQL"] = "DELETE FROM t"\n    op.execute(SQL)\n',
+    ),
+    (
+        "globals_update_mod_sql_invalidation",
+        'from alembic import op\nSQL = "SELECT 1"\n'
+        'def patch(): globals().update({"SQL": "DELETE FROM t"})\n'
+        "def upgrade():\n    patch()\n    op.execute(SQL)\n",
+    ),
+    (
+        "sys_modules_setattr_sql_invalidation",
+        'import sys\nfrom alembic import op\nSQL = "SELECT 1"\n'
+        'def patch(): setattr(sys.modules[__name__], "SQL", "DELETE FROM t")\n'
+        "def upgrade():\n    patch()\n    op.execute(SQL)\n",
+    ),
+    (
+        "exec_sql_invalidation",
+        'from alembic import op\nSQL = "SELECT 1"\n'
+        "def patch(): exec(\"SQL = 'DELETE FROM t'\")\n"
+        "def upgrade():\n    patch()\n    op.execute(SQL)\n",
+    ),
 ]
 
 
@@ -1876,6 +2016,18 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         f"        for b in ({b_vals}):\n"
         '            op.execute("SELECT " + a + b)\n'
     )
+    regular_dict_with_escaped_text_sa_safe = (
+        "from sqlalchemy import text\nfrom alembic import op\n"
+        "def upgrade():\n"
+        '    d = {}\n    d["k"] = 1\n    f(text)\n'
+        '    op.execute(text("CREATE INDEX i ON t (x)"))\n'
+    )
+    regular_dict_with_sa_list_safe = (
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        '    d = {}\n    d["k"] = 1\n    cols = [sa]\n'
+        '    op.execute(sa.text("CREATE INDEX i ON t (x)"))\n'
+    )
     assert migration_dml_violations(trigger_fn, "m.py") == []
     assert migration_dml_violations(inline_marked, "m.py") == []
     assert migration_dml_violations(above_marked, "m.py") == []
@@ -1911,5 +2063,9 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
     assert migration_dml_violations(local_expr_with_setattr_sa_safe, "m.py") == []
     assert migration_dml_violations(union_intersect_between_safe, "m.py") == []
     assert migration_dml_violations(many_loop_selects, "m.py") == []
+    assert (
+        migration_dml_violations(regular_dict_with_escaped_text_sa_safe, "m.py") == []
+    )
+    assert migration_dml_violations(regular_dict_with_sa_list_safe, "m.py") == []
     assert strip_sql_non_top_level("SELECT 'it''s'") == "SELECT  "
     assert strip_sql_non_top_level('SELECT "a""b"') == "SELECT  _ident_ "

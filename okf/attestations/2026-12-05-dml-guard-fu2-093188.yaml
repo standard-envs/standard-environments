@@ -12,3 +12,10 @@
   status: pass
   method: "Re-read approved-database-migrations.md covers and backfill-guard section after splitting SA provenance into migration_dml_guard_sa.py and fixing all round-11 findings (imported-only SA root escape check, non-None base_aliases in _collect_helper_returns, chained/local-var/late-sibling helper sink returns, full class-body sink binding via later_aliases, subscript-container and AugAssign side-effect propagation, lambda/attrgetter/methodcaller/container-values sink resolution, passthrough wrappers); verified ruff check, mypy (6 files, 0 issues), pytest services/api/tests/test_migration_dml_guard.py (265 passed in 3.98s, allowlist 708ms <1s), all guard modules <=999 lines, and ge-okf validate (150 files, 0 errors)."
   details: "Added migration_dml_guard_sa.py to approved-database-migrations.md covers and module list."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-05T13:53:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read approved-database-migrations.md after fixing all 10 round-12 /review high findings red-first (non-SA mutation exclusion in merge_later_sa_aliases and module top_defs, class/instance ret:<cls>.<attr> sink lookup, module helper param default sink binding, BoolOp/comprehension/DictComp/next/Yield/YieldFrom sink propagation, local alias root tracking in _merge_fn_side_effects, global-rebound helper SQL skip, globals/sys.modules/exec SQL invalidation, scoped unknown_dict_roots patch-surface detection to stop d['k']=1 false positives) plus WeakKeyDictionary decl_names and cached mutated_container_globals optimizations; verified ruff check, mypy (6 files, 0 issues), pytest services/api/tests/test_migration_dml_guard.py (290 passed in 4.06s, allowlist call <1s), all guard modules <=996 lines, and ge-okf validate."
+  details: "No changes required to approved-database-migrations.md covers or scope."

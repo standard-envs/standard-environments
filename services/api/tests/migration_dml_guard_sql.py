@@ -608,6 +608,22 @@ def helper_direct_returns(
     return returns
 
 
+def helper_direct_yields(
+    fn: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> list[ast.Yield | ast.YieldFrom]:
+    """Return `Yield`/`YieldFrom` nodes owned by `fn`, skipping nested defs."""
+    yields: list[ast.Yield | ast.YieldFrom] = []
+    stack: list[ast.AST] = list(fn.body)
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        if isinstance(cur, (ast.Yield, ast.YieldFrom)):
+            yields.append(cur)
+        stack.extend(ast.iter_child_nodes(cur))
+    return yields
+
+
 def execute_sql_arg(call: ast.Call) -> ast.AST | None:
     """Return statement argument of execute/exec_driver_sql/scalar calls."""
     if isinstance(call.func, ast.Call):
@@ -620,3 +636,38 @@ def execute_sql_arg(call: ast.Call) -> ast.AST | None:
     if call.args:
         return call.args[0]
     return next((kw.value for kw in call.keywords if kw.arg == "statement"), None)
+
+
+def drop_names(env: SqlEnv, names: Iterable[str]) -> None:
+    """Drop stale SQL bindings for every name in `names`."""
+    for name in names:
+        env.pop(name, None)
+
+
+def bind_target_names(
+    target: ast.AST, sql: SqlVal, env: SqlEnv, loop_id: int | None = None
+) -> None:
+    """Bind a variable or unpacked tuple of loop variables to resolved SQL value."""
+    if (
+        isinstance(target, (ast.Tuple, ast.List))
+        and isinstance(sql, LoopRows)
+        and sql.rows
+        and len(sql.rows[0]) == len(target.elts)
+        and not any(isinstance(elt, ast.Starred) for elt in target.elts)
+    ):
+        for col_idx, elt in enumerate(target.elts):
+            col_vals = LoopAlts((row[col_idx] for row in sql.rows), loop_id)
+            bind_target_names(elt, col_vals, env, loop_id)
+        return
+    loop_sql: SqlVal = (
+        sql
+        if isinstance(sql, LoopAlts)
+        else LoopAlts(sql, loop_id if isinstance(target, ast.Name) else None)
+        if isinstance(sql, tuple)
+        else sql
+    )
+    if isinstance(target, ast.Name):
+        env[target.id] = loop_sql
+    elif isinstance(target, (ast.Tuple, ast.List)):
+        for elt in target.elts:
+            bind_target_names(elt, loop_sql, env, None)
