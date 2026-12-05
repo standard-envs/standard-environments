@@ -287,6 +287,10 @@ jobs:
               if { [ "$EVENT" = workflow_dispatch ] || [ "$MIGRATE_EVENT" = workflow_dispatch ]; } \
                 && [ "$commit" = "$(git rev-parse HEAD)" ]; then
                 "${unset_creds[@]}" scripts/retry_network.sh uv run python scripts/build_egress_sidecar_image.py --image-version "sha-${commit}"
+              elif [ "$EVENT" = workflow_dispatch ] || [ "$MIGRATE_EVENT" = workflow_dispatch ]; then
+                # A rollback before sidecar tags existed: its release used this legacy image.
+                source="${repository}:legacy"
+                echo "::warning title=Egress sidecar legacy rollback::${commit} has no tag; using ${source}"
               else
                 echo "::error title=Egress sidecar missing::no sidecar image for ${commit}"
                 exit 1

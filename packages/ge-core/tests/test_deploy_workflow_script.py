@@ -1656,8 +1656,8 @@ def test_sidecar_promotion_handles_missing_and_unreadable_images(
         head="d" * 40,
         commit=commit,
     )
-    assert done.returncode != 0
-    assert "imagetools create" not in calls
+    assert done.returncode == 0, done.stderr
+    assert ":legacy" in calls and "imagetools create" in calls
 
     done, calls = _run_sidecar_promotion(
         tmp_path,

@@ -278,7 +278,8 @@ sidecar. The Build images workflow publishes the immutable
 `ge/harbor-egress-sidecar:sha-<commit>` with `scripts/build_egress_sidecar_image.py`;
 Deploy moves `:main` to that tag after the main VM reports the release healthy,
 and a rollback moves it to the rolled-back commit's tag. A dispatched recovery
-builds the missing tag when the commit is the checked-out main tip. The VM stages
+builds the missing tag when the commit is the checked-out main tip; a rollback
+before sidecar tags existed uses the `:legacy` tag (the old 2026-11-02 image). The VM stages
 the image under Harbor's content-addressed name, so nothing is built on the VM
 and Docker Hub is never contacted. A manual run of the script is only needed
 outside the release chain. Registry tags are mutable on purpose: both this and the
