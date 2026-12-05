@@ -128,7 +128,13 @@ holds when the run is over.
   plugin's Secret Manager, Slack, Gmail, reader-token, Monitoring, Logging and IAM code and a
   real `git` clone through it over TLS. Alerts and log entries are optional: a case naming
   neither (`dependency-bump`, an Aikido mail) gets a Monitoring and a Logging fake that hold
-  nothing. The policy and the secret names stay required, and the world's project is the one
+  nothing. When a case sets `alert.fired_again = true` and its own alert is in the seeded alerts,
+  `build` ensures the fake Monitoring's alert list holds a recorded alert of the case's policy
+  opened after the case's alert: if the case's alert file lacks one, it lays the next recorded
+  firing verbatim from `tests/data/monitoring/alerts*.json` (`alerts-2026-11-02_03.json`,
+  `alerts.json`, or any later page), and refuses the build naming the policy when no such
+  recording exists (when the case's own alert is absent, nothing is added; `inputs(case)` includes
+  those pages for `fired_again` cases). The policy and the secret names stay required, and the world's project is the one
   whose own roles (`projects/<id>/roles/...`) the policy binds; a policy naming no project or
   two, or alerts recorded in another project, is refused. The
   world lets the reader's token read the IAM policy, which is not shown against Google.
@@ -285,8 +291,6 @@ it only while it is empty, never a task another run swapped in. A refusal prints
   give the `policy` and its text the `logger` when the case names one;
 - `gate = "fails"`, by name: the commit that plants the `failing_test` on top of the case's
   commit, failing and selected by the gate for the fix's diff, is not built yet;
-- `fired_again`, by name: the later alert of the same policy in the world's alert list is not
-  built yet;
 - `codex = "quota"`, by name: the usage-limit notice Codex posts in place of a review is not
   built yet;
 - a `goal` that is not a key of the verifier's `finish.CHECKS`, by name: no checks are built for

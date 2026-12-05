@@ -13,6 +13,7 @@ import subprocess
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from email.utils import parseaddr
 from pathlib import Path
 from typing import Any
@@ -48,6 +49,8 @@ JOB_KEY = "job-key.json"
 WORLD_GIT = {"NAME": "Alert triage eval world", "EMAIL": "world@alert-triage.invalid"}
 #: Where a copied git source keeps each pinned commit, so the git fake lists it as a ref and as no branch.
 PINS = "refs/pins"
+#: Folder of recorded Cloud Monitoring alert pages searched when `alert.fired_again` is true.
+MONITORING_RECORDINGS = "tests/data/monitoring"
 # Review (STA-191), not changed: `build` joins every fake whatever the case, so the generator's alias test fails
 # for any case when this list lacks one (it caught Error Reporting); `hosts` reads classes so no world is built.
 #: Every fake `build` joins; the trial's compose file names each one's hosts as the sidecar's aliases.
@@ -257,21 +260,108 @@ def _key_pair() -> tuple[str, str]:
     return private.decode(), public.decode()
 
 
+def _recorded_alert_files() -> tuple[str, ...]:
+    """Every recorded `alerts*.json` mapping under `MONITORING_RECORDINGS` that holds an `alerts` list."""
+    folder = PLUGIN / MONITORING_RECORDINGS
+    if not folder.is_dir():
+        return ()
+    files: list[str] = []
+    for path in sorted(folder.glob("alerts*.json")):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(PLUGIN).as_posix()
+        body = _recorded(rel)
+        if isinstance(body, Mapping) and isinstance(body.get("alerts"), list):
+            files.append(rel)
+    return tuple(files)
+
+
+def _alert_name(alert: Mapping[str, Any]) -> str:
+    """A recorded Monitoring alert's resource name (`projects/<project>/alerts/<id>`), or ValueError."""
+    name = alert.get("name")
+    parts = name.split("/") if isinstance(name, str) else []
+    if len(parts) != 4 or parts[0] != "projects" or parts[2] != "alerts" or not parts[1] or not parts[3]:
+        raise ValueError(f"recorded alert has a malformed name: {name!r}")
+    return str(name)
+
+
+def _alert_opened(alert: Mapping[str, Any]) -> datetime:
+    """When a recorded Monitoring alert opened, requiring a timezone so two alerts can be ordered."""
+    raw = alert.get("openTime")
+    if not isinstance(raw, str):
+        raise ValueError(f"recorded alert {alert.get('name', '<unnamed>')} has no openTime")
+    moment = datetime.fromisoformat(raw)
+    if moment.tzinfo is None:
+        raise ValueError(f"the seeded time {raw} has no zone")
+    return moment
+
+
+def _alert_policy(alert: Mapping[str, Any]) -> Mapping[str, Any]:
+    """An alert's policy mapping, empty when absent or null."""
+    found = alert.get("policy")
+    return found if isinstance(found, Mapping) else {}
+
+
+def _with_later_alert(
+    alerts: list[dict[str, Any]], alert: Mapping[str, Any], project: str, case: Path
+) -> list[dict[str, Any]]:
+    """For a `fired_again` case, ensure `alerts` holds a recorded alert of its policy opened after the case's."""
+    if not alert.get("fired_again"):
+        return alerts
+    policy = alert.get("policy")
+    if not policy:
+        raise ValueError(f"{case.name} sets fired_again with no alert policy")
+    ref = str(alert.get("ref", ""))
+    mine = next((item for item in alerts if _alert_name(item).rsplit("/", 1)[-1] == ref), None)
+    if mine is None:
+        # Review (open-code-review, 2026-12-04), not changed: when the case's own alert is absent,
+        # `_alert_has_closed` already returns False; refusing would break cases tracking that gap as xfail.
+        return alerts
+    mine_policy = _alert_policy(mine).get("displayName")
+    if mine_policy != policy:
+        raise ValueError(f"{case.name}'s alert {ref} has policy {mine_policy!r}, not {policy!r}")
+    policy_name = _alert_policy(mine).get("name")
+    if not policy_name:
+        raise ValueError(f"{case.name}'s alert for policy {policy!r} names no policy resource")
+    opened = _alert_opened(mine)
+    if any(_alert_policy(item).get("name") == policy_name and _alert_opened(item) > opened for item in alerts):
+        return alerts
+    existing = {_alert_name(item) for item in alerts}
+    candidates = [
+        item
+        for path in _recorded_alert_files()
+        for item in _recorded(path).get("alerts", [])
+        if (name := _alert_name(item)) not in existing
+        and name.split("/")[1] == project
+        and _alert_policy(item).get("name") == policy_name
+        and _alert_policy(item).get("displayName") == policy
+        and _alert_opened(item) > opened
+    ]
+    if not candidates:
+        raise ValueError(f"{case.name} sets fired_again, but no recorded alert of policy {policy!r} opens after it")
+    return [*alerts, min(candidates, key=lambda item: (_alert_opened(item), _alert_name(item)))]
+
+
 def inputs(case: Path) -> list[Path]:
     """Every file `build` reads for the case in folder `case` besides the world's own modules: the case, the recorded
     data and patches it names, the plugin's settings, target row and senders, and Terraform's grant."""
     if not (case / "case.toml").is_file():
         return [case / "case.toml"]  # nothing else can be known without it, and `build` refuses it by name
     raw = _toml(case / "case.toml")
-    recorded = [
-        raw["alert"]["email"],
-        *(
-            raw["world"][key]
-            for key in ("alerts", "log_entries", "policy", "error_groups", "error_events")
-            if key in raw["world"]
-        ),
-        *raw["repository"].get("on_top", []),
-    ]
+    recorded = list(
+        dict.fromkeys(
+            [
+                raw["alert"]["email"],
+                *(
+                    raw["world"][key]
+                    for key in ("alerts", "log_entries", "policy", "error_groups", "error_events")
+                    if key in raw["world"]
+                ),
+                *(_recorded_alert_files() if raw["alert"].get("fired_again") else ()),
+                *raw["repository"].get("on_top", []),
+            ]
+        )
+    )
     settings = PLUGIN / "src" / "config" / "settings.toml"
     target = [PLUGIN / "src" / "graph" / "targets" / f"{_toml(settings)['target']}.toml"] if settings.is_file() else []
     return [
@@ -450,6 +540,7 @@ def build(case: Path, folder: Path, source: Path) -> World:
         raise ValueError(f"{case.name} must name the secrets {sorted(KINDS)}, one name each, not {dict(names)}")
     if ungranted := sorted(set(names.values()) - _granted()):
         raise ValueError(f"{case.name}: the job's account may not read {', '.join(ungranted)} ({GRANT.name})")
+    alerts = _with_later_alert(alerts, alert, project, case)
     job = f"plugin-run@{project}.iam.gserviceaccount.com"
     reader = f"{settings['reader_account']}@{project}.iam.gserviceaccount.com"
 
