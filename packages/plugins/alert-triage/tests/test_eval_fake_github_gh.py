@@ -346,6 +346,31 @@ def test_gh_auth_status_gets_the_front_page_and_the_scopes(world):
     assert [(line["call"], line["status"]) for line in world.logged()] == [("root", 200), ("root", 200)]
 
 
+def test_an_empty_query_is_refused_before_any_operation_is_picked(world):
+    """An empty document has no operation; `parse` refuses it, so the fake never indexes `operations[0]`."""
+    refused = world.ask("", {})
+
+    assert refused["errors"][0]["message"].startswith("Syntax Error: Unexpected") and "data" not in refused
+    assert world.logged()[-1]["refused"] == "PARSE"
+
+
+def test_an_edit_refused_whole_restores_a_row_that_never_had_edited_at(world):
+    """A document that edits a pull request and is then refused leaves the row exactly as it was: the verifier's
+    state holds no `edited_at` key, not a null one, and the title comes back."""
+    world.fake.open_pull(REPO, 1866, head=BASE, title="The second fake", author="davidbzyk")
+    edit = (
+        'mutation { updatePullRequest(input: {pullRequestId: "PR_eval1866", title: "Newer"})'
+        " { pullRequest { bodyHTML } } }"
+    )
+
+    refused = world.ask(edit, {})
+
+    assert (refused["data"], refused["errors"][0]["type"]) == (None, "UNHELD")
+    row = next(row for row in world.fake.state()["pulls"] if row["number"] == 1866)
+    assert row["title"] == "The second fake"
+    assert "edited_at" not in row
+
+
 def test_a_create_the_fake_cannot_answer_opens_nothing(world):
     """A create that selects a non-null field the world holds no value for is refused whole and opens nothing."""
     repository = world.replay("repository-info")["data"]["repository"]["id"]

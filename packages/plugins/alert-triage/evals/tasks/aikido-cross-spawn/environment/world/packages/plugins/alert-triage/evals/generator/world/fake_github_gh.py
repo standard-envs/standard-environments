@@ -490,9 +490,10 @@ class Gh:
             return "OPERATION", [{"message": f'No operation named "{name}"'}], None  # errors/unknown-operation.json
         if name is None and len(operations) > 1:
             return "OPERATION", [{"message": "An operation name is required"}], None  # errors/unnamed-of-several.json
-        # Review (bot, 2026-12-04), not changed: a document of fragments alone never gets here. Every fragment in it
-        # is unused, which `validate` refuses above (`Fragment 'F' is never used.`), so `operations` is not
-        # empty (`test_a_document_of_fragments_alone_is_refused_by_validation`).
+        # Review (bot, 2026-12-04; OpenCodeReview, 2026-12-05), not changed: a document of fragments alone never
+        # gets here (every fragment in it is unused, which `validate` refuses above), and an empty query is refused
+        # earlier still, by `parse` (`test_a_document_of_fragments_alone_is_refused_by_validation`,
+        # `test_an_empty_query_is_refused_before_any_operation_is_picked`), so `operations` is not empty.
         operation = named[0] if named else operations[0]
         coerced = self._variables(operation, variables or {})
         return (
@@ -1119,6 +1120,8 @@ class Gh:
         if found is None or found[0] not in self._owned():
             raise Refused("NOT_FOUND", f"Could not resolve to a node with the global id of '{thread_id}'")
         repo, number, thread = found
+        # Review (headless, 2026-12-05), not changed: every thread row is `add_thread`'s, which sets `resolved`,
+        # so the key is always there and the undo below cannot write a null into a row that lacked it.
         was = thread["resolved"]
         self._undo.append(lambda: thread.update(resolved=was))
         thread["resolved"] = True
@@ -1149,8 +1152,17 @@ class Gh:
             raise Refused("UNHELD", f"The eval world does not change `{other[0]}` on a pull request")
         key = self._pull_by_id(sent["pullRequestId"])
         row = self._pulls[key]
-        was = {field: row.get(field) for field in ("title", "body", "edited_at")}
-        self._undo.append(lambda: row.update(was))
+        fields = ("title", "body", "edited_at")
+        was = {field: row[field] for field in fields if field in row}
+        absent = tuple(field for field in fields if field not in row)
+
+        def restore() -> None:
+            """Put the row back exactly: a key it never had is dropped, the rest restored."""
+            for field in absent:
+                row.pop(field, None)
+            row.update(was)
+
+        self._undo.append(restore)
         changed = {field: sent[field] for field in ("title", "body") if sent.get(field) is not None}
         row.update(changed, edited_at=self._clock())
         self._said.update(repo=key[0], number=key[1], edited=sorted(changed))

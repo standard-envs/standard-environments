@@ -247,7 +247,9 @@ def main_dockerfile(b: dict[str, Any]) -> str:
 # nothing of the case. Trying a change to those steps means moving the pin to an image built from it.
 FROM {b["images"]["plugin_run"]}
 USER 0:0
-# inotify-tools at Debian's current version, as git is in the sidecar image: a pin leaves the archive at its next update.
+# Review (OpenCodeReview, 2026-12-05), not changed: inotify-tools, like the sidecar image's git, installs Debian's
+# current package rather than a snapshot pin, because a Debian pin names a version the archive drops at its next
+# update; the base image's tag is what stays fixed, and this image runs the eval's fake world, not a release.
 RUN apt-get update && apt-get install -y --no-install-recommends inotify-tools && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --uid {a["uid"]} --shell /bin/bash {a["user"]}
 COPY replay {drivers}

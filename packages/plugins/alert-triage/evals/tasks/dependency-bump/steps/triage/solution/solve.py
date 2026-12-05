@@ -60,7 +60,9 @@ def _log_filter(alert_text: str, start: datetime) -> str:
     # Review (gitar-bot, 2026-12-05), not changed: filtering Logging by `jsonPayload.message:<logger>` drops
     # Docker traceback continuation lines (only line 0 names the logger), breaking `merge_continuations`.
     if match := LOG_LINE.search(alert_text):
-        return f'logName:"{match.group(1)}"'
+        # The name is one quoted literal: escape the two characters a Logging value reads (the fake's reader too).
+        name = match.group(1).replace("\\", "\\\\").replace('"', '\\"')
+        return f'logName:"{name}"'
     return f'timestamp>="{rfc3339(start)}"'
 
 
