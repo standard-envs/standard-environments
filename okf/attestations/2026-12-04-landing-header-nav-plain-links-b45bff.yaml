@@ -1,0 +1,40 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/landing-header-nav-plain-links"
+  at: "2026-12-04T23:49:28.767049Z"
+  kind: reread
+  status: pass
+  method: "Reread the public-site paragraph (footer sentence, footer-style test paragraph) against landing/src/components/SiteFooter.astro (Blog, About, Contact, Security, Terms as plain links, blog only when a post is public), landing/src/components/Header.astro (nav links; Get early access is the one button), landing/tests/footer-style.test.mjs (header tests) and landing/tests/landing-build.test.mjs (its footerReach call runs over built footer links only). The rest of the note was not reread."
+  details: "Footer sentence: the footer is no longer the one exception to CLAUDE.md UI rule 1; the header nav links are a second plain-text exception, with Get early access the one button there. Header paragraph added: the table tests' header check, its .signIn divider exemption, and that no build check covers the header."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/landing-header-nav-plain-links"
+  at: "2026-12-04T23:49:30.623652Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because CLAUDE.md changed (UI rule 1 now names the public header nav links). Searched the note for 'UI rule', 'button' and 'text link': no matches. The rest of the note was not read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/landing-header-nav-plain-links"
+  at: "2026-12-04T23:49:33.585362Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because CLAUDE.md changed (UI rule 1 now names the public header nav links). Searched the note for 'UI rule', 'button' and 'text link': no matches. The rest of the note was not read."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/landing-header-nav-plain-links"
+  at: "2026-12-05T00:18:53.333339Z"
+  kind: reread
+  status: pass
+  method: "Reread the header paragraph of the footer-style note against landing/tests/footer-style.mjs (headerNavMarkup exempts the one /#access link and fails unless exactly one exists; buttonClassed; styleBlocks; dividerless) and landing/tests/footer-style.test.mjs (the four header tests), and against landing/src/components/Header.astro (its nav, the Get early access link to /#access). The rest of the note was not reread."
+  details: "Header paragraph: the call to action is exempt by its /#access destination, not its label; the guard fails unless exactly one such link exists; the component's own <style> block is read with the stylesheets."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/landing-header-nav-plain-links"
+  at: "2026-12-05T01:00:50.907914Z"
+  kind: reread
+  status: pass
+  method: "Reread the header paragraph of the footer-style note against landing/tests/footer-style.mjs (buttonClassed matches button as a whole class name in single or double quotes; headerNavMarkup exempts the one /#access link and fails unless exactly one exists) and landing/tests/footer-style.test.mjs (the fixture is Base.astro's page frame at its slot, inside div.page), and against landing/src/layouts/Base.astro and landing/src/components/Header.astro. The rest of the note was not reread."
+  details: "Header paragraph: button is matched as a whole class name in single or double quotes, so not-button and button-outline do not count; the style check's fixture is Base.astro's page frame with the header at its slot inside div.page."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/landing-header-nav-plain-links"
+  at: "2026-12-05T01:55:48.207433Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited header sentences of the footer-style paragraph against landing/tests/footer-style.mjs (buttonClassed, expressionEnd, headerNavLinks) and landing/tests/footer-style.test.mjs (the computed-class test and the header tests, where the fixture renders each aria-current={...} expression as aria-current=\"page\"). The footer and .signIn rules were not reread in this stamp."
+  details: "Header paragraph: a class or class:list value that is not only string literals counts as the button class, so computed class={classesFor(link)} and class:list={classMap} fail the header guard; the style-check fixture renders each aria-current expression as aria-current=\"page\", so .header nav a[aria-current=\"page\"] reaches every link. Earlier wording kept: button matches as a whole class name in single or double quotes, so not-button and button-outline do not count."

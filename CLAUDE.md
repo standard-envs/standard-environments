@@ -20,7 +20,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 
 ## UI
 
-1. Standalone actions and navigation controls look like buttons with visible button styling, and navigation keeps its `<a>` element (new tab, copy link) under that styling; a link inside a sentence, and the public site's footer (`landing/src/components/SiteFooter.astro`), stays a plain text link.
+1. Standalone actions and navigation controls look like buttons with visible button styling, and navigation keeps its `<a>` element (new tab, copy link) under that styling; a link inside a sentence, the public site's footer (`landing/src/components/SiteFooter.astro`) and the public site's header nav links (`landing/src/components/Header.astro`) stay plain text links, except the header's Get early access call to action, which is a button.
 2. Actions, status and notices each get their own color, so none of them blends into the text around it.
 3. No page a visitor or user sees carries a note, caption, caveat or comment about its figures unless the principal asked for that text.
 
