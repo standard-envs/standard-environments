@@ -4,7 +4,7 @@ import { useZeroDataset, useZeroDatasetFacets, useZeroDatasets, useZeroTaskDispl
 import { ZERO_PENDING } from "@/lib/zero-connection";
 
 import { useBenchmarkQuery } from "@/lib/benchmark-query";
-import { isQueryAccessRefused } from "@/lib/zero-revocation-gate";
+import { isQueryAccessRefused, isQueryScopeAccessRefused, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
 
@@ -522,6 +522,8 @@ export function useOwnTaskRows(
   limit: number,
   filters: { readonly provenance: TaskProvenance; readonly forked?: boolean },
 ) {
+  const queryClient = useQueryClient();
+  useObserveQueryRefusals();
   const { provenance, forked } = filters;
   return useQuery({
     queryKey: [
@@ -539,8 +541,11 @@ export function useOwnTaskRows(
         signal,
       ),
     staleTime: 30_000,
-    placeholderData: /** Retain previous page while loading unless the prior query was refused. */ (previous, previousQuery) =>
-      isQueryAccessRefused(previousQuery) ? undefined : previous,
+    placeholderData: /** Retain previous page while loading unless the prior query or scope was refused. */ (previous, previousQuery) =>
+      isQueryAccessRefused(previousQuery) ||
+      isQueryScopeAccessRefused(queryClient, { queryKey: ["tasks", devUserId, "rows"] })
+        ? undefined
+        : previous,
   });
 }
 
@@ -824,6 +829,7 @@ export function useDatasetLeaderboard(
   allCompleted = false,
 ) {
   const queryClient = useQueryClient();
+  useObserveQueryRefusals();
   const leaderboardKey = [...queryKeys.dataset(datasetId, devUserId), "leaderboard"];
   const completedKey = [...leaderboardKey, allCompleted ? "snapshot" : query];
   // Each dataset wake invalidates these reads through the shared query client (okf/architectures/live-events.md).
@@ -850,8 +856,10 @@ export function useDatasetLeaderboard(
     // Cancel test uses an `async` mock that yields while React renders `Cancel`, so removing
     // `!leaderboard.progressPlaceholder` already fails line 1076 (`1 failed | 63 skipped`).
     // Holding or releasing a round keeps the page shown until its own read answers.
-    placeholderData: /** Keep same progress page while loading unless the prior query was refused. */ (previous, previousQuery) =>
-      JSON.stringify(previousQuery?.queryKey.slice(0, -1)) === JSON.stringify(progressPage) && !isQueryAccessRefused(previousQuery)
+    placeholderData: /** Keep same progress page while loading unless the prior query or scope was refused. */ (previous, previousQuery) =>
+      JSON.stringify(previousQuery?.queryKey.slice(0, -1)) === JSON.stringify(progressPage) &&
+      !isQueryAccessRefused(previousQuery) &&
+      !isQueryScopeAccessRefused(queryClient, { queryKey: progressPage })
         ? previous
         : undefined,
     queryFn: async ({ signal }) => {

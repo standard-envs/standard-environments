@@ -2664,6 +2664,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
 - **Refused placeholders are suppressed.** `keepSameBoard` (`analyze-board.tsx`), the
   Analyze board's `kept` state, and the Analyze report placeholder lookup
   (`benchmark-analyze.tsx`) clear or suppress cached data on any `401`/`403`/`404`
-  refusal (persisted across subsequent `503` retries via `observeQueryCacheRefusals` and
-  `isQueryAccessRefused`) so refused boards or older pick reports never render across
-  source, calculation-time, or pick changes.
+  refusal (persisted across subsequent `503` retries via `observeQueryCacheRefusals`,
+  `isQueryAccessRefused`, and `isQueryScopeAccessRefused`, and checked on both the
+  status and REST queries before rendering) so refused boards or older pick reports
+  never render across source, calculation-time, retry, or pick changes.

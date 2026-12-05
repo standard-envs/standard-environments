@@ -20,9 +20,23 @@ interface PendingReset {
   readonly done: Promise<void>;
 }
 
+interface RefusedRecord {
+  readonly updateCount: number;
+  readonly errorUpdatedAt: number;
+  readonly seq: number;
+}
+
+interface SuccessRecord {
+  readonly updateCount: number;
+  readonly dataUpdatedAt: number;
+  readonly seq: number;
+}
+
+let cacheEventSequence = 0;
 const clearedRevocationByClient = new WeakMap<QueryClient, Map<string, number>>();
 const pendingResetByClient = new WeakMap<QueryClient, Map<string, PendingReset>>();
-const refusedUpdateByQuery = new WeakMap<object, number>();
+const refusedByQuery = new WeakMap<object, RefusedRecord>();
+const successByQuery = new WeakMap<object, SuccessRecord>();
 const refusalObserverByClient = new WeakMap<QueryClient, { count: number; unsubscribe: () => void }>();
 
 /** Return the newest revocation timestamp already cleared for `(client, keyHash)`. */
@@ -45,17 +59,55 @@ function recordClearedRevocation(client: QueryClient, keyHash: string, revokedAt
 
 /** Return the `dataUpdateCount` refused by a 401/403/404 on *cachedQuery*, if any. */
 function getRefusedUpdateCount(cachedQuery: object | undefined): number | undefined {
-  return cachedQuery ? refusedUpdateByQuery.get(cachedQuery) : undefined;
+  return cachedQuery ? refusedByQuery.get(cachedQuery)?.updateCount : undefined;
 }
 
-/** Persist a refused `dataUpdateCount` on *cachedQuery* so remounts stay closed while GC clears it. */
-function recordRefusedUpdateCount(cachedQuery: object, updateCount: number): void {
-  refusedUpdateByQuery.set(cachedQuery, updateCount);
+/** Persist a refused `dataUpdateCount` on *cachedQuery* with a monotonic sequence for scope checks. */
+function recordRefusedUpdateCount(
+  cachedQuery: object,
+  updateCount: number,
+  errorUpdatedAt = 0,
+): void {
+  const previous = refusedByQuery.get(cachedQuery);
+  if (
+    previous &&
+    previous.updateCount === updateCount &&
+    previous.errorUpdatedAt === errorUpdatedAt
+  ) {
+    return;
+  }
+  refusedByQuery.set(cachedQuery, {
+    updateCount,
+    errorUpdatedAt,
+    seq: ++cacheEventSequence,
+  });
+}
+
+/** Record an authorized success on *cachedQuery* so later scope checks know access recovered. */
+function recordSuccessUpdate(
+  cachedQuery: object,
+  updateCount: number,
+  dataUpdatedAt: number,
+): void {
+  if (updateCount <= 0) return;
+  const previous = successByQuery.get(cachedQuery);
+  if (
+    previous &&
+    previous.updateCount === updateCount &&
+    previous.dataUpdatedAt === dataUpdatedAt
+  ) {
+    return;
+  }
+  successByQuery.set(cachedQuery, {
+    updateCount,
+    dataUpdatedAt,
+    seq: ++cacheEventSequence,
+  });
 }
 
 /** Clear any persisted refusal on *cachedQuery* once newer authorized data succeeds. */
 function clearRefusedUpdateCount(cachedQuery: object): void {
-  refusedUpdateByQuery.delete(cachedQuery);
+  refusedByQuery.delete(cachedQuery);
 }
 
 /** Subscribe *client*'s QueryCache so any query's 401/403/404 refusal persists across later 503 retries. */
@@ -64,13 +116,15 @@ export function observeQueryCacheRefusals(client: QueryClient): () => void {
   if (!entry) {
     const unsubscribe = client.getQueryCache().subscribe(/** Track per-Query access refusals on cache updates. */ (event) => {
       if (event.type !== "updated") return;
-      if (accessFailure(event.query.state.error)) {
-        recordRefusedUpdateCount(event.query, event.query.state.dataUpdateCount);
+      const { error, status, dataUpdateCount, errorUpdatedAt, dataUpdatedAt } = event.query.state;
+      if (accessFailure(error)) {
+        recordRefusedUpdateCount(event.query, dataUpdateCount, errorUpdatedAt);
         return;
       }
-      if (event.query.state.status === "success") {
+      if (status === "success") {
+        recordSuccessUpdate(event.query, dataUpdateCount, dataUpdatedAt);
         const recorded = getRefusedUpdateCount(event.query);
-        if (recorded !== undefined && event.query.state.dataUpdateCount > recorded) {
+        if (recorded !== undefined && dataUpdateCount > recorded) {
           clearRefusedUpdateCount(event.query);
         }
       }
@@ -119,6 +173,55 @@ export function isQueryAccessRefused(
   }
   const recorded = getRefusedUpdateCount(cachedQuery);
   return recorded !== undefined && cachedQuery.state.dataUpdateCount <= recorded;
+}
+
+/** Return true when any query in *scope* was access-refused more recently than the scope's latest success. */
+export function isQueryScopeAccessRefused(
+  client: QueryClient,
+  scope:
+    | { readonly queryKey: QueryKey; readonly predicate?: undefined }
+    | { readonly queryKey?: undefined; readonly predicate: (queryKey: readonly unknown[]) => boolean },
+): boolean {
+  const queries = scope.queryKey
+    ? client.getQueryCache().findAll({ queryKey: scope.queryKey })
+    : client.getQueryCache().findAll({
+        predicate: /** Match queries belonging to the refusal scope. */ (query) =>
+          scope.predicate(query.queryKey),
+      });
+  let latestRefusalSeq = 0;
+  let latestSuccessSeq = 0;
+  let latestUnobservedRefusalAt = 0;
+  let latestUnobservedSuccessAt = 0;
+  let hasUnobservedRefusal = false;
+  for (const query of queries) {
+    const recSuccess = successByQuery.get(query);
+    if (recSuccess && recSuccess.seq > latestSuccessSeq) {
+      latestSuccessSeq = recSuccess.seq;
+    }
+    if (
+      query.state.status === "success" &&
+      query.state.dataUpdateCount > 0 &&
+      query.state.dataUpdatedAt > latestUnobservedSuccessAt
+    ) {
+      latestUnobservedSuccessAt = query.state.dataUpdatedAt;
+    }
+    if (!isQueryAccessRefused(query)) continue;
+    const recRefusal = refusedByQuery.get(query);
+    if (recRefusal) {
+      if (recRefusal.seq > latestRefusalSeq) {
+        latestRefusalSeq = recRefusal.seq;
+      }
+    } else {
+      hasUnobservedRefusal = true;
+      if (query.state.errorUpdatedAt > latestUnobservedRefusalAt) {
+        latestUnobservedRefusalAt = query.state.errorUpdatedAt;
+      }
+    }
+  }
+  if (latestRefusalSeq > 0 && latestRefusalSeq > latestSuccessSeq) {
+    return true;
+  }
+  return hasUnobservedRefusal && latestUnobservedRefusalAt >= latestUnobservedSuccessAt;
 }
 
 /** Optional wider cache scope cleared together on revocation (e.g. every offset of a paginated benchmark). */
@@ -174,12 +277,21 @@ function clearRevokedQuery(
       }
     });
   // Superseded callers wait for the latest boundary's `done` without creating a cycle in `settled`.
-  const done: Promise<void> = settled.then(/** Follow any superseding sweep so superseded callers also wake up. */ () => {
-    const latest = pending?.get(scopeHash);
-    if (latest && latest.settled !== settled) {
-      return latest.done;
-    }
-  });
+  const done: Promise<void> = settled.then(
+    /** Follow any superseding sweep so superseded callers also wake up. */ () => {
+      const latest = pending?.get(scopeHash);
+      if (latest && latest.settled !== settled) {
+        return latest.done;
+      }
+    },
+    /** Join a superseding sweep on rejection; propagate only if this boundary is still latest. */ (error: unknown) => {
+      const latest = pending?.get(scopeHash);
+      if (latest && latest.settled !== settled) {
+        return latest.done;
+      }
+      throw error;
+    },
+  );
   pending.set(scopeHash, { revokedAt, settled, done });
   return done;
 }
@@ -223,11 +335,11 @@ export function useZeroRevocationReset(
           scopeMatch(item.queryKey)
       : /** Match this exact REST query key. */ (item: { readonly queryHash: string }) =>
           item.queryHash === keyHash;
-    void clearRevokedQuery(queryClient, scopeHash, effectiveRevokedAt, matches).then(
-      /** Re-render once the revocation cache reset completes. */ () => {
+    void clearRevokedQuery(queryClient, scopeHash, effectiveRevokedAt, matches)
+      .catch(/** Swallow a failed sweep; a later boundary or remount retries it. */ () => {})
+      .then(/** Re-render once the revocation cache reset settles. */ () => {
         if (active) setResetTick(/** Advance tick after clearing pre-revocation cache. */ (tick) => tick + 1);
-      },
-    );
+      });
     return /** Ignore completion if unmounted or if the revocation boundary moved. */ () => {
       active = false;
     };
@@ -271,7 +383,7 @@ export function useZeroRevocationGate({
   useEffect(/** Persist access refusals on the Query instance so remounts stay closed while GC drops them. */ () => {
     if (resetting || !cachedQuery) return;
     if (activeAccessRefusal) {
-      recordRefusedUpdateCount(cachedQuery, dataUpdateCount);
+      recordRefusedUpdateCount(cachedQuery, dataUpdateCount, cachedQuery.state.errorUpdatedAt);
     } else if (recordedRefusal !== undefined && dataUpdateCount > recordedRefusal) {
       clearRefusedUpdateCount(cachedQuery);
     }

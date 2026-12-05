@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
 
@@ -8,6 +8,7 @@ import { AnalyzeButton } from "@/components/analyze-control";
 import { analyzeBoardKey, boardSourceKey, fetchBoardNewTrials, type BoardSource } from "@/data/analyze-board";
 import { issuesQuery, type ImprovementIssue } from "@/data/improvement-issues";
 import type { BenchmarkSource } from "@/data/run-groups-client";
+import { useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 
 import { failedBy, fmt, say, type Model } from "./board-model";
 
@@ -89,6 +90,8 @@ function LaunchNew({ jobIds, trialIds }: { jobIds: readonly string[]; trialIds: 
 export function WorthAnalyzing({ model, board, source, computedAt, userId }: {
   model: Model; board: BoardSource; source: BenchmarkSource; computedAt: string; userId: string;
 }) {
+  const queryClient = useQueryClient();
+  useObserveQueryRefusals();
   const read = useQuery({
     queryKey: [...analyzeBoardKey(userId, board.id), ...boardSourceKey(board), "new-trials", computedAt],
     queryFn: ({ signal }) => fetchBoardNewTrials(board, signal),
@@ -97,7 +100,7 @@ export function WorthAnalyzing({ model, board, source, computedAt, userId }: {
   });
   const trials = read.data?.trial_ids ?? [];
   // A stored board reaches people a private report does not, so issues come from the reader's own read.
-  const issues = useQuery({ ...issuesQuery(userId, source, ""), enabled: trials.length > 0 });
+  const issues = useQuery({ ...issuesQuery(userId, source, "", queryClient), enabled: trials.length > 0 });
   if (read.isError) return <p className="text-sm text-muted">Could not read what is new.</p>;
   if (!read.data || !trials.length) return null;
   const covered = new Set(model.ids.flatMap((id) => model.cfg[id].trial_ids ?? []));

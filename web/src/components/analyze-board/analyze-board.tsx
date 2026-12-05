@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { analyzeBoardKey, boardFromParts, boardSourceKey, documentParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, isBuilt, isHeldForRun, isMarked, type BoardConfiguration, type BoardJudge, type BoardSource } from "@/data/analyze-board";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
@@ -12,7 +12,7 @@ import { PALETTE, readTheme, type Theme } from "./board-theme";
 import { ChartKey, chip } from "./board-ui";
 import { EChart, type ChartHub } from "./echart";
 import { useZeroBoardParts, useZeroReadClient } from "@/lib/zero-reads";
-import { isQueryAccessRefused, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
+import { isQueryAccessRefused, isQueryScopeAccessRefused, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 
 /** The current theme's chart colours, re-read when the app switches theme. */
 function useTheme(): Theme | null {
@@ -158,23 +158,37 @@ const refusal = (error: unknown) => [401, 403, 404].includes(failedStatus(error)
 
 /** The key every read of one board starts with. */
 const boardKey = (userId: string, source: BoardSource) => [...analyzeBoardKey(userId, source.id), ...boardSourceKey(source)];
-/** Keep the same board's previous read drawn while a newer one arrives, unless it was access-refused. */
-const keepSameBoard = (board: readonly unknown[]) => <T,>(
+/** Return true when *candidate* belongs to *board*'s status or REST query prefix. */
+const matchesBoardKey = (board: readonly unknown[], candidate: readonly unknown[], isStatus: boolean) =>
+  candidate.slice(0, board.length).every(/** Match board prefix segment. */ (part, i) => part === board[i]) &&
+  candidate.includes("status") === isStatus;
+/** Keep the same board's previous read drawn while a newer one arrives, unless it or its scope was refused. */
+const keepSameBoard = (queryClient: QueryClient, board: readonly unknown[], isStatus: boolean) => <T,>(
   previous: T | undefined,
   query?: {
     readonly queryKey: readonly unknown[];
     readonly state: { readonly status: string; readonly error: unknown; readonly dataUpdateCount: number };
   },
 ) =>
-  query?.queryKey.slice(0, board.length).every(/** Match board prefix segment. */ (part, i) => part === board[i]) &&
-  !isQueryAccessRefused(query)
+  query &&
+  matchesBoardKey(board, query.queryKey, isStatus) &&
+  !isQueryAccessRefused(query) &&
+  !isQueryScopeAccessRefused(queryClient, {
+    predicate: /** Match cached queries for this board read type. */ (candidate) =>
+      matchesBoardKey(board, candidate, isStatus),
+  })
     ? previous
     : undefined;
 /** Retry a board read once on a server error; a refusal (no board stored yet, no access) reads the same again. */
 const boardRetry = (count: number, error: Error) => (failedStatus(error) ?? 500) >= 500 && count < 1;
 
+/** Build the status query key for one board snapshot. */
+const boardStatusKey = (board: readonly unknown[], revision?: number, scores?: { scores_updating?: boolean; scores_stale?: boolean }) =>
+  [...board, revision ?? null, "status", scores?.scores_updating ?? null, scores?.scores_stale ?? null] as const;
+
 /** One board's status read; Analyze reads it before drawing a model setup's board, under the board's own key. */
 export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revision?: number, scores?: { scores_updating?: boolean; scores_stale?: boolean }, enabled = true) {
+  const queryClient = useQueryClient();
   useObserveQueryRefusals();
   const board = boardKey(userId, source);
   // The status is read again when the replica shows a part or the mark change, never on a timer; the
@@ -182,9 +196,9 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
   // Review finding (a viewer Zero does not serve never sees a rebuild land) is the no-polling design
   // (Code rule 10): that viewer's label says to reload, and a read starts the rebuild.
   return useQuery({
-    queryKey: [...board, revision ?? null, "status", scores?.scores_updating ?? null, scores?.scores_stale ?? null],
+    queryKey: boardStatusKey(board, revision, scores),
     queryFn: ({ signal }) => fetchAnalyzeBoardStatus(source, signal),
-    placeholderData: keepSameBoard(board),
+    placeholderData: keepSameBoard(queryClient, board, true),
     retry: boardRetry,
     enabled,
   });
@@ -204,8 +218,10 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   /** What the page shows over the lineup, drawn from the board this read holds. */
   attention?: (model: Model, computedAt: string) => ReactNode;
 }) {
+  const queryClient = useQueryClient();
   const board = boardKey(userId, source);
-  const sameBoard = keepSameBoard(board);
+  const statusKey = boardStatusKey(board, revision, scores);
+  const sameBoard = keepSameBoard(queryClient, board, false);
   const status = useAnalyzeBoardStatus(source, userId, revision, scores);
   const ids = status.data;
   const replica = useZeroReadClient();
@@ -237,8 +253,9 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const restAnswers = (read: typeof parts) => read === undefined || (typeof read === "object" && !Array.isArray(read));
   // A replica that will answer is waited for, however large the board (no fixed delay).
   const viaRest = !!ids && !ids.building && !live && (!ids.replicated || restAnswers(parts) || (!!ids.judge_board_id && restAnswers(judgeParts)));
+  const restKey = [...board, revision ?? null, ids?.computed_at ?? null] as const;
   const rest = useQuery({
-    queryKey: [...board, revision ?? null, ids?.computed_at ?? null],
+    queryKey: restKey,
     queryFn: ({ signal }) => fetchAnalyzeBoard(source, signal),
     enabled: viaRest,
     placeholderData: sameBoard,
@@ -248,7 +265,10 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   // moves its parts, which would otherwise swap every card for a placeholder and reset the scroll.
   const [kept, setKept] = useState<{ key: string; read: NonNullable<typeof rest.data> }>();
   const keptKey = JSON.stringify(board);
-  const boardRefused = refusal(status.error) || refusal(rest.error);
+  const queryCache = queryClient.getQueryCache();
+  const statusRefused = isQueryAccessRefused(queryCache.find({ queryKey: statusKey, exact: true }));
+  const restRefused = isQueryAccessRefused(queryCache.find({ queryKey: restKey, exact: true }));
+  const boardRefused = refusal(status.error) || refusal(rest.error) || statusRefused || restRefused;
   const fresh = boardRefused ? undefined : (live ?? rest.data);
   if (boardRefused && kept !== undefined) setKept(undefined);
   else if (fresh && (kept?.read !== fresh || kept.key !== keptKey)) setKept({ key: keptKey, read: fresh });

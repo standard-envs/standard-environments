@@ -12,6 +12,7 @@ import * as issuesApi from "@/data/improvement-issues";
 import { analyzeReportKey } from "@/lib/comparison-query-keys";
 import {
   isQueryAccessRefused,
+  isQueryScopeAccessRefused,
   observeQueryCacheRefusals,
   useZeroRevocationReset,
 } from "@/lib/zero-revocation-gate";
@@ -78,38 +79,129 @@ it("wakes both sibling hooks when a newer revocation boundary supersedes an olde
     },
   );
 
-  /** Render both sibling hooks sharing the same reset scope with different revocation timestamps. */
-  function Probe({ secondRevokedAt }: { readonly secondRevokedAt: number | undefined }) {
+  /** Render Hook X in its own child so Hook Y's updates cannot re-render it. */
+  function HookX() {
     const resettingX = useZeroRevocationReset(["shared-scope", "p1"], 1000, scope);
+    return <span data-testid="reset-x">{`x:${resettingX}`}</span>;
+  }
+
+  /** Render Hook Y in its own child with an optional newer revocation boundary. */
+  function HookY({ secondRevokedAt }: { readonly secondRevokedAt: number | undefined }) {
     const resettingY = useZeroRevocationReset(["shared-scope", "p2"], secondRevokedAt, scope);
-    return <span data-testid="reset">{`x:${resettingX}|y:${resettingY}`}</span>;
+    return <span data-testid="reset-y">{`y:${resettingY}`}</span>;
   }
 
   const { rerender } = render(
     <QueryClientProvider client={client}>
-      <Probe secondRevokedAt={undefined} />
+      <HookX />
+      <HookY secondRevokedAt={undefined} />
     </QueryClientProvider>,
   );
   await waitFor(/** Wait for Hook X's sweep 1000 to start. */ () => expect(cancelCalls).toBe(1));
-  expect(screen.getByTestId("reset")).toHaveTextContent("x:true|y:false");
+  expect(screen.getByTestId("reset-x")).toHaveTextContent("x:true");
+  expect(screen.getByTestId("reset-y")).toHaveTextContent("y:false");
 
   // Hook Y enters with a newer revocation boundary 2000 while sweep 1000 is still in flight.
   rerender(
     <QueryClientProvider client={client}>
-      <Probe secondRevokedAt={2000} />
+      <HookX />
+      <HookY secondRevokedAt={2000} />
     </QueryClientProvider>,
   );
-  expect(screen.getByTestId("reset")).toHaveTextContent("x:true|y:true");
+  expect(screen.getByTestId("reset-x")).toHaveTextContent("x:true");
+  expect(screen.getByTestId("reset-y")).toHaveTextContent("y:true");
 
-  // Sweep 1000's cancel completes while sweep 2000 is still running; neither should clear prematurely.
+  // Sweep 1000's cancel completes while sweep 2000 is still running; neither child should clear prematurely.
   releaseFirstCancel();
   await waitFor(/** Wait for sweep 2000 to enter its own cancelQueries. */ () => expect(cancelCalls).toBe(2));
-  expect(screen.getByTestId("reset")).toHaveTextContent("x:true|y:true");
+  expect(screen.getByTestId("reset-x")).toHaveTextContent("x:true");
+  expect(screen.getByTestId("reset-y")).toHaveTextContent("y:true");
 
-  // Once sweep 2000 finishes, BOTH Hook X and Hook Y must settle to resetting=false.
+  // Once sweep 2000 finishes, BOTH HookX and HookY must independently re-render to resetting=false.
   releaseSecondCancel();
-  await waitFor(/** Confirm both sibling hooks exit resetting together. */ () =>
-    expect(screen.getByTestId("reset")).toHaveTextContent("x:false|y:false"),
+  await waitFor(/** Confirm both independent child hooks exit resetting. */ () => {
+    expect(screen.getByTestId("reset-x")).toHaveTextContent("x:false");
+    expect(screen.getByTestId("reset-y")).toHaveTextContent("y:false");
+  });
+});
+
+it("joins a superseding sweep when an older sweep rejects and handles latest-sweep rejection cleanly", /** Rejected superseded sweep wakes Hook X via the newer sweep; rejected latest sweep stays closed without unhandled rejections. */ async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const scope = {
+    scopeKey: ["reject-scope", "alice", "bench-1"] as const,
+    match: /** Match every key under the rejection-test scope. */ (key: readonly unknown[]) =>
+      key[0] === "reject-scope",
+  };
+  let rejectFirstCancel!: (err: Error) => void;
+  const originalCancel = client.cancelQueries.bind(client);
+  let cancelCalls = 0;
+  vi.spyOn(client, "cancelQueries").mockImplementation(
+    /** Reject sweep 1000 once superseded so Hook X must join sweep 2000. */
+    (filters, options) => {
+      cancelCalls += 1;
+      if (cancelCalls === 1) {
+        return new Promise<void>((_resolve, reject) => {
+          rejectFirstCancel = reject;
+        });
+      }
+      return originalCancel(filters, options);
+    },
+  );
+
+  /** Render Hook X in its own child so only its own promise completion can re-render it. */
+  function HookX() {
+    const resettingX = useZeroRevocationReset(["reject-scope", "p1"], 1000, scope);
+    return <span data-testid="rej-x">{`x:${resettingX}`}</span>;
+  }
+
+  /** Render Hook Y with an optional superseding boundary. */
+  function HookY({ secondRevokedAt }: { readonly secondRevokedAt: number | undefined }) {
+    const resettingY = useZeroRevocationReset(["reject-scope", "p2"], secondRevokedAt, scope);
+    return <span data-testid="rej-y">{`y:${resettingY}`}</span>;
+  }
+
+  const { rerender } = render(
+    <QueryClientProvider client={client}>
+      <HookX />
+      <HookY secondRevokedAt={undefined} />
+    </QueryClientProvider>,
+  );
+  await waitFor(/** Wait for sweep 1000 to start. */ () => expect(cancelCalls).toBe(1));
+
+  // Supersede with 2000 while 1000 is still in flight, then reject sweep 1000.
+  rerender(
+    <QueryClientProvider client={client}>
+      <HookX />
+      <HookY secondRevokedAt={2000} />
+    </QueryClientProvider>,
+  );
+  rejectFirstCancel(new Error("cancel failed"));
+
+  // Hook X must follow sweep 2000's completion and settle to resetting=false without throwing.
+  await waitFor(/** Confirm both children settle once superseding sweep 2000 completes. */ () => {
+    expect(screen.getByTestId("rej-x")).toHaveTextContent("x:false");
+    expect(screen.getByTestId("rej-y")).toHaveTextContent("y:false");
+  });
+
+  // A latest-boundary sweep that rejects stays safely closed without an unhandled rejection.
+  const latestScope = {
+    scopeKey: ["reject-latest", "alice", "bench-1"] as const,
+    match: /** Match keys under the latest-rejection scope. */ (key: readonly unknown[]) =>
+      key[0] === "reject-latest",
+  };
+  vi.spyOn(client, "cancelQueries").mockRejectedValueOnce(new Error("latest cancel failed"));
+  /** Render a single hook whose latest sweep rejects. */
+  function LatestHook() {
+    const resetting = useZeroRevocationReset(["reject-latest", "p1"], 3000, latestScope);
+    return <span data-testid="rej-latest">{`latest:${resetting}`}</span>;
+  }
+  render(
+    <QueryClientProvider client={client}>
+      <LatestHook />
+    </QueryClientProvider>,
+  );
+  await waitFor(/** Wait for the rejected latest sweep to settle while staying closed. */ () =>
+    expect(screen.getByTestId("rej-latest")).toHaveTextContent("latest:true"),
   );
 });
 
@@ -143,7 +235,7 @@ it("persists 403 refusals across 503 retries for improvementIssuesQuery via obse
 
   /** Render improvement issues query state for a given reports key. */
   function Probe({ reports }: { readonly reports: string }) {
-    const q = useQuery(issuesApi.issuesQuery("alice", source, reports));
+    const q = useQuery(issuesApi.issuesQuery("alice", source, reports, client));
     return <span data-testid="issues">{`placeholder:${q.isPlaceholderData}|count:${q.data?.length ?? 0}`}</span>;
   }
 
@@ -249,6 +341,64 @@ it("clears kept board state on 403 so a later computed_at change never redraws a
   expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
 });
 
+it("keeps AnalyzeBoard hidden after 403 even when a subsequent 503 replaces the current error", /** Persisted QueryCache refusal prevents a 503 retry from redrawing a refused board. */ async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0, staleTime: 30_000 } } });
+  const source: analyzeBoardApi.BoardSource = { kind: "dataset", id: "ds-2", groupId: "g-1", partitionId: "" };
+  type BoardRead = Awaited<ReturnType<typeof analyzeBoardApi.fetchAnalyzeBoard>>;
+  type BoardStatus = Awaited<ReturnType<typeof analyzeBoardApi.fetchAnalyzeBoardStatus>>;
+  const boardRead: BoardRead = {
+    board_id: "b-2",
+    judge_board_id: null,
+    computed_at: "2026-12-01T00:00:00Z",
+    scores_updating: false,
+    scores_stale: false,
+    board: storedBoard as unknown as BoardRead["board"],
+    judge: null,
+  };
+  const statusSnapshot: BoardStatus = {
+    board_id: "b-2",
+    judge_board_id: null,
+    computed_at: "2026-12-01T00:00:00Z",
+    scores_updating: false,
+    scores_stale: false,
+    regrades: { regraded: 0, graded: 0 },
+    replicated: false,
+    building: false,
+  };
+  vi.spyOn(analyzeBoardApi, "fetchAnalyzeBoardStatus").mockResolvedValue(statusSnapshot);
+  const boardSpy = vi
+    .spyOn(analyzeBoardApi, "fetchAnalyzeBoard")
+    .mockResolvedValueOnce(boardRead)
+    .mockRejectedValueOnce(new datasetApi.DatasetRequestError("Forbidden", 403))
+    .mockRejectedValueOnce(new datasetApi.DatasetRequestError("Unavailable", 503))
+    .mockRejectedValueOnce(new datasetApi.DatasetRequestError("Unavailable", 503));
+
+  render(
+    <QueryClientProvider client={client}>
+      <AnalyzeBoard
+        source={source}
+        userId="alice"
+        selected={[`row:${storedBoard.configurations[0].id}`]}
+        select={/** No-op selection callback. */ () => {}}
+        limit={10}
+      />
+    </QueryClientProvider>,
+  );
+
+  await waitFor(/** Confirm initial board rendered. */ () =>
+    expect(screen.getByRole("heading", { name: "Outcome and quality" })).toBeTruthy(),
+  );
+
+  // Refetch hits 403 then 503 (boardRetry retries 503 once): board must stay hidden, never redrawn.
+  await client.refetchQueries({ predicate: /** Match board read query. */ (q) => q.queryKey.at(-1) === "2026-12-01T00:00:00Z" });
+  await waitFor(/** Confirm 403 hid the board. */ () =>
+    expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull(),
+  );
+  await client.refetchQueries({ predicate: /** Match board read query for 503 retry. */ (q) => q.queryKey.at(-1) === "2026-12-01T00:00:00Z" });
+  await waitFor(/** Confirm 503 retry completed. */ () => expect(boardSpy.mock.calls.length).toBeGreaterThanOrEqual(3));
+  expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
+});
+
 it("suppresses all older cached Analyze reports when any matching report entry for the run was refused", /** Picking C after Pick B was 403-refused returns undefined instead of falling back to Pick A. */ () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const stop = observeQueryCacheRefusals(client);
@@ -263,6 +413,7 @@ it("suppresses all older cached Analyze reports when any matching report entry f
     queryB.setState({ status: "error", error: new CustomBenchmarkRequestError("Unavailable", 503) });
 
     const prefix = analyzeReportKey("alice", "run-1", "ws", { trialIds: "t1", freshAfter: 0, comparisonScope: "s" });
+    expect(isQueryScopeAccessRefused(client, { queryKey: prefix })).toBe(true);
     const entries = client.getQueryCache().findAll({ queryKey: prefix });
     expect(entries).toHaveLength(2);
     expect(entries.some(/** Detect refusal across any pick entry. */ (entry) => isQueryAccessRefused(entry))).toBe(true);
@@ -333,4 +484,72 @@ it("suppresses refused previousQuery rows in useOwnTaskRows and useDatasetLeader
   });
   expect(screen.getByTestId("own")).toHaveTextContent("placeholder:false|count:0");
   expect(screen.getByTestId("lb")).toHaveTextContent("placeholder:false|hasRound:no");
+});
+
+it("suppresses Page A placeholder when uncached Page B is 403-refused before moving to Page C, then recovers after Page C succeeds", /** Scope refusal check stops Page A from leaking through Page B (403) onto Page C and restores placeholder behavior after a newer 200. */ async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  const rowA = { id: "t-a", org: "acme", name: "own-a", title: "Own A", domain: null, category: null, difficulty: null, state: "accepted" as const, version: 1, digest: "da", tags: [], appSlugs: [], createdAt: "2026-12-01T00:00:00Z", provenance: "contributed" as const, visibility: "private" as const, isFork: false, sourceBenchmark: null, forkOrigin: null };
+  const rowC = { ...rowA, id: "t-c", name: "own-c", title: "Own C" };
+  type OwnTaskPage = Awaited<ReturnType<typeof datasetApi.fetchOwnTaskPage>>;
+  let resolvePageC!: (page: OwnTaskPage) => void;
+  const ownSpy = vi
+    .spyOn(datasetApi, "fetchOwnTaskPage")
+    .mockResolvedValueOnce({ items: [rowA], total: 4, limit: 1, offset: 0 })
+    .mockRejectedValueOnce(new datasetApi.DatasetRequestError("Forbidden", 403))
+    .mockImplementationOnce(/** Hold Page C open so we can verify Page A is NOT shown as placeholder, then resolve 200. */ () =>
+      new Promise<OwnTaskPage>((resolve) => {
+        resolvePageC = resolve;
+      }),
+    )
+    .mockImplementationOnce(/** Hold Page D open so we can verify Page C IS kept as placeholder after recovery. */ () => new Promise(() => {}));
+
+  /** Render own-task rows for a given page offset. */
+  function Probe({ offset }: { readonly offset: number }) {
+    const own = useOwnTaskRows("alice", offset, 1, { provenance: "contributed" });
+    return <span data-testid="page">{`placeholder:${own.isPlaceholderData}|first:${own.data?.items[0]?.id ?? "none"}`}</span>;
+  }
+
+  const { rerender } = render(
+    <QueryClientProvider client={client}>
+      <Probe offset={0} />
+    </QueryClientProvider>,
+  );
+  await waitFor(/** Confirm Page A loaded. */ () =>
+    expect(screen.getByTestId("page")).toHaveTextContent("placeholder:false|first:t-a"),
+  );
+
+  // Page B has never been cached and fails with 403.
+  rerender(
+    <QueryClientProvider client={client}>
+      <Probe offset={1} />
+    </QueryClientProvider>,
+  );
+  await waitFor(/** Confirm Page B's 403 settled and dropped Page A placeholder. */ () => {
+    expect(ownSpy).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("page")).toHaveTextContent("placeholder:false|first:none");
+  });
+
+  // Moving to Page C must NOT fall back to Page A even though TanStack's previousQuery is Page A.
+  rerender(
+    <QueryClientProvider client={client}>
+      <Probe offset={2} />
+    </QueryClientProvider>,
+  );
+  await waitFor(/** Confirm Page C started fetching. */ () => expect(ownSpy).toHaveBeenCalledTimes(3));
+  expect(screen.getByTestId("page")).toHaveTextContent("placeholder:false|first:none");
+
+  // Once Page C succeeds with 200, moving to Page D restores normal placeholderData from Page C.
+  resolvePageC({ items: [rowC], total: 4, limit: 1, offset: 2 });
+  await waitFor(/** Confirm Page C rendered authorized data. */ () =>
+    expect(screen.getByTestId("page")).toHaveTextContent("placeholder:false|first:t-c"),
+  );
+  rerender(
+    <QueryClientProvider client={client}>
+      <Probe offset={3} />
+    </QueryClientProvider>,
+  );
+  await waitFor(/** Confirm Page D started fetching and retains Page C as placeholder. */ () => {
+    expect(ownSpy).toHaveBeenCalledTimes(4);
+    expect(screen.getByTestId("page")).toHaveTextContent("placeholder:true|first:t-c");
+  });
 });
