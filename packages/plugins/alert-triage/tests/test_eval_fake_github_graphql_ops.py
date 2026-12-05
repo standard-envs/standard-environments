@@ -508,6 +508,8 @@ class _ThreeFiles(_StubGit):
         pytest.param(b64encode(b"cursor:" + b"9" * 4301).decode(), [], id="the-fakes-own-too-long-for-int"),
         pytest.param(b64encode(b"cursor:" + b"0" * 4300 + b"1").decode(), ["b.md", "c.md"], id="the-fakes-own-zeros"),
         pytest.param(b64encode(b"cursor:1").decode().rstrip("="), ["b.md", "c.md"], id="the-fakes-own-unpadded"),
+        pytest.param(b64encode(b"+1").decode(), ["b.md", "c.md"], id="one-plus-sign-before-the-number"),
+        pytest.param(b64encode(b"++1+").decode(), ["a.md", "b.md", "c.md"], id="two-plus-signs-read-0"),
     ],
 )
 def test_a_cursor_on_files_reads_the_number_its_base64_starts_with_as_cli_cli_12000s_files_did(
@@ -1150,6 +1152,10 @@ COMMENT_THEN = (
     + " }"
 )
 GO_FALSE_UNLESS_SENT = COMMENT_THEN.replace("$go: Boolean!", "$go: Boolean! = false") % "@include(if: $go)"
+GO_NEVER_DECLARED = f"mutation {{ {MERGE_ONE % '@include(if: $go)'} }}"
+TWO_WITH_GO = TWO_OPERATIONS.replace("mutation Merge", "mutation Merge($go: Boolean!)").replace(
+    "{ clientMutationId }", "@include(if: $go) { clientMutationId }"
+)
 
 
 @pytest.mark.parametrize(
@@ -1172,13 +1178,17 @@ GO_FALSE_UNLESS_SENT = COMMENT_THEN.replace("$go: Boolean!", "$go: Boolean! = fa
         pytest.param(
             GO_FALSE_UNLESS_SENT, None, {"go": None}, ["addComment", "mergePullRequest"], id="go-null-over-its-default"
         ),
+        pytest.param(GO_NEVER_DECLARED, None, {"go": False}, ["mergePullRequest"], id="go-sent-but-never-declared"),
+        pytest.param(
+            TWO_WITH_GO, "Other", {"go": False}, ["repository", "mergePullRequest"], id="go-sent-but-none-picked"
+        ),
     ],
 )
 def test_a_refused_document_logs_the_root_fields_of_the_operation_it_picks(
     tmp_path: Path, document: str, name: str | None, sent: dict[str, Any], fields: list[str]
 ) -> None:
     """A refused document logs the fields of the operation the request names, without those a directive drops by a
-    literal, a sent boolean or its default (ADIMH, AEovG); with no operation picked, or no boolean, it stays."""
+    literal or a boolean the operation declares, sent or by default (ADIMH, AEovG, AFZEP); else the field stays."""
     fake, log = _seeded(tmp_path)
 
     status, answer = _send(fake, {"query": document, "variables": sent, "operationName": name})

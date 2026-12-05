@@ -115,8 +115,8 @@ def _position(cursor: str) -> int:
 def _index(cursor: str) -> int:
     """Where a cursor on an `INDEXED` connection points: the number after `cursor:` in the fake's own, else the
     number its base64 text starts with, or 0; text that is no base64 is GitHub's `Invalid input`, with no `type`."""
-    # cli/cli#12000 (2026-12-05): `nope` read as 0, base64 of ` 2x` as 2; padding is added only when the text has
-    # none, and both base64 alphabets are read, as Ruby's `urlsafe_decode64` does
+    # cli/cli#12000 (2026-12-05): `nope` read as 0, base64 of ` 2x` as 2, of `+1` as 1 and of `++1+` as 0;
+    # padding is added only when the text has none, and both alphabets are read, as Ruby's `urlsafe_decode64` does
     pad = "" if cursor.endswith("=") else "=" * (-len(cursor) % 4)
     try:
         text = b64decode(cursor + pad, altchars=b"-_", validate=True)
@@ -125,7 +125,7 @@ def _index(cursor: str) -> int:
     kind, _, place = text.partition(b":")
     # The fake's own number is read as GitHub's is: leading zeros count for nothing, and a number too long for
     # `int` is past every node
-    number = (re.fullmatch(rb"0*(\d+)", place) if kind == b"cursor" else None) or re.match(rb"\s*0*(\d+)", text)
+    number = (re.fullmatch(rb"0*(\d+)", place) if kind == b"cursor" else None) or re.match(rb"\s*\+?0*(\d+)", text)
     try:
         return int(number.group(1)) if number else 0
     except ValueError:  # a number over 4,300 digits once its leading zeros are gone, past every node
