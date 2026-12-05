@@ -24,6 +24,7 @@ from alert_triage.execute.worktree import commit_all, create_worktree
 from alert_triage.layout import EVENT, REPO, TRIAGE
 from alert_triage.monitoring import MonitoringClient
 from alert_triage.monitoring.logs import LoggingClient, merge_continuations
+from alert_triage.redact import redact
 from alert_triage.targets import Target, branch_name, load_target
 from alert_triage.triage.decision import TriageDecision, fix_title
 from alert_triage.triage.gate import DECISION_FILE
@@ -42,8 +43,6 @@ SYNC_COMMAND = ("uv", "sync", "--quiet")
 LOCKFILE_ENDINGS = ("-lock.yaml", "-lock.json")
 #: A Google Cloud Alerting mail's `log : <name>` line, used to filter Logging reads when present.
 LOG_LINE = re.compile(r"^log\s*:\s*(\S+)", re.M)
-#: A Python or SQLAlchemy exception line inside a merged traceback record.
-EXCEPTION_LINE = re.compile(r"^[A-Za-z_][\w.]*(?:Error|Exception): .+")
 
 
 @dataclass(frozen=True)
@@ -61,6 +60,18 @@ def _log_filter(alert_text: str, start: datetime) -> str:
     if match := LOG_LINE.search(alert_text):
         return f'logName:"{match.group(1)}"'
     return f'timestamp>="{rfc3339(start)}"'
+
+
+def _traceback_cause(message: str) -> str:
+    """The first non-indented exception line after the last `Traceback` header in `message`, or empty."""
+    lines = message.splitlines()
+    headers = [i for i, line in enumerate(lines) if line.strip().startswith("Traceback (most recent call last):")]
+    if not headers:
+        return ""
+    for line in lines[headers[-1] + 1 :]:
+        if line.strip() and not line[:1].isspace():
+            return line.strip()
+    return ""
 
 
 def read_alert(
@@ -94,11 +105,11 @@ def read_alert(
             log_client = logs or stack.enter_context(LoggingClient(run["project"], token=lambda: run["google"]))
             entries = log_client.entries(_log_filter(alert_text, start), start=start, end=end)
             records = merge_continuations(entries, re.compile(target.log_record_start))
-            picked = next((r for r in records if logger in r.message), records[0] if records else None)
+            picked = next((r for r in records if logger in r.message), None)
             if picked is not None:
                 lines = [line.strip() for line in picked.message.splitlines() if line.strip()]
-                error_line = lines[0] if lines else ""
-                cause = next((line for line in reversed(lines) if EXCEPTION_LINE.match(line)), "")
+                error_line = redact(lines[0]) if lines else ""
+                cause = redact(_traceback_cause(picked.message))
     return Evidence(alert_state=alert_state, fired_again=fired_again, error_line=error_line, cause=cause)
 
 
@@ -114,10 +125,11 @@ def decision(source: str, ref: str, case: dict[str, Any], *, evidence: Evidence 
         detail = (
             f"{subject}: {evidence.cause}" if evidence and evidence.cause else f"{subject} fixed in {', '.join(paths)}"
         )
+    # Review (local, 2026-12-05), not changed: single-step triage tasks never run the executor (`closing.py`), so
+    # STA-410 keeps fixer level L2 and its `complexity.toml` signals so `route` and `check_level` accept every case.
     return TriageDecision(
         verdict="real",
         severity=SEVERITY,
-        # Single-step triage tasks never run the executor (`closing.py`), so every ready oracle stays on fixer level L2.
         level="L2",
         signals=["several lockfiles", "transitive copies"],
         packages=packages,

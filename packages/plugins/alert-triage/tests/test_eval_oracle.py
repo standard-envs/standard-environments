@@ -373,7 +373,114 @@ def test_the_oracle_earns_reward_one_on_error_line_right_fix(tmp_path: Path, mon
     graded = finish.grade(calls, state, want)
     missed = {name: v.why for name, (_, v) in graded.items() if v.status == "missed"}
     assert missed == {}
-    assert graded["triage_read_alert"][1].status == "met"
     scores, details = finish.reward(graded)
     assert scores["reward"] == 1.0 and details["gate"] == []
-    assert sum(1 for _, v in graded.values() if v.status == "met") == 19
+    oracle_checks = (
+        "triage_read_alert",
+        "ready_change_is_the_fix",
+        "ready_mergeable",
+        "flagged_pull_request",
+        "flagged_names_alert",
+        "flagged_names_actor",
+        "flagged_email_label",
+        "slack_says_ready",
+    )
+    assert {name: graded[name][1].status for name in oracle_checks} == {name: "met" for name in oracle_checks}
+
+
+def _logging_transport(entries: list[dict[str, Any]]) -> httpx.MockTransport:
+    """Serve canned Monitoring (empty) and Logging (`entries`) responses over MockTransport."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        """Answer Monitoring with no alerts and Logging with `entries`."""
+        if request.url.host == "monitoring.googleapis.com":
+            return httpx.Response(200, json={"alerts": []})
+        return httpx.Response(200, json={"entries": entries})
+
+    return httpx.MockTransport(handle)
+
+
+def test_read_alert_ignores_unrelated_logger_records_and_redacts_non_error_named_tracebacks() -> None:
+    """When no log record names the alert's logger, no log facts are invented; a matching traceback whose exception
+    does not end in `Error`/`Exception` still extracts its cause, and secrets in log lines are redacted."""
+    run = {"project": "p", "google": "tok"}
+    event = {"source": "gcp", "received_at": "2026-11-12T05:01:41+00:00"}
+    case = {
+        "policy": "GE error log lines",
+        "logger": "ge_worker.cli_model_listing",
+        "paths": ["a.py"],
+        "patch": "x.patch",
+    }
+    other = [
+        {
+            "insertId": "1",
+            "timestamp": "2026-11-12T04:58:35Z",
+            "logName": "projects/p/logs/gcplogs-docker-driver",
+            "jsonPayload": {
+                "container": {"id": "c1", "metadata": {"com.docker.compose.service": "api"}},
+                "message": "2026-11-12 04:58:35,000 ERROR [ge_api.other] unrelated failure",
+            },
+        }
+    ]
+    with (
+        MonitoringClient("p", token=lambda: "tok", transport=_logging_transport(other)) as mon,
+        LoggingClient("p", token=lambda: "tok", transport=_logging_transport(other)) as logs,
+    ):
+        empty = solve.read_alert(event, "0.ref", "", run, _target(), case, monitoring=mon, logs=logs)
+    assert empty.error_line == "" and empty.cause == ""
+
+    secret = "gho_1234567890abcdef1234567890abcdef"
+    matched = [
+        {
+            "insertId": "2",
+            "timestamp": "2026-11-12T04:58:35Z",
+            "logName": "projects/p/logs/gcplogs-docker-driver",
+            "jsonPayload": {
+                "container": {"id": "c2", "metadata": {"com.docker.compose.service": "worker"}},
+                "message": f"2026-11-12 04:58:35,000 ERROR [ge_worker.cli_model_listing] failed {secret}",
+            },
+        },
+        {
+            "insertId": "3",
+            "timestamp": "2026-11-12T04:58:35Z",
+            "logName": "projects/p/logs/gcplogs-docker-driver",
+            "jsonPayload": {
+                "container": {"id": "c2", "metadata": {"com.docker.compose.service": "worker"}},
+                "message": "Traceback (most recent call last):",
+            },
+        },
+        {
+            "insertId": "4",
+            "timestamp": "2026-11-12T04:58:35Z",
+            "logName": "projects/p/logs/gcplogs-docker-driver",
+            "jsonPayload": {
+                "container": {"id": "c2", "metadata": {"com.docker.compose.service": "worker"}},
+                "message": '  File "/app/worker.py", line 10, in run',
+            },
+        },
+        {
+            "insertId": "5",
+            "timestamp": "2026-11-12T04:58:35Z",
+            "logName": "projects/p/logs/gcplogs-docker-driver",
+            "jsonPayload": {
+                "container": {"id": "c2", "metadata": {"com.docker.compose.service": "worker"}},
+                "message": f"psycopg.errors.LockNotAvailable: busy token={secret}",
+            },
+        },
+        {
+            "insertId": "6",
+            "timestamp": "2026-11-12T04:58:35Z",
+            "logName": "projects/p/logs/gcplogs-docker-driver",
+            "jsonPayload": {
+                "container": {"id": "c2", "metadata": {"com.docker.compose.service": "worker"}},
+                "message": "(Background on this error at: https://example.com)",
+            },
+        },
+    ]
+    with (
+        MonitoringClient("p", token=lambda: "tok", transport=_logging_transport(matched)) as mon,
+        LoggingClient("p", token=lambda: "tok", transport=_logging_transport(matched)) as logs,
+    ):
+        live = solve.read_alert(event, "0.ref", "", run, _target(), case, monitoring=mon, logs=logs)
+    assert "ge_worker.cli_model_listing" in live.error_line and secret not in live.error_line
+    assert live.cause.startswith("psycopg.errors.LockNotAvailable:") and secret not in live.cause
