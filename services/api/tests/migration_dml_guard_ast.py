@@ -67,6 +67,8 @@ MUTATING_METHODS = frozenset(
         "__ixor__",
         "__setitem__",
         "__delitem__",
+        "__setattr__",
+        "__delattr__",
     }
 )
 SAFE_FRESH_NAMES = frozenset(
@@ -443,17 +445,39 @@ def call_param_binds(
     return binds
 
 
+def _unwrap_escaped_names(expr: ast.AST, out: set[str]) -> None:
+    """Collect bare `Name.id` values propagated through wrapper value expressions."""
+    stack: list[ast.AST] = [expr]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, ast.Name):
+            out.add(cur.id)
+        elif isinstance(cur, (ast.Tuple, ast.List, ast.Set)):
+            stack.extend(cur.elts)
+        elif isinstance(cur, ast.Dict):
+            stack.extend(v for v in cur.values if v is not None)
+        elif isinstance(cur, ast.BoolOp):
+            stack.extend(cur.values)
+        elif isinstance(cur, ast.IfExp):
+            stack.extend((cur.body, cur.orelse))
+        elif isinstance(cur, (ast.NamedExpr, ast.Starred)):
+            stack.append(cur.value)
+
+
 def escaped_names_in(tree: ast.Module) -> set[str]:
-    """Return bare variable names passed into calls or stored in container literals."""
+    """Return variable names passed into calls or stored in container literals."""
     out: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
-            out.update(e.id for e in node.elts if isinstance(e, ast.Name))
+            for elt in node.elts:
+                _unwrap_escaped_names(elt, out)
         elif isinstance(node, ast.Dict):
-            out.update(v.id for v in node.values if isinstance(v, ast.Name))
+            for val in node.values:
+                if val is not None:
+                    _unwrap_escaped_names(val, out)
         elif isinstance(node, ast.Call):
-            vals = [*node.args, *(kw.value for kw in node.keywords)]
-            out.update(v.id for v in vals if isinstance(v, ast.Name))
+            for val in (*node.args, *(kw.value for kw in node.keywords)):
+                _unwrap_escaped_names(val, out)
     return out
 
 
@@ -575,6 +599,19 @@ def _iter_eval_children(node: ast.AST) -> Iterator[ast.AST]:
             yield node.annotation
     elif isinstance(node, (ast.For, ast.AsyncFor)):
         yield from (node.iter, node.target)
+    elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        yield from node.decorator_list
+        yield node.args
+        for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs):
+            if arg.annotation is not None:
+                yield arg.annotation
+        if node.returns is not None:
+            yield node.returns
+    elif isinstance(node, ast.ClassDef):
+        yield from node.decorator_list
+        yield from node.bases
+        for kw in node.keywords:
+            yield kw.value
     elif isinstance(node, ast.Call):
         yield node.func
         yield from node.args

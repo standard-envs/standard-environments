@@ -425,7 +425,7 @@ def eval_sql_expr(
         if isinstance(node.op, ast.Mod):
             return _eval_percent_format(node.left, node.right, env, sa_refs)
         return None
-    if isinstance(node, ast.Tuple):
+    if isinstance(node, (ast.Tuple, ast.List)):
         elt_vals = [eval_sql_expr(elt, env, sa_refs) for elt in node.elts]
         flat = flatten_sql_vals(elt_vals)
         if (

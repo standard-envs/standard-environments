@@ -94,13 +94,45 @@ def sa_refs(
 
 
 def is_sys_modules_access(node: ast.AST) -> bool:
-    """True for `sys.modules` or `sys.modules[...]`."""
-    target = node.value if isinstance(node, ast.Subscript) else node
-    return (
+    """True for `sys.modules`, `getattr(sys, 'modules')`, or lookups thereon."""
+    target = node
+    while isinstance(target, ast.Subscript):
+        target = target.value
+    if (
+        isinstance(target, ast.Call)
+        and isinstance(target.func, ast.Attribute)
+        and target.func.attr == "get"
+    ):
+        target = target.func.value
+    if (
         isinstance(target, ast.Attribute)
         and target.attr == "modules"
         and isinstance(target.value, ast.Name)
         and target.value.id == "sys"
+    ):
+        return True
+    return (
+        isinstance(target, ast.Call)
+        and bool(target.args)
+        and (
+            (
+                isinstance(target.func, ast.Name)
+                and target.func.id == "getattr"
+                and len(target.args) >= 2
+                and isinstance(target.args[0], ast.Name)
+                and target.args[0].id == "sys"
+                and isinstance(target.args[1], ast.Constant)
+                and target.args[1].value == "modules"
+            )
+            or (
+                isinstance(target.func, ast.Attribute)
+                and target.func.attr == "__getattribute__"
+                and isinstance(target.func.value, ast.Name)
+                and target.func.value.id == "sys"
+                and isinstance(target.args[0], ast.Constant)
+                and target.args[0].value == "modules"
+            )
+        )
     )
 
 
@@ -128,7 +160,7 @@ def is_import_module_sa_call(node: ast.AST) -> bool:
         return False
     fn = node.func
     if not (
-        (isinstance(fn, ast.Name) and fn.id == "import_module")
+        (isinstance(fn, ast.Name) and fn.id in {"import_module", "__import__"})
         or (isinstance(fn, ast.Attribute) and fn.attr == "import_module")
     ):
         return False
@@ -192,7 +224,15 @@ def sa_dict_expr(
             and sa_target_obj_patched(node.args[0], sa_mod_roots, sa_text_roots)
         ):
             return True
-    return False
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "__getattribute__"
+        and bool(node.args)
+        and isinstance(node.args[0], ast.Constant)
+        and node.args[0].value in {"__dict__", "__globals__"}
+        and sa_target_obj_patched(node.func.value, sa_mod_roots, sa_text_roots)
+    )
 
 
 def _expr_sa_root(target: ast.AST) -> str | None:
@@ -791,15 +831,21 @@ def reroot_attr_key(key: str, old_root: str, new_root: str) -> str:
     return key
 
 
-def reroot_attr_aliases(aliases: dict[str, str], src_name: str, dst_name: str) -> None:
+def reroot_attr_aliases(
+    aliases: dict[str, str],
+    src_name: str,
+    dst_name: str,
+    src_aliases: dict[str, str] | None = None,
+) -> None:
     """Copy attribute sink bindings from `src_name` to `dst_name` on alias rebind."""
+    src = aliases if src_aliases is None else src_aliases
     for old_p, new_p in zip(
         attr_prefixes(src_name), attr_prefixes(dst_name), strict=True
     ):
-        for key, val in list(aliases.items()):
+        for key, val in list(src.items()):
             if key.startswith(old_p):
                 merge_aliases(aliases, {new_p + key[len(old_p) :]: val})
-    if (any_val := aliases.get(f"{ANY_ATTR_PREFIX}{src_name}")) is not None:
+    if (any_val := src.get(f"{ANY_ATTR_PREFIX}{src_name}")) is not None:
         merge_aliases(aliases, {f"{ANY_ATTR_PREFIX}{dst_name}": any_val})
 
 

@@ -25,6 +25,7 @@ from migration_dml_guard_sql import (
     arg_names,
     attr_alias_key,
     attr_key_root,
+    attr_prefixes,
     attr_root_name,
     clear_alias_name,
     clear_attr_and_sa,
@@ -237,7 +238,7 @@ def exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
             return combine_sink_methods(exec_alias_method(node.args[0], aliases), nxt)
         if (
             isinstance(fn, ast.Attribute)
-            and fn.attr in {"values", "copy"}
+            and fn.attr in {"values", "copy", "__next__"}
             and not node.args
         ):
             return exec_alias_method(fn.value, aliases)
@@ -563,7 +564,7 @@ def assign_leaf_target(
                 aliases.pop(f"{ANY_ATTR_PREFIX}{target.id}", None)
                 clear_attr_and_sa(aliases, target.id)
             for src_name in rhs_loads - {target.id}:
-                _sa.reroot_attr_aliases(aliases, src_name, target.id)
+                _sa.reroot_attr_aliases(aliases, src_name, target.id, src_aliases)
             if not (isinstance(rhs, ast.Name) and rhs.id == target.id):
                 fn_pfx = f"{FN_FX_PREFIX}{target.id}:"
                 for key in [k for k in aliases if k.startswith(fn_pfx)]:
@@ -889,6 +890,15 @@ def bind_aug_assign(stmt: ast.AugAssign, env: SqlEnv, aliases: dict[str, str]) -
     prev = env.get(tname) if tname else None
     prev_m = aliases.get(tname) if tname and keep else None
     prev_k = aliases.get(f"{KEY_ALIAS_PREFIX}{tname}") if tname and keep else None
+    prev_attrs = (
+        {
+            k: v
+            for k, v in aliases.items()
+            if k.startswith((*attr_prefixes(tname), f"{ANY_ATTR_PREFIX}{tname}"))
+        }
+        if tname and keep
+        else {}
+    )
     rhs = (
         eval_sql_expr(stmt.value, env, _sa.sa_refs(aliases))
         if isinstance(stmt.op, ast.Add)
@@ -911,6 +921,10 @@ def bind_aug_assign(stmt: ast.AugAssign, env: SqlEnv, aliases: dict[str, str]) -
         ):
             if v is not None:
                 merge_aliases(aliases, {k: v})
+        if prev_attrs:
+            merge_aliases(aliases, prev_attrs)
+        if merge_rhs and isinstance(stmt.value, ast.Name):
+            _sa.reroot_attr_aliases(aliases, stmt.value.id, tname)
     elif rhs_m is not None and merge_rhs:
         merge_target_method(aliases, tgt, rhs_m)
 

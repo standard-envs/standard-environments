@@ -880,6 +880,46 @@ _SCOPE_AND_FLOW_CASES: list[tuple[str, str]] = [
         "    a.child.run = op.execute\n"
         '    b.child.run("DELETE FROM t")\n',
     ),
+    (
+        "augassign_preserves_attr_sink",
+        "from types import SimpleNamespace\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    holders = [SimpleNamespace()]\n"
+        "    holders[0].run = op.execute\n"
+        "    holders += []\n"
+        '    holders[0].run("DELETE FROM t")\n',
+    ),
+    (
+        "augassign_mult_preserves_attr_sink",
+        "from types import SimpleNamespace\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    holders = [SimpleNamespace()]\n"
+        "    holders[0].run = op.execute\n"
+        "    holders *= 1\n"
+        '    holders[0].run("DELETE FROM t")\n',
+    ),
+    (
+        "decorator_before_default_walrus",
+        "from alembic import op\n"
+        "def decorate(v):\n    return lambda fn: fn\n"
+        "def upgrade():\n"
+        "    run = op.execute\n"
+        '    @decorate(run("DELETE FROM t"))\n'
+        "    def helper(x=(run := print)):\n        pass\n",
+    ),
+    (
+        "explicit_dunder_setattr_fresh_shadow",
+        "from types import SimpleNamespace\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    a = SimpleNamespace(child=SimpleNamespace())\n"
+        "    b = SimpleNamespace(child=SimpleNamespace())\n"
+        '    a.__setattr__("child", b.child)\n'
+        "    b.child.run = op.execute\n"
+        '    a.child.run("DELETE FROM t")\n',
+    ),
 ]
 
 

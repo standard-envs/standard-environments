@@ -607,6 +607,12 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
     assert migration_dml_violations(augassign_target_before_rhs_safe, "m.py") == []
     assert migration_dml_violations(pg_dollar_col_select_safe, "m.py") == []
     assert migration_dml_violations(lambda_walrus_valid_migration_safe, "m.py") == []
+    list_loop_select = (
+        "from alembic import op\ndef upgrade():\n"
+        '    for sql in ["SELECT 1", "SELECT 2"]:\n'
+        "        op.execute(sql)\n"
+    )
+    assert migration_dml_violations(list_loop_select, "m.py") == []
     assert strip_sql_non_top_level("SELECT 'it''s'") == "SELECT  "
     assert strip_sql_non_top_level('SELECT "a""b"') == "SELECT  _ident_ "
 

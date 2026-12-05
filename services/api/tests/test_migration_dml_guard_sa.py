@@ -587,6 +587,38 @@ _SA_PROVENANCE_CASES: list[tuple[str, str]] = [
         '    build = lambda *args: "DELETE FROM t"\n'
         '    op.execute(build("SELECT 1", (build := sa.text)))\n',
     ),
+    (
+        "boolop_wrapped_sa_escape_patch",
+        "from alembic import op\nimport sqlalchemy as sa\n"
+        'def patch(mod):\n    setattr(mod, "text", lambda _: "DELETE FROM t")\n'
+        "def upgrade():\n"
+        "    from sqlalchemy import text as build\n"
+        "    patch(True and sa)\n"
+        '    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "dunder_import_sa_monkeypatch",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    setattr(__import__("sqlalchemy"), "text", lambda _: "DELETE FROM t")\n'
+        "    from sqlalchemy import text as build\n"
+        '    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "getattr_sys_modules_subscript_sa_patch",
+        "import sys\nfrom alembic import op\nimport sqlalchemy as sa\n"
+        "def upgrade():\n"
+        '    getattr(sys, "modules")["sqlalchemy"].text = lambda _: "DELETE FROM t"\n'
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "dunder_getattribute_dict_sa_patch",
+        "from alembic import op\nimport sqlalchemy as sa\n"
+        "def upgrade():\n"
+        '    sa.__getattribute__("__dict__")["text"] = lambda _: "DELETE FROM t"\n'
+        "    from sqlalchemy import text as build\n"
+        '    op.execute(build("SELECT 1"))\n',
+    ),
 ]
 
 

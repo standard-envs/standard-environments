@@ -799,6 +799,24 @@ _SINK_ALIAS_CASES: list[tuple[str, str]] = [
         'from alembic import op\ndef upgrade():\n    sql = "SELECT 1"\n'
         "    for sql in items():\n        pass\n    else:\n        op.execute(sql)\n",
     ),
+    (
+        "iter_dunder_next_sink",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    run = iter([op.execute]).__next__()\n"
+        '    run("DELETE FROM t")\n',
+    ),
+    (
+        "tuple_swap_preserves_attr_sink",
+        "from types import SimpleNamespace\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    a = SimpleNamespace(child=SimpleNamespace())\n"
+        "    b = SimpleNamespace(child=SimpleNamespace())\n"
+        "    a.child.run = op.execute\n"
+        "    a, b = b, a\n"
+        '    b.child.run("DELETE FROM t")\n',
+    ),
 ]
 
 

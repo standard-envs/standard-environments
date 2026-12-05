@@ -89,7 +89,7 @@ def _assign_targets(
         if isinstance(target, ast.Name):
             if dict_vars is not None:
                 dict_vars.discard(target.id)
-                if isinstance(value, ast.Dict) and sql is not None:
+                if isinstance(value, (ast.Dict, ast.List)) and sql is not None:
                     dict_vars.add(target.id)
             if sql is not None:
                 env[target.id] = sql
