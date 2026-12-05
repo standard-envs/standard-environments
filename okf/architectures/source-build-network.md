@@ -265,9 +265,9 @@ GE_TEST_SOURCE_EGRESS_IMAGE=ge-local/egress-sidecar:ge265a \
 ```
 
 The release chain also runs this script: Build images publishes
-`ge/harbor-egress-sidecar:main` from the pinned Harbor when the sidecar inputs
-changed in that release, and only from the newest commit, so the allowlist
-entrypoint and `egress-proxy` cannot lag the pin. The registry
+`ge/harbor-egress-sidecar:main` from the pinned Harbor on the newest commit of
+every release, unless `DEPLOY_PAUSED` holds it, so the allowlist entrypoint and
+`egress-proxy` cannot lag the pin. The registry
 defaults to the platform's Artifact Registry; the `--registry` form above is for
 a local rehearsal.
 

@@ -1522,7 +1522,9 @@ def test_build_images_publishes_the_egress_sidecar() -> None:
     steps = build["jobs"]["build"]["steps"]
     names = [step.get("name") for step in steps]
     (step,) = [
-        step for step in steps if step.get("name") == "Build and push the egress sidecar"
+        step
+        for step in steps
+        if step.get("name") == "Build and push the egress sidecar"
     ]
     assert names.index("Build and push the egress sidecar") > names.index(
         "Build and push the release images for this commit"
@@ -1538,10 +1540,14 @@ def test_build_images_publishes_the_egress_sidecar() -> None:
         for step in steps
         if step.get("name") == "Decide whether to publish the egress sidecar"
     )
-    assert "images/egress-sidecar" in decision["run"]
-    assert "packages/ge-core/pyproject.toml" in decision["run"]
-    assert "uv.lock" in decision["run"]
+    assert "DEPLOY_PAUSED" in decision["run"]
     assert "commits/main" in decision["run"]
+    assert "git diff" not in decision["run"]
+
+
+def test_the_sidecar_builder_is_deployable() -> None:
+    """A merge that changes only the sidecar builder still starts Build."""
+    assert _load().deployable(["scripts/build_egress_sidecar_image.py"])
 
 
 def test_build_checkout_can_verify_an_older_images_runner_source() -> None:

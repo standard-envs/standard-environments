@@ -101,34 +101,22 @@ jobs:
         id: sidecar
         env:
           GH_TOKEN: ${{ github.token }}
+          DEPLOY_PAUSED: ${{ vars.DEPLOY_PAUSED }}
         run: |
           set -euo pipefail
-          since="$(infra/main-vm/last-release.sh sha)"
-          changed=false
-          if ! git diff --quiet "$since" HEAD -- \
-            images/egress-sidecar \
-            scripts/build_egress_sidecar_image.py \
-            packages/ge-core/src/ge_core/gcp_batch/egress.py \
-            packages/ge-core/pyproject.toml \
-            packages/ge-criteria/pyproject.toml \
-            uv.lock; then
-            changed=true
-          fi
-          current=false
           tip="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
-          if [ "$tip" = "$COMMIT" ]; then
-            current=true
-          fi
-          if [ "$changed" = true ] && [ "$current" = true ]; then
+          if [ "$tip" = "$COMMIT" ] && [ "${DEPLOY_PAUSED:-}" != "true" ]; then
             echo "publish=true" >> "$GITHUB_OUTPUT"
           else
             echo "publish=false" >> "$GITHUB_OUTPUT"
           fi
+      # Release-critical: a cached rebuild is cheaper than a pin whose sidecar
+      # never moved. Only the newest commit and an unpaused release publish it.
       - name: Build and push the egress sidecar
         if: steps.sidecar.outputs.publish == 'true'
         run: |
           set -euo pipefail
-          uv run python scripts/build_egress_sidecar_image.py --image-version main
+          scripts/retry_network.sh uv run python scripts/build_egress_sidecar_image.py --image-version main
       - name: Retain the hosted image build record
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
