@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ast
 import warnings
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 
 from migration_dml_guard_sql import (
     ALWAYS_BOUNDED_METHODS,
@@ -127,10 +127,15 @@ def _target_names(target: ast.AST) -> set[str]:
     return names
 
 
+def _drop_names(env: SqlEnv, names: Iterable[str]) -> None:
+    """Drop stale SQL bindings for every name in `names`."""
+    for name in names:
+        env.pop(name, None)
+
+
 def _invalidate_sql_target(target: ast.AST, env: SqlEnv) -> None:
     """Drop stale SQL bindings for variables written by `target`."""
-    for name in _target_names(target):
-        env.pop(name, None)
+    _drop_names(env, _target_names(target))
 
 
 def _pattern_bound_names(pattern: ast.pattern) -> set[str]:
@@ -662,8 +667,12 @@ def _later_aliases(nodes: list[ast.stmt], base: dict[str, str]) -> dict[str, str
     return out
 
 
-def _decl_names(tree: ast.AST, *kinds: type[ast.Global | ast.Nonlocal]) -> set[str]:
+def _decl_names(
+    tree: ast.AST, *kinds: type[ast.Global | ast.Nonlocal], enabled: bool = True
+) -> set[str]:
     """Return variable names declared via `global` / `nonlocal` inside `tree`."""
+    if not enabled:
+        return set()
     return {
         name
         for node in ast.walk(tree)
@@ -679,9 +688,9 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         tree = ast.parse(source)
     source_lines = source.splitlines()
     bounded_lines = bounded_comment_lines(source)
-    mod_shadows = _scope_introspect_shadows(tree.body) | frozenset(
-        _decl_names(tree, ast.Global) & _INTROSPECT_CALLS
-    )
+    has_global, has_nonlocal = "global" in source, "nonlocal" in source
+    mod_decls = _decl_names(tree, ast.Global, enabled=has_global) & _INTROSPECT_CALLS
+    mod_shadows = _scope_introspect_shadows(tree.body) | frozenset(mod_decls)
     line_counts: dict[int, int] = {}
     pending_checks: list[tuple[ast.Call, int, int, str]] = []
     violations: list[str] = []
@@ -793,23 +802,26 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
             if rebound:
                 local_dicts.intersection_update(block_dicts | rebound)
 
+        def check_header(stmt: ast.stmt) -> None:
+            """Check definition-time decorators and defaults when enabled."""
+            if check_def_calls:
+                _apply_named_exprs(stmt, local_env, local_aliases)
+                _merge_aliases(seen_aliases, local_aliases)
+                check_stmt_calls(stmt, local_env, local_aliases, scope_shadows)
+
         for idx, stmt in enumerate(stmts):
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                if check_def_calls:
-                    _apply_named_exprs(stmt, local_env, local_aliases)
-                    _merge_aliases(seen_aliases, local_aliases)
-                    check_stmt_calls(stmt, local_env, local_aliases, scope_shadows)
+                check_header(stmt)
                 fn_env = dict(enclosing_env if enclosing_env is not None else local_env)
                 fn_aliases = dict(local_aliases)
                 _merge_aliases(
                     fn_aliases, _later_aliases(stmts[idx + 1 :], local_aliases)
                 )
-                nonlocals = _decl_names(stmt, ast.Nonlocal)
+                nonlocals = _decl_names(stmt, ast.Nonlocal, enabled=has_nonlocal)
                 fn_rebound = (
                     _arg_names(stmt.args) | nonlocals | _mutated_names(stmts[idx + 1 :])
                 )
-                for name in fn_rebound:
-                    fn_env.pop(name, None)
+                _drop_names(fn_env, fn_rebound)
                 for name in _arg_names(stmt.args):
                     _clear_alias_name(fn_aliases, name)
                 for name, default in _param_default_pairs(stmt.args):
@@ -832,20 +844,20 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                     closure_shadows=fn_shadows,
                 )
                 if check_def_calls:
-                    for name in _decl_names(stmt, ast.Nonlocal, ast.Global):
-                        local_env.pop(name, None)
-                    local_env.pop(stmt.name, None)
+                    decls = _decl_names(
+                        stmt,
+                        ast.Nonlocal,
+                        ast.Global,
+                        enabled=has_global or has_nonlocal,
+                    )
+                    _drop_names(local_env, decls | {stmt.name})
                     _clear_alias_name(local_aliases, stmt.name)
                 continue
             if isinstance(stmt, ast.ClassDef):
-                if check_def_calls:
-                    _apply_named_exprs(stmt, local_env, local_aliases)
-                    _merge_aliases(seen_aliases, local_aliases)
-                    check_stmt_calls(stmt, local_env, local_aliases, scope_shadows)
+                check_header(stmt)
                 cls_env, cls_aliases = dict(local_env), dict(local_aliases)
                 cls_mutated = _mutated_names(stmts[idx + 1 :])
-                for name in cls_mutated:
-                    cls_env.pop(name, None)
+                _drop_names(cls_env, cls_mutated)
                 cls_dicts = local_dicts - cls_mutated
                 body_enclosing = enclosing_env if enclosing_env is not None else cls_env
                 body_dicts = (
@@ -885,8 +897,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 iter_sql = eval_sql_expr(stmt.iter, local_env)
                 target_names = _target_names(stmt.target)
                 for_env, for_aliases = dict(local_env), dict(local_aliases)
-                for name in _mutated_names(stmt.body) - target_names:
-                    for_env.pop(name, None)
+                _drop_names(for_env, _mutated_names(stmt.body) - target_names)
                 _invalidate_sql_target(stmt.target, for_env)
                 if iter_sql is not None:
                     _bind_target_names(stmt.target, iter_sql, for_env, id(stmt))
@@ -896,18 +907,15 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 walk_block(stmt.body, for_env, for_aliases, target_names)
                 orelse_env = dict(local_env)
                 _invalidate_sql_target(stmt.target, orelse_env)
-                for name in _mutated_names(stmt.body):
-                    orelse_env.pop(name, None)
+                _drop_names(orelse_env, _mutated_names(stmt.body))
                 walk_block(stmt.orelse, orelse_env, dict(local_aliases))
-                for name in _mutated_names([stmt]):
-                    local_env.pop(name, None)
+                _drop_names(local_env, _mutated_names([stmt]))
                 _merge_aliases(seen_aliases, local_aliases)
             elif isinstance(stmt, ast.Match):
                 for case in stmt.cases:
                     case_names = _pattern_bound_names(case.pattern)
                     case_env = dict(local_env)
-                    for name in case_names:
-                        case_env.pop(name, None)
+                    _drop_names(case_env, case_names)
                     if case.guard is not None:
                         check_expr_calls(
                             [case.guard],
@@ -917,8 +925,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                             scope_shadows,
                         )
                     walk_block(case.body, case_env, dict(local_aliases), case_names)
-                for name in _mutated_names([stmt]):
-                    local_env.pop(name, None)
+                _drop_names(local_env, _mutated_names([stmt]))
                 _merge_aliases(seen_aliases, local_aliases)
             elif isinstance(stmt, (ast.Try, ast.TryStar)):
                 walk_block(stmt.body, local_env, local_aliases)
@@ -927,20 +934,18 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 for handler in stmt.handlers:
                     h_names = {handler.name} if handler.name else set()
                     h_env = dict(local_env)
-                    for name in try_mutated | h_names:
-                        h_env.pop(name, None)
+                    _drop_names(h_env, try_mutated | h_names)
                     walk_block(handler.body, h_env, dict(local_aliases), h_names)
                     handler_stmts.extend(handler.body)
                 else_env = dict(local_env)
-                for name in try_mutated:
-                    else_env.pop(name, None)
+                _drop_names(else_env, try_mutated)
                 walk_block(stmt.orelse, else_env, dict(local_aliases))
                 fin_env = dict(local_env)
-                for name in _mutated_names([*stmt.body, *handler_stmts, *stmt.orelse]):
-                    fin_env.pop(name, None)
+                _drop_names(
+                    fin_env, _mutated_names([*stmt.body, *handler_stmts, *stmt.orelse])
+                )
                 walk_block(stmt.finalbody, fin_env, dict(local_aliases))
-                for name in _mutated_names([stmt]):
-                    local_env.pop(name, None)
+                _drop_names(local_env, _mutated_names([stmt]))
                 _merge_aliases(seen_aliases, local_aliases)
             elif child_blocks := list(_child_stmt_blocks(stmt)):
                 for block in child_blocks:
@@ -950,11 +955,9 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                             if item.optional_vars is not None:
                                 _invalidate_sql_target(item.optional_vars, child_env)
                     if isinstance(stmt, ast.While):
-                        for name in _mutated_names(stmt.body):
-                            child_env.pop(name, None)
+                        _drop_names(child_env, _mutated_names(stmt.body))
                     walk_block(block, child_env, child_aliases)
-                for name in _mutated_names([stmt]):
-                    local_env.pop(name, None)
+                _drop_names(local_env, _mutated_names([stmt]))
                 _merge_aliases(seen_aliases, local_aliases)
         return seen_aliases
 
@@ -972,14 +975,12 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
             mod_aliases.update(
                 walk_stmts([top], mod_env, mod_aliases, dict_vars=mod_dicts)
             )
-            for name in _mutated_names([top]):
-                mod_env.pop(name, None)
+            _drop_names(mod_env, _mutated_names([top]))
         else:
             _apply_named_exprs(top, mod_env, mod_aliases)
             check_stmt_calls(top, mod_env, mod_aliases)
             _bind_assignment(top, mod_env, mod_aliases, mod_dicts)
-    for name in _decl_names(tree, ast.Global):
-        mod_env.pop(name, None)
+    _drop_names(mod_env, _decl_names(tree, ast.Global, enabled=has_global))
     for def_node in top_defs:
         if hasattr(def_node, "name"):
             mod_env.pop(def_node.name, None)

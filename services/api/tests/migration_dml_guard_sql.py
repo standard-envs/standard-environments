@@ -7,6 +7,7 @@ import io
 import re
 import tokenize
 from collections.abc import Callable, Iterable
+from functools import lru_cache
 from itertools import product
 
 SqlVal = str | tuple[str, ...]
@@ -84,6 +85,8 @@ _TOP_LEVEL_DML = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _DOLLAR_TAG = re.compile(r"\$(?:[^\W\d]\w*)?\$")
+_SQL_SPECIAL = re.compile(r"--|/\*|['\"\r\n$]")
+_BLOCK_COMMENT_EDGE = re.compile(r"/\*|\*/")
 
 
 def _is_word_boundary(sql: str, pos: int) -> bool:
@@ -98,21 +101,24 @@ def _scan_quoted_span(
     idx += 1
     length = len(sql)
     while idx < length:
-        ch = sql[idx]
-        if escape_backslash and ch == "\\":
-            if idx + 1 >= length:
-                return None
-            idx += 2
-        elif ch == quote:
-            if idx + 1 < length and sql[idx + 1] == quote:
-                idx += 2
-            else:
-                return idx + 1
-        else:
-            idx += 1
+        q_pos = sql.find(quote, idx)
+        if escape_backslash:
+            b_pos = sql.find("\\", idx)
+            if b_pos != -1 and (q_pos == -1 or b_pos < q_pos):
+                if b_pos + 1 >= length:
+                    return None
+                idx = b_pos + 2
+                continue
+        if q_pos == -1:
+            return None
+        if q_pos + 1 < length and sql[q_pos + 1] == quote:
+            idx = q_pos + 2
+            continue
+        return q_pos + 1
     return None
 
 
+@lru_cache(maxsize=4096)
 def strip_sql_non_top_level(sql: str) -> str | None:
     """Strip comments, quoted spans, and dollar quotes; return None if unclosed."""
     out: list[str] = []
@@ -120,35 +126,41 @@ def strip_sql_non_top_level(sql: str) -> str | None:
     cont_escape: bool | None = None
     saw_nl = False
     while idx < length:
-        if sql.startswith("--", idx):
+        special = _SQL_SPECIAL.search(sql, idx)
+        plain_end = length if special is None else special.start()
+        if plain_end > idx:
+            chunk = sql[idx:plain_end]
+            out.append(chunk)
+            if cont_escape is not None and not chunk.isspace():
+                cont_escape, saw_nl = None, False
+            idx = plain_end
+            if idx >= length:
+                break
+        tok = sql[idx]
+        if tok == "-":
             lf, cr = sql.find("\n", idx), sql.find("\r", idx)
             ends = [pos for pos in (lf, cr) if pos != -1]
             idx = min(ends) if ends else length
             continue
-        if sql.startswith("/*", idx):
-            start = idx
-            depth, idx = 1, idx + 2
-            while idx < length and depth > 0:
-                if sql.startswith("/*", idx):
-                    depth, idx = depth + 1, idx + 2
-                elif sql.startswith("*/", idx):
-                    depth, idx = depth - 1, idx + 2
-                else:
-                    idx += 1
-            if depth != 0:
-                return None
+        if tok == "/":
+            start, depth, idx = idx, 1, idx + 2
+            while depth > 0:
+                edge = _BLOCK_COMMENT_EDGE.search(sql, idx)
+                if edge is None:
+                    return None
+                idx = edge.end()
+                depth += 1 if edge.group(0) == "/*" else -1
             if "\n" in sql[start:idx] or "\r" in sql[start:idx]:
                 saw_nl = True
             out.append(" ")
             continue
-        if sql[idx].isspace():
-            if sql[idx] in {"\n", "\r"}:
-                saw_nl = True
-            out.append(sql[idx])
+        if tok in {"\n", "\r"}:
+            saw_nl = True
+            out.append(tok)
             idx += 1
             continue
-        if sql[idx] in {"'", '"'}:
-            quote = sql[idx]
+        if tok in {"'", '"'}:
+            quote = tok
             if quote == "'" and cont_escape is not None and saw_nl:
                 escape_backslash = cont_escape
             else:
@@ -169,7 +181,7 @@ def strip_sql_non_top_level(sql: str) -> str | None:
             saw_nl = False
             continue
         if (
-            sql[idx] == "$"
+            tok == "$"
             and _is_word_boundary(sql, idx)
             and (tag_m := _DOLLAR_TAG.match(sql, idx))
         ):
@@ -181,18 +193,20 @@ def strip_sql_non_top_level(sql: str) -> str | None:
             out.append(" ")
             cont_escape, saw_nl = None, False
             continue
-        out.append(sql[idx])
+        out.append(tok)
         cont_escape, saw_nl = None, False
         idx += 1
     return "".join(out)
 
 
+@lru_cache(maxsize=4096)
 def has_top_level_dml(sql: str) -> bool:
     """Return True when SQL runs top-level DML, calls, EXPLAIN ANALYZE, or unclosed."""
     cleaned = strip_sql_non_top_level(sql)
     if cleaned is None:
         return True
-    cleaned = _SQL_BY_CLAUSE.sub("GROUP", cleaned)
+    if "by" in cleaned.lower():
+        cleaned = _SQL_BY_CLAUSE.sub("GROUP", cleaned)
     return any(_TOP_LEVEL_DML.match(stmt) for stmt in cleaned.split(";"))
 
 
@@ -483,6 +497,8 @@ def _eval_sql_call(node: ast.Call, env: SqlEnv) -> SqlVal | None:
 def bounded_comment_lines(source: str) -> set[int]:
     """Return 1-based line numbers carrying a `# bounded: <why>` Python comment."""
     bounded: set[int] = set()
+    if "bounded:" not in source.lower():
+        return bounded
     try:
         tokens = tokenize.generate_tokens(io.StringIO(source).readline)
         for tok_type, tok_str, start, _, _ in tokens:
