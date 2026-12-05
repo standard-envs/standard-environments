@@ -24,3 +24,10 @@
   status: pass
   method: "Reread the header paragraph of the footer-style note against landing/tests/footer-style.mjs (headerNavMarkup exempts the one /#access link and fails unless exactly one exists; buttonClassed; styleBlocks; dividerless) and landing/tests/footer-style.test.mjs (the four header tests), and against landing/src/components/Header.astro (its nav, the Get early access link to /#access). The rest of the note was not reread."
   details: "Header paragraph: the call to action is exempt by its /#access destination, not its label; the guard fails unless exactly one such link exists; the component's own <style> block is read with the stylesheets."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/landing-header-nav-plain-links"
+  at: "2026-12-05T01:00:50.907914Z"
+  kind: reread
+  status: pass
+  method: "Reread the header paragraph of the footer-style note against landing/tests/footer-style.mjs (buttonClassed matches button as a whole class name in single or double quotes; headerNavMarkup exempts the one /#access link and fails unless exactly one exists) and landing/tests/footer-style.test.mjs (the fixture is Base.astro's page frame at its slot, inside div.page), and against landing/src/layouts/Base.astro and landing/src/components/Header.astro. The rest of the note was not reread."
+  details: "Header paragraph: button is matched as a whole class name in single or double quotes, so not-button and button-outline do not count; the style check's fixture is Base.astro's page frame with the header at its slot inside div.page."

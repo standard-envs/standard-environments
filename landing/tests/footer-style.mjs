@@ -495,20 +495,20 @@ export function headerNavMarkup(source) {
 
 /** Lists each `<a>` left in a Header.astro nav as its HTML and label, so every nav link but the call to action is checked. */
 export function headerNavLinks(source) {
-  return [...headerNavMarkup(source).matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/g)].map(([html, label]) => ({ html, label: label.trim() }));
+  return [...headerNavMarkup(source).matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/g)].map(/** Reads one link's HTML and label. */ ([html, label]) => ({ html, label: label.trim() }));
 }
 
 /** Joins the contents of each `<style>` block in a component, so a scoped style in Header.astro is read with the stylesheets. */
 export function styleBlocks(source) {
-  return [...source.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)].map(([, css]) => css).join("\n");
+  return [...source.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)].map(/** Reads one style block's CSS. */ ([, css]) => css).join("\n");
 }
 
-/** Tells whether a header nav link's HTML gives it the button class, written as a literal, an Astro expression or a `class:list` array. */
+/** Tells whether a header nav link's HTML gives it the button class as a whole class name, in single or double quotes, an Astro expression or a `class:list` array. */
 export function buttonClassed(html) {
-  return /\bclass(?::list)?\s*=\s*(?:"[^"]*|\{[^}]*)\bbutton\b/.test(html);
+  return /\bclass(?::list)?\s*=\s*(?:"[^"]*|'[^']*|\{[^}]*)(?<![^\s"'[{,])button(?![^\s"'\]},])/.test(html);
 }
 
 /** Takes out the `padding-left` and `border-left` declarations of each `.signIn` rule, the divider the Developer sign in link draws, which the scanner reads as a box. */
 export function dividerless(styles) {
-  return styles.replace(/\.signIn\s*\{[^}]*\}/g, (rule) => rule.replace(/\b(padding-left|border-left)\s*:[^;}]*;?/g, ""));
+  return styles.replace(/\.signIn\s*\{[^}]*\}/g, /** Takes the divider out of one `.signIn` rule. */ (rule) => rule.replace(/\b(padding-left|border-left)\s*:[^;}]*;?/g, ""));
 }
