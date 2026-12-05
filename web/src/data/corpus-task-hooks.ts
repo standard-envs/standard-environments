@@ -33,12 +33,13 @@ export function useCorpusTasks(
     scopeKey: ["corpus-tasks-scope", devUserId, datasetId] as const,
     match: matchScope,
   });
+  const effectiveStaleTime = scopeRefused || cachedRefused ? 0 : staleTime;
   const rest = useQuery({
     queryKey,
     queryFn: /** Read one corpus task page from REST. */ ({ signal }) =>
       datasetApi.fetchCorpusTaskPage(query, signal),
     enabled: enabled && !resetting,
-    ...(scopeRefused || cachedRefused ? { staleTime: 0 } : staleTime !== undefined ? { staleTime } : {}),
+    ...(effectiveStaleTime !== undefined ? { staleTime: effectiveStaleTime } : {}),
     // Keeps `1–50 of 480` steady while the next page loads instead of
     // collapsing the header to a dash on every click, unless this scope was refused.
     placeholderData: /** Retain previous page while loading unless the prior query or scope was refused. */ (

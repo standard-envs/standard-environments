@@ -175,9 +175,15 @@ export function useCanonicalTaskPage(
       next: null, facts: undefined, truncated: false };
   }
   const incomplete = !derived && visibleRestData !== undefined && restFacts === undefined;
+  let pageError = rest.error;
+  if (incomplete) {
+    pageError = new Error("Canonical task page facts are unavailable");
+  } else if (derived) {
+    pageError = legacy.error ?? rest.error;
+  }
   return {
     ...rest, data: incomplete ? undefined : visibleRestData,
-    error: incomplete ? new Error("Canonical task page facts are unavailable") : derived ? legacy.error ?? rest.error : rest.error,
+    error: pageError,
     source: "rest" as const, next: undefined, facts: incomplete ? undefined : restFacts,
     truncated: derived ? legacy.data?.truncated ?? false : false,
   };
