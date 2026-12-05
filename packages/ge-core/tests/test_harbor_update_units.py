@@ -27,6 +27,7 @@ def _stack(monkeypatch: pytest.MonkeyPatch, records: str, files: dict[str, str])
     """Read a stack from mocked git output, with a registry that has no rows."""
 
     def git(_repo: Path, *args: str) -> str:
+        """Answer log and diff-tree reads from the supplied records."""
         if args[0] == "log":
             return records
         if args[0] == "diff-tree":
@@ -172,6 +173,7 @@ def test_move_pin_restores_the_lines_when_the_lock_fails(tmp_path: Path) -> None
     path.write_text(f'pin = "git+https://fork@{COMMIT}"\n')
 
     def lock(_root: Path) -> None:
+        """Fail the lock so the rollback path runs."""
         raise RuntimeError("lock failed")
 
     with pytest.raises(RuntimeError, match="lock failed"):
@@ -206,6 +208,7 @@ def test_checkout_refuses_tracked_changes_before_switching(
     calls: list[tuple[str, ...]] = []
 
     def git(_path: Path, *args: str) -> str:
+        """Record reads and report one tracked modification."""
         calls.append(args)
         return " M file.py\n" if args[0] == "status" else ""
 
@@ -234,6 +237,7 @@ def test_checkout_creates_the_newest_branch_when_absent(
     calls: list[tuple[str, ...]] = []
 
     def git(_path: Path, *args: str) -> str:
+        """Record the switch and answer every read empty."""
         calls.append(args)
         return ""
 
