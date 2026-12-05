@@ -1,7 +1,9 @@
 """Review receipts for rebased branches."""
 
 import contextlib
+import hashlib
 import importlib.util
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -15,6 +17,7 @@ def rebased_review(tmp_path, monkeypatch):
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    module._git_review_diffs = module._review_diffs
     review = tmp_path / "review"
     review.mkdir()
     (review / "review.json").write_text("{}")
@@ -92,6 +95,49 @@ def test_rebased_review_ignores_hunk_offsets(rebased_review):
     shifted = patch("service.py", "after").replace(b"@@ -1 +1 @@", b"@@ -27 +31 @@")
     new["service.py"] = ("M", "100644", "100644", shifted)
     assert module.refusal(review, "pushed", "new-base") is None
+
+
+@pytest.mark.parametrize("moved", [False, True], ids=["offset-only", "other-function"])
+def test_rebased_review_preserves_edit_context(rebased_review, monkeypatch, moved):
+    """Offsets may move, but the same insertion in another function needs review."""
+    module, review, _, _, _ = rebased_review
+    monkeypatch.setattr(module, "_review_diffs", module._git_review_diffs)
+    real_run = subprocess.run
+
+    def git(command, **kwargs):
+        """Return Git's zero- or three-context patch for the mocked history."""
+        if "--raw" in command:
+            return subprocess.CompletedProcess(
+                command, 0, stdout=b":100644 100644 abc def M\0service.py\0"
+            )
+        if "--binary" in command:
+            head = command[-3]
+            function = "refund" if moved and head == "pushed" else "invoice"
+            offset = 20 if head == "pushed" else 10
+            header = (
+                b"diff --git a/service.py b/service.py\n"
+                b"--- a/service.py\n+++ b/service.py\n"
+            )
+            if "-U0" in command:
+                patch = f"@@ -{offset},0 +{offset + 1} @@\n+    audit()\n"
+            else:
+                patch = (
+                    f"@@ -{offset},2 +{offset},3 @@\n"
+                    f" def {function}():\n+    audit()\n     return 'ok'\n"
+                )
+            return subprocess.CompletedProcess(
+                command, 0, stdout=header + patch.encode()
+            )
+        if "patch-id" in command:
+            lines = kwargs["input"].splitlines(keepends=True)
+            body = b"".join(line for line in lines if not line.startswith(b"@@ "))
+            return subprocess.CompletedProcess(
+                command, 0, stdout=hashlib.sha256(body).hexdigest().encode() + b"\n"
+            )
+        return real_run(command, **kwargs)
+
+    monkeypatch.setattr(module.subprocess, "run", git)
+    assert (module.refusal(review, "pushed", "new-base") is None) is not moved
 
 
 @pytest.mark.parametrize("change", ["whitespace", "mode", "deleted", "binary"])

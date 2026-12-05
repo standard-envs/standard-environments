@@ -613,7 +613,7 @@ def _review_diffs(base: str, head: str) -> dict[str, tuple[str, str, str, bytes]
                 "--no-ext-diff",
                 "--no-textconv",
                 "--no-color",
-                "-U0",
+                "-U3",
                 base,
                 head,
                 "--",
