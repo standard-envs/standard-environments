@@ -107,20 +107,26 @@ METHOD_LINES = {
         re.compile(r"^- `(\w+)` \(([^,)]+), a (point|flaw) the task should (?:meet|not show)\): ", re.M),
     ),
 }
-#: A line shaped like a tier, rating or keyed bullet at any indent, any bullet marker, backticked or not (`Tier3`
-#: too); a line that no pattern above reads is refused, never dropped.
-# Review note (STA-372): refusing such a line anywhere, examples included, is deliberate, and so is refusing a
-# second pass-line sentence. Skipping either would let `ra_check` hold less than the brief shows. A revision that
-# adds one fails by name at plan time; a worked example belongs in a fence, which is never read.
+#: A line shaped like a tier (bold or not, `Tier3` too), rating or keyed bullet at any indent, marker or spacing,
+#: its key backticked, bare or hyphenated; a line that no pattern above reads is refused, never dropped.
+# Review note (STA-372): refusing such a line anywhere, examples and prose like `- Note: ...` included, is deliberate:
+# that is a bare owner line's shape, which no pattern can tell from prose, and skipping it would let `ra_check` hold
+# less than the brief shows. So is refusing a second pass-line sentence. A revision that adds one fails by name at
+# plan time; a worked example belongs in a fence, which is never read.
 KEY_LINE_SHAPE = re.compile(
-    r"^[ \t]*(?:[-*+] \*\*Tier(?![a-z])|\| [^|]*\((?:`[^`]*`|\w+)\) \||[-*+] (?:`[^`]*`|\w+ ?[(:]))", re.M
+    r"^[ \t]*(?:[-*+][ \t]+(?:\*\*)?Tier(?![a-z])|\| [^|]*\((?:`[^`]*`|\w+)\) \|"
+    r"|[-*+][ \t]+(?:`[^`]*`|[\w-]+[ \t]*[(:]))",
+    re.M,
 )
 #: A Markdown code fence: up to three spaces in, then three or more backticks or tildes.
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+#: A line of an indented code block: four spaces or a tab in.
+INDENTED = re.compile(r"^(?: {4}| {0,3}\t)")
 #: A Setext underline: up to three spaces in, then only `=` or only `-`.
 SETEXT = re.compile(r"^ {0,3}(?:=+|-+)[ \t]*$")
-#: A line that cannot be a Setext heading's text: blank, a heading, a list item, a quote or a table row.
-NOT_TITLE = re.compile(r"^[ \t]*$|^ {0,3}(?:#|[-*+][ \t]|\d+[.)][ \t]|>|\|)")
+#: A line that cannot be a Setext heading's text: blank, an ATX heading (`#`s, then a space or the line's end), a
+#: list item, a quote or a table row.
+NOT_TITLE = re.compile(r"^[ \t]*$|^ {0,3}(?:#{1,6}(?:[ \t]|$)|[-*+][ \t]|\d+[.)][ \t]|>|\|)")
 
 
 def in_fence(lines: list[str]) -> list[bool]:
@@ -138,9 +144,12 @@ def in_fence(lines: list[str]) -> list[bool]:
 
 
 def refuse_setext(lines: list[str]) -> None:
-    """Refuse a Setext heading (a prose line over `=` or `-`), which Markdown shows as a heading but the
-    ATX section bounds here and in the brief would miss."""
+    """Refuse a Setext heading (a prose line over `=` or `-`), which Markdown shows as a heading but the ATX section
+    bounds here and in the brief would miss; an indented line opens code only after a blank line or other code."""
     code = in_fence(lines)
+    for at, line in enumerate(lines):
+        if line.strip() and INDENTED.match(line) and (not at or code[at - 1] or not lines[at - 1].strip()):
+            code[at] = True
     for at in range(1, len(lines)):
         above = lines[at - 1]
         if SETEXT.match(lines[at]) and not (code[at] or code[at - 1] or NOT_TITLE.match(above) or SETEXT.match(above)):
@@ -198,6 +207,8 @@ def check_method_names(found: dict[str, list[Any]]) -> None:
         raise Fatal(f"METHOD.md's issues name owners {stray} that `The owners:` lacks, so no report could file them")
     if len(found["pass_line"]) > 1:
         raise Fatal(f"METHOD.md repeats pass_line {found['pass_line']}; ra_check would hold only the first")
+    # Review note (STA-372): `int()` never sees `01`. The tiers pattern reads only `[1-9]\d*`, so a `Tier 01` line
+    # stays unread and `KEY_LINE_SHAPE` refuses it by name (`test_a_zero_padded_tier_number_is_refused`).
     if 1 not in {int(number) for number, *_ in found["tiers"]}:
         raise Fatal("METHOD.md states no Tier 1, though every task must fail on a Tier 1 call")
 
@@ -231,13 +242,18 @@ def method_ratings(found: dict[str, list[Any]]) -> dict[str, dict[str, Any]]:
 
 
 def check_score_scale(text: str, found: dict[str, list[Any]], ratings: dict[str, dict[str, Any]]) -> None:
-    """Refuse a pass line or rating cutoff above 1, the top of the score scale, and a rule in *text* that
-    restates the pass line as another number (compared as numbers, so `0.6` and `0.60` agree)."""
+    """Refuse a pass line past the brief's two decimals, a pass line or rating cutoff above 1 (the top of the score
+    scale), and a rule in *text* restating the pass line as another number (`0.6` and `0.60` agree)."""
     line = float(found["pass_line"][0])
+    if abs(round(line, 2) - line) > 1e-9:
+        raise Fatal(
+            f"METHOD.md's pass line {found['pass_line'][0]} has more than two decimals, so the brief's "
+            f"{line:.2f} and ra_check would differ"
+        )
     cutoffs = [row["max_gap"] for row in ratings.values() if row["max_gap"] != math.inf]
     if outside := [value for value in (line, *cutoffs) if value > 1]:
         raise Fatal(f"METHOD.md's pass line or rating cutoffs {outside} fall outside the 0-1 score scale")
-    restated = re.findall(r"\b(?:at or below|score (?:is )?above) (\d\.\d+)", text)
+    restated = re.findall(r"\b(?:at or below|score (?:is )?above) (-?\d+(?:\.\d+)?)", text)
     if stray := sorted({value for value in restated if float(value) != line}):
         raise Fatal(
             f"METHOD.md's rules restate the pass line as {stray}, not {found['pass_line'][0]}, "

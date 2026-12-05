@@ -686,10 +686,18 @@ def test_a_zero_padded_tier_number_is_refused(monkeypatch):
         ra_common.diagnosis()
 
 
-def test_a_rule_restating_another_pass_line_is_refused(monkeypatch):
-    """Rule 1 restates the pass line; moving only one of the two splits the brief from ra_check."""
-    edited_method(monkeypatch, "at or below 0.60", "at or below 0.70")
-    with pytest.raises(ra_common.Fatal, match=r"restate the pass line as \['0.70'\], not 0.60"):
+@pytest.mark.parametrize("restated", ["0.70", "10.0", "-0.60", "1"])
+def test_a_rule_restating_another_pass_line_is_refused(monkeypatch, restated):
+    """Rule 1 restates the pass line; moving only one of the two, to any number, splits the brief from ra_check."""
+    edited_method(monkeypatch, "at or below 0.60", f"at or below {restated}")
+    with pytest.raises(ra_common.Fatal, match=rf"restate the pass line as \['{re.escape(restated)}'\], not 0.60"):
+        ra_common.diagnosis()
+
+
+def test_a_pass_line_past_two_decimals_is_refused(monkeypatch):
+    """The brief shows the pass line to two decimals, so `0.606` would read as `0.61` there but hold as 0.606."""
+    edited_method(monkeypatch, "The pass line is 0.60:", "The pass line is 0.606:")
+    with pytest.raises(ra_common.Fatal, match="pass line 0.606 has more than two decimals"):
         ra_common.diagnosis()
 
 
@@ -713,10 +721,20 @@ def test_a_setext_heading_is_refused_by_the_check_and_the_brief(monkeypatch):
         ra_plan.demoted(["Appendix", "========"])
 
 
-def test_a_rule_after_a_blank_line_or_list_item_is_kept_not_refused():
-    """`---` after a blank line or a list item is a thematic break, not a Setext underline."""
-    lines = ["Text", "", "---", "- item", "---", "## After"]
+def test_a_rule_after_a_blank_line_list_item_or_indented_code_is_kept_not_refused():
+    """`---` after a blank line, a list item or indented code is a thematic break, not a Setext underline."""
+    lines = ["Text", "", "---", "- item", "---", "", "    code", "", "    more code", "---", "## After"]
     assert ra_plan.demoted(lines) == [*lines[:-1], "### After"]
+
+
+@pytest.mark.parametrize(
+    ("lines", "title"), [(["#topic", "---"], "#topic"), (["Title", "    continued", "---"], "continued")]
+)
+def test_hash_text_or_an_indented_continuation_is_a_title_a_rule_underlines(lines, title):
+    """`#topic` (no space) is text, and an indented line right after text continues it, so `---` makes either a
+    Setext heading."""
+    with pytest.raises(ra_common.Fatal, match=f"'{title}' as a Setext heading"):
+        ra_plan.demoted(lines)
 
 
 def test_a_heading_with_closing_hashes_holds_its_section(monkeypatch):
@@ -734,11 +752,16 @@ def test_a_heading_with_closing_hashes_holds_its_section(monkeypatch):
         ("- `agent`: ", "- agent: "),
         ("| Good (`good`) |", "| Good (good) |"),
         ("- **Tier 3:", "- **Tier3:"),
+        ("- **Tier 3:", "- Tier 3:"),
+        ("- `data_error` (", "-  `data_error` ("),
+        ("- `data_error` (", "-\t`data_error` ("),
+        ("- `data_error` (", "- data_error  ("),
+        ("- `data_error` (", "- data-error ("),
     ],
 )
 def test_a_keyed_line_in_a_shape_the_patterns_skip_is_refused_not_dropped(monkeypatch, old, new):
-    """A key four spaces in, without backticks, under a `*` bullet, or with a digit right after `Tier` is
-    shown in the brief but read by no pattern, so it is refused by name."""
+    """A key indented, unbackticked or hyphenated, under any bullet marker and spacing, or a tier unbolded or
+    with a digit right after `Tier`, is shown in the brief but read by no pattern, so it is refused by name."""
     edited_method(monkeypatch, old, new)
     with pytest.raises(ra_common.Fatal, match="cannot read"):
         ra_common.diagnosis()
