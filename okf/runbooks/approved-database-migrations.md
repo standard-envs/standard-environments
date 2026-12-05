@@ -23,6 +23,7 @@ covers:
   - "infra/main-vm/require-migration-head.sh"
   - "packages/ge-core/tests/test_migration_head_guard.py"
   - "packages/ge-core/tests/test_migration_ci_query.py"
+  - "services/api/tests/migration_dml_guard_aliases.py"
   - "services/api/tests/migration_dml_guard_allowlist.py"
   - "services/api/tests/migration_dml_guard_sql.py"
   - "services/api/tests/migration_dml_guard_support.py"

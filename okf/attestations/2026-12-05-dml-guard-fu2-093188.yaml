@@ -1,0 +1,7 @@
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-05T10:17:18.891180Z"
+  kind: reread
+  status: pass
+  method: "Re-read approved-database-migrations.md against migration_dml_guard_support.py, migration_dml_guard_aliases.py, migration_dml_guard_sql.py, migration_dml_guard_allowlist.py, and test_migration_dml_guard.py (153 passed in 9.71s, test_migration_dml_allowlist_is_dated <1s)."
+  details: "Added migration_dml_guard_aliases.py to covers and running section; documented AS(...) no-space CTAS, reflective .__call__/__getattribute__, proven SQLAlchemy text() resolution, dotted attribute alias isolation, subscript merge preservation, later tuple-unpack per-target propagation, nested global invalidation, and FROM/JOIN/UNION/INTERSECT/EXCEPT/BETWEEN subquery exclusions."

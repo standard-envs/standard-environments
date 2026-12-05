@@ -64,7 +64,8 @@ _FN_CALL_PAT = (
     r"(?:"
     r"\."
     r"|\b(?!(?:IN|EXISTS|ANY|ALL|SOME|VALUES|CASE|WHEN|THEN|ELSE|END|AND|OR|NOT"
-    r"|ON|USING|WHERE|HAVING|GROUP|ORDER|AS|DISTINCT)\b)"
+    r"|ON|USING|WHERE|HAVING|GROUP|ORDER|AS|DISTINCT|FROM|JOIN|UNION|INTERSECT"
+    r"|EXCEPT|BETWEEN)\b)"
     r")"
     r"[^\W\d]\w*\s*\("
 )
@@ -161,9 +162,8 @@ def strip_sql_non_top_level(sql: str) -> str | None:
             continue
         if tok in {"'", '"'}:
             quote = tok
-            # PostgreSQL preserves E'...' escape mode across newline-only continuations
-            # without repeating E (docs 4.1.2.1; scan.l <xqs> -> state_before_str_stop).
-            # Escaped backslash `\\` (e.g. `E'a'\n'b\\'`) still closes `'`.
+            # PR #3476 note: PG keeps E'...' escape mode across newline-only
+            # continuations (4.1.2.1; scan.l <xqs>), while escaped '\\' closes '.
             if quote == "'" and cont_escape is not None and saw_nl:
                 escape_backslash = cont_escape
             else:

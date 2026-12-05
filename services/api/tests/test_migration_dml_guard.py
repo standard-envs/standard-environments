@@ -913,6 +913,11 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         "def upgrade():\n"
         '    op.execute(text("SELECT 1"))\n'
     )
+    select_from_subquery = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute("SELECT * FROM (SELECT 1) s")\n'
+    )
     a_vals = ", ".join(f'"{i}"' for i in range(17))
     b_vals = ", ".join(f'"{i}"' for i in range(16))
     many_loop_selects = (
@@ -941,6 +946,7 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
     assert migration_dml_violations(distinct_nested_attr_receivers, "m.py") == []
     assert migration_dml_violations(later_tuple_unpack_non_sink, "m.py") == []
     assert migration_dml_violations(imported_sa_text_select, "m.py") == []
+    assert migration_dml_violations(select_from_subquery, "m.py") == []
     assert migration_dml_violations(many_loop_selects, "m.py") == []
     assert strip_sql_non_top_level("SELECT 'it''s'") == "SELECT  "
     assert strip_sql_non_top_level('SELECT "a""b"') == "SELECT  _ident_ "
