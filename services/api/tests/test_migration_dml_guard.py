@@ -432,6 +432,17 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         "    for sql in second:\n        op.execute(sql)\n",
     ),
     (
+        "nested_fn_dict_unpack_alias",
+        "from alembic import op\ndef upgrade():\n"
+        '    statements = {"SELECT 1": "read"}\n'
+        "    def helper():\n"
+        "        first, second = statements, statements\n"
+        '        first.update({"DELETE FROM t": "cleanup"})\n'
+        "        for sql in second:\n"
+        "            op.execute(sql)\n"
+        "    helper()\n",
+    ),
+    (
         "loop_dedup_misaligned_dml",
         "from alembic import op\n"
         "def upgrade():\n"
@@ -699,6 +710,12 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         "        sql = statements\n"
         "        op.execute(sql)\n"
     )
+    loop_scalar_reader = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    for read in (op.get_bind().execute("SELECT 1").scalar,):\n'
+        "        read()\n"
+    )
     a_vals = ", ".join(f'"{i}"' for i in range(17))
     b_vals = ", ".join(f'"{i}"' for i in range(16))
     many_loop_selects = (
@@ -717,6 +734,7 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
     assert migration_dml_violations(shadowed_loop_alias, "m.py") == []
     assert migration_dml_violations(unrelated_alias_line_count, "m.py") == []
     assert migration_dml_violations(rebound_dict_loop_target, "m.py") == []
+    assert migration_dml_violations(loop_scalar_reader, "m.py") == []
     assert migration_dml_violations(many_loop_selects, "m.py") == []
     assert strip_sql_non_top_level("SELECT 'it''s'") == "SELECT  "
     assert strip_sql_non_top_level('SELECT "a""b"') == "SELECT  _ident_ "

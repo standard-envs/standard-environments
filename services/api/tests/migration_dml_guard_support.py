@@ -211,8 +211,10 @@ def _mutated_names(nodes: list[ast.stmt]) -> set[str]:
 
 def _combine_sink_methods(first: str | None, second: str | None) -> str | None:
     """Preserve strongest DB sink marker requirement across alternatives."""
-    if first is None and second is None:
-        return None
+    if first is None:
+        return second
+    if second is None:
+        return first
     if first in ALWAYS_BOUNDED_METHODS or second in ALWAYS_BOUNDED_METHODS:
         return "bulk_insert"
     return first if first == second else "execute"
@@ -674,6 +676,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         aliases: dict[str, str],
         enclosing_env: SqlEnv | None = None,
         dict_vars: set[str] | None = None,
+        enclosing_dicts: set[str] | None = None,
         *,
         check_def_calls: bool = True,
         scope_shadows: frozenset[str] = mod_shadows,
@@ -701,6 +704,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                     block_aliases,
                     enclosing_env=enclosing_env,
                     dict_vars=block_dicts,
+                    enclosing_dicts=enclosing_dicts,
                     scope_shadows=scope_shadows,
                     closure_shadows=closure_shadows,
                 ),
@@ -720,9 +724,10 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                     fn_aliases, _later_aliases(stmts[idx + 1 :], local_aliases)
                 )
                 nonlocals = _decl_names(stmt, ast.Nonlocal)
-                for name in (
+                fn_rebound = (
                     _arg_names(stmt.args) | nonlocals | _mutated_names(stmts[idx + 1 :])
-                ):
+                )
+                for name in fn_rebound:
                     fn_env.pop(name, None)
                 for name in _arg_names(stmt.args):
                     fn_aliases.pop(name, None)
@@ -732,10 +737,14 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 fn_shadows = closure_shadows | _scope_introspect_shadows(
                     stmt.body, stmt.args
                 )
+                fn_dicts = (
+                    enclosing_dicts if enclosing_dicts is not None else local_dicts
+                ) - fn_rebound
                 walk_stmts(
                     stmt.body,
                     fn_env,
                     fn_aliases,
+                    dict_vars=fn_dicts,
                     scope_shadows=fn_shadows,
                     closure_shadows=fn_shadows,
                 )
@@ -751,9 +760,14 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                     _merge_aliases(seen_aliases, local_aliases)
                     check_stmt_calls(stmt, local_env, local_aliases, scope_shadows)
                 cls_env, cls_aliases = dict(local_env), dict(local_aliases)
-                for name in _mutated_names(stmts[idx + 1 :]):
+                cls_mutated = _mutated_names(stmts[idx + 1 :])
+                for name in cls_mutated:
                     cls_env.pop(name, None)
+                cls_dicts = local_dicts - cls_mutated
                 body_enclosing = enclosing_env if enclosing_env is not None else cls_env
+                body_dicts = (
+                    enclosing_dicts if enclosing_dicts is not None else cls_dicts
+                )
                 cls_shadows = closure_shadows | _scope_introspect_shadows(stmt.body)
                 _merge_aliases(
                     local_aliases,
@@ -762,7 +776,8 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                         cls_env,
                         cls_aliases,
                         enclosing_env=body_enclosing,
-                        dict_vars=local_dicts,
+                        dict_vars=cls_dicts,
+                        enclosing_dicts=body_dicts,
                         scope_shadows=cls_shadows,
                         closure_shadows=closure_shadows,
                     ),
@@ -864,6 +879,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
     # Pass 1: evaluate top-level statements and definition headers in order.
     mod_env: SqlEnv = {}
     mod_aliases: dict[str, str] = {}
+    mod_dicts: set[str] = set()
     top_defs: list[ast.stmt] = []
     for top in tree.body:
         if isinstance(top, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -871,13 +887,15 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
             check_stmt_calls(top, mod_env, mod_aliases)
             top_defs.append(top)
         elif list(_child_stmt_blocks(top)):
-            mod_aliases.update(walk_stmts([top], mod_env, mod_aliases))
+            mod_aliases.update(
+                walk_stmts([top], mod_env, mod_aliases, dict_vars=mod_dicts)
+            )
             for name in _mutated_names([top]):
                 mod_env.pop(name, None)
         else:
             _apply_named_exprs(top, mod_env, mod_aliases)
             check_stmt_calls(top, mod_env, mod_aliases)
-            _bind_assignment(top, mod_env, mod_aliases)
+            _bind_assignment(top, mod_env, mod_aliases, mod_dicts)
     for name in _decl_names(tree, ast.Global):
         mod_env.pop(name, None)
     for def_node in top_defs:
@@ -887,7 +905,9 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
     mod_env.update(_collect_helper_returns(tree, mod_env))
 
     # Pass 2: walk every function and class entrypoint with finalized bindings.
-    walk_stmts(top_defs, mod_env, mod_aliases, check_def_calls=False)
+    walk_stmts(
+        top_defs, mod_env, mod_aliases, dict_vars=mod_dicts, check_def_calls=False
+    )
     for call, stmt_line, stmt_calls_count, method in pending_checks:
         if not call_has_bounded_marker(
             call,
