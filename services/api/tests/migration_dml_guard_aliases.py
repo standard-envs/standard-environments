@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from collections.abc import Iterable
 
 from migration_dml_guard_sql import ALWAYS_BOUNDED_METHODS, CHECKED_METHODS
 
@@ -99,6 +100,14 @@ def attr_alias_key(node: ast.Attribute) -> str:
     return f"attr:{ast.unparse(node)}"
 
 
+def attr_root_name(node: ast.Attribute) -> str | None:
+    """Return root `Name.id` of an attribute chain (`sa.orm.text` -> `'sa'`)."""
+    cur: ast.AST = node
+    while isinstance(cur, ast.Attribute):
+        cur = cur.value
+    return cur.id if isinstance(cur, ast.Name) else None
+
+
 def _getattr_method(attr: ast.AST) -> str | None:
     """Resolve `getattr`/`__getattribute__` attr arg to method or fail closed."""
     if isinstance(attr, ast.Constant) and isinstance(attr.value, str):
@@ -155,10 +164,24 @@ def clear_attr_prefix(aliases: dict[str, str], target_prefix: str) -> None:
         aliases.pop(key, None)
 
 
+def clear_sa_aliases(
+    aliases: dict[str, str], names: Iterable[str] | None = None
+) -> None:
+    """Drop SQLAlchemy `sa_mod:`/`sa_text:` provenance for `names` or all keys."""
+    if names is None:
+        for key in [
+            k for k in aliases if k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX))
+        ]:
+            aliases.pop(key, None)
+        return
+    for name in names:
+        aliases.pop(f"{SA_MOD_PREFIX}{name}", None)
+        aliases.pop(f"{SA_TEXT_PREFIX}{name}", None)
+
+
 def clear_attr_and_sa(aliases: dict[str, str], name: str) -> None:
     """Drop attribute and SQLAlchemy text bindings anchored on receiver `name`."""
-    aliases.pop(f"{SA_MOD_PREFIX}{name}", None)
-    aliases.pop(f"{SA_TEXT_PREFIX}{name}", None)
+    clear_sa_aliases(aliases, (name,))
     clear_attr_prefix(aliases, name)
 
 
@@ -189,6 +212,8 @@ def dict_key_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
 def merge_aliases(dst: dict[str, str], src: dict[str, str]) -> None:
     """Keep all possible DB sink aliases across control-flow merges."""
     for name, method in src.items():
+        if name.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX)):
+            continue
         if name not in dst:
             dst[name] = method
         elif (merged := combine_sink_methods(dst[name], method)) is not None:

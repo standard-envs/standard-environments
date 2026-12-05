@@ -560,6 +560,46 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         '    op.execute(text("SELECT 1"))\n',
     ),
     (
+        "conditional_sa_rebind_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade(cond=True):\n"
+        "    if cond:\n"
+        "        sa = fake\n"
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "conditional_sa_import_bypass",
+        "from alembic import op\n"
+        "def upgrade(cond=True):\n"
+        "    if cond:\n"
+        "        import sqlalchemy as sa\n"
+        "    else:\n"
+        "        sa = fake\n"
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "sa_attr_rebind_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    sa.text = fake\n"
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "star_import_sa_text_bypass",
+        "from sqlalchemy import text\nfrom alembic import op\n"
+        "from other_mod import *\n"
+        "def upgrade():\n"
+        '    op.execute(text("SELECT 1"))\n',
+    ),
+    (
+        "star_import_preserves_sink_alias",
+        "from alembic import op\n"
+        "run = op.execute\n"
+        "from other_mod import *\n"
+        "def upgrade():\n"
+        '    run("DELETE FROM t")\n',
+    ),
+    (
         "dunder_call_sink",
         "from alembic import op\n"
         "def upgrade():\n"
