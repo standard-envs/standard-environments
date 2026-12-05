@@ -5,3 +5,10 @@
   status: pass
   method: "Reread TM-39 against numeric-only failed identity evidence, exact parser schema, job/controller allowlist and mocked red-first refusal cases; no admission changes or hosted claim"
   details: "Record bounded identity refusal diagnostics"
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-279-identity-diagnostics"
+  at: "2026-12-05T22:01:15.563106Z"
+  kind: reread
+  status: pass
+  method: "Reread identity receipt projection, cancellation-shielded owned cleanup and final acceptance after receipt failure against three red-first tests; no hosted retry"
+  details: "Keep diagnostic receipts accurate and owned cleanup joined"

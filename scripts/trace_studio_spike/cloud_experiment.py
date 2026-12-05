@@ -777,7 +777,7 @@ class Experiment:
             "--limit",
             "20",
             "--format",
-            "json(jsonPayload.fixture,jsonPayload.reason,jsonPayload.checks,jsonPayload.stage,jsonPayload.errno)",
+            "json(jsonPayload.fixture,jsonPayload.reason,jsonPayload.checks,jsonPayload.stage,jsonPayload.errno,jsonPayload.identity)",
             stage="sanitized_fixture_receipts",
             check=False,
         )
@@ -1084,7 +1084,9 @@ class Experiment:
             else 0,
             billing_export_not_measured=True,
         )
-        self.event("experiment_end", acceptance=self.success)
+        self.event(
+            "experiment_end", acceptance=self.success and not self.receipt_failed
+        )
 
     def run(self) -> int:
         """Always attempt teardown, and report failed receipts as failed acceptance."""

@@ -789,7 +789,7 @@ def test_unattested_registry_collision_is_never_deleted(
 
 def test_controller_keeps_only_exact_numeric_identity_on_refusal(offline):
     """The host receipt keeps numeric evidence, never arbitrary provider fields."""
-    experiment, state, _, _, _ = offline
+    experiment, state, actions, _, _ = offline
     identity = {"uid": [0, 0, 0], "gid": [1, 1, 1], "groups": [0], "sandbox_id": 65534}
     base = {
         "fixture": "isolation_refused",
@@ -804,6 +804,8 @@ def test_controller_keeps_only_exact_numeric_identity_on_refusal(offline):
         {"jsonPayload": {**base, "stage": "home", "identity": identity}},
     ]
     assert experiment.run() == 0
+    log_read = next(args for args in actions if args[1:3] == ("logging", "read"))
+    assert "jsonPayload.identity" in log_read[log_read.index("--format") + 1]
     rows = [
         json.loads(line)
         for line in (experiment.receipt_dir / "cloud-receipt.jsonl")
@@ -814,3 +816,25 @@ def test_controller_keeps_only_exact_numeric_identity_on_refusal(offline):
         row["records"] for row in rows if row["stage"] == "job_isolation_receipts"
     )
     assert records == [{**base, "identity": identity}, base, {**base, "stage": "home"}]
+
+
+def test_duration_receipt_failure_cannot_report_acceptance(offline, monkeypatch):
+    """A failed duration receipt must make the final recorded acceptance false."""
+    experiment, _, _, _, _ = offline
+    original = experiment.event
+
+    def event(stage, **values):
+        """Model a failed write of the duration receipt only."""
+        if stage == "duration":
+            experiment.receipt_failed = True
+        original(stage, **values)
+
+    monkeypatch.setattr(experiment, "event", event)
+    assert experiment.run() == 1
+    rows = [
+        json.loads(line)
+        for line in (experiment.receipt_dir / "cloud-receipt.jsonl")
+        .read_text()
+        .splitlines()
+    ]
+    assert rows[-1]["stage"] == "experiment_end" and rows[-1]["acceptance"] is False

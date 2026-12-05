@@ -131,8 +131,19 @@ async def run_job(settings: Settings, scratch: Path) -> None:
         cleanup_failed = refusal is not None and refusal.cleanup_failed
         cleanup_completed = False
         try:
-            await sandbox.close()
+            deletion = asyncio.create_task(sandbox.close())
+            cancelled = False
+            while True:
+                try:
+                    await asyncio.shield(deletion)
+                    break
+                except asyncio.CancelledError:
+                    if deletion.cancelled():
+                        raise
+                    cancelled = True
             cleanup_completed = True
+            if cancelled:
+                raise asyncio.CancelledError
         except Exception:
             cleanup_failed = True
             if refusal is None:

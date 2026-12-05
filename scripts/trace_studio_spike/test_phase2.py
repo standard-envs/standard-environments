@@ -337,3 +337,37 @@ async def test_identity_refusal_logs_only_numeric_evidence(
     }
     terminal.assert_not_called()
     fixture.close.assert_awaited_once()
+
+
+async def test_cancel_during_sandbox_deletion_joins_cleanup(
+    monkeypatch, tmp_path, capsys
+):
+    """Cancellation must not cancel a deletion already waiting for its result."""
+    import asyncio
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    completed = asyncio.Event()
+
+    async def close():
+        """Model deletion that finishes only on the completion event."""
+        entered.set()
+        await release.wait()
+        completed.set()
+
+    refusal = cloud_sandbox.SandboxIsolationRefused("command_failed")
+    fixture = Mock(
+        start=AsyncMock(side_effect=refusal), close=AsyncMock(side_effect=close)
+    )
+    monkeypatch.setattr(phase2, "NamedCloudSandbox", Mock(return_value=fixture))
+    task = asyncio.create_task(phase2.run_job(_settings(), tmp_path))
+    await entered.wait()
+    task.cancel()
+    await asyncio.sleep(0)
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert completed.is_set()
+    assert json.loads(capsys.readouterr().out.splitlines()[-1]) == {
+        "fixture": "sandbox_cleanup_completed"
+    }

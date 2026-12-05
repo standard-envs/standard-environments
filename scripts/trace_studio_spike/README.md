@@ -85,7 +85,8 @@ and an allowlisted failing step and symbolic errno if available. An identity
 assertion refusal can also include only the observed numeric UID/GID triplets,
 supplementary GIDs and fixed expected ID. No provider
 output, environment values or credential material crosses this receipt. The job deletes its
-owned sandbox on exit and reports cleanup independently.
+owned sandbox on exit, joins deletion even when signaled, and reports cleanup
+independently. A failed receipt write cannot report accepted completion.
 
 `phase2-assets.json` records the immutable parent image and upstream asset pins;
 `prepare_image.py` checks clean committed source and hashes of those exact inputs
