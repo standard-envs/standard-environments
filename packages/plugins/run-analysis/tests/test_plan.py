@@ -779,6 +779,14 @@ def test_a_rule_under_another_break_a_list_heading_or_a_table_row_is_kept(lines)
     assert ra_plan.demoted(lines) == lines
 
 
+@pytest.mark.parametrize("opener", ["# Heading", "***"])
+def test_a_heading_or_rule_ends_a_table_so_text_under_it_takes_an_underline(opener):
+    """A table ends at a heading or rule, as a paragraph does, so the text after it is a paragraph again and the
+    `---` under it makes a Setext heading."""
+    with pytest.raises(ra_common.Fatal, match="'Title' as a Setext heading"):
+        ra_plan.demoted(["| a | b |", "|---|---|", opener, "Title", "---"])
+
+
 def test_a_rule_after_a_blank_line_list_item_or_indented_code_is_kept_not_refused():
     """`---` after a blank line, a list item or indented code is a thematic break, not a Setext underline."""
     lines = ["Text", "", "---", "- item", "---", "", "    code", "", "    more code", "---", "## After"]

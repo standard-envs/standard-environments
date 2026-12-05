@@ -146,7 +146,7 @@ def closes(fence: str, line: str) -> bool:
     return bool(mark and mark.group(1).startswith(fence) and not line.strip().strip(fence[0]))
 
 
-#: Blocks that end any paragraph above the line that opens them: a rule, an ATX heading, a fence and a quote.
+#: Blocks that end any paragraph or table above the line that opens them: a rule, an ATX heading, a fence and a quote.
 OPENERS = (THEMATIC_BREAK, ATX_HEADING, FENCE, QUOTE)
 
 
@@ -189,6 +189,9 @@ def refuse_setext(lines: list[str]) -> list[bool]:
             fence = "" if closes(fence, rest) else fence
             continue
         if held < len(boxes):
+            # Review note (STA-372): any list marker here, `2.` to `9.` too, starts a new list, since the paragraph is
+            # in the box this line left. commonmark.py 0.9.1 reads `> a` then `2. b` as a quote, then a list from 2.
+            # A `===` here is lazy paragraph text: the spec says an underline cannot be a lazy line.
             if para and rest.strip() and not any(block.match(rest) for block in (*OPENERS, LIST_ITEM)):
                 table = piped = False
                 continue  # a lazy line: paragraph text that stays in the item or quote above, never an underline
@@ -219,7 +222,8 @@ def refuse_setext(lines: list[str]) -> list[bool]:
             continue
         blank = not rest.strip()
         code = not (blank or para) and bool(INDENTED.match(rest))
-        table = not blank and (table or piped and bool(TABLE_DELIMITER.match(rest)))
+        opens = any(block.match(rest) for block in OPENERS)
+        table = not (blank or opens) and (table or piped and bool(TABLE_DELIMITER.match(rest)))
         para = not (blank or code or table or ATX_HEADING.match(rest) or THEMATIC_BREAK.match(rest))
         piped = para and "|" in rest
     return fenced
