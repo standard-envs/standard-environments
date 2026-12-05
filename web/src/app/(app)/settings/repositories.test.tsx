@@ -87,6 +87,35 @@ describe("Repositories", () => {
     expect(await within(row).findByText("new/se.toml")).toBeInTheDocument();
   });
 
+  it("rereads the manifest on Refresh after a failed fallback", async () => {
+    let calls = 0;
+    routes({
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([sourceWire]),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
+        ++calls === 1
+          ? response({ detail: "GitHub is unavailable" }, 502)
+          : response({
+              status: "found",
+              commit: "new",
+              reason: null,
+              manifest: null,
+              sets: [{ path: "se.toml", status: "found", reason: null }],
+              full_name: "davidbzyk/Ollama",
+              default_branch: "main",
+            }),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/imports`)}`]: () => response([]),
+    });
+    const user = userEvent.setup();
+    mount();
+
+    const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
+    expect(await within(row).findByRole("alert")).toHaveTextContent("GitHub is unavailable");
+    await user.click(within(row).getByRole("button", { name: "Refresh" }));
+
+    expect(await within(row).findByText("se.toml found")).toBeInTheDocument();
+    expect(calls).toBe(2);
+  });
+
   it("falls back to the manifest when Zero says the stored snapshot is stale", async () => {
     const stale = {
       ...sourceWire,
