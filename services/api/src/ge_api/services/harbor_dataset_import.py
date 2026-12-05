@@ -1211,6 +1211,9 @@ def taxonomy_evidence_expectation(
         title=task.harbor_name,
         summary=dataset.description or "",
         # No dataset version: an unchanged republished task keeps its taxonomy row.
+        # Review (STA-437): a run classified on the old digest and published on this one
+        # is refused, but infra/beast/release.sh defers the worker restart while any
+        # DatasetPublishWorkflow is open, so only GE_RELEASE_FORCE=1 can reach that.
         source_labels=(("dataset_name", dataset.name),),
         declared_tools=task.app_identities,
         runtime_shape=runtime_shape,

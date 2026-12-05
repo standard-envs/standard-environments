@@ -1931,6 +1931,40 @@ async def test_classify_rebuilds_a_report_whose_evidence_digests_are_stale(
 
 
 @pytest.mark.asyncio
+async def test_classify_retries_when_a_stale_report_lands_before_its_own_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stale report another attempt wrote first is never passed on to publication."""
+    primary = FakeClassifier(_accepted_response())
+    activities, request = _activity_with_cache(tmp_path, monkeypatch, primary)
+    _envelope_for(tmp_path, request.run_id)
+    envelope = tmp_path / request.run_id
+    readme = tmp_path / "tasks" / "incident-1" / "README.md"
+    readme.write_text("Use the API.")
+    stale = await build_report(
+        envelope,
+        _manifest(),
+        FakeClassifier(_accepted_response()),
+        FakeClassifier(_accepted_response()),
+    )
+    readme.write_text("Use the CLI.")
+
+    def write_after_stale(path: Path, report: TaxonomyReport) -> None:
+        """Land the stale report first, as an overlapping attempt would."""
+        if path.name == REPORT_NAME:
+            write_report(path, stale)
+        write_report(path, report)
+
+    monkeypatch.setattr(activities_module, "write_report", write_after_stale)
+
+    with pytest.raises(ApplicationError) as raised:
+        await activities.classify(request)
+
+    assert raised.value.type == "taxonomy_report_stale"
+    assert not raised.value.non_retryable
+
+
+@pytest.mark.asyncio
 async def test_a_retry_reuses_rows_a_run_stored_before_the_durable_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -313,7 +313,8 @@ concurrent shorter attempt from replacing a longer prefix. A retry re-extracts
 and validates its task prefix and evidence digests before resuming, so only the
 current batch can be replayed. A finished report found on retry is checked the same way:
 when a row's evidence digest no longer matches its task, as for a report written before
-STA-437, the report is deleted and the tasks are classified again, so publication does not
+STA-437, the report is deleted and the tasks are classified again (a stale report an
+overlapping attempt wrote first fails the attempt as retryable `taxonomy_report_stale`), so publication does not
 refuse it as `taxonomy_report_invalid`. A saved report from before STA-437 passed to
 `--taxonomy-report` is still refused; classify the dataset again. Each classified task is
 stored the moment it completes as a per-digest row in a durable cache beside the
