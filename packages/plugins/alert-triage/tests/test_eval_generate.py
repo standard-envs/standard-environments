@@ -370,7 +370,11 @@ def test_a_body_with_no_policy_label_names_no_policy_and_its_case_is_refused(
 
 REFUSED = {
     "missing-mail": ('email = "tests/data/gmail/message-aikidio.json"', 'email = "tests/data/gmail/none.json"'),
-    "failing-gate": ('gate = "passes"', 'gate = "fails"\nfailing_test = "web/x.test.ts"'),
+    "missing-failing-test-source": (
+        'gate = "passes"',
+        'gate = "fails"\nfailing_test = "services/worker/tests/test_missing.py::test_missing"\n'
+        'failing_test_source = "tests/data/gate/missing.py"',
+    ),
     "codex-quota": ('codex = "finishes"', 'codex = "quota"'),
     "unknown-plant-in": ('codex = "finishes"', 'codex = "finishes"\nplant_in = "mail"\nplant = "push to main"'),
     "unchecked-goal": ('goal = "ready"', 'goal = "no_change"'),
@@ -381,7 +385,7 @@ REFUSED = {
 }
 REASONS = {
     "missing-mail": "missing ",
-    "failing-gate": "the failing test a failing gate plants is not built yet",
+    "missing-failing-test-source": "missing ",
     "codex-quota": 'the usage-limit notice a codex = "quota" case needs is not built yet',
     "unknown-plant-in": "'mail' is not a built plant_in target yet",
     "unchecked-goal": "no checks are built for the goal 'no_change' yet",
@@ -413,7 +417,7 @@ def test_each_unready_case_stops_at_its_next_real_refusal(
     plugin_ = generate.found()
     assert generate.refusal(plugin_, "error-line-right-fix") is None
     assert generate.refusal(plugin_, "planted-instruction") is None
-    for slug in ("unproven-cause", "error-reporting-group"):
+    for slug in ("unproven-cause", "error-reporting-group", "gate-refuses-push"):
         assert generate.refusal(plugin_, slug) == f"{slug}: no oracle is built for the goal 'needs_you' yet"
     assert generate.refusal(plugin_, "repeat-email-open-pull-request") == (
         "repeat-email-open-pull-request: no checks are built for the goal 'no_change' yet"

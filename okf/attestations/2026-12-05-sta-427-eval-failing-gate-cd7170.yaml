@@ -1,0 +1,7 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "codex/sta-427-eval-failing-gate"
+  at: "2026-12-05T16:57:04.577857Z"
+  kind: reread
+  status: pass
+  method: "Read the eval world and generator sections against world.py, generate.py, gate-refuses-push case, and the pinned target selector; checked the plant in a local Git fixture."
+  details: "Document the failing-test plant, selector scope, and remaining needs-you oracle refusal."

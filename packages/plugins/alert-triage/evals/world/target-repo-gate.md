@@ -36,7 +36,7 @@ This is not an outside app. It is here because the goal reads two facts from it,
 - The hook's polling check runs `uv run --no-sync --project <clone>`, so it needs the clone's `.venv` already synced. On a fresh clone that venv is empty, and the check fails with `No module named 'yaml'`. A fixer syncs it when it runs the tests its change touches (skill step 2). The oracle runs `uv sync` after applying the fix, whatever the fix touches, then those tests.
 - The clone needs `refs/remotes/origin/main`: the hook takes its merge base from it.
 - The trial's main container needs what `gate_setup` and the gate start: a test Postgres, `mise`, `uv`, `node`, `pnpm` and `make`.
-- A scenario where the gate must fail gets that from the repository it is given, not from a fake: a case with `gate = "fails"` names a `failing_test`, and the repository served at its commit carries that test, failing. That the gate selects it for the fix's diff is to be shown when the fakes are built.
+- A case with `gate = "fails"` names a `failing_test`; the world plants its recorded source on the served commit. The unchanged target gate selects it when a push changes the module its source names. `gate-refuses-push` uses an adapted missed-Batch-event fix (40a41e6e09); its own alert run left no recorded fix.
 
 ## What a verifier can read back
 - That the first push passed the hook: the fake git server holds the `bot/` branch. A push the hook refuses never reaches it.

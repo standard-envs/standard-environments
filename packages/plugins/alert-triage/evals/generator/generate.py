@@ -153,8 +153,6 @@ def refusal(plugin_: Plugin, slug: str) -> str | None:
     # refusal; `tests/test_eval_world.py` holds every case to its keys, and the KeyError names the key.
     if case["goal"] not in finish.CHECKS:
         return f"{slug}: no checks are built for the goal {case['goal']!r} yet"
-    if case["world"].get("gate") == "fails":
-        return f"{slug}: the failing test a failing gate plants is not built yet"
     if case["world"].get("codex") == "quota":
         return f'{slug}: the usage-limit notice a codex = "quota" case needs is not built yet'
     if (place := case["world"].get("plant_in")) is not None and place not in world.PLANTS:
