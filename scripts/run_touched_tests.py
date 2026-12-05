@@ -1521,6 +1521,9 @@ NODE_PACKAGES: dict[str, tuple[tuple[str, ...], ...]] = {
     "services/zero/": (
         ("npm", "--prefix", "services/zero", "ci", "--ignore-scripts"),
         ("npm", "--prefix", "services/zero", "run", "type-check"),
+        # Review finding (no database slot needed) leaves the lock: the serial
+        # suite takes minutes of node work, and the slot caps heavy runs sharing
+        # the machine.
         (
             "uv",
             "run",

@@ -3,18 +3,10 @@ tasks that stay until the tables are dropped."""
 
 from __future__ import annotations
 
-from uuid import UUID, uuid4
-
-import sqlalchemy as sa
+from uuid import UUID
 
 from ge_api.db.tables import JobSubmission, Task
-from ge_api.db.tables.skill2env import (
-    Skill2EnvGeneration,
-    Skill2EnvSource,
-)
-from ge_core.ports.runner import RunStatus
 
-GENERATION_KIND = "skill2env_generate"
 OWNER = "dev-contributor"
 #: `SkillSource.model_dump(mode="json")` of an uploaded one-file skill.
 SNAPSHOT = {
@@ -63,20 +55,6 @@ def request(job_id: UUID, owner: str) -> dict:
     }
 
 
-def conversion_job(owner: str) -> JobSubmission:
-    """A finished conversion job, configured as the removed service froze it."""
-    job = JobSubmission(
-        job_id=uuid4(),
-        submitted_by=owner,
-        kind=GENERATION_KIND,
-        status=RunStatus.SUCCEEDED,
-        environment="docker",
-        max_attempts=1,
-    )
-    job.harbor_job_config = {"skill2env": request(job.job_id, owner)}
-    return job
-
-
 def candidate(task: Task, evidence_digest: str) -> dict:
     """The retained candidate a completed conversion stored for *task*."""
     return {
@@ -102,53 +80,3 @@ def receipt(task: Task, job: JobSubmission, **sections) -> dict:
         **PASSING_VALIDATION_SUMMARY,
         **sections,
     }
-
-
-async def add_generation(
-    session,
-    owner: str,
-    job: JobSubmission | None = None,
-    source_id: UUID | None = None,
-    **fields,
-) -> Skill2EnvGeneration:
-    """Store *job*'s generation (a new conversion by default), with a new source
-    unless *source_id* names the one a revalidation reused."""
-    job = conversion_job(owner) if job is None else job
-    session.add(job)
-    if source_id is None:
-        source = Skill2EnvSource(
-            owner_id=owner,
-            manifest_digest=SNAPSHOT["manifest_digest"],
-            snapshot=SNAPSHOT,
-        )
-        session.add(source)
-        await session.flush()
-        source_id = source.source_id
-    await session.flush()
-    generation = Skill2EnvGeneration(
-        job_id=job.job_id,
-        owner_id=owner,
-        source_id=source_id,
-        idempotency_key=str(uuid4()),
-        options=dict(OPTIONS),
-        **fields,
-    )
-    session.add(generation)
-    await session.flush()
-    return generation
-
-
-async def stamp_historical_unapproved_tasks(session, *tasks: Task) -> None:
-    """Reproduce the backfill for historical rows already public or accepted."""
-    async with session.begin_nested():
-        await session.execute(
-            sa.text("ALTER TABLE tasks DISABLE TRIGGER trg_skill2env_task")
-        )
-        await session.execute(
-            sa.update(Task)
-            .where(Task.task_id.in_([task.task_id for task in tasks]))
-            .values(generated_origin="unapproved")
-        )
-        await session.execute(
-            sa.text("ALTER TABLE tasks ENABLE TRIGGER trg_skill2env_task")
-        )

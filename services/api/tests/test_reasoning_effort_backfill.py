@@ -7,13 +7,8 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
-from custom_benchmark_rounds_api_support import _trial
 
 from ge_api.db.tables import Trial
-from ge_api.services.evaluation_config import (
-    PROVIDER_DEFAULT,
-    round_identity_digest,
-)
 from ge_api.services.reasoning_effort_backfill import (
     logging_harnesses,
 )
@@ -44,23 +39,6 @@ def _resolver(folders: dict[UUID, Path], tmp_path: Path):
         return ResolvedTrialArtifacts(trial_id, folder, tmp_path, "claude-code")
 
     return resolve
-
-
-async def _default(session, run, task, *, request=PROVIDER_DEFAULT, version="1.0.0"):
-    """A Claude Code trial as ingest stores one (`results.py`), with no level kept."""
-    _job, trial = await _trial(session, run, task)
-    document = {
-        **trial.evaluation_config,
-        "harness": "claude-code",
-        "harness_version": version,
-        "model_name": "claude-haiku-5-5",
-        "reasoning_effort": request,
-    }
-    trial.agent_name = "claude-code"
-    trial.evaluation_config = document
-    trial.evaluation_config_digest = round_identity_digest(document)
-    await session.flush()
-    return trial
 
 
 @pytest.mark.parametrize("harness", ["opencode", "pi", "antigravity-cli"])

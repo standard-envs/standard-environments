@@ -8,8 +8,6 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 from benchmark_builder_tools_support import (
-    CAPABILITY,
-    DOMAIN,
     OWNER,
 )
 from dataset_reads_api_support import _digest, _publication
@@ -22,7 +20,6 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.task_qa import (
     TaskQaSession,
-    TaskQaTurn,
 )
 from ge_api.services.benchmark_builder_tools import (
     BuilderTools,
@@ -32,7 +29,6 @@ from ge_api.services.custom_benchmarks import (
     BenchmarkFields,
     update_custom_benchmark,
 )
-from ge_api.services.lock_order import forget_for_harness
 from ge_api.testing import write_bundle
 from ge_core.conversation_tools import OPERATIONS, argument_problem
 from ge_core.layer_manifest import digest_bytes
@@ -158,41 +154,6 @@ async def _chat(session) -> TaskQaSession:
     session.add(chat)
     await session.flush()
     return chat
-
-
-async def _turn(session, storage, chat) -> BuilderTools:
-    """The operations as the agent holds them during one user message."""
-    # Each tool call is its own request and commit, which this session stands in for.
-    forget_for_harness(session)
-    turn = TaskQaTurn(
-        session_id=chat.session_id,
-        request_id=uuid4(),
-        message="message",
-        context={},
-        context_revision=1,
-    )
-    session.add(turn)
-    await session.flush()
-    return BuilderTools(session, storage, OWNER, chat, turn)
-
-
-def _list_body(picks, **fields) -> dict:
-    """The arguments of a `show_picks` call for *picks*."""
-    return {
-        "request_id": str(uuid4()),
-        "name": "Ledger work",
-        "description": "Ledger tasks.",
-        "domain_keys": [DOMAIN],
-        "capability_keys": [CAPABILITY],
-        "picks": [{"task_id": str(task.task_id), "reason": "fits"} for task in picks],
-        **fields,
-    }
-
-
-async def _show(tools: BuilderTools, picks, **fields) -> str:
-    """Store a list of *picks* and return its id."""
-    shown = await tools.call("show_picks", _list_body(picks, **fields))
-    return shown["list_id"]
 
 
 async def _renamed(session, benchmark_id, **changes) -> None:

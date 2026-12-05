@@ -20,7 +20,6 @@ from ge_api.db.tables import JobSubmission
 from ge_core.ports.runner import RunStatus
 
 DEPLOYMENT = "look-test"
-CONTROL_QUEUE = "ge-control-test"
 
 
 async def _row(

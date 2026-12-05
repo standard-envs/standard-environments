@@ -1,8 +1,6 @@
 """Run visibility as audience keys names exactly the runs the old predicate did, for
 every kind of reader and every way a run is shared, hidden or graded."""
 
-from datetime import UTC, datetime
-
 import pytest
 import sqlalchemy as sa
 from custom_benchmark_rounds_api_support import (
@@ -10,7 +8,6 @@ from custom_benchmark_rounds_api_support import (
     OWNER,
     STRANGER,
 )
-from skill2env_support import add_generation, stamp_historical_unapproved_tasks
 from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import (
@@ -119,26 +116,6 @@ def test_the_rule_sends_the_sql_the_old_predicate_sent(viewer):
         "tasks.generated_origin = 'unapproved'",
     )
     assert _sql(job_visible_to(principal)) == expected
-
-
-async def _origin(session, *tasks: Task, approved: bool) -> None:
-    """Mark *tasks* as Skill2Env output, security-approved or not."""
-    generation = await add_generation(session, OWNER)
-    if approved:
-        for task in tasks:
-            task.generated_origin = "approved"
-    else:
-        await stamp_historical_unapproved_tasks(session, *tasks)
-    session.add_all(
-        Skill2EnvTaskOrigin(
-            task_id=task.task_id,
-            digest=task.digest,
-            generation_id=generation.generation_id,
-            security_approved_at=datetime.now(UTC) if approved else None,
-        )
-        for task in tasks
-    )
-    await session.flush()
 
 
 STATES = [
