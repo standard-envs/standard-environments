@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Collection, Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from weakref import WeakKeyDictionary
 
 from migration_dml_guard_sql import (
@@ -28,15 +28,26 @@ from migration_dml_guard_sql import (
 
 DEFAULT_SA_ROOTS = frozenset({"sqlalchemy", "sql", "expression"})
 _SA_PATCH_ATTRS = frozenset({"text", "sql", "expression"})
-AST_LEAF_NODES = (
-    ast.Name,
-    ast.Constant,
-    ast.expr_context,
-    ast.operator,
-    ast.unaryop,
-    ast.cmpop,
-    ast.boolop,
-)
+_BUILTIN_EXEC_ROOTS = frozenset({"builtins", "__builtins__"})
+_AST_OP_NODES = (ast.expr_context, ast.operator, ast.unaryop, ast.cmpop, ast.boolop)
+AST_LEAF_NODES = (ast.Name, ast.Constant, *_AST_OP_NODES)
+_SKIP_STMT_EXPR = (ast.stmt, ast.FunctionDef, ast.AsyncFunctionDef, *_AST_OP_NODES)
+_SKIP_STMT_CALL = (ast.stmt, ast.FunctionDef, ast.AsyncFunctionDef, *AST_LEAF_NODES)
+
+
+def _append_children(
+    node: ast.AST, stack: list[ast.AST], skip: tuple[type[ast.AST], ...]
+) -> None:
+    """Push direct child AST nodes onto `stack`, skipping node types in `skip`."""
+    for field in node._fields:
+        val = getattr(node, field)
+        if isinstance(val, ast.AST):
+            if not isinstance(val, skip):
+                stack.append(val)
+        elif isinstance(val, list):
+            for item in val:
+                if isinstance(item, ast.AST) and not isinstance(item, skip):
+                    stack.append(item)
 
 
 def import_aliases(stmt: ast.Import | ast.ImportFrom) -> dict[str, str]:
@@ -45,7 +56,8 @@ def import_aliases(stmt: ast.Import | ast.ImportFrom) -> dict[str, str]:
         return {
             f"{SA_MOD_PREFIX}{a.asname or a.name.split('.')[0]}": "sqlalchemy"
             for a in stmt.names
-            if a.name == "sqlalchemy" or a.name.startswith("sqlalchemy.")
+            if a.name in {"sqlalchemy", "sqlalchemy.sql", "sqlalchemy.sql.expression"}
+            or (a.asname is None and a.name.startswith("sqlalchemy."))
         }
     mod = stmt.module or ""
     if mod == "alembic.op":
@@ -158,20 +170,32 @@ def _is_module_namespace_dict(node: ast.AST) -> bool:
     )
 
 
+def _write_targets_of(node: ast.AST) -> list[ast.expr]:
+    """Return assignment/delete/aug-assign targets mutated by a statement node."""
+    if isinstance(node, (ast.Assign, ast.Delete)):
+        return node.targets
+    if isinstance(node, (ast.AnnAssign, ast.AugAssign)):
+        return [node.target]
+    return []
+
+
 def has_dynamic_namespace_write(tree: ast.AST) -> bool:
     """True when code mutates globals via `globals()`, `sys.modules`, or `exec`."""
     for node in ast.walk(tree):
-        if isinstance(node, (ast.Assign, ast.Delete)):
-            targets = node.targets
-        elif isinstance(node, (ast.AnnAssign, ast.AugAssign)):
-            targets = [node.target]
-        elif isinstance(node, ast.Call):
+        if isinstance(node, ast.Call):
             fn = node.func
             if (isinstance(fn, ast.Name) and fn.id == "exec") or (
-                isinstance(fn, ast.Attribute)
-                and fn.attr == "exec"
+                isinstance(fn, (ast.Attribute, ast.Subscript))
                 and isinstance(fn.value, ast.Name)
-                and fn.value.id == "builtins"
+                and fn.value.id in _BUILTIN_EXEC_ROOTS
+                and (
+                    (isinstance(fn, ast.Attribute) and fn.attr == "exec")
+                    or (
+                        isinstance(fn, ast.Subscript)
+                        and isinstance(fn.slice, ast.Constant)
+                        and fn.slice.value == "exec"
+                    )
+                )
             ):
                 return True
             if (
@@ -188,9 +212,7 @@ def has_dynamic_namespace_write(tree: ast.AST) -> bool:
             ):
                 return True
             continue
-        else:
-            continue
-        for tgt in targets:
+        for tgt in _write_targets_of(node):
             for sub in ast.walk(tgt):
                 if isinstance(sub, ast.Subscript) and _is_module_namespace_dict(
                     sub.value
@@ -329,42 +351,65 @@ def merge_branch_sa_aliases(
 _DICT_MUTATING_METHODS = frozenset(
     {"update", "setdefault", "pop", "popitem", "clear", "__setitem__", "__delitem__"}
 )
+_SA_CAND_CACHE: WeakKeyDictionary[ast.stmt, tuple[ast.AST, ...]] = WeakKeyDictionary()
 
 
-def drop_sa_attr_and_star(nodes: Sequence[ast.stmt], aliases: dict[str, str]) -> None:
-    """Drop SQLAlchemy text provenance on `sa.text=`/`setattr` and `*` imports."""
-    if not any(k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX)) for k in aliases):
-        return
-    sa_mod_roots = _sa_mod_roots(aliases)
-    sa_text_roots = _sa_text_roots(aliases)
-    stack: list[ast.AST] = list(nodes)
+def _stmt_sa_patch_cands(stmt: ast.stmt) -> tuple[ast.AST, ...]:
+    """Return SA-relevant import/target/call nodes owned by `stmt`, cached."""
+    cached = _SA_CAND_CACHE.get(stmt)
+    if cached is not None:
+        return cached
+    cands: list[ast.AST] = []
+    stack: list[ast.AST] = [stmt]
     while stack:
         cur = stack.pop()
         if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             continue
         if (
-            isinstance(cur, ast.ImportFrom)
-            and any(a.name == "*" for a in cur.names)
-            and (cur.module or "") != "alembic.op"
+            (
+                isinstance(cur, ast.ImportFrom)
+                and any(a.name == "*" for a in cur.names)
+                and (cur.module or "") != "alembic.op"
+            )
+            or isinstance(cur, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Delete))
+            or (isinstance(cur, ast.Call) and bool(setattr_sa_roots(cur)))
+            or (
+                isinstance(cur, ast.Call)
+                and isinstance(cur.func, ast.Attribute)
+                and cur.func.attr in _DICT_MUTATING_METHODS
+            )
         ):
-            clear_sa_aliases(aliases)
-            return
-        if isinstance(cur, (ast.Assign, ast.Delete)):
-            for target in cur.targets:
-                drop_sa_target_attr(target, aliases)
-        elif isinstance(cur, (ast.AnnAssign, ast.AugAssign)):
-            drop_sa_target_attr(cur.target, aliases)
-        elif any(
-            r in sa_mod_roots or r in sa_text_roots for r in setattr_sa_roots(cur)
-        ) or (
-            isinstance(cur, ast.Call)
-            and isinstance(cur.func, ast.Attribute)
-            and cur.func.attr in _DICT_MUTATING_METHODS
-            and _sa_dict_expr(cur.func.value, sa_mod_roots)
-        ):
-            clear_sa_aliases(aliases)
-        if not isinstance(cur, AST_LEAF_NODES):
-            stack.extend(ast.iter_child_nodes(cur))
+            cands.append(cur)
+        _append_children(cur, stack, AST_LEAF_NODES)
+    res = tuple(cands)
+    _SA_CAND_CACHE[stmt] = res
+    return res
+
+
+def drop_sa_attr_and_star(nodes: Sequence[ast.stmt], aliases: dict[str, str]) -> None:
+    """Drop SQLAlchemy text provenance on `sa.text=`/`setattr` and `*` imports."""
+    if not nodes or not any(
+        k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX)) for k in aliases
+    ):
+        return
+    sa_mod_roots = _sa_mod_roots(aliases)
+    sa_text_roots = _sa_text_roots(aliases)
+    for stmt in nodes:
+        for cur in _stmt_sa_patch_cands(stmt):
+            if isinstance(cur, ast.ImportFrom):
+                clear_sa_aliases(aliases)
+                return
+            if targets := _write_targets_of(cur):
+                for target in targets:
+                    drop_sa_target_attr(target, aliases)
+            elif any(
+                r in sa_mod_roots or r in sa_text_roots for r in setattr_sa_roots(cur)
+            ) or (
+                isinstance(cur, ast.Call)
+                and isinstance(cur.func, ast.Attribute)
+                and _sa_dict_expr(cur.func.value, sa_mod_roots)
+            ):
+                clear_sa_aliases(aliases)
 
 
 def helper_sa_refs(
@@ -374,18 +419,10 @@ def helper_sa_refs(
     sub_mutated: Sequence[set[str]],
 ) -> frozenset[str]:
     """Return SQLAlchemy `text` helper keys active inside `stmt`."""
-    if SA_DISABLED_KEY in base_aliases:
-        return frozenset()
-    scoped = {
-        k: v
-        for k, v in base_aliases.items()
-        if k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX))
-        and k.split(":", 1)[1] not in args
-    }
+    scoped = {k: base_aliases[k] for k in sa_refs(base_aliases, args)}
     for sub, mut in zip(stmt.body, sub_mutated, strict=True):
         if isinstance(sub, (ast.Import, ast.ImportFrom)):
-            for name in imported_local_names(sub):
-                clear_sa_aliases(scoped, (name,))
+            clear_sa_aliases(scoped, imported_local_names(sub))
             if (
                 isinstance(sub, ast.ImportFrom)
                 and any(a.name == "*" for a in sub.names)
@@ -408,13 +445,57 @@ def _escaped_names_in(tree: ast.Module) -> set[str]:
         elif isinstance(node, ast.Dict):
             out.update(v.id for v in node.values if isinstance(v, ast.Name))
         elif isinstance(node, ast.Call):
-            for arg in node.args:
-                if isinstance(arg, ast.Name):
-                    out.add(arg.id)
-            for kw in node.keywords:
-                if isinstance(kw.value, ast.Name):
-                    out.add(kw.value.id)
+            vals = [*node.args, *(kw.value for kw in node.keywords)]
+            out.update(v.id for v in vals if isinstance(v, ast.Name))
     return out
+
+
+def _record_sa_bind(
+    val: ast.expr,
+    targets: list[ast.expr],
+    sa_roots: set[str],
+    alias_binds: list[tuple[ast.expr, list[ast.expr]]],
+    dict_binds: list[tuple[ast.expr, list[ast.expr]]],
+) -> None:
+    """Queue candidate SA module/text alias or dict-surface bindings."""
+    if (
+        isinstance(val, ast.Name)
+        or (isinstance(val, ast.Attribute) and val.attr in _SA_PATCH_ATTRS)
+        or _is_sys_modules_access(val)
+        or _is_import_module_sa_call(val)
+    ):
+        alias_binds.append((val, targets))
+    if (
+        isinstance(val, ast.Name)
+        or _sa_dict_expr(val, sa_roots)
+        or _is_unknown_dict_expr(val)
+    ):
+        dict_binds.append((val, targets))
+
+
+def _is_sa_or_tracked_dict(
+    node: ast.AST, sa_roots: set[str], sa_dict_roots: set[str]
+) -> bool:
+    """True when `node` is an SA dict expression or tracked alias to one."""
+    return _sa_dict_expr(node, sa_roots) or (
+        isinstance(node, ast.Name) and node.id in sa_dict_roots
+    )
+
+
+def _add_target_names(
+    targets: list[ast.expr], dest: set[str], also: set[str] | None = None
+) -> bool:
+    """Add target names to `dest` (and optionally `also`); return True if changed."""
+    changed = False
+    for tgt in targets:
+        for name in target_names(tgt):
+            if name not in dest:
+                dest.add(name)
+                changed = True
+            if also is not None and name not in also:
+                also.add(name)
+                changed = True
+    return changed
 
 
 def is_sa_monkeypatched(tree: ast.Module) -> bool:
@@ -428,7 +509,9 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
     dict_binds: list[tuple[ast.expr, list[ast.expr]]] = []
     call_candidates: list[ast.Call] = []
     write_targets: list[ast.Attribute | ast.Subscript] = []
-    for node in ast.walk(tree):
+    walk_stack: list[ast.AST] = [tree]
+    while walk_stack:
+        node = walk_stack.pop()
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             for key in import_aliases(node):
                 if key.startswith(SA_MOD_PREFIX):
@@ -439,46 +522,15 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
                     sa_text_roots.add(key.split(":", 1)[1])
             continue
         if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
-            val = node.value
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            if (
-                isinstance(val, ast.Name)
-                or (isinstance(val, ast.Attribute) and val.attr in _SA_PATCH_ATTRS)
-                or _is_sys_modules_access(val)
-                or _is_import_module_sa_call(val)
-            ):
-                alias_binds.append((val, targets))
-            if (
-                isinstance(val, ast.Name)
-                or _sa_dict_expr(val, sa_roots)
-                or _is_unknown_dict_expr(val)
-            ):
-                dict_binds.append((val, targets))
-            for tgt in targets:
-                if isinstance(tgt, (ast.Attribute, ast.Subscript)):
-                    write_targets.append(tgt)
-        elif isinstance(node, ast.Delete):
-            for tgt in node.targets:
-                if isinstance(tgt, (ast.Attribute, ast.Subscript)):
-                    write_targets.append(tgt)
-        elif isinstance(node, ast.AugAssign):
-            if isinstance(node.target, (ast.Attribute, ast.Subscript)):
-                write_targets.append(node.target)
-        elif isinstance(node, ast.NamedExpr):
-            val = node.value
-            if (
-                isinstance(val, ast.Name)
-                or (isinstance(val, ast.Attribute) and val.attr in _SA_PATCH_ATTRS)
-                or _is_sys_modules_access(val)
-                or _is_import_module_sa_call(val)
-            ):
-                alias_binds.append((val, [node.target]))
-            if (
-                isinstance(val, ast.Name)
-                or _sa_dict_expr(val, sa_roots)
-                or _is_unknown_dict_expr(val)
-            ):
-                dict_binds.append((val, [node.target]))
+            _record_sa_bind(node.value, targets, sa_roots, alias_binds, dict_binds)
+        for tgt in _write_targets_of(node):
+            if isinstance(tgt, (ast.Attribute, ast.Subscript)):
+                write_targets.append(tgt)
+        if isinstance(node, ast.NamedExpr):
+            _record_sa_bind(
+                node.value, [node.target], sa_roots, alias_binds, dict_binds
+            )
         elif isinstance(node, ast.Call):
             fn = node.func
             if (isinstance(fn, ast.Name) and fn.id == "setattr" and node.args) or (
@@ -489,6 +541,7 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
                 )
             ):
                 call_candidates.append(node)
+        _append_children(node, walk_stack, AST_LEAF_NODES)
     if not call_candidates and not write_targets:
         return False
     changed = bool(alias_binds or dict_binds)
@@ -505,49 +558,25 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
                 else None
             )
             if src_root in sa_roots:
-                for tgt in targets:
-                    for name in target_names(tgt):
-                        if name not in sa_roots:
-                            sa_roots.add(name)
-                            changed = True
-                        if (
-                            src_root in imported_sa_roots
-                            and name not in imported_sa_roots
-                        ):
-                            imported_sa_roots.add(name)
-                            changed = True
+                also = imported_sa_roots if src_root in imported_sa_roots else None
+                changed |= _add_target_names(targets, sa_roots, also)
             elif src_root in sa_text_roots:
-                for tgt in targets:
-                    for name in target_names(tgt):
-                        if name not in sa_text_roots:
-                            sa_text_roots.add(name)
-                            changed = True
+                changed |= _add_target_names(targets, sa_text_roots)
         for val, targets in dict_binds:
-            is_sa_dict = _sa_dict_expr(val, sa_roots) or (
-                isinstance(val, ast.Name) and val.id in sa_dict_roots
-            )
-            is_unknown_dict = _is_unknown_dict_expr(val, unknown_dict_roots)
-            if is_sa_dict or is_unknown_dict:
+            is_sa_dict = _is_sa_or_tracked_dict(val, sa_roots, sa_dict_roots)
+            if is_sa_dict or _is_unknown_dict_expr(val, unknown_dict_roots):
                 dest = sa_dict_roots if is_sa_dict else unknown_dict_roots
-                for tgt in targets:
-                    for name in target_names(tgt):
-                        if name not in dest:
-                            dest.add(name)
-                            changed = True
+                changed |= _add_target_names(targets, dest)
     has_patch_surface = False
     for call in call_candidates:
-        if setattr_sa_roots(call):
+        roots = setattr_sa_roots(call)
+        if roots:
             has_patch_surface = True
-        if any(
-            sa_root in sa_roots or sa_root in sa_text_roots
-            for sa_root in setattr_sa_roots(call)
-        ):
+        if any(r in sa_roots or r in sa_text_roots for r in roots):
             return True
         if isinstance(call.func, ast.Attribute):
             recv = call.func.value
-            if _sa_dict_expr(recv, sa_roots) or (
-                isinstance(recv, ast.Name) and recv.id in sa_dict_roots
-            ):
+            if _is_sa_or_tracked_dict(recv, sa_roots, sa_dict_roots):
                 return True
             if _is_unknown_dict_expr(recv, unknown_dict_roots):
                 has_patch_surface = True
@@ -557,27 +586,49 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
                 has_patch_surface = True
             if _sa_attr_chain_patched(tgt, sa_roots, sa_text_roots):
                 return True
-        if isinstance(tgt, ast.Subscript):
-            if (
-                _is_sys_modules_access(tgt)
-                or _sa_dict_expr(tgt.value, sa_roots)
-                or (isinstance(tgt.value, ast.Name) and tgt.value.id in sa_dict_roots)
-            ):
-                return True
-            if _is_unknown_dict_expr(tgt.value, unknown_dict_roots):
-                has_patch_surface = True
+        elif _is_sys_modules_access(tgt) or _is_sa_or_tracked_dict(
+            tgt.value, sa_roots, sa_dict_roots
+        ):
+            return True
+        elif _is_unknown_dict_expr(tgt.value, unknown_dict_roots):
+            has_patch_surface = True
     if not has_patch_surface:
         return False
     return bool(_escaped_names_in(tree) & (imported_sa_roots | sa_text_roots))
 
 
 _MUTATING_METHODS = frozenset(
-    {"append", "extend", "insert", "pop", "clear", "update"}
-    | {"setdefault", "remove", "sort", "reverse", "add", "discard"}
+    {
+        "append",
+        "extend",
+        "insert",
+        "pop",
+        "clear",
+        "update",
+        "setdefault",
+        "remove",
+        "sort",
+        "reverse",
+        "add",
+        "discard",
+    }
 )
 INTROSPECT_CALLS = frozenset(
-    {"hasattr", "isinstance", "issubclass", "callable", "repr", "str", "id", "type"}
-    | {"list", "tuple", "set", "iter", "next"}
+    {
+        "hasattr",
+        "isinstance",
+        "issubclass",
+        "callable",
+        "repr",
+        "str",
+        "id",
+        "type",
+        "list",
+        "tuple",
+        "set",
+        "iter",
+        "next",
+    }
 )
 
 
@@ -599,7 +650,7 @@ _ExprScope = _LamScope | _CompScope
 
 
 def sa_expr_provenance(node: ast.AST | None, aliases: dict[str, str]) -> str | None:
-    """Return `SA_MOD_PREFIX` or `SA_TEXT_PREFIX` if `node` aliases proven SA obj."""
+    """Return SA mod or text prefix if `node` aliases a proven SQLAlchemy obj."""
     if node is None:
         return None
     attrs: list[str] = []
@@ -625,104 +676,61 @@ def sa_expr_provenance(node: ast.AST | None, aliases: dict[str, str]) -> str | N
     return None
 
 
-def collect_fresh_shadows(tree: ast.Module, names: Collection[str]) -> frozenset[str]:
-    """Return tracked fresh constructor/module names bound or shadowed in `tree`."""
-    watched = frozenset(names)
-    shadows: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                local = alias.asname or alias.name.split(".")[0]
-                if local in watched and not (
-                    alias.name == "types" and alias.asname is None
-                ):
-                    shadows.add(local)
-        elif isinstance(node, ast.ImportFrom):
-            mod = node.module or ""
-            for alias in node.names:
-                if alias.name == "*":
-                    if mod != "alembic.op":
-                        shadows.update(watched)
-                else:
-                    local = alias.asname or alias.name
-                    if local in watched and not (
-                        mod == "types"
-                        and alias.name == "SimpleNamespace"
-                        and alias.asname is None
-                    ):
-                        shadows.add(local)
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            if node.name in watched:
-                shadows.add(node.name)
-        elif isinstance(node, ast.arg) and node.arg in watched:
-            shadows.add(node.arg)
-        elif (
-            isinstance(node, ast.Name)
-            and isinstance(node.ctx, ast.Store)
-            and node.id in watched
-        ):
-            shadows.add(node.id)
-        elif (
-            isinstance(node, ast.ExceptHandler)
-            and node.name in watched
-            or (
-                isinstance(node, (ast.MatchAs, ast.MatchStar))
-                and node.name is not None
-                and node.name in watched
-            )
-        ):
-            assert node.name is not None
-            shadows.add(node.name)
-        elif isinstance(node, ast.MatchMapping) and node.rest in watched:
-            shadows.add(node.rest)
-    return frozenset(shadows)
-
-
 def stmt_nodes_scoped(
-    node: ast.AST,
+    node: ast.AST, target_type: type[ast.AST] | None = None
 ) -> Iterator[tuple[ast.AST, frozenset[str], tuple[_ExprScope, ...]]]:
     """Yield `(node, shadowed_names, expr_scopes)` within `node`."""
+    skip = _SKIP_STMT_CALL if target_type is not None else _SKIP_STMT_EXPR
     stack: list[tuple[ast.AST, frozenset[str], tuple[_ExprScope, ...]]] = [
         (node, frozenset(), ())
     ]
     while stack:
         current, shadows, expr_scopes = stack.pop()
-        yield current, shadows, expr_scopes
+        if target_type is None or isinstance(current, target_type):
+            yield current, shadows, expr_scopes
         if isinstance(current, AST_LEAF_NODES):
             continue
         if isinstance(current, ast.Lambda):
-            for d in [*current.args.defaults, *current.args.kw_defaults]:
+            for d in (*current.args.defaults, *current.args.kw_defaults):
                 if d is not None:
                     stack.append((d, shadows, expr_scopes))
             params = frozenset(arg_names(current.args))
-            new_scope: _LamScope = (
+            lam: _LamScope = (
                 "lam",
                 params,
                 tuple(param_default_pairs(current.args)),
             )
-            stack.append((current.body, shadows | params, (*expr_scopes, new_scope)))
+            stack.append((current.body, shadows | params, (*expr_scopes, lam)))
             continue
         if isinstance(
             current, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
         ):
-            comp_shadows = set(shadows)
-            comp_scopes: list[_ExprScope] = list(expr_scopes)
+            comp_shadows, comp_scopes = set(shadows), list(expr_scopes)
             for gen in current.generators:
                 stack.append((gen.iter, frozenset(comp_shadows), tuple(comp_scopes)))
                 comp_shadows.update(target_names(gen.target))
                 comp_scopes.append(("comp", gen.target, gen.iter))
                 for cond in gen.ifs:
                     stack.append((cond, frozenset(comp_shadows), tuple(comp_scopes)))
-            body_shadows = frozenset(comp_shadows)
-            body_scopes = tuple(comp_scopes)
-            for child in ast.iter_child_nodes(current):
-                if not isinstance(child, ast.comprehension):
-                    stack.append((child, body_shadows, body_scopes))
+            b_sh, b_sc = frozenset(comp_shadows), tuple(comp_scopes)
+            elts = (
+                (current.key, current.value)
+                if isinstance(current, ast.DictComp)
+                else (current.elt,)
+            )
+            for elt in elts:
+                if not isinstance(elt, skip):
+                    stack.append((elt, b_sh, b_sc))
             continue
-        for child in ast.iter_child_nodes(current):
-            if isinstance(child, (ast.stmt, ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            stack.append((child, shadows, expr_scopes))
+        for field in current._fields:
+            val = getattr(current, field)
+            if isinstance(val, ast.AST):
+                if not isinstance(val, skip):
+                    stack.append((val, shadows, expr_scopes))
+            elif isinstance(val, list):
+                for item in val:
+                    if isinstance(item, ast.AST) and not isinstance(item, skip):
+                        stack.append((item, shadows, expr_scopes))
 
 
 def stmt_nodes(node: ast.AST) -> Iterator[ast.AST]:
@@ -794,25 +802,22 @@ def _stmt_mutated_quad(
                 if k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX))
             }
             non_sa.update(n for n in imported if n not in sa_imp)
-        elif isinstance(cur, ast.ExceptHandler) and cur.name:
-            no_calls.add(cur.name)
-            direct.add(cur.name)
-            non_sa.add(cur.name)
-        elif isinstance(cur, ast.NamedExpr):
-            no_calls.add(cur.target.id)
-            direct.add(cur.target.id)
-            non_sa.add(cur.target.id)
-        elif isinstance(cur, (ast.MatchAs, ast.MatchStar)) and cur.name:
-            no_calls.add(cur.name)
-            non_sa.add(cur.name)
-        elif isinstance(cur, ast.MatchMapping) and cur.rest:
-            no_calls.add(cur.rest)
-            non_sa.add(cur.rest)
+        elif isinstance(cur, (ast.ExceptHandler, ast.NamedExpr)):
+            bound_name = cur.target.id if isinstance(cur, ast.NamedExpr) else cur.name
+            if bound_name:
+                no_calls.add(bound_name)
+                direct.add(bound_name)
+                non_sa.add(bound_name)
+        elif isinstance(cur, (ast.MatchAs, ast.MatchStar, ast.MatchMapping)):
+            pat_name = cur.rest if isinstance(cur, ast.MatchMapping) else cur.name
+            if pat_name:
+                no_calls.add(pat_name)
+                non_sa.add(pat_name)
         elif (mut_target := mutating_call_target(cur)) is not None:
             calls_only.add(mut_target)
         if isinstance(cur, AST_LEAF_NODES):
             continue
-        stack.extend(ast.iter_child_nodes(cur))
+        _append_children(cur, stack, AST_LEAF_NODES)
     quad = (
         frozenset(no_calls),
         frozenset(calls_only),
@@ -823,12 +828,22 @@ def _stmt_mutated_quad(
     return quad
 
 
+def _collect_mutated_slot(nodes: Sequence[ast.stmt], slot: int) -> set[str]:
+    """Union one `_stmt_mutated_quad` slot across `nodes`."""
+    out: set[str] = set()
+    for stmt in nodes:
+        out.update(_stmt_mutated_quad(stmt)[slot])
+    return out
+
+
 def direct_name_rebounds(nodes: Sequence[ast.stmt]) -> set[str]:
     """Collect directly rebound bare variable names (skipping subscript writes)."""
-    rebound: set[str] = set()
-    for stmt in nodes:
-        rebound.update(_stmt_mutated_quad(stmt)[2])
-    return rebound
+    return _collect_mutated_slot(nodes, 2)
+
+
+def stmt_call_mutated_names(stmt: ast.stmt) -> frozenset[str]:
+    """Return cached container names mutated by in-place calls inside `stmt`."""
+    return _stmt_mutated_quad(stmt)[1]
 
 
 def mutated_names(nodes: Sequence[ast.stmt], *, include_calls: bool = True) -> set[str]:
@@ -844,10 +859,7 @@ def mutated_names(nodes: Sequence[ast.stmt], *, include_calls: bool = True) -> s
 
 def non_sa_mutated_names(nodes: Sequence[ast.stmt]) -> set[str]:
     """Collect variable names bound by non-SQLAlchemy statements in `nodes`."""
-    mutated: set[str] = set()
-    for stmt in nodes:
-        mutated.update(_stmt_mutated_quad(stmt)[3])
-    return mutated
+    return _collect_mutated_slot(nodes, 3)
 
 
 def invalidate_sql_target(target: ast.AST, env: SqlEnv) -> None:
@@ -897,13 +909,7 @@ def mutated_container_globals(tree: ast.AST, *, has_global: bool = True) -> set[
             for block in child_stmt_blocks(sub):
                 stmt_stack.extend(block)
             for node in stmt_nodes(sub):
-                if isinstance(node, (ast.Assign, ast.Delete)):
-                    tgts = node.targets
-                elif isinstance(node, (ast.AnnAssign, ast.AugAssign)):
-                    tgts = [node.target]
-                else:
-                    continue
-                for tgt in tgts:
+                for tgt in _write_targets_of(node):
                     if (
                         isinstance(tgt, ast.Subscript)
                         and (root := subscript_root_name(tgt)) is not None
@@ -934,8 +940,7 @@ def guaranteed_try_imports(stmt: ast.Try) -> dict[str, str]:
     imported: dict[str, str] = {}
     for sub in stmt.body:
         if isinstance(sub, (ast.Import, ast.ImportFrom)):
-            for name in imported_local_names(sub):
-                clear_sa_aliases(imported, (name,))
+            clear_sa_aliases(imported, imported_local_names(sub))
             imported.update(import_aliases(sub))
         else:
             clear_sa_aliases(imported, mutated_names([sub], include_calls=False))

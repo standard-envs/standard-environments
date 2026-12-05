@@ -1840,6 +1840,25 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         'def q(): return "SELECT 1"\n'
         "def upgrade(): op.execute(q())\n",
     ),
+    (
+        "exec_global_sa_text_rebind",
+        "from sqlalchemy import text\nfrom alembic import op\n"
+        "def upgrade():\n"
+        '    exec("global text\\ntext = f")\n'
+        '    op.execute(text("CREATE INDEX i ON t (x)"))\n',
+    ),
+    (
+        "exec_builtins_subscript_sa_rebind",
+        "from sqlalchemy import text\nfrom alembic import op\n"
+        "def upgrade():\n"
+        '    __builtins__["exec"]("text = f", globals())\n'
+        '    op.execute(text("CREATE INDEX i ON t (x)"))\n',
+    ),
+    (
+        "aliased_sqlalchemy_compiler_submod_untrusted",
+        "import sqlalchemy.ext.compiler as sa\nfrom alembic import op\n"
+        'def upgrade(): op.execute(sa.text("CREATE INDEX i ON t (x)"))\n',
+    ),
 ]
 
 
@@ -2213,6 +2232,20 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         "    T = sa.text\n"
         '    op.execute(T("CREATE INDEX i ON t (x)"))\n'
     )
+    scoped_same_name_helpers_safe = (
+        "from alembic import op\n"
+        "def downgrade():\n"
+        '    q = "DELETE FROM t"\n'
+        "    def h():\n"
+        "        nonlocal q\n"
+        "        q = compute()\n"
+        "    h()\n"
+        "def upgrade():\n"
+        "    def h(): pass\n"
+        '    q = "CREATE INDEX i ON t (x)"\n'
+        "    h()\n"
+        "    op.execute(q)\n"
+    )
     assert migration_dml_violations(trigger_fn, "m.py") == []
     assert migration_dml_violations(inline_marked, "m.py") == []
     assert migration_dml_violations(above_marked, "m.py") == []
@@ -2254,5 +2287,6 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
     assert migration_dml_violations(regular_dict_with_sa_list_safe, "m.py") == []
     assert migration_dml_violations(rebound_sa_alias_ddl_safe, "m.py") == []
     assert migration_dml_violations(rebound_sa_text_alias_ddl_safe, "m.py") == []
+    assert migration_dml_violations(scoped_same_name_helpers_safe, "m.py") == []
     assert strip_sql_non_top_level("SELECT 'it''s'") == "SELECT  "
     assert strip_sql_non_top_level('SELECT "a""b"') == "SELECT  _ident_ "

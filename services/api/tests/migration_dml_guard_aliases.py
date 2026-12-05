@@ -17,6 +17,7 @@ from migration_dml_guard_sa import (
     sa_expr_provenance,
     sa_refs,
     setattr_sa_roots,
+    stmt_call_mutated_names,
     stmt_nodes,
 )
 from migration_dml_guard_sql import (
@@ -59,10 +60,13 @@ from migration_dml_guard_sql import (
 )
 
 ISOLATED_CTOR_NAMES = frozenset({"SimpleNamespace", "dict", "list", "set", "tuple"})
+_ATTR_KEY_PREFIXES = ("attr:", "attr*:", ANY_ATTR_PREFIX)
 
 
 def _attr_lookup_method(node: ast.Attribute, aliases: dict[str, str]) -> str | None:
     """Resolve exact, opaque, subscript-wildcard, anyattr, and non-fresh attrs."""
+    if not any(k.startswith(_ATTR_KEY_PREFIXES) for k in aliases):
+        return None
     exact_key = attr_alias_key(node)
     root = attr_root_name(node)
     combined = combine_sink_methods(
@@ -80,8 +84,10 @@ def _attr_lookup_method(node: ast.Attribute, aliases: dict[str, str]) -> str | N
     combined = combine_sink_methods(combined, aliases.get(f"{ANY_ATTR_PREFIX}{root}"))
     pat_suffix = norm_attr_expr(node)
     combined = combine_sink_methods(combined, aliases.get(f"attr*:{pat_suffix}"))
-    if any(isinstance(sub, ast.Subscript) for sub in ast.walk(node)):
-        prefix = f"attr:{root}"
+    prefix = f"attr:{root}"
+    if any(k.startswith(prefix) and "[" in k for k in aliases) and any(
+        isinstance(sub, ast.Subscript) for sub in ast.walk(node)
+    ):
         for key, method in aliases.items():
             if key.startswith(prefix) and "[" in key:
                 try:
@@ -156,6 +162,8 @@ def _comp_aliases(
 
 def exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
     """Return checked DB method name when `node` names, aliases, or reflects one."""
+    if isinstance(node, ast.Constant):
+        return None
     if isinstance(node, ast.Attribute):
         if node.attr == "__call__":
             return combine_sink_methods(
@@ -173,8 +181,8 @@ def exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
         return exec_alias_method(node.value, aliases)
     if isinstance(node, (ast.NamedExpr, ast.Starred)):
         return exec_alias_method(node.value, aliases)
-    if isinstance(node, (ast.Tuple, ast.List, ast.Dict)):
-        items = node.values if isinstance(node, ast.Dict) else node.elts
+    if isinstance(node, (ast.Tuple, ast.List, ast.Dict, ast.BoolOp)):
+        items = node.values if isinstance(node, (ast.Dict, ast.BoolOp)) else node.elts
         combined: str | None = None
         for item in items:
             if item is not None:
@@ -187,13 +195,6 @@ def exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
             exec_alias_method(node.body, aliases),
             exec_alias_method(node.orelse, aliases),
         )
-    if isinstance(node, ast.BoolOp):
-        combined_bool: str | None = None
-        for val in node.values:
-            combined_bool = combine_sink_methods(
-                combined_bool, exec_alias_method(val, aliases)
-            )
-        return combined_bool
     if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
         comp_a = _comp_aliases(node, aliases)
         elem = node.value if isinstance(node, ast.DictComp) else node.elt
@@ -791,7 +792,9 @@ def checked_call_method(
     ):
         return None
     for arg in (*call.args, *(kw.value for kw in call.keywords)):
-        if escaped := exec_alias_method(arg, aliases):
+        if not isinstance(arg, ast.Constant) and (
+            escaped := exec_alias_method(arg, aliases)
+        ):
             return escaped
     return None
 
@@ -917,6 +920,10 @@ def apply_named_exprs(
 ) -> None:
     """Invalidate `:=`, `setattr`, and mutating calls before checking calls."""
     if not env and not scan:
+        return
+    if not scan:
+        if calls_only := stmt_call_mutated_names(stmt):
+            drop_names(env, calls_only)
         return
     for node in stmt_nodes(stmt):
         if isinstance(node, ast.NamedExpr):

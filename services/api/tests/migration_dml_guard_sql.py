@@ -271,7 +271,6 @@ def _map_sql_alts(
         plain = tuple(
             "\n;\n".join(part) if isinstance(part, tuple) else str(part)
             for part in parts
-            if part is not None
         )
         for part in parts:
             if isinstance(part, tuple) and any(
@@ -321,17 +320,13 @@ def _map_sql_alts(
             part_slots.append((ax_idx, 0))
 
     aligned_lid = (
-        next(iter(seen_loop_ids))
+        only_lid
         if len(seen_loop_ids) == 1
-        and None not in seen_loop_ids
+        and (only_lid := next(iter(seen_loop_ids))) is not None
         and len(loop_axes) == 1
         and all(
             not isinstance(p, LoopAlts)
-            or (
-                p.loop_id is not None
-                and p.loop_id == next(iter(seen_loop_ids))
-                and len(p) == len(axes[loop_axes[p.loop_id][0]])
-            )
+            or (p.loop_id == only_lid and len(p) == len(axes[loop_axes[only_lid][0]]))
             for p in parts
         )
         else None
@@ -398,8 +393,6 @@ def eval_sql_expr(
         return node.value
     if isinstance(node, ast.Name):
         return env.get(node.id)
-    if isinstance(node, ast.Subscript):
-        return None
     if isinstance(node, ast.JoinedStr):
         return _map_sql_alts(
             [eval_sql_expr(part, env, sa_refs) for part in node.values],
@@ -418,8 +411,6 @@ def eval_sql_expr(
         if isinstance(node.op, ast.Mod):
             return _eval_percent_format(node.left, node.right, env, sa_refs)
         return None
-    if isinstance(node, (ast.List, ast.Set)):
-        return None
     if isinstance(node, ast.Tuple):
         elt_vals = [eval_sql_expr(elt, env, sa_refs) for elt in node.elts]
         flat = flatten_sql_vals(elt_vals)
@@ -431,8 +422,7 @@ def eval_sql_expr(
             )
         ):
             rows = tuple(v for v in elt_vals if isinstance(v, tuple))
-            if len({len(r) for r in rows}) == 1:
-                return LoopRows(flat, rows)
+            return LoopRows(flat, rows) if len({len(r) for r in rows}) == 1 else flat
         return flat
     if isinstance(node, ast.Dict):
         return flatten_sql_vals(
@@ -452,16 +442,12 @@ def _eval_strip_call(
     """Evaluate `.strip`/`.lstrip`/`.rstrip`, keeping `LoopAlts` correlated."""
     if len(node.args) > 1 or node.keywords or not isinstance(node.func, ast.Attribute):
         return None
-    base = eval_sql_expr(node.func.value, env, sa_refs)
-    if not isinstance(base, (str, LoopAlts)):
-        base = _eval_sql_str(node.func.value, env, sa_refs)
+    base = _eval_text_arg(node.func.value, env, sa_refs)
     if not node.args:
         if isinstance(base, LoopAlts):
             return _map_sql_alts([base], lambda vals: str(getattr(vals[0], method)()))
         return None if base is None else str(getattr(base, method)())
-    chars = eval_sql_expr(node.args[0], env, sa_refs)
-    if not isinstance(chars, (str, LoopAlts)):
-        chars = _eval_sql_str(node.args[0], env, sa_refs)
+    chars = _eval_text_arg(node.args[0], env, sa_refs)
     if base is None or chars is None:
         return None
     if isinstance(base, LoopAlts) or isinstance(chars, LoopAlts):
@@ -484,7 +470,7 @@ def _eval_text_arg(
 def _is_sa_text_call(func: ast.AST, sa_refs: frozenset[str]) -> bool:
     """True when `func` resolves to `text()` or `sa[.sql[.expression]].text()`."""
     if isinstance(func, ast.Name):
-        return f"sa_text:{func.id}" in sa_refs
+        return f"{SA_TEXT_PREFIX}{func.id}" in sa_refs
     if isinstance(func, ast.Attribute) and func.attr == "text":
         attrs: list[str] = []
         cur = func.value
@@ -494,7 +480,7 @@ def _is_sa_text_call(func: ast.AST, sa_refs: frozenset[str]) -> bool:
         attrs.reverse()
         return (
             isinstance(cur, ast.Name)
-            and f"sa_mod:{cur.id}" in sa_refs
+            and f"{SA_MOD_PREFIX}{cur.id}" in sa_refs
             and tuple(attrs) in {(), ("sql",), ("expression",), ("sql", "expression")}
         )
     return False
@@ -548,7 +534,7 @@ def _eval_sql_call(
         isinstance(func, ast.Name)
         and not node.args
         and not node.keywords
-        and f"sa_text:{func.id}" not in sa_refs
+        and f"{SA_TEXT_PREFIX}{func.id}" not in sa_refs
     ):
         return env.get(func.id)
     return None
@@ -603,36 +589,35 @@ def call_has_bounded_marker(
     )
 
 
-def helper_direct_returns(
+def _helper_direct_nodes(
     fn: ast.FunctionDef | ast.AsyncFunctionDef,
-) -> list[ast.Return]:
-    """Return `Return` nodes owned directly by `fn`, skipping nested definitions."""
-    returns: list[ast.Return] = []
+    target_types: type[ast.AST] | tuple[type[ast.AST], ...],
+) -> list[ast.AST]:
+    """Return direct `target_types` AST nodes in `fn`, skipping nested defs."""
+    found: list[ast.AST] = []
     stack: list[ast.AST] = list(fn.body)
     while stack:
         cur = stack.pop()
         if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             continue
-        if isinstance(cur, ast.Return):
-            returns.append(cur)
+        if isinstance(cur, target_types):
+            found.append(cur)
         stack.extend(ast.iter_child_nodes(cur))
-    return returns
+    return found
+
+
+def helper_direct_returns(
+    fn: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> list[ast.Return]:
+    """Return `Return` nodes owned directly by `fn`, skipping nested definitions."""
+    return _helper_direct_nodes(fn, ast.Return)  # type: ignore[return-value]
 
 
 def helper_direct_yields(
     fn: ast.FunctionDef | ast.AsyncFunctionDef,
 ) -> list[ast.Yield | ast.YieldFrom]:
     """Return `Yield`/`YieldFrom` nodes owned by `fn`, skipping nested defs."""
-    yields: list[ast.Yield | ast.YieldFrom] = []
-    stack: list[ast.AST] = list(fn.body)
-    while stack:
-        cur = stack.pop()
-        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            continue
-        if isinstance(cur, (ast.Yield, ast.YieldFrom)):
-            yields.append(cur)
-        stack.extend(ast.iter_child_nodes(cur))
-    return yields
+    return _helper_direct_nodes(fn, (ast.Yield, ast.YieldFrom))  # type: ignore[return-value]
 
 
 def execute_sql_arg(call: ast.Call) -> ast.AST | None:
@@ -756,13 +741,15 @@ def pattern_bound_names(pattern: ast.pattern) -> set[str]:
 
 def child_stmt_blocks(stmt: ast.stmt) -> Iterator[list[ast.stmt]]:
     """Yield every nested statement list owned by any compound statement."""
-    for _, field_val in ast.iter_fields(stmt):
+    for field in stmt._fields:
+        field_val = getattr(stmt, field)
         if isinstance(field_val, list):
             if field_val and all(isinstance(item, ast.stmt) for item in field_val):
                 yield field_val
             for item in field_val:
                 if isinstance(item, ast.AST) and not isinstance(item, ast.stmt):
-                    for _, nested in ast.iter_fields(item):
+                    for nfield in item._fields:
+                        nested = getattr(item, nfield)
                         if (
                             isinstance(nested, list)
                             and nested
@@ -805,19 +792,31 @@ def decl_names(
     if cached is None:
         g_names: set[str] = set()
         n_names: set[str] = set()
-        for node in ast.walk(tree):
+        stack: list[ast.AST] = (
+            list(tree.body)
+            if isinstance(
+                tree, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+            )
+            else [tree]
+        )
+        while stack:
+            node = stack.pop()
             if isinstance(node, ast.Global):
                 g_names.update(node.names)
             elif isinstance(node, ast.Nonlocal):
                 n_names.update(node.names)
+            elif isinstance(
+                node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+            ):
+                stack.extend(node.body)
+            elif isinstance(node, ast.stmt):
+                for block in child_stmt_blocks(node):
+                    stack.extend(block)
         cached = (frozenset(g_names), frozenset(n_names))
         _DECL_CACHE[tree] = cached
-    out: set[str] = set()
-    if ast.Global in kinds:
-        out.update(cached[0])
-    if ast.Nonlocal in kinds:
-        out.update(cached[1])
-    return out
+    return (set(cached[0]) if ast.Global in kinds else set()) | (
+        cached[1] if ast.Nonlocal in kinds else set()
+    )
 
 
 def is_plain_seq_pair(lhs: ast.AST | None, rhs: ast.AST | None) -> bool:
@@ -896,10 +895,8 @@ def clear_sa_aliases(
 ) -> None:
     """Drop SQLAlchemy `sa_mod:`/`sa_text:` provenance for `names` or all keys."""
     if names is None:
-        for key in [
-            k for k in aliases if k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX))
-        ]:
-            aliases.pop(key, None)
+        for k in [k for k in aliases if k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX))]:
+            aliases.pop(k, None)
         return
     for name in names:
         aliases.pop(f"{SA_MOD_PREFIX}{name}", None)
@@ -964,12 +961,12 @@ def copy_global_aliases(
 ) -> None:
     """Restore module-level sink, attr, and SA aliases for `global` declarations."""
     for gname in global_names:
-        sa_keys = (f"{SA_MOD_PREFIX}{gname}", f"{SA_TEXT_PREFIX}{gname}")
         direct_keys = (
             gname,
             f"{KEY_ALIAS_PREFIX}{gname}",
             f"{FRESH_PREFIX}{gname}",
-            *sa_keys,
+            f"{SA_MOD_PREFIX}{gname}",
+            f"{SA_TEXT_PREFIX}{gname}",
         )
         for direct in direct_keys:
             fn_aliases.pop(direct, None)
