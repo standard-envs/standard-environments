@@ -160,17 +160,21 @@ async def test_a_repoint_moves_members_before_queued_scores_project() -> None:
         side_effect=[MagicMock(all=lambda: [moved]), [], []],
     )
     before_projection: list[str] = []
+    order: list[str] = []
 
     async def project(*_args, **_kwargs):
         """Record what the repoint executed before it projected."""
+        order.append("projection")
         before_projection.extend(str(c.args[0]) for c in session.execute.call_args_list)
         return set(), set()
 
+    marks = AsyncMock(side_effect=lambda *_: order.append("marks"))
+    campaigns = AsyncMock(side_effect=lambda *_: order.append("campaigns"))
     old, new = MagicMock(task_id=uuid4()), MagicMock(task_id=uuid4())
     with (
         patch("ge_api.services.score_projection.project_before_locks", project),
-        patch.object(custom_benchmarks, "_mark_member_boards_batch", AsyncMock()),
-        patch("ge_api.services.campaign_cells.follow_queued_jobs", AsyncMock()),
+        patch.object(custom_benchmarks, "_mark_member_boards_batch", marks),
+        patch("ge_api.services.campaign_cells.follow_queued_jobs", campaigns),
         patch("ge_api.services.campaign_cells.follow_new_versions", AsyncMock()),
         patch("ge_api.services.comparison_verdicts.follow_comparisons", AsyncMock()),
         patch("ge_api.services.live_changes.notify_comparison_definition", AsyncMock()),
@@ -178,6 +182,7 @@ async def test_a_repoint_moves_members_before_queued_scores_project() -> None:
         await custom_benchmarks.repoint_members(session, MagicMock(), old, new)
 
     assert any(s.startswith("UPDATE custom_benchmark_tasks") for s in before_projection)
+    assert order == ["projection", "marks", "campaigns"]
 
 
 def test_the_queue_function_records_the_drain_only_argument() -> None:
