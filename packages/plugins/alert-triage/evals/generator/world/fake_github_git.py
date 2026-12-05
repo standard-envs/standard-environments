@@ -107,6 +107,8 @@ class GithubGit:
         kinds = self._read(repo, "diff", "--name-status", "-z", "-M", span, "--").split("\x00")[:-1]
         counts = self._read(repo, "diff", "--numstat", "-z", "-M", span, "--").split("\x00")[:-1]
         files = []
+        # Review (bot, 2026-12-04), not changed: `pop(0)` makes this quadratic, but it parsed 3,000 files (the most
+        # GitHub lists for a pull request) in 2.6 ms on 2026-12-04. The eval's case commits change 2 to 33 files.
         while kinds:
             status = kinds.pop(0)
             path = kinds.pop(0)

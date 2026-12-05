@@ -3,6 +3,8 @@ recorded refusals are given word for word, a mutation runs only as a mutation, a
 
 from __future__ import annotations
 
+import hashlib
+import importlib.util
 import json
 from base64 import b64decode, b64encode
 from collections.abc import Callable
@@ -11,7 +13,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 import pytest
-from at_support import DATA, world_module
+from at_support import DATA, WORLD, world_module
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
@@ -134,6 +136,54 @@ def test_every_body_real_gh_sent_is_answered_with_data_and_no_error(tmp_path: Pa
     for step in _captured(capture.stem):
         answer = _ask(fake, step["query"], step.get("variables") or {})
         assert "errors" not in answer and answer["data"], step["query"][:120]
+
+
+def _pulls(answer: Any) -> list[dict[str, Any]]:
+    """The objects in an answer that name a head branch, which are the pull requests the answer shows."""
+    if isinstance(answer, list):
+        return [pull for item in answer for pull in _pulls(item)]
+    if not isinstance(answer, dict):
+        return []
+    return ([answer] if "headRefName" in answer else []) + [pull for value in answer.values() for pull in _pulls(value)]
+
+
+@pytest.mark.parametrize("command", ["pr-list", "pr-status", "pr-view-text", "pr-view-all", "pr-checks"])
+def test_each_command_shows_the_seeded_pull_request_as_seeded(tmp_path: Path, command: str) -> None:
+    """`gh pr list`, `pr status`, `pr view` and `pr checks` each show pull request 1 with the number, title, state,
+    branches, link and draft flag it was opened with, whichever of them the command asks."""
+    fake, _ = _seeded(tmp_path)
+    seeded = {"number": 1, "title": "Capture", "state": "OPEN", "headRefName": HEAD, "baseRefName": "main"}
+    seeded |= {"url": f"https://github.com/{REPO}/pull/1", "isDraft": False}
+
+    shown = _pulls([_ask(fake, step["query"], step.get("variables") or {})["data"] for step in _captured(command)])
+
+    assert shown
+    for pull in shown:
+        asked = seeded.keys() & pull.keys()
+        assert {key: pull[key] for key in asked} == {key: seeded[key] for key in asked}
+
+
+def test_repo_view_shows_the_repository_it_was_asked_for(tmp_path: Path) -> None:
+    """`gh repo view` shows the repository's own name and its owner's login."""
+    fake, _ = _seeded(tmp_path)
+    (sent,) = _captured("repo-view")
+
+    shown = _ask(fake, sent["query"], sent.get("variables") or {})["data"]["repository"]
+
+    assert (shown["owner"]["login"], shown["name"]) == tuple(REPO.split("/"))
+
+
+def test_the_schema_header_is_two_comment_lines_naming_the_source_and_the_hash_of_what_follows() -> None:
+    """`github.graphql` starts with what `fetch_github_schema.py` writes: two comment lines naming the source and
+    the sha256 of the bytes under them, so a hand edit to the schema fails here."""
+    spec = importlib.util.spec_from_file_location("fetch_github_schema", WORLD.parent / "fetch_github_schema.py")
+    assert spec and spec.loader
+    fetch = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fetch)
+    first, second, body = (WORLD / "github.graphql").read_bytes().split(b"\n", 2)
+    modified = second.decode().split("; ")[1].removeprefix("Last-Modified: ")
+
+    assert f"{first.decode()}\n{second.decode()}\n" == fetch.header(modified, hashlib.sha256(body).hexdigest())
 
 
 def test_a_pull_requests_files_and_their_counts_come_from_git(tmp_path: Path) -> None:
@@ -498,10 +548,12 @@ def test_a_connection_pages_by_first_and_after_and_refuses_an_order_it_does_not_
     [
         pytest.param("é", id="not-ascii"),
         pytest.param(b64encode("cursor:²".encode()).decode(), id="number-not-ascii-digits"),
+        pytest.param(b64encode(("cursor:" + "1" * 4301).encode()).decode(), id="number-past-int-digit-limit"),
     ],
 )
 def test_a_cursor_with_no_readable_number_is_githubs_cursor_error(tmp_path: Path, after: str) -> None:
-    """A cursor of non-ASCII text, or one whose number is not ASCII digits, is refused with GitHub's cursor error."""
+    """A cursor of non-ASCII text, one whose number is not ASCII digits and one whose number is longer than the
+    4,300 digits `int` reads are each refused with GitHub's cursor error."""
     fake, _ = _seeded(tmp_path)
     read = (
         f"query($after: String) {{ {IN_REPO} {{ pullRequest(number: 1) "

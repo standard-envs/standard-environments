@@ -12,13 +12,12 @@ TARGET = Path(__file__).resolve().parent / "world" / "github.graphql"
 
 
 def header(modified: str, digest: str) -> str:
-    """The comment lines above the schema: where it came from, when GitHub last changed it, and its hash."""
+    """The two comment lines above the schema: what it is, where it came from, when GitHub last changed it, and its
+    hash."""
     return (
-        "# GitHub's public GraphQL schema, which the eval world's `gh` fake (fake_github_gh.py) runs documents on.\n"
-        f"# Source: {SOURCE}\n"
-        f"# Last-Modified: {modified}\n"
-        f"# sha256 of the source, without these lines: {digest}\n"
-        "# Rewritten by evals/generator/fetch_github_schema.py; never edited by hand.\n"
+        "# GitHub's public GraphQL schema, which the eval world's `gh` fake (fake_github_gh.py) runs documents on;"
+        " rewritten by evals/generator/fetch_github_schema.py, never by hand.\n"
+        f"# Source: {SOURCE}; Last-Modified: {modified}; sha256 of the source, without these lines: {digest}\n"
     )
 
 

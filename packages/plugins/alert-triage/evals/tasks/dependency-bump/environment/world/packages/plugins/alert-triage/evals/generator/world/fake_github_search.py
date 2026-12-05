@@ -130,20 +130,23 @@ ParsedQuery = tuple[set[str], set[str], list[tuple[str, str, bool]], list[str], 
 
 
 def parse_query(query: str, me: str | None) -> ParsedQuery:
-    """Parse a search into `(repos, excluded_repos, qualifiers, terms, sort)`, refusing unsupported keys; a value
-    `@me` is the login `me`, and is refused when no user is signed in (`me` is None)."""
+    """Parse a search into `(repos, excluded_repos, qualifiers, terms, sort)`, refusing unsupported keys; a
+    supported qualifier's value `@me` is the login `me`, and is refused when no user is signed in (`me` is None)."""
     repos: set[str] = set()
     excluded_repos: set[str] = set()
     qualifiers: list[tuple[str, str, bool]] = []
     terms: list[str] = []
     sort_spec: tuple[str, bool] | None = None
     for token, quoted in _tokenize_query(query):
+        # `gh search` sends its words inside `( … )`, which GitHub reads as grouping
+        if not quoted and token in ("(", ")"):
+            continue
         if not quoted and ":" in token:
             negated = token.startswith("-")
             body = token[1:] if negated else token
             key, _, raw_val = body.partition(":")
             low_key, val = key.lower(), _unquote(raw_val)
-            if val == "@me":
+            if val == "@me" and low_key in SUPPORTED_QUALIFIERS:  # `foo:@me` names no qualifier, so it stays a word
                 if me is None:
                     raise ValueError(f"unsupported search qualifier {token}: no user is signed in")
                 val = me

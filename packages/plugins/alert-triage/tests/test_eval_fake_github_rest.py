@@ -501,3 +501,28 @@ def test_issue_search_hash_terms_sort_and_oauth_user_scope(wired):
     closed_item = by_upd_close.body["items"][0]
     assert closed_item["closed_at"] == closed_item["pull_request"]["merged_at"] == closed_item["updated_at"]
     assert closed_item["closed_at"] > closed_item["created_at"]
+
+
+def test_the_parentheses_gh_groups_its_words_in_are_not_words(wired):
+    """`gh search prs capture` sends `( capture ) repo:… type:pr` (`tests/data/gh/requests/search-prs.json`); GitHub
+    reads the parentheses as grouping, so a pull request whose text holds `capture` and no parenthesis is found."""
+    headers = {"authorization": f"Bearer {wired.app().token(REPO, READ)}"}
+    wired.fake.open_pull(REPO, 20, head="bot/a", title="Fix the capture", author="octo")
+    sent = f"q=%28+capture+%29+repo%3A{REPO.replace('/', '%2F')}+type%3Apr"
+
+    found = wired.fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", sent))
+
+    assert found.status == 200 and [row["number"] for row in found.body["items"]] == [20]
+
+
+def test_at_me_names_a_user_only_in_a_qualifier_the_search_reads(wired):
+    """`foo:` is no qualifier, so `foo:@me` is a word even for an App token, which signs in no user, while that
+    token's `author:@me` is still refused."""
+    headers = {"authorization": f"Bearer {wired.app().token(REPO, READ)}"}
+    wired.fake.open_pull(REPO, 20, head="bot/a", title="Notes on foo:@me", author="octo")
+
+    word = wired.fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", "q=foo:@me"))
+    mine = wired.fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", "q=author:@me"))
+
+    assert word.status == 200 and [row["number"] for row in word.body["items"]] == [20]
+    assert mine.status == 422

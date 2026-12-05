@@ -84,7 +84,7 @@ def _position(cursor: str) -> int:
         kind, _, at = b64decode(cursor, validate=True).decode().partition(":")
         if kind == "cursor" and at.isascii() and at.isdigit():  # `²` is a digit to `isdigit` but not to `int`
             return int(at)
-    except ValueError:  # bad base64, non-ASCII text and bytes not UTF-8 are each a ValueError
+    except ValueError:  # bad base64, non-ASCII text, bytes not UTF-8 and a number over 4,300 digits each raise it
         pass
     raise Refused("INVALID_CURSOR_ARGUMENTS", f"`{cursor}` does not appear to be a valid cursor.")
 

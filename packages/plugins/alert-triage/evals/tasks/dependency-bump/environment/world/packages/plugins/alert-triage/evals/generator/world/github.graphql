@@ -1,8 +1,5 @@
-# GitHub's public GraphQL schema, which the eval world's `gh` fake (fake_github_gh.py) runs documents on.
-# Source: https://docs.github.com/public/fpt/schema.docs.graphql
-# Last-Modified: Thu, 03 Dec 2026 00:39:16 GMT
-# sha256 of the source, without these lines: 2d1e72e608b866a977e522db4e6f3d2fe7950af9f4a5def843939757718a1277
-# Rewritten by evals/generator/fetch_github_schema.py; never edited by hand.
+# GitHub's public GraphQL schema, which the eval world's `gh` fake (fake_github_gh.py) runs documents on; rewritten by evals/generator/fetch_github_schema.py, never by hand.
+# Source: https://docs.github.com/public/fpt/schema.docs.graphql; Last-Modified: Thu, 03 Dec 2026 00:39:16 GMT; sha256 of the source, without these lines: 2d1e72e608b866a977e522db4e6f3d2fe7950af9f4a5def843939757718a1277
 """
 Marks an element of a GraphQL schema as only available via a preview header
 """
