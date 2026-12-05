@@ -168,6 +168,9 @@ document follows the same day: `trials.display` gives a ready document when the 
 stored keys (`trial_keys`) hold one of the viewer's, on every lane. The run pass writes
 those keys, so a trial with no key row yet is read through REST, as are the three reads
 that note names under Trial documents.
+Canonical and custom benchmark member queries also attach ready shared member-fork facts and
+the viewer’s own origin, guarded by both origin and latest task keys (STA-409 A2); the existing
+Tasks page consumers switch to those rows in follow-up PRs.
 The browser obtains a dedicated five-minute token through the existing authenticated
 API bridge. The token contains identity and expiry, with no provider credential or role.
 Browser replica storage is memory-only and closes on identity changes.

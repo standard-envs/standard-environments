@@ -1,0 +1,21 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/agent4"
+  at: "2026-12-05T15:28:53.191463Z"
+  kind: reread
+  status: pass
+  method: "Read member fork/source and origin rules and current Zero query gates against task_reads, member_fork_facts/invalidation, behind_fork_state and migration."
+  details: "STA-374 A2 stores shared per-task source and exact viewer origins; event replay, pending and live key guards preserve visibility."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/agent4"
+  at: "2026-12-05T15:28:53.191463Z"
+  kind: reread
+  status: pass
+  method: "Read member fork/source and origin rules and current Zero query gates against task_reads, member_fork_facts/invalidation, behind_fork_state and migration."
+  details: "STA-374 A2 stores shared per-task source and exact viewer origins; event replay, pending and live key guards preserve visibility."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/agent4"
+  at: "2026-12-05T15:28:54.948257Z"
+  kind: reread
+  status: pass
+  method: "Read Zero reads section against ready member fork query, viewer filtering and existing REST fallback."
+  details: "Documented backend-only stored member fork facts; pages unchanged until consumer PR."

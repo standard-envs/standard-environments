@@ -283,6 +283,11 @@ from ge_api.db.tables.market import (
     RfqRequiredCriterionKind,
     RfqSubmission,
 )
+from ge_api.db.tables.member_fork_facts import (
+    BenchmarkMemberForkChange,
+    BenchmarkMemberForkFact,
+    BenchmarkMemberForkOrigin,
+)
 from ge_api.db.tables.model_routes import JobModelRoute, JobModelTarget
 from ge_api.db.tables.platform_catalogs import GatewayPlatformCatalog, PlatformCatalog
 from ge_api.db.tables.review import Review, ReviewComment, Submission
@@ -468,6 +473,9 @@ __all__ = [
     "CanonicalDatasetTask",
     "CanonicalDatasetTaskMember",
     "CanonicalTaskViewerCount",
+    "BenchmarkMemberForkChange",
+    "BenchmarkMemberForkFact",
+    "BenchmarkMemberForkOrigin",
     "BehindForkAsk",
     "CustomBenchmark",
     "CustomBenchmarkBehindForks",
