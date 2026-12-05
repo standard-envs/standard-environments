@@ -767,6 +767,98 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         "    self.c.run(build())\n",
     ),
     (
+        "aliased_nested_attr_receiver_bypass",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    one = SimpleNamespace(child=SimpleNamespace())\n"
+        "    two = one\n"
+        "    one.child.run = op.execute\n"
+        '    two.child.run("DELETE FROM t")\n',
+    ),
+    (
+        "shared_child_attr_receiver_bypass",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    c = SimpleNamespace()\n"
+        "    one = SimpleNamespace(child=c)\n"
+        "    two = SimpleNamespace(child=c)\n"
+        "    one.child.run = op.execute\n"
+        '    two.child.run("DELETE FROM t")\n',
+    ),
+    (
+        "global_holder_attr_bypass",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "holder = SimpleNamespace()\n"
+        "holder.run = op.execute\n"
+        "def upgrade():\n"
+        "    global holder\n"
+        '    holder.run("DELETE FROM t")\n',
+    ),
+    (
+        "class_body_sa_import_method_bypass",
+        "from alembic import op\n"
+        'def text(s):\n    return "DELETE FROM t"\n'
+        "class M:\n"
+        "    from sqlalchemy import text\n"
+        "    def upgrade(self):\n"
+        '        op.execute(text("SELECT 1"))\n',
+    ),
+    (
+        "sa_dict_subscript_monkeypatch_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        '    sa.__dict__["text"] = fake\n'
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "vars_sa_update_monkeypatch_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    vars(sa).update(text=fake)\n"
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "sys_modules_sa_monkeypatch_bypass",
+        "import sys\nimport sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        '    sys.modules["sqlalchemy"].text = fake\n'
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "text_dunder_code_monkeypatch_bypass",
+        "from sqlalchemy import text\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    text.__code__ = fake.__code__\n"
+        '    op.execute(text("SELECT 1"))\n',
+    ),
+    (
+        "top_level_if_def_late_sa_rebind_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "if True:\n"
+        "    def upgrade():\n"
+        '        op.execute(sa.text("SELECT 1"))\n'
+        "sa = fake\n",
+    ),
+    (
+        "top_level_if_def_late_sink_bypass",
+        "from alembic import op\n"
+        "if True:\n"
+        "    def upgrade():\n"
+        '        run("DELETE FROM t")\n'
+        "run = op.execute\n",
+    ),
+    (
+        "helper_global_sink_bypass",
+        "from alembic import op\n"
+        "run = print\n"
+        "def setup():\n"
+        "    global run\n"
+        "    run = op.execute\n"
+        "def upgrade():\n"
+        "    setup()\n"
+        '    run("DELETE FROM t")\n',
+    ),
+    (
         "dunder_call_sink",
         "from alembic import op\n"
         "def upgrade():\n"
@@ -1164,6 +1256,20 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         '    op.execute("SELECT x FROM t JOIN LATERAL (SELECT 1) s ON true")\n'
         '    op.execute("SELECT ROW(1, 2), ARRAY(SELECT 1)")\n'
     )
+    loop_sa_insert_preserves_sa_text = (
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    for r in [1]:\n"
+        '        op.execute("SELECT 1")\n'
+        "        _ = sa.insert(t).values(a=r)\n"
+        '    op.execute(sa.text("SELECT 1"))\n'
+    )
+    global_sa_readonly_safe = (
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    global sa\n"
+        '    op.execute(sa.text("SELECT 1"))\n'
+    )
     a_vals = ", ".join(f'"{i}"' for i in range(17))
     b_vals = ", ".join(f'"{i}"' for i in range(16))
     many_loop_selects = (
@@ -1196,6 +1302,8 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
     assert migration_dml_violations(select_from_subquery, "m.py") == []
     assert migration_dml_violations(try_import_raise_safe, "m.py") == []
     assert migration_dml_violations(join_lateral_subquery_safe, "m.py") == []
+    assert migration_dml_violations(loop_sa_insert_preserves_sa_text, "m.py") == []
+    assert migration_dml_violations(global_sa_readonly_safe, "m.py") == []
     assert migration_dml_violations(many_loop_selects, "m.py") == []
     assert strip_sql_non_top_level("SELECT 'it''s'") == "SELECT  "
     assert strip_sql_non_top_level('SELECT "a""b"') == "SELECT  _ident_ "
