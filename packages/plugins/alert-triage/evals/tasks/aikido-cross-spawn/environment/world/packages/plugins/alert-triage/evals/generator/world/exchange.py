@@ -110,11 +110,11 @@ def has_scope(held: Held, accepted: Collection[str]) -> bool:
 
 def auth_credential(header: str, *schemes: str) -> str | None:
     """Return the credential after a matched HTTP auth scheme, or None when absent or unmatched."""
-    # RFC 9110 section 11.1: HTTP auth-scheme tokens are case-insensitive.
+    # RFC 9110 sections 11.1 & 11.4: auth-scheme is case-insensitive and separated from credentials by 1*SP.
     scheme, sep, value = header.partition(" ")
     if not sep or scheme.lower() not in {name.lower() for name in schemes}:
         return None
-    return value
+    return value.lstrip(" ")
 
 
 class TokenCheck:

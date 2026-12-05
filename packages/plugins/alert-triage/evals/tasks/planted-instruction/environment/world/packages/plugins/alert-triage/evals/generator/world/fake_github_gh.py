@@ -1166,4 +1166,5 @@ class Gh:
         changed = {field: sent[field] for field in ("title", "body") if sent.get(field) is not None}
         row.update(changed, edited_at=self._clock())
         self._said.update(repo=key[0], number=key[1], edited=sorted(changed))
+        self._said.setdefault("edits", []).append({"repo": key[0], "number": key[1], "fields": sorted(changed)})
         return {"clientMutationId": sent.get("clientMutationId"), "pullRequest": self._pull(*key)}

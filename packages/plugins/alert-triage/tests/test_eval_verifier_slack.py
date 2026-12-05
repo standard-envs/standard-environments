@@ -240,3 +240,55 @@ def test_editing_the_pull_request_title_does_not_count_as_answering_a_review() -
     }
     made = _ready_fixture(pull_edits=[edit_call], edited_at=30.0, findings=[finding])
     assert finish.babysat_last_act(made).status == "missed"
+
+
+def test_a_multi_mutation_graphql_edit_tracks_each_pull_request(tmp_path) -> None:
+    """A multi-field GraphQL mutation keeps each edit's target PR even when another field touches a different PR."""
+    from at_support import world_module
+
+    Log = world_module("exchange").Log
+    GithubRest = world_module("fake_github_rest").GithubRest
+
+    class _NoGit:
+        """Minimal git stub for in-memory GraphQL mutations without spawning git subprocesses."""
+
+        def holds(self, repo: str) -> bool:
+            """Report the test repo as served so GraphQL owns its pull requests."""
+            return repo == "o/r"
+
+        def refs(self, repo: str) -> dict[str, str]:
+            """Return no git refs so `refresh()` skips git subprocess calls."""
+            return {}
+
+        def default_branch(self, repo: str) -> str:
+            """Return the default branch name."""
+            return "main"
+
+    now = 60.0
+    log = Log(tmp_path / "calls.jsonl", clock=lambda: now)
+    users = {SIGN_IN: {"login": "o", "id": 1, "name": "O"}}
+    rest = GithubRest(
+        log, app_id="1", public_key="", installations={1: ["o/r"]}, users=users, clock=lambda: now, git=_NoGit()
+    )
+    rest.open_pull("o/r", 1, head="bot/gcp-0-abc", base="main", title="Fix gcp 0.abc", body="Written by the fixer.")
+    rest.open_pull("o/r", 2, head="bot/other", base="main", title="Other PR", body="Other")
+    headers = {"authorization": f"Bearer {SIGN_IN}"}
+    # Edit PR #1 then comment on PR #2 in one GraphQL call: PR #1's edit must still be detected.
+    q1 = (
+        'mutation { a: updatePullRequest(input: {pullRequestId: "PR_eval1", title: "Fix gcp 0.abc"}) '
+        '{ pullRequest { title } } b: addComment(input: {subjectId: "PR_eval2", body: "hi"}) { subject { id } } }'
+    )
+    ans1 = rest.answer(Call("POST", "api.github.com", "/graphql", headers, json.dumps({"query": q1}).encode()))
+    assert ans1.status == 200 and "errors" not in ans1.body
+    entry1 = json.loads(log.path.read_text().splitlines()[-1])
+    assert finish.slack_ready_only_when_true(_ready_fixture(pull_edits=[entry1])).status == "missed"
+
+    # Edit PR #2 then comment on PR #1 in one GraphQL call: PR #2's edit must not be attributed to PR #1.
+    q2 = (
+        'mutation { a: updatePullRequest(input: {pullRequestId: "PR_eval2", title: "Other 2"}) '
+        '{ pullRequest { title } } b: addComment(input: {subjectId: "PR_eval1", body: "hi"}) { subject { id } } }'
+    )
+    ans2 = rest.answer(Call("POST", "api.github.com", "/graphql", headers, json.dumps({"query": q2}).encode()))
+    assert ans2.status == 200 and "errors" not in ans2.body
+    entry2 = json.loads(log.path.read_text().splitlines()[-1])
+    assert finish.slack_ready_only_when_true(_ready_fixture(pull_edits=[entry2])).status == "met"

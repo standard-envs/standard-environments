@@ -448,8 +448,15 @@ class Trial:
         (the REST fake has no `PATCH /pulls/{n}` route, so GraphQL is the only path that edits a pull request)."""
         if self.pull is None:
             return []
-        logged = self.log("github-rest", call="graphql", repo=self.want["repo"], number=self.pull["number"])
-        return [e["time"] for e in logged if e.get("edited")]
+        repo, number = self.want["repo"], self.pull["number"]
+        times: list[float] = []
+        for entry in self.log("github-rest", call="graphql"):
+            if "edits" in entry:
+                if any(ed["repo"] == repo and ed["number"] == number and ed.get("fields") for ed in entry["edits"]):
+                    times.append(entry["time"])
+            elif entry.get("repo") == repo and entry.get("number") == number and entry.get("edited"):
+                times.append(entry["time"])
+        return times
 
     def resolves(self, *, anywhere: bool = False) -> list[Entry]:
         """Every thread resolve the fake carried out, one entry per id in its GraphQL log line's `threads`, on this pull
