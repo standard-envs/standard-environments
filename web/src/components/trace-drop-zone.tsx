@@ -121,31 +121,41 @@ export function TraceDropZone({ folders, userId }: { readonly folders: readonly 
   const [newFolderName, setNewFolderName] = useState("");
   const [label, setLabel] = useState("");
   const [dragging, setDragging] = useState(false);
+  const [reading, setReading] = useState(false);
   const [progress, setProgress] = useState<TraceUploadProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const effectiveChoice = resolveFolderChoice(ownedFolders, folderChoice);
   const creatingFolder = effectiveChoice === NEW_FOLDER_OPTION;
-  const busy = progress !== null;
+  const busy = reading || progress !== null;
 
-  /** Upload *picked* files into the chosen owned folder or new folder name. */
-  async function startUpload(picked: readonly PickedTraceFile[]) {
-    if (busyRef.current || picked.length === 0) return;
+  /** Check that a new-folder destination is non-empty before reading or uploading files. */
+  function readDestination(): { folderId?: string; folder?: string } | null {
     const trimmedFolder = newFolderName.trim();
     if (creatingFolder && !trimmedFolder) {
       setError("Enter a folder name before uploading.");
       setNotice(null);
-      return;
+      return null;
     }
-    busyRef.current = true;
+    return {
+      folderId: creatingFolder ? undefined : effectiveChoice,
+      folder: creatingFolder ? trimmedFolder : undefined,
+    };
+  }
+
+  /** Run an upload while holding the active `busyRef` reservation, releasing it on exit. */
+  async function runReservedUpload(
+    picked: readonly PickedTraceFile[],
+    destination: { folderId?: string; folder?: string },
+  ) {
+    setReading(false);
     setError(null);
     setNotice(null);
     setProgress({ phase: "hashing" });
     try {
       const created = await uploadTraceGroup({
-        folderId: creatingFolder ? undefined : effectiveChoice,
-        folder: creatingFolder ? trimmedFolder : undefined,
+        ...destination,
         label: label.trim() || undefined,
         files: picked,
         onProgress: setProgress,
@@ -168,12 +178,15 @@ export function TraceDropZone({ folders, userId }: { readonly folders: readonly 
 
   /** Handle selection from either the multi-file or directory `<input type="file">`. */
   function handleFileList(list: FileList | null) {
-    if (!list || list.length === 0) return;
+    if (busyRef.current || !list || list.length === 0) return;
+    const destination = readDestination();
+    if (!destination) return;
+    busyRef.current = true;
     const picked: PickedTraceFile[] = Array.from(list, (file) => ({
       path: file.webkitRelativePath || file.name,
       file,
     }));
-    void startUpload(picked);
+    void runReservedUpload(picked, destination);
   }
 
   /** Handle drag-and-drop of trace files or folders onto the drop region. */
@@ -181,16 +194,28 @@ export function TraceDropZone({ folders, userId }: { readonly folders: readonly 
     event.preventDefault();
     setDragging(false);
     if (busyRef.current) return;
+    const destination = readDestination();
+    if (!destination) return;
+    busyRef.current = true;
+    setReading(true);
+    setError(null);
+    setNotice(null);
+    let picked: PickedTraceFile[];
     try {
-      const picked = await readDroppedTraceFiles(event.dataTransfer);
-      if (picked.length === 0) {
-        setError("Drop one or more trace files or a trace folder.");
-        return;
-      }
-      await startUpload(picked);
+      picked = await readDroppedTraceFiles(event.dataTransfer);
     } catch (cause) {
+      busyRef.current = false;
+      setReading(false);
       setError(cause instanceof Error ? cause.message : "Could not read dropped trace files.");
+      return;
     }
+    if (picked.length === 0) {
+      busyRef.current = false;
+      setReading(false);
+      setError("Drop one or more trace files or a trace folder.");
+      return;
+    }
+    await runReservedUpload(picked, destination);
   }
 
   return (

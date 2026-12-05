@@ -53,15 +53,8 @@ def secret_name(path: str) -> bool:
 #: searches: no ASCII key character or `-` right before it, so no base64url run matches.
 _DASH_GUARD = "(?<![A-Za-z0-9_-])"
 
-#: Shapes the platform's sensitive-key registry lacks. They stay here because that
-#: policy file is hashed into custom-agent source identities; adding rows re-keys runs.
-_EXTRA_SHAPES = (
-    re.compile(_DASH_GUARD + r"github_pat_[A-Za-z0-9_]{30,}", re.ASCII),
-    # A Google access token's body is random, so one with no capital or digit is a
-    # placeholder such as `ya29.not-a-real-token` that test fixtures write out.
-    re.compile(_DASH_GUARD + r"ya29\.(?=[A-Za-z0-9_-]{20})[a-z_-]*[A-Z0-9]", re.ASCII),
-    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
-)
+#: Linear upload-scan replacement for the quadratic `private-key` block in the registry.
+_EXTRA_SHAPES = (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),)
 #: Registry shapes whose search time grows with the square of hostile input, replaced
 #: by linear forms: a PEM key's BEGIN line alone, and `_has_jwt` for the JWT.
 _QUADRATIC_SHAPES = frozenset({"private-key", "oauth-jwt"})

@@ -181,10 +181,96 @@ type UploadTarget = z.infer<typeof uploadTargetSchema>;
 
 /** Mirrors `_TARGET_FRESH_SECONDS` in `cli/src/ge_cli/_push.py`: refresh 15-min signed URLs after 10 min. */
 const SIGNED_TARGET_FRESH_MS = 600_000;
+// Matches ge_core.trace_layout.MAX_CODEX_META_LINE_BYTES (2026-12-04, PR #3446).
+const MAX_CODEX_META_LINE_BYTES = 1024 * 1024;
+// 2026-12-05 (PR #3548 CodeRabbit review): a stalled cleanup DELETE held the drop zone busy and hid finalize errors.
+const CANCEL_TIMEOUT_MS = 5_000;
 // Review note (PR 3548), finding shown invalid: web/scripts/rest-inventory.mjs only attributes
 // routes from literal `${API_BASE_URL}/uploads...` templates (rest-inventory.md), so extracting a
 // shared path builder helper would drop all 5 `/uploads` operations from web/rest-inventory.json.
 const API_PUT_PATH = /^\/uploads\/([^/]+)\/files\/(\d+)$/;
+
+/** Throw when a single JSONL line carries a bare Codex or Cursor harness signature. */
+function checkBareJsonlLine(line: string): void {
+  if (!line) return;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    return;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+  const record = parsed as Record<string, unknown>;
+  if (record.type === "session_meta") {
+    throw new Error("Choose or drop the Codex sessions folder (sessions/<YYYY>/<MM>/<DD>/...) so it is not uploaded as Claude Code.");
+  }
+  if ("role" in record && !("type" in record)) {
+    throw new Error("Choose or drop the Cursor projects folder (projects/<project>/agent-transcripts/<id>/...) so it is not uploaded as Claude Code.");
+  }
+}
+
+/** Stream-scan JSONL lines across *file* in bounded chunks, enforcing the per-line raw UTF-8 byte limit. */
+async function scanBareJsonlForHarness(file: Blob): Promise<void> {
+  const decoder = new TextDecoder("utf-8");
+  let offset = 0;
+  let carryParts: Uint8Array[] = [];
+  let carryBytes = 0;
+  let skipUntilNewline = false;
+
+  const inspectLine = (tail: Uint8Array, rawTailBytes: number) => {
+    const rawLineBytes = carryBytes + rawTailBytes;
+    if (rawLineBytes > MAX_CODEX_META_LINE_BYTES) {
+      carryParts = [];
+      carryBytes = 0;
+      return;
+    }
+    const merged = new Uint8Array(carryBytes + tail.byteLength);
+    let pos = 0;
+    for (const part of carryParts) {
+      merged.set(part, pos);
+      pos += part.byteLength;
+    }
+    merged.set(tail, pos);
+    carryParts = [];
+    carryBytes = 0;
+    checkBareJsonlLine(decoder.decode(merged).trim());
+  };
+
+  while (offset < file.size) {
+    const end = Math.min(offset + MAX_CODEX_META_LINE_BYTES, file.size);
+    const chunk = new Uint8Array(await file.slice(offset, end).arrayBuffer());
+    offset = end;
+    let cursor = 0;
+    while (cursor < chunk.byteLength) {
+      const nl = chunk.indexOf(0x0a, cursor);
+      if (nl < 0) {
+        if (!skipUntilNewline) {
+          const rest = chunk.subarray(cursor);
+          if (carryBytes + rest.byteLength > MAX_CODEX_META_LINE_BYTES) {
+            carryParts = [];
+            carryBytes = 0;
+            skipUntilNewline = true;
+          } else {
+            carryParts.push(rest);
+            carryBytes += rest.byteLength;
+          }
+        }
+        break;
+      }
+      if (skipUntilNewline) {
+        skipUntilNewline = false;
+        cursor = nl + 1;
+        continue;
+      }
+      // Count raw UTF-8 bytes including '\n' (0x0a) before decoding or trimming.
+      inspectLine(chunk.subarray(cursor, nl), nl - cursor + 1);
+      cursor = nl + 1;
+    }
+  }
+  if (!skipUntilNewline && carryBytes > 0) {
+    inspectLine(new Uint8Array(0), 0);
+  }
+}
 
 /** Guard a bare root file against silent Claude Code misclassification when its folder path is required. */
 async function rejectBarePathDependentTrace(files: readonly PickedTraceFile[]): Promise<void> {
@@ -197,25 +283,7 @@ async function rejectBarePathDependentTrace(files: readonly PickedTraceFile[]): 
     throw new Error("Choose or drop the Antigravity brain folder so its conversation path is preserved.");
   }
   if (!path.endsWith(".jsonl")) return;
-  const head = await file.slice(0, 65536).text();
-  for (const rawLine of head.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
-    const record = parsed as Record<string, unknown>;
-    if (record.type === "session_meta") {
-      throw new Error("Choose or drop the Codex sessions folder (sessions/<YYYY>/<MM>/<DD>/...) so it is not uploaded as Claude Code.");
-    }
-    if ("role" in record && !("type" in record)) {
-      throw new Error("Choose or drop the Cursor projects folder (projects/<project>/agent-transcripts/<id>/...) so it is not uploaded as Claude Code.");
-    }
-  }
+  await scanBareJsonlForHarness(file);
 }
 
 /** Parse an upload API JSON body, replacing raw zod dumps with a concise user-facing error. */
@@ -389,12 +457,19 @@ function openedSessionId(payload: unknown): string | null {
   return typeof sessionId === "string" && sessionId.length > 0 ? sessionId : null;
 }
 
-/** Best-effort cancel of an unfinished upload session so the caller's slot is freed. */
+/** Best-effort cancel of an unfinished upload session with a bounded one-shot deadline. */
 async function cancelUploadSession(sessionId: string): Promise<void> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), CANCEL_TIMEOUT_MS);
   try {
-    await fetch(`${API_BASE_URL}/uploads/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
+    await fetch(`${API_BASE_URL}/uploads/${encodeURIComponent(sessionId)}`, {
+      method: "DELETE",
+      signal: controller.signal,
+    });
   } catch {
     // Cleanup is best-effort; never mask the original upload error.
+  } finally {
+    clearTimeout(timer);
   }
 }
 

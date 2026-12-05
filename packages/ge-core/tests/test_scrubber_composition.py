@@ -78,8 +78,20 @@ def test_combination_keeps_opaque_leaf_and_empty_union_controls():
     assert Scrubber.combine([])("ordinary safe control") == "ordinary safe control"
 
 
-#: The blob tokens the shared policy names; `github_pat_` is an upload-scan shape only.
-POLICY_TOKENS = [t for t in BLOB_TOKENS if not t.startswith("github_pat_")]
+#: Every blob token is now covered by the shared sensitive-key-policy.json registry.
+POLICY_TOKENS = list(BLOB_TOKENS)
+
+
+def test_github_pat_and_real_ya29_mask_while_lowercase_ya29_placeholder_stays() -> None:
+    """Shared policy masks github_pat_ and real ya29 tokens, not lowercase stubs."""
+    gh_pat = "github_pat_" + "A1b2C3d4E5" * 4
+    google = "ya29.a0AfB_byC7xQ9kL2mN4pR6"
+    placeholder = "ya29.not-a-real-antigravity-oauth-token"
+    masked = scrub(f"{gh_pat} {google} {placeholder}")
+    assert "[redacted:github-fine-grained-token]" in masked
+    assert "[redacted:google-oauth]" in masked
+    assert placeholder in masked
+    assert gh_pat not in masked and google not in masked
 
 
 @pytest.mark.parametrize("token", POLICY_TOKENS)
