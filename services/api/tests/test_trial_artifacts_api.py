@@ -1061,15 +1061,22 @@ def test_stored_reward_details_returns_none_on_unsafe_or_oversized_steps() -> No
         _resolved({root_entry.path: root_entry, valid_step.path: valid_step})
     ) == {"accuracy": {"score": 1.0}, "s1/quality": {"score": 0.5}}
 
-    # Plain file directly under `steps/` must return None, matching the disk path.
+    # Plain file directly under `steps/` must return None, matching the disk path,
+    # even when the manifest also carries a nested reward-details entry under it.
     stray = LayerEntry(
-        path=f"{trial}/steps/not-a-dir.txt",
+        path=f"{trial}/steps/s1",
         digest=file_digest,
         size=5,
     )
     assert (
         read_retained_reward_details(
-            _resolved({root_entry.path: root_entry, stray.path: stray})
+            _resolved(
+                {
+                    root_entry.path: root_entry,
+                    valid_step.path: valid_step,
+                    stray.path: stray,
+                }
+            )
         )
         is None
     )
