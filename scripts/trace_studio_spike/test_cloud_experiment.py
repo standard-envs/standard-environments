@@ -92,6 +92,7 @@ def offline(monkeypatch, tmp_path):
         "delete_error": False,
         "wrong_profile": False,
         "logs": [],
+        "job_overrides": [],
     }
     actions, requests = [], []
 
@@ -237,7 +238,61 @@ def offline(monkeypatch, tmp_path):
             job_env = read_env(Path(a[a.index("--env-vars-file") + 1]))
             assert "TRACE_SPIKE_BOOTSTRAP_TOKEN" not in job_env
             state["job"] = True
+            state["job_profile"] = {
+                "metadata": {"name": experiment.name},
+                "spec": {
+                    "template": {
+                        "metadata": {
+                            "annotations": {
+                                "run.googleapis.com/execution-environment": "gen2"
+                            }
+                        },
+                        "spec": {
+                            "parallelism": 1,
+                            "taskCount": 1,
+                            "template": {
+                                "spec": {
+                                    "containers": [
+                                        {
+                                            "image": experiment.repo + "@" + IMAGE,
+                                            "command": ["/usr/local/bin/python"],
+                                            "args": [
+                                                "-m",
+                                                "scripts.trace_studio_spike.phase2",
+                                                "job",
+                                            ],
+                                            "sandboxLauncher": True,
+                                            "env": [
+                                                {"name": key, "value": value}
+                                                for key, value in job_env.items()
+                                            ],
+                                        }
+                                    ],
+                                    "maxRetries": 0,
+                                    "serviceAccountName": (
+                                        f"ge-dev-plugin-run@{control.PROJECT}"
+                                        ".iam.gserviceaccount.com"
+                                    ),
+                                    "timeoutSeconds": 900,
+                                }
+                            },
+                        },
+                    }
+                },
+            }
             return result(args)
+        if a[:3] == ["run", "jobs", "describe"] and "--format=json" in a:
+            assert a[3] == experiment.name and state["job"]
+            profile = state["job_profile"]
+            for path, value in state["job_overrides"]:
+                target = profile
+                for key in path[:-1]:
+                    target = target[key]
+                target[path[-1]] = value
+            return result(args, json.dumps(profile))
+        if a[:3] == ["run", "jobs", "executions"] and a[3] == "list":
+            assert a[a.index("--job") + 1] == experiment.name
+            return result(args, "")
         if a[:3] == ["run", "jobs", "execute"]:
             return result(args, experiment.name + "-execution\n")
         if a[:4] == ["run", "jobs", "executions", "describe"]:
@@ -500,3 +555,117 @@ def test_refusal_receipts_keep_only_fixed_categories_and_boolean_checks(offline)
         {"fixture": "isolation_refused", "checks": {}},
     ]
     assert "secret" not in json.dumps(records)
+
+
+def test_control_requests_disable_ambient_proxy(monkeypatch, offline):
+    """Configured ambient proxies cannot receive ephemeral readiness authority."""
+    experiment, _, _, _, _ = offline
+    experiment.origin = f"https://{experiment.name}-fixture.a.run.app"
+    monkeypatch.setenv("HTTPS_PROXY", "http://ambient-proxy.invalid:8080")
+    monkeypatch.setenv("HTTP_PROXY", "http://ambient-proxy.invalid:8080")
+    assert (
+        experiment.status(
+            "/synthetic-tickets",
+            {
+                "Origin": control.APP_ORIGIN,
+                "X-Trace-Studio-Bootstrap": experiment.bootstrap,
+            },
+            timeout=310,
+        )
+        == 200
+    )
+    handlers = control.urllib.request.build_opener.call_args.args
+    proxy_handlers = [
+        handler
+        for handler in handlers
+        if isinstance(handler, control.urllib.request.ProxyHandler)
+    ]
+    assert len(proxy_handlers) == 1
+    assert proxy_handlers[0].proxies == {}
+    assert isinstance(handlers[0], control.urllib.request.ProxyHandler)
+    assert isinstance(handlers[1], control.NoRedirect)
+
+
+TASK = ("spec", "template", "spec", "template", "spec")
+CONTAINER = (*TASK, "containers", 0)
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        (("metadata", "name"), "not-owned"),
+        (
+            (
+                "spec",
+                "template",
+                "metadata",
+                "annotations",
+                "run.googleapis.com/execution-environment",
+            ),
+            "gen1",
+        ),
+        (("spec", "template", "spec", "parallelism"), 2),
+        (("spec", "template", "spec", "taskCount"), 2),
+        ((*TASK, "maxRetries"), 1),
+        ((*TASK, "timeoutSeconds"), 901),
+        ((*TASK, "serviceAccountName"), "other@dev.iam.gserviceaccount.com"),
+        ((*TASK, "volumes"), [{"secret": {"secretName": "unapproved"}}]),
+        ((*TASK, "containers"), []),
+        ((*CONTAINER, "image"), "unapproved/image@" + IMAGE),
+        ((*CONTAINER, "command"), ["/bin/sh"]),
+        ((*CONTAINER, "args"), ["-c", "echo unsafe"]),
+        ((*CONTAINER, "sandboxLauncher"), False),
+        ((*CONTAINER, "sandboxLauncher"), 1),
+        ((*CONTAINER, "volumeMounts"), [{"mountPath": "/secrets"}]),
+        (
+            (*CONTAINER, "env"),
+            [{"name": "TRACE_SPIKE_BOOTSTRAP_TOKEN", "value": "unapproved"}],
+        ),
+        ((*CONTAINER, "env", 0, "value"), "https://not-owned.run.app"),
+        (
+            (*CONTAINER, "env", 0, "valueFrom"),
+            {"secretKeyRef": {"name": "unapproved", "key": "token"}},
+        ),
+        (
+            (
+                "spec",
+                "template",
+                "metadata",
+                "annotations",
+                "run.googleapis.com/secrets",
+            ),
+            "unapproved",
+        ),
+    ],
+)
+def test_effective_job_drift_refuses_execution_and_deletes_owned_resources(
+    offline, path, value
+):
+    """A provider-effective job mismatch never executes or reaches the browser."""
+    experiment, state, actions, _, _ = offline
+    state["job_overrides"] = [(path, value)]
+    assert experiment.run() == 1
+    assert state["browser"] == 0
+    assert any(
+        args[1:4] == ("run", "jobs", "describe") and "--format=json" in args
+        for args in actions
+    )
+    assert not any(args[1:4] == ("run", "jobs", "execute") for args in actions)
+    assert any(args[1:4] == ("run", "jobs", "delete") for args in actions)
+    assert not any(state[key] for key in ("job", "service", "pushed"))
+
+
+@pytest.mark.parametrize("timeout", [900, "900"])
+def test_effective_job_timeout_accepts_only_expected_provider_number(offline, timeout):
+    """Both provider numeric representations retain the exact approved deadline."""
+    experiment, state, actions, _, _ = offline
+    state["job_overrides"] = [((*TASK, "timeoutSeconds"), timeout)]
+    assert experiment.run() == 0
+    stages = [
+        json.loads(line)["stage"]
+        for line in (experiment.receipt_dir / "cloud-receipt.jsonl")
+        .read_text()
+        .splitlines()
+    ]
+    assert stages.index("job_profile_verify") < stages.index("single_job_execution")
+    assert any(args[1:4] == ("run", "jobs", "execute") for args in actions)

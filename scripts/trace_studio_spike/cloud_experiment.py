@@ -167,9 +167,9 @@ class Experiment:
             self.origin + path, method="POST", headers=headers
         )
         try:
-            with urllib.request.build_opener(NoRedirect()).open(
-                request, timeout=timeout
-            ) as response:
+            with urllib.request.build_opener(
+                urllib.request.ProxyHandler({}), NoRedirect()
+            ).open(request, timeout=timeout) as response:
                 return response.status
         except urllib.error.HTTPError as error:
             error.close()
@@ -338,6 +338,85 @@ class Experiment:
             exact_profile=env.get("TRACE_SPIKE_RELAY_ORIGIN") == origin,
         )
         return origin
+
+    def job_profile(self) -> None:
+        """Verify the effective synthetic sandbox job before its single execution."""
+        data = json.loads(
+            self.cloud(
+                "run",
+                "jobs",
+                "describe",
+                self.name,
+                "--region",
+                REGION,
+                "--format=json",
+                stage="job_profile_verify",
+            ).stdout
+        )
+        execution = data["spec"]["template"]
+        tasks = execution["spec"]
+        task_template = tasks["template"]
+        task = task_template["spec"]
+        annotations = execution.get("metadata", {}).get("annotations", {})
+        if (
+            data["metadata"]["name"] != self.name
+            or annotations.get("run.googleapis.com/execution-environment") != "gen2"
+            or task.get("serviceAccountName")
+            != f"ge-dev-plugin-run@{PROJECT}.iam.gserviceaccount.com"
+        ):
+            raise RuntimeError("unexpected job execution profile")
+        counts = (
+            (tasks.get("parallelism"), 1),
+            (tasks.get("taskCount"), 1),
+            (task.get("maxRetries"), 0),
+            (task.get("timeoutSeconds"), 900),
+        )
+        if any(
+            type(actual) not in (int, str) or str(actual) != str(expected)
+            for actual, expected in counts
+        ):
+            raise RuntimeError("unexpected job execution bounds")
+        containers = task["containers"]
+        if len(containers) != 1:
+            raise RuntimeError("unexpected job container count")
+        container = containers[0]
+        if (
+            container.get("image") != f"{self.repo}@{self.digest}"
+            or container.get("command") != ["/usr/local/bin/python"]
+            or container.get("args")
+            != ["-m", "scripts.trace_studio_spike.phase2", "job"]
+            or container.get("sandboxLauncher") is not True
+        ):
+            raise RuntimeError("unexpected job container profile")
+        if (
+            task.get("volumes")
+            or container.get("volumeMounts")
+            or container.get("envFrom")
+            or any(
+                "run.googleapis.com/secrets" in item.get("annotations", {})
+                for item in (
+                    data["metadata"],
+                    execution.get("metadata", {}),
+                    task_template.get("metadata", {}),
+                )
+            )
+        ):
+            raise RuntimeError("unexpected job mounts or secrets")
+        entries = container["env"]
+        expected = {
+            "TRACE_SPIKE_RELAY_ORIGIN": self.origin,
+            "TRACE_SPIKE_SESSION": self.name,
+            "TRACE_SPIKE_LAUNCHER_TOKEN": self.launcher,
+        }
+        if (
+            len(entries) != len(expected)
+            or any(set(entry) != {"name", "value"} for entry in entries)
+            or {entry["name"]: entry["value"] for entry in entries} != expected
+        ):
+            raise RuntimeError("unexpected job authority profile")
+        self.event(
+            "job_profile", job=self.name, image=container["image"], exact_profile=True
+        )
 
     def no_public_iam(self) -> None:
         """Read only the owned service's policy and reject any broad IAM binding."""
@@ -558,6 +637,7 @@ class Experiment:
                 stage="job_create",
                 timeout=600,
             )
+            self.job_profile()
             self.job_start = time.monotonic()
             result = self.cloud(
                 "run",

@@ -12,3 +12,10 @@
   status: pass
   method: "Reread TM-39 against retained fail-closed named-sandbox predicate, sanitized refusal logging, exact private-first origin controller and independent cleanup, plus mocked tests; no hosted proof claim"
   details: "Record attempt3 diagnostic and controller scope"
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-279-phase2"
+  at: "2026-12-05T18:53:39.414022Z"
+  kind: reread
+  status: pass
+  method: "Validated independent review findings against controller direct HTTP and effective job profile, then red-first mocked refusal cases; no provider execution"
+  details: "Document direct control path and pre-execution profile check"

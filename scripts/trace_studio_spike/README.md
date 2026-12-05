@@ -86,7 +86,8 @@ The host-only experiment controller and manual Chromium harness live with this
 source, not inside the deployed image. The controller requires an explicitly
 approved disposable launch and verifies the clean source and image provenance.
 It configures the provider-reported exact origin while the relay is private,
-checks that profile before opening public transport, and waits for confirmed
-isolation admission before starting the browser. Teardown steps are independent
+checks that profile before opening public transport, verifies the effective job
+profile before execution, and waits for confirmed isolation admission before
+starting the browser. Control requests ignore ambient proxies. Teardown steps are independent
 so recording an execution or cleanup receipt cannot prevent later owned-resource
 deletes. A failed hosted isolation check is not a browser acceptance result.
