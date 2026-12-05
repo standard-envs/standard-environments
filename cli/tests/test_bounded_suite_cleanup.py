@@ -143,6 +143,18 @@ def lane_family(
         lane.returncode = 0
 
 
+def test_a_dead_task_state_is_not_a_live_group_member(monkeypatch) -> None:
+    """ps stat X is a task that has exited, so it is not a live group member."""
+    monkeypatch.setattr(
+        bounded_suite,
+        "_RUN",
+        lambda *_args, **_kwargs: subprocess.CompletedProcess(
+            [], 0, stdout="42 42 X\n", stderr=""
+        ),
+    )
+    assert bounded_suite._group_members([42]) == {}
+
+
 def test_exited_lane_cleans_term_ignoring_orphan_before_reaping() -> None:
     """Returning from cleanup proves actual orphan exit, not TERM delivery."""
     with lane_family() as (lane, child_exit, release):

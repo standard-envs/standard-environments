@@ -1,0 +1,153 @@
+diff --git a/cli/tests/test_gate_temp_cleanup.py b/cli/tests/test_gate_temp_cleanup.py
+index 8567bbfb25..edbb80542b 100644
+--- a/cli/tests/test_gate_temp_cleanup.py
++++ b/cli/tests/test_gate_temp_cleanup.py
+@@ -4,6 +4,7 @@ when a lane kills the gate's process group with SIGTERM."""
+ from __future__ import annotations
+ 
+ import contextlib
++import ctypes
+ import json
+ import os
+ import pwd
+@@ -90,6 +91,60 @@ def _readable(descriptor: int, seconds: float = 30) -> None:
+     assert select.select([descriptor], [], [], seconds)[0], "the child never wrote"
+ 
+ 
++def _pidfd(pid: int) -> int:
++    """Linux pidfd for *pid*, via os.pidfd_open or libc when CPython has no wrapper."""
++    if opener := getattr(os, "pidfd_open", None):
++        return opener(pid)
++    library = ctypes.CDLL(None, use_errno=True)
++    native = library.pidfd_open
++    native.argtypes = (ctypes.c_int, ctypes.c_uint)
++    native.restype = ctypes.c_int
++    descriptor = native(pid, 0)
++    if descriptor < 0:
++        error = ctypes.get_errno()
++        raise OSError(error, os.strerror(error))
++    return descriptor
++
++
++class _ExitWatch:
++    """The kernel exit event for one pid, opened before the kill."""
++
++    def __init__(self, pid: int) -> None:
++        """Register pidfd or kqueue NOTE_EXIT while the process is still alive."""
++        self.fd: int | None = None
++        self.queue = None
++        if sys.platform == "darwin":
++            self.queue = select.kqueue()
++            self.queue.control(
++                [
++                    select.kevent(
++                        pid,
++                        filter=select.KQ_FILTER_PROC,
++                        flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
++                        fflags=select.KQ_NOTE_EXIT,
++                    )
++                ],
++                0,
++                0,
++            )
++        else:
++            self.fd = _pidfd(pid)
++
++    def wait(self, seconds: float) -> bool:
++        """Block until the process exits or *seconds* pass."""
++        if self.queue is not None:
++            return bool(self.queue.control(None, 1, seconds))
++        assert self.fd is not None
++        return bool(select.select([self.fd], [], [], seconds)[0])
++
++    def close(self) -> None:
++        """Release the watch."""
++        if self.queue is not None:
++            self.queue.close()
++        if self.fd is not None:
++            os.close(self.fd)
++
++
+ def _claim(folder: Path) -> None:
+     """Write *folder*'s owner marker as a running gate does: this pid and identity."""
+     (folder / OWNER_FILE).write_text(gate_temp._marker_text(os.getpid()))
+@@ -1044,6 +1099,18 @@ def test_a_command_that_cannot_start_keeps_its_error(tmp_path) -> None:
+         run_touched_tests.run(["/nonexistent/gate-command"])
+ 
+ 
++def test_a_dead_task_state_is_not_a_live_group_member(monkeypatch) -> None:
++    """ps stat X is a task that has exited, so it does not keep its group alive."""
++    monkeypatch.setattr(
++        gate_temp.subprocess,
++        "run",
++        lambda *_args, **_kwargs: subprocess.CompletedProcess(
++            [], 0, stdout="42 42 X\n", stderr=""
++        ),
++    )
++    assert gate_temp._group_members(42) == set()
++
++
+ def test_a_command_that_leaves_a_recipe_keeps_its_marker(tmp_path) -> None:
+     """A wrapper can exit while a background recipe still runs: the marker records the
+     group, so the folder waits until nothing of that group is left."""
+@@ -1073,13 +1140,18 @@ def test_a_command_that_leaves_a_recipe_keeps_its_marker(tmp_path) -> None:
+ 
+             recipe = int(recipe_file.read_text())
+             assert gate_temp._children_alive(folder), "the marker went with the wrapper"
+-            os.close(gone_w)
+-            with contextlib.suppress(ProcessLookupError):
+-                os.kill(recipe, signal.SIGKILL)
+-            # The recipe holds the pipe: EOF is its exit, so the clean sees no group.
+-            _readable(gone_r)
+-            assert os.read(gone_r, 1) == b""
+-            ended = True
++            watch = _ExitWatch(recipe)
++            try:
++                os.close(gone_w)
++                with contextlib.suppress(ProcessLookupError):
++                    os.kill(recipe, signal.SIGKILL)
++                # The exit event is the process leaving. EOF checks the pipe.
++                assert watch.wait(30), "the recipe never exited"
++                _readable(gone_r)
++                assert os.read(gone_r, 1) == b""
++                ended = True
++            finally:
++                watch.close()
+     finally:
+         if recipe_file.exists() and not ended:
+             # A failed marker check must not leave the recipe asleep for its 30s.
+diff --git a/scripts/gate_temp.py b/scripts/gate_temp.py
+index 91b2c75c6b..728987fa0a 100644
+--- a/scripts/gate_temp.py
++++ b/scripts/gate_temp.py
+@@ -462,7 +462,7 @@ def _group_members(group: int) -> set[int]:
+         if len(fields) != 3 or not fields[0].isdigit() or not fields[1].isdigit():
+             continue
+         pid, pgid, state = fields
+-        if int(pgid) == group and not state.startswith("Z"):
++        if int(pgid) == group and not state.startswith(("Z", "X")):
+             live.add(int(pid))
+     return live
+ 
+@@ -474,7 +474,7 @@ def group_alive(group: int) -> bool:
+ 
+ def _group_alive(group_text: str, identity_text: str | None) -> bool:
+     """Whether process group *group_text* still holds a live member of the lane that
+-    named it: a zombie-only group, or a group id another process reused, is dead."""
++    named it: a group of only Z or X rows, or a reused group id, is dead."""
+     try:
+         group = int(group_text)
+     except ValueError:
+diff --git a/scripts/lanes/bounded_suite.py b/scripts/lanes/bounded_suite.py
+index 761f9852fd..bd094d6d3c 100644
+--- a/scripts/lanes/bounded_suite.py
++++ b/scripts/lanes/bounded_suite.py
+@@ -405,7 +405,7 @@ def _group_members(groups: Collection[int]) -> dict[int, int]:
+     return {
+         int(pid): int(group)
+         for pid, group, state in rows
+-        if int(group) in groups and not state.startswith("Z")
++        if int(group) in groups and not state.startswith(("Z", "X"))
+     }
+ 
+ 

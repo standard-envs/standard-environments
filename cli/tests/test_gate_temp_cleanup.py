@@ -4,6 +4,7 @@ when a lane kills the gate's process group with SIGTERM."""
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import json
 import os
 import pwd
@@ -88,6 +89,60 @@ def _gate_root(tmp_path: Path) -> Path:
 def _readable(descriptor: int, seconds: float = 30) -> None:
     """Wait for bytes on *descriptor*, failing rather than hanging on a dead child."""
     assert select.select([descriptor], [], [], seconds)[0], "the child never wrote"
+
+
+def _pidfd(pid: int) -> int:
+    """Linux pidfd for *pid*, via os.pidfd_open or libc when CPython has no wrapper."""
+    if opener := getattr(os, "pidfd_open", None):
+        return opener(pid)
+    library = ctypes.CDLL(None, use_errno=True)
+    native = library.pidfd_open
+    native.argtypes = (ctypes.c_int, ctypes.c_uint)
+    native.restype = ctypes.c_int
+    descriptor = native(pid, 0)
+    if descriptor < 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
+    return descriptor
+
+
+class _ExitWatch:
+    """The kernel exit event for one pid, opened before the kill."""
+
+    def __init__(self, pid: int) -> None:
+        """Register pidfd or kqueue NOTE_EXIT while the process is still alive."""
+        self.fd: int | None = None
+        self.queue = None
+        if sys.platform == "darwin":
+            self.queue = select.kqueue()
+            self.queue.control(
+                [
+                    select.kevent(
+                        pid,
+                        filter=select.KQ_FILTER_PROC,
+                        flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                        fflags=select.KQ_NOTE_EXIT,
+                    )
+                ],
+                0,
+                0,
+            )
+        else:
+            self.fd = _pidfd(pid)
+
+    def wait(self, seconds: float) -> bool:
+        """Block until the process exits or *seconds* pass."""
+        if self.queue is not None:
+            return bool(self.queue.control(None, 1, seconds))
+        assert self.fd is not None
+        return bool(select.select([self.fd], [], [], seconds)[0])
+
+    def close(self) -> None:
+        """Release the watch."""
+        if self.queue is not None:
+            self.queue.close()
+        if self.fd is not None:
+            os.close(self.fd)
 
 
 def _claim(folder: Path) -> None:
@@ -1044,6 +1099,18 @@ def test_a_command_that_cannot_start_keeps_its_error(tmp_path) -> None:
         run_touched_tests.run(["/nonexistent/gate-command"])
 
 
+def test_a_dead_task_state_is_not_a_live_group_member(monkeypatch) -> None:
+    """ps stat X is a task that has exited, so it does not keep its group alive."""
+    monkeypatch.setattr(
+        gate_temp.subprocess,
+        "run",
+        lambda *_args, **_kwargs: subprocess.CompletedProcess(
+            [], 0, stdout="42 42 X\n", stderr=""
+        ),
+    )
+    assert gate_temp._group_members(42) == set()
+
+
 def test_a_command_that_leaves_a_recipe_keeps_its_marker(tmp_path) -> None:
     """A wrapper can exit while a background recipe still runs: the marker records the
     group, so the folder waits until nothing of that group is left."""
@@ -1073,13 +1140,18 @@ def test_a_command_that_leaves_a_recipe_keeps_its_marker(tmp_path) -> None:
 
             recipe = int(recipe_file.read_text())
             assert gate_temp._children_alive(folder), "the marker went with the wrapper"
-            os.close(gone_w)
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(recipe, signal.SIGKILL)
-            # The recipe holds the pipe: EOF is its exit, so the clean sees no group.
-            _readable(gone_r)
-            assert os.read(gone_r, 1) == b""
-            ended = True
+            watch = _ExitWatch(recipe)
+            try:
+                os.close(gone_w)
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(recipe, signal.SIGKILL)
+                # The exit event is the process leaving. EOF checks the pipe.
+                assert watch.wait(30), "the recipe never exited"
+                _readable(gone_r)
+                assert os.read(gone_r, 1) == b""
+                ended = True
+            finally:
+                watch.close()
     finally:
         if recipe_file.exists() and not ended:
             # A failed marker check must not leave the recipe asleep for its 30s.
