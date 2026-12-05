@@ -51,7 +51,7 @@ import asyncio
 import hashlib
 import re
 import tomllib
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -746,9 +746,11 @@ async def index_prepared_bundles(
     provenance: TaskProvenance | None = None,
     persist_taxonomy: bool = False,
     extend_line: bool = False,
+    member_families: Collection[tuple[str, str]] = (),
 ) -> list[IngestResult]:
     """`index_prepared_bundle` for bundles of distinct identities, one statement a step
-    for the list; the first refused bundle raises what indexing it alone would."""
+    for the list; the first refused bundle raises what indexing it alone would. A caller
+    that locks *member_families* later in its transaction has them locked here first."""
     # Identities and digests arrive distinct: `_validate_manifest` refuses a repeated
     # harbor_name, and `_validate_task_snapshot` binds it to task.toml, which is hashed.
     pairs = [(item.metadata.org, item.metadata.name) for item in prepared]
@@ -786,6 +788,15 @@ async def index_prepared_bundles(
             )
         )
     }
+    if member_families:
+        from ge_api.services.canonical_task_counts import lock_task_writes
+
+        # After the identity locks, before the first write (`lock_order.py`).
+        await lock_task_writes(
+            session,
+            tasks=[task.task_id for task in existing.values()],
+            families=[*pairs, *member_families],
+        )
 
     # Only a fork kept in its parent's org skips membership; a chosen org does not.
     parent_org = (

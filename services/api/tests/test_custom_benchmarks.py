@@ -22,6 +22,7 @@ from custom_benchmarks_unit_support import (
     benchmark,
     task,
 )
+from custom_benchmarks_unit_support import member_locks as member_locks
 from custom_benchmarks_unit_support import notices as notices
 from sqlalchemy.exc import IntegrityError
 
@@ -48,6 +49,7 @@ from ge_core.models.common import DIGEST_PATTERN
 from ge_core.ports.identity import Principal
 from ge_core.task_taxonomy import BENCHMARK_TAXONOMY_REGISTRY
 
+pytestmark = pytest.mark.usefixtures("member_locks")
 FIELDS = BenchmarkFields(
     name="Ledger tasks",
     description="Reconciling books",

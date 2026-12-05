@@ -1904,8 +1904,18 @@ where it answered 404. A replica-served leaderboard shows updating while its boa
 rebuild lands.
 
 One lock order holds for every transaction that marks a board (`lock_order.py`): the
-request's own rows, score families, run-end turns, board owners, board marks,
-campaigns, then issues. `reach` records each stage a session's transaction begins and
+task rows it writes, canonical member rows, task keys, custom member rows, score
+families, run-end turns, board owners, board marks, campaigns, then issues. Since
+2026-12-05 (STA-413) a writer whose statement fires a member trigger takes the first
+four stages through one entry point, `lock_task_writes` (`lock_benchmark_writes` for a
+membership write, both in `canonical_task_counts.py`), in each transaction before that
+write: its commit drains canonical member rows, which a trigger that locked keys or
+custom rows first would ask for out of order. The entry point also covers the families
+a later refresh in the transaction locks, so a family outside its set raises
+`LockOrderError` rather than waiting; a commit by another session that adds member
+rows or a return between the lock and that refresh can still raise there.
+`test_member_lock_order.py` fails when a service function writes a trigger source
+table without the entry point in that transaction. `reach` records each stage a session's transaction begins and
 raises `LockOrderError` for an earlier stage asked after a later one, since no retry
 makes the locks already held safe; the savepoints that swallow errors re-raise it. A
 released savepoint's locks stay held to the outer commit, so `reach` keeps their records,

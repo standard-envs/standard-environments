@@ -605,6 +605,10 @@ async def archive_custom_benchmark(
     )
     require_live(benchmark)
     require_unpublished(benchmark, principal)
+    from ge_api.services.canonical_task_counts import lock_benchmark_writes
+
+    # Its trigger rewrites the members' keys, so member rows lock first (`lock_order`).
+    await lock_benchmark_writes(session, benchmark_id)
     benchmark.archived_at = datetime.now(UTC)
     benchmark.updated_at = benchmark.archived_at
     if is_published(benchmark):
@@ -626,6 +630,10 @@ async def _rewrite_members(
 ) -> set[UUID]:
     """Keeps only these members, renumbered from 0 in this order, in place, and returns
     the dropped ones. No row is re-inserted, so no task key is re-checked or locked."""
+    from ge_api.services.canonical_task_counts import lock_benchmark_writes
+
+    # Two statements write members: their trigger locks come in order first.
+    await lock_benchmark_writes(session, benchmark_id)
     # The ids go as one array parameter: one bind each would pass Postgres's 32,767.
     ids = sa.bindparam("ids", list(task_ids), type_=postgresql.ARRAY(sa.Uuid))
     dropped = set(
@@ -776,6 +784,11 @@ async def _append_members(
     # Review finding (STA-338, update the in-app guide) shown invalid: no guide
     # in docs_seed stated the member cap, and the removal adds no check for a
     # guide to list. Adding "there is no limit" would document an absence.
+    from ge_api.services.canonical_task_counts import lock_benchmark_writes
+
+    await lock_benchmark_writes(
+        session, benchmark.benchmark_id, [task.task_id for task in tasks]
+    )
     (start,) = (
         await session.execute(
             sa.select(
@@ -952,6 +965,10 @@ async def repoint_members(
     if not moved_benchmarks:
         return
     moved = [benchmark.benchmark_id for benchmark in moved_benchmarks]
+    from ge_api.services.canonical_task_counts import lock_task_writes
+
+    # The move's trigger locks the family's members and the new version's key.
+    await lock_task_writes(session, keys=[new.task_id], task_ids=[old.task_id])
     # Rows first: the member trigger queues the move, which projects with the rest.
     await session.execute(
         sa.update(CustomBenchmarkTask)

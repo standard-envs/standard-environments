@@ -1267,6 +1267,20 @@ class PostgresDatasetPublisher:
         to this publication and the value an attempt row records against it.
         """
         manifest = validated.manifest
+        from ge_api.services.publication_ranking import (
+            publication_families_for_name,
+            returned_fork_families,
+        )
+
+        # Every family this transaction locks, so the ingest locks them all first.
+        member_families = {
+            (item.metadata.org, item.metadata.name) for item in uploaded.tasks
+        }
+        prior_families = await publication_families_for_name(
+            session, manifest.dataset.name, current_only=True
+        )
+        all_member_families = member_families | prior_families
+        fork_families = await returned_fork_families(session, all_member_families)
         try:
             results: list[IngestResult] = await index_prepared_bundles(
                 session,
@@ -1274,6 +1288,7 @@ class PostgresDatasetPublisher:
                 uploaded.tasks,
                 provenance=TaskProvenance.BENCHMARK_REFERENCE,
                 persist_taxonomy=True,
+                member_families=all_member_families | fork_families,
             )
         except TaskIdentityInAuthoring as exc:
             # Review note (task orgs): `TaskOrgRefused` never lands here. Only an
@@ -1401,22 +1416,11 @@ class PostgresDatasetPublisher:
         await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
         # Lock new, prior-current, and contributing fork families in one sorted pass
         # before projection so crossed publishes and run completions cannot deadlock.
-        from ge_api.services.lock_order import lock_families
-        from ge_api.services.publication_ranking import (
-            publication_families_for_name,
-            returned_fork_families,
-        )
-
-        member_families = {(result.task.org, result.task.name) for result in results}
-        prior_families = await publication_families_for_name(
-            session, manifest.dataset.name, current_only=True
-        )
-        all_member_families = member_families | prior_families
-        fork_families = await returned_fork_families(session, all_member_families)
         from ge_api.services.canonical_task_counts import (
             lock_canonical_members,
             refresh_canonical_task_counts,
         )
+        from ge_api.services.lock_order import lock_families
 
         await lock_canonical_members(
             session,

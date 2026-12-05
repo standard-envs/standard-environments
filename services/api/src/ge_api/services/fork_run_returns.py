@@ -99,6 +99,11 @@ async def return_runs(
     if fork is None:
         raise ForkRunReturnMissing(f"no task {fork_task_id}")
     parent = await _library_parent(session, principal, storage, fork)
+    from ge_api.services.canonical_task_counts import lock_task_writes
+
+    # The insert's trigger writes the fork's keys, so member rows and keys lock first.
+    families = [(parent.org, parent.name), (fork.org, fork.name)]
+    await lock_task_writes(session, keys=[fork.task_id], families=families)
     inserted = await session.scalar(
         insert(TaskRunReturn)
         .values(
@@ -114,15 +119,8 @@ async def return_runs(
         .returning(TaskRunReturn.fork_task_id)
     )
     if inserted is not None:
-        from ge_api.services.canonical_task_counts import lock_canonical_members
-
-        # Lock canonical member rows before score-family locks so member trigger
-        # updates in other transactions cannot invert lock order.
-        await lock_canonical_members(
-            session, families=[(parent.org, parent.name), (fork.org, fork.name)]
-        )
         # The parent drain can carry this fork's vote before the return is visible.
-        await lock_families(session, [(parent.org, parent.name), (fork.org, fork.name)])
+        await lock_families(session, families)
         _refresh_family(session, parent.org, parent.name)
     # Commit, then revalidate: whichever of this and an image re-import commits second
     # removes the other's stale return, so a row gone by the read below is refused.
@@ -284,6 +282,11 @@ async def revalidate_returns(
 ) -> set[UUID]:
     """Stop counting each return naming one of *task_ids* whose fork and parent bind
     different images now, and give the forks removed; a repeat removes nothing."""
+    from ge_api.services.canonical_task_counts import lock_task_writes
+
+    task_ids = list(task_ids)
+    # The delete's trigger rewrites fork keys and member rows (`lock_order.py`).
+    await lock_task_writes(session, task_ids=task_ids)
     ids = uuid_array(task_ids)
     fork, parent = TaskRunReturn.fork_task_id, TaskRunReturn.parent_task_id
     gone = await session.execute(

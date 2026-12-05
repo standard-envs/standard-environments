@@ -10,9 +10,20 @@ from sqlalchemy.orm import Session
 
 from ge_api.db.base import text_array, uuid_array
 
-Stage = Literal["rows", "families", "turns", "owners", "marks", "campaigns", "issues"]
-#: The stages a transaction takes in order, each once: its own rows, score families,
-#: run-end turns, owners, board marks, campaigns, then issues (the last lock).
+Stage = Literal[
+    "tasks",
+    "rows",
+    "keys",
+    "members",
+    "families",
+    "turns",
+    "owners",
+    "marks",
+    "campaigns",
+    "issues",
+]
+#: Stages in order, each once: written task rows, canonical rows, task keys, custom rows
+#: (`lock_task_writes`), families, run-end turns, owners, marks, campaigns, then issues.
 STAGES: tuple[Stage, ...] = get_args(Stage)
 
 #: The locks this session's open transactions took, as (stage, key, transaction).

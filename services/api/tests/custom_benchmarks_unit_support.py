@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator, Iterable, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from hashlib import sha256
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -16,7 +17,7 @@ import pytest
 import sqlalchemy as sa
 
 from ge_api.db.tables import CustomBenchmark, Task
-from ge_api.services import live_changes
+from ge_api.services import canonical_task_counts, live_changes
 from ge_core.models.common import DIGEST_PATTERN
 from ge_core.ports.identity import Principal, Role
 from ge_core.task_taxonomy import BENCHMARK_TAXONOMY_REGISTRY, TaxonomyAxis
@@ -38,6 +39,18 @@ def notices(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     notice = AsyncMock()
     monkeypatch.setattr(live_changes, "notify_comparison_definition", notice)
     return notice
+
+
+@pytest.fixture
+def member_locks(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """The member-row lock entry points, recorded: their reads would take the answers
+    a test queued for the write after them (`test_member_lock_order.py` covers them)."""
+    locks = SimpleNamespace(
+        benchmark=AsyncMock(return_value=[]), task=AsyncMock(return_value=[])
+    )
+    monkeypatch.setattr(canonical_task_counts, "lock_benchmark_writes", locks.benchmark)
+    monkeypatch.setattr(canonical_task_counts, "lock_task_writes", locks.task)
+    return locks
 
 
 class Scalars(list[Any]):

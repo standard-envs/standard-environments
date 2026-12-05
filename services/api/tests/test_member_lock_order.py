@@ -1,0 +1,471 @@
+"""One member lock order for every writer (STA-413): the writer registry, the taxonomy
+trigger split, and the seal on member locks."""
+
+from __future__ import annotations
+
+import ast
+import re
+from pathlib import Path
+from runpy import run_path
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, Mock
+from uuid import UUID, uuid4
+
+import pytest
+from score_drain_support import SyncSession
+from sqlalchemy.dialects import postgresql
+
+import ge_api
+from ge_api.services import canonical_task_counts, lock_order
+
+SERVICES = Path(ge_api.__file__).parent / "services"
+_VERSIONS = Path(__file__).resolve().parents[1] / "migrations" / "versions"
+
+#: Models whose tables' statement triggers write member rows or task keys on any write.
+ANY_WRITE = {
+    "TaskShare",
+    "CustomBenchmarkTask",
+    "TaskRunReturn",
+    "TaskTaxonomyAssignment",
+    "CanonicalDatasetTask",
+}
+#: Columns the `tasks` and `custom_benchmarks` triggers compare; others lock nothing.
+WATCHED = {
+    "Task": {
+        *("org", "name", "title", "domain", "category", "difficulty", "tags"),
+        *("app_slugs", "visibility", "provenance", "state", "version", "digest"),
+        *("forked_from_digest", "contributor_id", "generated_origin"),
+    },
+    "CustomBenchmark": {"visibility", "archived_at", "deletion_started_at"},
+}
+_TABLES = {"tasks": "Task", "custom_benchmarks": "CustomBenchmark"}
+#: The names services give a task or benchmark row they write through the ORM.
+RECEIVERS = {
+    **dict.fromkeys(("task", "fork", "new", "old", "parent"), "Task"),
+    "benchmark": "CustomBenchmark",
+}
+_RAW_ANY = re.compile(
+    r"\b(?:INSERT INTO|DELETE FROM|UPDATE)\s+(?:task_shares|custom_benchmark_tasks"
+    r"|task_run_returns|task_taxonomy_assignments|canonical_dataset_tasks)\b",
+    re.I,
+)
+_RAW_DELETE = re.compile(r"\bDELETE FROM\s+(?:tasks|custom_benchmarks)\b", re.I)
+_RAW_SET = re.compile(
+    r"\bUPDATE\s+(tasks|custom_benchmarks)(?:\s+(?:AS\s+)?\w+)?\s+SET\b(.*?)"
+    r"(?:\bWHERE\b|\bFROM\b|\bRETURNING\b|$)",
+    re.I | re.S,
+)
+_VERBS = {"insert", "pg_insert", "update", "delete"}
+_MODELS = "|".join(sorted(ANY_WRITE))
+_NAMES = "|".join(RECEIVERS)
+#: Text every write shape below contains; a file without it is not parsed (Tests rule
+#: 9), short of SQL splitting its verb and table across two literals.
+_MARKED = re.compile(
+    rf"\b(?:insert|pg_insert|update|delete)\((?:{_MODELS}|Task|CustomBenchmark)\)"
+    rf"|\b(?:{_MODELS})\("
+    rf"|\b(?:{_NAMES})\.(?:{'|'.join(set().union(*WATCHED.values()))})\s*(?:,|=(?!=))"
+    rf"|\.delete\([\w.]*\b(?:{_NAMES})\)"
+    rf"|\bsetattr\([\w.]*\b(?:{_NAMES}),"
+    r"|(?i:\b(?:INSERT\s+INTO|DELETE\s+FROM|UPDATE)\s+(?:task_shares|tasks"
+    r"|custom_benchmark_tasks|task_run_returns|task_taxonomy_assignments"
+    r"|canonical_dataset_tasks|custom_benchmarks)\b)"
+)
+
+#: Each service function writing one, and the call that takes `lock_task_writes` in
+#: each of its transactions before the first write, or why its writes need none.
+COVERED = {
+    "benchmark_deletion.delete_benchmark": "lock_benchmark_writes",
+    "benchmark_publishing.set_published": "lock_benchmark_writes",
+    "controlled_taxonomy._write_labels": (
+        "callers lock: the publish ingest and both taxonomy backfills; the rest label "
+        "a version their own transaction inserted"
+    ),
+    "controlled_taxonomy.persist_controlled_taxonomy": (
+        "callers lock: the publish ingest and the controlled taxonomy backfill"
+    ),
+    "custom_benchmarks._append_members": "lock_benchmark_writes",
+    "custom_benchmarks._rewrite_members": "lock_benchmark_writes",
+    "custom_benchmarks.archive_custom_benchmark": "lock_benchmark_writes",
+    "custom_benchmarks.repoint_members": "lock_task_writes",
+    "fork_run_returns.return_runs": "lock_task_writes",
+    "fork_run_returns.revalidate_returns": "lock_task_writes",
+    "fork_updates.apply_prepared_update": "writes the version it inserted, unseen",
+    "forks.fork_for_user": "writes the fork it inserted, which no one else sees",
+    "harbor_dataset_publish._publish_locked": "index_prepared_bundles",
+    "ingest._ingest_one_task": "`ingest_dataset`'s `lock_batch` locks each batch",
+    "review.open_submission": "lock_task_writes",
+    "review.transition": "lock_task_writes",
+    "sandbox._retain_runtime": "sets the runtime_* columns, which no trigger reads",
+    "task_deletion.remove_version": "both callers lock first (`lock_versions`)",
+    "task_runtime.retain": "sets the declared_* limit columns, which no trigger reads",
+    "task_taxonomy_backfill._backfill_task_taxonomy": "lock_task_writes",
+    "visibility.grant_share": "lock_task_writes",
+    "visibility.revoke_share": "lock_task_writes",
+    "visibility.set_visibility": "lock_task_writes",
+}
+
+
+def _called(node: ast.Call) -> str | None:
+    """The bare name a call invokes, `f` for both `f(...)` and `x.f(...)`."""
+    func = node.func
+    return func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
+
+
+def _verb(node: ast.expr) -> tuple[str, str] | None:
+    """`(verb, model)` for an `insert/update/delete(Model)` call, else None."""
+    if (
+        isinstance(node, ast.Call)
+        and _called(node) in _VERBS
+        and node.args
+        and isinstance(node.args[0], ast.Name)
+    ):
+        return str(_called(node)), node.args[0].id
+    return None
+
+
+def _chain_verb(node: ast.Call) -> tuple[str, str] | None:
+    """The `insert/update/delete(Model)` call a `.values(...)` chain starts from."""
+    current: ast.expr = node.func
+    while isinstance(current, ast.Attribute | ast.Call):
+        if found := _verb(current):
+            return found
+        current = current.value if isinstance(current, ast.Attribute) else current.func
+    return None
+
+
+def _raw_write(text: str) -> bool:
+    """Whether SQL *text* writes a trigger source table on a column a trigger reads."""
+    if _RAW_ANY.search(text) or _RAW_DELETE.search(text):
+        return True
+    return any(
+        re.search(rf"\b{column}\b", match.group(2))
+        for match in _RAW_SET.finditer(text)
+        for column in WATCHED[_TABLES[match.group(1).lower()]]
+    )
+
+
+def _write_line(node: ast.AST) -> bool:
+    """Whether *node* itself writes a trigger source table."""
+    if isinstance(node, ast.Call):
+        verb = _verb(node)
+        if verb and (verb[1] in ANY_WRITE or verb == ("delete", "Task")):
+            return True
+        if verb == ("delete", "CustomBenchmark"):
+            return True
+        if _called(node) in ANY_WRITE and isinstance(node.func, ast.Name):
+            return True
+        chained = _chain_verb(node) if _called(node) == "values" else None
+        if chained and chained[0] == "update" and chained[1] in WATCHED:
+            keys = {keyword.arg for keyword in node.keywords}
+            return None in keys or not keys or bool(keys & WATCHED[chained[1]])
+        if _called(node) == "setattr" and len(node.args) == 3:
+            model, name = _receiver(node.args[0]), node.args[1]
+            # A computed name may be a watched column.
+            if model and not isinstance(name, ast.Constant):
+                return True
+            if model and isinstance(name, ast.Constant):
+                return name.value in WATCHED[model]
+        if _called(node) == "delete" and node.args:
+            return _receiver(node.args[0]) is not None
+    if isinstance(node, ast.Assign):
+        for target in node.targets:
+            for item in target.elts if isinstance(target, ast.Tuple) else [target]:
+                model = _receiver(getattr(item, "value", None))
+                if model and getattr(item, "attr", None) in WATCHED[model]:
+                    return True
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return _raw_write(node.value)
+    return False
+
+
+def _receiver(node: ast.AST | None) -> str | None:
+    """The model a conventionally named task or benchmark expression holds."""
+    name = node.id if isinstance(node, ast.Name) else getattr(node, "attr", None)
+    return RECEIVERS.get(name) if isinstance(name, str) else None
+
+
+def _scan(
+    tree: ast.AST, module: str
+) -> tuple[dict[str, list[int]], dict[str, ast.AsyncFunctionDef | ast.FunctionDef]]:
+    """Each function in *tree* that writes a trigger source table, with the lines of
+    those writes, and every function by qualified name."""
+    writes: dict[str, list[int]] = {}
+    functions: dict[str, ast.AsyncFunctionDef | ast.FunctionDef] = {}
+
+    def walk(node: ast.AST, scope: str) -> None:
+        """Record *node*'s writes under *scope*, then visit its children."""
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+            return  # A docstring may quote SQL it does not run.
+        if isinstance(node, ast.AsyncFunctionDef | ast.FunctionDef):
+            scope = f"{scope}.{node.name}"
+            functions[scope] = node
+        elif isinstance(node, ast.stmt | ast.expr) and _write_line(node):
+            writes.setdefault(scope, []).append(node.lineno)
+        for child in ast.iter_child_nodes(node):
+            walk(child, scope)
+
+    walk(tree, module)
+    return writes, functions
+
+
+def _services() -> tuple[dict[str, list[int]], dict[str, Any]]:
+    """`_scan` over every module in `ge_api/services`."""
+    writes: dict[str, list[int]] = {}
+    functions: dict[str, Any] = {}
+    for path in sorted(SERVICES.rglob("*.py")):
+        if not _MARKED.search(text := path.read_text()):
+            continue
+        module = ".".join(path.relative_to(SERVICES).with_suffix("").parts)
+        found, defined = _scan(ast.parse(text), module)
+        writes.update(found)
+        functions.update(defined)
+    return writes, functions
+
+
+def _unlocked(function: ast.AST, cover: str, writes: list[int]) -> list[int]:
+    """The *writes* lines no *cover* call precedes since the last commit before them."""
+    calls = [node for node in ast.walk(function) if isinstance(node, ast.Call)]
+    commits = [call.lineno for call in calls if _called(call) == "commit"]
+    covers = [call.lineno for call in calls if _called(call) == cover]
+    return [
+        line
+        for line in writes
+        if not any(
+            max([0, *(c for c in commits if c < line)]) < n < line for n in covers
+        )
+    ]
+
+
+def test_every_trigger_source_writer_names_its_lock() -> None:
+    """Each service write to a member-trigger source table is registered, and a call the
+    registry names comes before it in its transaction."""
+    writes, functions = _services()
+    assert set(writes) == set(COVERED)
+    late = {
+        name: lines
+        for name, cover in COVERED.items()
+        if cover.isidentifier()
+        and (lines := _unlocked(functions[name], cover, writes[name]))
+    }
+    assert late == {}
+
+
+@pytest.mark.parametrize(
+    ("source", "writes"),
+    [
+        ("task.visibility = 'public'", True),
+        ("setattr(task, kind, proposed)", True),
+        ("setattr(task, 'domain', proposed)", True),
+        ("setattr(task, 'follow_origin', f)", False),
+        ("setattr(row, kind, proposed)", False),
+        ("task.domain, task.category = shown", True),
+        ("result.task.provenance = provenance", True),
+        ("benchmark.archived_at = now", True),
+        ("submission.state = target", False),
+        ("benchmark.name = name", False),
+        ("sa.update(Task).where(w).values(state=s)", True),
+        ("sa.update(Task).where(w).values(follow_origin=f)", False),
+        ("sa.update(CustomBenchmark).values(updated_at=n)", False),
+        ("insert(TaskRunReturn).values(fork_task_id=f)", True),
+        ("session.add(TaskShare(task_id=t))", True),
+        ("sa.delete(TaskTaxonomyAssignment).where(w)", True),
+        ("session.delete(benchmark)", True),
+        ("sa.text('DELETE FROM custom_benchmark_tasks WHERE x')", True),
+        ("sa.text('UPDATE tasks SET visibility = :v WHERE x')", True),
+        ("sa.text('UPDATE custom_benchmarks b SET approved_task_count = 1')", False),
+    ],
+)
+def test_the_writer_scan_finds_each_write_shape(source: str, writes: bool) -> None:
+    """A write the triggers read, in any shape services use, is found; a write of an
+    unread column or another table is not."""
+    found, _ = _scan(ast.parse(f"async def f():\n    {source}\n"), "m")
+    assert ("m.f" in found) is writes
+    assert not writes or _MARKED.search(source)
+
+
+def _upgrade() -> tuple[dict[str, Any], list[str]]:
+    """Run the STA-413 migration's upgrade against a mocked `op`."""
+    migration = run_path(str(_VERSIONS / "20261205_member_lock_order.py"))
+    operations = Mock()
+    migration["upgrade"].__globals__["op"] = operations
+    migration["upgrade"]()
+    return migration, [call.args[0] for call in operations.execute.call_args_list]
+
+
+def _created(statements: list[str]) -> dict[str, str]:
+    """Each taxonomy trigger *statements* create, with the function it runs."""
+    found = re.findall(
+        r"CREATE TRIGGER (\w+) .*?ON task_taxonomy_assignments .*?FUNCTION (\w+)\(",
+        "\n".join(statements),
+        re.S,
+    )
+    return dict(found)
+
+
+def test_taxonomy_triggers_lock_tasks_first_and_refresh_custom_rows_last() -> None:
+    """Each taxonomy event's `a_` trigger locks task rows only, and the custom refresh
+    moves to a `z_` trigger, which fires after the canonical one, without its lock."""
+    migration, statements = _upgrade()
+    canonical = run_path(
+        str(_VERSIONS / "20261204_canonical_member_statement_triggers.py")
+    )
+    source = run_path(str(_VERSIONS / "20261204_custom_benchmark_task_members.py"))
+    assert (
+        migration["PREVIOUS_TAXONOMY_REFRESH"].strip()
+        in (source["_STATEMENT_FUNCTIONS"])
+    )
+    assert statements[0] == migration["TAXONOMY_REFRESH"]
+    assert "lock_tasks => true" not in statements[0]
+    created = _created(statements)
+    for event, suffix in (("insert", "new"), ("update", "changed"), ("delete", "old")):
+        lock = f"a_custom_benchmark_member_statement_taxonomy_{event}"
+        refresh = f"z_custom_benchmark_member_statement_taxonomy_{event}"
+        assert created[lock] == f"lock_custom_benchmark_member_taxonomy_tasks_{suffix}"
+        assert created[refresh] == f"refresh_custom_benchmark_members_taxonomy_{suffix}"
+        # Postgres fires one event's statement triggers in name order.
+        middle = f"canonical_member_statement_taxonomy_{event}"
+        assert f"CREATE TRIGGER {middle} " in canonical["_UP_TRIGGERS"]
+        assert sorted([refresh, middle, lock]) == [lock, middle, refresh]
+    assert "ORDER BY task_id FOR NO KEY UPDATE" in "\n".join(statements)
+
+
+def test_taxonomy_trigger_split_downgrades_to_the_frozen_functions() -> None:
+    """The downgrade restores the frozen refresh functions on the `a_` triggers and
+    drops the `z_` triggers and the lock functions."""
+    migration = run_path(str(_VERSIONS / "20261205_member_lock_order.py"))
+    operations = Mock()
+    migration["downgrade"].__globals__["op"] = operations
+    migration["downgrade"]()
+    statements = [call.args[0] for call in operations.execute.call_args_list]
+    assert statements[0] == migration["PREVIOUS_TAXONOMY_REFRESH"].replace(
+        "CREATE FUNCTION", "CREATE OR REPLACE FUNCTION"
+    )
+    created = _created(statements)
+    assert created == {
+        f"a_custom_benchmark_member_statement_taxonomy_{event}": (
+            f"refresh_custom_benchmark_members_taxonomy_{suffix}"
+        )
+        for event, suffix in (
+            ("insert", "new"),
+            ("update", "changed"),
+            ("delete", "old"),
+        )
+    }
+    assert all("DROP FUNCTION lock_custom" in s for s in statements[1:])
+
+
+def _result(items: list[object]) -> MagicMock:
+    """A mock Result whose `.all()` and iteration yield *items*."""
+    result = MagicMock()
+    result.all.return_value = items
+    result.__iter__.return_value = iter(items)
+    return result
+
+
+def _session(seen: list[str] | None = None) -> SimpleNamespace:
+    """A session in one open transaction that records each statement it runs."""
+
+    async def run(statement: Any) -> MagicMock:
+        """Record *statement* compiled for Postgres and return an empty result."""
+        if seen is not None:
+            seen.append(
+                str(
+                    statement.compile(
+                        dialect=postgresql.dialect(),
+                        compile_kwargs={"literal_binds": True},
+                    )
+                )
+            )
+        return _result([])
+
+    sync = SyncSession()
+    return SimpleNamespace(sync_session=sync, info=sync.info, execute=run)
+
+
+def _families(monkeypatch: pytest.MonkeyPatch, *families: tuple[str, str]) -> None:
+    """Make every family read return *families*, as if each held member rows."""
+    monkeypatch.setattr(
+        canonical_task_counts, "_expand_families", AsyncMock(return_value=set(families))
+    )
+    monkeypatch.setattr(
+        canonical_task_counts, "_member_families", AsyncMock(return_value=[*families])
+    )
+
+
+@pytest.mark.asyncio
+async def test_task_writes_lock_task_rows_then_member_rows_and_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Written task rows lock first in id order, then canonical rows, the keys of custom
+    members and of the written tasks, then custom rows."""
+    _families(monkeypatch, ("o", "t"))
+    seen: list[str] = []
+    low, high = UUID(int=1), UUID(int=2)
+    await canonical_task_counts.lock_task_writes(_session(seen), tasks=[high, low])
+    tasks, canonical, keys, custom = seen
+    assert tasks.startswith("SELECT tasks.task_id \nFROM tasks")
+    assert tasks.index(str(low)) < tasks.index(str(high))
+    assert tasks.endswith("ORDER BY tasks.task_id FOR NO KEY UPDATE")
+    assert "FROM canonical_dataset_task_members" in canonical
+    assert canonical.endswith("FOR UPDATE")
+    assert keys.startswith("SELECT task_keys.task_id")
+    assert "FROM custom_benchmark_task_members" in keys
+    assert str(low) in keys and str(high) in keys
+    assert custom.startswith("SELECT custom_benchmark_task_members.benchmark_id")
+
+
+@pytest.mark.asyncio
+async def test_a_task_row_lock_after_member_rows_began_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A task row asked for once member rows are held raises, as any earlier stage does,
+    before a statement runs."""
+    _families(monkeypatch, ("o", "t"))
+    seen: list[str] = []
+    session = _session(seen)
+    await canonical_task_counts.lock_canonical_members(session, families=[("o", "t")])
+    ran = len(seen)
+    with pytest.raises(lock_order.LockOrderError, match="'tasks'"):
+        await canonical_task_counts.lock_task_writes(session, tasks=[uuid4()])
+    assert len(seen) == ran
+
+
+@pytest.mark.asyncio
+async def test_a_member_lock_outside_the_held_set_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Once a transaction holds its member rows, asking for those again passes and a
+    family outside them raises, before a statement runs."""
+    session = _session()
+    _families(monkeypatch, ("o", "a"))
+    await canonical_task_counts.lock_task_writes(session, families=[("o", "a")])
+    await canonical_task_counts.lock_canonical_members(session, families=[("o", "a")])
+    _families(monkeypatch, ("o", "b"))
+    lock = AsyncMock()
+    monkeypatch.setattr(canonical_task_counts, "_lock_member_rows", lock)
+    with pytest.raises(lock_order.LockOrderError, match="canonical_members:o/b"):
+        await canonical_task_counts.lock_canonical_members(
+            session, families=[("o", "b")]
+        )
+    lock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_benchmark_writes_lock_its_families_and_the_added_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A membership write locks the families its benchmark's members and runs touch,
+    with the tasks it adds, through the one entry point."""
+    benchmark_id, added = uuid4(), uuid4()
+    session = SimpleNamespace(execute=AsyncMock(return_value=_result([("o", "t")])))
+    writes = AsyncMock(return_value=[("o", "t")])
+    monkeypatch.setattr(canonical_task_counts, "lock_task_writes", writes)
+    await canonical_task_counts.lock_benchmark_writes(session, benchmark_id, [added])
+    (statement,) = session.execute.await_args.args
+    assert str(statement) == str(
+        canonical_task_counts._benchmark_families_select(benchmark_id)
+    )
+    writes.assert_awaited_once_with(
+        session, keys=[added], families=[("o", "t")], task_ids=[added]
+    )

@@ -10,6 +10,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from score_drain_support import SyncSession
 
 from ge_api.db.tables import (
     CanonicalDatasetTaskMember,
@@ -226,6 +227,8 @@ async def test_refresh_canonical_task_counts_stores_shared_and_sparse_overrides(
         graded_trial_count=1,
     )
     session = AsyncMock()
+    session.sync_session = SyncSession()
+    session.info = session.sync_session.info
     session.scalars.side_effect = [
         _scalars_result([member]),
         _scalars_result([]),  # custom member rows
@@ -594,9 +597,7 @@ async def test_lock_canonical_members_enforces_rows_before_families(
     )
     lock_order.reach(session, "families", "score:o/t")  # type: ignore[arg-type]
     monkeypatch.setattr(
-        canonical_task_counts,
-        "_resolve_target_families",
-        AsyncMock(return_value=[("o", "t")]),
+        canonical_task_counts, "_expand_families", AsyncMock(return_value={("o", "t")})
     )
     with pytest.raises(lock_order.LockOrderError):
         await canonical_task_counts.lock_canonical_members(

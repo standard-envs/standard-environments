@@ -565,8 +565,8 @@ async def jobs_with_other_tasks(
 async def lock_versions(
     session: AsyncSession, versions: list[tuple[str, str, UUID]]
 ) -> None:
-    """Lock (org, name, task_id) versions for removal: identities, benchmarks by id,
-    then the task rows and their run groups, the order a save and a launch also use."""
+    """Lock (org, name, task_id) versions for removal: identities, benchmarks by id, the
+    task rows, their run groups (as a save and a launch do), then their member rows."""
     task_ids = [task_id for _, _, task_id in versions]
     # A version save takes the identity before its benchmarks, and a launch holds its
     # benchmark FOR SHARE before it needs the task, so this order meets both.
@@ -602,4 +602,12 @@ async def lock_versions(
         )
         .order_by(RunGroup.group_id)
         .with_for_update()
+    )
+    from ge_api.services.canonical_task_counts import lock_task_writes
+
+    # Then the member rows and keys the removal's deletes write (`lock_order.py`).
+    await lock_task_writes(
+        session,
+        tasks=task_ids,
+        families=[(org, name) for org, name, _ in versions],
     )

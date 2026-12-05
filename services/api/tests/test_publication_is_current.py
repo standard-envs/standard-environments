@@ -312,7 +312,13 @@ async def test_publish_locked_inserts_not_current_then_flips_after_count_seed(
     created_id = await publisher._publish_locked(
         session,  # type: ignore[arg-type]
         _make_validated_import(),  # type: ignore[arg-type]
-        SimpleNamespace(tasks=[], components=[]),  # type: ignore[arg-type]
+        # As uploaded: each task's metadata names the family its ingest writes.
+        SimpleNamespace(
+            tasks=[
+                SimpleNamespace(metadata=SimpleNamespace(org="mercor", name="task-1"))
+            ],
+            components=[],
+        ),
         SimpleNamespace(components=[], private_apps=[]),  # type: ignore[arg-type]
     )
     assert created_id == dataset_id

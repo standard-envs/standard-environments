@@ -248,12 +248,13 @@ def test_three_digest_mismatches_stop_the_import():
 
 
 async def test_systematic_mismatch_rolls_back_current_batch_before_commit(monkeypatch):
-    """A previously committed batch stays committed but the failing batch rolls back."""
+    """A previously committed batch stays committed but the failing batch rolls back;
+    each batch locks its own families' member rows."""
     from pathlib import Path
     from typing import Any
     from unittest.mock import AsyncMock, Mock
 
-    from ge_api.services import ingest
+    from ge_api.services import canonical_task_counts, ingest
 
     manifest_digest = "sha256:" + "a" * 64
     other_digest = "sha256:" + "b" * 64
@@ -277,6 +278,8 @@ async def test_systematic_mismatch_rolls_back_current_batch_before_commit(monkey
     monkeypatch.setattr(ingest, "detect_harbor_version", Mock(return_value=None))
     monkeypatch.setattr(ingest, "lock_task_identities", AsyncMock())
     monkeypatch.setattr(ingest, "lock_orgs", AsyncMock())
+    lock_writes = AsyncMock(return_value=[])
+    monkeypatch.setattr(canonical_task_counts, "lock_task_writes", lock_writes)
     ingest_one = AsyncMock(side_effect=outcomes)
     monkeypatch.setattr(ingest, "_ingest_one_task", ingest_one)
     session = AsyncMock()
@@ -293,6 +296,9 @@ async def test_systematic_mismatch_rolls_back_current_batch_before_commit(monkey
             verify_all=True,
         )
     assert ingest_one.await_count == 6
+    assert [c.kwargs["families"] for c in lock_writes.await_args_list] == [
+        [("example", f"task-{i}") for i in batch] for batch in (range(3), range(3, 6))
+    ]
     session.commit.assert_awaited_once_with()
     session.rollback.assert_awaited_once_with()
 

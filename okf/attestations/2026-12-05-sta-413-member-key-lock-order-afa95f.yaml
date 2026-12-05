@@ -1,0 +1,61 @@
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/sta-413-member-key-lock-order"
+  at: "2026-12-05T21:48:28.001378Z"
+  kind: reread
+  status: pass
+  method: "Read the org_refusal callers table's index_prepared_bundle row against index_prepared_bundles at this head, whose new member_families lock (lock_task_writes) sits after the identity locks and before org_refusals; searched the note for lock, trigger and deadlock. The rest of the note was not re-read."
+  details: "No change: the ingest's new member-row lock (STA-413) changes no org refusal or claim."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-413-member-key-lock-order"
+  at: "2026-12-05T21:48:29.183930Z"
+  kind: reread
+  status: pass
+  method: "Searched the note for bundles, harbor_dataset_publish, index_prepared, lock, trigger and deadlock, and read the TM-28 and indexing rows against index_prepared_bundles and PostgresDatasetPublisher._publish_locked at this head (families now computed from the uploaded tasks' metadata before the ingest). The rest of the note was not re-read."
+  details: "No change: the publish now locks member rows before its ingest (STA-413); no access, credential or supersede rule moved."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-413-member-key-lock-order"
+  at: "2026-12-05T21:48:30.489443Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze-board.md and zero-display-sync.md changed. Searched both for lock order, deadlock, member row, task_keys, trigger and lock_canonical; neither states the member lock order. Neither note was re-read in full."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-413-member-key-lock-order"
+  at: "2026-12-05T21:48:30.489443Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze-board.md and zero-display-sync.md changed. Searched both for lock order, deadlock, member row, task_keys, trigger and lock_canonical; neither states the member lock order. Neither note was re-read in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-413-member-key-lock-order"
+  at: "2026-12-05T21:48:45.021242Z"
+  kind: reread
+  status: pass
+  method: "Read the lock-order paragraph against lock_order.py (Stage, STAGES, reach), canonical_task_counts.py (lock_task_writes, _reach_members, lock_benchmark_writes) and test_member_lock_order.py at this head. The rest of the note was not re-read."
+  details: "The stage list now begins with task rows, canonical member rows, task keys and custom member rows; added the lock_task_writes entry point, the families it covers, the raise a concurrent commit can still cause, and the static guard (STA-413)."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-413-member-key-lock-order"
+  at: "2026-12-05T21:48:46.183026Z"
+  kind: reread
+  status: pass
+  method: "Read the custom member trigger sentence against 20261205_member_lock_order.py (the a_ lock functions, z_ refresh triggers and lock_tasks => false) and the trigger names in 20261204_canonical_member_statement_triggers.py, which fire in name order. The rest of the note was not re-read."
+  details: "Taxonomy writes now lock task rows from an a_ trigger and refresh custom member rows from a z_ trigger after the canonical member trigger (STA-413)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-413-member-key-lock-order"
+  at: "2026-12-05T21:48:47.310956Z"
+  kind: reread
+  status: pass
+  method: "Read the authoring lock-order paragraph against custom_benchmarks.py (_append_members, _rewrite_members, repoint_members, archive_custom_benchmark), benchmark_publishing.set_published and benchmark_deletion.delete_benchmark, and the member projection sentence against 20261205_member_lock_order.py, at this head. The rest of the note was not re-read."
+  details: "Member writes, a repoint, an archive, a publish and both delete transactions now lock member rows and task keys first; taxonomy triggers split into a_ and z_ (STA-413)."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-413-member-key-lock-order"
+  at: "2026-12-05T21:48:48.541807Z"
+  kind: reread
+  status: pass
+  method: "Read the apply sentence against controlled_taxonomy_backfill.py's apply branch (lock_task_writes over accepted_tasks before the report groups) at this head. The rest of the note was not re-read."
+  details: "The apply phase now locks the accepted tasks' rows and member rows first (STA-413)."
+- note: "okf/runbooks/controlled-taxonomy-rollout.md"
+  by: "claude/sta-413-member-key-lock-order"
+  at: "2026-12-05T21:48:49.683632Z"
+  kind: reread
+  status: pass
+  method: "Read the fork-taxonomy-backfill paragraph against fork_taxonomy_backfill.py's apply branch (lock_task_writes over rows whose source is found) at this head. The rest of the runbook was not re-read."
+  details: "The fork backfill's --apply now locks each sourced task's row and member rows first (STA-413)."

@@ -891,7 +891,11 @@ owner's benchmarks sorted by id whatever the query plan, after projecting the tr
 queued scores so no score-family lock is asked once a board is marked (stage order in
 analyze-board.md). Every member write that marks (a create, an append of owned tasks or
 forks, a reorder, a replace) projects them the same way first (`_mark_member_boards`,
-2026-11-24), and follows their campaigns and comparisons after its marks. The save locks the task
+2026-11-24), and follows their campaigns and comparisons after its marks. Since
+2026-12-05 (STA-413) each of them, a repoint, an archive, a publish and both of a
+delete's transactions first lock the member rows and task keys their triggers rewrite
+(`lock_benchmark_writes`, or `lock_task_writes` for a repoint), in the order
+analyze-board.md gives. The save locks the task
 `FOR NO KEY UPDATE`, since it changes only `superseded_by_task_id`, so the
 key-share check a launch's job row or a membership row makes never waits on it. A revision under review is sealed from a private save, since its
 approval mints it. The reverse holds too: a revision already saved as a version is
@@ -1386,7 +1390,7 @@ instead of a foreign key on `custom_benchmarks`. Custom benchmark members are pr
 `custom_benchmark_task_members` (`CustomBenchmarkTaskMember`, keyed by `(benchmark_id, ordinal)`
 with no foreign key to `custom_benchmarks`), kept current by statement triggers on
 `custom_benchmark_tasks`, `tasks`, and `task_taxonomy_assignments` (serialized through `task_keys`,
-with taxonomy triggers locking `tasks` first), and published to Zero for `customBenchmarks.members`,
+with a taxonomy write's `a_` trigger locking `tasks` first and its `z_` trigger refreshing these rows after the canonical member trigger, since 2026-12-05), and published to Zero for `customBenchmarks.members`,
 `customBenchmarks.memberCount`, and `customBenchmarks.memberDocuments` (each gated by both
 `custom_benchmark_keys` and `task_keys`). The Tasks tab (`useCustomBenchmarkMembers` and
 `MemberTable`) reads custom members from Zero first (chaining 500-row keyset windows via

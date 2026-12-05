@@ -96,6 +96,28 @@ async def _resolve_target_families(
     run_job_ids: Iterable[UUID] = (),
 ) -> list[Family]:
     """Resolve affected canonical `(org, name)` families, expanding returned forks."""
+    return await _member_families(
+        session,
+        await _expand_families(
+            session,
+            families=families,
+            task_ids=task_ids,
+            dataset_ids=dataset_ids,
+            run_job_ids=run_job_ids,
+        ),
+    )
+
+
+async def _expand_families(
+    session: AsyncSession,
+    *,
+    families: Iterable[Family] = (),
+    task_ids: Iterable[UUID] = (),
+    dataset_ids: Iterable[UUID] = (),
+    run_job_ids: Iterable[UUID] = (),
+) -> list[Family]:
+    """The families these name, with returned forks' parents and children, whether or
+    not they hold member rows yet."""
     seed: set[Family] = set(families)
     task_list = sorted(set(task_ids))
     if task_list:
@@ -171,7 +193,15 @@ async def _resolve_target_families(
         .distinct()
     )
     expanded.update((org, name) for org, name in via_child.all())
+    return sorted(expanded)
 
+
+async def _member_families(
+    session: AsyncSession, expanded: Sequence[Family]
+) -> list[Family]:
+    """The *expanded* families with a row in either member table."""
+    if not expanded:
+        return []
     # Review (defer custom-only families on every request path) does not hold: a score
     # change counts its families inline at the per-family cost canonical families pay
     # there; only an account's refresh, which changes no count, defers them.
@@ -199,23 +229,26 @@ def _family_rows(families: Sequence[Family]) -> Callable[[MemberModel], Any]:
 
 
 async def _lock_member_rows(
-    session: AsyncSession, pick: Callable[[MemberModel], Any], *, load: bool = True
+    session: AsyncSession,
+    pick: Callable[[MemberModel], Any],
+    *,
+    load: bool = True,
+    key_tasks: Sequence[UUID] = (),
 ) -> list[Member]:
     """Lock the member rows *pick* chooses, table by table, loading them when *load*; a
-    custom row's task key goes first, as the member projection locks it first."""
-    # Review (one lock order everywhere) does not hold: `task_keys` triggers lock a
-    # written task's key row first, in no family order, so a family in both tables can
-    # still deadlock (Postgres aborts one side); production held none on 2026-12-04.
+    custom row's task key (and each of *key_tasks*') goes first, as the projection's."""
+    # The order every member lock takes (`lock_order.py`): canonical rows, task keys,
+    # custom rows; a writer takes them all once, before it writes (`lock_task_writes`).
     locked: list[Member] = []
     for table in MEMBER_TABLES:
         model = table.model
         if table.key_first:
+            keyed = TaskKey.task_id.in_(sa.select(model.task_id).where(pick(model)))
+            if key_tasks:
+                keyed = sa.or_(keyed, TaskKey.task_id == sa.any_(uuid_array(key_tasks)))
             await session.execute(
                 sa.select(TaskKey.task_id)
-                .where(
-                    TaskKey.key == EVIDENCE_KEY,
-                    TaskKey.task_id.in_(sa.select(model.task_id).where(pick(model))),
-                )
+                .where(TaskKey.key == EVIDENCE_KEY, keyed)
                 .order_by(TaskKey.task_id.asc())
                 .with_for_update()
             )
@@ -594,6 +627,7 @@ async def refresh_canonical_task_counts(
     if not target_families:
         return 0
 
+    _reach_members(session, target_families, ())
     locked_members = await _lock_member_rows(session, _family_rows(target_families))
     if not locked_members:
         return 0
@@ -635,6 +669,78 @@ async def refresh_canonical_task_counts(
     return changed
 
 
+def _reach_members(
+    session: AsyncSession, families: Sequence[Family], tasks: Sequence[UUID]
+) -> None:
+    """Record the member locks of *families* and written *tasks*, stage by stage, so
+    `reach` refuses one asked for after this transaction's member locks were taken."""
+    from ge_api.services.lock_order import reach
+
+    for org, name in families:
+        reach(session, "rows", f"canonical_members:{org}/{name}")
+    for key in [
+        *(f"{org}/{name}" for org, name in families),
+        *(f"task:{t}" for t in tasks),
+    ]:
+        reach(session, "keys", f"task_keys:{key}")
+    for org, name in families:
+        reach(session, "members", f"custom_members:{org}/{name}")
+
+
+async def lock_task_writes(
+    session: AsyncSession,
+    *,
+    tasks: Iterable[UUID] = (),
+    keys: Iterable[UUID] = (),
+    families: Iterable[Family] = (),
+    task_ids: Iterable[UUID] = (),
+    dataset_ids: Iterable[UUID] = (),
+    run_job_ids: Iterable[UUID] = (),
+) -> list[Family]:
+    """Before the first trigger-firing write, lock the *tasks* it writes, then each
+    member row and task key (*keys* too) its writes and refreshes lock, in order."""
+    from ge_api.services.lock_order import reach
+
+    written = sorted(set(tasks))
+    if new := [task for task in written if reach(session, "tasks", f"task:{task}")]:
+        await session.execute(
+            sa.select(Task.task_id)
+            .where(Task.task_id == sa.any_(uuid_array(new)))
+            .order_by(Task.task_id)
+            .with_for_update(key_share=True)
+        )
+    expanded = await _expand_families(
+        session,
+        families=families,
+        task_ids=[*task_ids, *written],
+        dataset_ids=dataset_ids,
+        run_job_ids=run_job_ids,
+    )
+    keyed = sorted({*written, *keys})
+    # A family whose member rows this transaction writes later is held already.
+    _reach_members(session, expanded, keyed)
+    target_families = await _member_families(session, expanded)
+    if target_families or keyed:
+        await _lock_member_rows(
+            session, _family_rows(target_families), load=False, key_tasks=keyed
+        )
+    return target_families
+
+
+async def lock_benchmark_writes(
+    session: AsyncSession, benchmark_id: UUID, adding: Sequence[UUID] = ()
+) -> list[Family]:
+    """`lock_task_writes` for a membership write: the families the benchmark's members
+    and runs touch, which its commit drains, and the keys of tasks it is *adding*."""
+    rows = (await session.execute(_benchmark_families_select(benchmark_id))).all()
+    return await lock_task_writes(
+        session,
+        keys=adding,
+        families=[(org, name) for org, name in rows],
+        task_ids=adding,
+    )
+
+
 async def lock_canonical_members(
     session: AsyncSession,
     *,
@@ -643,22 +749,15 @@ async def lock_canonical_members(
     dataset_ids: Iterable[UUID] = (),
     run_job_ids: Iterable[UUID] = (),
 ) -> list[Family]:
-    """Lock canonical and custom member rows before `lock_families`."""
-    from ge_api.services.lock_order import reach
-
-    target_families = await _resolve_target_families(
+    """Lock canonical and custom member rows before `lock_families`: `lock_task_writes`
+    for a path that writes no task row."""
+    return await lock_task_writes(
         session,
         families=families,
         task_ids=task_ids,
         dataset_ids=dataset_ids,
         run_job_ids=run_job_ids,
     )
-    if not target_families:
-        return []
-    for org, name in target_families:
-        reach(session, "rows", f"canonical_members:{org}/{name}")
-    await _lock_member_rows(session, _family_rows(target_families), load=False)
-    return target_families
 
 
 async def refresh_canonical_member_readiness(

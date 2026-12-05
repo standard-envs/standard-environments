@@ -155,8 +155,8 @@ def test_the_upgrade_queues_every_benchmark_family_once_for_the_drain() -> None:
 
 
 async def test_a_repoint_moves_members_before_queued_scores_project() -> None:
-    """The member trigger's row must be projected with the rest before the repoint's
-    marks and campaigns locks, or its commit asks for families after them."""
+    """The member rows lock first, and the member trigger's row must be projected with
+    the rest before the marks and campaigns locks, or its commit asks families after."""
     from ge_api.services import custom_benchmarks
 
     session = MagicMock()
@@ -174,10 +174,12 @@ async def test_a_repoint_moves_members_before_queued_scores_project() -> None:
         before_projection.extend(str(c.args[0]) for c in session.execute.call_args_list)
         return set(), set()
 
+    members = AsyncMock(side_effect=lambda *_, **__: order.append("members"))
     marks = AsyncMock(side_effect=lambda *_: order.append("marks"))
     campaigns = AsyncMock(side_effect=lambda *_: order.append("campaigns"))
     old, new = MagicMock(task_id=uuid4()), MagicMock(task_id=uuid4())
     with (
+        patch("ge_api.services.canonical_task_counts.lock_task_writes", members),
         patch("ge_api.services.score_projection.project_before_locks", project),
         patch.object(custom_benchmarks, "_mark_member_boards_batch", marks),
         patch("ge_api.services.campaign_cells.follow_queued_jobs", campaigns),
@@ -188,7 +190,10 @@ async def test_a_repoint_moves_members_before_queued_scores_project() -> None:
         await custom_benchmarks.repoint_members(session, MagicMock(), old, new)
 
     assert any(s.startswith("UPDATE custom_benchmark_tasks") for s in before_projection)
-    assert order == ["projection", "marks", "campaigns"]
+    members.assert_awaited_once_with(
+        session, keys=[new.task_id], task_ids=[old.task_id]
+    )
+    assert order == ["members", "projection", "marks", "campaigns"]
 
 
 def _callers() -> dict[str, set[tuple[str, str]]]:

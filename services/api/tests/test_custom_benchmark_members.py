@@ -18,6 +18,7 @@ from custom_benchmarks_unit_support import (
     benchmark,
     task,
 )
+from custom_benchmarks_unit_support import member_locks as member_locks
 from custom_benchmarks_unit_support import notices as notices
 from sqlalchemy.dialects import postgresql
 
@@ -38,6 +39,7 @@ from ge_api.services.custom_benchmarks import (
     MembersChanged,
 )
 
+pytestmark = pytest.mark.usefixtures("member_locks")
 PROJECTED = uuid4()
 QUEUED = ("acme", "queued")
 
@@ -486,10 +488,10 @@ async def test_a_save_that_no_editable_benchmark_holds_moves_nothing(
 
 
 async def test_an_append_adds_only_new_versions_after_the_members_and_marks_them(
-    follows: SimpleNamespace, notices: AsyncMock
+    follows: SimpleNamespace, notices: AsyncMock, member_locks: SimpleNamespace
 ) -> None:
-    """Appending the owner's versions skips ones already members, places the rest after
-    the last member, re-reads the benchmark under its lock and marks the added ones."""
+    """Appending the owner's versions skips ones already members, locks and places the
+    rest after the last member, re-reads the benchmark under its lock and marks them."""
     held, kept, new = benchmark(), task("kept"), task("new")
     session = Session(
         scalar=[held, held],
@@ -505,6 +507,9 @@ async def test_an_append_adds_only_new_versions_after_the_members_and_marks_them
     )
 
     assert placed(session) == [(4, new.task_id, new.digest)]
+    member_locks.benchmark.assert_awaited_once_with(
+        session, held.benchmark_id, [new.task_id]
+    )
     assert session.refreshed == [appended]
     assert follows.asked == [{new.task_id}]
     assert follows.marked == [(held, {new.task_id: ("acme", "new")})]

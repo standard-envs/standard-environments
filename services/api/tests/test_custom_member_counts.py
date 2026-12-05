@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from score_drain_support import SyncSession
 from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import CustomBenchmarkTaskMember
@@ -107,9 +108,10 @@ async def test_member_locks_take_custom_task_keys_before_custom_rows(
     """Canonical rows, then each custom member's operator key row, then custom rows, in
     the projection's order; a lock alone selects only each row's key, as main did."""
     monkeypatch.setattr(
-        canonical_task_counts,
-        "_resolve_target_families",
-        AsyncMock(return_value=[("o", "t")]),
+        canonical_task_counts, "_expand_families", AsyncMock(return_value={("o", "t")})
+    )
+    monkeypatch.setattr(
+        canonical_task_counts, "_member_families", AsyncMock(return_value=[("o", "t")])
     )
     session, seen = _recording_session()
     await canonical_task_counts.lock_canonical_members(
@@ -145,6 +147,8 @@ async def test_refresh_writes_counts_and_readiness_onto_custom_member_rows(
     tid = uuid4()
     member = _member(tid)
     session = AsyncMock()
+    session.sync_session = SyncSession()
+    session.info = session.sync_session.info
     session.scalars.side_effect = [
         _result([]),  # canonical member rows
         _result([member]),  # custom member rows
@@ -370,8 +374,9 @@ async def test_role_change_leaves_custom_only_families_to_the_drain(
         seen.append(_sql(statement))
         return _result(next(results))
 
+    sync = SyncSession()
     await canonical_task_counts.refresh_canonical_task_counts(
-        SimpleNamespace(execute=run),
+        SimpleNamespace(execute=run, sync_session=sync, info=sync.info),
         families=[("o", "kept")],
         include_readiness=False,
         user_ids=["u"],

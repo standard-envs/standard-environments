@@ -45,6 +45,10 @@ async def set_published(
     )
     if published == is_published(benchmark):
         return benchmark
+    from ge_api.services.canonical_task_counts import lock_benchmark_writes
+
+    # Its trigger rewrites the members' keys, so member rows lock first (`lock_order`).
+    await lock_benchmark_writes(session, benchmark_id)
     if published:
         require_live(benchmark)
         await require_approved_members(session, benchmark_id)
