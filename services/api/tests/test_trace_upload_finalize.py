@@ -286,7 +286,8 @@ async def test_finalize_repeat_returns_200_trace_group_without_digests() -> None
         owner=OWNER, finalized_at=NOW, trace_group_id=GROUP_ID
     )
     session.get.return_value = existing_group
-    response = Response()
+    # Start at the route's declared 201 so the test proves the router sets 200.
+    response = Response(status_code=201)
     services = SimpleNamespace(
         settings=SimpleNamespace(identity=SimpleNamespace(api_key_prefix="ge-sk-"))
     )
@@ -391,7 +392,7 @@ async def test_finalize_codex_group_checks_parent_thread_id_and_cleanup() -> Non
     )
     orphan_row = _trace_session_row(owner=OWNER, folder_name="Codex")
     orphan_session = AsyncMock(spec=AsyncSession)
-    orphan_session.scalar.side_effect = [orphan_row, folder, orphan_row]
+    orphan_session.scalar.side_effect = [orphan_row, None]
     orphan_session.scalars.return_value = orphan_files
     with pytest.raises(UploadRefused, match="parent_thread_id"):
         await finalize(
@@ -423,6 +424,7 @@ async def test_finalize_refuses_missing_or_unowned_folder_id_and_cleans_up() -> 
     session = AsyncMock(spec=AsyncSession)
     session.scalar.side_effect = [
         _trace_session_row(owner=SHAREE, folder_name=None, folder_id=FOLDER_ID),
+        None,
         None,
     ]
     session.scalars.return_value = files
@@ -497,12 +499,9 @@ async def test_finalize_codex_maps_storage_and_line_errors_to_refusal(
             return_value=SimpleNamespace(stream=_FailingReadStream(), version="v1")
         )
 
-    folder = TraceFolder(
-        folder_id=FOLDER_ID, owner_id=OWNER.user_id, name="Codex", created_at=NOW
-    )
     row = _trace_session_row(owner=OWNER, folder_name="Codex")
     session = AsyncMock(spec=AsyncSession)
-    session.scalar.side_effect = [row, folder, row]
+    session.scalar.side_effect = [row, None]
     session.scalars.return_value = files
 
     remembered: list[set[str]] = []
@@ -650,12 +649,9 @@ async def test_finalize_tracks_earlier_batch_digests_on_later_failure() -> None:
     storage = _MemoryStorage(
         {upload_sessions.staged_name(SESSION_ID, i): payloads[i] for i in range(8)}
     )
-    folder = TraceFolder(
-        folder_id=FOLDER_ID, owner_id=OWNER.user_id, name="Partial", created_at=NOW
-    )
     row = _trace_session_row(owner=OWNER, folder_name="Partial")
     session = AsyncMock(spec=AsyncSession)
-    session.scalar.side_effect = [row, folder, row]
+    session.scalar.side_effect = [row, None]
     session.scalars.return_value = files
 
     remembered: list[set[str]] = []

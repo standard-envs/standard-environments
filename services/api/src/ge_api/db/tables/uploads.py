@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
-from ge_api.db.base import Base, created_at, digest_check
+from ge_api.db.base import Base, StrEnumText, created_at, digest_check
 
 
 class UploadSessionKind(StrEnum):
@@ -48,10 +48,10 @@ class UploadSession(Base):
         sa.Text, sa.ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False
     )
     #: `task` (default) or `trace_group` (STA-281).
-    kind: Mapped[str] = mapped_column(
-        sa.Text,
+    kind: Mapped[UploadSessionKind] = mapped_column(
+        StrEnumText(UploadSessionKind),
         nullable=False,
-        default=UploadSessionKind.TASK.value,
+        default=UploadSessionKind.TASK,
         server_default=sa.text("'task'"),
     )
     #: The `org/name` the client says it pushes; it only narrows the skipped files.

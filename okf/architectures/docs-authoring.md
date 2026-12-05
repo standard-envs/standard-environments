@@ -97,7 +97,8 @@ does not start when the builder is off, when its credential is no longer availab
 when the conversation owner or credential owner is inactive, which the page shows.
 Its Agent traces section (`tasks-agent-traces`, STA-284) says the trace-to-skill switch decides
 who sees it and that admins and devs never do. It also says what a group row and each status
-show, and how the group page plays the lead lane or a picked lane. It gives the group page's
+show, that live updates refresh folder groups when a group is uploaded or deleted, and how the
+group page plays the lead lane or a picked lane. It gives the group page's
 loading and no-lanes texts, says what stays under the alert and its Retry when a later read
 fails, and shows a `curl` request that creates a folder with an SE key (2026-12-04, STA-284).
 Its conversion paragraph (`tasks-agent-traces-conversion-p`, STA-283) explains offline
