@@ -390,7 +390,7 @@ async def test_a_failed_mint_asks_a_stop_and_skips_the_unblock() -> None:
 async def test_a_stop_during_the_mint_asks_another_and_leaves_the_key_unconfirmed(
     case: str,
 ) -> None:
-    """A release, a deletion or a lapse seen at the re-check asks a stop, no unblock."""
+    """A release, deletion or lapse seen at the re-check asks a stop, not an unblock."""
     events: Events = []
     access = _access(released_at=NOW) if case == "released" else _access()
     row = None if case == "deleted" else access
@@ -459,7 +459,7 @@ async def test_a_live_key_commits_its_name_before_its_value_lands() -> None:
 
 
 async def test_the_first_registration_time_survives_later_writes() -> None:
-    """A later hold keeps `registered_at` and commits nothing when the name holds."""
+    """A later hold keeps `registered_at` and commits nothing if the name is synced."""
     events: Events = []
     credential = _credential()
     registered = NOW - timedelta(days=3)
@@ -899,7 +899,7 @@ async def _run_loop(
 async def test_a_pass_that_worked_starts_the_next_without_waiting(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Work and no failure run the next pass at once; the first wait follows two."""
+    """Work and no failure run the next pass at once; the first wait is after two."""
     _wakes(monkeypatch, listening=True)
     drain = AsyncMock(side_effect=[(True, False), (False, False)])
 
