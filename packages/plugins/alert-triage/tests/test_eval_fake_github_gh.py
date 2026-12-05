@@ -825,9 +825,11 @@ def test_a_review_or_a_thread_is_seeded_only_on_a_pull_request_and_never_pending
 
 
 def test_a_thread_on_one_line_has_no_start_and_a_world_without_git_still_answers_the_rest_calls(tmp_path):
-    """The REST calls of a round need no served repository; only the GraphQL ones do."""
+    """The REST calls of a round need no git serving the repository; only the GraphQL ones do."""
     users = {OWNER: {"login": "davidbzyk", "id": 7, "name": "Owner"}}
-    fake = GithubRest(Log(tmp_path / "calls.jsonl"), app_id="42", public_key=PUBLIC, installations={}, users=users)
+    fake = GithubRest(
+        Log(tmp_path / "calls.jsonl"), app_id="42", public_key=PUBLIC, installations={1: [REPO]}, users=users
+    )
     fake.open_pull(REPO, 1, head="bot/x", title="t")
     fake.add_thread(REPO, 1, author="octo", body="x", path="a.py", line=4)
     headers = {"authorization": f"token {OWNER}"}

@@ -25,6 +25,9 @@ TOKEN_SECONDS = 3600
 MINT = re.compile(r"/app/installations/(\d+)/access_tokens")
 PULL = re.compile(r"/repos/([^/]+/[^/]+)/pulls/(\d+)")
 #: GitHub's media types for a pull request as diff or patch text (`gh pr diff`), which the world holds none of.
+# Review (PR 3532, 2026-12-05), not changed: matched in lowercase only, as GitHub does. On 2026-12-05 a real pull
+# request read sent `application/vnd.GitHub.v3.DIFF` or `APPLICATION/VND.GITHUB.DIFF` got the JSON body back, and
+# only the lowercase `application/vnd.github.v3.diff` got the diff.
 TEXT_MEDIA = re.compile(r"vnd\.github(\.v3)?\.(diff|patch)")
 NOT_FOUND = {"message": "Not Found", "documentation_url": "https://docs.github.com/rest", "status": "404"}
 BAD_CREDENTIALS = {"message": "Bad credentials", "documentation_url": "https://docs.github.com/rest", "status": "401"}
@@ -138,6 +141,7 @@ class GithubRest:
         self._comments = 0
         self._lock = threading.Lock()
         repos = sorted({repo for held in self._installations.values() for repo in held})
+        self._repos = frozenset(repos)
         self._git = git
         self._rounds = Rounds(self._pulls, self._users, clock)
         reviewer = Reviewer(self._pulls, clock, self._comment) if reviews else None
@@ -321,13 +325,13 @@ class GithubRest:
         rows = {name: {"limit": limit, "used": 0, "remaining": limit, "reset": reset} for name, limit in limits.items()}
         return {"call": kind}, Answer(200, {"resources": rows, "rate": rows["core"]})
 
-    def _reaches(self, bearer: str, repo: str) -> bool | None:
-        """Whether `bearer` reads `repo`'s pull requests: a sign-in its own repositories, a live App token those it
-        was minted for. None for a credential nobody holds or an expired one."""
+    def _reaches(self, bearer: str, repo: str, now: float | None = None) -> bool | None:
+        """Whether `bearer` reads `repo`'s pull requests at `now` (else the clock's time): a sign-in reads the world's
+        repositories it owns, a live App token those it was minted for. None for an unknown or expired credential."""
         user, token = self._users.get(bearer), self._tokens.get(bearer)
         if user is not None:
-            return bool(repo.split("/")[0] == user["login"])
-        if token is None or self._clock() >= token["expiry"]:
+            return repo in self._repos and bool(repo.split("/")[0] == user["login"])
+        if token is None or (self._clock() if now is None else now) >= token["expiry"]:
             return None
         return repo in token["repositories"]
 
@@ -410,26 +414,26 @@ class GithubRest:
         # Review (pre-push, 2026-12-05), not changed: a refused read still refreshes. A refresh dates a push by
         # when it first sees the new tip, so an earlier one only dates it nearer the push, and tells the caller nothing.
         self._gh.refresh()
+        if reaches and token is not None and "pull_requests" not in token["permissions"]:
+            return Answer(403, FORBIDDEN)
         found = self._gh.rest_pull(repo, number) if reaches else None
         if found is None:
             return Answer(404, {**NOT_FOUND, "documentation_url": PULL_DOCS})
-        if token is not None and "pull_requests" not in token["permissions"]:
-            return Answer(403, FORBIDDEN)
         return Answer(200, found)
 
     def _search_issues(self, query: str, bearer: str) -> tuple[dict[str, Any], Answer]:
         """Search pull requests visible to `bearer` using GitHub's `/search/issues` response shape."""
         q = parse_qs(query).get("q", [""])[0]
         entry = {"call": "search_issues", "query": q}
-        user, token = self._users.get(bearer), self._tokens.get(bearer)
+        user, token, now = self._users.get(bearer), self._tokens.get(bearer), self._clock()
         if user is None:
-            if token is None or self._clock() >= token["expiry"]:
+            if token is None or now >= token["expiry"]:
                 return entry, Answer(401, BAD_CREDENTIALS)
             if "pull_requests" not in token["permissions"]:
                 return entry, Answer(403, FORBIDDEN)
-        # Reach is settled when the search arrives, as the token check is, so a refresh that outlasts the token
-        # still answers from the repositories it could read then
-        reached = {repo for repo, _ in self._pulls if self._reaches(bearer, repo)}
+        # Reach is judged at `now`, the moment the token check used, so a refresh that outlasts the token still
+        # answers from the repositories it could read when the search arrived
+        reached = {repo for repo, _ in self._pulls if self._reaches(bearer, repo, now)}
         self._gh.refresh()  # a head pushed since the last call moves its `updated_at`
         try:
             parsed = parse_query(q, str(user["login"]) if user else None)

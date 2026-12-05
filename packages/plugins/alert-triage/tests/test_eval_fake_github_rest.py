@@ -49,14 +49,14 @@ class Wired:
     """A fake GitHub with its log, and an httpx transport that hands it the plugin's requests."""
 
     def __init__(self, tmp_path) -> None:
-        """One installation on one repository, and one signed-in account."""
+        """Installations on the target repository and on the signed-in account's own `octo/app`, and that account."""
         self.log = Log(tmp_path / "sidecar" / "calls.jsonl")
         self.now = time.time()
         self.fake = FakeGithub(
             self.log,
             app_id="42",
             public_key=PUBLIC,
-            installations={169715718: [REPO]},
+            installations={169715718: [REPO], 169715719: ["octo/app"]},
             users={OAUTH: {"login": "octo", "id": 42, "name": "Octo Cat"}},
             clock=lambda: self.now,
         )
@@ -269,12 +269,13 @@ def test_a_minted_token_stops_working_when_it_expires(wired):
 
 
 def test_a_token_without_the_pull_request_permission_is_refused_as_forbidden(wired):
-    """A permission bug reads as 403, so it cannot pass for a pull request that does not exist."""
+    """A permission bug reads as 403, whether or not the pull request exists, so it cannot pass for a missing one."""
     wired.fake.open_pull(REPO, 7, head="bot/x", title="t")
     token = wired.app().token(REPO, {"contents": "read"})
     headers = {"authorization": f"Bearer {token}"}
-    answer = wired.fake.answer(Call("GET", "api.github.com", f"/repos/{REPO}/pulls/7", headers, b""))
-    assert answer.status == 403 and answer.body["message"] == "Resource not accessible by integration"
+    for number in (7, 9):
+        answer = wired.fake.answer(Call("GET", "api.github.com", f"/repos/{REPO}/pulls/{number}", headers, b""))
+        assert answer.status == 403 and answer.body["message"] == "Resource not accessible by integration"
 
 
 def test_the_world_cannot_set_up_a_state_github_could_not_be_in(wired, tmp_path):
@@ -412,6 +413,55 @@ def test_a_search_token_live_on_arrival_is_answered_when_the_git_refresh_outlast
     answer = fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", f"q=repo:{REPO}+is:pr"))
 
     assert (answer.status, answer.body.get("total_count")) == (200, 1)
+
+
+class Ticking:
+    """A clock that moves `step` seconds every time it is read."""
+
+    def __init__(self, now: float) -> None:
+        """Start at `now`, standing still."""
+        self.now, self.step = now, 0.0
+
+    def __call__(self) -> float:
+        """Return the time, then move it on by `step`."""
+        now, self.now = self.now, self.now + self.step
+        return now
+
+
+def test_a_search_judges_its_token_once_for_every_repository_it_was_minted_for(wired):
+    """A token live when the search arrives finds the pull requests of both its repositories, though the fake's
+    clock passes the token's expiry while the search goes through them."""
+    other, clock = "davidbzyk/other", Ticking(wired.now)
+    fake = FakeGithub(
+        wired.log, app_id="42", public_key=PUBLIC, installations={169715718: [REPO, other]}, users={}, clock=clock
+    )
+    fake.open_pull(REPO, 7, head="fix", title="Fix", author="octo")
+    fake.open_pull(other, 8, head="fix", title="Fix", author="octo")
+    sent = json.dumps({"repositories": ["general-environments", "other"], "permissions": READ}).encode()
+    path = "/app/installations/169715718/access_tokens"
+    token = fake.answer(Call("POST", "api.github.com", path, {"authorization": f"Bearer {_assertion()}"}, sent))
+    clock.now, clock.step = clock.now + world_module("fake_github_rest").TOKEN_SECONDS - 1.5, 1.0
+    headers = {"authorization": f"Bearer {token.body['token']}"}
+
+    answer = fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", "q=is:pr"))
+
+    assert (answer.status, answer.body.get("total_count")) == (200, 2)
+
+
+def test_a_sign_in_finds_no_pull_request_in_a_repository_the_world_does_not_hold(wired):
+    """The read, the review rounds and search share one reach rule, so a pull request the read answers 404 for is
+    not listed by search, and its rounds are a 404 too."""
+    wired.fake.open_pull("octo/elsewhere", 1, head="bot/x", title="t", author="octo")
+    headers = {"authorization": f"Bearer {OAUTH}"}
+
+    def status(path: str, query: str = "") -> tuple[int, Any]:
+        """One read's status and, for a search, how many pull requests it found."""
+        answer = wired.fake.answer(Call("GET", "api.github.com", path, headers, b"", query))
+        return answer.status, answer.body.get("total_count") if isinstance(answer.body, dict) else None
+
+    assert status("/search/issues", "q=is:pr") == (200, 0)
+    assert status("/repos/octo/elsewhere/pulls/1")[0] == 404
+    assert status("/repos/octo/elsewhere/pulls/1/reviews")[0] == 404
 
 
 def test_issue_search_answers_from_pulls_in_the_recorded_shape(wired):
