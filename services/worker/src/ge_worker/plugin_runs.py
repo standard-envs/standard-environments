@@ -708,7 +708,7 @@ class PluginRunActivities:
         try:
             execution = launched.execution if launched is not None else ""
             if not execution:
-                # A launch that died after its handle write left the execution there.
+                # A launch that died after the handle write left it on the row.
                 async with deps.sessions() as session:
                     execution = (
                         await session.scalar(
@@ -723,7 +723,7 @@ class PluginRunActivities:
                         or ""
                     )
             if not execution:
-                # One that died between the launch and that write is found by its mark.
+                # One that died before that write is found by its attempt key.
                 execution = await launched_execution(
                     deps.sessions,
                     deps.jobs,

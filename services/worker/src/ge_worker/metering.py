@@ -794,7 +794,7 @@ def cloud_run_recorder(
     shape naming a VM lane (Batch) is recorded there with its machine and disk."""
 
     async def record(shape: JobShape) -> str:
-        """Write the attempt with the job template's shape; the key it went under."""
+        """Write the attempt with the template's shape; the key it is filed under."""
         # A Batch VM goes under its job id (`plugin_run_attempt_key`).
         # Reviewed 2026-11-11 (PR 1773): `shape.job` is the bare id, and
         # rpartition keeps a name with no `/jobs/` whole, so both forms give
@@ -846,8 +846,8 @@ async def launched_execution(
     subject_id: str,
     attempt_key: str | None = None,
 ) -> str:
-    """The execution of the subject's newest open attempt its lane still finds, for a
-    finish whose launch died before writing the handle (STA-456); "" when none."""
+    """The execution the lane finds for the subject's newest open attempt, or "" when it
+    finds none; for a finish whose launch died before the handle write (STA-456)."""
     query = (
         sa.select(ComputeUsageAttempt)
         .where(

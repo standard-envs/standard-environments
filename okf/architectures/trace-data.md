@@ -158,7 +158,7 @@ that exceeds `plugin_atif` limits or fails Harbor conversion keeps its masked
 native copy with `atif_digest` NULL and the group still becomes `ready`.
 
 `trace_conversion_finish` takes the execution from the workflow, else the row, else
-the one the group's open attempt key marks (`launched_execution`, for a worker that died
+the one carrying the group's open attempt key (`launched_execution`, for a worker that died
 between `:run` and the handle write), then cancels and confirms any non-`SUCCEEDED`
 execution has stopped before reading its final result, inserts parent-before-child `TraceLane`
 rows inside a savepoint, sets `status` to `ready` (or `failed` with scrubbed

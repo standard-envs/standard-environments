@@ -58,8 +58,8 @@ class JobShape:
     boot_disk_gib: int | None = None
 
 
-#: Writes the usage record for an execution about to start and answers the attempt key
-#: it filed it under; it checks nothing.
+#: Writes the usage record for an execution about to start and returns the attempt key
+#: it used; it checks nothing.
 LaunchRecorder = Callable[[JobShape], Awaitable[str | None]]
 #: The env var an execution carries its usage attempt key in, for `launched` (STA-456).
 ATTEMPT_ENV = "GE_USAGE_ATTEMPT"

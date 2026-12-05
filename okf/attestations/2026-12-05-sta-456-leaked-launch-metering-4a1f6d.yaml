@@ -1,0 +1,14 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-456-leaked-launch-metering"
+  at: "2026-12-05T21:23:50.033631Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because task-qa.md changed (its lost-launch sentence). Searched both notes for lost launch, launch response, execution handle, launched_execution, never started and attempt key: no matches. Neither note was re-read against the code."
+  details: "STA-456 corrected task-qa.md's claim that a lost launch response always recovers a saved handle; it now names the attempt-key lookup. Nothing in these notes depends on that sentence."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/sta-456-leaked-launch-metering"
+  at: "2026-12-05T21:23:50.033631Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because task-qa.md changed (its lost-launch sentence). Searched both notes for lost launch, launch response, execution handle, launched_execution, never started and attempt key: no matches. Neither note was re-read against the code."
+  details: "STA-456 corrected task-qa.md's claim that a lost launch response always recovers a saved handle; it now names the attempt-key lookup. Nothing in these notes depends on that sentence."

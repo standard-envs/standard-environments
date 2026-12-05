@@ -320,7 +320,7 @@ class TraceConversionActivities:
                     or ""
                 )
         if not exec_name:
-            # A launch that died between `:run` and the handle write is found by mark.
+            # A launch that died before the handle write is found by its attempt key.
             exec_name = await launched_execution(
                 deps.sessions,
                 deps.jobs,

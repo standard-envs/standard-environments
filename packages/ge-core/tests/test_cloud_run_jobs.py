@@ -382,8 +382,8 @@ async def test_launched_finds_the_execution_marked_with_its_attempt_key() -> Non
 
 
 async def test_launched_reads_no_page_older_than_the_attempt() -> None:
-    """Newest first, the page that reaches back past the attempt's start is the last
-    read: an older page is never fetched, even one holding the same key."""
+    """The listing is newest first, so the page reaching back past the attempt's start
+    is the last one read; an older page is never fetched, even one holding the key."""
     session = _Session()
     session.responses = [
         _listing(

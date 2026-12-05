@@ -382,7 +382,7 @@ class TaskQaActivities:
                 if row.generation == generation:
                     execution = execution or row.execution or ""
         if not execution:
-            # A launch that died between `:run` and the handle write is found by mark.
+            # A launch that died before the handle write is found by its attempt key.
             execution = await launched_execution(
                 self.deps.sessions,
                 self.deps.jobs,

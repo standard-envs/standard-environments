@@ -191,8 +191,8 @@ class BatchPluginJobs:
             return
 
     async def launched(self, attempt_key: str, since: datetime) -> str | None:
-        """The job named by *attempt_key*, the id its launch recorded before the create,
-        while Batch has it; the exact id needs no *since*."""
+        """The Batch job whose id is *attempt_key*, recorded before the create call, or
+        None once Batch no longer has it; *since* is unused."""
         del since
         name = self._prefix + attempt_key.removeprefix(JOB_PREFIX)
         return name if self.owns(name) and await self.get(name) is not None else None
