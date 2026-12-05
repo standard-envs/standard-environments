@@ -490,3 +490,95 @@ it("cancels the open upload session when a 2xx open response carries session_id 
   expect(deleted).toHaveLength(1);
   expect(deleted[0]).toMatch(/\/uploads\/s-bad-schema$/);
 });
+
+it("keeps scanning the 64 KiB head when an unrelated line precedes a Codex or Cursor signature", async () => {
+  const fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+
+  await expect(uploadTraceGroup({
+    folderId: "f-1",
+    files: [{
+      path: "rollout.jsonl",
+      file: new Blob(['{"note":"unrelated"}\n{"type":"session_meta","payload":{"id":"t1"}}\n']),
+    }],
+  })).rejects.toThrow(/Codex sessions folder/);
+
+  await expect(uploadTraceGroup({
+    folderId: "f-1",
+    files: [{
+      path: "chat.jsonl",
+      file: new Blob(['{"note":"unrelated"}\n{"role":"user","message":"hi"}\n']),
+    }],
+  })).rejects.toThrow(/Cursor projects folder/);
+
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it("refreshes later sibling targets from the same page even after an earlier target refreshed", async () => {
+  const lead = new Blob(['{"lead":1}\n']);
+  const laneA = new Blob(['{"lane":"a"}\n']);
+  const laneB = new Blob(['{"lane":"b"}\n']);
+  let now = 1_000_000;
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  const putUrls: string[] = [];
+
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    if (method === "POST" && url.endsWith("/uploads")) {
+      return new Response(JSON.stringify({
+        session_id: "s-sib", expires_at: "2026-12-06T10:00:00Z", file_count: 3, needed_count: 3, needed_bytes: lead.size + laneA.size + laneB.size,
+      }), { status: 201 });
+    }
+    if (method === "GET" && url.endsWith("/uploads/s-sib/targets?start=0")) {
+      return new Response(JSON.stringify({
+        items: [
+          { ordinal: 0, path: "abc.jsonl", size: lead.size, protocol: "signed-put", url: "https://storage.googleapis.com/cas/old-0" },
+          { ordinal: 1, path: "abc/subagents/a.jsonl", size: laneA.size, protocol: "signed-put", url: "https://storage.googleapis.com/cas/old-1" },
+          { ordinal: 2, path: "abc/subagents/b.jsonl", size: laneB.size, protocol: "signed-put", url: "https://storage.googleapis.com/cas/old-2" },
+        ],
+        next_start: null,
+      }), { status: 200 });
+    }
+    if (method === "GET" && url.endsWith("/uploads/s-sib/targets?start=1&limit=1")) {
+      return new Response(JSON.stringify({
+        items: [{ ordinal: 1, path: "abc/subagents/a.jsonl", size: laneA.size, protocol: "signed-put", url: "https://storage.googleapis.com/cas/fresh-1" }],
+        next_start: null,
+      }), { status: 200 });
+    }
+    if (method === "GET" && url.endsWith("/uploads/s-sib/targets?start=2&limit=1")) {
+      return new Response(JSON.stringify({
+        items: [{ ordinal: 2, path: "abc/subagents/b.jsonl", size: laneB.size, protocol: "signed-put", url: "https://storage.googleapis.com/cas/fresh-2" }],
+        next_start: null,
+      }), { status: 200 });
+    }
+    if (method === "PUT") {
+      putUrls.push(url);
+      if (url.endsWith("/old-0")) now += 601_000;
+      if (url.endsWith("/fresh-1")) now += 10_000;
+      return new Response(null, { status: 200 });
+    }
+    if (method === "POST" && url.endsWith("/uploads/s-sib/finalize")) {
+      return new Response(JSON.stringify({
+        group_id: "g-sib", folder_id: "f-1", label: "abc", source: "claude-code",
+        status: "uploaded", failure: null, uploaded_at: "2026-12-05T10:00:00Z", byte_count: lead.size + laneA.size + laneB.size, lane_count: 3,
+      }), { status: 201 });
+    }
+    throw new Error(`Unexpected fetch ${method} ${url}`);
+  }));
+
+  await uploadTraceGroup({
+    folder: "Refactors",
+    files: [
+      { path: "abc.jsonl", file: lead },
+      { path: "abc/subagents/a.jsonl", file: laneA },
+      { path: "abc/subagents/b.jsonl", file: laneB },
+    ],
+  });
+
+  expect(putUrls).toEqual([
+    "https://storage.googleapis.com/cas/old-0",
+    "https://storage.googleapis.com/cas/fresh-1",
+    "https://storage.googleapis.com/cas/fresh-2",
+  ]);
+});

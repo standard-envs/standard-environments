@@ -215,7 +215,6 @@ async function rejectBarePathDependentTrace(files: readonly PickedTraceFile[]): 
     if ("role" in record && !("type" in record)) {
       throw new Error("Choose or drop the Cursor projects folder (projects/<project>/agent-transcripts/<id>/...) so it is not uploaded as Claude Code.");
     }
-    return;
   }
 }
 
@@ -450,9 +449,9 @@ export async function uploadTraceGroup(input: UploadTraceGroupInput): Promise<Tr
         throw new DatasetRequestError(uploadErrorDetail(targetsPayload, targetsResponse.status), targetsResponse.status);
       }
       const page = parseUploadResponse(uploadTargetPageSchema, targetsPayload);
-      let signedAt = Date.now();
+      const pageSignedAt = Date.now();
       for (let target of page.items) {
-        if (target.protocol === "signed-put" && Date.now() - signedAt > SIGNED_TARGET_FRESH_MS) {
+        if (target.protocol === "signed-put" && Date.now() - pageSignedAt > SIGNED_TARGET_FRESH_MS) {
           const refreshResponse = await fetch(
             `${API_BASE_URL}/uploads/${encodeURIComponent(session.session_id)}/targets?start=${target.ordinal}&limit=1`,
             { method: "GET", signal: input.signal },
@@ -464,7 +463,6 @@ export async function uploadTraceGroup(input: UploadTraceGroupInput): Promise<Tr
           const refreshed = parseUploadResponse(uploadTargetPageSchema, refreshPayload).items[0];
           if (!refreshed) throw new Error("The upload server returned an unexpected response.");
           target = refreshed;
-          signedAt = Date.now();
         }
         const expected = listed[target.ordinal];
         const staged = stagedBlobs[target.ordinal];
