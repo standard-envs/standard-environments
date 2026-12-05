@@ -23,7 +23,7 @@ import subprocess
 import sys
 import termios
 import tty
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -73,6 +73,23 @@ PROOF_KEYS = frozenset(
 )
 
 
+REFUSAL_STAGES = frozenset(
+    {
+        "credential_check",
+        "setgroups",
+        "setgid",
+        "setuid",
+        "identity_assert",
+        "env",
+        "fds",
+        "home",
+        "probe",
+        "exec",
+    }
+)
+REFUSAL_ERRNO_NAMES = frozenset(errno.errorcode.values())
+
+
 class SandboxUnavailable(RuntimeError):
     """Report a failed boundary without exposing provider output or credentials."""
 
@@ -84,16 +101,84 @@ class SandboxIsolationRefused(SandboxUnavailable):
         self,
         reason: Literal["command_failed", "shape_invalid", "checks_failed"],
         checks: dict[str, bool] | None = None,
+        *,
+        stage: str | None = None,
+        errno_name: str | None = None,
     ) -> None:
         """Keep provider output and unknown fields out of structured diagnostics."""
         super().__init__("Sandbox isolation proof failed.")
         self.reason = reason
         self.cleanup_failed = False
+        if stage is None:
+            self.stage = "exec" if reason == "command_failed" else "probe"
+        elif type(stage) is str and stage in REFUSAL_STAGES:
+            self.stage = stage
+        else:
+            self.stage = "exec"
+        self.errno_name = (
+            errno_name
+            if type(errno_name) is str and errno_name in REFUSAL_ERRNO_NAMES
+            else None
+        )
         self.checks = {
             key: value
             for key, value in sorted((checks or {}).items())
             if key in PROOF_KEYS and type(value) is bool
         }
+
+
+def _syscall_errno(error: Exception) -> str | None:
+    """Return a known symbolic syscall errno without retaining its message."""
+    if isinstance(error, OSError) and type(error.errno) is int:
+        return errno.errorcode.get(error.errno)
+    return None
+
+
+@contextlib.contextmanager
+def _refusal_stage(stage: str) -> Iterator[None]:
+    """Attach a fixed step code while discarding exception messages and paths."""
+    try:
+        yield
+    except SandboxIsolationRefused:
+        raise
+    except Exception as error:
+        raise SandboxIsolationRefused(
+            "command_failed", stage=stage, errno_name=_syscall_errno(error)
+        ) from None
+
+
+def _unique_receipt_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """Reject duplicate diagnostic fields instead of accepting their last value."""
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Invalid refusal receipt.")
+    return fields
+
+
+def _child_refusal(output: bytes) -> SandboxIsolationRefused:
+    """Read only an exact fixed receipt from a failed exec, otherwise use exec."""
+    try:
+        receipt = json.loads(output, object_pairs_hook=_unique_receipt_fields)
+        if (
+            isinstance(receipt, dict)
+            and set(receipt) == {"refusal", "stage", "errno"}
+            and receipt["refusal"] == "isolation_refused"
+            and type(receipt["stage"]) is str
+            and receipt["stage"] in REFUSAL_STAGES
+            and (
+                receipt["errno"] is None
+                or (
+                    type(receipt["errno"]) is str
+                    and receipt["errno"] in REFUSAL_ERRNO_NAMES
+                )
+            )
+        ):
+            return SandboxIsolationRefused(
+                "command_failed", stage=receipt["stage"], errno_name=receipt["errno"]
+            )
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        pass
+    return SandboxIsolationRefused("command_failed")
 
 
 @dataclass(frozen=True)
@@ -214,22 +299,24 @@ class NamedCloudSandbox:
                     _exec_argv(self.name, "probe", stdin=True),
                     stdin=json.dumps({"relay_ip": peer}).encode(),
                 )
-            except OSError:
-                raise SandboxIsolationRefused("command_failed") from None
+            except OSError as error:
+                raise SandboxIsolationRefused(
+                    "command_failed", errno_name=_syscall_errno(error)
+                ) from None
             if result.returncode:
-                raise SandboxIsolationRefused("command_failed")
+                raise _child_refusal(result.stdout)
             try:
                 proof = json.loads(result.stdout)
             except (json.JSONDecodeError, UnicodeDecodeError):
-                raise SandboxIsolationRefused("shape_invalid") from None
+                raise SandboxIsolationRefused("shape_invalid", stage="probe") from None
             if (
                 not isinstance(proof, dict)
                 or set(proof) != PROOF_KEYS
                 or any(type(value) is not bool for value in proof.values())
             ):
-                raise SandboxIsolationRefused("shape_invalid")
+                raise SandboxIsolationRefused("shape_invalid", stage="probe")
             if any(value is not True for value in proof.values()):
-                raise SandboxIsolationRefused("checks_failed", proof)
+                raise SandboxIsolationRefused("checks_failed", proof, stage="probe")
             self.proof = proof
             result = await self._runner(_exec_argv(self.name, "start-dashboard"))
             if result.returncode or json.loads(result.stdout) != "ready":
@@ -380,7 +467,7 @@ def _environment_is_fixed() -> bool:
 
 def _assert_non_root() -> None:
     """Require fixed real, effective and saved IDs, no groups, and the child env."""
-    try:
+    with _refusal_stage("identity_assert"):
         if (
             os.getresuid() != (SANDBOX_ID,) * 3
             or os.getresgid() != (SANDBOX_ID,) * 3
@@ -389,28 +476,31 @@ def _assert_non_root() -> None:
                 for identity in (os.getuid(), os.geteuid(), os.getgid(), os.getegid())
             )
             or os.getgroups()
-            or not _environment_is_fixed()
         ):
             raise SandboxUnavailable("Sandbox isolation proof failed.")
-    except (OSError, AttributeError):
-        raise SandboxUnavailable("Sandbox isolation proof failed.") from None
+    with _refusal_stage("env"):
+        if not _environment_is_fixed():
+            raise SandboxUnavailable("Sandbox isolation proof failed.")
 
 
 def _enter_sandbox() -> None:
     """Check protected credential absence, then irreversibly drop before any action."""
-    try:
+    with _refusal_stage("env"):
+        if not _environment_is_fixed():
+            raise SandboxUnavailable("Sandbox isolation proof failed.")
+    with _refusal_stage("credential_check"):
         credential_paths = (
             "/app/.env",
             "/.env",
             "/root/.config/gcloud/application_default_credentials.json",
             "/var/run/secrets",
         )
-        if not _environment_is_fixed() or not all(
-            _credential_absent(path) for path in credential_paths
-        ):
+        if not all(_credential_absent(path) for path in credential_paths):
             raise SandboxUnavailable("Sandbox isolation proof failed.")
+    with _refusal_stage("env"):
         os.environ.clear()
         os.environ.update(CHILD_ENV)
+    with _refusal_stage("fds"):
         for descriptor in os.listdir("/proc/self/fd"):
             if int(descriptor) > 2:
                 try:
@@ -418,35 +508,38 @@ def _enter_sandbox() -> None:
                 except OSError as error:
                     if error.errno != errno.EBADF:
                         raise
+    with _refusal_stage("setgroups"):
         os.setgroups([])
+    with _refusal_stage("setgid"):
         os.setresgid(SANDBOX_ID, SANDBOX_ID, SANDBOX_ID)
+    with _refusal_stage("setuid"):
         os.setresuid(SANDBOX_ID, SANDBOX_ID, SANDBOX_ID)
-        _assert_non_root()
+    _assert_non_root()
+    with _refusal_stage("home"):
         if not _credential_absent(
             f"{HOME}/.config/gcloud/application_default_credentials.json"
         ):
             raise SandboxUnavailable("Sandbox isolation proof failed.")
-    except (OSError, ValueError, AttributeError):
-        raise SandboxUnavailable("Sandbox isolation proof failed.") from None
 
 
 def _probe() -> dict[str, bool]:
     """Return booleans only, never credential contents or environment values."""
     peer = str(ipaddress.ip_address(json.load(sys.stdin)["relay_ip"]))
-    home = Path(HOME)
-    isolated = not home.is_symlink()
-    if isolated:
-        home.mkdir(mode=0o700, exist_ok=True)
-        isolated = (
-            home.stat().st_uid == os.getuid() and home.stat().st_mode & 0o077 == 0
+    with _refusal_stage("home"):
+        home = Path(HOME)
+        isolated = not home.is_symlink()
+        if isolated:
+            home.mkdir(mode=0o700, exist_ok=True)
+            isolated = (
+                home.stat().st_uid == os.getuid() and home.stat().st_mode & 0o077 == 0
+            )
+        credentials_absent = not set(os.environ) - ALLOWED_ENV and _credential_absent(
+            f"{HOME}/.config/gcloud/application_default_credentials.json"
         )
     return {
         "non_root": os.getuid() != 0 and os.geteuid() != 0,
         "isolated_home": isolated and os.environ.get("HOME") == HOME,
-        "credentials_absent": not set(os.environ) - ALLOWED_ENV
-        and _credential_absent(
-            f"{HOME}/.config/gcloud/application_default_credentials.json"
-        ),
+        "credentials_absent": credentials_absent,
         "metadata_denied": _connection_denied("169.254.169.254", 80),
         "egress_denied": _connection_denied(peer, 443),
     }
@@ -648,7 +741,7 @@ def _echo() -> None:
         _write_all(1, data)
 
 
-def _main() -> None:
+def _dispatch() -> None:
     """Dispatch fixed helper actions; no command supplied by terminal input."""
     action = sys.argv[1]
     if action in {"probe", "terminal", "start-dashboard", "request", "refresh"}:
@@ -681,6 +774,28 @@ def _main() -> None:
         )
     else:
         raise ValueError("Unsupported sandbox helper.")
+
+
+def _main() -> None:
+    """Emit only a fixed refusal receipt when the child probe fails."""
+    if sys.argv[1:2] != ["probe"]:
+        _dispatch()
+        return
+    try:
+        with _refusal_stage("probe"):
+            _dispatch()
+    except SandboxIsolationRefused as error:
+        print(
+            json.dumps(
+                {
+                    "refusal": "isolation_refused",
+                    "stage": error.stage,
+                    "errno": error.errno_name,
+                }
+            ),
+            flush=True,
+        )
+        raise SystemExit(1) from None
 
 
 if __name__ == "__main__":

@@ -26,3 +26,10 @@
   status: pass
   method: "Reread TM-39 against shared fixed sandbox privilege-drop boundary, root-only credential existence checks, nonroot child guards and mocked red-first tests; no hosted claim"
   details: "Record irreversible fixed nonroot action identity"
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-279-phase2"
+  at: "2026-12-05T19:59:04.970472Z"
+  kind: reread
+  status: pass
+  method: "Read TM-39 against fixed per-stage probe refusal and strict nonzero diagnostic parsing, host receipt filtering and red-first mocked tests; no hosted claim"
+  details: "Record structured failure stages and unchanged fail-closed admission"

@@ -50,6 +50,7 @@ async def test_failed_security_probe_refuses_terminal_and_deletes_owned_name(fai
     with pytest.raises(sandbox.SandboxIsolationRefused) as refusal:
         await fixture.start()
     assert refusal.value.reason == "checks_failed"
+    assert refusal.value.stage == "probe"
     assert refusal.value.checks == proof
     assert fixture.proof == {}
     with pytest.raises(sandbox.SandboxUnavailable):
@@ -110,6 +111,7 @@ async def test_invalid_probe_has_sanitized_refusal_and_never_starts_dashboard(
     with pytest.raises(sandbox.SandboxIsolationRefused) as refusal:
         await fixture.start()
     assert refusal.value.reason == reason
+    assert refusal.value.stage == ("exec" if returncode else "probe")
     assert refusal.value.checks == {}
     assert str(refusal.value) == "Sandbox isolation proof failed."
     assert "provider-secret" not in repr(refusal.value)
@@ -659,7 +661,8 @@ def test_every_sandbox_entry_refuses_before_any_action(monkeypatch, action):
     monkeypatch.setattr(sandbox.subprocess, "Popen", popen)
     fork = Mock()
     monkeypatch.setattr(sandbox.pty, "fork", fork)
-    with pytest.raises(sandbox.SandboxUnavailable):
+    expected_error = SystemExit if action == "probe" else sandbox.SandboxUnavailable
+    with pytest.raises(expected_error):
         sandbox._main()
     guard.assert_called_once_with()
     stdin.read.assert_not_called()
@@ -683,3 +686,192 @@ def test_child_guard_refuses_identity_or_environment_leaks(
         sandbox.os.environ["BROKER_CAPABILITY"] = "secret"
     with pytest.raises(sandbox.SandboxUnavailable):
         sandbox._assert_non_root()
+
+
+@pytest.mark.parametrize(
+    ("stage", "target"),
+    [
+        ("credential_check", "_credential_absent"),
+        ("setgroups", "setgroups"),
+        ("setgid", "setresgid"),
+        ("setuid", "setresuid"),
+        ("identity_assert", "getresuid"),
+        ("env", "_environment_is_fixed"),
+        ("fds", "listdir"),
+        ("home", "home"),
+        ("probe", "_probe"),
+    ],
+)
+def test_probe_emits_fixed_stage_and_symbolic_errno_before_nonzero_exit(
+    monkeypatch, identity_boundary, capsys, stage, target
+):
+    """Each failed boundary step emits only a fixed receipt and refuses."""
+    import errno
+
+    monkeypatch.setattr(sandbox.os, "environ", dict(sandbox.CHILD_ENV))
+    monkeypatch.setattr(sandbox.sys, "argv", [sandbox.MODULE, "probe"])
+    failure = PermissionError(errno.EPERM, "provider-secret /private/path KEY=value")
+    if target == "home":
+        original = sandbox._credential_absent
+
+        def absence(path):
+            """Fail only the post-drop HOME credential stat."""
+            if path.startswith(sandbox.HOME):
+                raise failure
+            return original(path)
+
+        monkeypatch.setattr(sandbox, "_credential_absent", absence)
+    else:
+        owner = sandbox if target.startswith("_") else sandbox.os
+        monkeypatch.setattr(owner, target, Mock(side_effect=failure), raising=False)
+    with pytest.raises(SystemExit) as exit_status:
+        sandbox._main()
+    assert exit_status.value.code == 1
+    output = capsys.readouterr()
+    assert output.err == ""
+    assert json.loads(output.out) == {
+        "refusal": "isolation_refused",
+        "stage": stage,
+        "errno": "EPERM",
+    }
+    assert "provider-secret" not in output.out
+
+
+@pytest.mark.parametrize("number", [None, -123456, True])
+def test_probe_does_not_emit_unknown_errno_values(monkeypatch, capsys, number):
+    """Only real known syscall errno names may leave the child."""
+    monkeypatch.setattr(sandbox.sys, "argv", [sandbox.MODULE, "probe"])
+    monkeypatch.setattr(sandbox, "_enter_sandbox", Mock())
+    monkeypatch.setattr(sandbox, "_probe", Mock(side_effect=OSError(number, "secret")))
+    with pytest.raises(SystemExit) as exit_status:
+        sandbox._main()
+    assert exit_status.value.code == 1
+    assert json.loads(capsys.readouterr().out) == {
+        "refusal": "isolation_refused",
+        "stage": "probe",
+        "errno": None,
+    }
+
+
+@pytest.mark.parametrize(
+    "stage",
+    [
+        "credential_check",
+        "setgroups",
+        "setgid",
+        "setuid",
+        "identity_assert",
+        "env",
+        "fds",
+        "home",
+        "probe",
+        "exec",
+    ],
+)
+async def test_nonzero_fixed_child_receipt_is_diagnostic_only(stage):
+    """An exact child receipt preserves its stage without admitting any actions."""
+    receipt = {"refusal": "isolation_refused", "stage": stage, "errno": "EPERM"}
+    runner = AsyncMock(
+        side_effect=[
+            sandbox.CommandResult(0, b""),
+            sandbox.CommandResult(1, json.dumps(receipt).encode()),
+            sandbox.CommandResult(0, b""),
+        ]
+    )
+    fixture = sandbox.NamedCloudSandbox(
+        "sta279-test",
+        relay_origin="https://sta279-test.a.run.app",
+        runner=runner,
+        relay_peer=AsyncMock(return_value="192.0.2.1"),
+    )
+    with pytest.raises(sandbox.SandboxIsolationRefused) as refusal:
+        await fixture.start()
+    assert refusal.value.reason == "command_failed"
+    assert refusal.value.stage == stage
+    assert refusal.value.errno_name == "EPERM"
+    assert refusal.value.checks == {}
+    assert fixture.proof == {}
+    with pytest.raises(sandbox.SandboxUnavailable):
+        fixture.pty_argv()
+    assert runner.await_count == 3
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        b"",
+        b"provider-secret",
+        b"\xff",
+        b"[]",
+        b'{"refusal":"isolation_refused","stage":"setgroups"}',
+        b'{"refusal":"isolation_refused","stage":"setgroups","errno":1}',
+        b'{"refusal":"isolation_refused","stage":"setgroups","errno":"provider-secret"}',
+        b'{"refusal":"isolation_refused","stage":[],"errno":null}',
+        b'{"refusal":"isolation_refused","stage":"provider-secret","errno":null}',
+        b'{"refusal":"isolation_refused","stage":"setgroups","errno":null,"secret":"value"}',
+        b'{"refusal":"isolation_refused","stage":"setgroups","stage":"setuid","errno":null}',
+        json.dumps(dict.fromkeys(sandbox.PROOF_KEYS, True)).encode(),
+    ],
+)
+async def test_nonzero_missing_or_malformed_child_receipt_stays_generic(output):
+    """Provider text and success-like nonzero output cannot become proof or logs."""
+    runner = AsyncMock(
+        side_effect=[
+            sandbox.CommandResult(0, b""),
+            sandbox.CommandResult(1, output),
+            sandbox.CommandResult(0, b""),
+        ]
+    )
+    fixture = sandbox.NamedCloudSandbox(
+        "sta279-test",
+        relay_origin="https://sta279-test.a.run.app",
+        runner=runner,
+        relay_peer=AsyncMock(return_value="192.0.2.1"),
+    )
+    with pytest.raises(sandbox.SandboxIsolationRefused) as refusal:
+        await fixture.start()
+    assert refusal.value.reason == "command_failed"
+    assert refusal.value.stage == "exec"
+    assert refusal.value.errno_name is None
+    assert refusal.value.checks == {}
+    assert "provider-secret" not in repr(refusal.value)
+    assert fixture.proof == {}
+    with pytest.raises(sandbox.SandboxUnavailable):
+        fixture.pty_argv()
+    assert runner.await_count == 3
+
+
+def test_probe_recheck_of_home_credential_retains_home_stage(
+    monkeypatch, identity_boundary, capsys
+):
+    """A denied HOME recheck stays distinct from later connectivity proof failures."""
+    import errno
+    from io import StringIO
+
+    monkeypatch.setattr(sandbox.os, "environ", dict(sandbox.CHILD_ENV))
+    monkeypatch.setattr(sandbox.sys, "argv", [sandbox.MODULE, "probe"])
+    monkeypatch.setattr(sandbox.sys, "stdin", StringIO('{"relay_ip":"192.0.2.1"}'))
+    original = sandbox._credential_absent
+    home_checks = 0
+
+    def absence(path):
+        """Deny only the full probe's second scratch credential existence check."""
+        nonlocal home_checks
+        if path.startswith(sandbox.HOME):
+            home_checks += 1
+            if home_checks == 2:
+                raise PermissionError(errno.EACCES, "provider-secret /private/path")
+        return original(path)
+
+    monkeypatch.setattr(sandbox, "_credential_absent", absence)
+    denied = Mock()
+    monkeypatch.setattr(sandbox, "_connection_denied", denied)
+    with pytest.raises(SystemExit) as exit_status:
+        sandbox._main()
+    assert exit_status.value.code == 1
+    assert json.loads(capsys.readouterr().out) == {
+        "refusal": "isolation_refused",
+        "stage": "home",
+        "errno": "EACCES",
+    }
+    denied.assert_not_called()

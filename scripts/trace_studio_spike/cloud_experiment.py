@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from scripts.trace_studio_spike.cloud_sandbox import REFUSAL_ERRNO_NAMES, REFUSAL_STAGES
 from scripts.trace_studio_spike.prepare_image import SOURCE_FILES, SPIKE, checked_bytes
 
 PROJECT = "general-envs-poc-20260824"
@@ -763,7 +764,7 @@ class Experiment:
             "--limit",
             "20",
             "--format",
-            "json(jsonPayload.fixture,jsonPayload.reason,jsonPayload.checks)",
+            "json(jsonPayload.fixture,jsonPayload.reason,jsonPayload.checks,jsonPayload.stage,jsonPayload.errno)",
             stage="sanitized_fixture_receipts",
             check=False,
         )
@@ -788,6 +789,15 @@ class Experiment:
                         "checks_failed",
                     }:
                         sanitized["reason"] = payload["reason"]
+                        stage = payload.get("stage")
+                        if isinstance(stage, str) and stage in REFUSAL_STAGES:
+                            sanitized["stage"] = stage
+                            errno_name = payload.get("errno")
+                            if errno_name is None or (
+                                isinstance(errno_name, str)
+                                and errno_name in REFUSAL_ERRNO_NAMES
+                            ):
+                                sanitized["errno"] = errno_name
                     records.append(sanitized)
                 elif fixture in {"sandbox_cleanup_completed", "sandbox_cleanup_failed"}:
                     records.append({"fixture": fixture})

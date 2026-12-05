@@ -56,7 +56,13 @@ async def test_isolation_refusal_logs_only_reason_and_boolean_checks(
     with pytest.raises(cloud_sandbox.SandboxIsolationRefused):
         await phase2.run_job(_settings(), tmp_path)
     assert [json.loads(line) for line in capsys.readouterr().out.splitlines()] == [
-        {"fixture": "isolation_refused", "reason": reason, "checks": checks},
+        {
+            "fixture": "isolation_refused",
+            "reason": reason,
+            "checks": checks,
+            "stage": "exec" if reason == "command_failed" else "probe",
+            "errno": None,
+        },
         {"fixture": "sandbox_cleanup_completed"},
     ]
     terminal.assert_not_called()
@@ -95,7 +101,13 @@ async def test_job_reports_refusal_and_cleanup_failure_separately(
     output = capsys.readouterr()
     assert output.err == ""
     assert [json.loads(line) for line in output.out.splitlines()] == [
-        {"fixture": "isolation_refused", "reason": "checks_failed", "checks": checks},
+        {
+            "fixture": "isolation_refused",
+            "reason": "checks_failed",
+            "checks": checks,
+            "stage": "probe",
+            "errno": None,
+        },
         {"fixture": "sandbox_cleanup_failed"},
         *([{"fixture": "sandbox_cleanup_completed"}] if not final_cleanup_code else []),
     ]
@@ -142,6 +154,7 @@ async def test_cloud_frontend_missing_or_ambiguous_tls_is_not_promoted(headers):
     await phase2.CloudRunTls(app)(
         {"type": "websocket", "scheme": "ws", "headers": headers}, Mock(), Mock()
     )
+    assert app.await_args is not None
     assert app.await_args.args[0]["scheme"] == "ws"
 
 
@@ -154,7 +167,54 @@ async def test_cloud_frontend_promotes_only_scheme():
         "headers": [(b"x-forwarded-proto", b"https"), (b"host", b"unapproved.invalid")],
     }
     await phase2.CloudRunTls(app)(scope, Mock(), Mock())
+    assert app.await_args is not None
     forwarded = app.await_args.args[0]
     assert forwarded["scheme"] == "wss"
     assert forwarded["headers"] == scope["headers"]
     assert scope["scheme"] == "ws"
+
+
+@pytest.mark.parametrize(
+    "stage",
+    [
+        "credential_check",
+        "setgroups",
+        "setgid",
+        "setuid",
+        "identity_assert",
+        "env",
+        "fds",
+        "home",
+        "probe",
+        "exec",
+    ],
+)
+async def test_refusal_stage_errno_logs_never_construct_terminal(
+    monkeypatch, tmp_path, capsys, stage
+):
+    """Fixed child stage and errno remain diagnostic and never admit the fixture."""
+    refusal = cloud_sandbox.SandboxIsolationRefused(
+        "command_failed", stage=stage, errno_name="EPERM"
+    )
+    fixture = Mock(start=AsyncMock(side_effect=refusal), close=AsyncMock())
+    monkeypatch.setattr(phase2, "NamedCloudSandbox", Mock(return_value=fixture))
+    terminal = Mock()
+    launcher = AsyncMock()
+    monkeypatch.setattr(phase2, "PtySession", terminal)
+    monkeypatch.setattr(phase2, "run_launcher", launcher)
+    with pytest.raises(cloud_sandbox.SandboxIsolationRefused):
+        await phase2.run_job(_settings(), tmp_path)
+    output = capsys.readouterr()
+    assert output.err == ""
+    assert [json.loads(line) for line in output.out.splitlines()] == [
+        {
+            "fixture": "isolation_refused",
+            "reason": "command_failed",
+            "checks": {},
+            "stage": stage,
+            "errno": "EPERM",
+        },
+        {"fixture": "sandbox_cleanup_completed"},
+    ]
+    terminal.assert_not_called()
+    launcher.assert_not_awaited()

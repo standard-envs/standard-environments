@@ -519,6 +519,8 @@ def test_refusal_receipts_keep_only_fixed_categories_and_boolean_checks(offline)
             "jsonPayload": {
                 "fixture": "isolation_refused",
                 "reason": "checks_failed",
+                "stage": "setgroups",
+                "errno": "EPERM",
                 "checks": {
                     "non_root": True,
                     "metadata_denied": False,
@@ -532,6 +534,17 @@ def test_refusal_receipts_keep_only_fixed_categories_and_boolean_checks(offline)
             "jsonPayload": {
                 "fixture": "isolation_refused",
                 "reason": "raw secret",
+                "stage": "raw secret",
+                "errno": "raw secret",
+                "checks": {},
+            }
+        },
+        {
+            "jsonPayload": {
+                "fixture": "isolation_refused",
+                "reason": "command_failed",
+                "stage": "setuid",
+                "errno": "raw secret",
                 "checks": {},
             }
         },
@@ -550,9 +563,17 @@ def test_refusal_receipts_keep_only_fixed_categories_and_boolean_checks(offline)
         {
             "fixture": "isolation_refused",
             "reason": "checks_failed",
+            "stage": "setgroups",
+            "errno": "EPERM",
             "checks": {"non_root": True, "metadata_denied": False},
         },
         {"fixture": "isolation_refused", "checks": {}},
+        {
+            "fixture": "isolation_refused",
+            "reason": "command_failed",
+            "stage": "setuid",
+            "checks": {},
+        },
     ]
     assert "secret" not in json.dumps(records)
 

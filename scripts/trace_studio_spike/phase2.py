@@ -96,6 +96,8 @@ async def run_job(settings: Settings, scratch: Path) -> None:
                     {
                         "fixture": "isolation_refused",
                         "reason": refusal.reason,
+                        "stage": refusal.stage,
+                        "errno": refusal.errno_name,
                         "checks": refusal.checks,
                     }
                 ),

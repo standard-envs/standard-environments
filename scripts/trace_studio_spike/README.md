@@ -76,8 +76,9 @@ private tmux, not an arbitrary command shell. The dashboard request adapter
 accepts only the pinned synthetic dashboard's exact methods and paths over the
 provider command channel. No model or private traces are needed for this test.
 The provider CLI is required; unsupported isolation or command transport fails
-closed. Refused isolation emits only a fixed category and known boolean check
-results, never provider output or credential material. The job deletes its
+closed. Refused isolation emits only a fixed category, known boolean check results,
+and an allowlisted failing step and symbolic errno if available. No provider
+output, environment values or credential material crosses this receipt. The job deletes its
 owned sandbox on exit and reports cleanup independently.
 
 `phase2-assets.json` records the immutable parent image and upstream asset pins;
