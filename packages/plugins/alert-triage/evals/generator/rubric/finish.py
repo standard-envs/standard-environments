@@ -507,6 +507,8 @@ def slack_says_no_change(trial: Trial) -> Verdict:
     if any(not line.removeprefix(f"{NO_CHANGE_LINE}:").strip() for line in outcomes):
         return missed("the message's no-change line gives no reason or link")
     covering = trial.covering_pulls()
+    # Review (Codex, 2026-12-05), not changed: without a covering PR, `ending.py:89` sets `covered_by=None` and
+    # `closing.py:34` writes `No change: <why>` with no evidence URL, so only covering PRs require a proof link.
     if covering and not any(trial.links(text, row) for row in covering):
         return missed("the message says no change without linking the covering pull request")
     return met("the message says no change" + (" and links the covering pull request" if covering else ""))
