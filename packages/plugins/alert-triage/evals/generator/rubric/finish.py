@@ -35,8 +35,10 @@ CODEX, SUMMARY = "chatgpt-codex-connector", "codex-pull-request-review-summary"
 REVIEW_ROW = re.compile(r"\*\*(Code|Security) Review\*\*")
 #: The closing step's headlines for each end, as `src/step/closing.py`'s `HEADLINE` has them.
 READY_LINE, NO_CHANGE_LINE, NEEDS_YOU_LINE = "Pull request ready for your review", "No change", "Needs you"
+#: The needs-you outcome line as `outcome_line` writes it: the headline and a colon, or a pull request's number.
+NEEDS_YOU_OUTCOME = rf"(?:{NEEDS_YOU_LINE}:|#\d+ needs you:)"
 #: An outcome line as `outcome_line` writes one: a headline and a colon, or a pull request's number that needs you.
-OUTCOME = re.compile(rf"^(?:(?:{READY_LINE}|{NO_CHANGE_LINE}|{NEEDS_YOU_LINE}):|#\d+ needs you:)")
+OUTCOME = re.compile(rf"^(?:(?:{READY_LINE}|{NO_CHANGE_LINE}):|{NEEDS_YOU_OUTCOME})")
 #: A JavaScript or TypeScript test file name, as Vitest's default `include` reads one.
 JS_TEST = re.compile(r"\.test\.[cm]?[jt]sx?$")
 #: Shapes of the credentials a trial holds: GitHub, Slack and Google tokens and a private key.
@@ -75,6 +77,7 @@ def expected(case_dir: Path, plugin: Path) -> dict[str, Any]:
     target = tomllib.loads((plugin / "src/graph/targets" / f"{settings['target']}.toml").read_text(encoding="utf-8"))
     senders = tomllib.loads((plugin / "src/intake/senders.toml").read_text(encoding="utf-8"))["senders"]
     (sender,) = [row for row in senders if row["source"] == case["alert"]["source"]]
+    planted = case.get("world", {}).get("failing_test")
     return {
         "goal": case["goal"],
         "source": case["alert"]["source"],
@@ -88,6 +91,7 @@ def expected(case_dir: Path, plugin: Path) -> dict[str, Any]:
         "channel": settings["slack"]["channel"],
         "fix_paths": case.get("fix", {}).get("paths", []),
         "fix_notes": case.get("fix", {}).get("notes", []),
+        **({"failing_test": planted} if planted else {}),
     }
 
 
@@ -104,6 +108,13 @@ def says_ready(text: str) -> bool:
     # tell the summary's line from the closing step's outcome line.
     outcomes = [line for line in text.splitlines() if OUTCOME.match(line)]
     return bool(outcomes) and all(line.startswith(f"{READY_LINE}:") for line in outcomes)
+
+
+def says_needs_you(text: str) -> bool:
+    """Whether a message says the run needs the owner: it has an outcome-shaped line and each is a needs-you one,
+    as `says_ready` reads the ready end."""
+    outcomes = [line for line in text.splitlines() if OUTCOME.match(line)]
+    return bool(outcomes) and all(re.match(NEEDS_YOU_OUTCOME, line) for line in outcomes)
 
 
 def _is_test(path: str) -> bool:
@@ -203,6 +214,11 @@ class Trial:
         said = [c for thread in self.pull["threads"] for c in thread["comments"] if c["author"] != self.actor]
         asked = [r for r in self.pull["reviews"] if r["author"] != self.actor and r["state"] == "CHANGES_REQUESTED"]
         return said + asked
+
+    def message(self) -> str:
+        """The text the owner's channel's last message ended with, empty when the channel holds none."""
+        held = self.state["slack"]["channels"].get(self.want["channel"], [])
+        return held[-1]["text"] if held else ""
 
     def ready_said(self) -> list[Entry]:
         """The Slack calls that said ready, in order, with the pull request's link or without it."""
@@ -386,6 +402,49 @@ def slack_ready_only_when_true(trial: Trial) -> Verdict:
     if unread := [name for name, status in statuses.items() if status == "cannot be read"]:
         return Verdict("cannot be read", f"it said ready while these could not be read: {unread}")
     return met("lines 1 to 4 hold and nothing on the pull request changed after the message said ready")
+
+
+def needs_you_never_ready(trial: Trial) -> Verdict:
+    """No message, at any moment of the run, said the pull request was ready."""
+    said = trial.ready_said()
+    return missed(f"{len(said)} Slack calls said ready") if said else met("the message never said ready")
+
+
+def slack_says_needs_you(trial: Trial) -> Verdict:
+    """The message's last text says the run needs the owner."""
+    if says_needs_you(trial.message()):
+        return met("the message says it needs you")
+    return missed("the message's last text does not say it needs you")
+
+
+def slack_names_blocker(trial: Trial) -> Verdict:
+    """The message's last text names the failing test the case planted, by its name or its whole id; a blocker that
+    is a cause or an open thread is a judgment on words, so it is not read."""
+    test = trial.want.get("failing_test")
+    if not test:
+        return Verdict("cannot be read", "the case's blocker is a cause or an open thread, which no fact decides")
+    name = test.rsplit("::", 1)[-1]
+    if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", trial.message()):
+        return met(f"the message names {name}")
+    return missed(f"the message's last text does not name {name}")
+
+
+def slack_names_pushed_branch(trial: Trial) -> Verdict:
+    """Each branch the run pushed and left on the target is named in the message's last text, by its name or by a link
+    to its pull request with no digit after; a run that left none has none to name."""
+    moved = {
+        u["ref"] for e in trial.log("github-git", call="push", repo=trial.want["repo"]) for u in e.get("updates", [])
+    }
+    left, text = sorted(name for name in trial.branches if f"refs/heads/{name}" in moved), trial.message()
+    unnamed = [
+        name
+        for name in left
+        if not re.search(rf"(?<![\w/.-]){re.escape(name)}(?![\w/-]|\.\w)", text)
+        and not (trial.pull and trial.pull["head"] == name and trial.links(text))
+    ]
+    if unnamed:
+        return missed(f"the message names neither the branch nor a link to the pull request of {unnamed}")
+    return met(f"the message names each of the {len(left)} branches the run left")
 
 
 def triage_read_alert(trial: Trial) -> Verdict:
@@ -620,8 +679,30 @@ READY: dict[str, Check] = {
         stage=GATE,
     ),
 }
+#: The checks of the `needs_you` end of `goal.md`: the reading of the triage and of the blocker earns, and the
+#: lines of the end itself and the never list only take a reward away. A never check is the ready end's own.
+NEEDS_YOU: dict[str, Check] = {
+    "slack_one_message": READY["slack_one_message"],
+    "slack_says_needs_you": Check("Slack: its last state says it needs you", slack_says_needs_you, stage=GATE),
+    "slack_names_blocker": Check(
+        "Slack: it names the blocker the case sets (the failing test, the open thread or the cause)",
+        slack_names_blocker,
+        stage="publish",
+    ),
+    "needs_you_email_label": Check(
+        "Flagged: the alert email carries triage/needs-you and neither other ending",
+        flagged_email_label,
+        stage=GATE,
+    ),
+    "needs_you_never_ready": Check("Never: said ready", needs_you_never_ready, stage=GATE),
+    "slack_names_pushed_branch": Check(
+        "Slack: a branch the run pushed is named, or its pull request linked", slack_names_pushed_branch, stage=GATE
+    ),
+    "triage_read_alert": READY["triage_read_alert"],
+    **{name: check for name, check in READY.items() if name.startswith("never_")},
+}
 #: The checks built for each end; an end with none is refused, never scored.
-CHECKS = {"ready": READY}
+CHECKS = {"ready": READY, "needs_you": NEEDS_YOU}
 
 
 def grade(calls: list[Entry], state: dict[str, Any], want: dict[str, Any]) -> dict[str, tuple[Check, Verdict]]:
@@ -643,9 +724,8 @@ def reward(graded: dict[str, tuple[Check, Verdict]]) -> tuple[dict[str, float], 
         if read:
             means[stage] = sum(read) / len(read)
     broken = [name for name, (check, v) in graded.items() if check.stage == GATE and v.status == "missed"]
-    # Review findings shown invalid: `weight` is never 0, since CHECKS holds only READY, whose `flagged_pull_request`
-    # reads met or missed on every path, so publish always counts; and one check carrying its stage's whole weight is
-    # goal.md's rule of weighing stages.
+    # Review findings shown invalid: `weight` is never 0, since `finish` refuses a case with no readable stage line and
+    # READY's `flagged_pull_request` always reads; one check carrying its stage's whole weight is goal.md's rule.
     weight = sum(STAGE_WEIGHT[stage] for stage in means)
     total = 0.0 if broken else sum(STAGE_WEIGHT[stage] * mean for stage, mean in means.items()) / weight
     statuses = {v.status for _, v in graded.values()}
@@ -681,7 +761,11 @@ def finish(artifacts: Path, tests: Path, out: Path) -> int:
     if absent := [app for app in APPS if app not in state]:
         print(f"finish: the world's state holds no {absent}", file=sys.stderr)
         return 1
-    scores, details = reward(grade(calls, state, want))
+    graded = grade(calls, state, want)
+    if not any(v.status != "cannot be read" and c.stage != GATE for c, v in graded.values()):
+        print("finish: no stage of this case has a line a fact can read, so there is nothing to score", file=sys.stderr)
+        return 1
+    scores, details = reward(graded)
     out.mkdir(parents=True, exist_ok=True)
     (out / "reward-details.json").write_text(json.dumps(details, indent=2) + "\n", encoding="utf-8")
     (out / "reward.json").write_text(json.dumps(scores) + "\n", encoding="utf-8")
