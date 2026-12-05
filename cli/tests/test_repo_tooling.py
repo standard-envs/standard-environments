@@ -2063,6 +2063,36 @@ def test_pre_push_reads_the_receipt_checker_in_the_pushed_tree(tmp_path: Path):
     assert "branch checker ran" in result.stderr
 
 
+def test_pre_push_tells_the_receipt_checker_the_pushed_ref_and_remote(tmp_path: Path):
+    """The hook gives the checker the pushed ref and remote (STA-476)."""
+    tooling = tmp_path / "tooling"
+    (tooling / ".githooks").mkdir(parents=True)
+    root = Path(__file__).parents[2]
+    shutil.copy2(root / ".githooks" / "pre-push", tooling / ".githooks" / "pre-push")
+    repo = tmp_path / "repo"
+    (repo / "scripts").mkdir(parents=True)
+    (repo / "scripts" / "review_receipt.py").write_text(
+        "import os, sys\nprint('ref', os.environ.get('GE_REVIEW_LOCAL_REF'),"
+        " os.environ.get('GE_REVIEW_REMOTE'), file=sys.stderr)\nsys.exit(1)\n"
+    )
+    git = ["git", "-c", "user.email=t@e.com", "-c", "user.name=T"]
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run([*git, "commit", "-qm", "b"], cwd=repo, check=True)
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True)
+    result = subprocess.run(
+        [str(tooling / ".githooks" / "pre-push"), "fork", "unused"],
+        cwd=repo,
+        input=f"refs/heads/child {head.strip()} refs/heads/child {'0' * 40}\n",
+        capture_output=True,
+        text=True,
+        env=os.environ | {"GE_PRE_PUSH_FULL": "0"},
+    )
+
+    assert result.returncode == 1
+    assert "ref refs/heads/child fork" in result.stderr
+
+
 def test_pre_push_reads_the_classifier_beside_the_hook(tmp_path: Path):
     """A branch cut before the classifier existed is still gated by the one
     shared hook's classifier, not refused for a missing file."""

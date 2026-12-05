@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-476-stacked-receipt-after-rebase"
+  at: "2026-12-05T23:50:56.501566Z"
+  kind: reread
+  status: pass
+  method: "Read the rebased-receipt paragraphs and the receipt-format summary line against scripts/review_receipt.py (_is_markdown, _stacked_base, _commits, _series, _same_edits, _rebased_review_matches, refusal, main) and the .githooks/pre-push receipt loop (GE_REVIEW_LOCAL_REF, GE_REVIEW_REMOTE); the 16 new cases in cli/tests/test_review_rebase.py and test_pre_push_tells_the_receipt_checker_the_pushed_ref_and_remote fail on main and pass here; a real-git replay accepted #3590 (262fe30687) and #3580 (e83b647c75 stacked on origin/sta-279-phase2) and refused #3580 with no stacked base. The rest of the note was not re-read."
+  details: "Rebased receipts leave Markdown out and fall back to an in-order commit match: an unmatched commit is accepted after the last reviewed one, or before it only from the stacked branch named by gh-merge-base, else another upstream (STA-476)."

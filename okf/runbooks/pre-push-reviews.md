@@ -96,10 +96,26 @@ A completed review still covers its rebased head when each head's changes agains
 own merge base with the push's remote main have the same handwritten paths, modes and
 whitespace-sensitive edits and three lines of surrounding context. Offsets can move;
 changed context requires a new review. An edit moved between identical three-line
-contexts can still match the receipt. Generated files from the selector's
+contexts can still match the receipt. Markdown is left out of the comparison, since a
+Markdown-only push needs no review. Generated files from the selector's
 generator-owned trees may differ only when that tree's generator test is selected for
-the pushed head. A missing commit or failed comparison requires a new review. The
-existing rule also accepts a reviewed commit still in the push and ahead of its base.
+the pushed head.
+
+When the whole diffs differ (STA-476), every reviewed commit must reappear in the push
+in the same order with the same edits under that comparison. Commits that change only
+Markdown are skipped. A pushed commit that matches no reviewed commit is accepted when
+it comes after the last reviewed commit, as a review fix does. Before that point, such
+a commit is accepted only when the remote-tracking branch the push is stacked on
+already holds it, as it holds a rebased parent's own commits. The hook passes the
+pushed ref and remote (`GE_REVIEW_LOCAL_REF`, `GE_REVIEW_REMOTE`). The checker takes
+the stacked branch from the branch's `gh-merge-base` setting, else from its upstream
+while that names another branch on the pushed remote. Git sets that upstream when a
+branch is cut from `origin/<parent>`, and `push -u` replaces it only after the hook
+has run. With neither,
+or from an older hook, an unmatched commit before the last reviewed one is refused. A
+merge commit in either range, a missing commit or a failed comparison requires a new
+review. The existing rule also accepts a reviewed commit still in the push and ahead
+of its base.
 The generated-file exception requires the updated shared hook: an older hook does not
 provide its test selection, so the first push of this change uses its reviewed head.
 
@@ -217,7 +233,8 @@ commit the receipt file is named for: a report leaf run in the background return
 stream.
 
 The pre-push hook accepts each receipt format for a commit contained in the push
-and ahead of the merge base, or for equivalent rebased changes as described above.
+and ahead of the merge base, or for rebased changes or commits that match as described
+above.
 A review with findings still counts: validate and fix
 the findings in subsequent commits without another review pass. A receipt for an
 older merge base remains valid after main is merged into the branch. Markdown-only

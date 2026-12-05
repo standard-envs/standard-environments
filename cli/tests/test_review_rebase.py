@@ -211,3 +211,178 @@ def test_selected_directory_includes_only_existing_test_files(tmp_path, monkeypa
     assert selector.selected_tests_for_head([group], "pushed") == [
         "tests/test_other.py"
     ]
+
+
+@pytest.fixture
+def stacked_review(rebased_review, monkeypatch):
+    """Mock reviewed and pushed commit series whose whole diffs no longer match."""
+    module, review, _, _, patch = rebased_review
+    module._git_commits = getattr(module, "_commits", None)
+    commits = {"reviewed": ["r1", "r2"], "pushed": ["p1", "p2"]}
+    diffs = {
+        "r1": {"service.py": ("M", "100644", "100644", patch("service.py", "after"))},
+        "r2": {"check.py": ("M", "100644", "100644", patch("check.py", "checked"))},
+        "fix": {"fix.py": ("M", "100644", "100644", patch("fix.py", "fixed"))},
+        "new": {"new.py": ("M", "100644", "100644", patch("new.py", "added"))},
+    }
+    diffs["p1"], diffs["p2"] = diffs["r1"], diffs["r2"]
+    remote: dict[str, set[str]] = {
+        "refs/remotes/origin/parent": set(),
+        "refs/remotes/origin/other": set(),
+    }
+
+    def review_diffs(_base, head):
+        """A range's diff merges its commits' diffs; a commit returns its own."""
+        if head not in commits:
+            return diffs[head]
+        return {
+            path: edit for name in commits[head] for path, edit in diffs[name].items()
+        }
+
+    monkeypatch.setattr(module, "_review_diffs", review_diffs)
+    monkeypatch.setattr(
+        module, "_commits", lambda _b, head: commits[head], raising=False
+    )
+    monkeypatch.setattr(
+        module, "_contains", lambda ref, sha: sha in remote.get(ref, ())
+    )
+    return module, review, commits, diffs, remote
+
+
+def test_rebased_review_accepts_commits_after_the_reviewed_ones(stacked_review):
+    """A review-fix commit after the rebased reviewed commits needs no new review."""
+    module, review, commits, _, _ = stacked_review
+    commits["pushed"] = ["p1", "p2", "fix"]
+    assert module.refusal(review, "pushed", "new-base") is None
+
+
+def test_rebased_review_accepts_parent_commits_on_the_stacked_base(stacked_review):
+    """A rebased parent's own commits may sit between reviewed ones."""
+    module, review, commits, _, remote = stacked_review
+    commits["pushed"] = ["p1", "fix", "p2", "new"]
+    remote["refs/remotes/origin/parent"].add("fix")
+    assert (
+        module.refusal(
+            review, "pushed", "new-base", stacked="refs/remotes/origin/parent"
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize("where", ["unpushed", "other-branch", "no-stacked-base"])
+def test_rebased_review_refuses_new_code_before_a_reviewed_commit(
+    stacked_review, where
+):
+    """Only the stacked base's remote branch may hold an unmatched earlier commit."""
+    module, review, commits, _, remote = stacked_review
+    commits["pushed"] = ["p1", "fix", "p2"]
+    if where == "other-branch":
+        remote["refs/remotes/origin/other"].add("fix")
+    if where == "no-stacked-base":
+        remote["refs/remotes/origin/parent"].add("fix")
+    stacked = None if where == "no-stacked-base" else "refs/remotes/origin/parent"
+    assert module.refusal(review, "pushed", "new-base", stacked=stacked) is not None
+
+
+@pytest.mark.parametrize("change", ["missing", "changed"])
+def test_rebased_review_refuses_a_missing_or_changed_reviewed_commit(
+    stacked_review, change
+):
+    """Every reviewed commit must reappear with the same edits."""
+    module, review, commits, diffs, _ = stacked_review
+    if change == "missing":
+        commits["pushed"] = ["p1", "fix"]
+    else:
+        diffs["p2"] = {"check.py": ("M", "100644", "100644", b"other\n")}
+        commits["pushed"] = ["p1", "p2", "fix"]
+    assert module.refusal(review, "pushed", "new-base") is not None
+
+
+@pytest.mark.parametrize("scope", ["whole-diff", "commit-series"])
+def test_rebased_review_ignores_markdown(stacked_review, scope):
+    """Markdown needs no review, so a Markdown difference keeps the receipt valid."""
+    module, review, commits, diffs, _ = stacked_review
+    note = ("M", "100644", "100644", b"diff --git a/notes.md b/notes.md\n+merged\n")
+    if scope == "whole-diff":
+        diffs["p2"] = {**diffs["r2"], "notes.md": note}
+    else:
+        diffs["docs"] = {"notes.md": note}
+        commits["pushed"] = ["p1", "docs", "p2", "fix"]
+    assert module.refusal(review, "pushed", "new-base") is None
+
+
+@pytest.mark.parametrize("merge", [False, True], ids=["linear", "merge"])
+def test_rebased_review_refuses_a_merge_in_the_push(stacked_review, monkeypatch, merge):
+    """A merge commit has no single diff to compare, so its push needs review."""
+    module, review, commits, _, _ = stacked_review
+    commits["pushed"] = ["p1", "p2", "fix"]
+    monkeypatch.setattr(module, "_commits", module._git_commits)
+    pushed = "p1 b\nm p1 x\np2 m\nfix p2\n" if merge else "p1 b\np2 p1\nfix p2\n"
+    rows = {"reviewed": "r1 b\nr2 r1\n", "pushed": pushed}
+
+    def git(command, **kwargs):
+        """Answer rev-list --parents for the mocked ranges."""
+        head = command[-1].split("..")[1]
+        return subprocess.CompletedProcess(command, 0, stdout=rows[head])
+
+    monkeypatch.setattr(module.subprocess, "run", git)
+    assert (module.refusal(review, "pushed", "new-base") is None) is not merge
+
+
+@pytest.mark.parametrize(
+    ("config", "accepted"),
+    [
+        ({"branch.child.gh-merge-base": "parent"}, True),
+        (
+            {
+                "branch.child.remote": "origin",
+                "branch.child.merge": "refs/heads/parent",
+            },
+            True,
+        ),
+        (
+            {"branch.child.remote": "origin", "branch.child.merge": "refs/heads/child"},
+            False,
+        ),
+        (
+            {"branch.child.remote": "fork", "branch.child.merge": "refs/heads/parent"},
+            False,
+        ),
+        ({}, False),
+    ],
+    ids=["gh-merge-base", "upstream", "own-upstream", "other-remote", "none"],
+)
+def test_hook_finds_the_stacked_base_from_gh_merge_base_then_upstream(
+    stacked_review, monkeypatch, config, accepted
+):
+    """The stacked base comes from gh-merge-base, else from an upstream on another
+    branch."""
+    module, review, commits, _, remote = stacked_review
+    commits["pushed"] = ["p1", "fix", "p2"]
+    remote["refs/remotes/origin/parent"].add("fix")
+
+    def git(command, **kwargs):
+        """Answer git config --get from the mocked branch settings."""
+        return subprocess.CompletedProcess(
+            command, 0, stdout=config.get(command[-1], "")
+        )
+
+    monkeypatch.setattr(module.subprocess, "run", git)
+    monkeypatch.setenv("GE_REVIEW_LOCAL_REF", "refs/heads/child")
+    monkeypatch.setenv("GE_REVIEW_REMOTE", "origin")
+    status = module.main(["review_receipt.py", str(review), "pushed", "new-base"])
+    assert status == (0 if accepted else 1)
+
+
+@pytest.mark.parametrize("fix_first", [False, True], ids=["fix-after", "fix-before"])
+def test_older_hook_without_the_pushed_ref_accepts_only_a_later_fix(
+    stacked_review, monkeypatch, fix_first
+):
+    """With no stacked base, only commits after the last reviewed one go unreviewed."""
+    module, review, commits, _, remote = stacked_review
+    commits["pushed"] = ["p1", "fix", "p2"] if fix_first else ["p1", "p2", "fix"]
+    remote["refs/remotes/origin/parent"].add("fix")
+    monkeypatch.delenv("GE_REVIEW_LOCAL_REF", raising=False)
+    monkeypatch.delenv("GE_REVIEW_REMOTE", raising=False)
+    status = module.main(["review_receipt.py", str(review), "pushed", "new-base"])
+    assert status == (1 if fix_first else 0)

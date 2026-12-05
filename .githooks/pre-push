@@ -104,18 +104,19 @@ has_updates=false
 scope_known=false
 # A branch's first push carries its review receipt (CLAUDE.md Git rule 6).
 zero_sha=0000000000000000000000000000000000000000
-while read -r _local_ref local_sha remote_ref remote_sha; do
+while read -r local_ref local_sha remote_ref remote_sha; do
   case $remote_ref in refs/heads/*) ;; *) continue ;; esac
   [ "$remote_sha" = "$zero_sha" ] && [ "$local_sha" != "$zero_sha" ] || continue
   main_sha=$(git rev-parse --verify "refs/remotes/$remote_name/main" 2>/dev/null || true)
   base=$(git merge-base "$local_sha" "$main_sha" 2>/dev/null || true)
-  if ! GE_REVIEW_MAIN="$main_sha" \
+  # The pushed ref and remote let the checker find a stacked branch's base (STA-476).
+  if ! GE_REVIEW_MAIN="$main_sha" GE_REVIEW_LOCAL_REF="$local_ref" GE_REVIEW_REMOTE="$remote_name" \
     "$python" "$review_checker" .review "$local_sha" "$base" >/dev/null 2>&1; then
     if [ "$scope_known" = false ] && "$python" "$classifier" \
       --collect "$remote_name" "$updates_file" "$test_paths_file"; then
       scope_known=true
     fi
-    if ! GE_REVIEW_MAIN="$main_sha" \
+    if ! GE_REVIEW_MAIN="$main_sha" GE_REVIEW_LOCAL_REF="$local_ref" GE_REVIEW_REMOTE="$remote_name" \
       GE_REVIEW_MANIFEST="$test_paths_file" GE_REVIEW_CLASSIFIER="$classifier" \
       "$python" "$review_checker" .review "$local_sha" "$base"; then
       echo "pre-push: run the review command for your session in CLAUDE.md Git rule 6 once on this branch" >&2
