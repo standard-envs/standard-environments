@@ -1,0 +1,950 @@
+"""SE key and saved-key gateway sync rules, run against a mocked session and gateway."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
+from uuid import uuid4
+
+import pytest
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import (
+    GatewayKeyCredential,
+    GatewaySyncAsk,
+    SeKeyAccess,
+    UserCredential,
+)
+from ge_api.services import se_key_access
+from ge_api.services.worker_wakes import QUEUE_CHANNEL, WorkerWakes
+from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.saved_key_routes import (
+    saved_key_credential_name,
+    saved_key_providers,
+    se_key_bearer,
+)
+
+GATEWAY = "https://gateway.test"
+USER = "owner"
+PREFIX = "abc123"
+KEY = "ge-sk-abc123.secret"
+NOW = datetime(2026, 12, 4, tzinfo=UTC)
+
+type Events = list[tuple[Any, ...]]
+
+
+class _Lifecycle:
+    """A gateway that logs each call into a shared event list and fails on request."""
+
+    gateway_id = GATEWAY
+
+    def __init__(self, events: Events, ids: frozenset[str] | None = None) -> None:
+        """Share *events* with the session fake; no call fails and no hook runs."""
+        self.events = events
+        self.gateway_ids = frozenset({GATEWAY}) if ids is None else ids
+        self.failing: set[str] = set()
+        self.after: Callable[[], None] | None = None
+
+    async def _say(self, *call: Any) -> None:
+        """Log one call, run the hook, then fail the call if its name is failing."""
+        self.events.append(call)
+        if self.after is not None:
+            self.after()
+        if call[0] in self.failing:
+            raise RuntimeError(f"{call[0]} failed")
+
+    async def hold_saved_key(self, name: str, route: Any, api_key: Any) -> None:
+        """Log the value now held under *name*."""
+        await self._say("hold", name, api_key.get_secret_value())
+
+    async def retire_saved_key(self, name: str) -> None:
+        """Log that *name* was blanked."""
+        await self._say("retire", name)
+
+    async def set_record_switch(self, user_id: str, *, on: bool) -> None:
+        """Log the call-record switch as written."""
+        await self._say("switch", user_id, on)
+
+    async def mint_se_key(
+        self, *, prefix: str, bearer: str, user_id: str, days: int | None
+    ) -> None:
+        """Log the mint."""
+        await self._say("mint", prefix, bearer, user_id, days)
+
+    async def unblock_se_key(self, *, bearer: str) -> None:
+        """Log the unblock of the key minted with *bearer*."""
+        await self._say("unblock", bearer)
+
+    async def revoke_se_key(self, prefix: str, *, gateway_id: str) -> None:
+        """Log the revoke by alias and the gateway it went to."""
+        await self._say("revoke", prefix, gateway_id)
+
+
+def _lifecycle(events: Events, ids: frozenset[str] | None = None) -> Any:
+    """A `_Lifecycle` typed `Any`, since it stands in for the gateway protocol."""
+    return _Lifecycle(events, ids)
+
+
+def _session(events: Events, *scalars: Any, row: Any = None) -> Any:
+    """A mocked session: scripted `scalar` answers, one `get` row, writes logged."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.side_effect = list(scalars)
+    session.get.return_value = row
+    for name in ("commit", "rollback", "flush"):
+        getattr(session, name).side_effect = lambda name=name: events.append((name,))
+    return session
+
+
+def _sessions(session: Any) -> Any:
+    """A session factory over the one mocked session, as the worker's would be."""
+
+    @asynccontextmanager
+    async def factory() -> AsyncIterator[Any]:
+        """Yield the one session."""
+        yield session
+
+    return factory
+
+
+def _added(session: Any) -> list[Any]:
+    """The objects the code under test added to the session, in order."""
+    return [each.args[0] for each in session.add.call_args_list]
+
+
+def _names(events: Events) -> list[Any]:
+    """The first word of each logged event."""
+    return [event[0] for event in events]
+
+
+async def _grant(session: Any, lifecycle: Any, *, byok: bool = True) -> bool:
+    """Run `grant_se_key` for the test's key, with a 7-day expiry."""
+    return await se_key_access.grant_se_key(
+        session,
+        lifecycle,
+        prefix=PREFIX,
+        user_id=USER,
+        key=KEY,
+        expires_in_days=7,
+        byok_enabled=byok,
+    )
+
+
+def _access(**fields: Any) -> SeKeyAccess:
+    """The `se_key_access` row a grant commits before its mint."""
+    return SeKeyAccess(prefix=PREFIX, user_id=USER, gateway_id=GATEWAY, **fields)
+
+
+def _credential(**fields: Any) -> UserCredential:
+    """A transient saved API key as Settings stores it."""
+    return UserCredential(
+        **{
+            "credential_id": uuid4(),
+            "user_id": USER,
+            "provider": CredentialProvider.ANTHROPIC,
+            "kind": CredentialKind.API_KEY,
+            "label": "anthro",
+            "secret_ref": "ref-1",
+            "fingerprint": "fp-1",
+            "revoked_at": None,
+            **fields,
+        }
+    )
+
+
+def _held(credential: UserCredential, **fields: Any) -> GatewayKeyCredential:
+    """The row a first use writes: this gateway, no name recorded yet."""
+    return GatewayKeyCredential(
+        **{
+            "credential_id": credential.credential_id,
+            "gateway_id": GATEWAY,
+            "synced_fingerprint": credential.fingerprint,
+            "synced_name": None,
+            "registered_at": None,
+            "retired_at": None,
+            **fields,
+        }
+    )
+
+
+def _vault(events: Events, credential: Any, held: Any) -> Any:
+    """A session whose `get` answers by model: the credential, then its gateway row."""
+    session = _session(events)
+    session.get.side_effect = lambda model, *_a, **_k: {
+        UserCredential: credential,
+        GatewayKeyCredential: held,
+    }[model]
+    return session
+
+
+def _store() -> Any:
+    """A secret store holding one value."""
+    store = AsyncMock()
+    store.get.return_value = "s3cret"
+    return store
+
+
+def _sql(statement: Any, *, literal: bool = False) -> str:
+    """A statement as PostgreSQL text on one line."""
+    kwargs = {"literal_binds": True} if literal else {}
+    compiled = statement.compile(dialect=postgresql.dialect(), compile_kwargs=kwargs)
+    return " ".join(str(compiled).split())
+
+
+def test_a_pending_note_is_scrubbed_and_cut_at_300_characters(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A key-shaped string is scrubbed from the log and the cause is cut at 300."""
+    caplog.set_level(logging.WARNING, logger=se_key_access.logger.name)
+    secret = "sk-ant-api03-one-se-key-A9x_Kd3Qw8Ex2m"
+
+    se_key_access._log_pending("abc", RuntimeError(f"{secret} " + "x" * 500))
+
+    message = caplog.records[0].getMessage()
+    prefix = "gateway sync for abc still pending: "
+    assert message.startswith(prefix + "RuntimeError: ")
+    assert "sk-ant-api03" not in message
+    assert len(message) == len(prefix) + 300
+
+
+def test_a_working_key_needs_it_unrevoked_unexpired_and_its_owner_active() -> None:
+    """`se_key_works_expr` names each of the four conditions."""
+    sql = _sql(se_key_access.se_key_works_expr(NOW))
+
+    assert "api_keys.revoked_at IS NULL" in sql
+    assert "api_keys.expires_at IS NULL OR api_keys.expires_at >" in sql
+    assert "users.is_active IS true" in sql
+
+
+def test_a_key_reaches_models_only_once_minted_and_not_released() -> None:
+    """`se_key_reaches_models_expr` adds the mint and release columns, false on NULL."""
+    sql = _sql(se_key_access.se_key_reaches_models_expr(NOW))
+
+    assert "coalesce(" in sql
+    assert "se_key_access.minted_at IS NOT NULL" in sql
+    assert "se_key_access.released_at IS NULL" in sql
+    assert "api_keys.revoked_at IS NULL" in sql
+    assert sql.endswith(", false)")
+
+
+@pytest.mark.parametrize(("answer", "reaches"), [(True, True), (None, False)])
+async def test_se_key_reaches_models_reads_one_prefix(
+    answer: bool | None, reaches: bool
+) -> None:
+    """The answer is the predicate for exactly this prefix, with NULL read as false."""
+    session = _session([], answer)
+
+    assert await se_key_access.se_key_reaches_models(session, PREFIX) is reaches
+
+    assert "api_keys.prefix = 'abc123'" in _sql(
+        session.scalar.await_args.args[0], literal=True
+    )
+
+
+async def test_a_working_unreleased_key_is_kept() -> None:
+    """A stop that finds the key unreleased and still working changes nothing."""
+    events: Events = []
+    access = _access()
+    session = _session(events, True, row=access)
+
+    await se_key_access.stop_se_key(session, _lifecycle(events), PREFIX, GATEWAY)
+
+    assert events == []
+    assert access.released_at is None
+
+
+async def test_a_key_that_stopped_working_is_released_then_revoked_on_its_row() -> None:
+    """The release commits first; the revoke goes where the row says, not the ask."""
+    events: Events = []
+    access = SeKeyAccess(prefix=PREFIX, user_id=USER, gateway_id="https://row.test")
+    session = _session(events, None, row=access)
+    lifecycle = _lifecycle(events, frozenset({"https://row.test"}))
+
+    await se_key_access.stop_se_key(session, lifecycle, PREFIX, GATEWAY)
+
+    assert access.released_at is not None
+    assert events == [("commit",), ("revoke", PREFIX, "https://row.test")]
+
+
+async def test_a_released_key_is_revoked_again_even_while_it_works() -> None:
+    """A released key is revoked again on its ask, with no works check."""
+    events: Events = []
+    before = datetime(2020, 1, 1, tzinfo=UTC)
+    access = _access(released_at=before)
+    session = _session(events, row=access)
+
+    await se_key_access.stop_se_key(session, _lifecycle(events), PREFIX, GATEWAY)
+
+    session.scalar.assert_not_awaited()
+    assert access.released_at is not None and access.released_at > before
+    assert events == [("commit",), ("revoke", PREFIX, GATEWAY)]
+
+
+async def test_a_deleted_row_is_revoked_on_its_asks_gateway() -> None:
+    """With no row left, the ask's own gateway is revoked and nothing commits."""
+    events: Events = []
+    session = _session(events, row=None)
+
+    await se_key_access.stop_se_key(session, _lifecycle(events), PREFIX, GATEWAY)
+
+    assert events == [("revoke", PREFIX, GATEWAY)]
+
+
+@pytest.mark.parametrize("ask_gateway", [None, "https://retired.test"])
+async def test_a_gateway_with_no_client_here_is_never_revoked(
+    ask_gateway: str | None,
+) -> None:
+    """An ask for no gateway, or one dropped from the list, calls no revoke."""
+    events: Events = []
+    session = _session(events, row=None)
+
+    await se_key_access.stop_se_key(session, _lifecycle(events), PREFIX, ask_gateway)
+
+    assert events == []
+
+
+async def test_a_released_row_on_a_retired_gateway_is_committed_but_not_revoked() -> (
+    None
+):
+    """The row is still marked released when its gateway has no client here."""
+    events: Events = []
+    access = SeKeyAccess(prefix=PREFIX, user_id=USER, gateway_id="https://retired.test")
+    session = _session(events, None, row=access)
+
+    await se_key_access.stop_se_key(session, _lifecycle(events), PREFIX, GATEWAY)
+
+    assert events == [("commit",)]
+    assert access.released_at is not None
+
+
+@pytest.mark.parametrize("case", ["no gateway", "own keys off"])
+async def test_a_grant_that_cannot_mint_does_nothing(case: str) -> None:
+    """With no gateway or own-key routing off, no row is added and no call made."""
+    events: Events = []
+    session = _session(events)
+    lifecycle = None if case == "no gateway" else _lifecycle(events)
+
+    assert await _grant(session, lifecycle, byok=case != "own keys off") is False
+
+    session.add.assert_not_called()
+    assert events == []
+
+
+@pytest.mark.parametrize(("final", "reaches"), [(True, True), (None, False)])
+async def test_a_confirmed_key_is_unblocked_only_after_its_read_commits(
+    final: bool | None, reaches: bool
+) -> None:
+    """Commits come row, mint, read, unblock; the grant answers the last read."""
+    events: Events = []
+    access = _access()
+    session = _session(events, True, final, row=access)
+
+    assert await _grant(session, _lifecycle(events)) is reaches
+
+    bearer = se_key_bearer(KEY)
+    assert events == [
+        ("commit",),
+        ("mint", PREFIX, bearer, USER, 7),
+        ("commit",),
+        ("unblock", bearer),
+        ("flush",),
+        ("commit",),
+    ]
+    assert access.minted_at is not None
+    assert [type(each) for each in _added(session)] == [SeKeyAccess]
+
+
+async def test_a_failed_first_commit_mints_nothing() -> None:
+    """If the row cannot be written, nothing is minted and the key reaches no models."""
+    events: Events = []
+    session = _session(events)
+    session.commit.side_effect = RuntimeError("db down")
+
+    assert await _grant(session, _lifecycle(events)) is False
+
+    assert events == [("rollback",)]
+
+
+async def test_a_failed_mint_asks_a_stop_and_skips_the_unblock() -> None:
+    """A mint that may have landed asks one stop, and the key stays unconfirmed."""
+    events: Events = []
+    access = _access()
+    lifecycle = _lifecycle(events)
+    lifecycle.failing = {"mint"}
+    session = _session(events, True, None, row=access)
+
+    assert await _grant(session, lifecycle) is False
+
+    ask = _added(session)[-1]
+    assert (ask.kind, ask.subject, ask.gateway_id) == ("se_key", PREFIX, GATEWAY)
+    assert "unblock" not in _names(events)
+    assert access.minted_at is None
+
+
+@pytest.mark.parametrize("case", ["released", "deleted", "stopped working"])
+async def test_a_stop_during_the_mint_asks_another_and_leaves_the_key_unconfirmed(
+    case: str,
+) -> None:
+    """A release, deletion or lapse seen at the re-check asks a stop, not an unblock."""
+    events: Events = []
+    access = _access(released_at=NOW) if case == "released" else _access()
+    row = None if case == "deleted" else access
+    works = None if case == "stopped working" else True
+    session = _session(events, works, None, row=row)
+
+    assert await _grant(session, _lifecycle(events)) is False
+
+    ask = _added(session)[-1]
+    assert isinstance(ask, GatewaySyncAsk)
+    assert (ask.kind, ask.subject) == ("se_key", PREFIX)
+    assert "unblock" not in _names(events)
+    assert row is None or row.minted_at is None
+
+
+async def test_a_failed_unblock_revokes_the_key_and_stamps_nothing() -> None:
+    """A key whose unblock failed is revoked after the rollback and never confirmed."""
+    events: Events = []
+    access = _access()
+    lifecycle = _lifecycle(events)
+    lifecycle.failing = {"unblock"}
+    session = _session(events, True, row=access)
+
+    assert await _grant(session, lifecycle) is False
+
+    assert access.minted_at is None
+    assert events[-2:] == [("rollback",), ("revoke", PREFIX, GATEWAY)]
+
+
+async def test_a_failing_revoke_after_a_failed_unblock_is_swallowed() -> None:
+    """The grant still answers False when the fail-closed revoke fails as well."""
+    events: Events = []
+    lifecycle = _lifecycle(events)
+    lifecycle.failing = {"unblock", "revoke"}
+    session = _session(events, True, row=_access())
+
+    assert await _grant(session, lifecycle) is False
+
+    assert _names(events)[-1] == "revoke"
+
+
+async def test_a_live_key_commits_its_name_before_its_value_lands() -> None:
+    """The first hold commits the name, then reads the vault and holds the key."""
+    events: Events = []
+    credential = _credential()
+    held = _held(
+        credential,
+        synced_fingerprint="old",
+        gateway_id="https://other.test",
+        retired_at=NOW,
+    )
+    store = _store()
+
+    await se_key_access._apply(
+        _session(events), _lifecycle(events), store, credential, held, None
+    )
+
+    name = saved_key_credential_name(USER, "anthro")
+    assert events == [("commit",), ("hold", name, "s3cret")]
+    store.get.assert_awaited_once_with("ref-1")
+    assert held.synced_name == "anthro"
+    assert held.synced_fingerprint == "fp-1"
+    assert held.gateway_id == GATEWAY
+    assert held.registered_at is not None
+    assert held.retired_at is None
+
+
+async def test_the_first_registration_time_survives_later_writes() -> None:
+    """A later hold keeps `registered_at` and commits nothing if the name is synced."""
+    events: Events = []
+    credential = _credential()
+    registered = NOW - timedelta(days=3)
+    held = _held(credential, synced_name="anthro", registered_at=registered)
+
+    await se_key_access._apply(
+        _session(events), _lifecycle(events), _store(), credential, held, None
+    )
+
+    assert held.registered_at == registered
+    assert _names(events) == ["hold"]
+
+
+async def test_a_rename_blanks_the_names_it_may_sit_under_before_the_new_one() -> None:
+    """Old and last-round names are blanked in order, then the new name commits."""
+    events: Events = []
+    credential = _credential(label="new_name")
+    held = _held(credential, synced_name="old_name")
+
+    await se_key_access._apply(
+        _session(events), _lifecycle(events), _store(), credential, held, "mid_name"
+    )
+
+    def name(label: str) -> str:
+        """The credential name a label sits under."""
+        return saved_key_credential_name(USER, label)
+
+    assert events == [
+        ("retire", name("mid_name")),
+        ("retire", name("old_name")),
+        ("commit",),
+        ("hold", name("new_name"), "s3cret"),
+    ]
+    assert held.synced_name == "new_name"
+
+
+async def test_a_name_written_last_round_that_is_still_current_is_not_blanked() -> None:
+    """Blanking the name that is current would delete the value about to be held."""
+    events: Events = []
+    credential = _credential()
+    held = _held(credential, synced_name="anthro")
+
+    await se_key_access._apply(
+        _session(events), _lifecycle(events), _store(), credential, held, "anthro"
+    )
+
+    assert _names(events) == ["hold"]
+
+
+async def test_a_revoked_key_blanks_every_name_it_may_sit_under() -> None:
+    """A revoke blanks the current name too, since a later-saved key is held again."""
+    events: Events = []
+    credential = _credential(label="new_name", revoked_at=NOW)
+    held = _held(credential, synced_name="old_name")
+    store = _store()
+
+    await se_key_access._apply(
+        _session(events), _lifecycle(events), store, credential, held, "mid_name"
+    )
+
+    assert events == [
+        ("retire", saved_key_credential_name(USER, label))
+        for label in ("mid_name", "new_name", "old_name")
+    ]
+    store.get.assert_not_awaited()
+    assert held.retired_at is not None
+    assert held.synced_name == "old_name"
+
+
+async def test_a_key_with_no_gateway_route_is_blanked_like_a_revoked_one() -> None:
+    """A provider with no API-key row is never held, and its name is blanked."""
+    events: Events = []
+    unroutable = next(
+        each for each in CredentialProvider if each not in saved_key_providers()
+    )
+    credential = _credential(provider=unroutable)
+    held = _held(credential, synced_name="anthro")
+    store = _store()
+
+    await se_key_access._apply(
+        _session(events), _lifecycle(events), store, credential, held, None
+    )
+
+    assert events == [("retire", saved_key_credential_name(USER, "anthro"))]
+    store.get.assert_not_awaited()
+    assert held.retired_at is not None
+
+
+@pytest.mark.parametrize("retire_fails", [False, True])
+async def test_a_failed_hold_blanks_its_name_and_raises_the_hold_error(
+    retire_fails: bool,
+) -> None:
+    """A failed hold may still land, so its name is blanked whatever the blank does."""
+    events: Events = []
+    credential = _credential()
+    held = _held(credential, synced_name="anthro")
+    lifecycle = _lifecycle(events)
+    lifecycle.failing = {"hold", "retire"} if retire_fails else {"hold"}
+
+    with pytest.raises(RuntimeError, match="hold failed"):
+        await se_key_access._apply(
+            _session(events), lifecycle, _store(), credential, held, None
+        )
+
+    name = saved_key_credential_name(USER, "anthro")
+    assert events == [("hold", name, "s3cret"), ("retire", name)]
+    assert held.registered_at is None
+
+
+@pytest.mark.parametrize("case", ["no credential", "no row", "other gateway"])
+async def test_a_key_never_held_on_this_gateway_needs_nothing(case: str) -> None:
+    """With no row on this gateway the key never left the vault: nothing is written."""
+    events: Events = []
+    base = _credential()
+    credential = None if case == "no credential" else base
+    held = {"no row": None, "other gateway": _held(base, gateway_id="https://x.test")}
+    store = _store()
+
+    settled = await se_key_access.settle_saved_key(
+        _vault(events, credential, held.get(case, _held(base))),
+        _lifecycle(events),
+        store,
+        base.credential_id,
+        byok_enabled=True,
+    )
+
+    assert settled is True
+    assert events == []
+    store.get.assert_not_awaited()
+
+
+@pytest.mark.parametrize("revoked", [False, True])
+async def test_with_own_keys_off_only_a_revoke_reaches_the_gateway(
+    revoked: bool,
+) -> None:
+    """Own-key routing off holds back edits to a live key; a revoke still blanks it."""
+    events: Events = []
+    credential = _credential(revoked_at=NOW if revoked else None)
+    held = _held(credential, synced_name="anthro")
+
+    settled = await se_key_access.settle_saved_key(
+        _vault(events, credential, held),
+        _lifecycle(events),
+        _store(),
+        credential.credential_id,
+        byok_enabled=False,
+    )
+
+    assert settled is True
+    name = saved_key_credential_name(USER, "anthro")
+    assert events == ([("retire", name), ("commit",)] if revoked else [])
+
+
+async def test_an_unchanged_key_is_written_once_and_settles() -> None:
+    """The re-read finds the state it wrote, so the settle ends after one write."""
+    events: Events = []
+    credential = _credential()
+    held = _held(credential, synced_name="anthro")
+
+    settled = await se_key_access.settle_saved_key(
+        _vault(events, credential, held),
+        _lifecycle(events),
+        _store(),
+        credential.credential_id,
+        byok_enabled=True,
+    )
+
+    assert settled is True
+    assert _names(events) == ["hold", "commit"]
+
+
+async def test_a_key_that_keeps_moving_is_written_three_times_then_blanked() -> None:
+    """Edits landing on every round stop the settle after three writes, ending blank."""
+    events: Events = []
+    credential = _credential()
+    held = _held(credential, synced_name="anthro")
+    lifecycle = _lifecycle(events)
+    lifecycle.after = lambda: setattr(credential, "fingerprint", f"moved-{len(events)}")
+
+    settled = await se_key_access.settle_saved_key(
+        _vault(events, credential, held),
+        lifecycle,
+        _store(),
+        credential.credential_id,
+        byok_enabled=True,
+    )
+
+    assert settled is False
+    assert _names(events).count("hold") == 3
+    assert events[-1] == ("retire", saved_key_credential_name(USER, "anthro"))
+
+
+async def test_no_live_saved_key_ends_the_read_and_holds_nothing() -> None:
+    """With no key to hold, the read's transaction ends and the answer is False."""
+    events: Events = []
+    session = _session(events, None)
+
+    held = await se_key_access.hold_on_first_use(
+        session, _lifecycle(events), _store(), user_id=USER, name="anthro"
+    )
+
+    assert held is False
+    assert events == [("commit",)]
+    session.execute.assert_not_awaited()
+
+
+async def test_an_expired_saved_key_is_not_held() -> None:
+    """A key a run could not use is refused even when its row is live and unrevoked."""
+    events: Events = []
+    expired = _credential(expires_at=NOW - timedelta(days=1))
+    session = _session(events, expired)
+
+    held = await se_key_access.hold_on_first_use(
+        session, _lifecycle(events), _store(), user_id=USER, name="anthro"
+    )
+
+    assert held is False
+    session.execute.assert_not_awaited()
+
+
+async def test_the_saved_key_lookup_filters_owner_name_kind_and_revocation() -> None:
+    """The lookup names owner, label, API keys, unrevoked and a signed-in owner."""
+    session = _session([], None)
+
+    await se_key_access.hold_on_first_use(
+        session, _lifecycle([]), _store(), user_id=USER, name="anthro"
+    )
+
+    sql = _sql(session.scalar.await_args.args[0], literal=True)
+    assert "user_credentials.user_id = 'owner'" in sql
+    assert "user_credentials.label = 'anthro'" in sql
+    assert "user_credentials.revoked_at IS NULL" in sql
+    assert "user_credentials.kind = 'api_key'" in sql
+    assert "user_credentials.provider IN (" in sql
+    assert "users.is_active IS true" in sql
+
+
+async def test_a_live_saved_key_is_recorded_then_settled_with_own_keys_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The row upserts and commits first, so a later edit asks the worker too."""
+    events: Events = []
+    credential = _credential()
+    session = _session(events, credential)
+    session.execute.side_effect = lambda *_a, **_k: events.append(("execute",))
+    settle = AsyncMock(side_effect=lambda *_a, **_k: events.append(("settle",)))
+    monkeypatch.setattr(se_key_access, "settle_saved_key", settle)
+    lifecycle, store = _lifecycle(events), _store()
+
+    held = await se_key_access.hold_on_first_use(
+        session, lifecycle, store, user_id=USER, name="anthro"
+    )
+
+    assert held is True
+    assert events == [("execute",), ("commit",), ("settle",)]
+    settle.assert_awaited_once_with(
+        session, lifecycle, store, credential.credential_id, byok_enabled=True
+    )
+    insert = session.execute.await_args.args[0]
+    assert "ON CONFLICT (credential_id) DO UPDATE SET gateway_id" in _sql(insert)
+    assert {GATEWAY, "fp-1"} <= set(
+        insert.compile(dialect=postgresql.dialect()).params.values()
+    )
+
+
+@pytest.mark.parametrize(("stored", "on"), [(True, True), (None, False)])
+async def test_a_steady_record_switch_is_written_once(
+    stored: bool | None, on: bool
+) -> None:
+    """One write settles a steady switch, and a missing row reads as off."""
+    events: Events = []
+
+    await se_key_access.settle_record_switch(
+        _session(events, stored, stored), _lifecycle(events), USER
+    )
+
+    assert events == [("switch", USER, on), ("commit",)]
+
+
+async def test_a_record_switch_that_keeps_flipping_raises_after_three_writes() -> None:
+    """A switch that moves on every round raises, so its asks stay for the retry."""
+    events: Events = []
+
+    with pytest.raises(RuntimeError, match="kept changing"):
+        await se_key_access.settle_record_switch(
+            _session(events, True, False, True), _lifecycle(events), USER
+        )
+
+    assert _names(events).count("switch") == 3
+
+
+def _drain_session(rows: list[tuple[Any, ...]], deletes: int) -> Any:
+    """A session whose first `execute` lists the asked rows and the rest are deletes."""
+    session = AsyncMock(spec=AsyncSession)
+    listing = MagicMock()
+    listing.all.return_value = rows
+    session.execute.side_effect = [listing, *(MagicMock() for _ in range(deletes))]
+    return session
+
+
+def _deleted_ids(session: Any) -> list[list[int]]:
+    """The ask ids each delete statement removed, in order."""
+    deleted = []
+    for each in session.execute.await_args_list[1:]:
+        compiled = each.args[0].compile(dialect=postgresql.dialect())
+        assert str(compiled).startswith("DELETE FROM gateway_sync_asks")
+        deleted.append(next(v for v in compiled.params.values() if isinstance(v, list)))
+    return deleted
+
+
+async def test_nothing_asked_settles_nothing() -> None:
+    """An empty queue answers (False, False) after one read."""
+    session = _drain_session([], 0)
+
+    result = await se_key_access.drain_sync_asks(
+        _sessions(session), _lifecycle([]), _store(), byok_enabled=True
+    )
+
+    assert result == (False, False)
+    assert session.execute.await_count == 1
+
+
+async def test_each_ask_goes_to_its_settler_and_its_rows_are_deleted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each kind reaches its own settler with its subject, then its asks are deleted."""
+    credential_id = uuid4()
+    rows = [
+        ("saved_key", str(credential_id), GATEWAY, [1, 2]),
+        ("record_switch", USER, GATEWAY, [3]),
+        ("se_key", PREFIX, "https://se.test", [4]),
+    ]
+    saved, switch, stop = AsyncMock(), AsyncMock(), AsyncMock()
+    monkeypatch.setattr(se_key_access, "settle_saved_key", saved)
+    monkeypatch.setattr(se_key_access, "settle_record_switch", switch)
+    monkeypatch.setattr(se_key_access, "stop_se_key", stop)
+    session, lifecycle, store = _drain_session(rows, 3), _lifecycle([]), _store()
+
+    result = await se_key_access.drain_sync_asks(
+        _sessions(session), lifecycle, store, byok_enabled=False
+    )
+
+    assert result == (True, False)
+    saved.assert_awaited_once_with(
+        session, lifecycle, store, credential_id, byok_enabled=False
+    )
+    switch.assert_awaited_once_with(session, lifecycle, USER)
+    stop.assert_awaited_once_with(session, lifecycle, PREFIX, "https://se.test")
+    assert _deleted_ids(session) == [[1, 2], [3], [4]]
+    assert session.commit.await_count == 3
+
+
+async def test_a_failing_subject_keeps_its_asks_and_the_rest_still_settle(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """One subject failing is logged and flagged, and its asks stay for the retry."""
+    caplog.set_level(logging.WARNING, logger=se_key_access.logger.name)
+    subject = str(uuid4())
+    rows = [
+        ("saved_key", subject, GATEWAY, [1]),
+        ("record_switch", USER, GATEWAY, [2]),
+    ]
+    switch = AsyncMock()
+    monkeypatch.setattr(
+        se_key_access, "settle_saved_key", AsyncMock(side_effect=RuntimeError("down"))
+    )
+    monkeypatch.setattr(se_key_access, "settle_record_switch", switch)
+    session = _drain_session(rows, 1)
+
+    result = await se_key_access.drain_sync_asks(
+        _sessions(session), _lifecycle([]), _store(), byok_enabled=True
+    )
+
+    assert result == (True, True)
+    switch.assert_awaited_once()
+    assert _deleted_ids(session) == [[2]]
+    assert f"gateway sync for saved_key {subject} still pending" in caplog.text
+
+
+@pytest.mark.parametrize("waiting", [False, True])
+async def test_the_reconcile_notice_is_sent_only_while_an_ask_waits(
+    waiting: bool,
+) -> None:
+    """Either queue table with a row sends the reconcile notice; none sends nothing."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = waiting
+
+    sent = await se_key_access.wake_for_waiting_syncs(_sessions(session))
+
+    assert sent is waiting
+    checked = _sql(session.scalar.await_args.args[0])
+    assert "gateway_sync_asks" in checked and "gateway_call_work" in checked
+    if not waiting:
+        session.execute.assert_not_awaited()
+        return
+    notice = _sql(session.execute.await_args.args[0], literal=True)
+    assert f"pg_notify('{QUEUE_CHANNEL}', 'queue:gateway-sync-reconcile')" in notice
+
+
+def _wakes(monkeypatch: pytest.MonkeyPatch, *, listening: bool) -> None:
+    """Install a wake registry that reports its listener up or down."""
+    wakes = WorkerWakes()
+    if listening:
+        wakes.resync()
+    monkeypatch.setattr(se_key_access, "worker_wakes", wakes)
+
+
+async def _run_loop(
+    monkeypatch: pytest.MonkeyPatch, drain: Any, *, stop_after: int
+) -> tuple[list[Any], list[int]]:
+    """Run the loop to its *stop_after*th wait; return each wait and pass count."""
+    stop = asyncio.Event()
+    waits: list[Any] = []
+    passes: list[int] = []
+
+    async def counted(*args: Any, **kwargs: Any) -> Any:
+        """Count the pass, then answer as the scripted drain does."""
+        passes.append(1)
+        return await drain(*args, **kwargs)
+
+    async def wait(_changed: Any, _stop: Any, delay: float | None) -> None:
+        """Record the delay and the passes so far instead of sleeping."""
+        waits.append((delay, len(passes)))
+        if len(waits) == stop_after:
+            stop.set()
+
+    monkeypatch.setattr(se_key_access, "drain_sync_asks", counted)
+    monkeypatch.setattr(se_key_access, "wait_for_change", wait)
+    unused: Any = object()
+    await asyncio.wait_for(
+        se_key_access.run_gateway_sync(unused, unused, unused, stop, byok_enabled=True),
+        2,
+    )
+    return [w[0] for w in waits], [w[1] for w in waits]
+
+
+async def test_a_pass_that_worked_starts_the_next_without_waiting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Work and no failure run the next pass at once; the first wait is after two."""
+    _wakes(monkeypatch, listening=True)
+    drain = AsyncMock(side_effect=[(True, False), (False, False)])
+
+    delays, passes = await _run_loop(monkeypatch, drain, stop_after=1)
+
+    assert (delays, passes) == ([None], [2])
+
+
+# Review note (STA-274-C), finding shown invalid: the sibling test in
+# test_se_key_access.py returns a failed outcome and never raises, so it never reaches
+# the `except Exception` branch (the log line and the doubled delay) pinned here.
+async def test_a_pass_that_raises_is_logged_and_backs_off_by_doubling(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A database error in the pass is logged and waited out with the doubled delay."""
+    caplog.set_level(logging.WARNING, logger=se_key_access.logger.name)
+    _wakes(monkeypatch, listening=True)
+    drain = AsyncMock(side_effect=RuntimeError("db down"))
+
+    delays, _ = await _run_loop(monkeypatch, drain, stop_after=3)
+
+    assert delays == [1.0, 2.0, 4.0]
+    assert "gateway sync for the queue still pending" in caplog.text
+
+
+async def test_a_clean_pass_resets_the_failure_backoff(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After a pass that succeeds, the next failure waits the first delay again."""
+    _wakes(monkeypatch, listening=True)
+    drain = AsyncMock(side_effect=[(False, True), (False, False), (False, True)])
+
+    delays, _ = await _run_loop(monkeypatch, drain, stop_after=3)
+
+    assert delays == [1.0, None, 1.0]
+
+
+async def test_without_a_listener_the_loop_runs_no_pass(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With the wake listener down the loop waits for a notice and drains nothing."""
+    _wakes(monkeypatch, listening=False)
+    drain = AsyncMock()
+
+    delays, passes = await _run_loop(monkeypatch, drain, stop_after=1)
+
+    assert (delays, passes) == ([None], [0])
+    drain.assert_not_awaited()
