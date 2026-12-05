@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
+import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_plugin_run_activities import LeakedJobs
 
 from ge_api.db.tables import ComputeUsageAttempt, ComputeUsageClose, JobSubmission
+from ge_core.adapters.cloud_run_jobs import JobShape
 from ge_core.gcp_batch.testing import Harness
 from ge_core.lanes import METERED_LANES
 from ge_core.ports.runner import (
@@ -17,9 +22,11 @@ from ge_core.ports.runner import (
     RunnerLaunchMetering,
     RunStatus,
 )
+from ge_worker import metering
 from ge_worker.metering import (
     JobUsageMeter,
     close_cloud_run,
+    cloud_run_recorder,
 )
 
 NOW = datetime(2026, 9, 14, 12, tzinfo=UTC)
@@ -129,3 +136,79 @@ async def _graded(session, job, phase: str, attempt: int, **used) -> None:
             usage={**USED, "oom_kills": 0, **used},
         )
     )
+
+
+@pytest.mark.parametrize(
+    ("shape", "key"),
+    [
+        (JobShape("ge-plugin-run", "us-east1", None, None), "trace_conversion:g1"),
+        (
+            JobShape("ge-plugin-batch-0a6c", "us-east1", None, None, lane="gcpbatch"),
+            "ge-plugin-batch-0a6c",
+        ),
+    ],
+    ids=["cloud-run", "batch"],
+)
+async def test_the_recorder_answers_the_key_it_filed_the_attempt_under(shape, key):
+    """STA-456: the launch marks its execution with this key, so it must be the one the
+    attempt was written under on either lane."""
+    session = AsyncMock()
+
+    @asynccontextmanager
+    async def sessions():
+        """The mocked session the recorder commits on."""
+        yield session
+
+    record = cloud_run_recorder(
+        sessions,  # type: ignore[arg-type]
+        attempt_key="trace_conversion:g1",
+        user_id="u1",
+        feature="trace_conversion",
+        subject_kind="trace_group",
+        subject_id="g1",
+    )
+    with patch("ge_worker.metering.record_launch", new=AsyncMock()) as written:
+        assert await record(shape) == key
+    assert written.await_args.args[1].attempt_key == key
+
+
+async def test_launched_execution_asks_open_attempts_newest_first():
+    """STA-456: only the subject's attempts with no close are asked, newest first, and
+    the first execution a lane finds is the one recovered."""
+    newer = ComputeUsageAttempt(attempt_key="plugin_run:a1", started_at=NOW)
+    older = ComputeUsageAttempt(
+        attempt_key="ge-plugin-batch-0a6c", started_at=NOW - timedelta(minutes=5)
+    )
+    session = AsyncMock()
+    session.scalars.return_value = MagicMock(all=MagicMock(return_value=[newer, older]))
+
+    @asynccontextmanager
+    async def sessions():
+        """The mocked session holding the two open attempts."""
+        yield session
+
+    name = "projects/p/locations/us-east1/jobs/ge-plugin-batch-0a6c"
+    jobs = LeakedJobs("ge-plugin-batch-0a6c", name)
+
+    found = await metering.launched_execution(
+        sessions,  # type: ignore[arg-type]
+        jobs,
+        subject_kind="analysis",
+        subject_id="a1",
+    )
+
+    assert found == name
+    assert jobs.asked == [
+        ("plugin_run:a1", newer.started_at),
+        (older.attempt_key, older.started_at),
+    ]
+    sql = " ".join(
+        str(
+            session.scalars.await_args.args[0].compile(
+                compile_kwargs={"literal_binds": True}
+            )
+        ).split()
+    )
+    assert "compute_usage_closes" in sql
+    assert "subject_kind = 'analysis'" in sql and "subject_id = 'a1'" in sql
+    assert sql.endswith("ORDER BY compute_usage_attempts.started_at DESC")

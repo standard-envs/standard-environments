@@ -1,21 +1,28 @@
 """Conversation generations are isolated from other workers and container leases."""
 
 import asyncio
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
-from uuid import uuid4
+from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+from test_plugin_run_activities import LeakedJobs
 from test_plugin_run_activities import store as store
 
 from ge_api.db.tables import (
+    ComputeUsageAttempt,
     User,
     UserCredential,
 )
+from ge_api.db.tables.task_qa import TaskQaSession
 from ge_worker.activities import JOBS, PLUGIN_RUNS, TASK_QA, JobActivities
+from ge_worker.metering import task_qa_attempt_key
+from ge_worker.task_qa import TaskQaActivities
 
 EXECUTION = (
     "projects/general-envs-poc-20260824/locations/us-east1/jobs/ge-plugin-run"
@@ -124,6 +131,51 @@ async def test_a_generation_finished_before_the_release_step_skips_it(monkeypatc
         ("task_qa_launch",),
         ("task_qa_finish",),
     ]
+
+
+async def test_finish_without_a_handle_stops_the_launch_its_generation_marks() -> None:
+    """STA-456: a worker that died after `:run` left no handle on the session; finish
+    finds the execution by its generation's open attempt, stops it, and closes it."""
+    session_id, started = "00000000-0000-0000-0000-0000000004a7", datetime.now(UTC)
+    key = task_qa_attempt_key(session_id, 2)
+    attempt = ComputeUsageAttempt(
+        attempt_key=key,
+        subject_kind="task_qa_session",
+        subject_id=session_id,
+        started_at=started,
+    )
+    row = TaskQaSession(
+        session_id=UUID(session_id),
+        deployment="qa-test",
+        generation=2,
+        execution=None,
+        status="starting",
+    )
+    jobs = LeakedJobs(key, EXECUTION)
+    db = AsyncMock(spec=AsyncSession)
+
+    @asynccontextmanager
+    async def sessions():  # noqa: ANN202
+        """The mocked session holding the generation's row."""
+        yield db
+
+    db.begin = MagicMock(side_effect=lambda: sessions())
+    db.get.return_value = row
+    db.scalars.return_value = MagicMock(all=MagicMock(return_value=[attempt]))
+    deps = SimpleNamespace(sessions=sessions, jobs=jobs, secrets=AsyncMock())
+    activities = TaskQaActivities(deps, AsyncMock(), "q", "qa-test", "", sessions)  # type: ignore[arg-type]
+    with (
+        patch.object(TaskQaActivities, "publish_rotation", AsyncMock()),
+        patch.object(TaskQaActivities, "_fail", AsyncMock()),
+        patch.object(TaskQaActivities, "_release_gateway", AsyncMock()),
+        patch("ge_worker.task_qa.close_cloud_run", new=AsyncMock()) as close,
+    ):
+        await activities.finish(session_id, 2, "", "launch lost")
+
+    assert jobs.cancelled == [EXECUTION]
+    close.assert_awaited_once()
+    assert close.await_args.args[2:] == (key, EXECUTION)
+    assert jobs.asked == [(key, started)]
 
 
 class _FakeQa:
