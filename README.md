@@ -242,7 +242,7 @@ Tests need no database: STA-107 removed the test-database fixtures.
 | `make test-web` | Vitest |
 | `make lint` | ruff, mypy, `tsc` and eslint |
 | `make contracts` | Dependency policy, OKF validate, impact and freshness, lockfiles, OpenAPI drift, the single Alembic head, and the LiteLLM Terraform tests |
-| `make test-docker`, `test-apex`, `test-gcs`, `test-okf-live` | Opt-in suites that need Docker, datasets, GCS or live services |
+| `make test-docker`, `test-apex`, `test-okf-live` | Opt-in suites that need Docker, datasets or live services |
 
 ### The pre-push gate
 

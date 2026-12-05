@@ -816,7 +816,7 @@ def test_the_full_suite_runs_on_the_bounded_runner_under_the_lock() -> None:
 
 
 #: Targets that select one live marker and never run in CI or the gate.
-LIVE_TARGETS = frozenset({"test-okf-live", "test-docker", "test-apex", "test-gcs"})
+LIVE_TARGETS = frozenset({"test-okf-live", "test-docker", "test-apex"})
 
 
 def test_no_ordinary_test_target_calls_bare_pytest() -> None:
