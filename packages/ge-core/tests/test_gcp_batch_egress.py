@@ -26,6 +26,18 @@ def _copied_context_files() -> set[str]:
     return sources
 
 
+def test_the_egress_sidecar_pins_its_direct_apt_packages() -> None:
+    """A release rebuild must not float ca-certificates, curl or nftables."""
+    text = _DOCKERFILE.read_text()
+    for package, version in (
+        ("ca-certificates", "CA_CERTIFICATES_VERSION"),
+        ("curl", "CURL_VERSION"),
+        ("nftables", "NFTABLES_VERSION"),
+    ):
+        assert f'{package}="${{{version}}}"' in text
+        assert f"ARG {version}=" in text
+
+
 def test_the_context_carries_the_files_our_image_copies() -> None:
     context = sidecar_context_path()
     copied = _copied_context_files()
