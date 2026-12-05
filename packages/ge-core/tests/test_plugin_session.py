@@ -16,28 +16,19 @@ from ge_core.plugin_exec import CredentialKind
 from ge_core.run_plugins import plugin, plugins_root
 
 
-def default_plugin_version() -> str:
-    """The checkout's own default plugin version, read once before a test
-    points `GE_PLUGINS_ROOT` at a folder without that plugin."""
+def order(**changes):
+    """A bounded local session order with no real credential or provider call, at the
+    version its plugin has in the root `run_session` reads when the order is made."""
     root = plugins_root()
     assert root is not None
-    return plugin(runtime.DEFAULT_PLUGIN, root).version
-
-
-# Read at import, not in order(): the chat test points GE_PLUGINS_ROOT at a chat-only
-# folder before calling order(). Wherever this read fails, run_session's own lookup
-# fails too, and the chat test's 0.0.1 order still pins the version-mismatch refusal.
-DEFAULT_PLUGIN_VERSION = default_plugin_version()
-
-
-def order(**changes):
-    """A bounded local session order with no real credential or provider call."""
     return runtime.SessionOrder(
         session_id=uuid4(),
         generation=1,
         api_url="https://api.invalid",
         model="fixture",
-        plugin_version=DEFAULT_PLUGIN_VERSION,
+        plugin_version=plugin(
+            changes.get("plugin", runtime.DEFAULT_PLUGIN), root
+        ).version,
         credential=CredentialKind.SIGNIN,
         secret_version="fixture",
         cas_bucket="fixture",
