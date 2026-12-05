@@ -1,10 +1,17 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { AnalyzeIssues } from "@/components/analyze-issues";
 import { useLeaderboardComparison } from "@/components/leaderboard-group-bar";
 import { ModelGroupsLeaderboard } from "@/components/leaderboard-model-groups";
+import {
+  ID as MODEL_BENCHMARK_ID,
+  SETUP as MODEL_SETUP_ID,
+  page as modelGroupPageFixture,
+  saved as savedModelGroup,
+  settings as modelGroupSettingsFixture,
+} from "@/components/leaderboard-model-groups.test-support";
 import standardPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import standardGroups from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
@@ -12,6 +19,7 @@ import * as datasetApi from "@/data/dataset-client";
 import { IdentityProvider } from "@/lib/identity";
 import { LiveEventsProvider } from "@/lib/live-events";
 import { installFakeEventSource } from "@/lib/live-events.test-support";
+import { maskedPageReadResult } from "@/lib/zero-leaderboard-page";
 import { pageReplica, pageRow } from "@/lib/zero-leaderboard-page.test-support";
 import {
   getQueryRefusalTimestamp,
@@ -507,22 +515,14 @@ it("keeps refusal tracking attached across unmount/remount, preserves GC'd refus
   client.removeQueries({ queryKey: refusedKey, exact: true });
   expect(getQueryRefusalTimestamp(client, refusedKey)).toBe(now);
 
-  // ModelGroupsLeaderboard: summary 200 -> 403 -> 503 must keep scope unavailable and hide stale summary.
+  // ModelGroupsLeaderboard: summary 200 -> 403 -> 503 must render first, then hide stale summary without claiming empty setup.
   installFakeEventSource();
   let modelSummaryCalls = 0;
-  const modelSummary = {
-    settings_id: "ms-1",
-    version: "v1",
-    task_ids: [],
-    groups: [{ group_id: "mg-1", name: "MG 1", model: "m1", harness: "h1", effort: null, provider: null, harness_version: null }],
-    archived: false,
-    editable: false,
-    unavailable: false,
-    task_count: 1,
-  };
+  const modelSummary = modelGroupSettingsFixture();
+  const modelPage = modelGroupPageFixture();
   vi.stubGlobal(
     "fetch",
-    vi.fn(/** Serve model-group summary 200 -> 403 -> 503 and opening setup empty. */ async (input: RequestInfo | URL) => {
+    vi.fn(/** Serve production-shaped model-group opening, page, and summary 200 -> 403 -> 503. */ async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes("/leaderboard/model-groups/summary")) {
         modelSummaryCalls += 1;
@@ -531,9 +531,9 @@ it("keeps refusal tracking attached across unmount/remount, preserves GC'd refus
         return jsonResponse({ detail: "Unavailable" }, 503);
       }
       if (url.includes("/leaderboard/model-groups/default")) {
-        return jsonResponse({ audience: "custom", settings_ids: { custom: "ms-1", public: null, private: null } }, 200);
+        return jsonResponse({ audience: "custom", settings_ids: { custom: MODEL_SETUP_ID, public: null } }, 200);
       }
-      return jsonResponse({ items: [], total: 0, limit: 50, offset: 0, building: false, scores_updating: false, scores_stale: false, incomplete: [] }, 200);
+      return jsonResponse(modelPage, 200);
     }),
   );
 
@@ -541,18 +541,139 @@ it("keeps refusal tracking attached across unmount/remount, preserves GC'd refus
     <QueryClientProvider client={client}>
       <IdentityProvider initialIdentity={IDENTITY}>
         <LiveEventsProvider>
-          <ModelGroupsLeaderboard benchmarkId={BENCHMARK_ID} devUserId={VIEWER} ownerKind="custom" />
+          <ModelGroupsLeaderboard benchmarkId={MODEL_BENCHMARK_ID} devUserId={VIEWER} ownerKind="custom" />
         </LiveEventsProvider>
       </IdentityProvider>
     </QueryClientProvider>,
   );
-  await waitFor(/** Confirm initial model-group summary loaded. */ () => expect(modelSummaryCalls).toBe(1));
-  await act(/** Refetch model-group summary with 403 then 503. */ async () => {
+  // Prove the schema-valid fixture actually rendered before triggering the refusal transition.
+  expect(await screen.findByText(savedModelGroup.name)).toBeInTheDocument();
+  expect(modelSummaryCalls).toBe(1);
+
+  await act(/** Refetch model-group summary with 403. */ async () => {
     await client.refetchQueries({ predicate: /** Match model-group summary query. */ (q) => q.queryKey.at(-1) === "summary" });
+  });
+  await waitFor(/** Confirm 403 hides the group and shows settings error instead of empty-setup text. */ () => {
+    expect(modelSummaryCalls).toBe(2);
+    expect(screen.queryByText(savedModelGroup.name)).toBeNull();
+    expect(screen.queryByText("No model groups yet.")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent(/Could not load model group settings/);
+  });
+
+  await act(/** Follow 403 with a transient 503 retry. */ async () => {
     await client.refetchQueries({ predicate: /** Match model-group summary query for 503 retry. */ (q) => q.queryKey.at(-1) === "summary" });
   });
-  await waitFor(/** Confirm 403->503 keeps model-groups scope unavailable. */ () => {
+  await waitFor(/** Confirm 403->503 keeps model-groups scope unavailable and still hides empty-setup text. */ () => {
     expect(modelSummaryCalls).toBe(3);
-    expect(screen.queryByText("MG 1")).toBeNull();
+    expect(screen.queryByText(savedModelGroup.name)).toBeNull();
+    expect(screen.queryByText("No model groups yet.")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent(/Could not load model group settings/);
   });
+});
+
+it("isolates retained refusals by authorization boundary and preserves them across pending re-creation", /** Distinct groups, model-group summaries, and recreated pending queries must not clear a retained Standard page refusal. */ async () => {
+  let now = 1_700_000_000_000;
+  vi.spyOn(Date, "now").mockImplementation(/** Advance client clock deterministically. */ () => now);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  const stop = observeQueryCacheRefusals(client);
+  try {
+    const keyGroupA = [
+      "custom-benchmarks",
+      VIEWER,
+      BENCHMARK_ID,
+      "leaderboard",
+      { groupId: "group-a", partitionId: null, revision: null, offset: 0, sort: "", freshAfter: 0 },
+    ] as const;
+    const keyGroupAOffset50 = [
+      "custom-benchmarks",
+      VIEWER,
+      BENCHMARK_ID,
+      "leaderboard",
+      { groupId: "group-a", partitionId: null, revision: null, offset: 50, sort: "", freshAfter: 0 },
+    ] as const;
+    const keyGroupB = [
+      "custom-benchmarks",
+      VIEWER,
+      BENCHMARK_ID,
+      "leaderboard",
+      { groupId: "group-b", partitionId: null, revision: null, offset: 0, sort: "", freshAfter: 0 },
+    ] as const;
+    const keyModelSummary = [
+      "custom-benchmarks",
+      VIEWER,
+      BENCHMARK_ID,
+      "leaderboard",
+      "model-groups",
+      "custom",
+      "summary",
+    ] as const;
+
+    // Group A is refused with 404 at T0 and GC'd/removed.
+    const refusedAtA = now;
+    await expect(
+      client.fetchQuery({
+        queryKey: keyGroupA,
+        queryFn: /** Refuse group A with 404. */ async () => {
+          throw new CustomBenchmarkRequestError("Not Found", 404);
+        },
+      }),
+    ).rejects.toThrow("Not Found");
+    client.removeQueries({ queryKey: keyGroupA, exact: true });
+
+    // Group B is refused with 403 at T1 and GC'd/removed — must NOT overwrite group A's retained refusal.
+    now += 1_000;
+    const refusedAtB = now;
+    await expect(
+      client.fetchQuery({
+        queryKey: keyGroupB,
+        queryFn: /** Refuse group B with 403. */ async () => {
+          throw new CustomBenchmarkRequestError("Forbidden", 403);
+        },
+      }),
+    ).rejects.toThrow("Forbidden");
+    client.removeQueries({ queryKey: keyGroupB, exact: true });
+
+    expect(getQueryRefusalTimestamp(client, keyGroupA)).toBe(refusedAtA);
+    expect(getQueryRefusalTimestamp(client, keyGroupB)).toBe(refusedAtB);
+
+    // A 200 on /model-groups/summary (with unavailable: true) must NOT clear Standard group A or B refusals.
+    now += 1_000;
+    await client.fetchQuery({
+      queryKey: keyModelSummary,
+      queryFn: /** Return 200 model-group summary marking task scope unavailable. */ async () =>
+        modelGroupSettingsFixture({ unavailable: true }),
+    });
+    expect(getQueryRefusalTimestamp(client, keyGroupA)).toBe(refusedAtA);
+    expect(getQueryRefusalTimestamp(client, keyGroupB)).toBe(refusedAtB);
+
+    // Recreating group A's query as pending before its fetch settles must STILL preserve its refusal timestamp
+    // and suppress a lagging Zero row received before refusedAtA.
+    client.getQueryCache().build(client, { queryKey: keyGroupA });
+    expect(getQueryRefusalTimestamp(client, keyGroupA)).toBe(refusedAtA);
+    const pendingRest = new QueryObserver<{ items: { id: string }[] } | undefined, Error>(client, {
+      queryKey: keyGroupA,
+      enabled: false,
+    }).getCurrentResult();
+    const laggingLive = {
+      page: { items: [{ id: "stale-zero-row" }] },
+      row: { pageId: "p-a" },
+      updatedAt: refusedAtA - 500,
+      receivedAt: refusedAtA - 500,
+      freshAfter: 0,
+      fallbackReady: true,
+    };
+    const maskedPending = maskedPageReadResult(client, keyGroupA, pendingRest, laggingLive);
+    expect(maskedPending.data).toBeUndefined();
+
+    // Completing an authorized fetch for group A (even at offset 50) clears group A while keeping group B refused.
+    now += 1_000;
+    await client.fetchQuery({
+      queryKey: keyGroupAOffset50,
+      queryFn: /** Authorize group A page at offset 50. */ async () => ({ items: [] }),
+    });
+    expect(getQueryRefusalTimestamp(client, keyGroupA)).toBeUndefined();
+    expect(getQueryRefusalTimestamp(client, keyGroupB)).toBe(refusedAtB);
+  } finally {
+    stop();
+  }
 });

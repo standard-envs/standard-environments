@@ -163,7 +163,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   // The summary names a first save the opening read predates; undefined is not known yet, null is no setup.
   let settingsId: string | null | undefined;
   if (summaryRefused) {
-    settingsId = null;
+    settingsId = undefined;
   } else if (maskedSummary.data) {
     settingsId = maskedSummary.data.settings_id ?? null;
   } else if (openingSetups.data) {
