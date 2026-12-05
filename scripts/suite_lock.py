@@ -468,13 +468,15 @@ def acquire_slots(count: int, *, up_to: int = 0) -> HeldSlots:
                             wake,
                             legacy,
                         )
-                    for index in got:
-                        fcntl.flock(slot_fds[index], fcntl.LOCK_UN)
                     busy = [fd for index, fd in enumerate(slot_fds) if index not in got]
                     live = [pid for pid in _holder_pids(busy) if _alive(pid)]
                     # A live pid can be recycled, so every busy slot gets a helper.
                     # That helper is another process, so its exit cannot drop our lock.
                     _reap(waiters, set(busy))
+                    # A helper shares its slot's lock, so the helpers on slots we took
+                    # are stopped above before those slots go back, or one relocks them.
+                    for index in got:
+                        fcntl.flock(slot_fds[index], fcntl.LOCK_UN)
                     for fd in busy:
                         if fd not in waiters:
                             waiters[fd] = _lock_waiter(fd)

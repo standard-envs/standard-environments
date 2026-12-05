@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-412-slot-reap"
+  at: "2026-12-05T04:49:00.839633Z"
+  kind: reread
+  status: pass
+  method: "Reread the slot-lock paragraphs (lines 520-560: lane slots, the queue and the lock helper's pipe) against acquire_slots, _lock_waiter, _reap and _helper_exit_fd in scripts/suite_lock.py; added the unlock-after-reap sentence the diff makes true. Did not reread the review-receipt, classifier or coverage sections of the note."
+  details: "States that a scan stops the helpers on slots it took before unlocking them (STA-412)."

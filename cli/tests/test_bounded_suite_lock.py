@@ -384,6 +384,91 @@ def test_a_one_slot_run_is_not_left_asleep_by_a_two_slot_run(
             slots.close()
 
 
+class _StopScan(Exception):
+    """Ends a scan once the test has looked at the slot."""
+
+
+def test_a_scan_stops_a_slot_helper_before_it_unlocks_that_slot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A late helper must not relock a slot the scan took and gave back (STA-412)."""
+    locks = tmp_path / "locks"
+    monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(locks))
+    monkeypatch.setattr(suite_lock, "SLOT_COUNT", 2)
+    held = [suite_lock.acquire_slots(1) for _ in range(2)]
+    sleeps: list[None] = []
+    free: list[bool] = []
+
+    class Helper:
+        """A helper on the slot's file description that locks it as it is stopped."""
+
+        def __init__(self, fd: int) -> None:
+            """Share the slot's description, as the real helper's descriptor does."""
+            self.fd = os.dup(fd)
+            read, self.write = os.pipe()
+            self.stdout = os.fdopen(read, "rb")
+            self.stopped = False
+
+        def poll(self) -> int | None:
+            """Report the helper as running until it is stopped."""
+            return 0 if self.stopped else None
+
+        def kill(self) -> None:
+            """Reach `flock` just before dying: a free slot ends up locked for good."""
+            with contextlib.suppress(BlockingIOError):
+                fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.stopped = True
+
+        def wait(self) -> int:
+            """Return at once."""
+            return 0
+
+        def __enter__(self) -> "Helper":
+            """Let `_reap` use the helper as a context."""
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            """Close what the helper holds, which drops any lock only it kept."""
+            self.stdout.close()
+            os.close(self.write)
+            os.close(self.fd)
+
+    class Watch:
+        """The first wait ends at once, after the test frees slot 0."""
+
+        def block(self) -> set[int]:
+            """Free slot 0 as the run goes to sleep, and wake with no closed pipe."""
+            held[0].close()
+            return set()
+
+        def close(self) -> None:
+            """Hold nothing."""
+
+    def arm(*_args: object) -> Watch:
+        """Wake once, then probe slot 0 from a new description at the next sleep."""
+        sleeps.append(None)
+        if len(sleeps) == 1:
+            return Watch()
+        probe = os.open(locks / "ge-lane-0.lock", os.O_RDWR)
+        try:
+            fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            free.append(True)
+        except BlockingIOError:
+            free.append(False)
+        finally:
+            os.close(probe)
+        raise _StopScan
+
+    monkeypatch.setattr(suite_lock, "_lock_waiter", Helper)
+    monkeypatch.setattr(suite_lock, "_arm_release", arm)
+    try:
+        with pytest.raises(_StopScan):
+            suite_lock.acquire_slots(2)
+        assert free == [True]
+    finally:
+        held[1].close()
+
+
 def test_a_two_slot_run_starts_only_after_two_slots_are_free(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

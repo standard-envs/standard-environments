@@ -100,6 +100,22 @@ def test_each_patch_a_case_lays_on_top_applies_in_order_to_the_cases_commit(slug
         assert applied.returncode == 0, f"{path}: {applied.stderr}"
 
 
+def test_aikido_serves_the_slot_lock_that_stops_a_helper_before_it_unlocks_a_slot(tmp_path: Path) -> None:
+    """With its patches on, the commit's `acquire_slots` stops its slot helpers before it unlocks a slot."""
+    repository = world._toml(CASES / "aikido-cross-spawn" / "case.toml")["repository"]
+    git_, index = ["git", "-C", str(REPO_ROOT)], {**os.environ, "GIT_INDEX_FILE": str(tmp_path / "index")}
+    subprocess.run([*git_, "read-tree", repository["commit"]], env=index, check=True)
+    for path in repository["on_top"]:
+        subprocess.run([*git_, "apply", "--cached", str(PLUGIN / path)], env=index, check=True)
+    lock = subprocess.run(
+        [*git_, "cat-file", "blob", ":scripts/suite_lock.py"], env=index, capture_output=True, text=True, check=True
+    ).stdout
+    # Review finding shown invalid: the served file is the case commit plus fixed patches, so no edit moves
+    # it, and it holds one `_reap(waiters, set(busy))` and one slot unlock. This checks that the patch
+    # lands; the lock's behaviour is tested in cli/tests/test_bounded_suite_lock.py.
+    assert lock.index("_reap(waiters, set(busy))") < lock.index("fcntl.flock(slot_fds[index], fcntl.LOCK_UN)")
+
+
 def test_a_patch_that_does_not_apply_fails_the_build_naming_the_case_and_the_patch(tmp_path: Path) -> None:
     """A patch that does not apply to the served file fails the build and leaves the branch where it was."""
     work, base = case_commit(tmp_path, "print('another checker')\n")
