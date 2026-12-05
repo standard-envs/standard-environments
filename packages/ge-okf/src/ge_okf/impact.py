@@ -202,8 +202,8 @@ def _tree_entries(output: bytes) -> tuple[tuple[str, str], ...]:
 
 
 def _read_blobs(workspace_root: Path, object_ids: Iterable[str]) -> dict[str, bytes]:
-    """Each blob of *object_ids* the object store holds, read by one `git cat-file`;
-    a missing object is left out, as a `git show` of it fails."""
+    """Read every blob of *object_ids* through one `git cat-file`, leaving out an
+    object the store reports missing; a git process that fails raises its error."""
     request = "".join(f"{object_id}\n" for object_id in object_ids).encode()
     if not request:
         return {}
@@ -215,7 +215,8 @@ def _read_blobs(workspace_root: Path, object_ids: Iterable[str]) -> dict[str, by
         check=False,
     )
     if result.returncode != 0:
-        return {}
+        message = result.stderr.decode(errors="replace").strip()
+        raise ImpactConfigurationError(f"cannot read merge-base OKF files: {message}")
     blobs: dict[str, bytes] = {}
     output, offset = result.stdout, 0
     while offset < len(output):
@@ -455,6 +456,11 @@ def _base_records(
         capture_output=True,
         check=False,
     )
+    if listed.returncode != 0:
+        message = listed.stderr.decode(errors="replace").strip()
+        raise ImpactConfigurationError(
+            f"cannot read attestations at {merge_base!r}: {message}"
+        )
     files = [
         entry for entry in _tree_entries(listed.stdout) if entry[0].endswith(".yaml")
     ]

@@ -5,3 +5,10 @@
   status: pass
   method: "Re-read the merge-base paragraph against impact.py _tree_entries, _read_blobs, _base_records and _coverage_rules_at_revision as changed here, and the freshness paragraph's scratch-folder claim against _coverage_rules_at_revision; the rest of the note was not re-read."
   details: "Impact reads merge-base attestation files and notes through one git cat-file --batch each, by ls-tree object ids, instead of one git show per file; missing blobs keep the old skip/raise behavior."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/sta-444-prepush-time-split"
+  at: "2026-12-05T22:08:38.631249Z"
+  kind: reread
+  status: pass
+  method: "Re-read the rewritten merge-base paragraph against impact.py after the review fixes: _read_blobs raising on a non-zero git cat-file exit, _base_records raising on a non-zero git ls-tree exit, and _coverage_rules_at_revision's missing-note raise; the rest of the note was not re-read."
+  details: "A failed ls-tree or cat-file process now stops impact with git's error instead of reading as no merge-base stamps."

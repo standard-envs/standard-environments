@@ -529,7 +529,8 @@ def _held_one_show_per_file(root: Path, base: str) -> set[tuple[object, ...]]:
 
 
 def _drop_object(root: Path, base: str, path: str) -> None:
-    """Delete the loose object *path* names at *base*, as a partial clone lacks one."""
+    """Delete the loose object *path* names at *base*, leaving the store as a
+    partial clone that lacks it."""
     oid = subprocess.run(
         ["git", "rev-parse", f"{base}:{path}"],
         cwd=root,
@@ -543,8 +544,8 @@ def _drop_object(root: Path, base: str, path: str) -> None:
 def test_impact_reads_the_merge_base_through_one_git_process(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Merge-base stamps and notes come through one `git cat-file` each, never a
-    `git show` per file, and hold the stamps a `git show` per file reads."""
+    """Impact reads merge-base stamps and notes with one `git cat-file` each, never
+    a `git show` per file, and gets the stamps a `git show` per file reads."""
     for day in (1, 2, 3):
         stamp = PASS.replace("claude/a", f"claude/{day}")
         _attest(repository / "okf", stamp, f"2026-10-0{day}-pr.yaml")
@@ -574,8 +575,8 @@ def test_impact_reads_the_merge_base_through_one_git_process(
 def test_a_stamp_file_missing_at_the_merge_base_is_skipped_as_before(
     repository: Path,
 ) -> None:
-    """An attestation blob the object store lacks holds no stamps, as `git show`
-    failing on it held none."""
+    """An attestation blob missing from the object store adds no stamps, as a
+    failed `git show` of it added none."""
     _attest(repository / "okf", PASS, "2026-10-01-pr.yaml")
     _attest(repository / "okf", DEPENDENCY, "2026-10-02-pr.yaml")
     base = _commit(repository)
@@ -593,6 +594,48 @@ def test_a_note_missing_at_the_merge_base_still_fails_impact(repository: Path) -
     _drop_object(repository, base, NOTE)
 
     with pytest.raises(ImpactConfigurationError, match=f"cannot read '{NOTE}'"):
+        check_impact(repository / "okf", base=base, workspace_root=repository)
+
+
+UNREACHABLE = b"fatal: could not fetch 5626abf0f72e from promisor remote\n"
+
+
+def _fail_git(monkeypatch: pytest.MonkeyPatch, subcommand: str) -> None:
+    """Make every `git <subcommand>` exit 128 as a partial clone does offline."""
+    run = subprocess.run
+
+    def failing(command: list[str], *args: Any, **kwargs: Any) -> Any:
+        """Fail *subcommand* with git's stderr; run any other command."""
+        if command[1] == subcommand:
+            return subprocess.CompletedProcess(command, 128, b"", UNREACHABLE)
+        return run(command, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", failing)
+
+
+@pytest.mark.parametrize("subcommand", ["ls-tree", "cat-file"])
+def test_a_failed_git_read_of_merge_base_stamps_stops_impact(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, subcommand: str
+) -> None:
+    """A git process that fails while reading merge-base stamps raises its error,
+    so an unreachable remote cannot empty the stamps a renamed file carries."""
+    _attest(repository / "okf", PASS, "2026-10-01-pr.yaml")
+    base = _commit(repository)
+    _fail_git(monkeypatch, subcommand)
+
+    with pytest.raises(ImpactConfigurationError, match="could not fetch"):
+        impact_module._base_records(repository, base, "okf/attestations")
+
+
+def test_a_failed_git_read_of_merge_base_notes_names_the_git_error(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `git cat-file` that fails while reading merge-base notes raises git's
+    error instead of reporting the first note as missing."""
+    base = _commit(repository)
+    _fail_git(monkeypatch, "cat-file")
+
+    with pytest.raises(ImpactConfigurationError, match="could not fetch"):
         check_impact(repository / "okf", base=base, workspace_root=repository)
 
 
