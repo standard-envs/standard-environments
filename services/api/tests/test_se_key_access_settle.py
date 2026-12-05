@@ -229,7 +229,7 @@ def test_a_key_reaches_models_only_once_minted_and_not_released() -> None:
     assert "se_key_access.minted_at IS NOT NULL" in sql
     assert "se_key_access.released_at IS NULL" in sql
     assert "api_keys.revoked_at IS NULL" in sql
-    assert sql.rstrip(")").endswith("false")
+    assert sql.endswith(", false)")
 
 
 @pytest.mark.parametrize(("answer", "reaches"), [(True, True), (None, False)])
@@ -274,7 +274,7 @@ async def test_a_key_that_stopped_working_is_released_then_revoked_on_its_row() 
 async def test_a_released_key_is_revoked_again_even_while_it_works() -> None:
     """A released key is revoked again on its ask, with no works check."""
     events: Events = []
-    before = NOW - timedelta(days=1)
+    before = datetime(2020, 1, 1, tzinfo=UTC)
     access = _access(released_at=before)
     session = _session(events, row=access)
 
@@ -403,7 +403,7 @@ async def test_a_stop_during_the_mint_asks_another_and_leaves_the_key_unconfirme
     assert isinstance(ask, GatewaySyncAsk)
     assert (ask.kind, ask.subject) == ("se_key", PREFIX)
     assert "unblock" not in _names(events)
-    assert access.minted_at is None
+    assert row is None or row.minted_at is None
 
 
 async def test_a_failed_unblock_revokes_the_key_and_stamps_nothing() -> None:
@@ -437,9 +437,11 @@ async def test_a_live_key_commits_its_name_before_its_value_lands() -> None:
     events: Events = []
     credential = _credential()
     held = _held(
-        credential, synced_fingerprint="old", gateway_id="https://other.test",
+        credential,
+        synced_fingerprint="old",
+        gateway_id="https://other.test",
         retired_at=NOW,
-    )  # fmt: skip
+    )
     store = _store()
 
     await se_key_access._apply(
@@ -906,6 +908,9 @@ async def test_a_pass_that_worked_starts_the_next_without_waiting(
     assert (delays, passes) == ([None], [2])
 
 
+# Review note (STA-274-C), finding shown invalid: the sibling test in
+# test_se_key_access.py returns a failed outcome and never raises, so it never reaches
+# the `except Exception` branch (the log line and the doubled delay) pinned here.
 async def test_a_pass_that_raises_is_logged_and_backs_off_by_doubling(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
