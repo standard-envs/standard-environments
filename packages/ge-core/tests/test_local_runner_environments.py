@@ -14,11 +14,13 @@ import ge_core.adapters.local_runner as local_runner_module
 from ge_core.adapters.local_runner import LocalHarborRunner
 
 
-@pytest.mark.parametrize("name", ["override_cpus", "network_policy", "persistent_env"])
+@pytest.mark.parametrize(
+    "name", ["override_cpus", "network_policy", "stream", "project_id", "unknown_key"]
+)
 @pytest.mark.parametrize("runtime", ["plain", "pinned", "source"])
-def test_harbors_own_constructor_names_stay_refused_as_options(name, runtime):
-    """Only GE's constructor names skip Docker's check; a Harbor one in `kwargs`
-    would replace the value Harbor's factory computes for it."""
+def test_docker_options_check_drops_keys_it_does_not_declare(name, runtime):
+    """Harbor 0.25's constructor swallowed any key it did not name, so a stored config
+    carrying one still starts on 0.28; a declared option still reaches `options`."""
     from harbor.environments.factory import EnvironmentFactory
     from harbor.models.trial.config import EnvironmentConfig
 
@@ -27,9 +29,15 @@ def test_harbors_own_constructor_names_stay_refused_as_options(name, runtime):
         "pinned": local_runner_module._PINNED_ENVIRONMENT,
         "source": "ge_core.harbor.source_environment:SourceDockerEnvironment",
     }[runtime]
-    config = EnvironmentConfig(import_path=import_path, kwargs={name: None})
-    with pytest.raises(ValueError, match=name):
-        EnvironmentFactory.validate_options(config)
+    kwargs = {name: None, "keep_containers": True}
+    config = EnvironmentConfig(import_path=import_path, kwargs=kwargs)
+    EnvironmentFactory.validate_options(config)
+    environment = EnvironmentFactory.get_environment_class(None, import_path)
+    options = environment.parse_options(kwargs)
+    assert options is not None and options.model_dump() == {
+        "auto_mounting": False,
+        "keep_containers": True,
+    }
 
 
 @pytest.mark.parametrize("runtime", ["plain", "pinned", "source"])

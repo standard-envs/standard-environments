@@ -50,7 +50,7 @@ import json
 import logging
 import math
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from functools import partial
 from pathlib import Path
@@ -248,6 +248,7 @@ from ge_core.harbor.batch_evidence import (
     inspect_batch_runs,
     read_batch_handle,
 )
+from ge_core.harbor.errors import without_solution_exit
 from ge_core.harbor.evidence import (
     UNPROVEN_EVIDENCE_REASONS,
     EvidenceAuthority,
@@ -2039,8 +2040,14 @@ async def ingest_trial_result(
     effective_source = _credential_source(credential_source)
     context = _context or _TrialIngestionContext()
     evidence = _evidence or _TrialEvidence()
+    if evidence.agent_record is not None:
+        evidence = replace(
+            evidence, agent_record=without_solution_exit(evidence.agent_record)
+        )
     evidence_projection = _evidence_projection(evidence)
-    trial_result = cast(dict[str, Any], strip_reserved_fields(trial_result))
+    trial_result = without_solution_exit(
+        cast(dict[str, Any], strip_reserved_fields(trial_result))
+    )
     try:
         reward_details = cast(
             Mapping[str, Any] | None,

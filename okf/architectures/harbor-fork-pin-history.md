@@ -1004,10 +1004,21 @@ score still counts 0 (STA-373 ruling Q2). GE's port (`STA-378`):
 - **Options check.** 0.28's job start runs `EnvironmentFactory.validate_options`, which hands an
   environment's `kwargs` to Docker's strict `DockerOptions`. It refused every GE Docker
   environment because of `enable_ssh`, `requested_docker_stream` and `frozen_images`.
-  `GuardedDockerEnvironment.parse_options` drops the constructor names GE's own classes
-  declare first (`enable_ssh`, `requested_docker_stream`, `frozen_images`, the source-build
-  names) and keeps an option such as `auto_mounting`. Harbor's own constructor names stay
-  checked, so `override_cpus` or `network_policy` in `kwargs` is still refused.
+  0.25's constructor swallowed any key it did not name, so
+  `GuardedDockerEnvironment.parse_options` keeps only the keys `DockerOptions` declares
+  (`keep_containers`, `auto_mounting`) and drops the rest. The constructor still receives every
+  key, so a Harbor name such as `override_cpus` sets what it set on 0.25. Nothing user-supplied
+  reaches these `kwargs`: GE's runner writes them (`LocalHarborRunner._render_config`), and the
+  stored config's `environment` block holds only `source_build_images`
+  (`source_build_environment` in `jobs.py`).
+- **Oracle exit.** 0.28's oracle agent raises `NonZeroAgentExitCodeError` when `solve.sh` exits
+  non-zero, where 0.25 only wrote `exit-code.txt`. GE keeps the 0.25 outcome (ruling 2026-12-05):
+  `ge_core.harbor.errors.without_solution_exit` clears that one error on an oracle trial and its
+  steps, so the verifier's score decides. The CLI gate (`_gate._trial_exception`), trial ingest
+  (`results.ingest_trial_result`, also the agent phase's record) and the CLI import
+  (`cli_run_import._status`) read trial records through it. Another agent's non-zero exit stays
+  an error. `batch_evidence` does not use it: its exception checks read grader trials, which run
+  Harbor's NopAgent, or agent-only trials, which settle only when no trial recorded agent output.
 - **Trial config.** A 0.28 trial's `config.json` adds `schema_version: 1`,
   `override_error_policy: {}` and `environment.record: false`. `evaluation_config` admits each
   only at that default and reads the Docker SSH kwargs under either name, so a 0.25 trial and a
@@ -1025,4 +1036,7 @@ score still counts 0 (STA-373 ruling Q2). GE's port (`STA-378`):
 - `HARBOR_READERS` gains `test_local_runner_environments.py` and
   `test_evaluation_config_runner_fields.py`, the two readers that caught the options check and
   the trial-config fields.
-- Not verified: no platform trial has run on this pin.
+- Verified on a Mac, with no keys: Harbor's oracle agent scored gateway-smoke-hello 1.0 with no
+  exception on both pins through GE's job config. A copy whose `solve.sh` exits 3 scored 1.0 on
+  both, and only 0.28 recorded `NonZeroAgentExitCodeError`.
+- Not verified: no platform trial has run on this pin. The 24 gateway smoke trials are pending.

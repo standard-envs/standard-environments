@@ -438,7 +438,9 @@ supported outcomes for both `reward_hacking` and `task_specification`.
 
 A completed trial with an agent error whose reward Harbor's error policy table counts (an
 exhausted budget such as `AgentTimeoutError`, or a refusal such as `AgentSafetyRefusalError`;
-since issue 1863 never `NonZeroAgentExitCodeError`, which import status marks `failed`)
+since issue 1863 never `NonZeroAgentExitCodeError`, which import status marks `failed`, except
+on Harbor's oracle agent: since STA-378 its `solve.sh` exit is read as no error, as Harbor 0.25
+recorded it, so the verifier's score decides, as it does at ingest)
 remains eligible when Harbor produced finite, successful grades, including aggregate errors superseded by the exact root or
 namespaced step score. Shared dimension collection preserves duplicate and unnamed
 step namespaces and refuses malformed, conflicting or nonfinite step rewards. This applies to real-agent and paired analyzer imports,

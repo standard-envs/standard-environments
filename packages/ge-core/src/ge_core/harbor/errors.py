@@ -16,7 +16,15 @@ rather than of ours.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 from ge_core.models.task import GateError
+
+#: Harbor's oracle agent, and the error 0.28 records when its `solve.sh` exits non-zero;
+#: 0.25 recorded none, so GE lets the verifier's score decide (ruling 2026-12-05).
+ORACLE_AGENT = "oracle"
+SOLUTION_EXIT_ERROR = "NonZeroAgentExitCodeError"
 
 #: Harbor exception type -> our `GateError`. Substring match on the type name,
 #: because Harbor names its exceptions and we do not control that list; the
@@ -53,4 +61,37 @@ def classify_exception(exception_type: str) -> GateError:
     return GateError.HARNESS_ERROR
 
 
-__all__ = ["EXCEPTION_CODES", "GateError", "classify_exception"]
+def without_solution_exit(record: Mapping[str, Any]) -> dict[str, Any]:
+    """*record* as Harbor 0.25 wrote it: an oracle trial's `solve.sh` exit, on the trial
+    or a step, is no recorded exception; any other record is copied unchanged."""
+    agent = record.get("agent_info")
+    if not isinstance(agent, Mapping) or agent.get("name") != ORACLE_AGENT:
+        return dict(record)
+
+    def cleared(item: Mapping[str, Any]) -> dict[str, Any]:
+        """*item* without the oracle's exit error, keeping any other exception."""
+        info = item.get("exception_info")
+        if (
+            isinstance(info, Mapping)
+            and info.get("exception_type") == SOLUTION_EXIT_ERROR
+        ):
+            return {**item, "exception_info": None}
+        return dict(item)
+
+    result = cleared(record)
+    steps = record.get("step_results")
+    if isinstance(steps, list):
+        result["step_results"] = [
+            cleared(step) if isinstance(step, Mapping) else step for step in steps
+        ]
+    return result
+
+
+__all__ = [
+    "EXCEPTION_CODES",
+    "ORACLE_AGENT",
+    "SOLUTION_EXIT_ERROR",
+    "GateError",
+    "classify_exception",
+    "without_solution_exit",
+]

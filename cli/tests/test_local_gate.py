@@ -390,6 +390,7 @@ def _fake_harbor_artifacts(
     reward_errors: object | None = None,
     exception_type: str | None = None,
     exception_message: str = "",
+    agent: str | None = None,
 ) -> None:
     def fake(**kwargs: object):
         jobs_dir = Path(str(kwargs["jobs_dir"]))
@@ -405,6 +406,7 @@ def _fake_harbor_artifacts(
         (trial / "result.json").write_text(
             json.dumps(
                 {
+                    "agent_info": {"name": agent} if agent else None,
                     "exception_info": (
                         {
                             "exception_type": exception_type,
@@ -412,7 +414,7 @@ def _fake_harbor_artifacts(
                         }
                         if exception_type
                         else None
-                    )
+                    ),
                 }
             )
         )
@@ -447,6 +449,41 @@ def test_terminal_dimension_error_voids_numeric_survivors(
     assert rung.error is GateError.JUDGE_UNAVAILABLE
     assert "judged" in (rung.detail or "")
     assert "3 attempt" in (rung.detail or "")
+
+
+@pytest.mark.parametrize("reward", [1.0, 0.0])
+def test_an_oracle_solution_exit_leaves_the_verifiers_score(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reward: float
+):
+    """Harbor 0.28 records a non-zero `solve.sh` exit; as on 0.25, the score decides."""
+    _fake_harbor_artifacts(
+        monkeypatch,
+        reward={"reward": reward},
+        exception_type="NonZeroAgentExitCodeError",
+        exception_message="Oracle solution exited with code 3",
+        agent="oracle",
+    )
+
+    rung = _gate.run_rung(tmp_path, GateRung.ORACLE)
+
+    assert (rung.reward, rung.exceptions, rung.error) == (reward, 0, None)
+
+
+def test_an_installed_agents_non_zero_exit_still_voids_the_rung(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Only the oracle's exit reads as on 0.25; another agent's stays an error."""
+    _fake_harbor_artifacts(
+        monkeypatch,
+        reward={"reward": 1.0},
+        exception_type="NonZeroAgentExitCodeError",
+        exception_message="exit 1",
+        agent="claude-code",
+    )
+
+    rung = _gate.run_rung(tmp_path, GateRung.ORACLE)
+
+    assert (rung.exceptions, rung.error) == (1, GateError.HARNESS_ERROR)
 
 
 def test_gate_auto_consent_uses_only_the_secure_launcher(

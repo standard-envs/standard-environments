@@ -141,6 +141,41 @@ async def test_ingest_does_not_synthesize_zero_after_a_local_verifier_refusal(
     assert rewards == ([] if earned is None else [("reward", earned, "scored")])
 
 
+@pytest.mark.parametrize(
+    ("agent", "stored_type"),
+    [("oracle", None), ("claude-code", "NonZeroAgentExitCodeError")],
+)
+async def test_ingest_scores_an_oracle_solution_exit_as_harbor_025_did(
+    monkeypatch: pytest.MonkeyPatch, agent: str, stored_type: str | None
+) -> None:
+    """Harbor 0.28 records the oracle's non-zero `solve.sh` exit; ingest stores its
+    score and no error, as 0.25 did, and keeps another agent's exit as an error."""
+    finished = "2026-12-05T23:00:00Z"
+    payload = {
+        "id": str(uuid4()),
+        "finished_at": finished,
+        "agent_info": {"name": agent, "version": "1.0.0", "model_info": None},
+        "exception_info": {
+            "exception_type": "NonZeroAgentExitCodeError",
+            "exception_message": "Oracle solution exited with code 3",
+        },
+        "agent_execution": {"finished_at": finished},
+        "agent_result": {"n_input_tokens": None, "n_output_tokens": None},
+        "verifier_result": {"rewards": {"reward": 1.0}},
+        "verifier": {"started_at": finished},
+        "reward_valid": False,
+    }
+
+    stored, rewards = await _capture_grade(
+        monkeypatch, payload, results._TrialEvidence()
+    )
+
+    assert stored["exception_type"] == stored_type
+    if stored_type is None:
+        assert stored["harbor_payload"]["exception_info"] is None
+        assert rewards == [("reward", 1.0, "scored")]
+
+
 async def _capture_grade(
     monkeypatch: pytest.MonkeyPatch,
     payload: dict[str, Any],

@@ -12,6 +12,27 @@ from ge_core.ports.runner import RunStatus
 
 
 @pytest.mark.parametrize(
+    ("agent", "status"),
+    [("oracle", RunStatus.SUCCEEDED), ("claude-code", RunStatus.FAILED)],
+)
+def test_import_keeps_an_oracle_solution_exit_succeeded(
+    agent: str, status: RunStatus
+) -> None:
+    """Harbor 0.28 records the oracle's non-zero `solve.sh` exit; as on 0.25, the run
+    the verifier scored succeeds, and any other agent's exit still fails it."""
+    finished = "2026-12-05T23:00:00Z"
+    payload = {
+        "finished_at": finished,
+        "agent_info": {"name": agent},
+        "exception_info": {"exception_type": "NonZeroAgentExitCodeError"},
+        "agent_execution": {"finished_at": finished},
+        "verifier_result": {"rewards": {"reward": 1.0}},
+    }
+
+    assert cli_run_import._status(payload) == status
+
+
+@pytest.mark.parametrize(
     ("kind", "status"),
     [
         ("ContentPolicyViolationError", RunStatus.SUCCEEDED),

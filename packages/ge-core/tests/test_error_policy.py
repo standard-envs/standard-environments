@@ -17,6 +17,11 @@ from ge_core.harbor.error_policy import (
     retry_can_help,
     reward_counts,
 )
+from ge_core.harbor.errors import (
+    ORACLE_AGENT,
+    SOLUTION_EXIT_ERROR,
+    without_solution_exit,
+)
 
 
 def test_the_pin_reads_harbors_error_policy_table() -> None:
@@ -103,6 +108,39 @@ def test_refusal_and_budget_rows_read_from_the_row_shape(
     """0.28 has no cause column: a refusal scores 0 ungraded, and a spent budget counts
     its reward and is still graded."""
     assert (refused(name), exhausted_budget(name)) == (is_refusal, is_budget)
+
+
+def test_the_oracle_exit_names_are_harbors() -> None:
+    """The CLI gate reads these without Harbor installed; a pin that renames the oracle
+    or stops raising its exit error fails here, so the 0.25 rule is reviewed."""
+    import inspect
+
+    from harbor.agents import oracle
+    from harbor.agents.installed.base import NonZeroAgentExitCodeError
+    from harbor.models.agent.name import AgentName
+
+    assert AgentName.ORACLE.value == ORACLE_AGENT
+    assert NonZeroAgentExitCodeError.__name__ == SOLUTION_EXIT_ERROR
+    assert f"raise {SOLUTION_EXIT_ERROR}" in inspect.getsource(oracle)
+
+
+def test_an_oracle_steps_exit_is_cleared_and_other_errors_stay() -> None:
+    """A step's oracle exit is no exception; another step's error and another agent's
+    exit are kept as Harbor recorded them."""
+    exit_error = {"exception_type": SOLUTION_EXIT_ERROR, "exception_message": "exit 3"}
+    other = {"exception_type": "AgentTimeoutError", "exception_message": "slow"}
+    trial = {
+        "agent_info": {"name": "oracle"},
+        "exception_info": None,
+        "step_results": [{"exception_info": exit_error}, {"exception_info": other}],
+    }
+
+    cleared = without_solution_exit(trial)
+
+    assert [step["exception_info"] for step in cleared["step_results"]] == [None, other]
+    assert trial["step_results"][0]["exception_info"] == exit_error
+    installed = {"agent_info": {"name": "claude-code"}, "exception_info": exit_error}
+    assert without_solution_exit(installed) == installed
 
 
 def test_the_budget_and_refusal_rows_are_the_reviewed_sets() -> None:

@@ -1,7 +1,6 @@
 """Validate authored Compose before any Docker lane starts its task environment."""
 
 import asyncio
-import inspect
 import os
 from pathlib import Path
 from typing import Any, Literal
@@ -68,21 +67,11 @@ class GuardedDockerEnvironment(DockerEnvironment):
     def parse_options(
         cls, kwargs: dict[str, Any] | None = None
     ) -> EnvironmentOptions | None:
-        """Docker's options check without the constructor arguments GE's classes declare
-        (`enable_ssh`, `frozen_images`); Harbor's own names and options stay checked."""
+        """Docker's options from *kwargs*, dropping every key they do not declare, as
+        0.25's constructor swallowed it, so no key a job carries refuses its start."""
         options = set(cls.options_model.model_fields) if cls.options_model else set()
-        named = {
-            parameter.name
-            for klass in cls.__mro__
-            if "__init__" in vars(klass) and klass.__module__.startswith("ge_core.")
-            for parameter in inspect.signature(
-                vars(klass)["__init__"]
-            ).parameters.values()
-            if parameter.kind
-            in (parameter.POSITIONAL_OR_KEYWORD, parameter.KEYWORD_ONLY)
-        } - options
         return super().parse_options(
-            {name: value for name, value in (kwargs or {}).items() if name not in named}
+            {name: value for name, value in (kwargs or {}).items() if name in options}
         )
 
     def _resource_value(self, resource: Literal["cpu", "memory"]) -> int | None:
