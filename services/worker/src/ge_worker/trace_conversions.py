@@ -124,14 +124,15 @@ class TraceConversionActivities:
         """Claim uploaded trace groups and start idempotent conversion workflows."""
         pending: list[str] = []
         async with self.sessions() as db, db.begin():
-            await db.execute(
-                sa.update(TraceGroup)
-                .where(
-                    TraceGroup.status == TraceGroupStatus.UPLOADED,
-                    TraceGroup.deployment.is_(None),
+            if self.deps is not None:
+                await db.execute(
+                    sa.update(TraceGroup)
+                    .where(
+                        TraceGroup.status == TraceGroupStatus.UPLOADED,
+                        TraceGroup.deployment.is_(None),
+                    )
+                    .values(deployment=self.deployment)
                 )
-                .values(deployment=self.deployment)
-            )
             rows = list(
                 await db.scalars(
                     sa.select(TraceGroup)
@@ -306,7 +307,30 @@ class TraceConversionActivities:
                     if not result.ok:
                         raise ValueError(result.error or "trace conversion failed")
                     ordered = _topological_lanes(result.lanes)
-                except ValueError as exc:
+                    async with db.begin_nested():
+                        await db.execute(
+                            sa.delete(TraceLane).where(TraceLane.group_id == gid)
+                        )
+                        db.add_all(
+                            [
+                                TraceLane(
+                                    lane_id=lane.lane_id,
+                                    group_id=gid,
+                                    parent_lane_id=lane.parent_lane_id,
+                                    agent_id=lane.agent_id,
+                                    harness=lane.harness,
+                                    native_digest=lane.native_digest,
+                                    atif_digest=lane.atif_digest,
+                                    event_count=lane.event_count,
+                                    started_at=lane.started_at,
+                                    ended_at=lane.ended_at,
+                                    depth=depth,
+                                )
+                                for lane, depth in ordered
+                            ]
+                        )
+                        await db.flush()
+                except (ValueError, sa.exc.IntegrityError, sa.exc.DataError) as exc:
                     row.status = TraceGroupStatus.FAILED
                     row.failure = scrub(str(exc))
                     retire = _lane_digests(result)
@@ -315,27 +339,6 @@ class TraceConversionActivities:
                     if retire:
                         await remember_deleted_cas_roots(db, retire)
                 else:
-                    await db.execute(
-                        sa.delete(TraceLane).where(TraceLane.group_id == gid)
-                    )
-                    db.add_all(
-                        [
-                            TraceLane(
-                                lane_id=lane.lane_id,
-                                group_id=gid,
-                                parent_lane_id=lane.parent_lane_id,
-                                agent_id=lane.agent_id,
-                                harness=lane.harness,
-                                native_digest=lane.native_digest,
-                                atif_digest=lane.atif_digest,
-                                event_count=lane.event_count,
-                                started_at=lane.started_at,
-                                ended_at=lane.ended_at,
-                                depth=depth,
-                            )
-                            for lane, depth in ordered
-                        ]
-                    )
                     row.status = TraceGroupStatus.READY
                     row.failure = None
                     row.lane_count = len(ordered)

@@ -38,6 +38,7 @@ class _MemoryCas:
     def __init__(self, objects: dict[str, bytes] | None = None) -> None:
         """Seed CAS map with pre-stored blobs."""
         self.objects: dict[str, bytes] = dict(objects or {})
+        self.put_file_digests: list[str] = []
 
     def put_raw(self, data: bytes) -> str:
         """Store *data* synchronously and return its sha256 digest."""
@@ -64,6 +65,21 @@ class _MemoryCas:
         """Store *data* and return a `StoredObject`."""
         del content_type
         digest = self.put_raw(data)
+        return StoredObject(digest=digest, size_bytes=len(data))
+
+    async def put_file(
+        self,
+        source: Path,
+        *,
+        expected_digest: str,
+        content_type: str | None = None,
+    ) -> StoredObject:
+        """Stream *source* into CAS and verify *expected_digest* matches."""
+        del content_type
+        data = source.read_bytes()
+        digest = self.put_raw(data)
+        assert digest == expected_digest
+        self.put_file_digests.append(digest)
         return StoredObject(digest=digest, size_bytes=len(data))
 
 
@@ -683,3 +699,56 @@ async def test_unexpected_harbor_error_keeps_masked_native_without_failing_group
     assert len(result.lanes) == 1
     assert result.lanes[0].atif_digest is None
     assert RAW_SECRET.encode() not in cas.objects[result.lanes[0].native_digest]
+    assert cas.put_file_digests == [result.lanes[0].native_digest]
+
+
+async def test_harbor_run_registry_and_sandbox_stderr_tail_and_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`_harbor_run_for` reuses `pinned_clis.toml` and sandbox bounds stderr/time."""
+    import asyncio
+
+    from ge_core.pinned_clis import pinned_cli
+    from ge_core.trace_convert import (
+        MAX_STDERR_TAIL_BYTES,
+        _harbor_run_for,
+        _read_stderr_tail,
+        _run_sandboxed,
+    )
+
+    for harness, cli_name in (
+        ("claude-code", "claude-code"),
+        ("codex", "codex"),
+        ("antigravity", "agy"),
+    ):
+        cli = pinned_cli(cli_name)
+        assert cli is not None and cli.run is not None
+        run = _harbor_run_for(harness)
+        assert run is not None
+        assert run.harbor_agent == cli.run.harbor_agent
+        assert run.harbor_logs == cli.run.harbor_logs
+        assert run.harbor_filename == cli.run.harbor_filename
+        assert run.harbor_source is None
+    cursor_run = _harbor_run_for("cursor")
+    assert cursor_run is not None and cursor_run.harbor_agent == "cursor-cli"
+
+    reader = asyncio.StreamReader()
+    reader.feed_data(b"a" * (MAX_STDERR_TAIL_BYTES * 3) + b"TAIL-END")
+    reader.feed_eof()
+    tail = await _read_stderr_tail(reader, limit=MAX_STDERR_TAIL_BYTES)
+    assert len(tail) == MAX_STDERR_TAIL_BYTES
+    assert tail.endswith(b"TAIL-END")
+
+    monkeypatch.setattr(
+        "ge_core.trace_convert.sandboxed",
+        lambda argv, **_kwargs: argv,
+    )
+    with pytest.raises(TimeoutError):
+        await _run_sandboxed(
+            ["python3", "-c", "import time; time.sleep(10)"],
+            home=tmp_path,
+            env={},
+            launcher=Path("/bin/true"),
+            egress=False,
+            timeout=0.05,
+        )

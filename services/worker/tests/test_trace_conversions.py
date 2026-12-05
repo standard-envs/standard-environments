@@ -282,6 +282,7 @@ async def test_finish_inserts_lanes_retires_manifest_and_notifies() -> None:
     group = _group(status=TraceGroupStatus.CONVERTING.value, execution=EXECUTION)
     session = AsyncMock(spec=AsyncSession)
     session.begin = MagicMock(return_value=_session_factory(session)())
+    session.begin_nested = MagicMock(return_value=_session_factory(session)())
     session.get.return_value = group
 
     added: list[TraceLane] = []
@@ -590,3 +591,68 @@ async def test_finish_ignores_already_ready_row_and_retires_partial_digests() ->
     assert converting.status == TraceGroupStatus.FAILED
     assert remember_roots2.await_args is not None
     assert remember_roots2.await_args.args[1] == {MANIFEST_DIGEST, partial_digest}
+
+
+async def test_dispatch_without_deps_skips_claim_and_finish_catches_db_error() -> None:
+    """Unconfigured workers skip unassigned rows; lane constraint errors mark failed."""
+    session = AsyncMock(spec=AsyncSession)
+    session.begin = MagicMock(return_value=_session_factory(session)())
+    session.scalars.return_value = []
+    activities = TraceConversionActivities(
+        None, AsyncMock(), "ge-control", "dev", _session_factory(session)
+    )
+    started = await activities.dispatch()
+    assert started == 0
+    # Unconfigured worker must not run UPDATE trace_groups SET deployment=...
+    assert session.execute.await_count == 0
+
+    result = TraceConvertResult(
+        ok=True,
+        lanes=[
+            ConvertedLane(
+                lane_id=LEAD_ID,
+                parent_lane_id=None,
+                agent_id="lead",
+                harness="codex",
+                native_digest=NATIVE_1,
+                atif_digest=ATIF_1,
+                event_count=1,
+                started_at=NOW,
+                ended_at=NOW,
+                depth=0,
+            )
+        ],
+    )
+    named = _FakeNamed({result_name(GROUP_ID): result.model_dump_json().encode()})
+    group = _group(status=TraceGroupStatus.CONVERTING, execution=EXECUTION)
+    session2 = AsyncMock(spec=AsyncSession)
+    session2.begin = MagicMock(return_value=_session_factory(session2)())
+    session2.begin_nested = MagicMock(return_value=_session_factory(session2)())
+    session2.get.return_value = group
+    session2.flush.side_effect = sa.exc.IntegrityError(
+        "INSERT INTO trace_lanes", {}, Exception("check constraint violated")
+    )
+    deps = SimpleNamespace(
+        sessions=_session_factory(session2),
+        jobs=AsyncMock(),
+        named=named,
+        cas_bucket="test-bucket",
+        cas_project="test-project",
+    )
+    activities2 = TraceConversionActivities(
+        deps, AsyncMock(), "ge-control", "dev", _session_factory(session2)
+    )
+    with (
+        patch(
+            "ge_worker.trace_conversions.remember_deleted_cas_roots",
+            new=AsyncMock(),
+        ) as remember_roots,
+        patch("ge_worker.trace_conversions.close_cloud_run", new=AsyncMock()),
+    ):
+        await activities2.finish(
+            str(GROUP_ID), Seen(state=ExecutionState.SUCCEEDED), EXECUTION
+        )
+    assert group.status == TraceGroupStatus.FAILED
+    assert group.failure is not None
+    assert remember_roots.await_args is not None
+    assert remember_roots.await_args.args[1] == {MANIFEST_DIGEST, NATIVE_1, ATIF_1}

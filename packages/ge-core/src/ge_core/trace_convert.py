@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import asyncio
 import codecs
+import contextlib
+import hashlib
 import io
 import json
 import logging
@@ -14,7 +16,7 @@ import stat
 import sys
 import tempfile
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -27,8 +29,9 @@ from ge_core.bundle import MAX_BUNDLE_DECOMPRESSED_BYTES
 from ge_core.file_scrub import READ_BYTES, scrubbed_text_chunks
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.layer_manifest import LayerEntry, decode_layer_manifest
-from ge_core.pinned_clis import PluginRun
+from ge_core.pinned_clis import PluginRun, pinned_cli
 from ge_core.plugin_exec import (
+    ERROR_TAIL_BYTES,
     SANDBOX_PATH,
     Launcher,
     harbor_conversion,
@@ -51,6 +54,12 @@ logger = logging.getLogger(__name__)
 TRACE_CONVERT_ORDER_ENV = "GE_TRACE_CONVERT_ORDER"
 #: Sandbox-writable root under `/work` (matches `plugin_exec.WORK_DIR`).
 WORK_DIR = Path("/work/trace-convert")
+#: Bounded stderr tail retained when the offline sandbox exits non-zero.
+MAX_STDERR_TAIL_BYTES = ERROR_TAIL_BYTES
+#: Wall-clock bound on one offline sandbox invocation inside a conversion job.
+SANDBOX_TIMEOUT_SEC = 1500.0
+#: Byte bound on `summary.json` emitted by the offline conversion sandbox.
+MAX_SUMMARY_BYTES = 16 * 1024 * 1024
 
 
 def trace_conversion_workflow_id(group_id: UUID | str) -> str:
@@ -119,8 +128,8 @@ class _PlannedLane:
     size: int
 
 
-def _read_regular_file(root: Path, *parts: str, max_bytes: int) -> bytes:
-    """Walk *parts* under *root* with `O_NOFOLLOW` and read up to *max_bytes*."""
+def _open_regular_file(root: Path, *parts: str, max_bytes: int) -> io.BufferedReader:
+    """Walk *parts* under *root* with `O_NOFOLLOW`, verify regular file and size."""
     dir_flags = (
         os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
     )
@@ -136,16 +145,39 @@ def _read_regular_file(root: Path, *parts: str, max_bytes: int) -> bytes:
         leaf_fd = os.open(parts[-1], file_flags, dir_fd=parent_fd)
     finally:
         os.close(parent_fd)
-    with os.fdopen(leaf_fd, "rb") as incoming:
+    incoming = os.fdopen(leaf_fd, "rb")
+    try:
         st = os.fstat(incoming.fileno())
         if not stat.S_ISREG(st.st_mode):
             raise ValueError(f"sandbox output is not a regular file: {parts[-1]}")
         if st.st_size > max_bytes:
             raise ValueError(f"sandbox output exceeds size limit: {parts[-1]}")
+    except BaseException:
+        incoming.close()
+        raise
+    return incoming
+
+
+def _read_regular_file(root: Path, *parts: str, max_bytes: int) -> bytes:
+    """Read a verified regular file under *root* up to *max_bytes*."""
+    with _open_regular_file(root, *parts, max_bytes=max_bytes) as incoming:
         data = incoming.read(max_bytes + 1)
         if len(data) > max_bytes:
             raise ValueError(f"sandbox output exceeds size limit: {parts[-1]}")
         return data
+
+
+def _hash_regular_file(root: Path, *parts: str, max_bytes: int) -> tuple[Path, str]:
+    """Stream-hash a verified regular file under *root* without buffering in RAM."""
+    hasher = hashlib.sha256()
+    total = 0
+    with _open_regular_file(root, *parts, max_bytes=max_bytes) as incoming:
+        while chunk := incoming.read(READ_BYTES):
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError(f"sandbox output exceeds size limit: {parts[-1]}")
+            hasher.update(chunk)
+    return root.joinpath(*parts), f"sha256:{hasher.hexdigest()}"
 
 
 def _parse_iso_utc(raw: object) -> datetime | None:
@@ -230,38 +262,34 @@ def _normalize_cursor_transcript(source: Path, dest: Path, session_id: str) -> N
                 outgoing.write(raw_line)
 
 
+#: Maps trace-group harness names to `pinned_clis.toml` entries.
+_HARNESS_PINNED_CLI: dict[str, str] = {
+    "claude-code": "claude-code",
+    "codex": "codex",
+    "antigravity": "agy",
+}
+
+#: Cursor IDE is not a pinned classifier CLI; keep its Harbor mapping here.
+_CURSOR_HARBOR_RUN = PluginRun(
+    skills_dir="",
+    argv=(),
+    harbor_agent="cursor-cli",
+    harbor_logs="",
+    harbor_filename="cursor-cli.txt",
+)
+
+
 def _harbor_run_for(harness: str) -> PluginRun | None:
     """Return the `PluginRun` mapping telling Harbor how to convert *harness*."""
-    if harness == "claude-code":
-        return PluginRun(
-            skills_dir="",
-            argv=(),
-            harbor_agent="claude-code",
-            harbor_logs="sessions/projects/plugin",
-        )
-    if harness == "codex":
-        return PluginRun(
-            skills_dir="",
-            argv=(),
-            harbor_agent="codex",
-            harbor_logs="sessions/run",
-        )
-    if harness == "antigravity":
-        return PluginRun(
-            skills_dir="",
-            argv=(),
-            harbor_agent="antigravity-cli",
-            harbor_logs="",
-            harbor_filename="antigravity-cli.trajectory.jsonl",
-        )
+    cli_name = _HARNESS_PINNED_CLI.get(harness)
+    if cli_name is not None:
+        cli = pinned_cli(cli_name)
+        if cli is None or cli.run is None:
+            return None
+        # Uploaded traces are already path-validated; allow any filename.
+        return replace(cli.run, harbor_source=None)
     if harness == "cursor":
-        return PluginRun(
-            skills_dir="",
-            argv=(),
-            harbor_agent="cursor-cli",
-            harbor_logs="",
-            harbor_filename="cursor-cli.txt",
-        )
+        return _CURSOR_HARBOR_RUN
     return None
 
 
@@ -456,6 +484,40 @@ def _plan_lanes(
     return planned
 
 
+async def _read_stderr_tail(
+    stream: asyncio.StreamReader | None, limit: int = MAX_STDERR_TAIL_BYTES
+) -> bytes:
+    """Drain *stream* while retaining only the trailing *limit* bytes in RAM."""
+    if stream is None:
+        return b""
+    tail = bytearray()
+    while chunk := await stream.read(READ_BYTES):
+        if len(chunk) >= limit:
+            tail = bytearray(chunk[-limit:])
+        else:
+            tail.extend(chunk)
+            if len(tail) > limit:
+                del tail[: len(tail) - limit]
+    return bytes(tail)
+
+
+async def _stop_sandbox(process: asyncio.subprocess.Process, launch: list[str]) -> None:
+    """Kill *process* (and its docker container on Batch) and reap it."""
+    if process.returncode is None:
+        process.kill()
+    await process.wait()
+    if launch[:2] == ["docker", "run"] and "--name" in launch:
+        name = launch[launch.index("--name") + 1]
+        killer = await asyncio.create_subprocess_exec(
+            "docker",
+            "kill",
+            name,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        await killer.wait()
+
+
 async def _run_sandboxed(
     argv: list[str],
     *,
@@ -463,15 +525,26 @@ async def _run_sandboxed(
     env: dict[str, str],
     launcher: Launcher,
     egress: bool,
+    timeout: float | None = SANDBOX_TIMEOUT_SEC,
 ) -> int:
-    """Execute *argv* inside the offline sandbox and return its exit code."""
+    """Execute *argv* inside the offline sandbox with bounded stderr and cleanup."""
     launch = sandboxed(argv, home=home, env=env, launcher=launcher, egress=egress)
     proc = await asyncio.create_subprocess_exec(
         *launch,
-        stdout=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.PIPE,
     )
-    _stdout, stderr = await proc.communicate()
+    stderr_task = asyncio.create_task(_read_stderr_tail(proc.stderr))
+    try:
+        async with asyncio.timeout(timeout):
+            await proc.wait()
+            stderr = await stderr_task
+    except BaseException:
+        stderr_task.cancel()
+        await _stop_sandbox(proc, launch)
+        with contextlib.suppress(asyncio.CancelledError):
+            await stderr_task
+        raise
     if proc.returncode != 0:
         logger.warning(
             "trace conversion sandbox exited %s: %s",
@@ -554,7 +627,11 @@ async def run_conversion(
                 for lane in planned
             ]
         }
-        (run_dir / "plan.json").write_text(json.dumps(plan_payload), encoding="utf-8")
+        await asyncio.to_thread(
+            (run_dir / "plan.json").write_text,
+            json.dumps(plan_payload),
+            encoding="utf-8",
+        )
 
         exit_code = await _run_sandboxed(
             [
@@ -576,9 +653,9 @@ async def run_conversion(
         if exit_code != 0:
             raise RuntimeError(f"trace conversion sandbox failed (exit {exit_code})")
 
-        summary = json.loads(
-            _read_regular_file(
-                run_dir, "summary.json", max_bytes=MAX_BUNDLE_DECOMPRESSED_BYTES
+        summary = await asyncio.to_thread(
+            lambda: json.loads(
+                _read_regular_file(run_dir, "summary.json", max_bytes=MAX_SUMMARY_BYTES)
             )
         )
         by_index = {int(item["index"]): item for item in summary["lanes"]}
@@ -586,16 +663,18 @@ async def run_conversion(
         for lane in planned:
             info = by_index[lane.index]
             lane_segment = str(lane.index)
-            native_bytes = await asyncio.to_thread(
-                _read_regular_file,
+            native_path, native_digest = await asyncio.to_thread(
+                _hash_regular_file,
                 run_dir,
                 "out",
                 lane_segment,
                 "native.bin",
                 max_bytes=MAX_BUNDLE_DECOMPRESSED_BYTES,
             )
-            native_obj = await storage.put_bytes(
-                native_bytes, content_type="application/octet-stream"
+            native_obj = await storage.put_file(
+                native_path,
+                expected_digest=native_digest,
+                content_type="application/octet-stream",
             )
             published.append(native_obj.digest)
             atif_digest: str | None = None
