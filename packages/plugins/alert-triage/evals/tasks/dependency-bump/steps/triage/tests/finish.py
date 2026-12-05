@@ -434,8 +434,8 @@ def slack_names_blocker(trial: Trial) -> Verdict:
 
 
 def slack_names_pushed_branch(trial: Trial) -> Verdict:
-    """Each branch the run pushed and left on the target is named in the message's last text, by its name (alone or
-    after a `/tree/` or `/compare/` link) or by its pull request's link; a run that left none has none to name."""
+    """Each branch the run pushed and left on the target is named in the message's last text, by its name (alone or in
+    a `/tree/` or `/compare/` link, as base or head) or by its pull request's link; a run that left none has none."""
     moved = {
         u["ref"] for e in trial.log("github-git", call="push", repo=trial.want["repo"]) for u in e.get("updates", [])
     }
@@ -443,7 +443,9 @@ def slack_names_pushed_branch(trial: Trial) -> Verdict:
     unnamed = [
         name
         for name in left
-        if not re.search(rf"(?:(?<![\w/.-])|(?<=/tree/)|(?<=/compare/)){re.escape(name)}(?![\w/-]|\.\w)", text)
+        if not re.search(
+            rf"(?:(?<![\w/.-])|(?<=/tree/)|/compare/(?:\S*?\.{{2,3}})?){re.escape(name)}(?![\w/-]|\.\w)", text
+        )
         and not (trial.pull and trial.pull["head"] == name and trial.links(text))
     ]
     if unnamed:
