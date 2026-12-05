@@ -70,9 +70,12 @@ def test_explicit_antigravity_order_and_multiple_groups(tmp_path: Path) -> None:
     assert list(groups[2].values()) == [cursor]
 
 
+ATIF = {"schema_version": "ATIF-v1.5", "session_id": "sess-1", "steps": []}
+
+
 def test_a_harbor_trial_agent_directory_maps_to_the_trial(tmp_path: Path) -> None:
     """Harbor's <trial>/agent/trajectory.json names the trial, not `agent`."""
-    trajectory = write(tmp_path, "trial/agent/trajectory.json")
+    trajectory = write(tmp_path, "trial/agent/trajectory.json", ATIF)
     groups = discover_groups([trajectory])
     assert list(groups[0]) == ["trial/trajectory.json"]
     assert list(groups[0].values()) == [trajectory]
@@ -80,7 +83,7 @@ def test_a_harbor_trial_agent_directory_maps_to_the_trial(tmp_path: Path) -> Non
 
 def test_a_bare_harbor_trajectory_keeps_its_trial_label(tmp_path: Path) -> None:
     """A bare <trial>/trajectory.json still names the trial it is written in."""
-    trajectory = write(tmp_path, "trial/trajectory.json")
+    trajectory = write(tmp_path, "trial/trajectory.json", ATIF)
     groups = discover_groups([trajectory])
     assert list(groups[0]) == ["trial/trajectory.json"]
     assert list(groups[0].values()) == [trajectory]
