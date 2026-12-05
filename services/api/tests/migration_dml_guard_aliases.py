@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 
 from migration_dml_guard_sql import ALWAYS_BOUNDED_METHODS, CHECKED_METHODS
 
 KEY_ALIAS_PREFIX = "keys:"
 SA_MOD_PREFIX = "sa_mod:"
 SA_TEXT_PREFIX = "sa_text:"
+SA_DISABLED_KEY = "meta:sa_disabled"
 
 
 def target_names(target: ast.AST) -> set[str]:
@@ -115,29 +116,38 @@ def _has_dynamic_subscript(node: ast.AST) -> bool:
 
 
 def attr_alias_key(node: ast.Attribute) -> str:
-    """Return dotted receiver alias key (`attr*:...` for dynamic subscript)."""
+    """Return receiver alias key (path, `attr*:...`, or `attr:.<attr>` fallback)."""
+    if attr_root_name(node) is None:
+        return f"attr:.{node.attr}"
     if _has_dynamic_subscript(node):
         return f"attr*:{_norm_attr_expr(node)}"
     return f"attr:{ast.unparse(node)}"
 
 
 def attr_root_name(node: ast.Attribute) -> str | None:
-    """Return root `Name.id` of an attribute chain (`sa.sql.text` -> `'sa'`)."""
+    """Return root `Name.id` of an attribute/subscript path, else None."""
     cur: ast.AST = node
-    while isinstance(cur, ast.Attribute):
+    while isinstance(cur, (ast.Attribute, ast.Subscript)):
         cur = cur.value
     return cur.id if isinstance(cur, ast.Name) else None
 
 
 def _attr_lookup_method(node: ast.Attribute, aliases: dict[str, str]) -> str | None:
-    """Resolve exact and subscript-wildcard attribute sink aliases."""
+    """Resolve exact, opaque-receiver, and subscript-wildcard attribute aliases."""
     exact_key = attr_alias_key(node)
-    pat_suffix = _norm_attr_expr(node)
+    root = attr_root_name(node)
     combined = combine_sink_methods(
-        aliases.get(exact_key), aliases.get(f"attr*:{pat_suffix}")
+        aliases.get(exact_key), aliases.get(f"attr:.{node.attr}")
     )
+    if root is None:
+        attr_suffix = f".{node.attr}"
+        for key, method in aliases.items():
+            if key.startswith(("attr:", "attr*:")) and key.endswith(attr_suffix):
+                combined = combine_sink_methods(combined, method)
+        return combined
+    pat_suffix = _norm_attr_expr(node)
+    combined = combine_sink_methods(combined, aliases.get(f"attr*:{pat_suffix}"))
     if _has_dynamic_subscript(node):
-        root = pat_suffix.split("[", 1)[0].split(".", 1)[0]
         prefix = f"attr:{root}"
         for key, method in aliases.items():
             if key.startswith(prefix) and "[" in key:
@@ -368,33 +378,37 @@ def bind_for_aliases(
 
 
 def setattr_sa_root(node: ast.AST) -> str | None:
-    """Return `root` when `node` calls `setattr(root, 'text'|'sql'|dynamic, ...)`."""
+    """Return `root` when `node` calls `setattr(root[.attr], 'text'|'sql'|dyn, ...)`."""
     if (
         isinstance(node, ast.Call)
         and isinstance(node.func, ast.Name)
         and node.func.id == "setattr"
         and len(node.args) >= 2
-        and isinstance(node.args[0], ast.Name)
         and (
             not isinstance(node.args[1], ast.Constant)
             or node.args[1].value in {"text", "sql"}
         )
     ):
-        return node.args[0].id
+        arg0 = node.args[0]
+        if isinstance(arg0, ast.Name):
+            return arg0.id
+        if isinstance(arg0, ast.Attribute):
+            return attr_root_name(arg0)
     return None
 
 
 def drop_sa_target_attr(target: ast.AST, aliases: dict[str, str]) -> None:
-    """Drop `sa_mod:` provenance when `sa.text` or `sa.sql` is overwritten/deleted."""
+    """Drop SQLAlchemy provenance when `sa.text`/`sa.sql` or alias is patched."""
     if (
         isinstance(target, ast.Attribute)
         and target.attr in {"text", "sql"}
         and (root := attr_root_name(target)) is not None
+        and (root in {"sqlalchemy", "sql"} or f"{SA_MOD_PREFIX}{root}" in aliases)
     ):
-        clear_sa_aliases(aliases, (root,))
+        clear_sa_aliases(aliases)
 
 
-def drop_sa_attr_and_star(nodes: list[ast.stmt], aliases: dict[str, str]) -> None:
+def drop_sa_attr_and_star(nodes: Sequence[ast.stmt], aliases: dict[str, str]) -> None:
     """Drop SQLAlchemy text provenance on `sa.text=`/`setattr` and `*` imports."""
     stack: list[ast.AST] = list(nodes)
     while stack:
@@ -413,34 +427,38 @@ def drop_sa_attr_and_star(nodes: list[ast.stmt], aliases: dict[str, str]) -> Non
                 drop_sa_target_attr(target, aliases)
         elif isinstance(cur, (ast.AnnAssign, ast.AugAssign)):
             drop_sa_target_attr(cur.target, aliases)
-        elif (sa_root := setattr_sa_root(cur)) is not None:
-            clear_sa_aliases(aliases, (sa_root,))
+        elif (sa_root := setattr_sa_root(cur)) is not None and (
+            sa_root in {"sqlalchemy", "sql"} or f"{SA_MOD_PREFIX}{sa_root}" in aliases
+        ):
+            clear_sa_aliases(aliases)
         stack.extend(ast.iter_child_nodes(cur))
 
 
-def sa_monkeypatched_roots(tree: ast.Module) -> set[str]:
-    """Collect module roots whose `.text`/`.sql` is monkeypatched across `tree`."""
-    roots: set[str] = set()
+def is_sa_monkeypatched(tree: ast.Module) -> bool:
+    """True when any `sqlalchemy` module/submod/alias has `.text`/`.sql` patched."""
+    sa_roots: set[str] = {"sqlalchemy", "sql"}
     for node in ast.walk(tree):
-        if (sa_root := setattr_sa_root(node)) is not None:
-            roots.add(sa_root)
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            for sub in ast.walk(node):
-                targets = (
-                    sub.targets
-                    if isinstance(sub, (ast.Assign, ast.Delete))
-                    else [sub.target]
-                    if isinstance(sub, (ast.AnnAssign, ast.AugAssign))
-                    else ()
-                )
-                for tgt in targets:
-                    if (
-                        isinstance(tgt, ast.Attribute)
-                        and tgt.attr in {"text", "sql"}
-                        and (root := attr_root_name(tgt)) is not None
-                    ):
-                        roots.add(root)
-    return roots
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            for key in import_aliases(node):
+                if key.startswith(SA_MOD_PREFIX):
+                    sa_roots.add(key.split(":", 1)[1])
+    for node in ast.walk(tree):
+        if (sa_root := setattr_sa_root(node)) is not None and sa_root in sa_roots:
+            return True
+        if isinstance(node, (ast.Assign, ast.Delete, ast.AnnAssign, ast.AugAssign)):
+            targets = (
+                node.targets
+                if isinstance(node, (ast.Assign, ast.Delete))
+                else [node.target]
+            )
+            for tgt in targets:
+                if (
+                    isinstance(tgt, ast.Attribute)
+                    and tgt.attr in {"text", "sql"}
+                    and attr_root_name(tgt) in sa_roots
+                ):
+                    return True
+    return False
 
 
 def assign_leaf_target(
@@ -460,7 +478,11 @@ def assign_leaf_target(
     elif clear:
         if isinstance(target, ast.Attribute):
             drop_sa_target_attr(target, aliases)
-            set_name_alias(aliases, attr_alias_key(target), alias, clear=True)
+            if attr_root_name(target) is None:
+                if alias is not None:
+                    merge_aliases(aliases, {attr_alias_key(target): alias})
+            else:
+                set_name_alias(aliases, attr_alias_key(target), alias, clear=True)
         elif isinstance(target, ast.Subscript) and (
             root_name := subscript_root_name(target)
         ):

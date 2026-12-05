@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import ast
 import warnings
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 
 from migration_dml_guard_aliases import (
     KEY_ALIAS_PREFIX,
+    SA_DISABLED_KEY,
     SA_MOD_PREFIX,
     SA_TEXT_PREFIX,
     assign_leaf_into_aliases,
@@ -23,9 +24,9 @@ from migration_dml_guard_aliases import (
     import_aliases,
     imported_local_names,
     is_plain_seq_pair,
+    is_sa_monkeypatched,
     merge_aliases,
     merge_unpacked_later,
-    sa_monkeypatched_roots,
     setattr_sa_root,
     target_names,
 )
@@ -123,7 +124,7 @@ def _drop_names(env: SqlEnv, names: Iterable[str]) -> None:
 def _copy_aliases_dropping_sa(
     aliases: dict[str, str],
     drop_names: Iterable[str],
-    nodes: list[ast.stmt] = (),  # type: ignore[assignment]
+    nodes: Sequence[ast.stmt] = (),
 ) -> dict[str, str]:
     """Copy `aliases` and clear SQLAlchemy provenance for mutated/rebound names."""
     copied = dict(aliases)
@@ -394,6 +395,8 @@ def _helper_sa_refs(
     args: frozenset[str],
 ) -> frozenset[str]:
     """Return SQLAlchemy `text` helper keys active inside `stmt`."""
+    if SA_DISABLED_KEY in base_aliases:
+        return frozenset()
     scoped = {
         k: v
         for k, v in base_aliases.items()
@@ -415,6 +418,33 @@ def _helper_sa_refs(
             clear_sa_aliases(scoped, _mutated_names([sub]))
             drop_sa_attr_and_star([sub], scoped)
     return _sa_refs(scoped)
+
+
+def _guaranteed_try_imports(stmt: ast.Try) -> dict[str, str]:
+    """Return unconditional `sqlalchemy` imports from `try` whose handlers all raise."""
+    if (
+        not stmt.handlers
+        or stmt.orelse
+        or not all(h.body and isinstance(h.body[-1], ast.Raise) for h in stmt.handlers)
+    ):
+        return {}
+    imported: dict[str, str] = {}
+    for sub in stmt.body:
+        if isinstance(sub, (ast.Import, ast.ImportFrom)):
+            for name in imported_local_names(sub):
+                clear_sa_aliases(imported, (name,))
+            imported.update(import_aliases(sub))
+        else:
+            clear_sa_aliases(imported, _mutated_names([sub]))
+            drop_sa_attr_and_star([sub], imported)
+    fin_mutated = _mutated_names(stmt.finalbody)
+    clear_sa_aliases(imported, fin_mutated)
+    drop_sa_attr_and_star(stmt.finalbody, imported)
+    return {
+        k: v
+        for k, v in imported.items()
+        if k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX))
+    }
 
 
 def _collect_helper_returns(
@@ -491,6 +521,8 @@ def _sa_refs(
     aliases: dict[str, str], shadows: frozenset[str] = frozenset()
 ) -> frozenset[str]:
     """Return active SQLAlchemy `text` helper keys unshadowed in current scope."""
+    if SA_DISABLED_KEY in aliases:
+        return frozenset()
     return frozenset(
         k
         for k in aliases
@@ -679,10 +711,21 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 )
                 nonlocals = _decl_names(stmt, ast.Nonlocal, enabled=has_nonlocal)
                 global_names = _decl_names(stmt, ast.Global, enabled=has_global)
+                later_nonlocals = (
+                    set().union(
+                        *(
+                            _decl_names(s, ast.Nonlocal, enabled=True)
+                            for s in stmts[idx + 1 :]
+                        )
+                    )
+                    if has_nonlocal
+                    else set()
+                )
                 fn_rebound = (
                     _arg_names(stmt.args)
                     | nonlocals
                     | global_names
+                    | later_nonlocals
                     | _mutated_names(stmts[idx + 1 :])
                 )
                 _drop_names(fn_env, fn_rebound)
@@ -864,7 +907,9 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
 
     # Pass 1: evaluate top-level statements and definition headers in order.
     mod_env: SqlEnv = {}
-    mod_aliases: dict[str, str] = {}
+    mod_aliases: dict[str, str] = (
+        {SA_DISABLED_KEY: "1"} if is_sa_monkeypatched(tree) else {}
+    )
     mod_dicts: set[str] = set()
     top_defs: list[ast.stmt] = []
     for top in tree.body:
@@ -878,13 +923,15 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 walk_stmts([top], mod_env, mod_aliases, dict_vars=mod_dicts),
             )
             _invalidate_after_compound(top, mod_env, mod_aliases)
+            if isinstance(top, ast.Try) and SA_DISABLED_KEY not in mod_aliases:
+                mod_aliases.update(_guaranteed_try_imports(top))
         else:
             _apply_named_exprs(top, mod_env, mod_aliases)
             check_stmt_calls(top, mod_env, mod_aliases)
             _bind_assignment(top, mod_env, mod_aliases, mod_dicts)
     global_decls = _decl_names(tree, ast.Global, enabled=has_global)
     _drop_names(mod_env, global_decls)
-    clear_sa_aliases(mod_aliases, global_decls | sa_monkeypatched_roots(tree))
+    clear_sa_aliases(mod_aliases, global_decls)
     for def_node in top_defs:
         if hasattr(def_node, "name"):
             mod_env.pop(def_node.name, None)
