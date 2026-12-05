@@ -80,7 +80,12 @@ keeps that file judged. The result depends on which refs are present locally: a 
 the clone lacks, a record its copy does not hold, or no branch to name the work fails
 closed, judging the record as the PR's own, and the failure message says to fetch the
 parent branch and stop tracking it as upstream rather than remove its record.
-A record any attestation file already held at the merge base does not count, under any file name. The graph's trust tier counts a note's own `verified` entries and its
+A record any attestation file already held at the merge base does not count, under any file name.
+Impact reads those files, and the merge-base notes it checks coverage against, through one
+`git cat-file --batch` each, by the object ids `git ls-tree` lists, rather than one `git show`
+per file (STA-444, 2026-12-05: with 2313 attestation files the per-file reads took 550 s of
+each push). A blob the object store lacks holds no records and a missing note still fails the
+check, as a failed `git show` did. The graph's trust tier counts a note's own `verified` entries and its
 attestation records together, only those with `pass` or `warning`, so a stable note whose
 every record is `unknown` is `unverified` and draws FRS-004. A note's drift clock is its
 own timestamp or its latest attestation, whichever is later, a dependency-only record

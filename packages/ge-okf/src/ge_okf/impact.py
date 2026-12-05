@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import tempfile
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
@@ -191,6 +192,45 @@ def _decode_git_paths(output: bytes) -> tuple[str, ...]:
     )
 
 
+def _tree_entries(output: bytes) -> tuple[tuple[str, str], ...]:
+    """The (path, object id) of each entry a `git ls-tree -r -z` listing names."""
+    entries = []
+    for line in _decode_git_paths(output):
+        meta, _, path = line.partition("\t")
+        entries.append((path, meta.rsplit(" ", 1)[-1]))
+    return tuple(entries)
+
+
+def _read_blobs(workspace_root: Path, object_ids: Iterable[str]) -> dict[str, bytes]:
+    """Each blob of *object_ids* the object store holds, read by one `git cat-file`;
+    a missing object is left out, as a `git show` of it fails."""
+    request = "".join(f"{object_id}\n" for object_id in object_ids).encode()
+    if not request:
+        return {}
+    result = subprocess.run(
+        ["git", "cat-file", "--batch"],
+        cwd=workspace_root,
+        input=request,
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        return {}
+    blobs: dict[str, bytes] = {}
+    output, offset = result.stdout, 0
+    while offset < len(output):
+        end = output.index(b"\n", offset)
+        header = output[offset:end].split(b" ")
+        offset = end + 1
+        # "<oid> <type> <size>" precedes its content; "<oid> missing" carries none.
+        if len(header) == 3:
+            size = int(header[2])
+            if header[1] == b"blob":
+                blobs[header[0].decode()] = output[offset : offset + size]
+            offset += size + 1
+    return blobs
+
+
 def _git_changed_paths(
     workspace_root: Path, merge_base: str, display_base: str
 ) -> tuple[str, ...]:
@@ -355,7 +395,7 @@ def _coverage_rules_at_revision(
 ) -> _CoverageIndex:
     """Load coverage metadata from the merge-base tree."""
     pathspec = okf_relative.as_posix()
-    command = ["git", "ls-tree", "-r", "--name-only", "-z", revision, "--"]
+    command = ["git", "ls-tree", "-r", "-z", revision, "--"]
     if pathspec != ".":
         command.append(pathspec)
     listed = subprocess.run(
@@ -370,28 +410,23 @@ def _coverage_rules_at_revision(
             f"cannot read OKF coverage at {revision!r}: {message}"
         )
 
-    markdown_paths = tuple(
-        path for path in _decode_git_paths(listed.stdout) if path.endswith(".md")
+    markdown = tuple(
+        entry for entry in _tree_entries(listed.stdout) if entry[0].endswith(".md")
     )
+    blobs = _read_blobs(workspace_root, (object_id for _, object_id in markdown))
     with tempfile.TemporaryDirectory(
         prefix="ge-okf-impact-", dir=snapshot_scratch()
     ) as temp_dir:
         snapshot_root = Path(temp_dir)
-        for repo_path in markdown_paths:
-            content = subprocess.run(
-                ["git", "show", f"{revision}:{repo_path}"],
-                cwd=workspace_root,
-                capture_output=True,
-                check=False,
-            )
-            if content.returncode != 0:
-                message = content.stderr.decode(errors="replace").strip()
+        for repo_path, object_id in markdown:
+            content = blobs.get(object_id)
+            if content is None:
                 raise ImpactConfigurationError(
-                    f"cannot read {repo_path!r} at {revision!r}: {message}"
+                    f"cannot read {repo_path!r} at {revision!r}: object not found"
                 )
             destination = snapshot_root / repo_path
             destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_bytes(content.stdout)
+            destination.write_bytes(content)
         snapshot_okf = snapshot_root / okf_relative
         snapshot_okf.mkdir(parents=True, exist_ok=True)
         return _coverage_index(snapshot_okf, snapshot_root)
@@ -415,23 +450,20 @@ def _base_records(
     """Every stamp the attestation files held at the merge base, so a copied or
     renamed file brings no old record in as new."""
     listed = subprocess.run(
-        ["git", "ls-tree", "-r", "--name-only", "-z", merge_base, "--", f"{folder}/"],
+        ["git", "ls-tree", "-r", "-z", merge_base, "--", f"{folder}/"],
         cwd=workspace_root,
         capture_output=True,
         check=False,
     )
+    files = [
+        entry for entry in _tree_entries(listed.stdout) if entry[0].endswith(".yaml")
+    ]
+    blobs = _read_blobs(workspace_root, (object_id for _, object_id in files))
     keys: set[tuple[object, ...]] = set()
-    for repo_path in _decode_git_paths(listed.stdout):
-        if not repo_path.endswith(".yaml"):
-            continue
-        shown = subprocess.run(
-            ["git", "show", f"{merge_base}:{repo_path}"],
-            cwd=workspace_root,
-            capture_output=True,
-            check=False,
-        )
-        if shown.returncode == 0:
-            held, _ = parse_records(shown.stdout.decode(errors="replace"), repo_path)
+    for repo_path, object_id in files:
+        if object_id in blobs:
+            text = blobs[object_id].decode(errors="replace")
+            held, _ = parse_records(text, repo_path)
             keys.update(_record_key(old) for old in held)
     return keys
 
