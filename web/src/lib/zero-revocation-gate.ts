@@ -16,7 +16,7 @@ export interface ZeroRevocationGate {
 
 const clearedRevocationByClient = new WeakMap<QueryClient, Map<string, number>>();
 const pendingResetByClient = new WeakMap<QueryClient, Map<string, { readonly revokedAt: number; readonly promise: Promise<void> }>>();
-const refusedUpdateByClient = new WeakMap<QueryClient, Map<string, number>>();
+const refusedUpdateByQuery = new WeakMap<object, number>();
 
 /** Return the newest revocation timestamp already cleared for `(client, keyHash)`. */
 function getClearedRevocation(client: QueryClient, keyHash: string): number | undefined {
@@ -36,24 +36,19 @@ function recordClearedRevocation(client: QueryClient, keyHash: string, revokedAt
   }
 }
 
-/** Return the `dataUpdateCount` refused by a 401/403/404 for `(client, keyHash)`, if any. */
-function getRefusedUpdateCount(client: QueryClient, keyHash: string): number | undefined {
-  return refusedUpdateByClient.get(client)?.get(keyHash);
+/** Return the `dataUpdateCount` refused by a 401/403/404 on *cachedQuery*, if any. */
+function getRefusedUpdateCount(cachedQuery: object | undefined): number | undefined {
+  return cachedQuery ? refusedUpdateByQuery.get(cachedQuery) : undefined;
 }
 
-/** Persist a refused `dataUpdateCount` on *client* so remounts never resurrect refused rows. */
-function recordRefusedUpdateCount(client: QueryClient, keyHash: string, updateCount: number): void {
-  let byKey = refusedUpdateByClient.get(client);
-  if (!byKey) {
-    byKey = new Map();
-    refusedUpdateByClient.set(client, byKey);
-  }
-  byKey.set(keyHash, updateCount);
+/** Persist a refused `dataUpdateCount` on *cachedQuery* so remounts stay closed while GC clears it. */
+function recordRefusedUpdateCount(cachedQuery: object, updateCount: number): void {
+  refusedUpdateByQuery.set(cachedQuery, updateCount);
 }
 
-/** Clear any persisted refusal for `(client, keyHash)` once newer data succeeds or cache resets. */
-function clearRefusedUpdateCount(client: QueryClient, keyHash: string): void {
-  refusedUpdateByClient.get(client)?.delete(keyHash);
+/** Clear any persisted refusal on *cachedQuery* once newer authorized data succeeds. */
+function clearRefusedUpdateCount(cachedQuery: object): void {
+  refusedUpdateByQuery.delete(cachedQuery);
 }
 
 /** Cancel, reset in place, and remove `(client, keyHash)` once per `(keyHash, revokedAt)` boundary. */
@@ -83,7 +78,6 @@ function clearRevokedQuery(client: QueryClient, keyHash: string, revokedAt: numb
     .then(/** Remove the old query entry and record this revocation boundary as cleared. */ () => {
       client.removeQueries(match);
       recordClearedRevocation(client, keyHash, revokedAt);
-      clearRefusedUpdateCount(client, keyHash);
     })
     .finally(/** Drop the in-flight reset entry once this boundary settles. */ () => {
       if (pending?.get(keyHash)?.promise === promise) {
@@ -151,18 +145,19 @@ export function useZeroRevocationGate({
 }): ZeroRevocationGate {
   const queryClient = useQueryClient();
   const keyHash = hashKey(queryKey);
-  const dataUpdateCount = queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0;
+  const cachedQuery = queryClient.getQueryCache().get(keyHash);
+  const dataUpdateCount = cachedQuery?.state.dataUpdateCount ?? 0;
   const activeAccessRefusal = rest.isError && accessFailure(rest.error);
-  const recordedRefusal = getRefusedUpdateCount(queryClient, keyHash);
+  const recordedRefusal = getRefusedUpdateCount(cachedQuery);
 
-  useEffect(/** Persist access refusals on the QueryClient so remounts never reveal refused rows. */ () => {
-    if (resetting) return;
+  useEffect(/** Persist access refusals on the Query instance so remounts stay closed while GC drops them. */ () => {
+    if (resetting || !cachedQuery) return;
     if (activeAccessRefusal) {
-      recordRefusedUpdateCount(queryClient, keyHash, dataUpdateCount);
+      recordRefusedUpdateCount(cachedQuery, dataUpdateCount);
     } else if (recordedRefusal !== undefined && dataUpdateCount > recordedRefusal) {
-      clearRefusedUpdateCount(queryClient, keyHash);
+      clearRefusedUpdateCount(cachedQuery);
     }
-  }, [queryClient, keyHash, resetting, activeAccessRefusal, dataUpdateCount, recordedRefusal]);
+  }, [cachedQuery, resetting, activeAccessRefusal, dataUpdateCount, recordedRefusal]);
 
   const accessRefused =
     activeAccessRefusal ||

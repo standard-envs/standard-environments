@@ -536,3 +536,55 @@ it("keeps refused canonical rows hidden across unmount and remount after 200 -> 
     expect(screen.getByTestId("state")).toHaveTextContent("rows:1|names:reauthorized-fresh|err:none"),
   );
 });
+
+it("scopes persisted refusals to the cached Query instance so a fresh 200 renders after GC", /** Removing and recreating the Query resets its refusal state so the first fresh 200 is visible. */ async () => {
+  const query = { datasetId: DATASET_ID, limit: 50, offset: 0 };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  zeroMocks.canonicalPage.mockReturnValue(undefined);
+  vi.spyOn(datasetApi, "fetchBenchmarkTaskCounts").mockResolvedValue([
+    { taskId: "44444444-4444-4444-8444-444444444441", runCount: 0, gradedTrialCount: 0 },
+  ]);
+  const fetchSpy = vi
+    .spyOn(datasetApi, "fetchCorpusTaskPage")
+    .mockResolvedValueOnce(makeCanonicalPage("first-authorized"))
+    .mockRejectedValueOnce(new customApi.CustomBenchmarkRequestError("403 Forbidden", 403))
+    .mockResolvedValueOnce(makeCanonicalPage("after-gc-authorized"));
+
+  /** Render canonical rows and error state. */
+  function Probe() {
+    const page = useCanonicalTaskPage("alice", query, true, false);
+    return (
+      <span data-testid="state">{`rows:${page.data?.items.length ?? 0}|names:${page.data?.items.map(/** Select name. */ (t) => t.name).join(",") ?? ""}|err:${page.error?.message ?? "none"}`}</span>
+    );
+  }
+
+  const first = render(
+    <QueryClientProvider client={client}>
+      <Probe />
+    </QueryClientProvider>,
+  );
+
+  await waitFor(/** Confirm initial 200 renders rows. */ () =>
+    expect(screen.getByTestId("state")).toHaveTextContent("rows:1|names:first-authorized|err:none"),
+  );
+
+  await client.refetchQueries({ queryKey: corpusTasksKey("alice", query) });
+  await waitFor(/** Confirm 403 hides rows and records the refusal on the cached Query instance. */ () =>
+    expect(screen.getByTestId("state")).toHaveTextContent("rows:0|names:|err:403 Forbidden"),
+  );
+
+  // Simulate navigating away until React Query garbage-collects the refused Query entry.
+  first.unmount();
+  client.removeQueries({ queryKey: corpusTasksKey("alice", query), exact: true });
+
+  // Returning later creates a new Query (dataUpdateCount restarts at 0 -> 1); its first 200 must show.
+  render(
+    <QueryClientProvider client={client}>
+      <Probe />
+    </QueryClientProvider>,
+  );
+  await waitFor(/** Confirm first fresh 200 on the recreated Query renders immediately. */ () =>
+    expect(screen.getByTestId("state")).toHaveTextContent("rows:1|names:after-gc-authorized|err:none"),
+  );
+  expect(fetchSpy).toHaveBeenCalledTimes(3);
+});
