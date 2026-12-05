@@ -1012,6 +1012,8 @@ export function useAgentRoster(devUserId: string, pluginPicks = false, enabled =
   const fromZero = Array.isArray(rows) && rows.length === 1 && rows[0]?.userId === devUserId;
   const pending = rows === ZERO_PENDING;
   const rest = enabled && !fromZero && !pending;
+  // Events keep a cached fallback current while Zero waits, without starting a GET.
+  const fallbackEvents = enabled && !fromZero;
   const revokedAt = rows && typeof rows === "object" && "zeroReadRevokedAt" in rows ? rows.zeroReadRevokedAt : undefined;
   const scope = `${devUserId}:${pluginPicks}`;
   const [authority, setAuthority] = useState<{ scope: string; wasZero: boolean; revokedAt?: number; generation?: string }>({ scope, wasZero: false });
@@ -1021,7 +1023,8 @@ export function useAgentRoster(devUserId: string, pluginPicks = false, enabled =
     ? { scope, wasZero: false, revokedAt, generation: crypto.randomUUID() }
     : fromZero && !currentAuthority.wasZero ? { ...currentAuthority, wasZero: true } : currentAuthority;
   if (nextAuthority !== authority) setAuthority(nextAuthority);
-  useLiveSubjects([rest && liveSubject.credentials(devUserId), rest && liveSubject.endpoints(devUserId), rest && liveSubject.platformModels], queryKeys.agents(devUserId));
+  useLiveSubjects([fallbackEvents && liveSubject.credentials(devUserId), fallbackEvents && liveSubject.endpoints(devUserId),
+    fallbackEvents && liveSubject.platformModels], queryKeys.agents(devUserId));
   const rosterQuery = agentRosterQuery(devUserId, pluginPicks);
   const queryKey = nextAuthority.generation ? [...rosterQuery.queryKey, "authority", nextAuthority.generation] : rosterQuery.queryKey;
   const query = useQuery({ ...rosterQuery, queryKey, enabled: rest, staleTime: 60_000 });
@@ -1040,6 +1043,8 @@ export function useAgentRoster(devUserId: string, pluginPicks = false, enabled =
   }, [scope, enabled, revokedAt]);
   useEffect(() => {
     const state = reprobe.current;
+    // Review finding (PR #3475): the publisher writes reprobe_due only for trial rows;
+    // test_only_self_hosted_trial_rows_ask_for_a_reprobe covers both contexts.
     if (!marker || pluginPicks || !enabled || !state || state.scope !== scope || state.revokedAt !== revokedAt) return;
     const signature = JSON.stringify(marker.verdicts);
     state.latest = signature;
@@ -1074,10 +1079,10 @@ export function useAgentRoster(devUserId: string, pluginPicks = false, enabled =
     start();
   }, [marker, pluginPicks, enabled, scope, revokedAt]);
   if (fromZero) return { ...query, data, error: null, status: "success" as const, isSuccess: true,
-    isError: false, isPending: false, isLoading: false, isFetching: false, isFetched: true, fallbackEvents: rest };
+    isError: false, isPending: false, isLoading: false, isFetching: false, isFetched: true, fallbackEvents };
   if (pending) return { ...query, data: undefined, error: null, status: "pending" as const, isSuccess: false,
-    isError: false, isPending: true, isLoading: true, fallbackEvents: rest };
-  return { ...query, fallbackEvents: rest };
+    isError: false, isPending: true, isLoading: true, fallbackEvents };
+  return { ...query, fallbackEvents };
 }
 
 const NO_VERDICTS: readonly AgentVerdict[] = [];

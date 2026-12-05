@@ -171,7 +171,9 @@ read the viewer's deferred trial or plugin roster through `agentVerdicts.list`. 
 owner marker and ordered verdicts arrive in one query, and an initially dirty marker
 waits for its first build. A missing or dirty marker is pending until the shared
 deadline, then REST answers. Withdrawn access clears the old answer before REST
-reauthorizes it. The first stale trial verdict asks once for an endpoint re-probe;
+reauthorizes it. While the first build waits, credential, endpoint and platform-model
+events invalidate any cached REST roster without starting a GET. The first stale trial
+verdict asks once for an endpoint re-probe;
 a newly stale harness asks again, while an unchanged stale flag does not. Failed
 requests retry with failure-only backoff, and a later verdict change can ask again
 after retries are exhausted. The full picked-card model read remains on REST

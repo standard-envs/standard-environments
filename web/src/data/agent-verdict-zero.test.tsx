@@ -122,6 +122,41 @@ it("does not show an older REST verdict after replica access is withdrawn", () =
   }
 });
 
+it("hides an older REST verdict while a Zero-to-REST handoff reauthorizes", async () => {
+  zero.verdicts.mockReturnValue([{ userId: "alice", dirtyVersion: null, verdicts: [
+    { userId: "alice", context: "trial", harness: "codex", position: 0, verdict: wire("codex", "available"), reprobeDue: false },
+  ] }]);
+  let answer!: (value: Awaited<ReturnType<typeof api.fetchAgentVerdicts>>) => void;
+  vi.spyOn(api, "fetchAgentVerdicts").mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+  const { Wrapper, client } = liveWrapper();
+  client.setQueryData(["agents", "alice"], { verdicts: [{ name: "old-private-row" }], unreadable: [] });
+  const picker = renderHook(() => useAgentRoster("alice"), { wrapper: Wrapper });
+  try {
+    expect(picker.result.current.data?.verdicts).toMatchObject([{ name: "codex" }]);
+    zero.verdicts.mockReturnValue(undefined);
+    picker.rerender();
+    expect(picker.result.current.data).toBeUndefined();
+    await act(async () => { answer({ verdicts: [], unreadable: [] }); });
+    await waitFor(() => expect(picker.result.current.data).toEqual({ verdicts: [], unreadable: [] }));
+  } finally { picker.unmount(); client.clear(); }
+});
+
+it("invalidates a cached REST roster for events while Zero is pending", async () => {
+  zero.verdicts.mockReturnValue(ZERO_PENDING);
+  const get = vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [], unreadable: [] });
+  const { Wrapper, client } = liveWrapper();
+  client.setQueryData(["agents", "alice"], { verdicts: [{ name: "old" }], unreadable: [] });
+  const picker = renderHook(() => useAgentRoster("alice"), { wrapper: Wrapper });
+  try {
+    await waitFor(() => expect(streamSubjects()).toContain("credentials:alice"));
+    act(() => { markReady(); emitChange(["credentials:alice"]); });
+    expect(get).not.toHaveBeenCalled();
+    zero.verdicts.mockReturnValue(undefined);
+    picker.rerender();
+    await waitFor(() => expect(get).toHaveBeenCalledOnce());
+  } finally { picker.unmount(); client.clear(); }
+});
+
 
 it("asks once for all stale trial rows while the roster stays open", async () => {
   zero.verdicts.mockReturnValue([{ userId: "alice", dirtyVersion: null, verdicts: [

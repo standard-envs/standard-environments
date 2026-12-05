@@ -96,3 +96,10 @@
   status: pass
   method: "Read the roster reprobe and picked-card passages against the changed hook and event tests; other passages were not re-read."
   details: "New stale harness events trigger a fresh probe, and picked-card models retain event invalidation."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-228"
+  at: "2026-12-05T00:18:18.288184Z"
+  kind: reread
+  status: pass
+  method: "Read the roster fallback passage against the pending-state event subscription and regression test; other passages were not re-read."
+  details: "Events invalidate a cached REST roster while Zero is pending without triggering a GET."
