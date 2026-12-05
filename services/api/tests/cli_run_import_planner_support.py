@@ -13,6 +13,7 @@ from cli_run_import_test_support import (
     _Rows,
     _Values,
 )
+from sqlalchemy.sql.selectable import CompoundSelect
 
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
@@ -224,11 +225,21 @@ class _PlannerSession:
 
     async def execute(self, statement):
         """Return rows matching source IDs or canonical membership fields."""
+        params = statement.compile().params
+        values = tuple(params.values())
+        if isinstance(statement, CompoundSelect):
+            return _Rows(
+                sorted(
+                    {
+                        (task.org, task.name)
+                        for task in self.tasks
+                        if task.org in values and task.name in values
+                    }
+                )
+            )
         entities = tuple(
             description["entity"] for description in statement.column_descriptions
         )
-        params = statement.compile().params
-        values = tuple(params.values())
         if entities[0] is CliJobImport:
             return _Rows(
                 [
