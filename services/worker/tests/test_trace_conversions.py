@@ -243,12 +243,53 @@ async def test_launch_starts_cloud_run_execution_and_cancels_on_db_error() -> No
     assert await activities.launch(str(GROUP_ID)) == EXECUTION
     jobs.cancel.assert_awaited_once_with(EXECUTION)
 
-    # If DB persistence raises after jobs.run returns, launch cancels and re-raises.
+    # If DB persistence raises after jobs.run returns, launch cancels and preserves
+    # the execution handle in a non-retryable ApplicationError for workflow finish.
+    from temporalio.exceptions import ActivityError, ApplicationError, RetryState
+
+    from ge_worker.plugin_runs import STARTED_FAILURE
+
     jobs.cancel.reset_mock()
     session.get.side_effect = [group, folder, RuntimeError("db down")]
-    with pytest.raises(RuntimeError, match="db down"):
+    with pytest.raises(ApplicationError, match="db down") as exc_info:
         await activities.launch(str(GROUP_ID))
+    assert exc_info.value.type == STARTED_FAILURE
+    assert exc_info.value.non_retryable is True
+    assert exc_info.value.details == (EXECUTION,)
     jobs.cancel.assert_awaited_once_with(EXECUTION)
+
+    # TraceConversionWorkflow recovers the execution handle and passes it to finish.
+    wf = TraceConversionWorkflow()
+    finished_with: list[tuple[str, Seen, str]] = []
+
+    async def fake_execute(name: str, *args: Any, **kwargs: Any) -> Any:
+        """Fail launch with the ApplicationError and record the finish call."""
+        del args
+        call_args = kwargs["args"]
+        if name == "trace_conversion_launch":
+            err = ActivityError(
+                "launch failed",
+                scheduled_event_id=1,
+                started_event_id=2,
+                identity="test",
+                activity_type=name,
+                activity_id="1",
+                retry_state=RetryState.NON_RETRYABLE_FAILURE,
+            )
+            raise err from exc_info.value
+        if name == "trace_conversion_finish":
+            finished_with.append((call_args[0], call_args[1], call_args[2]))
+            return None
+        raise AssertionError(f"unexpected activity {name}")
+
+    with patch.object(workflow, "execute_activity", side_effect=fake_execute):
+        await wf.run(str(GROUP_ID))
+
+    assert len(finished_with) == 1
+    assert finished_with[0][0] == str(GROUP_ID)
+    assert finished_with[0][1].state is ExecutionState.FAILED
+    assert "db down" in (finished_with[0][1].message or "")
+    assert finished_with[0][2] == EXECUTION
 
 
 async def test_poll_cancels_execution_when_group_was_deleted() -> None:
