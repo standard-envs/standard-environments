@@ -150,10 +150,21 @@ export function importSummary(item: RepoImport): string {
 
 /** One source's eval sets, the query Settings and the benchmark picker share. The read
  *  names the set of links and imports from before eval sets, so cached ones reread. */
-export function repoManifestQuery(userId: string, source: RepoSource, queryClient: QueryClient) {
+export function repoManifestQuery(
+  userId: string,
+  source: RepoSource,
+  queryClient: QueryClient,
+  version = 0,
+) {
   return {
     // A new stale marker is a new key, so a cached pre-marker answer cannot skip the read.
-    queryKey: ["repo-manifest", userId, source.source_id, source.snapshot_stale_at] as const,
+    queryKey: [
+      "repo-manifest",
+      userId,
+      source.source_id,
+      source.snapshot_stale_at,
+      version,
+    ] as const,
     queryFn: async ({ signal }: { signal: AbortSignal }) => {
       const read = await fetchRepoManifest(source.source_id, signal);
       const imports = queryClient
