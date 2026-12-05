@@ -283,7 +283,10 @@ async def test_a_lineage_past_the_entry_limit_is_refused_before_the_next_page(
     task_id = uuid4()
     job_ids = [uuid4(), uuid4()]
     rows = [_attempt(job_id, task_id) for job_id in job_ids]
-    history = AsyncMock(return_value=(rows, 2, None if not refused else "more"))
+    page = (rows, 2, "more" if refused else None)
+    history = AsyncMock(
+        side_effect=[page, AssertionError("read a page past the limit")]
+    )
     monkeypatch.setattr(
         observability, "list_run_group_attempt_execution_history", history
     )
