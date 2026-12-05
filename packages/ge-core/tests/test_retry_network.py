@@ -208,6 +208,7 @@ def test_a_command_that_does_not_exist_keeps_its_own_failure(tmp_path: Path) -> 
 # -- which calls in the release chain use it ----------------------------------------
 
 CHAIN = [
+    ".github/workflows/build-images.yml",
     ".github/workflows/deploy.yml",
     ".github/workflows/migrate-database.yml",
     "infra/main-vm/last-release.sh",

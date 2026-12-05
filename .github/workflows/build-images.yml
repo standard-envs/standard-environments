@@ -104,7 +104,7 @@ jobs:
           DEPLOY_PAUSED: ${{ vars.DEPLOY_PAUSED }}
         run: |
           set -euo pipefail
-          tip="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          tip="$(scripts/retry_network.sh gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
           if [ "$tip" = "$COMMIT" ] && [ "${DEPLOY_PAUSED:-}" != "true" ]; then
             echo "publish=true" >> "$GITHUB_OUTPUT"
           else
