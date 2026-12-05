@@ -715,3 +715,57 @@ it("masks fine-grained GitHub PATs and real Google ya29 access tokens while keep
   expect(sentText).not.toContain(ghPat);
   expect(sentText).not.toContain(googleToken);
 });
+
+it("enforces the 1 MiB bare JSONL line limit on raw UTF-8 bytes including newline before trimming or parsing", async () => {
+  const MAX_BYTES = 1024 * 1024;
+  const metaJson = '{"type":"session_meta","payload":{"id":"t1"}}';
+
+  // Exact 1 MiB raw UTF-8 line including '\n' is checked and refused as Codex.
+  const exactPrefix = " ".repeat(MAX_BYTES - metaJson.length - 1);
+  const exactLine = new Blob([`${exactPrefix}${metaJson}\n`]);
+  expect(exactLine.size).toBe(MAX_BYTES);
+  vi.stubGlobal("fetch", vi.fn());
+  await expect(
+    uploadTraceGroup({ folder: "Refactors", files: [{ path: "rollout.jsonl", file: exactLine }] }),
+  ).rejects.toThrow("Codex sessions folder");
+
+  // Whitespace-padded line of MAX_BYTES + 1 raw bytes (tiny after trim) is skipped before trimming/parsing.
+  const paddedOver = new Blob([`${" ".repeat(MAX_BYTES - metaJson.length)}${metaJson}\n`]);
+  expect(paddedOver.size).toBe(MAX_BYTES + 1);
+
+  // Multibyte line > MAX_BYTES UTF-8 bytes (under MAX_BYTES UTF-16 code units) is skipped on raw bytes.
+  const emojiLead = '{"type":"session_meta","payload":{"id":"';
+  const emojiTail = '"}}\n';
+  const emojiCount = Math.floor((MAX_BYTES - emojiLead.length - emojiTail.length) / 4) + 1;
+  const multibyteOver = new Blob([`${emojiLead}${"🚀".repeat(emojiCount)}${emojiTail}`]);
+  expect(multibyteOver.size).toBeGreaterThan(MAX_BYTES);
+
+  const mockUpload = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    if (method === "POST" && url.endsWith("/uploads")) {
+      return new Response(JSON.stringify({
+        session_id: "s-raw", expires_at: "2026-12-06T10:00:00Z", file_count: 1, needed_count: 0, needed_bytes: 0,
+      }), { status: 201 });
+    }
+    if (method === "GET" && url.includes("/uploads/s-raw/targets")) {
+      return new Response(JSON.stringify({ items: [], next_start: null }), { status: 200 });
+    }
+    if (method === "POST" && url.endsWith("/uploads/s-raw/finalize")) {
+      return new Response(JSON.stringify({
+        group_id: "g-raw", folder_id: "f-1", label: "session", source: "claude-code",
+        status: "uploaded", failure: null, uploaded_at: "2026-12-05T10:00:00Z", byte_count: 1, lane_count: 1,
+      }), { status: 201 });
+    }
+    throw new Error(`Unexpected fetch ${method} ${url}`);
+  });
+  vi.stubGlobal("fetch", mockUpload);
+
+  await expect(
+    uploadTraceGroup({ folderId: "f-1", files: [{ path: "session.jsonl", file: paddedOver }] }),
+  ).resolves.toMatchObject({ group_id: "g-raw" });
+
+  await expect(
+    uploadTraceGroup({ folderId: "f-1", files: [{ path: "session.jsonl", file: multibyteOver }] }),
+  ).resolves.toMatchObject({ group_id: "g-raw" });
+});

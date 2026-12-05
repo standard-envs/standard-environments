@@ -209,24 +209,50 @@ function checkBareJsonlLine(line: string): void {
   }
 }
 
-/** Stream-scan JSONL lines across *file* in bounded chunks, honoring the per-line metadata limit. */
+/** Stream-scan JSONL lines across *file* in bounded chunks, enforcing the per-line raw UTF-8 byte limit. */
 async function scanBareJsonlForHarness(file: Blob): Promise<void> {
   const decoder = new TextDecoder("utf-8");
   let offset = 0;
-  let carry = "";
+  let carryParts: Uint8Array[] = [];
+  let carryBytes = 0;
   let skipUntilNewline = false;
-  const scanChunk = (chunk: string) => {
+
+  const inspectLine = (tail: Uint8Array, rawTailBytes: number) => {
+    const rawLineBytes = carryBytes + rawTailBytes;
+    if (rawLineBytes > MAX_CODEX_META_LINE_BYTES) {
+      carryParts = [];
+      carryBytes = 0;
+      return;
+    }
+    const merged = new Uint8Array(carryBytes + tail.byteLength);
+    let pos = 0;
+    for (const part of carryParts) {
+      merged.set(part, pos);
+      pos += part.byteLength;
+    }
+    merged.set(tail, pos);
+    carryParts = [];
+    carryBytes = 0;
+    checkBareJsonlLine(decoder.decode(merged).trim());
+  };
+
+  while (offset < file.size) {
+    const end = Math.min(offset + MAX_CODEX_META_LINE_BYTES, file.size);
+    const chunk = new Uint8Array(await file.slice(offset, end).arrayBuffer());
+    offset = end;
     let cursor = 0;
-    while (cursor < chunk.length) {
-      const nl = chunk.indexOf("\n", cursor);
+    while (cursor < chunk.byteLength) {
+      const nl = chunk.indexOf(0x0a, cursor);
       if (nl < 0) {
         if (!skipUntilNewline) {
-          const piece = chunk.slice(cursor);
-          if (carry.length + piece.length > MAX_CODEX_META_LINE_BYTES) {
-            carry = "";
+          const rest = chunk.subarray(cursor);
+          if (carryBytes + rest.byteLength > MAX_CODEX_META_LINE_BYTES) {
+            carryParts = [];
+            carryBytes = 0;
             skipUntilNewline = true;
           } else {
-            carry += piece;
+            carryParts.push(rest);
+            carryBytes += rest.byteLength;
           }
         }
         break;
@@ -236,22 +262,13 @@ async function scanBareJsonlForHarness(file: Blob): Promise<void> {
         cursor = nl + 1;
         continue;
       }
-      const line = (carry + chunk.slice(cursor, nl)).trim();
-      carry = "";
+      // Count raw UTF-8 bytes including '\n' (0x0a) before decoding or trimming.
+      inspectLine(chunk.subarray(cursor, nl), nl - cursor + 1);
       cursor = nl + 1;
-      if (line.length <= MAX_CODEX_META_LINE_BYTES) checkBareJsonlLine(line);
     }
-  };
-  while (offset < file.size) {
-    const end = Math.min(offset + MAX_CODEX_META_LINE_BYTES, file.size);
-    const slice = new Uint8Array(await file.slice(offset, end).arrayBuffer());
-    offset = end;
-    scanChunk(decoder.decode(slice, { stream: offset < file.size }));
   }
-  const tail = decoder.decode();
-  if (tail) scanChunk(tail);
-  if (!skipUntilNewline && carry.trim().length > 0 && carry.length <= MAX_CODEX_META_LINE_BYTES) {
-    checkBareJsonlLine(carry.trim());
+  if (!skipUntilNewline && carryBytes > 0) {
+    inspectLine(new Uint8Array(0), 0);
   }
 }
 
