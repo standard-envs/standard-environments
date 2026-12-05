@@ -128,13 +128,13 @@ holds when the run is over.
   plugin's Secret Manager, Slack, Gmail, reader-token, Monitoring, Logging and IAM code and a
   real `git` clone through it over TLS. Alerts and log entries are optional: a case naming
   neither (`dependency-bump`, an Aikido mail) gets a Monitoring and a Logging fake that hold
-  nothing. When a case sets `alert.fired_again = true`, `build` ensures the fake Monitoring's
-  alert list holds a recorded alert of the case's policy opened after the case's alert (or the
-  policy's earliest recorded alert while a case still seeds nearest recordings): if the case's
-  alert file lacks one, it lays the next recorded firing verbatim from
-  `tests/data/monitoring/alerts*.json` (`alerts-2026-11-02_03.json`, `alerts.json`, or any later
-  page), and refuses the build naming the policy when no such recording exists (`inputs(case)`
-  includes those pages for `fired_again` cases). The policy and the secret names stay required, and the world's project is the one
+  nothing. When a case sets `alert.fired_again = true` and its own alert is in the seeded alerts,
+  `build` ensures the fake Monitoring's alert list holds a recorded alert of the case's policy
+  opened after the case's alert: if the case's alert file lacks one, it lays the next recorded
+  firing verbatim from `tests/data/monitoring/alerts*.json` (`alerts-2026-11-02_03.json`,
+  `alerts.json`, or any later page), and refuses the build naming the policy when no such
+  recording exists (when the case's own alert is absent, nothing is added; `inputs(case)` includes
+  those pages for `fired_again` cases). The policy and the secret names stay required, and the world's project is the one
   whose own roles (`projects/<id>/roles/...`) the policy binds; a policy naming no project or
   two, or alerts recorded in another project, is refused. The
   world lets the reader's token read the IAM policy, which is not shown against Google.

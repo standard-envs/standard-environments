@@ -893,13 +893,12 @@ def test_a_fired_again_world_lays_an_in_window_recorded_alert_verbatim(
             ],
             "no recorded alert of policy 'GE API not ready'",
         ),
-        ([('alerts = "tests/data/monitoring/alerts.json"\n', "")], "hold none for policy 'GE error log lines'"),
         (
             [('ref = "0.oex726qkyyoz"', 'ref = "0.oeo14a80eebk"')],
             "has policy 'GE failed jobs', not 'GE error log lines'",
         ),
     ],
-    ids=["no-later-for-error-lines", "single-recorded-policy", "no-alerts-seeded", "case-alert-policy-mismatch"],
+    ids=["no-later-for-error-lines", "single-recorded-policy", "case-alert-policy-mismatch"],
 )
 def test_a_fired_again_case_with_no_later_recorded_alert_is_refused_naming_its_policy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, edits: list[tuple[str, str]], refusal: str
@@ -959,6 +958,19 @@ def test_a_new_recorded_alert_page_is_discovered_without_a_code_edit(
         CASE,
     )
     assert out == [latest, newer]
+
+
+def test_a_fired_again_case_whose_own_alert_is_absent_lays_nothing() -> None:
+    """When the case's own alert is not in `alerts`, `_alert_has_closed` already fails so nothing is added."""
+    recorded = json.loads((DATA / "monitoring" / "alerts.json").read_text())["alerts"]
+    single = [next(a for a in recorded if a["name"].endswith("/0.oenv1l4xpgcg"))]
+    out = world_builder._with_later_alert(
+        single,
+        {"ref": "0.oex726qkyyoz", "policy": "GE error log lines", "fired_again": True},
+        "general-envs-poc-20260824",
+        CASE,
+    )
+    assert out == single
 
 
 def test_malformed_recorded_alerts_raise_value_error_instead_of_key_or_attribute_error() -> None:

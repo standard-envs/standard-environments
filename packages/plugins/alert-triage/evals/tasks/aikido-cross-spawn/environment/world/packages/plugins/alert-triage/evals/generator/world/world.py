@@ -300,22 +300,15 @@ def _with_later_alert(
         raise ValueError(f"{case.name} sets fired_again with no alert policy")
     ref = str(alert.get("ref", ""))
     mine = next((item for item in alerts if item["name"].rsplit("/", 1)[-1] == ref), None)
-    if mine is not None:
-        mine_policy = _alert_policy(mine).get("displayName")
-        if mine_policy != policy:
-            raise ValueError(f"{case.name}'s alert {ref} has policy {mine_policy!r}, not {policy!r}")
-        anchor = mine
-    else:
-        # Review (headless, 2026-12-04), not changed: `error-line-right-fix` still uses nearest recorded alerts
-        # until its own alert is seeded (xfail in test_eval_world_build), so anchor on the policy's earliest alert.
-        same = [item for item in alerts if _alert_policy(item).get("displayName") == policy]
-        if not same:
-            raise ValueError(f"{case.name} sets fired_again, but its alerts hold none for policy {policy!r}")
-        anchor = min(same, key=_alert_opened)
-    policy_name = _alert_policy(anchor).get("name")
+    if mine is None:
+        return alerts
+    mine_policy = _alert_policy(mine).get("displayName")
+    if mine_policy != policy:
+        raise ValueError(f"{case.name}'s alert {ref} has policy {mine_policy!r}, not {policy!r}")
+    policy_name = _alert_policy(mine).get("name")
     if not policy_name:
         raise ValueError(f"{case.name}'s alert for policy {policy!r} names no policy resource")
-    opened = _alert_opened(anchor)
+    opened = _alert_opened(mine)
     if any(_alert_policy(item).get("name") == policy_name and _alert_opened(item) > opened for item in alerts):
         return alerts
     existing = {item["name"] for item in alerts}
