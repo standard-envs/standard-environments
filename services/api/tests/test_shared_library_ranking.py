@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -149,10 +150,14 @@ def test_the_whole_table_count_starts_from_the_scored_jobs() -> None:
     sql = _compile(publication_ranking.publication_shared_counts_select())
 
     assert "scored_runs AS MATERIALIZED" in sql
-    assert ".org = scored_runs.org" in sql
-    assert ".name = scored_runs.name" in sql
-    assert ".version >= scored_runs.version" in sql
-    assert "JOIN canonical_dataset_tasks ON canonical_dataset_tasks.task_id = " in sql
+    # Members join through the pinned task, so a job counts for newer pinned versions.
+    assert re.search(
+        r"FROM scored_runs JOIN tasks AS (\w+) ON \1\.org = scored_runs\.org"
+        r" AND \1\.name = scored_runs\.name AND \1\.version >= scored_runs\.version"
+        r" JOIN canonical_dataset_tasks"
+        r" ON canonical_dataset_tasks\.task_id = \1\.task_id",
+        sql,
+    )
     assert "ranked_target_tasks" not in sql
     assert "target_members" not in sql
     # The same signed-in eligibility rules as the targeted recount.

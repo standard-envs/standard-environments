@@ -43,6 +43,9 @@ def shared_scored_run_conditions() -> tuple[sa.ColumnElement[bool], ...]:
 def _counts_from_scored_jobs() -> sa.Select[tuple[UUID, int, int]]:
     """Count each publication from its scored jobs, matched by index to members pinned
     at or above the job's version; STA-443 replaced an 18+ minute member-pair scan."""
+    # Review (STA-443): this and the targeted form cannot drift apart: both read
+    # shared_scored_run_conditions, run_family, pinned_version_of and
+    # visitor_task_clause, only the join order differs, and parity found 0 of 565 off.
     ran = run_family("ran")
     scored = (
         sa.select(
