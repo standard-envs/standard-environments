@@ -9,6 +9,7 @@ import signal
 import sys
 import threading
 import urllib.request
+from collections.abc import Mapping
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -25,6 +26,10 @@ OUT, TRUST, KEYS = Path("/var/world"), Path("/var/world-trust"), Path("/var/worl
 #: The fakes' HTTPS port, and the loopback port only the collect hook in this container can reach.
 PORT, CONTROL = 443, 8099
 STATE = "state.json"
+# Review (headless, 2026-12-05), not changed: the host's key name is the operator's own variable, and the role
+# is fixed beside the fixer's `REVIEWER_ENV`; changing it in `bundle.toml` fails the reviewer tests.
+#: The host's reviewer key reaches this container as this env name, and leaves it as this file on the keys volume.
+REVIEWER_KEY_ENV, REVIEWER_KEY_FILE = "GE_SUBAGENT_REVIEWER_KEY", "reviewer-key"
 
 
 # Review finding shown invalid: this router adds no stray lines to `calls.jsonl`. Only the collect hook
@@ -46,19 +51,31 @@ class StateWriter:
         return Answer(200, {"written": str(self._path)})
 
 
-def _publish(made: Path, volume: Path, *, mode: int) -> None:
-    """Put the one file `made` on `volume` under its own name; it lands whole, by a rename inside the volume."""
+def _land(name: str, data: bytes, volume: Path, *, mode: int) -> None:
+    """Put `data` on `volume` as the file `name`; it lands whole, by a rename inside the volume."""
     volume.mkdir(parents=True, exist_ok=True)
-    landing = volume / f".{made.name}"
+    landing = volume / f".{name}"
     # Created with its final mode, so no moment exists when a key is readable by group or other.
     with os.fdopen(os.open(landing, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), "wb") as written:
-        written.write(made.read_bytes())
-    os.replace(landing, volume / made.name)
+        written.write(data)
+    os.replace(landing, volume / name)
+
+
+def _publish(made: Path, volume: Path, *, mode: int) -> None:
+    """Put the one file `made` on `volume` under its own name; it lands whole, by a rename inside the volume."""
+    _land(made.name, made.read_bytes(), volume, mode=mode)
+
+
+def publish_reviewer_key(keys: Path, env: Mapping[str, str] = os.environ) -> None:
+    """Relay the host's reviewer key onto `keys` as an owner-only file; write nothing when the host set none."""
+    key = env.get(REVIEWER_KEY_ENV, "")
+    if key:
+        _land(REVIEWER_KEY_FILE, key.encode(), keys, mode=0o600)
 
 
 def start(args: argparse.Namespace) -> tuple[World, list[ThreadingHTTPServer]]:
-    """Build the case's world, serve it over HTTPS and its state on loopback, then publish the job's key and, last,
-    the authority's certificate, the file a caller waits for to know the world is ready."""
+    """Build the case's world, serve it over HTTPS and its state on loopback, then publish the reviewer's and the job's
+    keys and, last, the authority's certificate, the file a caller waits for to know the world is ready."""
     args.out.mkdir(parents=True, exist_ok=True)
     world = build(CASES / args.case, args.out, SOURCE)
     # Review finding shown invalid: the leaf's key does not reach the artifacts. `/var/world` is the world's own
@@ -74,6 +91,7 @@ def start(args: argparse.Namespace) -> tuple[World, list[ThreadingHTTPServer]]:
     ]
     args.keys.mkdir(mode=0o700, parents=True, exist_ok=True)
     args.keys.chmod(0o700)  # a volume folder that exists already keeps its own mode through mkdir
+    publish_reviewer_key(args.keys)  # first: start.sh waits for the job key, so it also finds this file
     _publish(world.job_key, args.keys, mode=0o600)
     _publish(authority, args.trust, mode=0o644)
     return world, servers
