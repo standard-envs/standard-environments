@@ -690,6 +690,8 @@
         "installation_id",
         "manifest_path",
         "owner_id",
+        "snapshot",
+        "snapshot_stale_at",
         "source_id"
       ]
     },

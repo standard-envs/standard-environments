@@ -1,0 +1,35 @@
+- note: "okf/architectures/repo-sources.md"
+  by: "pi/sta-216-prb-zero-snapshot"
+  at: "2026-12-05T04:18:00.349688Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Stored snapshot and events section against services/zero/src/schema.ts, web/src/data/repo-sources-client.ts, web/src/lib/zero-reads.tsx, web/src/components/repo-imports.tsx and web/src/app/(app)/settings/repositories.tsx: Zero publishes snapshot and snapshot_stale_at; the page uses the snapshot while current and falls back to the manifest route only when absent/stale; the worker refresh calls resolve_legacy. The rest of the note was not re-read."
+  details: "PR B publishes the stored snapshot and stale marker over Zero and switches the Repositories page and free-set list to it."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "pi/sta-216-prb-zero-snapshot"
+  at: "2026-12-05T04:18:02.376221Z"
+  kind: reread
+  status: pass
+  method: "Re-read the owner-tables paragraph against services/zero/src/schema.ts, services/zero/publication.json and web/src/components/repo-imports.tsx: repoSources.own now carries snapshot and snapshotStaleAt, and the Repositories page uses them with the manifest read only as the stale/absent fallback; import reads stay REST. The rest of the note was not re-read."
+  details: "repoSources publishes the stored snapshot and stale marker for the Repositories page."
+- note: "okf/architectures/repo-imports.md"
+  by: "pi/sta-216-prb-zero-snapshot"
+  at: "2026-12-05T04:18:04.717433Z"
+  kind: reread
+  status: pass
+  method: "Re-read the legacy repair paragraph against services/worker/src/ge_worker/repo_imports.py: the webhook snapshot refresh calls resolve_legacy after its default-branch read, so a sets read names old imports and links without the page's manifest read. The rest of the note was not re-read."
+  details: "The webhook snapshot refresh also repairs legacy import/link sets."
+- note: "okf/architectures/campaigns.md"
+  by: "pi/sta-216-prb-zero-snapshot"
+  at: "2026-12-05T04:21:33.910428Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because zero-display-sync.md changed its owner-table paragraph. Searched for repo sources, repoSource, snapshot, snapshot_stale_at and Repositories; none of those reads are described here. Not re-read otherwise."
+  details: "The Repositories page now reads a published snapshot; campaign reads are unchanged."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "pi/sta-216-prb-zero-snapshot"
+  at: "2026-12-05T04:21:35.927163Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because zero-display-sync.md changed its owner-table paragraph. Searched for repo sources, repoSource, snapshot, snapshot_stale_at and Repositories; the comparison note does not describe this table. Not re-read otherwise."
+  details: "repoSources publishes snapshot/stale metadata; the comparison is unchanged."

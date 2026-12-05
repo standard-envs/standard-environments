@@ -175,19 +175,29 @@ export function repoManifestQuery(userId: string, source: RepoSource, queryClien
 }
 
 /** Every eval set no benchmark keeps yet, across the caller's repositories, for a new
- *  benchmark to follow; a set with no benchmark is listed once its manifest is read. */
+ *  benchmark to follow; a set with no benchmark is listed once its snapshot or manifest is read. */
 export function useFreeRepoSets(enabled: boolean) {
   const queryClient = useQueryClient();
   const { identity } = useIdentity();
   const sources = useRepoSources(enabled);
+  const all = sources.data ?? [];
+  const needsRead = all.filter(
+    (source) => source.snapshot === null || source.snapshot_stale_at !== null,
+  );
   const manifests = useQueries({
-    queries: (sources.data ?? []).map((source) => ({
+    queries: needsRead.map((source) => ({
       ...repoManifestQuery(identity.userId, source, queryClient),
       enabled,
     })),
   });
-  const free = (sources.data ?? []).flatMap((source, index) => {
-    const sets = manifests[index]?.data?.sets ?? [];
+  const setsFor = (source: RepoSource) => {
+    if (source.snapshot !== null && source.snapshot_stale_at === null) {
+      return source.snapshot.sets;
+    }
+    return manifests[needsRead.indexOf(source)]?.data?.sets ?? [];
+  };
+  const free = all.flatMap((source) => {
+    const sets = setsFor(source);
     // A link from before eval sets keeps a repository's only set.
     const taken = new Set(
       source.benchmarks.map((link) => link.manifest_path ?? (sets.length === 1 ? sets[0]?.path : null)),
@@ -197,7 +207,7 @@ export function useFreeRepoSets(enabled: boolean) {
       .map((set) => ({ source, set }));
   });
   // A repository whose sets could not be read is named, so it is not mistaken for full.
-  const unread = (sources.data ?? []).filter((_, index) => manifests[index]?.isError);
+  const unread = needsRead.filter((_, index) => manifests[index]?.isError);
   const retry = () => {
     // One click retries each failed set once; nothing repeats, so it is not a poll (Code rule 10).
     // eslint-disable-next-line no-restricted-syntax
@@ -216,6 +226,9 @@ function repoSourceFromZero(row: ZeroRepoSource): RepoSource {
     default_branch: row.defaultBranch,
     manifest_path: row.manifestPath,
     created_at: new Date(row.createdAt).toISOString(),
+    snapshot: row.snapshot ?? null,
+    snapshot_stale_at:
+      row.snapshotStaleAt == null ? null : new Date(row.snapshotStaleAt).toISOString(),
     benchmarks: (row.benchmarks ?? []).map(/** One eval-set link in the page's shape. */ (link) => ({
       manifest_path: link.manifestPath,
       benchmark_id: link.benchmarkId,

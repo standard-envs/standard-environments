@@ -46,6 +46,8 @@ const REPO_SOURCE: repoSourcesApi.RepoSource = {
   default_branch: "main",
   manifest_path: "se.toml",
   created_at: "2026-10-09T18:00:00Z",
+  snapshot: null,
+  snapshot_stale_at: null,
   benchmarks: [],
 };
 /** The repository's one eval set, its root `se.toml`, as `GET .../manifest` reads it. */

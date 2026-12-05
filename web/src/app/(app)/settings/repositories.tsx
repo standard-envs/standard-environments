@@ -67,7 +67,7 @@ function ManifestStatus({
 }: {
   readonly set: RepoSet | null;
   readonly source: RepoSource;
-  readonly data: RepoManifestStatus | undefined;
+  readonly data: Pick<RepoManifestStatus, "status" | "reason"> | undefined;
   readonly error: Error | null;
 }) {
   if (set) return <SetStatus set={set} source={source} />;
@@ -80,9 +80,13 @@ function ManifestStatus({
 function SourceRow({ source }: { readonly source: RepoSource }) {
   const queryClient = useQueryClient();
   const { identity, capabilities } = useIdentity();
-  // Review note (PR 797): one manifest read per row is deliberate; a user's sources are
-  // the handful they connected, and the list stops at 200 with a notice.
-  const manifest = useQuery(repoManifestQuery(identity.userId, source, queryClient));
+  // The stored snapshot answers while it is current; a missing or stale one falls back
+  // to the REST read, which stores a fresh snapshot and clears the marker.
+  const stored = source.snapshot !== null && source.snapshot_stale_at === null;
+  const manifest = useQuery({
+    ...repoManifestQuery(identity.userId, source, queryClient),
+    enabled: !stored,
+  });
   const refreshed = manifest.data;
   const moved =
     refreshed !== undefined &&
@@ -107,9 +111,8 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
   });
   // One row per eval set; before the read lands, or when the repository is
   // unreadable, a single row says why.
-  const sets: readonly (RepoSet | null)[] = manifest.data?.sets.length
-    ? manifest.data.sets
-    : [null];
+  const shown = stored ? source.snapshot : manifest.data;
+  const sets: readonly (RepoSet | null)[] = shown?.sets.length ? shown.sets : [null];
   return (
     <>
       {sets.map((set, index) => (
@@ -136,7 +139,7 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
             <ManifestStatus
               set={set}
               source={source}
-              data={manifest.data}
+              data={shown ?? undefined}
               error={manifest.error}
             />
             {index === 0 && manifest.error ? (

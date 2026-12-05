@@ -27,6 +27,7 @@ it("opens queued prompt launches in Runs without replacing completed comparisons
   vi.spyOn(repoSources, "fetchRepoSources").mockResolvedValue([{
     source_id: "1f0e2d3c-4b5a-4968-8776-655443322110", installation_id: 7, github_repo_id: 9,
     full_name: "org/repo", default_branch: "main", manifest_path: "se.toml", created_at: "2026-10-11T00:00:00Z",
+    snapshot: null, snapshot_stale_at: null,
     benchmarks: [{ manifest_path: "se.toml", benchmark_id: BENCHMARK_ID, current_import_id: null }],
   }]);
   vi.spyOn(repoSources, "fetchRepoImports").mockResolvedValue([]);

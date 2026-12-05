@@ -27,6 +27,61 @@ afterEach(() => {
 });
 
 describe("Repositories", () => {
+  it("renders a current stored snapshot without reading the manifest route", async () => {
+    const stored = {
+      ...sourceWire,
+      snapshot: {
+        status: "found",
+        commit: "4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c",
+        reason: null,
+        sets: [{ path: "se.toml", status: "found", reason: null }],
+      },
+      snapshot_stale_at: null,
+    };
+    routes({
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([stored]),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/imports`)}`]: () => response([]),
+    });
+
+    mount();
+
+    const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
+    expect(await within(row).findByText("se.toml found")).toBeInTheDocument();
+  });
+
+  it("falls back to the manifest when Zero says the stored snapshot is stale", async () => {
+    const stale = {
+      ...sourceWire,
+      snapshot: {
+        status: "found",
+        commit: "old",
+        reason: null,
+        sets: [{ path: "old/se.toml", status: "found", reason: null }],
+      },
+      snapshot_stale_at: "2026-12-05T00:00:00Z",
+    };
+    routes({
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([stale]),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
+        response({
+          status: "found",
+          commit: "new",
+          reason: null,
+          manifest: null,
+          sets: [{ path: "new/se.toml", status: "found", reason: null }],
+          full_name: "davidbzyk/Ollama",
+          default_branch: "main",
+        }),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/imports`)}`]: () => response([]),
+    });
+
+    mount();
+
+    const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
+    expect(await within(row).findByText("se.toml found")).toBeInTheDocument();
+    expect(within(row).getByText("new/se.toml")).toBeInTheDocument();
+  });
+
   it("imports a repository's evals and shows each read and trusted folder", async () => {
     let imported = false;
     const fetchMock = routes({

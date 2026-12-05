@@ -31,6 +31,8 @@ const PAGE_SOURCE: RepoSource = {
   default_branch: SOURCE.defaultBranch,
   manifest_path: SOURCE.manifestPath,
   created_at: new Date(SOURCE.createdAt).toISOString(),
+  snapshot: null,
+  snapshot_stale_at: null,
   benchmarks: [],
 };
 
@@ -80,6 +82,20 @@ it("answers the repository list from the replica with its eval-set links and no 
     benchmarks: [{ benchmark_id: "22222222-2222-4222-8222-222222222222", manifest_path: "se.toml", current_import_id: null }],
   });
   expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it("maps a published snapshot and its stale marker from the replica", /** The page reads both fields from the owner row. */ async () => {
+  const snapshot = {
+    status: "found" as const,
+    commit: "4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c",
+    reason: null,
+    sets: [{ path: "se.toml", status: "found" as const, reason: null }],
+  };
+  replica.sources = [{ ...SOURCE, snapshot, snapshotStaleAt: 1_700_000_000_000 }];
+  const { result } = renderHook(() => useRepoSources(), { wrapper });
+  await waitFor(() => expect(result.current.data).toHaveLength(1));
+  expect(result.current.data?.[0].snapshot).toEqual(snapshot);
+  expect(result.current.data?.[0].snapshot_stale_at).toBe(new Date(1_700_000_000_000).toISOString());
 });
 
 it("reads the list over REST when the replica holds no rows", /** No replica rows fall back to REST. */ async () => {
