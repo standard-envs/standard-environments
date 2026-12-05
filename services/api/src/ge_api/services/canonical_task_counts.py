@@ -757,6 +757,8 @@ async def lock_task_writes(
         expanded = await _expand_families(
             session, families=expanded, run_job_ids=queued - run_jobs
         )
+    # A refresh of any of these takes one hop more: a fork's parent, its other forks.
+    expanded = await _expand_families(session, families=expanded)
     # A family whose member rows this transaction writes later is held already.
     _reach_members(session, expanded, sorted(keyed))
     target_families = await _member_families(session, expanded)

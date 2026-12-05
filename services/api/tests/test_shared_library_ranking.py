@@ -818,6 +818,13 @@ async def test_fork_return_removal_queues_both_parent_and_fork_families(
         for r in undo_added
         if isinstance(r, ScoreRefreshQueue)
     ] == [("bench", "parent-task"), ("user-org", "fork-task")]
+    lock_writes.assert_awaited_once_with(
+        undo_session,
+        keys=[fork_id],
+        families=[("bench", "parent-task")],
+        task_ids=[fork_id],
+    )
+    lock_writes.reset_mock()
 
     reval_added: list[object] = []
     deleted_row = SimpleNamespace(

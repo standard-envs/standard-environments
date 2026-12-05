@@ -80,3 +80,10 @@
   status: pass
   method: "After the CI review round: read the lock-order paragraph against bundles.index_prepared_bundles (org_refusals, then lock_task_writes), ingest.lock_batch (lock_orgs, then lock_task_writes), and test_member_lock_order._unlocked/_reached/_places at this head. The rest of the note was not re-read."
   details: "Identity and org locks precede the member stages; the guard checks that the entry point reaches each write on every path (STA-413, #3585 review)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-413-member-key-lock-order"
+  at: "2026-12-05T23:06:55.336665Z"
+  kind: reread
+  status: pass
+  method: "After CI review round 2: read the lock-order paragraph against canonical_task_counts.lock_task_writes (second _expand_families over the held families), fork_run_returns.undo_return and revalidate_returns, and test_member_lock_order._fetched/_write_line at this head. The rest of the note was not re-read."
+  details: "The entry point holds one more fork-return hop, since any family it holds may be refreshed; the guard sees deletes of rows fetched from a trigger-source table (STA-413, #3585 review)."

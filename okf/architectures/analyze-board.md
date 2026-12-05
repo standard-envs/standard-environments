@@ -1913,8 +1913,10 @@ write: its commit drains canonical member rows, which a trigger that locked keys
 custom rows first would ask for out of order. The entry point also covers the families
 a later refresh in the transaction locks, the families of runs queued on its families
 or settled by the transaction (which the commit's drain locks), and the keys of forks
-returned to a task it writes (which that task's trigger rewrites), so a family outside
-its set raises `LockOrderError` rather than waiting; a commit by another session that
+returned to a task it writes (which that task's trigger rewrites). Any family it holds
+may be refreshed later, and that refresh expands one more hop over fork returns, so the
+entry point holds that hop too: a fork's parent reaches the parent's other returned
+forks. A family outside its set raises `LockOrderError` rather than waiting; a commit by another session that
 adds member rows, a queued run or a return between the lock and that refresh can still
 raise there. `reach_all` records a stage's keys in one pass over the held records.
 Task identity and org advisory locks come before all of these: a dataset publication
@@ -1922,7 +1924,8 @@ takes its member rows after `org_refusals` locks its orgs, as an ingest batch do
 `test_member_lock_order.py` fails when a service function writes a trigger source
 table without the entry point on every path before that write in that transaction: a
 call inside a branch covers only later writes in that branch, or in a later branch on
-the same parameter the function never rebinds (`if apply:`). `reach` records each stage a session's transaction begins and
+the same parameter the function never rebinds (`if apply:`). It reads a row a service
+fetched with `session.get` from such a table, then deletes, as a write. `reach` records each stage a session's transaction begins and
 raises `LockOrderError` for an earlier stage asked after a later one, since no retry
 makes the locks already held safe; the savepoints that swallow errors re-raise it. A
 released savepoint's locks stay held to the outer commit, so `reach` keeps their records,

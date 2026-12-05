@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import ast
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from runpy import run_path
 from types import SimpleNamespace
@@ -66,6 +66,7 @@ _NAMES = "|".join(RECEIVERS)
 _MARKED = re.compile(
     rf"\b(?:insert|pg_insert|update|delete)\((?:{_MODELS}|Task|CustomBenchmark)\)"
     rf"|\b(?:{_MODELS})\("
+    rf"|\.get\((?:{_MODELS}),"
     rf"|\b(?:{_NAMES})\.(?:{'|'.join(set().union(*WATCHED.values()))})\s*(?:,|=(?!=))"
     rf"|\.delete\([\w.]*\b(?:{_NAMES})\)"
     rf"|\bsetattr\([\w.]*\b(?:{_NAMES}),"
@@ -92,6 +93,7 @@ COVERED = {
     "custom_benchmarks.repoint_members": "lock_task_writes",
     "fork_run_returns.return_runs": "lock_task_writes",
     "fork_run_returns.revalidate_returns": "lock_task_writes",
+    "fork_run_returns.undo_return": "lock_task_writes",
     "fork_updates.apply_prepared_update": "writes the version it inserted, unseen",
     "forks.fork_for_user": "writes the fork it inserted, which no one else sees",
     "harbor_dataset_publish._publish_locked": "index_prepared_bundles",
@@ -147,8 +149,9 @@ def _raw_write(text: str) -> bool:
     )
 
 
-def _write_line(node: ast.AST) -> bool:
-    """Whether *node* itself writes a trigger source table."""
+def _write_line(node: ast.AST, fetched: Collection[str] = ()) -> bool:
+    """Whether *node* itself writes a trigger source table; a name in *fetched* holds a
+    row of one."""
     if isinstance(node, ast.Call):
         verb = _verb(node)
         if verb and (verb[1] in ANY_WRITE or verb == ("delete", "Task")):
@@ -169,7 +172,8 @@ def _write_line(node: ast.AST) -> bool:
             if model and isinstance(name, ast.Constant):
                 return name.value in WATCHED[model]
         if _called(node) == "delete" and node.args:
-            return _receiver(node.args[0]) is not None
+            held = getattr(node.args[0], "id", None) in fetched
+            return held or _receiver(node.args[0]) is not None
     if isinstance(node, ast.Assign):
         for target in node.targets:
             for item in target.elts if isinstance(target, ast.Tuple) else [target]:
@@ -187,6 +191,23 @@ def _receiver(node: ast.AST | None) -> str | None:
     return RECEIVERS.get(name) if isinstance(name, str) else None
 
 
+def _fetched(function: ast.AST) -> set[str]:
+    """The names *function* binds to a row of a model whose every write fires a member
+    trigger, as `found = await session.get(TaskRunReturn, fork_id)`."""
+    names: set[str] = set()
+    for node in ast.walk(function):
+        call = getattr(node, "value", None)
+        call = call.value if isinstance(call, ast.Await) else call
+        if (
+            isinstance(node, ast.Assign)
+            and isinstance(call, ast.Call)
+            and _called(call) == "get"
+            and getattr(call.args[0] if call.args else None, "id", None) in ANY_WRITE
+        ):
+            names.update(t.id for t in node.targets if isinstance(t, ast.Name))
+    return names
+
+
 def _scan(
     tree: ast.AST, module: str
 ) -> tuple[dict[str, list[int]], dict[str, ast.AsyncFunctionDef | ast.FunctionDef]]:
@@ -195,19 +216,20 @@ def _scan(
     writes: dict[str, list[int]] = {}
     functions: dict[str, ast.AsyncFunctionDef | ast.FunctionDef] = {}
 
-    def walk(node: ast.AST, scope: str) -> None:
+    def walk(node: ast.AST, scope: str, fetched: set[str]) -> None:
         """Record *node*'s writes under *scope*, then visit its children."""
         if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
             return  # A docstring may quote SQL it does not run.
         if isinstance(node, ast.AsyncFunctionDef | ast.FunctionDef):
             scope = f"{scope}.{node.name}"
             functions[scope] = node
-        elif isinstance(node, ast.stmt | ast.expr) and _write_line(node):
+            fetched = _fetched(node)
+        elif isinstance(node, ast.stmt | ast.expr) and _write_line(node, fetched):
             writes.setdefault(scope, []).append(node.lineno)
         for child in ast.iter_child_nodes(node):
-            walk(child, scope)
+            walk(child, scope, fetched)
 
-    walk(tree, module)
+    walk(tree, module, set())
     return writes, functions
 
 
@@ -317,6 +339,7 @@ def _unlocked(function: ast.AST, cover: str, writes: list[int]) -> list[int]:
         for node in ast.walk(function)
         if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
     }
+    fetched = _fetched(function)
     calls = [node for node in ast.walk(function) if isinstance(node, ast.Call)]
     commits = [call.lineno for call in calls if _called(call) == "commit"]
     covers = [
@@ -329,7 +352,7 @@ def _unlocked(function: ast.AST, cover: str, writes: list[int]) -> list[int]:
         if not (
             isinstance(node, ast.stmt | ast.expr)
             and node.lineno in writes
-            and _write_line(node)
+            and _write_line(node, fetched)
         ):
             continue
         places = _places(node, parents, function)
@@ -415,6 +438,15 @@ def test_a_lock_covers_only_the_writes_every_path_reaches(
         ("session.add(TaskShare(task_id=t))", True),
         ("sa.delete(TaskTaxonomyAssignment).where(w)", True),
         ("session.delete(benchmark)", True),
+        (
+            "found = await session.get(TaskRunReturn, f)\n"
+            "    await session.delete(found)",
+            True,
+        ),
+        (
+            "found = await session.get(Submission, f)\n    await session.delete(found)",
+            False,
+        ),
         ("sa.text('DELETE FROM custom_benchmark_tasks WHERE x')", True),
         ("sa.text('UPDATE tasks SET visibility = :v WHERE x')", True),
         ("sa.text('UPDATE custom_benchmarks b SET approved_task_count = 1')", False),
@@ -450,6 +482,9 @@ def _created(statements: list[str]) -> dict[str, str]:
 def test_taxonomy_triggers_lock_tasks_first_and_refresh_custom_rows_last() -> None:
     """Each taxonomy event's `a_` trigger locks task rows only, and the custom refresh
     moves to a `z_` trigger, which fires after the canonical one, without its lock."""
+    # Review (2026-12-05, #3585): no two-transaction Postgres test here, since no test
+    # uses a database (Tests rule 5, STA-107). The race was checked by hand, two psql
+    # sessions on a local ge_test_* database, before and after (STA-413 logbook, 8).
     migration, statements = _upgrade()
     canonical = run_path(
         str(_VERSIONS / "20261204_canonical_member_statement_triggers.py")
@@ -624,10 +659,10 @@ async def test_the_entry_point_holds_the_families_its_commit_drain_adds(
     job, written, other = uuid4(), ("o", "a"), ("o", "b")
 
     async def expand(session: Any, **named: Any) -> set[tuple[str, str]]:
-        """The written family, and the run's other family once its job is named."""
-        return (
-            {written, other} if job in set(named.get("run_job_ids", ())) else {written}
-        )
+        """The named families and the written one, and the run's other family once its
+        job is named."""
+        ran = job in set(named.get("run_job_ids", ()))
+        return {*named.get("families", ()), written, *([other] if ran else [])}
 
     monkeypatch.setattr(canonical_task_counts, "_expand_families", expand)
     monkeypatch.setattr(
@@ -728,3 +763,36 @@ async def test_a_publication_locks_its_orgs_before_member_rows(
             member_families=[("o", "old")],
         )
     assert taken == ["orgs", "members"]
+
+
+@pytest.mark.asyncio
+async def test_revalidating_a_fork_holds_its_parents_other_returned_forks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Forks a and b both return to p: removing a's return queues p, whose commit drain
+    asks for b's members too, so revalidating a must hold b with them."""
+    from ge_api.services import fork_run_returns
+
+    a, b, p = ("o", "a"), ("o", "b"), ("o", "p")
+    returns, fork_a = {a: p, b: p}, UUID(int=1)
+
+    async def expand(
+        session: Any, *, families: Any = (), task_ids: Any = (), **_: Any
+    ) -> list[tuple[str, str]]:
+        """One hop over the returns from the named families, as `_expand_families`."""
+        seed = {*families, *([a] if fork_a in set(task_ids) else [])}
+        parents = {returns[family] for family in seed if family in returns}
+        return sorted(seed | parents | {f for f, to in returns.items() if to in seed})
+
+    monkeypatch.setattr(canonical_task_counts, "_expand_families", expand)
+    monkeypatch.setattr(
+        canonical_task_counts,
+        "_member_families",
+        AsyncMock(side_effect=lambda session, expanded: sorted(expanded)),
+    )
+    row = SimpleNamespace(fork_task_id=fork_a, parent_org="o", parent_name="p")
+    session = _session(answers={"task_run_returns": [row], "tasks": [a]})
+    session.add, session.scalars = Mock(), AsyncMock(return_value=[fork_a])
+    await fork_run_returns.revalidate_returns(session, [fork_a])
+    # As the commit's `_drain` asks for the families the removal queued.
+    await canonical_task_counts.lock_canonical_members(session, families=[a, p])

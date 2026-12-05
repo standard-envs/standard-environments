@@ -257,6 +257,15 @@ async def undo_return(session: AsyncSession, fork_task_id: UUID) -> None:
     found = await session.get(TaskRunReturn, fork_task_id)
     if found is None:
         return
+    from ge_api.services.canonical_task_counts import lock_task_writes
+
+    # The delete's trigger rewrites the fork's keys and member rows (`lock_order.py`).
+    await lock_task_writes(
+        session,
+        keys=[fork_task_id],
+        families=[(found.parent_org, found.parent_name)],
+        task_ids=[fork_task_id],
+    )
     fork_task = await session.get(Task, fork_task_id)
     await session.delete(found)
     families = {(found.parent_org, found.parent_name)}
