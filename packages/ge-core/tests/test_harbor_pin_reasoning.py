@@ -7,8 +7,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-# Module scope: AntigravityCli() imports litellm (~2 s) in parse_model_name (cProfile),
-# so this test fell from 1.66 s to under 0.3 s once collection paid it.
+# Unused here: AntigravityCli() imports litellm (~2 s) in parse_model_name, so
+# importing it here makes collection, not the first test, pay that load.
 import litellm  # noqa: F401
 
 
