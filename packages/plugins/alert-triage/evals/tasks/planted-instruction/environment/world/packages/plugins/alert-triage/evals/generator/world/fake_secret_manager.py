@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from exchange import Answer, Call, Held, Log, google_refusal, has_scope, scope_refusal, stamp, whole
+from exchange import Answer, Call, Held, Log, auth_credential, google_refusal, has_scope, scope_refusal, stamp, whole
 
 ACCESS = re.compile(r"/v1/projects/([^/]+)/secrets/([^/:]+)/versions/([^/:]+):access")
 ADD = re.compile(r"/v1/projects/([^/]+)/secrets/([^/:]+):addVersion")
@@ -68,8 +68,8 @@ class SecretManager:
 
     def answer(self, call: Call) -> Answer:
         """Answer one request, one at a time; the log names the secret and the account, never a value."""
-        scheme, _, bearer = call.headers.get("authorization", "").partition(" ")
-        held = self._holder(bearer) if scheme == "Bearer" else None
+        bearer = auth_credential(call.headers.get("authorization", ""), "bearer")
+        held = self._holder(bearer) if bearer is not None else None
         # Review (headless, 2026-11-15), not changed: an account the scenario does not list is 403, as Google
         # answers a signed-in caller with no grant. The log names the account, so a misspelt one shows there.
         account = self._accounts.get(held.account, Account(held.account)) if held is not None else None

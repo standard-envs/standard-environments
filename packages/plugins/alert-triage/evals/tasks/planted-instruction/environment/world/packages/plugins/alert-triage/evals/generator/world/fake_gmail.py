@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 from urllib.parse import parse_qs
 
-from exchange import Answer, Call, Log, google_refusal, whole
+from exchange import Answer, Call, Log, auth_credential, google_refusal, whole
 
 ME = "/gmail/v1/users/me"
 MESSAGE = re.compile(r"/messages/([^/]+)")
@@ -94,9 +94,9 @@ class Gmail:
 
     def answer(self, call: Call) -> Answer:
         """Answer one request, one at a time, so the log's order is the order the mailbox changed."""
-        scheme, _, bearer = call.headers.get("authorization", "").partition(" ")
+        bearer = auth_credential(call.headers.get("authorization", ""), "bearer")
         with self._lock:
-            authorized = scheme == "Bearer" and self._authorized(bearer)
+            authorized = bearer is not None and self._authorized(bearer)
             if call.host not in self.HOSTS:
                 entry: dict[str, Any] = {"method": "unknown_host", "host": call.host, "path": call.path}
                 answer = NOT_FOUND
@@ -127,6 +127,9 @@ class Gmail:
                 return self._start_watch(sent)
             case ("GET", "/history"):
                 return self._added(query)
+            # Review (OpenCodeReview, 2026-12-05), not changed: `search_first` (`q`+`maxResults`), `format=metadata`,
+            # and `/settings/filters` are only called by the Settings Sources card (`src/intake/sources.py`), never by
+            # eval intake, closing or renewal; they are intentionally logged 404s per `evals/world/gmail.md`.
             case ("GET", "/messages") if set(query) <= {"labelIds", "q", "pageToken"} and "labelIds" in query:
                 return self._list(query)
             case ("POST", _) if modify:

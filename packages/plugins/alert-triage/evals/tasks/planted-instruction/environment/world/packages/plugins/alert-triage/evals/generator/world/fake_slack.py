@@ -11,7 +11,7 @@ from contextlib import suppress
 from typing import Any
 from urllib.parse import parse_qs
 
-from exchange import Answer, Call, Log
+from exchange import Answer, Call, Log, auth_credential
 
 #: A bot's own ids in an answer; the plugin reads none of them.
 BOT = {"user": "U0EVALBOT00", "bot_id": "B0EVALBOT00", "app_id": "A0EVALAPP00", "team": "T0EVALTEAM0"}
@@ -74,7 +74,7 @@ class Slack:
         # Slack's pages do not say which wins, so the header is the fake's own choice, as `slack.md` says.
         header = call.headers.get("authorization")
         sent = header if header is not None else (f"Bearer {in_form}" if in_form else "")
-        authorized = sent == f"Bearer {self._token}"
+        authorized = auth_credential(sent, "bearer") == self._token
         with self._lock:
             if call.host != "slack.com":
                 # No button press is sent yet, so no reply URL was issued for this one to match.
