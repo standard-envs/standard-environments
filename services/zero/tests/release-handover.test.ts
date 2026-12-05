@@ -434,6 +434,20 @@ test('teardown_slot keeps slot data and logs when the container cannot be stoppe
     assert.match(result.stderr, /could not stop zero-blue/);
   });
 
+test('teardown_slot keeps slot data when stop and rm succeed but the container is still running',
+  /** Verify a container still listed running is kept after stop and rm return 0. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    zero.stayRunning('zero-blue');
+    const result = zero.call('teardown_slot', 'blue', OLD, NEW);
+    assert.equal(result.status, 1);
+    assert.equal(zero.dataExists('blue/replica.db'), true);
+    assert.match(result.stderr, /could not stop zero-blue/);
+    assert.deepEqual(zero.order(), ['stop:zero-blue', 'rm:zero-blue']);
+    assert.equal(zero.runningContainers()['zero-blue'], OLD);
+  });
+
 test('a release poll without stub functions cannot reach the host docker or nft', {timeout: hookTimeoutMs},
   /** Verify a lost curl, docker, or nft function fails closed instead of calling the host binary. */
   t => {

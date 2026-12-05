@@ -151,6 +151,7 @@ case "$verb" in
     echo "$verb:$service" >>"$TEST_STATE/order"
     if [ "$verb" = stop ] && [ -f "$TEST_STATE/stop-fails-$service" ]; then exit 1; fi
     if [ "$verb" = rm ] && { [ -f "$TEST_STATE/stop-fails-$service" ] || [ -f "$TEST_STATE/rm-fails-$service" ]; }; then exit 1; fi
+    if [ -f "$TEST_STATE/stay-running-$service" ]; then exit 0; fi
     if [ "$verb" = stop ] && [ -f "$TEST_STATE/symlink-litestream-on-stop" ]; then rm -rf "$GE_ZERO_DATA_DIR/litestream"; ln -s "$(cat "$TEST_STATE/symlink-litestream-on-stop")" "$GE_ZERO_DATA_DIR/litestream"; fi
     if [ "$verb" = stop ]; then
       [ -f "$containers/$service" ] && mv "$containers/$service" "$containers/$service.stopped"
@@ -441,6 +442,8 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     killAtNft: () => writeFileSync(join(directory, 'kill-on-nft'), ''),
     /** Configure the docker stub to fail stop/rm on a specific service container. */
     breakTeardown: (service: string) => writeFileSync(join(directory, `stop-fails-${service}`), ''),
+    /** Leave the container listed running after stop and rm both return 0. */
+    stayRunning: (service: string) => writeFileSync(join(directory, `stay-running-${service}`), ''),
     /** Configure the docker stub to fail only compose rm on a specific service container. */
     failRm: (service: string) => writeFileSync(join(directory, `rm-fails-${service}`), ''),
     /** Return true when a stopped container record still exists for the service. */
