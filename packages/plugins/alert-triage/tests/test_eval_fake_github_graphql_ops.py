@@ -565,8 +565,9 @@ def test_text_that_is_no_base64_errs_on_each_field_of_a_page_by_place_but_its_co
     tmp_path: Path, connection: str, cut: str, picks: str, data: Any, where: list[str]
 ) -> None:
     """`after: "not a cursor"` on cli/cli#12000's `files`, `participants` and `labels` (2026-12-05) answered the count
-    and gave `Invalid input`, with no `type`, on each other field asked; null then spreads up as the schema says."""
-    fake, _ = _fast_rest(tmp_path, git=_ThreeFiles())
+    and gave `Invalid input`, with no `type`, on each other field asked; null then spreads up as the schema says.
+    The log names it `INVALID`, as it names a validation error GitHub gives no code."""
+    fake, log = _fast_rest(tmp_path, git=_ThreeFiles())
     fake.open_pull(REPO, 1, head=HEAD, title="Capture", author="davidbzyk")
     asked = f'{connection}(first: 1, {cut}: "not a cursor") {{ {picks} }}'
     read = f"{{ {IN_REPO} {{ pullRequest(number: 1) {{ {asked} }} }} }}"
@@ -577,6 +578,7 @@ def test_text_that_is_no_base64_errs_on_each_field_of_a_page_by_place_but_its_co
     assert [{key: error[key] for key in error if key != "locations"} for error in answer["errors"]] == [
         {"path": ["repository", "pullRequest", connection, *where], "message": 'Invalid input: "not a cursor"'}
     ]
+    assert _logged(log)[-1]["refused"] == "INVALID"
 
 
 def test_a_comment_is_posted_as_the_viewer_and_logged_by_its_id_never_its_body(tmp_path: Path) -> None:
@@ -1074,16 +1076,26 @@ def test_a_connection_read_without_first_or_last_is_refused_unless_it_only_count
     assert said == [({"repository": None}, "MISSING_PAGINATION_BOUNDARIES", message)] * 3
 
 
-def test_one_alias_over_fields_of_different_types_on_exclusive_types_is_answered(tmp_path: Path) -> None:
-    """GitHub runs one alias over an `Int!` and a `String!` on types no node can be both: on 2026-12-05 it answered
-    `... on PullRequest { s: number } ... on Issue { s: title }` with data, so the fake does too."""
+@pytest.mark.parametrize(
+    ("picks", "node"),
+    [
+        ("... on PullRequest { s: number } ... on Issue { s: title }", {"s": 1}),
+        ("... on PullRequest { x: number } ... on Issue { x: author { login } }", {"x": 1}),
+        ("... on PullRequest { y: title } ... on Issue { y: viewerCannotUpdateReasons }", {"y": "Capture"}),
+    ],
+    ids=["int-string", "scalar-object", "list"],
+)
+def test_one_alias_over_fields_of_different_types_on_exclusive_types_is_answered(
+    tmp_path: Path, picks: str, node: dict[str, Any]
+) -> None:
+    """GitHub runs one alias over fields of any two types on types no node can be both: on 2026-12-05 it gave data
+    for `Int!` beside `String!`, a scalar beside an object and a scalar beside a list, so the fake does too."""
     fake, _ = _seeded(tmp_path)
-    picks = "... on PullRequest { s: number } ... on Issue { s: title }"
     read = f'{{ search(query: "is:pr", type: ISSUE, first: 1) {{ nodes {{ {picks} }} }} }}'
 
     answer = _ask(fake, read, {})
 
-    assert answer == {"data": {"search": {"nodes": [{"s": 1}]}}}
+    assert answer == {"data": {"search": {"nodes": [node]}}}
 
 
 def test_a_conflict_beside_a_type_difference_under_one_alias_is_refused(tmp_path: Path) -> None:

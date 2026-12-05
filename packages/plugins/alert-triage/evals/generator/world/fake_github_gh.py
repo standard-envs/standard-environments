@@ -217,8 +217,11 @@ def _located(error: GraphQLError) -> dict[str, Any]:
 def _static(document: DocumentNode, error: GraphQLError) -> dict[str, Any] | None:
     """A validation error as GitHub writes it: the two recorded kinds in GitHub's own words, any other in
     graphql-core's; None for the one GitHub lets through, an alias whose only conflicts are its fields' types."""
-    # GitHub answered `... on PullRequest { s: number } ... on Issue { s: title }` (Int!, String!) with data, and
-    # refused `y: login` beside `y: url` though a sibling `x` differed only in `!`, on 2026-12-05.
+    # Review (bot, 2026-12-05), not changed: any two types pass. Under `... on PullRequest` and `... on Issue`, GitHub
+    # gave data for `s: number` beside `s: title` (Int!, String!), `x: number` beside `x: author { login }` (scalar,
+    # object) and `y: title` beside `y: viewerCannotUpdateReasons` (a list) on 2026-12-05. It refused `y: login`
+    # beside `y: url`, though a sibling `x` differed only in `!`.
+
     # Review (bot, 2026-12-05), not changed: no check that the parents are exclusive is needed. Where two parents can
     # overlap, graphql-core reports different fields or arguments before it compares types. So `x: description
     # x: nameWithOwner` on one `Repository` is refused as different fields and never reaches this waiver.
@@ -369,7 +372,8 @@ class Gh:
         )
         said = [self._said_error(error) for error in done.errors or []]
         if not any(error.get("type") == "UNHELD" for error in said):
-            refused = {"refused": said[0].get("type")} if said else {}
+            first = next((error["type"] for error in said if error.get("type")), "INVALID") if said else None
+            refused = {"refused": first} if first else {}  # untyped like `_prepare`'s uncoded validation error
             return entry | self._said | refused, Answer(200, {"data": done.data} | ({"errors": said} if said else {}))
         for step in reversed(self._undo):
             step()  # a resolve, comment, edit or card whose answer could not be given changed nothing
@@ -463,7 +467,9 @@ class Gh:
         """A field's value from the row the world holds; a held callable gets the field's arguments. A field the world
         does not hold gets the empty value its type gives, or is refused when that type has none."""
         name = info.field_name
-        # GitHub refused cli/cli's `issues { nodes { number } }` with no page size but answered its `totalCount`
+        # Review (bot, 2026-12-05), not changed: every connection is checked, held or not. With no page size GitHub
+        # refused cli/cli's `issues { nodes { number } }` (answering its `totalCount`) and a pull request's `labels {
+        # nodes { name } }` (`labels` null) on 2026-12-05; the plugin's `GATE_QUERY` sizes each of its pages.
         unbounded = asked.get("first") is None and asked.get("last") is None
         connection = unbounded and get_named_type(info.return_type).name.endswith("Connection")
         if connection and any(_reaches(info, end) for end in ("nodes", "edges", "pageInfo")):
@@ -790,6 +796,9 @@ class Gh:
             undo()  # a page the fake could not give showed no card, so the show is taken back
             raise
         posted = reviewer.card_of(key)
+        # Review (bot, 2026-12-05), not changed: the undo leaves the card's id spent. GitHub's comment ids are global
+        # and skip: two comments on cli/cli#12459 read 7431083427 and 7431144338 on 2026-12-05. The verifier only
+        # matches ids within one run (`finish.py`), so a skipped id changes no score.
         if posted is None or all(node["databaseId"] != posted["id"] for node in answer["nodes"]):
             undo()  # a page without the card neither posts nor moves it, so the show is taken back
             return read()
