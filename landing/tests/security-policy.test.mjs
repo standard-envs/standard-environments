@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { before, test } from "node:test";
+import { workerVars } from "../src/lib/site-config.ts";
 import { buildSite, readBuilt } from "./build-fixture.mjs";
 
 let site;
@@ -45,12 +46,30 @@ test("the privacy policy renders its disclosures at /privacy/", /** Checks polic
     "We keep only the evaluation files from that folder",
     "we keep no other contents from your repository",
     "We have not set a retention period for information the service records",
+    "Account recording is on by default",
+    "your account identifier, the key, job or trial the call belongs to, and the model and provider",
+    "its error code, class and message",
+    "Deleted records stay restorable for seven days, then are permanently removed",
+    "deleting your account also requests their removal",
+    "an administrator can analyze any run they can read, including another member's, with their own provider key",
+    "the settings your manifest gives the import, with the repository's name and commit",
+    "The service logs each API request's route, status and timings, with your account identifier when the request is authenticated",
+    "usage logs are kept for 30 days",
+    "Anyone can post a comment on a published blog post without signing in",
+    "a keyed hash of your IP address, not the address itself, with a count",
+    "a later comment from the same visitor renews the entry instead of removing it",
   ]) {
     assert.ok(html.includes(detail), `rendered privacy page is missing: ${detail}`);
   }
+  for (const heading of ["Gateway call records", "Model providers", "Repository evaluations", "Usage logs", "Blog comments", "Retention"]) {
+    assert.match(html, new RegExp(`<h2[^>]*>${heading}<\\/h2>`), `rendered privacy page has no "${heading}" section`);
+  }
+  const email = workerVars().CONTACT_TO;
+  const address = readFileSync(new URL("../src/lib/brand.ts", import.meta.url), "utf8").match(/export const MAILING_ADDRESS = "([^"]+)";/)?.[1];
+  assert.ok(address, "brand.ts does not define MAILING_ADDRESS");
   const contact = html.match(/<h2[^>]*>Contact us<\/h2>([\s\S]*?)<\/div>/)?.[1] ?? "";
-  assert.match(contact, /<a href="mailto:info@standardenvs\.com">info@standardenvs\.com<\/a>/, "Contact us has no mailto link to the configured address");
-  assert.ok(contact.includes("407 Lincoln Rd., Suite 6H PMB 1161, Miami Beach, FL 33139"), "Contact us does not show the mailing address");
+  assert.ok(contact.includes(`<a href="mailto:${email}">${email}</a>`), "Contact us has no mailto link to the configured address");
+  assert.ok(contact.includes(address), "Contact us does not show the mailing address");
 });
 
 test("the security policy is built at /security-policy/ with its sections and report address", /** Checks the public policy route and its navigation targets. */ () => {
