@@ -1,9 +1,10 @@
 import {spawn} from 'node:child_process';
-import {chmod, mkdir, mkdtemp, rm} from 'node:fs/promises';
+import {chmod, mkdir, rm} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {cloudSqlEnvironment, cloudSqlIpType, queryServerPort, replicaDirectory, zeroEnvironment} from './config.ts';
 import {stopChildren} from './processes.ts';
+import {makeOperatorDirectory} from './operator-directory.ts';
 import {Connector} from '@google-cloud/cloud-sql-connector';
 import {serveConnector, type CloudSqlProxy} from './cloud-sql-proxy.ts';
 import {PUBLICATION_NAME} from './publication.ts';
@@ -15,7 +16,7 @@ async function main(): Promise<void> {
   const queryPort = queryServerPort();
   const dataDirectory = replicaDirectory();
   await mkdir(dataDirectory, {recursive: true, mode: 0o700});
-  const operatorDirectory = await mkdtemp(join(dataDirectory, 'operators-'));
+  const operatorDirectory = await makeOperatorDirectory(dataDirectory);
   // One env for both children: the query server never reads the ZERO_WEBSOCKET_* names.
   const env = zeroEnvironment(process.env, operatorDirectory, queryPort);
   let upstream: PublicationOptions;
