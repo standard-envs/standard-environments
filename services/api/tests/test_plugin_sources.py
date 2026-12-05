@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from runpy import run_path
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -26,6 +28,7 @@ from ge_api.routers import plugin_sources as router
 from ge_api.services import plugin_sources
 from ge_core.plugin_trigger import (
     SourceCheck,
+    SourceError,
     SourceRow,
     SourcesFunctions,
     SourcesSaved,
@@ -35,15 +38,16 @@ from ge_core.plugin_trigger import (
 from ge_core.ports.identity import Principal, Role
 from ge_core.run_plugins import load_plugins, plugins_root
 
-_FOUND = next(
-    found for found in load_plugins(plugins_root()) if found.name == "alert-triage"
-)
+_ROOT = plugins_root()
+assert _ROOT is not None
+_FOUND = next(found for found in load_plugins(_ROOT) if found.name == "alert-triage")
 
 
 def _session(revisions: list[int | None]) -> MagicMock:
     """Return captured and committed revisions in order without a database."""
     session = MagicMock()
     session.scalar = AsyncMock(side_effect=revisions)
+    session.execute = AsyncMock()
     session.commit = AsyncMock()
     session.rollback = AsyncMock()
     return session
@@ -73,6 +77,266 @@ def source_runtime(monkeypatch) -> SimpleNamespace:
     )
     monkeypatch.setattr(plugin_sources, "store_trigger_state", runtime.store)
     return runtime
+
+
+@pytest.fixture
+async def concurrent_saves(monkeypatch) -> SimpleNamespace:
+    """Model separate transactions sharing a database lock and committed state."""
+    run = SimpleNamespace(
+        lock=asyncio.Lock(),
+        state={},
+        revision=0,
+        entered=asyncio.Event(),
+        second_attempt=asyncio.Event(),
+        release=Event(),
+        seen=[],
+        sessions=[],
+        provider_error=None,
+        commit_error=None,
+        commit_entered=asyncio.Event(),
+        release_commit=asyncio.Event(),
+    )
+    loop = asyncio.get_running_loop()
+    run.release_commit.set()
+
+    def session(number):
+        """Stage state privately and release the advisory lock only on settlement."""
+        current = _session([])
+        current.pending = {}
+        current.holds_lock = False
+        run.sessions.append(current)
+
+        async def execute(statement, parameters=None):
+            """Emulate transaction locks and the trigger-state SQL boundary."""
+            sql = str(statement.compile(dialect=postgresql.dialect()))
+            if number == 2:
+                run.second_attempt.set()
+            if "pg_advisory_xact_lock" in sql:
+                assert parameters == {"scope": "plugin-sources-save:alert-triage"}
+                await run.lock.acquire()
+                current.holds_lock = True
+            elif "SELECT" in sql:
+                return MagicMock(
+                    all=lambda: [
+                        (key, value, datetime.now(UTC))
+                        for key, value in run.state.items()
+                    ]
+                )
+            else:
+                params = statement.compile(dialect=postgresql.dialect()).params
+                current.pending[params["key"]] = params["value"]
+            return MagicMock()
+
+        async def revision(statement):
+            """Assign one display revision for each successful Save."""
+            run.revision += 1
+            return run.revision
+
+        async def settle(commit):
+            """Publish staged state only at commit and free this transaction's lock."""
+            if commit:
+                run.state.update(current.pending)
+            current.pending.clear()
+            if current.holds_lock:
+                current.holds_lock = False
+                run.lock.release()
+
+        async def commit():
+            """Commit this transaction's staged state."""
+            if number == 1 and current.pending:
+                run.commit_entered.set()
+                await run.release_commit.wait()
+                if run.commit_error is not None:
+                    raise run.commit_error
+            await settle(True)
+
+        async def rollback():
+            """Discard this transaction's staged state."""
+            await settle(False)
+
+        current.execute = AsyncMock(side_effect=execute)
+        current.scalar.side_effect = revision
+        current.commit.side_effect = commit
+        current.rollback.side_effect = rollback
+        return current
+
+    def save(context, rows):
+        """Block the first external write until the test releases its barrier."""
+        address = rows[0]["address"]
+        run.seen.append((address, {k: v.value for k, v in context.state.items()}))
+        if address == "first":
+            loop.call_soon_threadsafe(run.entered.set)
+            assert run.release.wait(0.5), "test did not release the provider"
+            if run.provider_error is not None:
+                raise run.provider_error
+        return SourcesSaved({"saved": address}, SourcesView(()))
+
+    run.session = session
+    monkeypatch.setattr(
+        router,
+        "_found",
+        lambda name: (_FOUND, SourcesFunctions(MagicMock(), save, None)),
+    )
+    return run
+
+
+@pytest.mark.anyio
+async def test_concurrent_saves_wait_for_commit_then_read_current_state(
+    concurrent_saves,
+) -> None:
+    """A second process's Save reads the first Save's committed provider state."""
+    run = concurrent_saves
+    first = asyncio.create_task(
+        router.save_sources(
+            _FOUND.name,
+            router.SourcesWrite(rows=[{"address": "first"}]),
+            MagicMock(),
+            run.session(1),
+            MagicMock(),
+        )
+    )
+    second = None
+    try:
+        await asyncio.wait_for(run.entered.wait(), 0.5)
+        second = asyncio.create_task(
+            router.save_sources(
+                _FOUND.name,
+                router.SourcesWrite(rows=[{"address": "second"}]),
+                MagicMock(),
+                run.session(2),
+                MagicMock(),
+            )
+        )
+        await asyncio.wait_for(run.second_attempt.wait(), 0.5)
+        assert run.seen == [("first", {})]
+        assert run.sessions[0].commit.await_count == 0
+    finally:
+        run.release.set()
+        results = await asyncio.gather(
+            first, *([second] if second is not None else []), return_exceptions=True
+        )
+    for result, revision in zip(results, [1, 2], strict=True):
+        assert not isinstance(result, BaseException)
+        assert result.revision == revision
+    assert run.seen == [("first", {}), ("second", {"saved": "first"})]
+    assert run.state == {"saved": "second"}
+    assert not run.lock.locked()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "outcome",
+    ["provider-failure", "commit-failure", "cancel-provider", "cancel-commit"],
+)
+async def test_interrupted_save_settles_before_next_provider_write(
+    concurrent_saves,
+    outcome,
+) -> None:
+    """Failure rolls back and cancellation drains provider work through commit."""
+    run = concurrent_saves
+    if outcome == "provider-failure":
+        run.provider_error = SourceError("address", "provider refused")
+    if outcome == "commit-failure":
+        run.commit_error = RuntimeError("commit refused")
+    if outcome == "cancel-commit":
+        run.release_commit.clear()
+    first = asyncio.create_task(
+        router.save_sources(
+            _FOUND.name,
+            router.SourcesWrite(rows=[{"address": "first"}]),
+            MagicMock(),
+            run.session(1),
+            MagicMock(),
+        )
+    )
+    second = None
+    try:
+        await asyncio.wait_for(run.entered.wait(), 0.5)
+        second = asyncio.create_task(
+            router.save_sources(
+                _FOUND.name,
+                router.SourcesWrite(rows=[{"address": "second"}]),
+                MagicMock(),
+                run.session(2),
+                MagicMock(),
+            )
+        )
+        await asyncio.wait_for(run.second_attempt.wait(), 0.5)
+        if outcome == "cancel-commit":
+            run.release.set()
+            await asyncio.wait_for(run.commit_entered.wait(), 0.5)
+        if outcome.startswith("cancel"):
+            for _ in range(2):
+                first.cancel()
+                delivered = asyncio.Event()
+                asyncio.get_running_loop().call_soon(delivered.set)
+                await delivered.wait()
+            assert not first.done()
+        assert run.seen == [("first", {})]
+        assert run.lock.locked()
+    finally:
+        run.release.set()
+        run.release_commit.set()
+        results = await asyncio.gather(
+            first, *([second] if second is not None else []), return_exceptions=True
+        )
+    if outcome.startswith("cancel"):
+        assert isinstance(results[0], asyncio.CancelledError)
+        assert run.seen[1] == ("second", {"saved": "first"})
+        assert run.sessions[0].commit.await_count == 1
+    else:
+        if outcome == "provider-failure":
+            assert isinstance(results[0], HTTPException)
+            assert results[0].status_code == 422
+        else:
+            assert isinstance(results[0], RuntimeError)
+        assert run.seen[1] == ("second", {})
+        assert run.sessions[0].rollback.await_count >= 1
+    assert not isinstance(results[1], BaseException)
+    assert run.state == {"saved": "second"}
+    assert not run.lock.locked()
+
+
+@pytest.mark.anyio
+async def test_cancelled_lock_waiter_never_starts_a_provider_write(
+    concurrent_saves,
+) -> None:
+    """A cancelled queued Save releases its transaction without a provider write."""
+    run = concurrent_saves
+    first = asyncio.create_task(
+        router.save_sources(
+            _FOUND.name,
+            router.SourcesWrite(rows=[{"address": "first"}]),
+            MagicMock(),
+            run.session(1),
+            MagicMock(),
+        )
+    )
+    second = None
+    try:
+        await asyncio.wait_for(run.entered.wait(), 0.5)
+        second = asyncio.create_task(
+            router.save_sources(
+                _FOUND.name,
+                router.SourcesWrite(rows=[{"address": "second"}]),
+                MagicMock(),
+                run.session(2),
+                MagicMock(),
+            )
+        )
+        await asyncio.wait_for(run.second_attempt.wait(), 0.5)
+        second.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await second
+        assert run.seen == [("first", {})]
+        run.sessions[1].rollback.assert_awaited_once()
+    finally:
+        run.release.set()
+        await asyncio.gather(
+            first, *([second] if second is not None else []), return_exceptions=True
+        )
+    assert run.state == {"saved": "first"}
+    assert not run.lock.locked()
 
 
 def test_source_view_excludes_private_values_and_provider_errors() -> None:
@@ -478,7 +742,7 @@ async def test_consent_refresh_requires_verified_provider_success(
     args = (
         _FOUND.name,
         "github" if case == "github" else "gmail",
-        SimpleNamespace(user_id="admin"),
+        Principal(user_id="admin", role=Role.ADMIN),
         session,
         MagicMock(),
         "code",
@@ -502,6 +766,7 @@ async def test_consent_refresh_requires_verified_provider_success(
         1 if case in {"success", "observation-failed", "stale"} else 0
     )
     if case == "success":
+        assert observe.await_args is not None
         assert observe.await_args.args[2:] == (_FOUND, functions)
     assert "credential-canary" not in caplog.text
 

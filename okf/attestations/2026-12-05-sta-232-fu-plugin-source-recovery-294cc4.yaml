@@ -1,0 +1,42 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "codex/sta-232-fu"
+  at: "2026-12-05T01:24:56.208678Z"
+  kind: reread
+  status: pass
+  method: "Read the affected Mail sources, plugin display, source contract and seed guide paragraphs against the Settings editor, trigger context, Save service and settings-plugins.json. Other sections were not reviewed."
+  details: "Documented the single-click fallback Retry, recovery after a failed read and the per-plugin transaction ordering on Save."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-232-fu"
+  at: "2026-12-05T01:24:56.208678Z"
+  kind: reread
+  status: pass
+  method: "Read the affected Mail sources, plugin display, source contract and seed guide paragraphs against the Settings editor, trigger context, Save service and settings-plugins.json. Other sections were not reviewed."
+  details: "Documented the single-click fallback Retry, recovery after a failed read and the per-plugin transaction ordering on Save."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "codex/sta-232-fu"
+  at: "2026-12-05T01:24:56.208678Z"
+  kind: reread
+  status: pass
+  method: "Read the affected Mail sources, plugin display, source contract and seed guide paragraphs against the Settings editor, trigger context, Save service and settings-plugins.json. Other sections were not reviewed."
+  details: "Documented the single-click fallback Retry, recovery after a failed read and the per-plugin transaction ordering on Save."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-232-fu"
+  at: "2026-12-05T01:24:56.208678Z"
+  kind: reread
+  status: pass
+  method: "Read the affected Mail sources, plugin display, source contract and seed guide paragraphs against the Settings editor, trigger context, Save service and settings-plugins.json. Other sections were not reviewed."
+  details: "Documented the single-click fallback Retry, recovery after a failed read and the per-plugin transaction ordering on Save."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-232-fu"
+  at: "2026-12-05T01:24:59.222297Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked references to the Zero display note and the modified plugin source paths. Campaigns and comparison measurements were not reread against code."
+  details: "The Zero change applies to the Settings plugin source read and does not alter Campaigns or benchmark comparison."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-232-fu"
+  at: "2026-12-05T01:24:59.222297Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked references to the Zero display note and the modified plugin source paths. Campaigns and comparison measurements were not reread against code."
+  details: "The Zero change applies to the Settings plugin source read and does not alter Campaigns or benchmark comparison."

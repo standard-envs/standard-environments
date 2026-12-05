@@ -623,7 +623,7 @@ it("does not let a fallback GET replace a live write confirmed while that GET wa
   expect(request).toHaveBeenCalledTimes(2);
 });
 
-it("keeps a crossing live write alive when the fresh fallback GET fails", async () => {
+it.each(["Remove", "Recheck"])("shows a crossing %s result after the fallback GET fails", async (action) => {
   let finishRead!: (response: Response) => void;
   let finishWrite!: (response: Response) => void;
   const request = vi.fn<typeof fetch>((_url, options) => options?.method
@@ -631,18 +631,94 @@ it("keeps a crossing live write alive when the fresh fallback GET fails", async 
     : new Promise<Response>((resolve) => { finishRead = resolve; }));
   vi.stubGlobal("fetch", request);
   show();
-  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  fireEvent.click(screen.getByRole("button", { name: action }));
   act(() => replica.commit(undefined));
   await act(async () => finishRead(new Response(JSON.stringify({ detail: "Provider unavailable" }), { status: 502 })));
   expect(await screen.findByRole("alert")).toHaveTextContent("Provider unavailable");
   expect(request.mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
-  await act(async () => finishWrite(new Response(JSON.stringify({ ...snapshot(4, []).view, revision: 4 }))));
+  const saved = snapshot(4, ["committed@example.com"]);
+  await act(async () => finishWrite(new Response(JSON.stringify({ ...saved.view, revision: saved.revision }))));
   expect(screen.getByRole("alert")).toHaveTextContent("Provider unavailable");
+  expect(screen.getByText("committed@example.com")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Add a source" })).toBeEnabled();
   act(() => replica.commit(snapshot(3)));
   expect(screen.getByRole("button", { name: "Add a source" })).toBeDisabled();
-  act(() => replica.commit(snapshot(4, [])));
+  act(() => replica.commit(saved));
   expect(screen.getByRole("button", { name: "Add a source" })).toBeEnabled();
   expect(request).toHaveBeenCalledTimes(2);
+});
+
+it("retries a failed fallback read once per click and restores the editor", async () => {
+  replica.commit(undefined);
+  let finishRetry!: (response: Response) => void;
+  const request = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Provider unavailable" }), { status: 502 }))
+    .mockImplementationOnce(() => new Promise<Response>((finish) => { finishRetry = finish; }));
+  vi.stubGlobal("fetch", request);
+  show();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Provider unavailable");
+  expect(request).toHaveBeenCalledTimes(1);
+
+  const retry = screen.getByRole("button", { name: "Retry" });
+  fireEvent.click(retry);
+  fireEvent.click(retry);
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(request.mock.calls[1]?.[1]?.method).toBeUndefined();
+  await act(async () => finishRetry(new Response(JSON.stringify(snapshot().view))));
+  expect(await screen.findByText("hello@aikido.dev")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Add a source" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+});
+
+it("keeps a commit confirmed during Retry when the older GET completes", async () => {
+  notifyManager.setScheduler(queueMicrotask);
+  let finishRetry!: (response: Response) => void;
+  let finishWrite!: (response: Response) => void;
+  const first = snapshot(4, ["first@example.com"]);
+  const next = snapshot(5, ["next@example.com"]);
+  const request = vi.fn<typeof fetch>()
+    .mockImplementationOnce(() => new Promise<Response>((finish) => { finishWrite = finish; }))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Provider unavailable" }), { status: 502 }))
+    .mockImplementationOnce(() => new Promise<Response>((finish) => { finishRetry = finish; }))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ ...next.view, revision: next.revision })));
+  vi.stubGlobal("fetch", request);
+  show();
+  fireEvent.click(screen.getByRole("button", { name: "Recheck" }));
+  act(() => replica.commit(undefined));
+  await screen.findByRole("alert");
+  await act(async () => finishWrite(new Response(JSON.stringify({ ...first.view, revision: first.revision }))));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("button", { name: "Retry" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Recheck" }));
+  expect(await screen.findByText("next@example.com")).toBeInTheDocument();
+  await act(async () => finishRetry(new Response(JSON.stringify(first.view))));
+  expect(screen.getByText("next@example.com")).toBeInTheDocument();
+  expect(screen.queryByText("first@example.com")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  expect(request).toHaveBeenCalledTimes(4);
+});
+
+it.each([403, 404])("withdraws the committed view when a retry returns %s", async (status) => {
+  const saved = snapshot(4, ["committed@example.com"]);
+  let finishWrite!: (response: Response) => void;
+  const request = vi.fn<typeof fetch>()
+    .mockImplementationOnce(() => new Promise<Response>((finish) => { finishWrite = finish; }))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Provider unavailable" }), { status: 502 }))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Source access withdrawn" }), { status }));
+  vi.stubGlobal("fetch", request);
+  show();
+  fireEvent.click(screen.getByRole("button", { name: "Recheck" }));
+  act(() => replica.commit(undefined));
+  await screen.findByRole("alert");
+  await act(async () => finishWrite(new Response(JSON.stringify({ ...saved.view, revision: saved.revision }))));
+  expect(screen.getByText("committed@example.com")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("Source access withdrawn")).toBeInTheDocument();
+  expect(screen.queryByText("committed@example.com")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  act(() => replica.commit(saved));
+  expect(screen.queryByText("committed@example.com")).not.toBeInTheDocument();
+  expect(request).toHaveBeenCalledTimes(3);
 });
 
 it.each(["Find senders", "Recheck"])("shows the access refusal from %s after earlier validation and suggestion errors", async (action) => {

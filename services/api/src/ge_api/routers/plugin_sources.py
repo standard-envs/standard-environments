@@ -16,9 +16,8 @@ from ge_api.services.plugin_sources import (
     SourceRowRead,
     SourcesRead,
     SourcesRevisionRead,
-    commit_sources,
+    apply_sources,
     observe_sources,
-    source_view,
 )
 from ge_core.plugin_trigger import (
     SourceError,
@@ -113,17 +112,13 @@ async def save_sources(
 ) -> SourcesRevisionRead:
     """Check and apply the whole list, then store it; a bad row is a 422 naming it."""
     found, functions = _found(name)
-    context = await plugin_context(session, services, name)
     try:
-        saved = await asyncio.to_thread(functions.save, context, body.rows)
+        result = await apply_sources(session, services, found, functions, body.rows)
     except SourceError as error:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             {"field": error.field, "message": str(error)},
         ) from error
-    result = await commit_sources(
-        session, name, None, source_view(found, saved.view), saved.state
-    )
     if result is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "sources changed; try again")
     return result

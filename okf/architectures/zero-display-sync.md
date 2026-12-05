@@ -216,9 +216,14 @@ display snapshot. Trigger state, sign-in state and provider tokens remain
 private. Settings waits for a pending Zero read. It makes one source GET when
 Zero is disabled, unavailable or completes without an initial display. A pending
 replacement read keeps the current draft. A changed source row discards its draft.
+After a transient fallback failure, **Retry** makes one GET per click. A Save or
+Recheck confirmed during that fallback can supply the list if the editor has
+seen no newer revision from Zero. A GET started before that confirmation cannot
+replace it.
 A save commits the list and checks together. **Recheck** makes one explicit POST
 and writes its observation only if the saved revision still matches. **Find senders**
-makes its provider GET only on click. Withdrawal clears the rows, draft and suggestions.
+makes its provider GET only on click. An access refusal or a missing plugin clears
+the rows, draft and suggestions and removes **Retry**.
 
 Since 2026-12-02 (STA-219), Dataset imports reads its existing pipeline definitions
 and runs through Zero, publishing only the display fields from their existing

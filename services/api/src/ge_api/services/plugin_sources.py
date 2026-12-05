@@ -13,6 +13,7 @@ from sqlalchemy import Insert, Update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ge_api.async_tasks import await_without_cancelling
 from ge_api.db.tables import PluginSourceDisplay
 from ge_api.services.plugin_events import plugin_context, store_trigger_state
 from ge_core.adapters.factory import Services
@@ -100,6 +101,36 @@ async def capture_sources(
     return revision, await plugin_context(session, services, name)
 
 
+async def apply_sources(
+    session: AsyncSession,
+    services: Services,
+    found: Plugin,
+    functions: SourcesFunctions,
+    rows: list[dict[str, Any]],
+) -> SourcesRevisionRead | None:
+    """Serialize provider writes and their state commits across API processes."""
+    try:
+        await session.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+            {"scope": f"plugin-sources-save:{found.name}"},
+        )
+        context = await plugin_context(
+            session, services, found.name, release_transaction=False
+        )
+
+        async def save_and_commit() -> SourcesRevisionRead | None:
+            """Finish provider work and its transaction before cancellation escapes."""
+            saved = await asyncio.to_thread(functions.save, context, rows)
+            return await commit_sources(
+                session, found.name, None, source_view(found, saved.view), saved.state
+            )
+
+        return await await_without_cancelling(asyncio.create_task(save_and_commit()))
+    except BaseException:
+        await await_without_cancelling(asyncio.create_task(session.rollback()))
+        raise
+
+
 async def commit_sources(
     session: AsyncSession,
     name: str,
@@ -111,8 +142,8 @@ async def commit_sources(
     payload = view.model_dump(mode="json")
     statement: Insert | Update
     if state is not None:
-        # PUT commits provider state and display together after the provider save.
-        # Concurrent PUTs use last-commit-wins order even if Recheck commits first.
+        # Save holds its plugin lock through this state and display commit.
+        # Recheck may advance the revision while the provider write is in flight.
         saved = insert(PluginSourceDisplay).values(
             plugin=name, view=payload, revision=1
         )

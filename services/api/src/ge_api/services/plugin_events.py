@@ -96,12 +96,17 @@ async def load_trigger_state(session: AsyncSession, name: str) -> dict[str, Stat
 
 
 async def plugin_context(
-    session: AsyncSession, services: Services, name: str
+    session: AsyncSession,
+    services: Services,
+    name: str,
+    *,
+    release_transaction: bool = True,
 ) -> TriggerContext:
-    """Read the plugin's state and release the connection before provider I/O."""
+    """Read plugin state, releasing the transaction unless the caller owns it."""
     batch = services.settings.gcpbatch
     state = await load_trigger_state(session, name)
-    await session.commit()
+    if release_transaction:
+        await session.commit()
     return TriggerContext(
         name,
         batch.project or "",

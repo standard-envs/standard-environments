@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Button } from "@/components/ui/button";
@@ -45,6 +45,11 @@ function blank(fields: readonly PluginSourceField[], values: SourceValues = {}):
   );
 }
 
+/** Stop reading or editing when access is refused or the plugin no longer exists. */
+function sourcesWithdrawn(error: unknown): boolean {
+  return refusedAccess(error) || (error as { status?: unknown } | null)?.status === 404;
+}
+
 /** Mount editor state only for the current viewer's authorized source snapshot. */
 export function PluginSourcesSection({ plugin, spec }: { plugin: string; spec: PluginSources }) {
   const { identity, capabilities } = useIdentity();
@@ -83,6 +88,15 @@ function AuthorizedSources({ plugin, spec, scope, snapshot }: {
   const queryKey = ["settings", "plugin-sources", scope] as const;
   const [committed, setCommitted] = useState<SourcesSaved>();
   const [denied, setDenied] = useState<Error>();
+  const usingFallback = snapshot === undefined;
+  const live = snapshot !== ZERO_PENDING ? snapshot : undefined;
+  const [reader, setReader] = useState({ usingFallback, revisionFloor: live?.revision ?? 0 });
+  // Only a commit confirmed during this fallback episode can substitute for a failed read.
+  const revisionBeforeFallback = usingFallback && !reader.usingFallback ? committed?.revision : undefined;
+  const revisionFloor = Math.max(reader.revisionFloor, live?.revision ?? 0, revisionBeforeFallback ?? 0);
+  if (usingFallback !== reader.usingFallback || revisionFloor !== reader.revisionFloor) {
+    setReader({ usingFallback, revisionFloor });
+  }
   /** A refusal closes this authorized scope across every reader transition. */
   const refuse = (failure: Error) => {
     setDenied(failure);
@@ -95,11 +109,11 @@ function AuthorizedSources({ plugin, spec, scope, snapshot }: {
       const revision = committed?.revision ?? 0;
       try { return { revision, view: await fetchSources(plugin, signal) }; }
       catch (cause) {
-        if (!signal.aborted && refusedAccess(cause)) refuse(cause instanceof Error ? cause : new Error(String(cause)));
+        if (!signal.aborted && sourcesWithdrawn(cause)) refuse(cause instanceof Error ? cause : new Error(String(cause)));
         throw cause;
       }
     },
-    enabled: snapshot === undefined && !denied,
+    enabled: usingFallback && !denied,
     retry: false,
     staleTime: Infinity,
     refetchOnMount: false,
@@ -114,19 +128,30 @@ function AuthorizedSources({ plugin, spec, scope, snapshot }: {
     return () => client.removeQueries({ queryKey: ["settings", "plugin-sources", scope], exact: true });
   }, [client, scope]);
   if (denied) return <p role="alert" className="text-[12px] text-err">{denied.message}</p>;
-  const fallback = rest.data && rest.data.revision >= (committed?.revision ?? 0) ? rest.data.view : committed;
-  const reading = snapshot === ZERO_PENDING || (snapshot === undefined && !rest.data);
-  const current = snapshot !== undefined && snapshot !== ZERO_PENDING ? snapshot
-    : { plugin, revision: committed?.revision ?? 0, view: reading ? null : fallback ?? null };
+  const crossingCommit = committed && committed.revision > revisionFloor ? committed : undefined;
+  const fallback = rest.data && rest.data.revision >= (crossingCommit?.revision ?? 0) ? rest.data.view : crossingCommit;
+  const reading = snapshot === ZERO_PENDING || (usingFallback && !rest.isFetched);
+  const retrying = rest.isFetched && rest.fetchStatus !== "idle";
+  const readNotice = usingFallback && (rest.error || retrying) ? (
+    <div className="flex flex-wrap items-center gap-2">
+      {retrying ? <p role="status" className="text-[12px] text-muted">Reading the sources…</p>
+        : <p role="alert" className="text-[12px] text-err">{rest.error?.message}</p>}
+      <Button type="button" disabled={retrying}
+        onClick={/** Read the fallback again only on request. */ () => void rest.refetch({ cancelRefetch: false })}>
+        Retry
+      </Button>
+    </div>
+  ) : undefined;
+  const current = live ?? { plugin, revision: committed?.revision ?? 0, view: reading ? null : fallback ?? null };
   return <SourcesEditor plugin={plugin} spec={spec} snapshot={current} reading={reading}
-    readError={snapshot === undefined ? rest.error ?? undefined : undefined}
+    readNotice={readNotice}
     committedRevision={committed?.revision} onCommitted={setCommitted} onRefused={refuse} />;
 }
 
 /** Edit one list, using committed REST answers or waiting for their live replica revision. */
-function SourcesEditor({ plugin, spec, snapshot, reading, readError, committedRevision, onCommitted, onRefused }: {
+function SourcesEditor({ plugin, spec, snapshot, reading, readNotice, committedRevision, onCommitted, onRefused }: {
   plugin: string; spec: PluginSources; snapshot: ZeroPluginSources;
-  reading: boolean; readError?: Error; committedRevision?: number;
+  reading: boolean; readNotice?: ReactNode; committedRevision?: number;
   onCommitted: (saved: SourcesSaved) => void; onRefused: (failure: Error) => void;
 }) {
   const scope = useRef<AbortController>(undefined);
@@ -152,11 +177,11 @@ function SourcesEditor({ plugin, spec, snapshot, reading, readError, committedRe
   const refusal = error instanceof SourceRefusal ? error : null;
   if (loaded && draft?.index !== null && draft?.index !== undefined && draft.original !== JSON.stringify(rows[draft.index])) setDraft(null);
 
-  /** A 403 withdraws every private answer and stops late requests from restoring it. */
+  /** A refusal withdraws every private answer and stops late requests from restoring it. */
   const failed = (cause: unknown, controller: AbortController, suggestion = false) => {
     if (controller.signal.aborted) return;
     const failure = cause instanceof Error ? cause : new Error(String(cause));
-    if (refusedAccess(cause)) {
+    if (sourcesWithdrawn(cause)) {
       controller.abort();
       setDraft(null);
       setSuggestions(undefined);
@@ -209,7 +234,7 @@ function SourcesEditor({ plugin, spec, snapshot, reading, readError, committedRe
     } catch (cause) { failed(cause, controller); }
     finally { if (!controller.signal.aborted) setRechecking(false); }
   };
-  if (readError) return <p role="alert" className="text-[12px] text-err">{readError.message}</p>;
+  if (!loaded && readNotice) return readNotice;
   if (reading) return <SourcesPending spec={spec} />;
 
   return (
@@ -224,6 +249,7 @@ function SourcesEditor({ plugin, spec, snapshot, reading, readError, committedRe
         </Button>
         <Button type="button" variant="ghost" disabled={observing} onClick={() => void recheck()}>Recheck</Button>
       </div>
+      {readNotice}
       {!loaded ? <p role="status" className="text-[12px] text-muted">Saved source checks are unavailable.</p> : null}
       {view.needs_sign_in ? (
         <p role="status" className="font-mono text-[11px] text-warn">
