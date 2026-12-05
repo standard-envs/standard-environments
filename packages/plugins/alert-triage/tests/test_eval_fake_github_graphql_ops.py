@@ -1177,6 +1177,7 @@ GO_NEVER_DECLARED = f"mutation {{ {MERGE_ONE % '@include(if: $go)'} }}"
 TWO_WITH_GO = TWO_OPERATIONS.replace("mutation Merge", "mutation Merge($go: Boolean!)").replace(
     "{ clientMutationId }", "@include(if: $go) { clientMutationId }"
 )
+GO_TYPED = (COMMENT_THEN % "@include(if: $go)").replace("$go: Boolean!", "$go: %s")
 
 
 @pytest.mark.parametrize(
@@ -1203,13 +1204,26 @@ TWO_WITH_GO = TWO_OPERATIONS.replace("mutation Merge", "mutation Merge($go: Bool
         pytest.param(
             TWO_WITH_GO, "Other", {"go": False}, ["repository", "mergePullRequest"], id="go-sent-but-none-picked"
         ),
+        pytest.param(
+            TWO_WITH_GO.replace("query Read", "query Merge"),
+            "Merge",
+            {"go": False},
+            ["repository", "mergePullRequest"],
+            id="two-operations-share-the-name",
+        ),
+        pytest.param(GO_TYPED % "String!", None, {"go": False}, ["addComment", "mergePullRequest"], id="go-a-string"),
+        pytest.param(GO_TYPED % "String = false", None, {}, ["addComment", "mergePullRequest"], id="go-a-string-false"),
+        pytest.param(
+            GO_TYPED % "Boolean", None, {"go": False}, ["addComment", "mergePullRequest"], id="go-may-be-null"
+        ),
+        pytest.param(GO_TYPED % "Boolean = false", None, {}, ["addComment"], id="go-may-be-null-defaults-false"),
     ],
 )
 def test_a_refused_document_logs_the_root_fields_of_the_operation_it_picks(
     tmp_path: Path, document: str, name: str | None, sent: dict[str, Any], fields: list[str]
 ) -> None:
     """A refused document logs the fields of the operation the request names, without those a directive drops by a
-    literal or a boolean the operation declares, sent or by default (ADIMH, AEovG, AFZEP); else the field stays."""
+    literal or a `Boolean` variable fit for `if`, sent or by default (ADIMH, AEovG, AFZEP); else the field is logged."""
     fake, log = _seeded(tmp_path)
 
     status, answer = _send(fake, {"query": document, "variables": sent, "operationName": name})
