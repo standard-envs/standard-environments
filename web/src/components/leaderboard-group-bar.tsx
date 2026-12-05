@@ -4,6 +4,7 @@ import { partialMatchKey, useQueryClient } from "@tanstack/react-query";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
+import { isQueryAccessRefused, isQueryScopeAccessRefused, maskRefusedQueryResult, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 import { CustomBenchmarkEditReset } from "@/lib/custom-benchmark-edit-reset";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { leaderboardPageKey } from "@/lib/comparison-query-keys";
@@ -36,6 +37,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   keepComparisonFocus?: boolean;
 }) {
   const queryClient = useQueryClient();
+  useObserveQueryRefusals();
   const owner = GROUP_OWNERS[ownerKind];
   const ownerKey = owner.key(devUserId, benchmarkId);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -86,7 +88,12 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const summaryKey = [...ownerKey, "groups-summary", ...(live.freshAfter > 0 ? ["sync-fallback", live.freshAfter] : [])];
   const groupsQuery = useBenchmarkQuery<Awaited<ReturnType<typeof owner.summary>>>({
     queryKey: summaryKey,
-    placeholderData: /** Retain the prior summary only for this owner. */ (previous, previousQuery) => partialMatchKey(previousQuery?.queryKey ?? [], [...ownerKey, "groups-summary"]) ? previous : undefined,
+    placeholderData: /** Retain the prior summary only for this owner when not access-refused. */ (previous, previousQuery) =>
+      partialMatchKey(previousQuery?.queryKey ?? [], [...ownerKey, "groups-summary"]) &&
+      !isQueryAccessRefused(previousQuery) &&
+      !isQueryScopeAccessRefused(queryClient, { queryKey: [...ownerKey, "groups-summary"] })
+        ? previous
+        : undefined,
     queryFn: /** Load visible comparison metadata. */ ({ signal }) => owner.summary(benchmarkId, signal),
     refetchOnWindowFocus: false,
     enabled,
@@ -229,7 +236,15 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     // No timer: REST answers while Zero shows no page, and re-reads when Zero's stored row changes.
     // A sort change keeps the prior page dimmed and aria-busy, as paging does; dropping it
     // would swap the table for "Loading leaderboard…" and unmount the header just clicked.
-    placeholderData: /** Retain prior scores only within the same comparison. */ (previous, previousQuery) => !needsFullPage && partialMatchKey(previousQuery?.queryKey ?? [], pageKey({ groupId: effectiveGroupId, partitionId, freshAfter })) ? previous : undefined,
+    placeholderData: /** Retain prior scores only within the same comparison when not access-refused. */ (previous, previousQuery) => {
+      const comparisonPrefix = pageKey({ groupId: effectiveGroupId, partitionId, freshAfter });
+      return !needsFullPage &&
+        partialMatchKey(previousQuery?.queryKey ?? [], comparisonPrefix) &&
+        !isQueryAccessRefused(previousQuery) &&
+        !isQueryScopeAccessRefused(queryClient, { queryKey: comparisonPrefix })
+        ? previous
+        : undefined;
+    },
   });
   useEffect(/** Remember the one offline read, including one already in flight. */ () => {
     let active = true;
@@ -244,7 +259,8 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   useLiveSubjects([
     restEnabled && (revision === null ? !live.row : !!restQuery.data?.building) && liveSubject.leaderboard(benchmarkId),
   ], restKey);
-  const result = pageReadResult(restQuery, needsFullPage ? undefined : live.page, freshAfter, live.updatedAt);
+  const maskedRest = maskRefusedQueryResult(queryClient, restKey, restQuery);
+  const result = pageReadResult(maskedRest, needsFullPage || maskedRest !== restQuery ? undefined : live.page, freshAfter, live.updatedAt);
   const query = summaryRefusal ? {
     ...result, data: undefined, error: summaryRefusal, status: "error", isError: true,
     isPending: false, isSuccess: false, isPlaceholderData: false, isLoadingError: true, isRefetchError: false,

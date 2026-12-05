@@ -4,6 +4,7 @@ import { useZeroDataset, useZeroDatasetFacets, useZeroDatasets, useZeroTaskDispl
 import { ZERO_PENDING } from "@/lib/zero-connection";
 
 import { useBenchmarkQuery } from "@/lib/benchmark-query";
+import { isQueryAccessRefused, useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
 
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
 
@@ -521,6 +522,7 @@ export function useOwnTaskRows(
   limit: number,
   filters: { readonly provenance: TaskProvenance; readonly forked?: boolean },
 ) {
+  const scopeRefused = useQueryScopeAccessRefused(["tasks", devUserId, "rows"]);
   const { provenance, forked } = filters;
   return useQuery({
     queryKey: [
@@ -538,7 +540,10 @@ export function useOwnTaskRows(
         signal,
       ),
     staleTime: 30_000,
-    placeholderData: (previous) => previous,
+    placeholderData: /** Retain previous page while loading unless the prior query or scope was refused. */ (previous, previousQuery) =>
+      isQueryAccessRefused(previousQuery) || scopeRefused
+        ? undefined
+        : previous,
   });
 }
 
@@ -841,6 +846,7 @@ export function useDatasetLeaderboard(
     refetchOnWindowFocus: false,
   });
   const progressPage = [...leaderboardKey, "progress", query.incompleteOffset ?? 0, query.missingLimit ?? 20, query.missingOffset ?? 0];
+  const progressScopeRefused = useQueryScopeAccessRefused(progressPage);
   const progressKey = [...progressPage, query.heldRound ?? null];
   const progress = useBenchmarkQuery<datasetApi.DatasetLeaderboardPage | null>({
     queryKey: progressKey,
@@ -848,8 +854,12 @@ export function useDatasetLeaderboard(
     // Cancel test uses an `async` mock that yields while React renders `Cancel`, so removing
     // `!leaderboard.progressPlaceholder` already fails line 1076 (`1 failed | 63 skipped`).
     // Holding or releasing a round keeps the page shown until its own read answers.
-    placeholderData: (previous, previousQuery) =>
-      JSON.stringify(previousQuery?.queryKey.slice(0, -1)) === JSON.stringify(progressPage) ? previous : undefined,
+    placeholderData: /** Keep same progress page while loading unless the prior query or scope was refused. */ (previous, previousQuery) =>
+      JSON.stringify(previousQuery?.queryKey.slice(0, -1)) === JSON.stringify(progressPage) &&
+      !isQueryAccessRefused(previousQuery) &&
+      !progressScopeRefused
+        ? previous
+        : undefined,
     queryFn: async ({ signal }) => {
       let order = ++readSequence;
       let page: datasetApi.DatasetLeaderboardPage | null | undefined = await datasetApi.fetchDatasetLeaderboard(datasetId, signal, { ...query, section: "progress" });

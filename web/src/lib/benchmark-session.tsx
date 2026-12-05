@@ -5,6 +5,7 @@ import { hashKey, useQueryClient, type Query, type QueryClient } from "@tanstack
 import { useIdentity } from "@/lib/identity";
 import { getSnapshot } from "@/lib/identity-store";
 import { accessFailure } from "@/lib/benchmark-query";
+import { observeQueryCacheRefusals } from "@/lib/zero-revocation-gate";
 
 const SessionStatus = createContext<"ready" | "identity-changed">("ready");
 
@@ -102,6 +103,7 @@ export function BenchmarkSession({ children }: { children: ReactNode }) {
     try { if (typeof BroadcastChannel !== "undefined") channel = new BroadcastChannel("ge-benchmark-cache-v1"); }
     catch { console.warn("Benchmark cross-tab messaging is unavailable."); }
     const invalidations = observeInvalidations(client, scope, channel);
+    const stopRefusalObserver = observeQueryCacheRefusals(client);
     /** Drop affected results, retaining a refusal marker for their existing readers. */
     const purge = async (missingQuery?: string, missingPrefix?: readonly unknown[]) => {
       const affected = (query: Query) => benchmarkQuery(query) && (missingPrefix
@@ -137,7 +139,7 @@ export function BenchmarkSession({ children }: { children: ReactNode }) {
       };
       channel.postMessage({ scope, identity: true });
     }
-    return () => { unsubscribe(); invalidations.stop(); channel?.close(); };
+    return () => { unsubscribe(); stopRefusalObserver(); invalidations.stop(); channel?.close(); };
   }, [client, scope, isDevelopment, identity.userId, identity.role, identity.canReview]);
 
   return <SessionStatus.Provider value={blocked || readyScope !== scope ? "identity-changed" : "ready"}>{children}</SessionStatus.Provider>;

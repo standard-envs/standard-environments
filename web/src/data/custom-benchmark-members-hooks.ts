@@ -6,7 +6,7 @@ import { useMemo, useState } from "react";
 import { accessFailure } from "@/lib/benchmark-query";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { isZeroRevoked, useZeroCustomMemberList, useZeroReadRevokedAt, type ZeroCustomMember } from "@/lib/zero-reads";
-import { useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
+import { isQueryAccessRefused, isQueryScopeAccessRefused, useObserveQueryRefusals, useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
 
 import { customBenchmarkKeys } from "./custom-benchmark-keys";
 import {
@@ -255,6 +255,7 @@ export function useCustomBenchmarkMemberCounts(
   membershipKey = "",
 ) {
   const queryClient = useQueryClient();
+  useObserveQueryRefusals();
   const unrunnableKey = customBenchmarkKeys.memberUnrunnable(devUserId, benchmarkId, membershipKey);
   const unrunnableHash = JSON.stringify(unrunnableKey);
   // Subscribe passively to the shared unrunnable cache so returning to a cached page sees updates.
@@ -265,8 +266,18 @@ export function useCustomBenchmarkMemberCounts(
   const pageQuery = useQuery<CustomBenchmarkTaskCounts>({
     queryKey: customBenchmarkKeys.memberCountsForPage(devUserId, benchmarkId, taskIds, membershipKey),
     enabled: enabled && taskIds.length > 0,
-    placeholderData: /** Keep same-benchmark unrunnable ids across page flips. */ (previousData, previousQuery) =>
-      previousQuery?.queryKey[1] === devUserId && previousQuery?.queryKey[2] === benchmarkId
+    placeholderData: /** Keep same-benchmark unrunnable ids across page flips unless this scope was refused. */ (previousData, previousQuery) =>
+      previousQuery?.queryKey[1] === devUserId &&
+      previousQuery?.queryKey[2] === benchmarkId &&
+      !isQueryAccessRefused(previousQuery) &&
+      !isQueryScopeAccessRefused(queryClient, {
+        predicate: /** Match member-count page queries for this viewer and benchmark. */ (candidate) =>
+          candidate[0] === "custom-benchmarks" &&
+          candidate[1] === devUserId &&
+          candidate[2] === benchmarkId &&
+          candidate[3] === "member-counts" &&
+          candidate[4] !== "unrunnable",
+      })
         ? previousData
         : undefined,
     queryFn: /** Fetch visible page counts and update the shared unrunnable cache in request order. */ async ({ signal }) => {

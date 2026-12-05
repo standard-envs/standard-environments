@@ -6,7 +6,7 @@ import { useRefinementEvalMembers } from "@/components/task-qa/refinement-eval-m
 import { useCanonicalTaskPage } from "@/data/canonical-task-page";
 import { corpusTasksKey, useCorpusTasks } from "@/data/corpus-task-hooks";
 import { customBenchmarkKeys } from "@/data/custom-benchmark-keys";
-import { useCustomBenchmarkMembers } from "@/data/custom-benchmark-members-hooks";
+import { useCustomBenchmarkMemberCounts, useCustomBenchmarkMembers } from "@/data/custom-benchmark-members-hooks";
 import * as customApi from "@/data/custom-benchmarks-client";
 import * as datasetApi from "@/data/dataset-client";
 
@@ -837,4 +837,153 @@ it("clears retainedZero on provider revocation during forceRest so stale Zero ro
   await waitFor(/** Confirm fresh REST rows render immediately without stranding. */ () =>
     expect(screen.getByTestId("state")).toHaveTextContent("pending:false|fallbackPending:false|names:fresh-post-revocation-rest"),
   );
+});
+
+it("suppresses refused previousQuery rows from useCorpusTasks placeholderData when switching pages or filters", /** Page or filter switches after a 403 or 403->503 never surface refused rows as placeholderData. */ async () => {
+  const page1 = { datasetId: DATASET_ID, limit: 50, offset: 0 };
+  const page2 = { datasetId: DATASET_ID, limit: 50, offset: 50 };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  const fetchSpy = vi
+    .spyOn(datasetApi, "fetchCorpusTaskPage")
+    .mockResolvedValueOnce(makeCanonicalPage("refused-page-1"))
+    .mockRejectedValueOnce(new customApi.CustomBenchmarkRequestError("403 Forbidden", 403))
+    .mockRejectedValueOnce(new customApi.CustomBenchmarkRequestError("503 Service Unavailable", 503))
+    .mockImplementationOnce(/** Keep page 2 pending so any refused placeholderData would surface. */ () => new Promise(() => {}));
+
+  /** Render direct useCorpusTasks visibility for the requested page. */
+  function Probe({ query }: { readonly query: datasetApi.CorpusQuery }) {
+    const rest = useCorpusTasks("alice", query, true);
+    return (
+      <span data-testid="state">{`placeholder:${rest.isPlaceholderData}|rows:${rest.data?.items.length ?? 0}|names:${rest.data?.items.map(/** Select name. */ (t) => t.name).join(",") ?? ""}`}</span>
+    );
+  }
+
+  const { rerender } = render(
+    <QueryClientProvider client={client}>
+      <Probe query={page1} />
+    </QueryClientProvider>,
+  );
+  await waitFor(/** Confirm page 1 initially renders. */ () =>
+    expect(screen.getByTestId("state")).toHaveTextContent("placeholder:false|rows:1|names:refused-page-1"),
+  );
+
+  // Page 1 is refused with 403, then hits transient 503 while retaining pre-403 data in cache.
+  await client.refetchQueries({ queryKey: corpusTasksKey("alice", page1) });
+  await waitFor(/** Confirm 403 hides page 1 rows. */ () =>
+    expect(screen.getByTestId("state")).toHaveTextContent("placeholder:false|rows:0|names:"),
+  );
+  await client.refetchQueries({ queryKey: corpusTasksKey("alice", page1) });
+
+  // Switching to page 2 while page 2 is pending must NOT carry refused page 1 rows via placeholderData.
+  rerender(
+    <QueryClientProvider client={client}>
+      <Probe query={page2} />
+    </QueryClientProvider>,
+  );
+  await waitFor(/** Confirm page 2 request started. */ () => expect(fetchSpy).toHaveBeenCalledTimes(4));
+  expect(screen.getByTestId("state")).toHaveTextContent("placeholder:false|rows:0|names:");
+});
+
+it("suppresses refused previousQuery counts from useCustomBenchmarkMemberCounts placeholderData on page flips", /** Parity check: member counts placeholderData drops rows sourced from a 403-refused page. */ async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  const countsSpy = vi
+    .spyOn(customApi, "fetchCustomBenchmarkTaskCounts")
+    .mockResolvedValueOnce({
+      items: new Map([["t-1", { taskId: "t-1", runCount: 2, gradedTrialCount: 1, canRun: true, runReadiness: { runnable: true, admission: "ready", reason: null }, sourceBenchmark: null, forkOrigin: null }]]),
+      unrunnableTaskIds: ["t-blocked"],
+    })
+    .mockRejectedValueOnce(new customApi.CustomBenchmarkRequestError("403 Forbidden", 403))
+    .mockImplementationOnce(/** Hold page 2 counts pending so refused placeholderData would surface. */ () => new Promise(() => {}));
+
+  /** Render custom member counts placeholder state for the active task page. */
+  function Probe({ taskIds }: { readonly taskIds: readonly string[] }) {
+    const counts = useCustomBenchmarkMemberCounts("alice", BENCHMARK_ID, taskIds, true);
+    return (
+      <span data-testid="counts">{`placeholder:${counts.isPlaceholderData}|hasData:${counts.data !== undefined}|unrunnable:${counts.data?.unrunnableTaskIds?.join(",") ?? ""}`}</span>
+    );
+  }
+
+  const { rerender } = render(
+    <QueryClientProvider client={client}>
+      <Probe taskIds={["t-1"]} />
+    </QueryClientProvider>,
+  );
+  await waitFor(/** Confirm page 1 counts load. */ () =>
+    expect(screen.getByTestId("counts")).toHaveTextContent("placeholder:false|hasData:true|unrunnable:t-blocked"),
+  );
+
+  // Page 1 counts refetch fails with 403.
+  await client.refetchQueries({ queryKey: customBenchmarkKeys.memberCountsForPage("alice", BENCHMARK_ID, ["t-1"], "") });
+  await waitFor(/** Confirm 403 refetch ran. */ () => expect(countsSpy).toHaveBeenCalledTimes(2));
+
+  // Flip to page 2 while pending: refused page 1 counts must NOT be kept as placeholderData.
+  rerender(
+    <QueryClientProvider client={client}>
+      <Probe taskIds={["t-2"]} />
+    </QueryClientProvider>,
+  );
+  await waitFor(/** Confirm page 2 counts request started. */ () => expect(countsSpy).toHaveBeenCalledTimes(3));
+  expect(screen.getByTestId("counts")).toHaveTextContent("placeholder:false|hasData:false|unrunnable:");
+});
+
+it("serializes and fences overlapping revocation sweeps so a superseded sweep cannot wipe a newer fresh fetch", /** When revokedAt=2000 supersedes an in-flight revokedAt=1000 sweep, only 2000 removes queries and fresh data survives. */ async () => {
+  const query = { datasetId: DATASET_ID, limit: 50, offset: 0 };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  client.setQueryData(corpusTasksKey("alice", query), makeCanonicalPage("pre-revoke-stale"));
+
+  let releaseFirstCancel!: () => void;
+  const originalCancel = client.cancelQueries.bind(client);
+  let cancelCalls = 0;
+  vi.spyOn(client, "cancelQueries").mockImplementation(
+    /** Delay the first sweep's cancelQueries so a newer revocation boundary overlaps it. */
+    (filters, options) => {
+      cancelCalls += 1;
+      if (cancelCalls === 1) {
+        return new Promise<void>((resolve) => {
+          releaseFirstCancel = /** Release the delayed first cancel. */ () => {
+            void originalCancel(filters, options).then(resolve);
+          };
+        });
+      }
+      return originalCancel(filters, options);
+    },
+  );
+  const removeSpy = vi.spyOn(client, "removeQueries");
+  const fetchSpy = vi
+    .spyOn(datasetApi, "fetchCorpusTaskPage")
+    .mockResolvedValue(makeCanonicalPage("post-2000-authorized"));
+
+  /** Render direct useCorpusTasks state across overlapping revocation boundaries. */
+  function Probe({ revokedAt }: { readonly revokedAt: number }) {
+    const rest = useCorpusTasks("alice", query, true, 0, revokedAt);
+    return (
+      <span data-testid="state">{`pending:${rest.isPending}|names:${rest.data?.items.map(/** Select name. */ (t) => t.name).join(",") ?? ""}`}</span>
+    );
+  }
+
+  const { rerender } = render(
+    <QueryClientProvider client={client}>
+      <Probe revokedAt={1000} />
+    </QueryClientProvider>,
+  );
+  await waitFor(/** Confirm first sweep started cancelQueries. */ () => expect(cancelCalls).toBe(1));
+
+  // A newer revocation boundary arrives before sweep 1000 finishes cancelling.
+  rerender(
+    <QueryClientProvider client={client}>
+      <Probe revokedAt={2000} />
+    </QueryClientProvider>,
+  );
+
+  // Release sweep 1000's cancelQueries; sweep 1000 must be fenced out while sweep 2000 completes cleanly once.
+  releaseFirstCancel();
+
+  await waitFor(/** Confirm post-2000 authorized rows settle and stay mounted. */ () =>
+    expect(screen.getByTestId("state")).toHaveTextContent("pending:false|names:post-2000-authorized"),
+  );
+  expect(removeSpy).toHaveBeenCalledTimes(1);
+  expect(fetchSpy).toHaveBeenCalledTimes(1);
+  expect(client.getQueryData(corpusTasksKey("alice", query))).toMatchObject({
+    items: [expect.objectContaining({ name: "post-2000-authorized" })],
+  });
 });

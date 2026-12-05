@@ -2,6 +2,7 @@
 
 import { hashKey, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { isQueryAccessRefused, isQueryScopeAccessRefused, maskRefusedQueryResult, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -737,18 +738,29 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     replaceUrl(`${url.pathname}${url.search}${url.hash}`);
     rememberSelection(storageKey, url.searchParams);
   }, [modelRows, savedLineup, readLineup, storageKey]);
+  useObserveQueryRefusals();
   /** The report query for *c* in the open workspace, shared by what is shown and what Task QA reads. */
   const reportQuery = (c: Candidate) => ({
     queryKey: analyzeReportKey(identity.userId, c.target ?? c.id, workspace, { picked: pickedFor(picked, c.id), trialIds: c.trialIds?.join(","), freshAfter: group.live.freshAfter, comparisonScope: comparisonKey }),
     queryFn: () => report(c, client, identity.userId, pickedFor(picked, c.id)),
     // The stored board reads no per-row report.
     enabled: !boardWorkspace,
-    // A new pick keeps this run's current report on screen until the picked one loads.
-    placeholderData: () => client.getQueriesData<ComparisonReport>({ queryKey: analyzeReportKey(identity.userId, c.target ?? c.id, workspace, { trialIds: c.trialIds?.join(","), freshAfter: group.live.freshAfter, comparisonScope: comparisonKey }) })
-      .findLast(([, data]) => data !== undefined)?.[1],
+    // A new pick keeps this run's cached report only while no matching report for the run was refused.
+    placeholderData: /** Retain the latest cached report unless this run's report scope was access-refused. */ () => {
+      const prefix = analyzeReportKey(identity.userId, c.target ?? c.id, workspace, { trialIds: c.trialIds?.join(","), freshAfter: group.live.freshAfter, comparisonScope: comparisonKey });
+      if (isQueryScopeAccessRefused(client, { queryKey: prefix })) {
+        return undefined;
+      }
+      return client
+        .getQueryCache()
+        .findAll({ queryKey: prefix })
+        .findLast(/** Select latest non-refused cached report with data. */ (entry) => entry.state.data !== undefined && !isQueryAccessRefused(entry))?.state.data as ComparisonReport | undefined;
+    },
   });
-  const reports = useQueries({ queries: chosen.map(reportQuery) });
-  const selectionReports = useQueries({ queries: (analyzeRows ? available : []).map(reportQuery) });
+  const chosenQueries = chosen.map(reportQuery);
+  const selectionQueries = (analyzeRows ? available : []).map(reportQuery);
+  const reports = useQueries({ queries: chosenQueries }).map(/** Mask refused report data on same-key refetch. */ (r, i) => maskRefusedQueryResult(client, chosenQueries[i].queryKey, r));
+  const selectionReports = useQueries({ queries: selectionQueries }).map(/** Mask refused selection report data on same-key refetch. */ (r, i) => maskRefusedQueryResult(client, selectionQueries[i].queryKey, r));
   // A queued report re-reads when its analysis is filed; that write notifies its `analysis:` subject.
   useLiveSubjects([...reports, ...selectionReports].map((result) => result.data?.newest?.status === "queued"
     && liveSubject.analysis(result.data.newest.analysisId)), ["analyze-metrics", identity.userId]);

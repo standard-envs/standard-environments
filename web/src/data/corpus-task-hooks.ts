@@ -1,6 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
+import { isQueryAccessRefused, isQueryScopeAccessRefused, useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
 
 import * as datasetApi from "./dataset-client";
 
@@ -18,14 +18,17 @@ export function useCorpusTasks(
   staleTime?: number,
   revokedAt?: number,
 ) {
+  const queryClient = useQueryClient();
   const queryKey = corpusTasksKey(devUserId, query);
   const datasetId = query.datasetId ?? "";
+  /** Match every cached page and filter for this viewer's dataset. */
+  const matchScope = (candidate: readonly unknown[]) =>
+    candidate[0] === "corpus-tasks" &&
+    candidate[1] === devUserId &&
+    candidate[5] === datasetId;
   const resetting = useZeroRevocationReset(queryKey, revokedAt, {
     scopeKey: ["corpus-tasks-scope", devUserId, datasetId] as const,
-    match: /** Match every cached page and filter for this viewer's dataset. */ (candidate) =>
-      candidate[0] === "corpus-tasks" &&
-      candidate[1] === devUserId &&
-      candidate[5] === datasetId,
+    match: matchScope,
   });
   const rest = useQuery({
     queryKey,
@@ -34,8 +37,15 @@ export function useCorpusTasks(
     enabled: enabled && !resetting,
     ...(staleTime !== undefined ? { staleTime } : {}),
     // Keeps `1–50 of 480` steady while the next page loads instead of
-    // collapsing the header to a dash on every click.
-    placeholderData: /** Retain previous page while loading the next. */ (previous) => previous,
+    // collapsing the header to a dash on every click, unless this scope was refused.
+    placeholderData: /** Retain previous page while loading unless the prior query or scope was refused. */ (
+      previous,
+      previousQuery,
+    ) =>
+      isQueryAccessRefused(previousQuery) ||
+      isQueryScopeAccessRefused(queryClient, { predicate: matchScope })
+        ? undefined
+        : previous,
   });
   const revocationGate = useZeroRevocationGate({
     queryKey,

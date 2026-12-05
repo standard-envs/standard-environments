@@ -2723,8 +2723,9 @@ on the `leaderboard` key prefix, so one event re-reads both once. Each read reco
 monotonic start order; a progress response that started before the completed response
 cannot make a stale Building state win, and equal starts fall back to the completion
 time with completed winning ties. The progress read still starts only after the
-completed section answers and is not building, and the progress retry rules are
-unchanged.
+completed section answers and is not building, the progress retry rules are
+unchanged, and its `placeholderData` suppresses any `401`/`403`/`404`-refused prior
+query via `isQueryAccessRefused` (`web/src/lib/zero-revocation-gate.ts`).
 
 Comparison readers keep their existing focus rules through the ordinary query client.
 Leaderboard pages that a save invalidates are re-read by their query keys; comparison

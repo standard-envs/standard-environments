@@ -1,8 +1,9 @@
 /** Durable issues on a benchmark or dataset: read them, and set one aside. */
-import { queryOptions } from "@tanstack/react-query";
+import { queryOptions, type QueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 
 import { API_BASE_URL } from "@/lib/api-base";
+import { isQueryAccessRefused, isQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
 import { comparisonVerdictWireSchema, verdictFromWire, type ComparisonVerdict } from "./comparison-verdicts";
 import { datasetJson } from "./dataset-client";
 import { sourceField, sourceKey, type BenchmarkSource } from "./run-groups-client";
@@ -120,12 +121,23 @@ export async function dismissIssue(issueId: string, reason: string): Promise<voi
 
 /** A source's issues; *reports* moves when an analysis is filed. A report reads `ready`
  *  before its findings are rows, so its reader waits on the analysis's findings. */
-export function issuesQuery(userId: string | undefined, source: BenchmarkSource, reports: string) {
+export function issuesQuery(
+  userId: string | undefined,
+  source: BenchmarkSource,
+  reports: string,
+  queryClient?: QueryClient,
+) {
+  const scopeKey = ["improvement-issues", userId, sourceKey(source)] as const;
   return queryOptions({
-    queryKey: ["improvement-issues", userId, sourceKey(source), reports] as const,
+    queryKey: [...scopeKey, reports] as const,
     queryFn: ({ signal }) => fetchIssues(source, signal),
-    // Only this source's rows stay up, so Dismiss never acts on the source just left.
-    placeholderData: (previous, last) => (last?.queryKey[2] === sourceKey(source) ? previous : undefined),
+    // Only this source's non-refused rows stay up, so Dismiss never acts on a left or revoked source.
+    placeholderData: /** Retain same-source issues while refetching unless the prior query or scope was refused. */ (previous, last) =>
+      last?.queryKey[2] === sourceKey(source) &&
+      !isQueryAccessRefused(last) &&
+      (!queryClient || !isQueryScopeAccessRefused(queryClient, { queryKey: scopeKey }))
+        ? previous
+        : undefined,
     staleTime: 5_000,
   });
 }
