@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 from collections.abc import Collection, Iterable
 
+import migration_dml_guard_ast as _ast
 import migration_dml_guard_sa as _sa
 from migration_dml_guard_sql import (
     ANY_ATTR_PREFIX,
@@ -477,6 +478,8 @@ def _escaped_load_roots(expr: ast.AST) -> Iterable[str]:
                 stack.append(cur.func)
             elif (dict_tgt := obj_dict_target(cur.func.value)) is not None:
                 stack.append(dict_tgt)
+            elif cur.func.attr in _ast.MUTATING_METHODS:
+                stack.append(cur.func.value)
             stack.extend(cur.args)
             stack.extend(kw.value for kw in cur.keywords)
         else:
@@ -607,7 +610,7 @@ def later_aliases(
                 for k, v in imported.items():
                     if k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX)):
                         sa_out[k] = v
-        if not isinstance(cur, _sa.AST_LEAF_NODES):
+        if not isinstance(cur, _ast.AST_LEAF_NODES):
             for field in reversed(cur._fields):
                 val = getattr(cur, field)
                 vals = (
@@ -619,7 +622,7 @@ def later_aliases(
                 )
                 for child in vals:
                     if isinstance(child, ast.AST) and not isinstance(
-                        child, _sa.AST_LEAF_NODES
+                        child, _ast.AST_LEAF_NODES
                     ):
                         stack.append((child, False))
     out.update(sa_out)
@@ -786,7 +789,7 @@ def checked_call_method(
         return method
     if (
         isinstance(call.func, ast.Name)
-        and call.func.id in _sa.INTROSPECT_CALLS
+        and call.func.id in _ast.INTROSPECT_CALLS
         and call.func.id not in shadowed_introspect
     ):
         return None
@@ -876,7 +879,7 @@ def apply_call_side_effects(
     """Replay saved closure/helper side effects at calls inside `stmt`."""
     if not fn_effects:
         return
-    for node in _sa.stmt_nodes(stmt):
+    for node in _ast.stmt_nodes(stmt):
         if (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)
@@ -926,7 +929,7 @@ def apply_named_exprs(
         if calls_only := _sa.stmt_call_mutated_names(stmt):
             drop_names(env, calls_only)
         return
-    for node in _sa.stmt_nodes(stmt):
+    for node in _ast.stmt_nodes(stmt):
         if isinstance(node, ast.NamedExpr):
             env.pop(node.target.id, None)
             clear_alias_name(aliases, node.target.id)
@@ -934,7 +937,7 @@ def apply_named_exprs(
                 aliases[node.target.id] = alias
         elif sa_roots := _sa.setattr_sa_roots(node):
             clear_sa_aliases(aliases, sa_roots)
-        elif (mut_target := _sa.mutating_call_target(node)) is not None:
+        elif (mut_target := _ast.mutating_call_target(node)) is not None:
             env.pop(mut_target, None)
 
 

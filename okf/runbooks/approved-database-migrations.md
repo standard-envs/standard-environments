@@ -25,6 +25,7 @@ covers:
   - "packages/ge-core/tests/test_migration_ci_query.py"
   - "services/api/tests/migration_dml_guard_aliases.py"
   - "services/api/tests/migration_dml_guard_allowlist.py"
+  - "services/api/tests/migration_dml_guard_ast.py"
   - "services/api/tests/migration_dml_guard_sa.py"
   - "services/api/tests/migration_dml_guard_sql.py"
   - "services/api/tests/migration_dml_guard_support.py"
@@ -276,6 +277,7 @@ ran in Migrate `47280581305` from `06:21` to `08:00` UTC).
 `services/api/tests/test_migration_dml_guard.py` (backed by
 `services/api/tests/migration_dml_guard_support.py`,
 `services/api/tests/migration_dml_guard_aliases.py`,
+`services/api/tests/migration_dml_guard_ast.py`,
 `services/api/tests/migration_dml_guard_sa.py`,
 `services/api/tests/migration_dml_guard_sql.py`, and
 `services/api/tests/migration_dml_guard_allowlist.py`, with

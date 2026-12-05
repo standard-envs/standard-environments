@@ -47,3 +47,10 @@
   status: pass
   method: "Re-read approved-database-migrations.md after fixing all 4 PR #3524 online review findings red-first (forwarding allow_fresh through recursive unpacking in _assign_targets, honoring SA_DISABLED_KEY in helper_sa_refs, snapshotting comprehension iterable aliases before target clearing in _comp_aliases and check_expr_calls, and eliminating double compound-child queueing in _merge_fn_side_effects when scan_exprs=True) plus _ret_lookup_method/helper_direct_nodes/later_aliases optimizations; verified ruff format --check, ruff check, mypy (6 files, 0 issues), pytest services/api/tests/test_migration_dml_guard.py (321 passed in 5.62s and 5.02s, all calls <1s), all 5 guard modules <=999 lines, and ge-okf validate (150 files, 0 errors)."
   details: "No changes required to approved-database-migrations.md covers or scope."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-05T15:45:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read approved-database-migrations.md covers and backfill-guard section after splitting shared AST helpers into migration_dml_guard_ast.py and fixing all 3 Open Code Review findings red-first (mutating container method freshness invalidation in _escaped_load_roots via MUTATING_METHODS, transitive globals()/vars()/sys.modules alias tracking via dynamic_namespace_roots and has_dynamic_namespace_write, and evaluation-order closure side-effect replay in check_expr_calls); verified ruff format --check, ruff check, mypy (7 files, 0 issues), pytest services/api/tests/test_migration_dml_guard.py (324 passed in 5.72s and 4.73s, all calls <1s), all 6 guard modules <=1000 lines, and ge-okf validate (150 files, 0 errors)."
+  details: "Added services/api/tests/migration_dml_guard_ast.py to approved-database-migrations.md covers and module list."

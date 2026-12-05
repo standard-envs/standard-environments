@@ -1894,6 +1894,36 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         "    items = [execs for execs in execs]\n"
         '    items[0]("DELETE FROM t")\n',
     ),
+    (
+        "fresh_list_append_shared_obj",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    shared = SimpleNamespace()\n"
+        "    box = list()\n"
+        "    box.append(shared)\n"
+        "    shared.run = op.execute\n"
+        '    box[0].run("DELETE FROM t")\n',
+    ),
+    (
+        "globals_alias_subscript_sql_override",
+        "from alembic import op\n"
+        'SQL = "SELECT 1"\n'
+        "g = globals()\n"
+        'g["SQL"] = "DELETE FROM t"\n'
+        "def upgrade():\n"
+        "    op.execute(SQL)\n",
+    ),
+    (
+        "closure_call_receiver_mutates_local_sql",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    def get_conn():\n"
+        "        nonlocal sql\n"
+        '        sql = "DELETE FROM t"\n'
+        "        return op\n"
+        '    sql = "SELECT 1"\n'
+        "    get_conn().execute(sql)\n",
+    ),
 ]
 
 

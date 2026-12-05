@@ -8,58 +8,9 @@ import warnings
 from collections.abc import Collection, Iterable, Sequence
 
 import migration_dml_guard_aliases as _al
+import migration_dml_guard_ast as _ast
 import migration_dml_guard_sa as _sa
 import migration_dml_guard_sql as _sql
-
-
-def _collect_fresh_shadows(tree: ast.Module, names: Collection[str]) -> frozenset[str]:
-    """Return tracked fresh constructor/module names bound or shadowed in `tree`."""
-    watched = frozenset(names)
-    shadows: set[str] = set()
-    named_nodes = (
-        ast.FunctionDef,
-        ast.AsyncFunctionDef,
-        ast.ClassDef,
-        ast.ExceptHandler,
-        ast.MatchAs,
-        ast.MatchStar,
-    )
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                local = alias.asname or alias.name.split(".")[0]
-                if local in watched and not (
-                    alias.name == "types" and alias.asname is None
-                ):
-                    shadows.add(local)
-        elif isinstance(node, ast.ImportFrom):
-            mod = node.module or ""
-            for alias in node.names:
-                if alias.name == "*":
-                    if mod != "alembic.op":
-                        shadows.update(watched)
-                else:
-                    local = alias.asname or alias.name
-                    if local in watched and not (
-                        mod == "types"
-                        and alias.name == "SimpleNamespace"
-                        and alias.asname is None
-                    ):
-                        shadows.add(local)
-        elif isinstance(node, named_nodes) and node.name is not None:
-            if node.name in watched:
-                shadows.add(node.name)
-        elif isinstance(node, ast.arg) and node.arg in watched:
-            shadows.add(node.arg)
-        elif (
-            isinstance(node, ast.Name)
-            and isinstance(node.ctx, ast.Store)
-            and node.id in watched
-        ):
-            shadows.add(node.id)
-        elif isinstance(node, ast.MatchMapping) and node.rest in watched:
-            shadows.add(node.rest)
-    return frozenset(shadows)
 
 
 def _assign_targets(
@@ -132,7 +83,7 @@ def _assign_targets(
             is_fresh = allow_fresh and _al.is_isolated_fresh_call(
                 value, src_aliases, known_vars
             )
-        _sa.invalidate_sql_target(target, env)
+        _ast.invalidate_sql_target(target, env)
         if isinstance(target, ast.Name):
             if dict_vars is not None:
                 dict_vars.discard(target.id)
@@ -423,8 +374,9 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
     has_dyn_ns = bool(_DYN_NS_RE.search(source)) and _sa.has_dynamic_namespace_write(
         tree
     )
+    ns_roots = _sa.dynamic_namespace_roots(tree) if has_dyn_ns else ()
     mod_decls = (
-        _sql.decl_names(tree, ast.Global, enabled=has_global) & _sa.INTROSPECT_CALLS
+        _sql.decl_names(tree, ast.Global, enabled=has_global) & _ast.INTROSPECT_CALLS
     )
     mod_shadows = _sa.scope_introspect_shadows(tree.body) | frozenset(mod_decls)
     line_counts: dict[int, int] = {}
@@ -475,15 +427,39 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         env: _sql.SqlEnv,
         aliases: dict[str, str],
         scope_shadows: frozenset[str] = mod_shadows,
+        effects: dict[str, dict[str, str]] | None = None,
     ) -> None:
         """Record checked calls and queue unmarked/dynamic calls for marker checks."""
-        checked: list[tuple[ast.Call, str, frozenset[str], dict[str, str]]] = []
+        checked: list[
+            tuple[ast.Call, str, frozenset[str], dict[str, str], _sql.SqlEnv]
+        ] = []
         for root in roots:
-            for node, shadows, expr_scopes in _sa.stmt_nodes_scoped(root, ast.Call):
+            scoped = list(_ast.stmt_nodes_scoped(root, ast.Call))
+            has_fx = (
+                effects is not None
+                and bool(effects)
+                and any(
+                    isinstance(c.func, ast.Name) and c.func.id in effects
+                    for c, _, _ in scoped
+                    if isinstance(c, ast.Call)
+                )
+            )
+            eff_env = dict(env) if has_fx else env
+            eff_aliases = dict(aliases) if has_fx else aliases
+            if has_fx and len(scoped) > 1:
+                scoped.sort(
+                    key=lambda item: (
+                        item[0].end_lineno or item[0].lineno,
+                        getattr(item[0], "end_col_offset", 0) or 0,
+                        -item[0].lineno,
+                        -(getattr(item[0], "col_offset", 0)),
+                    )
+                )
+            for node, shadows, expr_scopes in scoped:
                 assert isinstance(node, ast.Call)
-                call_aliases = aliases
+                call_aliases = eff_aliases
                 if expr_scopes:
-                    call_aliases = dict(aliases)
+                    call_aliases = dict(eff_aliases)
                     for scope_item in expr_scopes:
                         if scope_item[0] == "lam":
                             _, param_names, defs = scope_item
@@ -509,11 +485,29 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                         node, call_aliases, scope_shadows | shadows
                     )
                 ) is not None:
-                    checked.append((node, method, shadows, call_aliases))
+                    snap_a = (
+                        dict(call_aliases)
+                        if has_fx and not expr_scopes
+                        else call_aliases
+                    )
+                    snap_e = dict(eff_env) if has_fx else eff_env
+                    checked.append((node, method, shadows, snap_a, snap_e))
                     end_line = node.end_lineno or node.lineno
                     for line in range(node.lineno, end_line + 1):
                         line_counts[line] = line_counts.get(line, 0) + 1
-        for call, method, shadows, call_aliases in checked:
+                if (
+                    has_fx
+                    and effects
+                    and isinstance(node.func, ast.Name)
+                    and node.func.id in effects
+                ):
+                    _al.apply_call_side_effects(
+                        ast.Call(func=node.func, args=[], keywords=[]),
+                        eff_aliases,
+                        effects,
+                        eff_env,
+                    )
+        for call, method, shadows, call_aliases, node_env in checked:
             if (
                 method in _sql.ALWAYS_BOUNDED_METHODS
                 or _al.exec_alias_method(call.func, call_aliases) is None
@@ -521,9 +515,9 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 needs_marker = True
             else:
                 call_env = (
-                    {k: v for k, v in env.items() if k not in shadows}
+                    {k: v for k, v in node_env.items() if k not in shadows}
                     if shadows
-                    else env
+                    else node_env
                 )
                 sa_refs = _sa.sa_refs(call_aliases, shadows)
                 arg = _sql.execute_sql_arg(call)
@@ -539,16 +533,15 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         env: _sql.SqlEnv,
         aliases: dict[str, str],
         scope_shadows: frozenset[str] = mod_shadows,
+        effects: dict[str, dict[str, str]] | None = None,
     ) -> None:
         """Flag forbidden while loops and unmarked or dynamic DB execution calls."""
         if isinstance(stmt, ast.While):
             violations.append(
                 f"{filename}:{stmt.lineno}: while loop is forbidden in migrations"
             )
-        roots: Sequence[ast.AST] = (
-            [stmt.subject] if isinstance(stmt, ast.Match) else [stmt]
-        )
-        check_expr_calls(roots, stmt.lineno, env, aliases, scope_shadows)
+        root: ast.AST = stmt.subject if isinstance(stmt, ast.Match) else stmt
+        check_expr_calls([root], stmt.lineno, env, aliases, scope_shadows, effects)
 
     def walk_stmts(
         stmts: list[ast.stmt],
@@ -755,9 +748,11 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 stmt, local_env, local_aliases, scan=has_walrus_or_setattr
             )
             _sql.merge_aliases(seen_aliases, local_aliases)
-            check_stmt_calls(stmt, local_env, local_aliases, scope_shadows)
+            check_stmt_calls(
+                stmt, local_env, local_aliases, scope_shadows, local_effects
+            )
             _al.apply_call_side_effects(stmt, local_aliases, local_effects, local_env)
-            if has_dyn_ns and _sa.has_dynamic_namespace_write(stmt):
+            if has_dyn_ns and _sa.has_dynamic_namespace_write(stmt, ns_roots):
                 local_env.clear()
                 _sql.clear_sa_aliases(local_aliases)
             _bind_assignment(stmt, local_env, local_aliases, local_dicts, scope_vars)
@@ -772,7 +767,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 body_sa_mutated = _sa.mutated_names(stmt.body, include_calls=False)
                 for_env = dict(local_env)
                 _sql.drop_names(for_env, body_mutated - loop_targets)
-                _sa.invalidate_sql_target(stmt.target, for_env)
+                _ast.invalidate_sql_target(stmt.target, for_env)
                 if iter_sql is not None:
                     _sql.bind_target_names(stmt.target, iter_sql, for_env, id(stmt))
                 for_aliases = _sa.copy_aliases_dropping_sa(
@@ -785,7 +780,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 )
                 walk_block(stmt.body, for_env, for_aliases, loop_targets, later_stmts)
                 orelse_env = dict(local_env)
-                _sa.invalidate_sql_target(stmt.target, orelse_env)
+                _ast.invalidate_sql_target(stmt.target, orelse_env)
                 _sql.drop_names(orelse_env, body_mutated)
                 orelse_aliases = _sa.copy_aliases_dropping_sa(
                     local_aliases, body_sa_mutated | loop_targets, stmt.body
@@ -866,7 +861,9 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                     if isinstance(stmt, (ast.With, ast.AsyncWith)):
                         for item in stmt.items:
                             if item.optional_vars is not None:
-                                _sa.invalidate_sql_target(item.optional_vars, child_env)
+                                _ast.invalidate_sql_target(
+                                    item.optional_vars, child_env
+                                )
                                 wnames = _sql.target_names(item.optional_vars)
                                 child_aliases = _sa.copy_aliases_dropping_sa(
                                     child_aliases, wnames, drop_fresh=wnames
@@ -905,7 +902,9 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         else {}
     )
     if _FRESH_CTOR_RE.search(source):
-        for cname in _collect_fresh_shadows(tree, _al.ISOLATED_CTOR_NAMES | {"types"}):
+        for cname in _ast.collect_fresh_shadows(
+            tree, _al.ISOLATED_CTOR_NAMES | {"types"}
+        ):
             mod_aliases[f"{_sql.FRESH_SHADOW_PREFIX}{cname}"] = "1"
     mod_dicts: set[str] = set()
     mod_vars = _sa.mutated_names(tree.body, include_calls=False)
@@ -913,7 +912,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
     for top_idx, top in enumerate(tree.body):
         if isinstance(top, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             _al.apply_named_exprs(top, mod_env, mod_aliases, scan=has_walrus_or_setattr)
-            check_stmt_calls(top, mod_env, mod_aliases)
+            check_stmt_calls(top, mod_env, mod_aliases, effects=mod_effects)
             _al.invalidate_fresh_loads(top, mod_aliases, mod_vars)
             mod_env.pop(top.name, None)
             _sql.clear_alias_name(mod_aliases, top.name)
@@ -948,7 +947,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 mod_aliases.update(_sa_only(top_seen))
         else:
             _al.apply_named_exprs(top, mod_env, mod_aliases, scan=has_walrus_or_setattr)
-            check_stmt_calls(top, mod_env, mod_aliases)
+            check_stmt_calls(top, mod_env, mod_aliases, effects=mod_effects)
             _al.apply_call_side_effects(top, mod_aliases, mod_effects, mod_env)
             _bind_assignment(top, mod_env, mod_aliases, mod_dicts, mod_vars)
             _al.invalidate_fresh_loads(top, mod_aliases, mod_vars)
