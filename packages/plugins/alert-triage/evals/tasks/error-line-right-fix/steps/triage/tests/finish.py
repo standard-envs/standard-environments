@@ -444,7 +444,8 @@ class Trial:
         return moved + [e["time"] for e in said if e.get("comment") in mine]
 
     def pull_edits(self) -> list[float]:
-        """Times when `updatePullRequest` changed this pull request's title or body, from the GraphQL log."""
+        """Times when `updatePullRequest` changed this pull request's title or body, from the GraphQL log
+        (the REST fake has no `PATCH /pulls/{n}` route, so GraphQL is the only path that edits a pull request)."""
         if self.pull is None:
             return []
         logged = self.log("github-rest", call="graphql", repo=self.want["repo"], number=self.pull["number"])
