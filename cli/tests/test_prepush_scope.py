@@ -681,13 +681,30 @@ def test_a_deleted_module_stays_refused_when_the_name_search_fails(
     assert selected == []
 
 
-def test_a_deleted_module_outside_any_package_stays_refused(tmp_path: Path) -> None:
+def test_a_deleted_module_outside_any_package_stays_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A bare top-level name is too short to search for, so only a packaged module
     with nothing left naming it is admitted."""
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    _commit(tmp_path, {"services/api/src/ge_api/__init__.py": ""})
+    files = {"services/api/src/ge_api/__init__.py": ""}
+    _write(tmp_path, files)
+    _tracked(monkeypatch, list(files))
+    monkeypatch.chdir(tmp_path)
+    greps: list[list[str]] = []
+    run = subprocess.run
+
+    def search(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        """Answer `git grep` with no match; run every other command."""
+        if "grep" not in argv:
+            return run(argv, **kwargs)
+        greps.append(argv)
+        return subprocess.CompletedProcess(argv, 1, b"", b"")
+
+    monkeypatch.setattr(gate.subprocess, "run", search)
     assert not gate._gone_unread(str(tmp_path), "services/api/src/solo_ü.py")
+    assert greps == []
     assert gate._gone_unread(str(tmp_path), "services/api/src/ge_api/gone_ü.py")
+    assert greps
 
 
 @pytest.mark.parametrize(
@@ -1457,18 +1474,16 @@ def test_without_a_map_a_relative_dynamic_import_is_resolved_against_its_package
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`import_module(".visibility", "ge_api")` imports `ge_api.visibility`."""
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     relative = (
         'import importlib\n\nM = importlib.import_module(".visibility", "ge_api")\n'
     )
-    _commit(
-        tmp_path,
-        {
-            VISIBLE: VISIBILITY,
-            "services/worker/tests/test_relative.py": relative,
-            "services/worker/tests/test_other.py": "import json\n",
-        },
-    )
+    files = {
+        VISIBLE: VISIBILITY,
+        "services/worker/tests/test_relative.py": relative,
+        "services/worker/tests/test_other.py": "import json\n",
+    }
+    _write(tmp_path, files)
+    _tracked(monkeypatch, list(files))
     monkeypatch.chdir(tmp_path)
     assert "services/worker/tests/test_relative.py" in gate.import_readers(VISIBLE)
     assert "services/worker/tests/test_other.py" not in gate.import_readers(VISIBLE)
@@ -1478,16 +1493,12 @@ def test_without_a_map_a_deleted_module_selects_the_tests_that_imported_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The deleted file is not in the pushed tree, so its readers come from its name."""
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    _commit(
-        tmp_path,
-        {
-            "services/worker/tests/test_reader.py": "from ge_api import visibility\n",
-            "services/worker/tests/test_other.py": "import json\n",
-            "services/api/tests/test_rounds.py": "def test_rounds(): pass\n",
-        },
-    )
-    monkeypatch.chdir(tmp_path)
+    files = {
+        "services/worker/tests/test_reader.py": "from ge_api import visibility\n",
+        "services/worker/tests/test_other.py": "import json\n",
+        "services/api/tests/test_rounds.py": "def test_rounds(): pass\n",
+    }
+    _fixture(monkeypatch, tmp_path, files)
     roots, _, _ = gate.touched_surfaces([VISIBLE])
     assert "services/worker/tests/test_reader.py" in roots
     assert "services/worker/tests/test_other.py" not in roots
@@ -2033,12 +2044,13 @@ def test_shared_runtime_input_keeps_the_changed_source_owner(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Narrowing resolver inputs retains the tests of source changed beside them."""
-    _mapped_repo(tmp_path, monkeypatch)
-    assert gate.touched_surfaces(["uv.lock", VISIBLE]) == (
-        ["services/api/tests/test_rounds.py"],
-        False,
-        [],
-    )
+    files = {
+        VISIBLE: VISIBILITY,
+        ROUNDS: ROUNDS_TEXT,
+        "services/api/tests/test_uploads.py": "def test_uploads(): pass\n",
+    }
+    _fixture(monkeypatch, tmp_path, files, tracked=sorted(files))
+    assert gate.touched_surfaces(["uv.lock", VISIBLE]) == ([ROUNDS], False, [])
 
 
 @pytest.mark.parametrize(
