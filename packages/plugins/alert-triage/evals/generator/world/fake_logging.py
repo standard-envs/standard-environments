@@ -106,10 +106,10 @@ class Logging:
             passes = compiled(text)
         except Unparseable as refusal:
             return entry, google_refusal(400, "INVALID_ARGUMENT", str(refusal))
-        # Review (bot, 2026-12-05), not changed: a `=~` that backtracks without end holds this lock, but only in the
-        # one trial whose agent sent it, and that agent's timeout ends the trial. `state()` takes no lock, so the
-        # verifier still reads every entry. RE2 would bound a pattern's time but is a new dependency, declined at
-        # logging_filter.py:123, and `cloud-logging.md` says Python's engine has no bound on a pattern's time.
+        # Review (bot, 2026-12-05), not changed here: a `=~` that backtracks without end holds the GIL, so the
+        # whole sidecar stops until it ends, state writer included (2026-12-05: another thread's 20 ms sleep took
+        # 0.77 s and 5.06 s, as long as each match). STA-432 moves `=~` and `!~` to RE2, Logging's own engine,
+        # whose time grows only with the text; until then `cloud-logging.md` states the stall.
         try:
             found = [held for held in self._entries if passes(held)]
         except RecursionError:  # read, but nested too deep to test an entry

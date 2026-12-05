@@ -248,19 +248,20 @@ def test_an_add_whose_payload_is_empty_or_not_base64_text_adds_nothing(wired, bo
     assert [(line["method"], line["status"]) for line in wired.logged()] == [("addVersion", 400)]
 
 
-def test_a_version_of_bytes_that_are_not_utf8_reads_back_whole_and_shows_them_as_u_fffd_in_state(wired):
-    """A payload is any bytes: a read returns the bytes that were sent, and state shows the odd ones as U+FFFD."""
-    sent = b"\xff\xfebinary"
+def test_versions_of_bytes_that_are_not_utf8_read_back_whole_and_show_apart_as_base64_in_state(wired):
+    """A read returns the bytes sent, and state shows two versions that differ only in bytes that are not UTF-8
+    as two base64 texts, so neither shows as a run of U+FFFD that other texts could hold."""
     host, path = "secretmanager.googleapis.com", f"/v1/projects/{PROJECT}/secrets/{store.GMAIL_TOKEN_SECRET}"
     headers = {"authorization": f"Bearer {WIDE}"}
-    body = json.dumps({"payload": {"data": base64.b64encode(sent).decode()}}).encode()
+    for sent in (b"\xff\xfebinary", b"\xfe\xffbinary"):
+        body = json.dumps({"payload": {"data": base64.b64encode(sent).decode()}}).encode()
+        assert wired.fake.answer(Call("POST", host, f"{path}:addVersion", headers, body)).status == 200
 
-    added = wired.fake.answer(Call("POST", host, f"{path}:addVersion", headers, body))
     read = wired.fake.answer(Call("GET", host, f"{path}/versions/latest:access", headers, b""))
 
-    assert added.status == 200
-    assert base64.b64decode(read.body["payload"]["data"]) == sent
-    assert wired.fake.state()["secrets"][store.GMAIL_TOKEN_SECRET] == ["1//old-refresh", "��binary"]
+    assert base64.b64decode(read.body["payload"]["data"]) == b"\xfe\xffbinary"
+    shown = wired.fake.state()["secrets"][store.GMAIL_TOKEN_SECRET]
+    assert shown == ["1//old-refresh", "//5iaW5hcnk=", "/v9iaW5hcnk="]
 
 
 ACCESS_PATH = f"/v1/projects/{PROJECT}/secrets/{store.SLACK_TOKEN_SECRET}/versions/latest:access"

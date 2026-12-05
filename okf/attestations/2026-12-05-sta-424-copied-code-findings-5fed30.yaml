@@ -5,3 +5,10 @@
   status: pass
   method: "Read the two sentences this PR changed (authority.py's certificate; the Secret Manager fake's payload rule) and the Secret Manager and sidecar passages around them against authority.py certificate(), fake_secret_manager.py state/answer and sidecar.py start(); searched the note for the gh fake's commit-list rule, the pre-receive merge reading and the logging regex engine (none stated there). The rest of the note was not re-read."
   details: "authority.py sets its folder 0700 and leaf.key 0600 before writing the key; a Secret Manager version is any bytes, read back as sent, shown with U+FFFD in state."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-424-copied-code-findings"
+  at: "2026-12-05T16:53:27.732369Z"
+  kind: reread
+  status: pass
+  method: "Read the two sentences this PR changed (authority.py's certificate; the Secret Manager fake's payload rule) and the Secret Manager and sidecar passages around them against authority.py certificate(), fake_secret_manager.py state/_shown/answer and sidecar.py start(); searched the note for the gh fake's commit-list rule, the pre-receive merge reading and the logging regex engine (none stated there). The rest of the note was not re-read."
+  details: "authority.py sets its folder 0700 and leaf.key 0600 before writing the key; a Secret Manager version is any bytes, read back as sent, shown in state as its base64 when it is not UTF-8."

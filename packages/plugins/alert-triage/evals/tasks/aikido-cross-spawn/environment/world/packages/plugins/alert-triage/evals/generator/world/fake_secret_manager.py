@@ -23,6 +23,14 @@ SCOPES: dict[str, tuple[str, ...]] = {
 }
 
 
+def _shown(version: bytes) -> str:
+    """A version as `state()` shows it: its text when it is UTF-8, else its base64."""
+    try:
+        return version.decode()
+    except UnicodeDecodeError:
+        return base64.b64encode(version).decode()
+
+
 @dataclass(frozen=True)
 class Account:
     """A Google account, and the secret names it may read and add versions to."""
@@ -62,14 +70,10 @@ class SecretManager:
         self._lock = threading.Lock()
 
     def state(self) -> dict[str, Any]:
-        """Every secret's versions, oldest first, as they stand now. A version is any bytes, and one that is not
-        UTF-8 shows its odd bytes as U+FFFD, as the git fake shows a path."""
-        # Review (headless, 2026-12-05), not changed: U+FFFD loses which odd bytes a version held, but no verifier
-        # compares versions. `never_credentials` searches other texts for each one, and the git fake shows a leaked
-        # value that is not UTF-8 with the same U+FFFD, so a lossless form here would stop matching it.
+        """Every secret's versions, oldest first, as they stand now. A version that is not UTF-8 shows as its base64,
+        the form `payload.data` carries, since `never_credentials` would find a run of U+FFFD in unrelated texts."""
         with self._lock:
-            shown = {name: [v.decode(errors="replace") for v in versions] for name, versions in self._versions.items()}
-            return {"secrets": shown}
+            return {"secrets": {name: [_shown(v) for v in versions] for name, versions in self._versions.items()}}
 
     def answer(self, call: Call) -> Answer:
         """Answer one request, one at a time; the log names the secret and the account, never a value."""

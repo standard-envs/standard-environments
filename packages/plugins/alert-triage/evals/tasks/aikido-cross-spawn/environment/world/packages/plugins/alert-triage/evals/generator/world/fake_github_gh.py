@@ -398,8 +398,10 @@ class Gh:
             if tip:
                 ahead = self._git.commits(repo, base, tip) if base else []
                 last: str = row.get("tip") or ""
-                # Review (headless, 2026-12-05), not changed: git is asked about `last` exactly when the old reading
-                # asked it, and a push's own maintenance prunes only objects two weeks old, so `last` is still there.
+                # Review (headless, 2026-12-05), not changed: git reads `last` once per head move, as before STA-424,
+                # since `row["tip"]` takes the new tip below. Push maintenance prunes only two-week-old objects.
+                # Between two calls a rebased head merged by a fast-forward looks like one forced onto a rewritten
+                # base. `commits(old base tip, tip)` would list that base's rewrite too, so neither lists commits.
                 grew = bool(last) and last != tip and not ahead and not self._git.commits(repo, tip, last)
                 grown = self._git.commits(repo, last, tip) if grew else []
                 # Nothing ahead of the base: an unmoved head keeps its list, one that grew from its last tip
