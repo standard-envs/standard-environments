@@ -137,7 +137,7 @@ async def test_a_run_group_refuses_before_any_sandbox_is_resolved(
     resolve = AsyncMock(side_effect=reached)
     monkeypatch.setattr(groups_router, "resolve_run_group_sandboxes", resolve)
     prepared = SimpleNamespace(tasks=[SimpleNamespace(ran=_no_archive_task())])
-    with pytest.raises(JobSubmissionRefused) as refused:
+    with pytest.raises(HTTPException) as refused, groups_router.http_refusals():
         await groups_router._resolve_sandboxes(
             session=AsyncMock(),
             principal=Mock(is_admin=False),
@@ -147,7 +147,8 @@ async def test_a_run_group_refuses_before_any_sandbox_is_resolved(
             run=Mock(sandbox=None, gateway="platform"),
             prepared=prepared,
         )
-    assert str(refused.value) == REFUSED
+    assert refused.value.status_code == 409
+    assert refused.value.detail == REFUSED
     resolve.assert_not_awaited()
 
 
@@ -263,7 +264,7 @@ async def test_a_run_group_refuses_a_later_archive_less_member_before_any_resolv
             SimpleNamespace(ran=_no_archive_task()),
         ]
     )
-    with pytest.raises(JobSubmissionRefused) as refused:
+    with pytest.raises(HTTPException) as refused, groups_router.http_refusals():
         await groups_router._resolve_sandboxes(
             session=AsyncMock(),
             principal=Mock(is_admin=False),
@@ -273,14 +274,15 @@ async def test_a_run_group_refuses_a_later_archive_less_member_before_any_resolv
             run=Mock(sandbox=None, gateway="platform"),
             prepared=prepared,
         )
-    assert str(refused.value) == REFUSED
+    assert refused.value.status_code == 409
+    assert refused.value.detail == REFUSED
     resolve.assert_not_awaited()
 
 
 async def test_comparison_refuses_a_later_arm_before_an_earlier_one_resolves(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A comparison whose second arm has no archive resolves no arm's sandbox."""
+    """A comparison whose second arm has no archive answers 409 and resolves nothing."""
 
     async def reached(*args: object, **kwargs: object) -> None:
         """Fail the test: an earlier arm resolved a sandbox before the refusal."""
@@ -324,7 +326,7 @@ async def test_comparison_refuses_a_later_arm_before_an_earlier_one_resolves(
     monkeypatch.setattr(groups_router, "CredentialPreflight", _Preflight)
     monkeypatch.setattr(groups_router, "_cover_longest_run", AsyncMock(return_value=[]))
     monkeypatch.setattr(groups_router, "resolve_run_group_sandboxes", resolve)
-    with pytest.raises(JobSubmissionRefused) as refused:
+    with pytest.raises(HTTPException) as refused, groups_router.http_refusals():
         await groups_router.submit_comparison(
             principal=Mock(is_admin=False, user_id="user-1"),
             session=AsyncMock(),
@@ -337,5 +339,6 @@ async def test_comparison_refuses_a_later_arm_before_an_earlier_one_resolves(
             image_liveness=None,
             model_admission=_Admission(),
         )
-    assert str(refused.value) == REFUSED
+    assert refused.value.status_code == 409
+    assert refused.value.detail == REFUSED
     resolve.assert_not_awaited()
