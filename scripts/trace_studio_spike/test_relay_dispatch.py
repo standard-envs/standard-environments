@@ -34,6 +34,12 @@ def _relay(port: int = 9092) -> LocalRelay:
         (9092, [("host", "relay.synthetic.localhost:9092")], False),
         (9092, [("host", "127.0.0.1:9092"), ("origin", "")], False),
         (9092, [("host", "127.0.0.1:9092"), ("origin", "null")], False),
+        pytest.param(
+            9092,
+            [("host", "127.0.0.1:9092"), ("origin", "http://example.invalid")],
+            False,
+            id="nonempty-origin-on-native-authority",
+        ),
         (9092, [("host", "127.0.0.1:9092"), ("host", "127.0.0.1:9092")], False),
     ],
 )
