@@ -15,6 +15,8 @@ from ge_okf.attestations import (
     ATTESTATIONS_DIR,
     CONFIRMING,
     AttestationRecord,
+    attest_stem,
+    file_stem,
     load_attestations,
     parse_records,
 )
@@ -434,6 +436,58 @@ def _base_records(
     return keys
 
 
+def _other_branch_files(workspace_root: Path, files: frozenset[str]) -> frozenset[str]:
+    """Changed attestation files `ge-okf attest` named for another branch whose ref
+    here holds them: that branch's stamps, carried by a branch stacked on it."""
+    branch = subprocess.run(
+        ["git", "symbolic-ref", "-q", "--short", "HEAD"],
+        cwd=workspace_root,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    if branch.returncode != 0:
+        # Detached, the branch's own file, held by its own ref, would look foreign.
+        return frozenset()
+    own = attest_stem(branch.stdout.strip())
+    # Only refs present here count: a parent ref this clone lacks keeps its file judged.
+    listed = subprocess.run(
+        ["git", "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes"],
+        cwd=workspace_root,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    refs: dict[str, list[str]] = {}
+    for ref in listed.stdout.split():
+        name = ref.removeprefix("refs/heads/")
+        if name == ref:
+            name = ref.split("/", 3)[-1]
+        refs.setdefault(attest_stem(name), []).append(ref)
+    asked: list[tuple[str, str]] = []
+    for path in sorted(files):
+        stem = file_stem(PurePosixPath(path).name)
+        if stem is not None and stem != own:
+            asked.extend((path, ref) for ref in refs.get(stem, ()))
+    if not asked:
+        return frozenset()
+    held = subprocess.run(
+        ["git", "cat-file", "--batch-check"],
+        cwd=workspace_root,
+        input="".join(f"{ref}:{path}\n" for path, ref in asked),
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    # Anything but a blob answer (missing, an error, no output) keeps the file judged.
+    answers = held.stdout.splitlines()
+    return frozenset(
+        path
+        for (path, _), answer in zip(asked, answers, strict=False)
+        if answer.split()[1:2] == ["blob"]
+    )
+
+
 def check_impact(
     okf_root: str | Path,
     *,
@@ -486,12 +540,24 @@ def check_impact(
     # Review finding shown invalid: a deleted or whitespace-edited note is in `changed`,
     # so removing the record clears this failure; a deleted note's covered sources still
     # need their coverage re-homed, as they did before this rule.
+    edited = [
+        record
+        for record in added
+        if record.kind == "dependency-only" and record.note in changed
+    ]
+    # Another branch's stamps stay its claim, yet count above as updates (STA-369).
+    theirs = {
+        (workspace / path).resolve()
+        for path in (
+            _other_branch_files(workspace, attestation_files) if edited else ()
+        )
+    }
     edited_dependency_only = tuple(
         sorted(
             {
                 record.note
-                for record in added
-                if record.kind == "dependency-only" and record.note in changed
+                for record in edited
+                if (target.parent / record.source_file).resolve() not in theirs
             }
         )
     )
