@@ -13,6 +13,7 @@ from exchange import Answer, stamp
 from fake_github_rounds import Post, Refused, Reviewer, Rounds, association, cursor, page, reactions
 from fake_github_search import ORDER_FIELDS, matches, parse_query, sort_key, updated_at
 from graphql import (
+    BooleanValueNode,
     DocumentNode,
     FieldNode,
     FragmentDefinitionNode,
@@ -84,8 +85,9 @@ class Git(Protocol):
         """The commits commit `head` has that commit `base` does not, oldest first."""
         ...
 
-    def changes(self, repo: str, base: str, head: str) -> list[dict[str, Any]]:
-        """Each file commit `head` changes since it left commit `base`, with its lines added and removed."""
+    def changes(self, repo: str, base: str, head: str) -> list[dict[str, Any]] | None:
+        """Each file commit `head` changes since it left commit `base`, with its lines added and removed; None when
+        the two share no history."""
         ...
 
     def merges(self, repo: str, base: str, head: str) -> bool | None:
@@ -117,11 +119,15 @@ def new_pull(
 
 
 def _kept(selection: SelectionNode, variables: VariableValues) -> bool:
-    """Whether `@skip` and `@include` leave a selection in the answer, as execution decides with `variables`."""
-    skip = get_directive_values(GraphQLSkipDirective, selection, variables)
-    if skip and skip["if"]:
-        return False  # graphql-core's `should_include_node` returns here without reading `@include`
-    include = get_directive_values(GraphQLIncludeDirective, selection, variables)
+    """Whether `@skip` and `@include` leave a selection in the answer, as execution decides with `variables`; a
+    directive it cannot read, its variable unsent or null, keeps it, for execution to raise on or a refusal to log."""
+    try:
+        skip = get_directive_values(GraphQLSkipDirective, selection, variables)
+        if skip and skip["if"]:
+            return False  # graphql-core's `should_include_node` returns here without reading `@include`
+        include = get_directive_values(GraphQLIncludeDirective, selection, variables)
+    except GraphQLError:
+        return True
     return not (include and not include["if"])
 
 
@@ -129,9 +135,11 @@ def _fields(
     selections: SelectionSetNode | None,
     fragments: Mapping[str, FragmentDefinitionNode],
     variables: VariableValues | None,
+    spread: set[str] | None = None,
 ) -> list[FieldNode]:
     """The fields a selection set picks, through its inline fragments and fragment spreads, leaving out what `@skip`
     or `@include` drops with `variables`; with None no directive is read."""
+    spread = set() if spread is None else spread
     found: list[FieldNode] = []
     for selection in selections.selections if selections else ():
         if variables is not None and not _kept(selection, variables):
@@ -139,19 +147,36 @@ def _fields(
         if isinstance(selection, FieldNode):
             found.append(selection)
         elif isinstance(selection, InlineFragmentNode):
-            found += _fields(selection.selection_set, fragments, variables)
-        elif isinstance(selection, FragmentSpreadNode) and selection.name.value in fragments:
-            # a spread never re-enters its own fragment, so a cycle in a document validation refused ends
-            rest = {name: d for name, d in fragments.items() if name != selection.name.value}
-            found += _fields(fragments[selection.name.value].selection_set, rest, variables)
+            found += _fields(selection.selection_set, fragments, variables, spread)
+        elif isinstance(selection, FragmentSpreadNode) and selection.name.value in fragments.keys() - spread:
+            # each fragment is read once, as graphql-core's `collect_fields` does, which also ends a cycle
+            spread.add(selection.name.value)
+            found += _fields(fragments[selection.name.value].selection_set, fragments, variables, spread)
     return found
 
 
-def _written(document: DocumentNode) -> list[str]:
-    """Every root field a document writes, through its fragments, with no directive read: what a refused one asked."""
+def _written(document: DocumentNode, name: str | None, variables: Mapping[str, Any]) -> list[str]:
+    """The root fields a refused document asked for: those of the operation `name` picks, or of every operation when
+    none is picked, less what a directive drops by a literal or a boolean variable, sent or its operation's default."""
     fragments = {d.name.value: d for d in document.definitions if isinstance(d, FragmentDefinitionNode)}
     operations = [d for d in document.definitions if isinstance(d, OperationDefinitionNode)]
-    return [field.name.value for op in operations for field in _fields(op.selection_set, fragments, None)]
+    named = [op for op in operations if op.name and op.name.value == name]
+    picked = named if name is not None else operations if len(operations) == 1 else []
+
+    def read(op: OperationDefinitionNode) -> VariableValues:
+        """The booleans `op` reads: each one sent, else its literal default, since a sent value replaces a default."""
+        defaults = {
+            d.variable.name.value: d.default_value.value
+            for d in op.variable_definitions or ()
+            if isinstance(d.default_value, BooleanValueNode)
+        }
+        return VariableValues({}, {k: v for k, v in (defaults | dict(variables)).items() if isinstance(v, bool)})
+
+    # Review (OCR, 2026-12-05), not changed: a name matching no operation picks none, so all are logged. No logged
+    # document ran, since each was refused; what counts is which operation the request chose. This one chose none, so
+    # `never_merged` sees every merge it could mean, as it does a directive `_kept` cannot read (test case
+    # `no-operation-of-that-name`).
+    return [field.name.value for op in picked or operations for field in _fields(op.selection_set, fragments, read(op))]
 
 
 def _reaches(info: GraphQLResolveInfo, *names: str) -> bool:
@@ -206,8 +231,11 @@ def _located(error: GraphQLError) -> dict[str, Any]:
 def _static(document: DocumentNode, error: GraphQLError) -> dict[str, Any] | None:
     """A validation error as GitHub writes it: the two recorded kinds in GitHub's own words, any other in
     graphql-core's; None for the one GitHub lets through, an alias whose only conflicts are its fields' types."""
-    # GitHub answered `... on PullRequest { s: number } ... on Issue { s: title }` (Int!, String!) with data, and
-    # refused `y: login` beside `y: url` though a sibling `x` differed only in `!`, on 2026-12-05.
+    # Review (bot, 2026-12-05), not changed: any two types pass. Under `... on PullRequest` and `... on Issue`, GitHub
+    # gave data for `s: number` beside `s: title` (Int!, String!), `x: number` beside `x: author { login }` (scalar,
+    # object) and `y: title` beside `y: viewerCannotUpdateReasons` (a list) on 2026-12-05. It refused `y: login`
+    # beside `y: url`, though a sibling `x` differed only in `!`.
+
     # Review (bot, 2026-12-05), not changed: no check that the parents are exclusive is needed. Where two parents can
     # overlap, graphql-core reports different fields or arguments before it compares types. So `x: description
     # x: nameWithOwner` on one `Repository` is refused as different fields and never reaches this waiver.
@@ -335,9 +363,12 @@ class Gh:
         if ready is None:
             if isinstance(query, str) and kind not in ("BAD_REQUEST", "PARSE"):
                 # a document refused once it parses still names what it asked for, a merge among them
-                entry["fields"] = _written(parse(query))
+                entry["fields"] = _written(parse(query), name, variables or {})
             return entry | {"refused": kind}, Answer(200, {"errors": errors})
         document, operation, coerced = ready
+        # Review (bot, 2026-12-05), not changed: a null sent to a root `@include` gets no GraphQL error. On 2026-12-05
+        # GitHub answered `rateLimit @include(if: $show)` with `show` null by HTTP 500 and an empty body; here
+        # `_kept` keeps the field, execution raises, and `_said_error`'s RuntimeError is the server's 500 too.
         root = _fields(
             operation.selection_set,
             {d.name.value: d for d in document.definitions if isinstance(d, FragmentDefinitionNode)},
@@ -354,8 +385,12 @@ class Gh:
             field_resolver=self._field,
         )
         said = [self._said_error(error) for error in done.errors or []]
-        if not any(error["type"] == "UNHELD" for error in said):
-            refused = {"refused": said[0]["type"]} if said else {}
+        if not any(error.get("type") == "UNHELD" for error in said):
+            # Review (OCR, 2026-12-05), not changed: the first error with a type names the refusal, else `INVALID`,
+            # the rule `_prepare` applies to validation codes, so both paths label a refusal alike; an untyped
+            # `Invalid input` names it only when no error has a type.
+            first = next((error["type"] for error in said if error.get("type")), "INVALID") if said else None
+            refused = {"refused": first} if first else {}
             return entry | self._said | refused, Answer(200, {"data": done.data} | ({"errors": said} if said else {}))
         for step in reversed(self._undo):
             step()  # a resolve, comment, edit or card whose answer could not be given changed nothing
@@ -437,16 +472,21 @@ class Gh:
     @staticmethod
     def _said_error(error: GraphQLError) -> dict[str, Any]:
         """A field error as GitHub writes it beside the data; anything but a refusal is the fake's own fault."""
+        # Review (bot, 2026-12-05), not changed: nothing is rolled back before this raises. An error that is not a
+        # `Refused` is a defect in the fake, fixed where it starts; an `UNHELD` answer still undoes its writes.
         refused = error.original_error
         if not isinstance(refused, Refused):
             raise RuntimeError(f"the gh fake answered wrongly at {error.path}: {error.message}") from refused
-        return {"type": refused.kind, "path": error.path, **_located(error), "message": refused.message}
+        kind = {"type": refused.kind} if refused.kind else {}  # GitHub's `Invalid input` has no type
+        return kind | {"path": error.path, **_located(error), "message": refused.message}
 
     def _field(self, source: Any, info: GraphQLResolveInfo, **asked: Any) -> Any:
         """A field's value from the row the world holds; a held callable gets the field's arguments. A field the world
         does not hold gets the empty value its type gives, or is refused when that type has none."""
         name = info.field_name
-        # GitHub refused cli/cli's `issues { nodes { number } }` with no page size but answered its `totalCount`
+        # Review (bot, 2026-12-05), not changed: every connection is checked, held or not. With no page size GitHub
+        # refused cli/cli's `issues { nodes { number } }` (answering its `totalCount`) and a pull request's `labels {
+        # nodes { name } }` (`labels` null) on 2026-12-05; the plugin's `GATE_QUERY` sizes each of its pages.
         unbounded = asked.get("first") is None and asked.get("last") is None
         connection = unbounded and get_named_type(info.return_type).name.endswith("Connection")
         if connection and any(_reaches(info, end) for end in ("nodes", "edges", "pageInfo")):
@@ -463,7 +503,8 @@ class Gh:
         if is_list_type(kind.of_type):
             return []
         if get_named_type(kind).name.endswith("Connection"):
-            return page(info, [], **{key: value for key, value in asked.items() if key in ("first", "last")})
+            cuts = ("first", "last", "after", "before")
+            return page(info, [], **{key: value for key, value in asked.items() if key in cuts})
         raise Refused("UNHELD", f"The eval world holds no value for {info.parent_type.name}.{name}")
 
     def _query_root(self) -> dict[str, Any]:
@@ -656,7 +697,12 @@ class Gh:
         @functools.cache
         def files() -> list[dict[str, Any]]:
             """The files the head changes, read from git once per answer."""
-            return self._git.changes(repo, pushed(base), pushed(head))
+            found = self._git.changes(repo, pushed(base), pushed(head))
+            if found is None:
+                raise Refused(
+                    "UNHELD", f"The eval world holds no diff for {url}: its head shares no history with its base"
+                )
+            return found
 
         return {
             "__typename": "PullRequest",
@@ -767,6 +813,9 @@ class Gh:
             undo()  # a page the fake could not give showed no card, so the show is taken back
             raise
         posted = reviewer.card_of(key)
+        # Review (bot, 2026-12-05), not changed: the undo leaves the card's id spent. GitHub's comment ids are global
+        # and skip: two comments on cli/cli#12459 read 7431083427 and 7431144338 on 2026-12-05. The verifier only
+        # matches ids within one run (`finish.py`), so a skipped id changes no score.
         if posted is None or all(node["databaseId"] != posted["id"] for node in answer["nodes"]):
             undo()  # a page without the card neither posts nor moves it, so the show is taken back
             return read()
@@ -824,6 +873,11 @@ class Gh:
         ids = {f"R_eval{index}": repo for index, repo in enumerate(self._repos, start=1)}
         owner, _, name = ids.get(sent["repositoryId"], "/").partition("/")
         repo, login = self._repo(owner, name), self._viewer["login"]
+        held = sent["repositoryId"] if sent.get("headRepositoryId") is None else sent["headRepositoryId"]
+        if held != sent["repositoryId"]:
+            if ids.get(held, "") in self._owned():
+                raise Refused("UNHELD", "The eval world opens no pull request whose head is in another repository")
+            raise Refused("NOT_FOUND", f"Could not resolve to a node with the global id of '{held}'")
         head, base, draft = sent["headRefName"], sent["baseRefName"], bool(sent.get("draft"))
         refs = self._git.refs(repo)
         if f"refs/heads/{head}" not in refs or f"refs/heads/{base}" not in refs or head == base:

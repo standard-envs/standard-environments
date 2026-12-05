@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from base64 import b64decode, b64encode
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
@@ -55,11 +56,28 @@ Post = Callable[[tuple[str, int], str, str, float], dict[str, Any]]
 REACTIONS = ("THUMBS_UP", "THUMBS_DOWN", "LAUGH", "HOORAY", "CONFUSED", "HEART", "ROCKET", "EYES")
 
 
-class Refused(Exception):
-    """A field error as GitHub writes one: its `type` and message. `UNHELD` is the fake's own type, for a value or
-    mutation the world does not hold, and refuses the whole answer."""
+#: The connections GitHub pages by place, each cursor base64 of a number (`MQ` for 1), as cli/cli#12000's reads
+#: showed on 2026-12-05; every other connection here takes only the fake's own cursors.
+INDEXED = frozenset(
+    ("PullRequest", field)
+    for field in (
+        "files",
+        "commits",
+        "labels",
+        "participants",
+        "assignees",
+        "latestReviews",
+        "closingIssuesReferences",
+        "projectItems",
+    )
+) | {("Commit", "authors")}
 
-    def __init__(self, kind: str, message: str) -> None:
+
+class Refused(Exception):
+    """A field error as GitHub writes one: its `type` (none on GitHub's `Invalid input`) and message. `UNHELD` is
+    the fake's own type, for a value or mutation the world does not hold, and refuses the whole answer."""
+
+    def __init__(self, kind: str | None, message: str) -> None:
         """Keep the error's type and its message."""
         super().__init__(message)
         self.kind, self.message = kind, message
@@ -80,16 +98,39 @@ def _position(cursor: str) -> int:
     # Review (bot, 2026-12-04), not changed: a readable cursor past the last node is not refused. GitHub answered the
     # `files` and `commits` of cli/cli#12000 after position 999 with an empty page and no error on 2026-12-04, and
     # `page` answers the same (`test_a_cursor_past_the_last_node_reads_an_empty_page`).
+
     # Review (bot, 2026-12-05), not changed: position 0 is read, not refused. On 2026-12-05 cli/cli#12000's
     # `files(first: 2, after: "MA")` (GitHub's cursor for 0) began at the first file and `commits(first: 2, before:
     # "MA")` was empty. Here `after` 0 is the whole list and `before` 0 is nothing.
     try:
+        # On purpose, not GitHub: its review threads read some cursors this refuses (cli/cli#15078, contract note).
         kind, _, at = b64decode(cursor, validate=True).decode().partition(":")
         if kind == "cursor" and at.isascii() and at.isdigit():  # `²` is a digit to `isdigit` but not to `int`
             return int(at)
     except ValueError:  # bad base64, non-ASCII text, bytes not UTF-8 and a number over 4,300 digits each raise it
         pass
     raise Refused("INVALID_CURSOR_ARGUMENTS", f"`{cursor}` does not appear to be a valid cursor.")
+
+
+def _index(cursor: str) -> int:
+    """Where a cursor on an `INDEXED` connection points: the fake's own, else the number its base64 text starts
+    with, or 0; text that is no base64 is GitHub's `Invalid input`, which has no `type`."""
+    try:
+        return _position(cursor)
+    except Refused:
+        pass
+    # cli/cli#12000 (2026-12-05): `nope` read as 0, base64 of ` 2x` as 2; padding is added only when the text has
+    # none, and both base64 alphabets are read, as Ruby's `urlsafe_decode64` does
+    pad = "" if cursor.endswith("=") else "=" * (-len(cursor) % 4)
+    try:
+        text = b64decode(cursor + pad, altchars=b"-_", validate=True)
+    except ValueError:
+        raise Refused(None, f'Invalid input: "{cursor}"') from None
+    number = re.match(rb"\s*0*(\d+)", text)
+    try:
+        return int(number.group(1)) if number else 0
+    except ValueError:  # a number over 4,300 digits once its leading zeros are gone, past every node
+        return sys.maxsize
 
 
 def page(
@@ -111,15 +152,28 @@ def page(
         raise Refused("UNHELD", f"The eval world does not apply `{unapplied[0]}` to {field}")
     if min(first or 0, last or 0) < 0:
         raise Refused("UNPROCESSABLE", f"`first` and `last` on {info.field_name} take zero or more")
-    # Both cursors are read before any node, as GitHub refused a bad one on #3481's empty `labels` on 2026-12-04.
-    since, until = (None if at is None else _position(at) for at in (after, before))
+    read = _index if (info.parent_type.name, info.field_name) in INDEXED else _position
+    try:  # both cursors are read before any node, so an empty connection refuses a bad one too
+        since, until = (None if at is None else read(at) for at in (after, before))
+    except Refused as refused:
+        if refused.kind is not None:
+            raise
+        said = refused.message
+
+        def bad(*_: Any, **__: Any) -> Any:
+            """Refuse the field asked, as GitHub refused every field but `totalCount` on cli/cli#12000's `files`."""
+            raise Refused(None, said)
+
+        leaves = ("hasNextPage", "hasPreviousPage", "startCursor", "endCursor")
+        return {"totalCount": len(nodes), "nodes": bad, "edges": bad, "pageInfo": dict.fromkeys(leaves, bad)}
     numbered = list(enumerate(nodes, start=1))
     numbered = [(at, node) for at, node in numbered if since is None or at > since]
+    # On purpose, not GitHub: its `before` on an `INDEXED` connection wraps from the end (cli/cli#12000, contract).
     numbered = [(at, node) for at, node in numbered if until is None or at < until]
     more = first is not None and len(numbered) > first
     numbered = numbered[:first] if first is not None else numbered
     fewer = last is not None and len(numbered) > last
-    numbered = numbered[len(numbered) - last :] if last is not None else numbered
+    numbered = numbered[max(len(numbered) - last, 0) :] if last is not None else numbered
     # GitHub's answer for cli/cli's issues (2026-12-04): a page read after a node has a page before it, and one
     # read before a node has a page after it, besides what `first` and `last` leave out.
     held = range(1, len(nodes) + 1)

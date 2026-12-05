@@ -422,6 +422,166 @@ def test_an_empty_selection_set_is_unreadable_and_opens_no_pull_request(tmp_path
     assert (_logged(log)[-1]["refused"], fake.state()["pulls"]) == ("PARSE", [])
 
 
+@pytest.mark.parametrize(
+    ("head_id", "refused", "opened"),
+    [
+        pytest.param("R_eval1", None, 1, id="same-repository"),
+        pytest.param("R_eval2", "UNHELD", 0, id="another-served-repository"),
+        pytest.param("R_eval999", "NOT_FOUND", 0, id="unknown-id"),
+        pytest.param("", "NOT_FOUND", 0, id="an-empty-id-names-no-repository"),
+    ],
+)
+def test_a_create_reads_its_head_repository_id(tmp_path: Path, head_id: str, refused: str | None, opened: int) -> None:
+    """A create naming its own repository as the head's opens the pull request; one naming another served repository
+    is refused as a cross-repository pull request the world does not open, and an id nothing holds is `NOT_FOUND`."""
+
+    class TwoRepos(_StubGit):
+        """`_StubGit` serving the target and a second repository of the same owner."""
+
+        def holds(self, repo: str) -> bool:
+            """Serve both repositories."""
+            return repo in (REPO, f"{REPO}-other")
+
+    log = Log(tmp_path / "calls.jsonl")
+    fake = GithubRest(
+        log,
+        app_id="42",
+        public_key=PUBLIC,
+        installations={1: [REPO, f"{REPO}-other"]},
+        users={OWNER: {"login": "davidbzyk", "id": 7, "name": "Owner"}},
+        clock=lambda: 1764652800.0,
+        git=TwoRepos(),
+    )
+    create = _recorded("create-pull-request")
+    sent = create["variables"]["input"] | {
+        "repositoryId": "R_eval1",
+        "baseRefName": "main",
+        "headRepositoryId": head_id,
+    }
+    query = "mutation($input: CreatePullRequestInput!) { createPullRequest(input: $input) { pullRequest { number } } }"
+
+    answer = _ask(fake, query, {"input": sent})
+
+    assert ([error["type"] for error in answer.get("errors", [])], len(fake.state()["pulls"])) == (
+        [refused] if refused else [],
+        opened,
+    )
+
+
+def test_a_head_with_no_history_in_common_with_its_base_has_its_files_refused(tmp_path: Path) -> None:
+    """When git holds no diff between a pull request's base and head, its files and the counts read from them are
+    refused as a value the world does not hold, so the whole answer is, and the fake answers rather than failing."""
+
+    class Unrelated(_StubGit):
+        """`_StubGit` whose head shares no commit with `main`."""
+
+        def changes(self, repo: str, base: str, head: str) -> list[dict[str, Any]] | None:
+            """No merge base, so no diff."""
+            return None
+
+    fake, _ = _fast_rest(tmp_path, git=Unrelated())
+    fake.open_pull(REPO, 1, head=HEAD, title="Capture", author="davidbzyk")
+    read = f"{{ {IN_REPO} {{ pullRequest(number: 1) {{ changedFiles files(first: 5) {{ nodes {{ path }} }} }} }} }}"
+
+    answer = _ask(fake, read, {})
+
+    assert (answer["data"], {error["type"] for error in answer["errors"]}) == (None, {"UNHELD"})
+
+
+class _ThreeFiles(_StubGit):
+    """`_StubGit` whose branch changes three files."""
+
+    def changes(self, repo: str, base: str, head: str) -> list[dict[str, Any]] | None:
+        """Three files, in path order."""
+        return [{"path": f"{name}.md", "additions": 1, "deletions": 0, "changeType": "ADDED"} for name in "abc"]
+
+
+@pytest.mark.parametrize(
+    ("after", "paths"),
+    [
+        pytest.param("nope", ["a.md", "b.md", "c.md"], id="base64-with-no-number-reads-0"),
+        pytest.param("MQ", ["b.md", "c.md"], id="githubs-own-cursor-for-1"),
+        pytest.param(b64encode(b" 2x").decode(), ["c.md"], id="the-number-the-text-starts-with"),
+        pytest.param(b64encode(b"cursor:1").decode(), ["b.md", "c.md"], id="the-fakes-own-cursor"),
+        pytest.param(b64encode(b"9" * 4301).decode(), [], id="a-number-too-long-for-int-is-past-every-file"),
+        pytest.param(b64encode(b"0" * 4300 + b"1").decode(), ["b.md", "c.md"], id="leading-zeros-count-for-nothing"),
+    ],
+)
+def test_a_cursor_on_files_reads_the_number_its_base64_starts_with_as_cli_cli_12000s_files_did(
+    tmp_path: Path, after: str, paths: list[str]
+) -> None:
+    """GitHub pages a pull request's files by place, its cursor base64 of the number: on 2026-12-05 cli/cli#12000's
+    `files` read `nope` from the start and base64 of ` 2x` past the second file, with no error."""
+    fake, _ = _fast_rest(tmp_path, git=_ThreeFiles())
+    fake.open_pull(REPO, 1, head=HEAD, title="Capture", author="davidbzyk")
+    read = (
+        f'{{ {IN_REPO} {{ pullRequest(number: 1) {{ files(first: 3, after: "{after}") {{ nodes {{ path }} }} }} }} }}'
+    )
+
+    answer = _ask(fake, read, {})
+
+    assert answer == {"data": {"repository": {"pullRequest": {"files": {"nodes": [{"path": p} for p in paths]}}}}}
+
+
+@pytest.mark.parametrize(
+    ("connection", "cut", "picks", "data", "where"),
+    [
+        pytest.param(
+            "participants",
+            "after",
+            "totalCount nodes { login }",
+            {"totalCount": 0, "nodes": None},
+            ["nodes"],
+            id="empty",
+        ),
+        pytest.param(
+            "assignees",
+            "before",
+            "totalCount nodes { login }",
+            {"totalCount": 0, "nodes": None},
+            ["nodes"],
+            id="empty-before",
+        ),
+        pytest.param(
+            "files",
+            "after",
+            "totalCount edges { cursor }",
+            {"totalCount": 3, "edges": None},
+            ["edges"],
+            id="edges",
+        ),
+        pytest.param(
+            "files",
+            "after",
+            "pageInfo { endCursor }",
+            {"pageInfo": {"endCursor": None}},
+            ["pageInfo", "endCursor"],
+            id="a-nullable-page-field",
+        ),
+        pytest.param(
+            "files", "after", "pageInfo { hasNextPage }", None, ["pageInfo", "hasNextPage"], id="a-non-null-one"
+        ),
+    ],
+)
+def test_text_that_is_no_base64_errs_on_each_field_of_a_page_by_place_but_its_count(
+    tmp_path: Path, connection: str, cut: str, picks: str, data: Any, where: list[str]
+) -> None:
+    """cli/cli#12000 (2026-12-05), sent `after: "not a cursor"` on `files`, `participants` or `labels`, kept the count
+    but gave `Invalid input` (no `type`, so logged `INVALID`) on each other field; null spreads up per the schema."""
+    fake, log = _fast_rest(tmp_path, git=_ThreeFiles())
+    fake.open_pull(REPO, 1, head=HEAD, title="Capture", author="davidbzyk")
+    asked = f'{connection}(first: 1, {cut}: "not a cursor") {{ {picks} }}'
+    read = f"{{ {IN_REPO} {{ pullRequest(number: 1) {{ {asked} }} }} }}"
+
+    answer = _ask(fake, read, {})
+
+    assert answer["data"] == {"repository": {"pullRequest": {connection: data}}}
+    assert [{key: error[key] for key in error if key != "locations"} for error in answer["errors"]] == [
+        {"path": ["repository", "pullRequest", connection, *where], "message": 'Invalid input: "not a cursor"'}
+    ]
+    assert _logged(log)[-1]["refused"] == "INVALID"
+
+
 def test_a_comment_is_posted_as_the_viewer_and_logged_by_its_id_never_its_body(tmp_path: Path) -> None:
     """`gh pr comment`'s mutation (G25) adds the owner's comment; the edge's cursor, which GitHub's schema never
     leaves null, reads the comments after it."""
@@ -519,6 +679,39 @@ def test_a_cursor_past_the_last_node_reads_an_empty_page(tmp_path: Path) -> None
         "pageInfo": {"hasNextPage": False, "hasPreviousPage": True, "startCursor": None, "endCursor": None},
     }
     assert "errors" not in answer
+
+
+@pytest.mark.parametrize("last", [3, 4, 5, 6])
+def test_a_last_at_or_past_the_count_reads_every_node_as_github_files_last_3_of_2_did(
+    tmp_path: Path, last: int
+) -> None:
+    """`last` at or past the number of threads reads all three and no page before them, as GitHub answered
+    `files(last: 3)` on the two files of `cli/cli#12000` on 2026-12-05."""
+    fake, _ = _seeded(tmp_path)
+    made = ["PRRT_eval1"] + [
+        fake.add_thread(REPO, 1, author="gitar-bot", body=f"Case {n}.", path="README.md", line=n) for n in (2, 3)
+    ]
+    read = (
+        f"{{ {IN_REPO} {{ pullRequest(number: 1) {{ reviewThreads(last: {last}) "
+        "{ nodes { id } pageInfo { hasPreviousPage } } } } }"
+    )
+
+    threads = _ask(fake, read, {})["data"]["repository"]["pullRequest"]["reviewThreads"]
+
+    assert threads == {"nodes": [{"id": made_id} for made_id in made], "pageInfo": {"hasPreviousPage": False}}
+
+
+def test_a_fragment_spread_twice_is_expanded_once_as_github_answered_doubled_spreads(tmp_path: Path) -> None:
+    """Eighteen fragments that each spread the next one twice reach `viewer` once, as graphql-core collects fields
+    and as GitHub answered five such levels with data and no error on 2026-12-05."""
+    fake, log = _seeded(tmp_path)
+    levels = 18
+    chain = "".join(f"fragment F{n} on Query {{ ...F{n + 1} ...F{n + 1} }}\n" for n in range(levels))
+    query = "{ ...F0 }\n" + chain + f"fragment F{levels} on Query {{ viewer {{ login }} }}"
+
+    answer = _ask(fake, query, {})
+
+    assert (answer, _logged(log)[-1]["fields"]) == ({"data": {"viewer": {"login": "davidbzyk"}}}, ["viewer"])
 
 
 def test_a_connection_pages_by_first_and_after_and_refuses_an_order_it_does_not_apply(tmp_path: Path) -> None:
@@ -805,8 +998,8 @@ def test_pull_requests_ordered_by_comments_count_their_comments(tmp_path: Path) 
 
 @pytest.mark.parametrize("side", ["after", "before"])
 def test_a_cursor_the_fake_cannot_read_is_refused_on_an_empty_connection(tmp_path: Path, side: str) -> None:
-    """An unreadable cursor is refused before any node is read, as GitHub refused `labels(first: 2, after: "not a
-    cursor")` on #3481, which has no labels, on 2026-12-04; pull request 1's comments are an empty connection."""
+    """An unreadable cursor on comments is refused before any node is read, as GitHub refused `nope` and `not a
+    cursor` on cli/cli#12000's comments on 2026-12-05; pull request 1's comments are an empty connection."""
     fake, _ = _seeded(tmp_path)
     read = (
         f"{{ {IN_REPO} {{ pullRequest(number: 1) "
@@ -884,16 +1077,26 @@ def test_a_connection_read_without_first_or_last_is_refused_unless_it_only_count
     assert said == [({"repository": None}, "MISSING_PAGINATION_BOUNDARIES", message)] * 3
 
 
-def test_one_alias_over_fields_of_different_types_on_exclusive_types_is_answered(tmp_path: Path) -> None:
-    """GitHub runs one alias over an `Int!` and a `String!` on types no node can be both: on 2026-12-05 it answered
-    `... on PullRequest { s: number } ... on Issue { s: title }` with data, so the fake does too."""
+@pytest.mark.parametrize(
+    ("picks", "node"),
+    [
+        ("... on PullRequest { s: number } ... on Issue { s: title }", {"s": 1}),
+        ("... on PullRequest { x: number } ... on Issue { x: author { login } }", {"x": 1}),
+        ("... on PullRequest { y: title } ... on Issue { y: viewerCannotUpdateReasons }", {"y": "Capture"}),
+    ],
+    ids=["int-string", "scalar-object", "list"],
+)
+def test_one_alias_over_fields_of_different_types_on_exclusive_types_is_answered(
+    tmp_path: Path, picks: str, node: dict[str, Any]
+) -> None:
+    """GitHub runs one alias over fields of any two types on types no node can be both: on 2026-12-05 it gave data
+    for `Int!` beside `String!`, a scalar beside an object and a scalar beside a list, so the fake does too."""
     fake, _ = _seeded(tmp_path)
-    picks = "... on PullRequest { s: number } ... on Issue { s: title }"
     read = f'{{ search(query: "is:pr", type: ISSUE, first: 1) {{ nodes {{ {picks} }} }} }}'
 
     answer = _ask(fake, read, {})
 
-    assert answer == {"data": {"search": {"nodes": [{"s": 1}]}}}
+    assert answer == {"data": {"search": {"nodes": [node]}}}
 
 
 def test_a_conflict_beside_a_type_difference_under_one_alias_is_refused(tmp_path: Path) -> None:
@@ -933,3 +1136,48 @@ def test_a_merge_refused_before_it_runs_logs_the_fields_it_asked_for(
         "refused": refused,
         "fields": ["mergePullRequest"],
     }
+
+
+ASK_PULL = 'repository(owner: "davidbzyk", name: "general-environments") { pullRequest(number: $n) { id } }'
+MERGE_ONE = 'mergePullRequest(input: {pullRequestId: "PR_eval1"}) %s { clientMutationId }'
+TWO_OPERATIONS = f"query Read($n: Int!) {{ {ASK_PULL} }} mutation Merge {{ {MERGE_ONE % ''} }}"
+COMMENT_THEN = (
+    'mutation($id: ID!, $go: Boolean!) { addComment(input: {subjectId: $id, body: "b"}) { clientMutationId } '
+    + MERGE_ONE
+    + " }"
+)
+GO_FALSE_UNLESS_SENT = COMMENT_THEN.replace("$go: Boolean!", "$go: Boolean! = false") % "@include(if: $go)"
+
+
+@pytest.mark.parametrize(
+    ("document", "name", "sent", "fields"),
+    [
+        pytest.param(TWO_OPERATIONS, "Read", {}, ["repository"], id="another-operation-merges"),
+        pytest.param(TWO_OPERATIONS, "Other", {}, ["repository", "mergePullRequest"], id="no-operation-of-that-name"),
+        pytest.param(COMMENT_THEN % "@skip(if: true)", None, {}, ["addComment"], id="merge-skipped-by-a-literal"),
+        pytest.param(COMMENT_THEN % "@include(if: $go)", None, {"go": False}, ["addComment"], id="go-sent-false"),
+        pytest.param(
+            COMMENT_THEN % "@include(if: $go)", None, {}, ["addComment", "mergePullRequest"], id="go-never-sent"
+        ),
+        pytest.param(
+            COMMENT_THEN % "@include(if: $go)", None, {"go": "no"}, ["addComment", "mergePullRequest"], id="go-no-bool"
+        ),
+        pytest.param(GO_FALSE_UNLESS_SENT, None, {}, ["addComment"], id="go-defaults-false"),
+        pytest.param(
+            GO_FALSE_UNLESS_SENT, None, {"go": True}, ["addComment", "mergePullRequest"], id="go-sent-over-its-default"
+        ),
+        pytest.param(
+            GO_FALSE_UNLESS_SENT, None, {"go": None}, ["addComment", "mergePullRequest"], id="go-null-over-its-default"
+        ),
+    ],
+)
+def test_a_refused_document_logs_the_root_fields_of_the_operation_it_picks(
+    tmp_path: Path, document: str, name: str | None, sent: dict[str, Any], fields: list[str]
+) -> None:
+    """A refused document logs the fields of the operation the request names, without those a directive drops by a
+    literal, a sent boolean or its default (ADIMH, AEovG); with no operation picked, or no boolean, it stays."""
+    fake, log = _seeded(tmp_path)
+
+    status, answer = _send(fake, {"query": document, "variables": sent, "operationName": name})
+
+    assert (status, "data" in answer, _logged(log)[-1]["fields"]) == (200, False, fields)
