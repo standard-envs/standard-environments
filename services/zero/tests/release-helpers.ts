@@ -265,7 +265,7 @@ if [ -f "$TEST_STATE/nft-fail-on-port-$port" ]; then echo "nft failed for $port"
 echo "nft:$port" >>"$TEST_STATE/order"
 printf '%s\\n' "$port" >"$TEST_STATE/nft-port"
 printf '%s\\n' "$rule" >"$TEST_STATE/nft-rule"
-if [ -f "$TEST_STATE/kill-on-nft" ]; then rm -f "$TEST_STATE/kill-on-nft"; kill -KILL "$$"; exit 1; fi
+if [ "\${GE_ZERO_KILL_NFT:-}" = 1 ]; then rm -f "$TEST_STATE/kill-on-nft"; kill -KILL "$$"; exit 1; fi
 `;
 }
 
@@ -304,6 +304,7 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
   /** Environment for every script spawn. PATH has no docker, nft, or curl, and GE_NFT_BIN names the function. */
   const spawnEnv = (extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({...process.env, ...functions, PATH: bin,
     GE_ZERO_CONFIG_DIR: config, GE_ZERO_DATA_DIR: dataDir, GE_NFT_BIN: 'nft', GE_ZERO_RELEASE_BIN: script,
+    GE_ZERO_MOCK_SLOT_DIR: '1', ...(existsSync(join(directory, 'kill-on-nft')) ? {GE_ZERO_KILL_NFT: '1'} : {}),
     TEST_STATE: directory, ...extra});
 
   /** One poll of the release script against this VM's stubs. */

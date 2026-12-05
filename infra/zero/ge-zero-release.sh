@@ -46,6 +46,11 @@ read_env_var() { sed -n "s/^$1=//p" "$config_dir/.env" 2>/dev/null | head -n 1; 
 
 # Create a directory inside data_dir via dir-fd/O_NOFOLLOW so symlinks cannot hijack chmod/chown.
 ensure_slot_dir() {
+  # GE_ZERO_MOCK_SLOT_DIR skips the python fork in tests. Production leaves it unset.
+  if [ "${GE_ZERO_MOCK_SLOT_DIR:-}" = 1 ]; then
+    mkdir -p -- "$1"
+    return 0
+  fi
   python3 - "$data_dir" "$1" <<'PY'
 import errno, os, sys
 

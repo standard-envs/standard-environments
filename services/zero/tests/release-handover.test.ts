@@ -504,7 +504,7 @@ test('ensure_slot_dir rejects symlinks inside writable data_dir before chmod',
     try {
       const res = spawnSync('bash', ['-c', 'source "$GE_ZERO_RELEASE_BIN"; ensure_slot_dir "$1"', 'call', join(dataDir, 'litestream')], {
         encoding: 'utf8',
-        env: {...tools.spawnEnv(), GE_ZERO_CONFIG_DIR: join(dir, 'config'), GE_ZERO_DATA_DIR: dataDir},
+        env: {...tools.spawnEnv(), GE_ZERO_MOCK_SLOT_DIR: '', GE_ZERO_CONFIG_DIR: join(dir, 'config'), GE_ZERO_DATA_DIR: dataDir},
       });
       assert.notEqual(res.status, 0, 'symlink target must be rejected');
       assert.match(res.stderr, /symlink|outside/);
