@@ -1,0 +1,7 @@
+- note: "okf/research/fastapi-ghsa-f56c-2026-12-05.md"
+  by: "claude/sta-460b-exit-codes"
+  at: "2026-12-05T23:41:03.024577Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for exit, SystemExit and refus, and reread its Verified section (the floor row, the scratch import, the pin test's helper checks, the beast builds). Not reread: the rest of the note."
+  details: "cli/tests/test_litellm_proxy_pin.py's missing-wheel and dirty-checkout refusal tests now also require a nonzero exit code; the note states no exit code, and what it records is unchanged."

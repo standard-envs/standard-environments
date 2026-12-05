@@ -81,6 +81,8 @@ def test_the_requirement_refuses_a_lock_without_exactly_one_universal_wheel(
     wheels: list[str],
 ) -> None:
     """No wheel, or two, leaves no single hash to hold the install to."""
+    # Review finding declined: the test above passes the same `_lock` through
+    # `locked_package`, so these locks reach the wheel rule.
     with pytest.raises(SystemExit) as refused:
         build.fastapi_requirement(_lock(wheels))
     assert refused.value.code not in (0, None)
