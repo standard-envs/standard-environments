@@ -61,3 +61,10 @@
   status: pass
   method: "Re-read the base-rule paragraph against declared_base and ordered_bases in scripts/harbor_branches.py and begin in scripts/harbor_update.py after review round 5; did not re-read the rest of the runbook"
   details: "A patched/vX.Y.Z branch is refused when upstream does not publish its tag, and update refuses a target that neither holds nor is held by each patched/ base before making any branch"
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-390-harbor-update-base-from-name"
+  at: "2026-12-05T00:24:01.364503Z"
+  kind: reread
+  status: pass
+  method: "Re-read the pin paragraph against pinned_base in scripts/harbor_branches.py and _pin in scripts/harbor_update.py after the pin-base finding; did not re-read the rest of the runbook"
+  details: "pin refuses a patched/ branch's base commit itself, since it carries none of our patches"
