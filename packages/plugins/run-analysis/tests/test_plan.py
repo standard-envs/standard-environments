@@ -6,6 +6,7 @@ import copy
 import json
 import math
 import re
+import time
 from pathlib import Path
 
 import pytest
@@ -640,6 +641,20 @@ def test_the_brief_keeps_code_in_every_fence_markdown_allows(fence):
     assert ra_plan.demoted([*fence, "## After"]) == [*fence, "### After"]
 
 
+@pytest.mark.parametrize(
+    ("lines", "want"),
+    [
+        (["```example```", "# Heading"], ["```example```", "## Heading"]),
+        (["~~~", "x", "~~~\u00a0", "# Example"], ["~~~", "x", "~~~\u00a0", "# Example"]),
+        (["~~~", "x", "~~~\t", "# Example"], ["~~~", "x", "~~~\t", "## Example"]),
+    ],
+)
+def test_a_fence_opens_and_closes_only_where_commonmark_says(lines, want):
+    """A backtick run with a backtick after it is a code span, so its `#` line below is demoted, and a closer with a
+    nonbreaking space after it closes nothing, so the `#` line below it stays code."""
+    assert ra_plan.demoted(lines) == want
+
+
 @pytest.mark.parametrize("label", ["Tier III:", "Tier: Basic", "Tier 3 -"])
 def test_a_tier_renamed_past_its_pattern_is_refused_not_dropped(monkeypatch, label):
     """A tier row the pattern cannot read (a roman numeral, no number, no colon) is named, never omitted."""
@@ -771,6 +786,34 @@ def test_two_rules_in_a_row_are_kept_not_read_as_a_setext_heading():
         ["Intro", "", "_ _ _", "---"],
         ["Intro", "", "- # Heading", "  ---"],
         ["| a | b |", "|---|---|", "| x | y |", "---"],
+        ["| a | b |", "|---|---|", "Title", "---"],
+        ["| a \\| b |", "|---|", "Title", "---"],
+        ["| `a|b` |", "|---|---|", "Title", "---"],
+        ["a|", "-|", "Title", "---"],
+        ["Title", "|---|", "Text", "---"],
+        ["Intro", "Title", "|---|", "Text", "---"],
+        ["\\||", "|---|", "Title", "---"],
+        ["\\*| B", "--- | ---", "Title", "---"],
+        ["> intro", "A | B", "> --- | ---", "> Title", "> ---"],
+        ["| a |", "|---|", "||", "Title", "---"],
+        ["\\!|a|", "|---|---|", "Title", "---"],
+        ["x", "::---|---::", "y", "|---|", "Text", "---"],
+        ["x", "|---|---|", "```", "```", "y", "|---|", "Title", "---"],
+        ["\u00a0|", "-|", "Title", "---"],
+        ["a", ":---:", "Title", "---"],
+        ["a", "---:", "Title", "---"],
+        ["> intro", " | b |", "> |---|---|", "> Title", "> ---"],
+        ["- intro", " | b |", "  |---|---|", "  Title", "  ---"],
+        ["> intro", "| b |", "> |---|", "> Title", "> ---"],
+        ["x", "  | b |", "|---|", "Title", "---"],
+        ["| b |", "  |---|", "Title", "---"],
+        ["| a | b |", "| --- |\f --- |", "Title", "---"],
+        ["| a | b |", "| --- |\v --- |", "Title", "---"],
+        ["| a | b |", "|---|---|\f", "Title", "---"],
+        ["| a |\f", "|---|", "Title", "---"],
+        ["\f| a |", "|---|---|", "Title", "---"],
+        ["> x", "|---|---|", "> y", "> |---|", "> Title", "> ---"],
+        ["Title", "\t", "---"],
     ],
 )
 def test_a_rule_under_another_break_a_list_heading_or_a_table_row_is_kept(lines):
@@ -779,12 +822,89 @@ def test_a_rule_under_another_break_a_list_heading_or_a_table_row_is_kept(lines)
     assert ra_plan.demoted(lines) == lines
 
 
-@pytest.mark.parametrize("opener", ["# Heading", "***"])
-def test_a_heading_or_rule_ends_a_table_so_text_under_it_takes_an_underline(opener):
-    """A table ends at a heading or rule, as a paragraph does, so the text after it is a paragraph again and the
-    `---` under it makes a Setext heading."""
+@pytest.mark.parametrize("opener", ["# Heading", "***", "|", "    code"])
+def test_a_heading_rule_cell_less_line_or_indented_code_ends_a_table(opener):
+    """A table ends at a heading, a rule, a line with no cell (`|`) or indented code, so the text after it is a
+    paragraph again and the `---` under it makes a Setext heading."""
     with pytest.raises(ra_common.Fatal, match="'Title' as a Setext heading"):
         ra_plan.demoted(["| a | b |", "|---|---|", opener, "Title", "---"])
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ["| a | b |", "|---|", "Title", "---"],
+        ["| a |", "|---|---|", "Title", "---"],
+        ["| a \\| b |", "|---|---|", "Title", "---"],
+        ["| `a|b` |", "|---|", "Title", "---"],
+        ["\\\\|a", "---|---", "Title", "---"],
+        ["- intro", " | b |", "  |---|", "  Title", "  ---"],
+        ["\f| a |", "|---|", "Title", "---"],
+    ],
+)
+def test_a_delimiter_row_whose_cell_count_differs_from_the_row_above_makes_no_table(lines):
+    """GFM starts a table only where the delimiter row has as many cells as the row above, split at each pipe not
+    after a backslash, so otherwise both lines are paragraph text and the `---` under them makes a Setext heading."""
+    with pytest.raises(ra_common.Fatal, match="'Title' as a Setext heading"):
+        ra_plan.demoted(lines)
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ["x", "|---|---|", "y", "|---|", "Title", "---"],
+        ["x|y", ":---:", "z", "|---|", "Title", "---"],
+    ],
+)
+def test_a_paragraph_whose_delimiter_row_headed_no_table_starts_none_later(lines):
+    """cmark-gfm starts no table in a paragraph once a delimiter row in it headed none, so a later delimiter row with
+    as many cells as the line above is paragraph text too and the `---` under it makes a Setext heading."""
+    with pytest.raises(ra_common.Fatal, match="'Title' as a Setext heading"):
+        ra_plan.demoted(lines)
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ["Header", "|- -|", "Title", "---"],
+        ["A | B", "| --- | : |", "Title", "---"],
+        ["| a | b |", "    |---|---|", "Title", "---"],
+        ["a | b", "    ---|---", "Title", "---"],
+    ],
+)
+def test_a_delimiter_row_with_a_malformed_cell_or_four_spaces_in_makes_no_table(lines):
+    """A GFM delimiter row sits at most three spaces in and each cell is hyphens with an optional colon at either end,
+    so otherwise the lines are paragraph text and the `---` under them makes a Setext heading."""
+    with pytest.raises(ra_common.Fatal, match="'Title' as a Setext heading"):
+        ra_plan.demoted(lines)
+
+
+@pytest.mark.parametrize(
+    ("lines", "title"),
+    [
+        (["\u0661. Heading", "---"], "\u0661. Heading"),
+        (["```example```", "", "Title", "---"], "Title"),
+        (["Title", "\u00a0", "---"], ""),
+    ],
+)
+def test_a_non_ascii_digit_a_code_span_or_a_nonbreaking_space_is_paragraph_text(lines, title):
+    """A list marker takes only ASCII digits, a backtick run with a backtick after it is a code span, not a fence,
+    and a nonbreaking space is not blank, so in each case the `---` underlines paragraph text as a Setext heading."""
+    with pytest.raises(ra_common.Fatal, match=f"'{title}' as a Setext heading"):
+        ra_plan.demoted(lines)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "line"),
+    [(ra_common.FENCE, "`" * 100_000 + "x`"), (ra_common.TABLE_DELIMITER, "|---" + " " * 20_000 + "x")],
+    ids=["fence", "delimiter"],
+)
+def test_a_long_line_that_opens_no_block_is_rejected_in_linear_time(pattern, line):
+    """A long backtick run or padding run is scanned once, not once per shorter split of it, so rejecting the line
+    takes milliseconds where the quadratic scan took most of a second."""
+    start = time.perf_counter()
+    assert not pattern.match(line)
+    assert time.perf_counter() - start < 0.1
 
 
 def test_a_rule_after_a_blank_line_list_item_or_indented_code_is_kept_not_refused():
@@ -822,6 +942,7 @@ def test_hash_text_or_an_indented_continuation_is_a_title_a_rule_underlines(line
         (["> Title", "> ---"], "> Title"),
         ([">    Title", "> ---"], ">    Title"),
         (["-", "     Title", "     ---"], "Title"),
+        (["- outer", "  - inner", "", "    Title", "    ---"], "Title"),
     ],
 )
 def test_a_setext_heading_inside_a_list_item_or_quote_is_refused(lines, title):
@@ -838,6 +959,8 @@ def test_a_setext_heading_inside_a_list_item_or_quote_is_refused(lines, title):
         ["- item", "lazy", "---"],
         ["- a", "  - b", "  ---"],
         ["> quote", "---"],
+        ["- item", "===", "---"],
+        ["> quote", "===", "---"],
     ],
 )
 def test_a_rule_that_closes_a_list_item_or_quote_is_kept(lines):
@@ -880,6 +1003,7 @@ def test_any_item_marker_outside_the_open_item_or_quote_opens_a_new_item(lines, 
         ["- item", "2. x", "  ---"],
         ["- item", "-", "  ---"],
         ["1. a", "10. c", "   ==="],
+        ["> quote", "+", "> ---"],
     ],
 )
 def test_a_new_item_outside_the_open_one_takes_its_own_width(lines):
