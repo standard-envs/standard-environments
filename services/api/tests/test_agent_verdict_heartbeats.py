@@ -3,8 +3,11 @@ rebuild runs."""
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
@@ -15,11 +18,13 @@ from agent_verdict_support import (
     _params,
     _reads,
     _rebuild_session,
+    _sql,
     _statements,
 )
 
 from ge_api.services import agent_verdict_rows as rows_service
 from ge_api.services.agent_verdict_rows import VerdictRow, rebuild_viewer
+from ge_api.services.relay_lapses import reconcile_relay_lapses
 from ge_api.services.relay_slots import RELAY_LIVE
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
 
@@ -49,9 +54,9 @@ def _ran(session: Any, table: str, mode: str) -> list[int]:
 async def test_the_relays_are_locked_between_the_account_and_the_marker(
     monkeypatch,
 ) -> None:
-    """A heartbeat holds its endpoint and marks at commit, so the rebuild takes the
-    account, then the viewer's relays, then the marker, and the two only queue."""
-    relay = _relay_read(monkeypatch, timedelta(seconds=30))
+    """A heartbeat holds its endpoint and marks at commit, and the lapse pass locks in
+    `endpoint_id` order, so the rebuild takes account, relays in that order, marker."""
+    relay = _relay_read(monkeypatch, RELAY_LIVE + timedelta(seconds=1))
     version = uuid4()
     session = _rebuild_session(
         "contributor", version, [], heartbeats=[(relay.endpoint_id, relay.last_seen_at)]
@@ -66,6 +71,7 @@ async def test_the_relays_are_locked_between_the_account_and_the_marker(
     marker = _ran(session, "agent_verdict_viewers", "FOR UPDATE")
     assert account and relays and marker
     assert account[0] < relays[0] < marker[0]
+    assert "ORDER BY model_endpoints.endpoint_id FOR SHARE" in session.ran[relays[0]]
 
 
 async def test_a_heartbeat_reviving_a_relay_during_the_build_re_marks_the_viewer(
@@ -95,18 +101,18 @@ async def test_a_heartbeat_reviving_a_relay_during_the_build_re_marks_the_viewer
 
 
 @pytest.mark.parametrize(
-    ("seen_ago", "moved", "status"),
+    ("seen_ago", "moved", "status", "locked"),
     [
-        (RELAY_LIVE / 2, True, EndpointStatus.CONNECTED),
-        (RELAY_LIVE + timedelta(seconds=1), False, EndpointStatus.CONNECTED),
-        (RELAY_LIVE + timedelta(seconds=1), True, EndpointStatus.DISCONNECTED),
+        (RELAY_LIVE / 2, True, EndpointStatus.CONNECTED, False),
+        (RELAY_LIVE + timedelta(seconds=1), False, EndpointStatus.CONNECTED, True),
+        (RELAY_LIVE + timedelta(seconds=1), True, EndpointStatus.DISCONNECTED, False),
     ],
 )
 async def test_a_heartbeat_the_build_could_not_have_read_as_lapsed_writes(
-    monkeypatch, seen_ago: timedelta, moved: bool, status: EndpointStatus
+    monkeypatch, seen_ago: timedelta, moved: bool, status: EndpointStatus, locked: bool
 ) -> None:
-    """A stamp still under the cutoff, one that has not moved, or a lapse already
-    stored as a status (its revival is a status write that marks) change nothing."""
+    """A stamp under the cutoff, an unmoved one, or a lapse stored as a status (revived
+    by a marking status write) change nothing; only a lapsed relay is ever locked."""
     relay = _relay_read(monkeypatch, seen_ago, status=status)
     seen = datetime.now(UTC) if moved else relay.last_seen_at
     version = uuid4()
@@ -119,5 +125,24 @@ async def test_a_heartbeat_the_build_could_not_have_read_as_lapsed_writes(
     )
 
     assert not [s for s in session.ran if "agent_verdict_mark(" in s]
+    assert bool(_ran(session, "model_endpoints", "FOR SHARE")) is locked
     (marker,) = [s for s in _statements(session) if isinstance(s, sa.Update)]
     assert _params(marker)["dirty_version"] is None
+
+
+async def test_the_lapse_pass_locks_the_relays_in_endpoint_id_order() -> None:
+    """The lapse pass locks its silent relays in the order a rebuild share-locks them,
+    so a viewer with two silent relays never deadlocks the two."""
+    session = MagicMock()
+    session.execute = AsyncMock(return_value=SimpleNamespace(rowcount=2))
+
+    assert await reconcile_relay_lapses(session, now=datetime.now(UTC)) == 2
+
+    ((statement,), _kwargs) = session.execute.await_args
+    sql = " ".join(_sql(statement).split())
+    assert re.search(
+        r"WHERE model_endpoints\.endpoint_id IN \(SELECT model_endpoints\.endpoint_id "
+        r"FROM model_endpoints WHERE .+ "
+        r"ORDER BY model_endpoints\.endpoint_id FOR UPDATE\)$",
+        sql,
+    )

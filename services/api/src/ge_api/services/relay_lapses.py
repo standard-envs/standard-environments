@@ -36,8 +36,10 @@ async def reconcile_relay_lapses(session: AsyncSession, *, now: datetime) -> int
     """Store silent relay disconnects and let the status trigger notify their owners."""
     # Review finding (per-tick row cap) shown invalid: the deadline consumer runs one
     # pass at a time, and the cap rule requires a dated incident.
-    changed = await session.execute(
-        sa.update(ModelEndpoint)
+    # Locked in `endpoint_id` order, as a verdict rebuild share-locks the lapsed relays
+    # it read, so the two queue instead of deadlocking (STA-391).
+    silent = (
+        sa.select(ModelEndpoint.endpoint_id)
         .where(
             ModelEndpoint.access == EndpointAccess.RELAY,
             ModelEndpoint.status == EndpointStatus.CONNECTED,
@@ -50,6 +52,12 @@ async def reconcile_relay_lapses(session: AsyncSession, *, now: datetime) -> int
                 ModelEndpoint.last_seen_at < now - RELAY_LIVE,
             ),
         )
+        .order_by(ModelEndpoint.endpoint_id)
+        .with_for_update()
+    )
+    changed = await session.execute(
+        sa.update(ModelEndpoint)
+        .where(ModelEndpoint.endpoint_id.in_(silent))
         .values(status=EndpointStatus.DISCONNECTED, relay_lapsed_at=now)
     )
     return int(getattr(changed, "rowcount", 0) or 0)

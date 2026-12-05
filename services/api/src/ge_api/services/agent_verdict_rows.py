@@ -62,7 +62,6 @@ from ge_core.harbor.harness_registry import (
     MAX_SNAPSHOT_AGE_SECONDS,
     HarnessRegistryView,
 )
-from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
 from ge_core.ports.identity import Principal, Role
 
 logger = logging.getLogger(__name__)
@@ -433,18 +432,14 @@ def verdict_deadline(
     return min(moments, default=None)
 
 
-def _revived_during(
-    read: Sequence[ModelEndpoint], seen: Mapping[UUID, datetime | None], now: datetime
-) -> bool:
-    """A relay the build read as lapsed by heartbeat age at *now*, whose heartbeat has
-    moved since; under the cutoff, that heartbeat's commit marks no one."""
-    return any(
-        endpoint.endpoint_id in seen
-        and seen[endpoint.endpoint_id] != endpoint.last_seen_at
-        and endpoint.status is EndpointStatus.CONNECTED
-        and effective_status(endpoint, now) is EndpointStatus.DISCONNECTED
+def _lapsed_relays(read: Sequence[ModelEndpoint], now: datetime) -> list[UUID]:
+    """Relays lapsed by heartbeat age at *now* but not stored so; *now* is no earlier
+    than the build's clock, so these include every relay it counted lapsed."""
+    return [
+        endpoint.endpoint_id
         for endpoint in read
-    )
+        if effective_status(endpoint, now) is not endpoint.status
+    ]
 
 
 async def rebuild_viewer(
@@ -480,21 +475,21 @@ async def rebuild_viewer(
     if account is None:
         await session.rollback()
         return False
-    heartbeats = await session.execute(
-        sa.select(ModelEndpoint.endpoint_id, ModelEndpoint.last_seen_at)
-        .where(
-            ModelEndpoint.user_id == user_id,
-            ModelEndpoint.access == EndpointAccess.RELAY,
-            ModelEndpoint.revoked_at.is_(None),
+    if lapsed := _lapsed_relays(endpoints, datetime.now(UTC)):
+        # In `endpoint_id` order, as the lapse pass locks them; a healthy relay is never
+        # held, so its pings and refreshes never wait on a rebuild.
+        heartbeats = await session.execute(
+            sa.select(ModelEndpoint.endpoint_id, ModelEndpoint.last_seen_at)
+            .where(ModelEndpoint.endpoint_id.in_(lapsed))
+            .order_by(ModelEndpoint.endpoint_id)
+            .with_for_update(read=True)
         )
-        .with_for_update(read=True)
-    )
-    seen = {endpoint_id: at for endpoint_id, at in heartbeats.all()}
-    if _revived_during(endpoints, seen, datetime.now(UTC)):
-        # The build may have counted a live relay lapsed; that heartbeat marked no one.
-        await session.execute(sa.select(sa.func.agent_verdict_mark(user_id)))
-        await session.commit()
-        return False
+        read = {endpoint.endpoint_id: endpoint.last_seen_at for endpoint in endpoints}
+        if any(read[endpoint_id] != at for endpoint_id, at in heartbeats.all()):
+            # A heartbeat under the cutoff landed during the build and marks no one.
+            await session.execute(sa.select(sa.func.agent_verdict_mark(user_id)))
+            await session.commit()
+            return False
     held = await session.scalar(
         sa.select(AgentVerdictViewer.dirty_version)
         .where(AgentVerdictViewer.user_id == user_id)
