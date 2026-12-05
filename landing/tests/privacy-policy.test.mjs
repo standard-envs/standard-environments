@@ -54,11 +54,11 @@ test("privacy policy names what gateway records, usage logs and blog comments ke
     /session, agent, thread and trace identifiers and a short list of its request headers, including the user agent/,
     /deleting your account also requests their removal/,
     /Deleted records stay restorable for seven days, then are permanently removed/,
-    /logs your account identifier with each page you open \(its path, without any query string\)/,
-    /each API request you make, with its route, status and timings/,
-    /Usage logs and the comment-limit entries are the exceptions: usage logs are kept for 30 days, and each entry is deleted as described under Blog comments/,
+    /The service logs each API request's route, status and timings, with your account identifier when the request is authenticated/,
+    /When you are signed in, it also logs each page you open \(its path, without any query string\) and how long the page takes to load/,
+    /Usage logs and the comment-limit entries are the exceptions: usage logs are kept for 30 days, and comment-limit entries are removed as described under Blog comments/,
     /Anyone can post a comment on a published blog post without signing in/,
-    /a keyed hash of your IP address, not the address itself, with a count\. The count covers ten minutes, and the entry is deleted when a later comment is posted after it expires/,
+    /a keyed hash of your IP address, not the address itself, with a count\. The count covers ten minutes\. Expired entries are removed in batches as later comments are posted, so an entry can stay stored for longer than ten minutes/,
   ]) {
     assert.match(privacy, sentence);
   }
@@ -71,4 +71,5 @@ test("privacy policy numbers and defaults match the code that makes them true", 
   assert.match(read("infra/control-plane/dev/dashboard.tf"), /retention_days\s*=\s*30\b/, "the 30-day usage log retention");
   assert.match(read("services/api/migrations/versions/20261110_gateway_call_records.py"), /"record_gateway_calls",[\s\S]*?server_default=sa\.true\(\)/, "recording on by default");
   assert.match(read("infra/litellm/callbacks/ge_call_records.py"), /KEPT_HEADERS = \(\s*"user-agent",/, "the user agent among the kept headers");
+  assert.match(read("services/api/src/ge_api/performance.py"), /finally:[\s\S]*?"user": timings\.user_id,[\s\S]*?logger\.info\("api_request %s"/, "every API request logged, with the caller's id when known");
 });

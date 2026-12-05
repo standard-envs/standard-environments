@@ -37,13 +37,13 @@ import "../styles/blog.css";
       <p>For a repository evaluation, you specify the folder to send us. We keep only the evaluation files from that folder; we keep no other contents from your repository.</p>
 
       <h2>Usage logs</h2>
-      <p>When you are signed in, the service logs your account identifier with each page you open (its path, without any query string), how long the page takes to load, and each API request you make, with its route, status and timings. We use these logs to see how the service is used and how fast it runs.</p>
+      <p>The service logs each API request's route, status and timings, with your account identifier when the request is authenticated. When you are signed in, it also logs each page you open (its path, without any query string) and how long the page takes to load. We use these logs to see how the service is used and how fast it runs.</p>
 
       <h2>Blog comments</h2>
-      <p>Anyone can post a comment on a published blog post without signing in. A comment is public and holds its text, an optional name (a blank name shows as Anonymous), its post and the time it was posted. To limit how often one visitor can post, the service keeps a keyed hash of your IP address, not the address itself, with a count. The count covers ten minutes, and the entry is deleted when a later comment is posted after it expires.</p>
+      <p>Anyone can post a comment on a published blog post without signing in. A comment is public and holds its text, an optional name (a blank name shows as Anonymous), its post and the time it was posted. To limit how often one visitor can post, the service keeps a keyed hash of your IP address, not the address itself, with a count. The count covers ten minutes. Expired entries are removed in batches as later comments are posted, so an entry can stay stored for longer than ten minutes.</p>
 
       <h2>Retention</h2>
-      <p>We have not set a retention period for information the service records. Usage logs and the comment-limit entries are the exceptions: usage logs are kept for 30 days, and each entry is deleted as described under Blog comments.</p>
+      <p>We have not set a retention period for information the service records. Usage logs and the comment-limit entries are the exceptions: usage logs are kept for 30 days, and comment-limit entries are removed as described under Blog comments.</p>
       <p>These privacy practices accompany our <a href="/terms/">Terms of service</a>.</p>
 
       <h2>Contact us</h2>
