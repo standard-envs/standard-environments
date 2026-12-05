@@ -24,6 +24,9 @@ def default_plugin_version() -> str:
     return plugin(runtime.DEFAULT_PLUGIN, root).version
 
 
+# Read at import, not in order(): the chat test points GE_PLUGINS_ROOT at a chat-only
+# folder before calling order(). Wherever this read fails, run_session's own lookup
+# fails too, and the chat test's 0.0.1 order still pins the version-mismatch refusal.
 DEFAULT_PLUGIN_VERSION = default_plugin_version()
 
 
