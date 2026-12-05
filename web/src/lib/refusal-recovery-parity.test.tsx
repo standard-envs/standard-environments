@@ -13,6 +13,7 @@ import { LiveEventsProvider } from "@/lib/live-events";
 import { installFakeEventSource } from "@/lib/live-events.test-support";
 import { pageReplica, pageRow } from "@/lib/zero-leaderboard-page.test-support";
 import {
+  getQueryRefusalTimestamp,
   isQueryAccessRefused,
   isQueryScopeAccessRefused,
   observeQueryCacheRefusals,
@@ -190,10 +191,17 @@ it("recovers a refused leaderboard read when Zero re-delivers a regranted row wh
     expect(screen.getByTestId("lb-state")).toHaveTextContent("status:error|rows:0"),
   );
 
-  // Advance client clock past refusal and re-deliver a row whose server computedAt (1000) is older than the refusal.
+  // Advance client clock past refusal: an unconfirmed ("unknown") cached Zero delivery must stay masked.
   now += 5_000;
-  await act(/** Regrant access via Zero delivering an older-computedAt stored row after the refusal. */ async () => {
-    replica.publish(/** Deliver stored page with server computedAt = 1000. */ (args) => pageRow(args, { calculation: 1 }));
+  await act(/** Deliver locally cached pre-confirmation Zero row ("unknown"). */ async () => {
+    replica.publish(/** Deliver unconfirmed stored page. */ (args) => pageRow(args, { calculation: 1 }), "unknown");
+  });
+  expect(screen.getByTestId("lb-state")).toHaveTextContent("status:error|rows:0");
+
+  // Once Zero delivers a server-confirmed ("complete") row whose server computedAt (1000) predates refusal, recover.
+  now += 1_000;
+  await act(/** Regrant access via server-confirmed Zero row after refusal. */ async () => {
+    replica.publish(/** Deliver server-confirmed stored page with server computedAt = 1000. */ (args) => pageRow(args, { calculation: 1 }), "complete");
   });
 
   await waitFor(/** Confirm regranted Zero row recovers the view despite older server computedAt. */ () =>
@@ -305,4 +313,96 @@ it("masks retained AnalyzeIssues rows on a same-key 403 refetch and across a sub
     q.setState({ error: null, status: "pending" });
   });
   expect(screen.queryByText(/Fix parser/i)).toBeNull();
+});
+
+it("stamps setState purge refusals at observation time and clears retained refusals when a recreated query succeeds", /** Session purge setState overwrites stale errorUpdatedAt, and a GC-recreated query succeeding clears its retained hash. */ async () => {
+  let now = 1_700_000_000_000;
+  vi.spyOn(Date, "now").mockImplementation(/** Advance client clock deterministically. */ () => now);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const stop = observeQueryCacheRefusals(client);
+  try {
+    const scopePrefix = ["purge-stamp-scope", VIEWER] as const;
+    const keyA = [...scopePrefix, "a"] as const;
+    const keyB = [...scopePrefix, "b"] as const;
+
+    // Key A hits 503 at T0, then succeeds at T1; session purge writes 401 via setState at T2 without moving errorUpdatedAt.
+    await expect(
+      client.fetchQuery({
+        queryKey: keyA,
+        queryFn: /** Fail with transient 503 at T0. */ async () => {
+          throw new CustomBenchmarkRequestError("Unavailable", 503);
+        },
+      }),
+    ).rejects.toThrow("Unavailable");
+    now += 10_000;
+    await client.fetchQuery({ queryKey: keyA, queryFn: /** Succeed at T1. */ async () => ({ rows: ["a"] }) });
+    now += 10_000;
+    const queryA = client.getQueryCache().find({ queryKey: keyA, exact: true })!;
+    queryA.setState({ status: "error", error: new CustomBenchmarkRequestError("Unauthorized", 401) });
+    expect(getQueryRefusalTimestamp(client, keyA)).toBe(now);
+
+    // Key B hits 403, is removed (retained hash), recreated and succeeds, then removed again: scope must stay clear.
+    await client.fetchQuery({ queryKey: keyA, queryFn: /** Re-authorize key A. */ async () => ({ rows: ["a2"] }) });
+    await expect(
+      client.fetchQuery({
+        queryKey: keyB,
+        queryFn: /** Refuse key B with 403. */ async () => {
+          throw new CustomBenchmarkRequestError("Forbidden", 403);
+        },
+      }),
+    ).rejects.toThrow("Forbidden");
+    client.removeQueries({ queryKey: keyB, exact: true });
+    expect(isQueryScopeAccessRefused(client, { queryKey: scopePrefix })).toBe(true);
+    await client.fetchQuery({ queryKey: keyB, queryFn: /** Recreate key B with authorized fetch. */ async () => ({ rows: ["b"] }) });
+    client.removeQueries({ queryKey: keyB, exact: true });
+    expect(isQueryScopeAccessRefused(client, { queryKey: scopePrefix })).toBe(false);
+  } finally {
+    stop();
+  }
+});
+
+it("reports pending rather than a fabricated error while a refused first-load summary is retrying", /** Retrying a refused first-load summary with error=null keeps data masked and status pending. */ async () => {
+  installFakeEventSource();
+  let summaryCalls = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(/** Refuse initial summary with 403 then hold retry open. */ async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/leaderboard/groups/summary")) {
+        summaryCalls += 1;
+        if (summaryCalls === 1) return jsonResponse({ detail: "Forbidden" }, 403);
+        return new Promise<Response>(() => {});
+      }
+      return jsonResponse({}, 404);
+    }),
+  );
+
+  /** Render query status and error message for a refused summary retry. */
+  function Probe() {
+    const cmp = useLeaderboardComparison({ benchmarkId: BENCHMARK_ID, ownerKind: "custom", devUserId: VIEWER });
+    return <span data-testid="retry-state">{`status:${cmp.query.status}|error:${cmp.query.error?.message ?? "none"}`}</span>;
+  }
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  render(
+    <QueryClientProvider client={client}>
+      <IdentityProvider initialIdentity={IDENTITY}>
+        <LiveEventsProvider>
+          <Probe />
+        </LiveEventsProvider>
+      </IdentityProvider>
+    </QueryClientProvider>,
+  );
+
+  await waitFor(/** Confirm initial 403 error rendered. */ () =>
+    expect(screen.getByTestId("retry-state")).toHaveTextContent("status:error|error:Forbidden"),
+  );
+  // Triggering a real retry ("Try again" / refetch) while error is cleared leaves status pending, not a fabricated error.
+  await act(/** Clear error and start a pending retry on the refused summary query. */ async () => {
+    const summaryQuery = client.getQueryCache().findAll({ predicate: /** Match summary query. */ (q) => q.queryKey.includes("groups-summary") })[0]!;
+    summaryQuery.setState({ error: null, status: "pending" });
+  });
+  await waitFor(/** Confirm retrying refused summary reports pending with no fabricated error. */ () =>
+    expect(screen.getByTestId("retry-state")).toHaveTextContent("status:pending|error:none"),
+  );
 });

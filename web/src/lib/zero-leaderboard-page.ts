@@ -186,7 +186,11 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
         // A row that was shown and is gone was revoked or deleted, as a rebuild keys its new page in the commit
         // that stores it: REST may show only a read made after this.
         if (previous?.key === key && !row && previous.row) return { ...previous, row: undefined, receivedAt: undefined, removedAt: nextRevocationBoundary(previous.removedAt) };
-        return { key, zero, row, receivedAt: row ? Date.now() : undefined, removedAt: previous?.key === key ? previous.removedAt : 0 };
+        let receivedAt: number | undefined;
+        if (row) {
+          receivedAt = resultType === "complete" ? Date.now() : (previous?.key === key ? previous.receivedAt : undefined);
+        }
+        return { key, zero, row, receivedAt, removedAt: previous?.key === key ? previous.removedAt : 0 };
       });
     });
     return () => { active = false; unsubscribe(); view.destroy(); };

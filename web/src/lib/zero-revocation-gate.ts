@@ -23,6 +23,7 @@ interface PendingReset {
 interface RefusedRecord {
   readonly updateCount: number;
   readonly errorUpdatedAt: number;
+  readonly error: unknown;
   readonly seq: number;
 }
 
@@ -113,19 +114,27 @@ function recordRefusedUpdateCount(
   cachedQuery: object,
   updateCount: number,
   errorUpdatedAt = 0,
+  error: unknown = undefined,
+  forceObservedTime = false,
 ): RefusedRecord {
   const previous = refusedByQuery.get(cachedQuery);
-  const resolvedErrorAt = errorUpdatedAt > 0 ? errorUpdatedAt : Date.now();
+  const now = Date.now();
+  let resolvedErrorAt = errorUpdatedAt > 0 ? errorUpdatedAt : now;
+  if (forceObservedTime) {
+    resolvedErrorAt = Math.max(errorUpdatedAt, now);
+  }
   if (
     previous &&
     previous.updateCount === updateCount &&
-    (errorUpdatedAt > 0 ? previous.errorUpdatedAt === errorUpdatedAt : true)
+    previous.error === error &&
+    previous.errorUpdatedAt === resolvedErrorAt
   ) {
     return previous;
   }
   const next: RefusedRecord = {
     updateCount,
     errorUpdatedAt: resolvedErrorAt,
+    error,
     seq: ++cacheEventSequence,
   };
   refusedByQuery.set(cachedQuery, next);
@@ -166,7 +175,14 @@ export function observeQueryCacheRefusals(client: QueryClient): () => void {
     // Seed any 401/403/404 refusals already in the cache before this observer attached.
     for (const query of client.getQueryCache().getAll()) {
       if (accessFailure(query.state.error)) {
-        const record = recordRefusedUpdateCount(query, query.state.dataUpdateCount, query.state.errorUpdatedAt);
+        const staleErrorStamp = query.state.errorUpdatedAt < query.state.dataUpdatedAt;
+        const record = recordRefusedUpdateCount(
+          query,
+          query.state.dataUpdateCount,
+          query.state.errorUpdatedAt,
+          query.state.error,
+          staleErrorStamp,
+        );
         recordRetainedRefusal(client, query.queryHash, query.queryKey, record);
       }
     }
@@ -174,7 +190,16 @@ export function observeQueryCacheRefusals(client: QueryClient): () => void {
       if (event.type !== "updated") return;
       const { error, status, dataUpdateCount, errorUpdatedAt, dataUpdatedAt } = event.query.state;
       if (accessFailure(error)) {
-        const record = recordRefusedUpdateCount(event.query, dataUpdateCount, errorUpdatedAt);
+        // Session purges write refusals via setState without advancing errorUpdatedAt; stamp observation time then.
+        const forceObservedTime =
+          event.action.type === "setState" || errorUpdatedAt <= 0 || errorUpdatedAt < dataUpdatedAt;
+        const record = recordRefusedUpdateCount(
+          event.query,
+          dataUpdateCount,
+          errorUpdatedAt,
+          error,
+          forceObservedTime,
+        );
         recordRetainedRefusal(client, event.query.queryHash, event.query.queryKey, record);
         return;
       }
@@ -190,10 +215,11 @@ export function observeQueryCacheRefusals(client: QueryClient): () => void {
         }
         manualWriteByQuery.delete(event.query);
         recordSuccessUpdate(event.query, dataUpdateCount, dataUpdatedAt);
+        // Always clear any retained refusal for this hash, even if the Query object was recreated after GC.
+        clearRetainedRefusal(client, event.query.queryHash);
         const recorded = getRefusedUpdateCount(event.query);
         if (recorded !== undefined && dataUpdateCount > recorded) {
           clearRefusedUpdateCount(event.query);
-          clearRetainedRefusal(client, event.query.queryHash);
         }
       }
     });
@@ -614,7 +640,14 @@ export function useZeroRevocationGate({
   useEffect(/** Persist access refusals on the Query instance so remounts stay closed while GC drops them. */ () => {
     if (resetting || !cachedQuery) return;
     if (activeAccessRefusal) {
-      const record = recordRefusedUpdateCount(cachedQuery, dataUpdateCount, cachedQuery.state.errorUpdatedAt);
+      const staleErrorStamp = cachedQuery.state.errorUpdatedAt < cachedQuery.state.dataUpdatedAt;
+      const record = recordRefusedUpdateCount(
+        cachedQuery,
+        dataUpdateCount,
+        cachedQuery.state.errorUpdatedAt,
+        cachedQuery.state.error,
+        staleErrorStamp,
+      );
       recordRetainedRefusal(queryClient, cachedQuery.queryHash, cachedQuery.queryKey, record);
     } else if (recordedRefusal !== undefined && dataUpdateCount > recordedRefusal) {
       clearRefusedUpdateCount(cachedQuery);

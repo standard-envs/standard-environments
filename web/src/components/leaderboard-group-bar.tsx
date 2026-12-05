@@ -116,12 +116,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   ], summaryKey);
   const maskedGroups = maskRefusedQueryResult(queryClient, summaryKey, groupsQuery);
   const summaryRefused = maskedGroups !== groupsQuery;
-  let summaryRefusal: Error | null = null;
-  if (accessFailure(groupsQuery.error)) {
-    summaryRefusal = groupsQuery.error;
-  } else if (summaryRefused) {
-    summaryRefusal = groupsQuery.error ?? new Error("Comparison groups unavailable.");
-  }
+  const summaryRefusal = accessFailure(groupsQuery.error) || summaryRefused ? groupsQuery.error : null;
   // Same key, read again: a new key starts pending, and the page read gated on it refetches each time it settles.
   useRefreshComparisonMetadata(enabled ? changedAt : 0, summaryKey);
   useLayoutEffect(/** Retire pending editor loads when the grant changes or this view closes. */ () => {
@@ -233,7 +228,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const dimensions = { groupId: effectiveGroupId, partitionId, revision, offset, sort: sortKey, freshAfter };
   const restKey = needsFullPage ? [...pageKey(dimensions), {evidencePage: live.row?.pageId}] : pageKey(dimensions);
   const [unsettledAsked, setUnsettledAsked] = useState("");
-  const restEnabled = enabled && !summaryRefusal && navigationRestored && (groupId !== null || !groupsQuery.isPending)
+  const restEnabled = enabled && !summaryRefused && navigationRestored && (groupId !== null || !groupsQuery.isPending)
     && (needsFullPage || !live.page) && (needsFullPage ? !unsettledFullPage || unsettledAsked !== fullScope : live.fallbackReady)
     && (!owner.groupRequired || effectiveGroupId !== null);
   const restQuery = useBenchmarkQuery({
@@ -279,14 +274,23 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     (restRefusalAt === undefined || (live.receivedAt ?? 0) > restRefusalAt);
   const freshReplicaPage = !needsFullPage && replicaRecovered ? live.page : undefined;
   const result = pageReadResult(maskedRest, freshReplicaPage, freshAfter, live.updatedAt);
-  const query = summaryRefusal ? {
-    ...result, data: undefined, error: summaryRefusal, status: "error", isError: true,
-    isPending: false, isSuccess: false, isPlaceholderData: false, isLoadingError: true, isRefetchError: false,
-    isLoading: false, isInitialLoading: false,
-  } as const : result;
+  let query: typeof result = result;
+  if (summaryRefusal) {
+    query = {
+      ...result, data: undefined, error: summaryRefusal, status: "error", isError: true,
+      isPending: false, isSuccess: false, isPlaceholderData: false, isLoadingError: true, isRefetchError: false,
+      isLoading: false, isInitialLoading: false,
+    } as typeof result;
+  } else if (summaryRefused) {
+    query = {
+      ...result, data: undefined, error: null, status: "pending", isError: false,
+      isPending: true, isSuccess: false, isPlaceholderData: false, isLoadingError: false, isRefetchError: false,
+      isLoading: groupsQuery.isFetching, isInitialLoading: groupsQuery.isFetching,
+    } as typeof result;
+  }
   // A first answer is the page itself arriving, not a change to it.
   if (restQuery.dataUpdatedAt && restQuery.dataUpdatedAt !== rest.seen) setRest({ seen: restQuery.dataUpdatedAt, changedAt: rest.seen ? restQuery.dataUpdatedAt : 0 });
-  const groupSettings = summaryRefusal ? undefined : maskedGroups.data;
+  const groupSettings = summaryRefused ? undefined : maskedGroups.data;
   const selectedGroup = groupSettings?.groups.find(/** Find the selected saved group. */ (g) => g.group_id === groupId) ?? (groupId ? undefined : groupSettings?.groups[0]);
   const settings = <div className="space-y-3">
     {groupsQuery.isPending && <p role="status">Loading comparison groups…</p>}

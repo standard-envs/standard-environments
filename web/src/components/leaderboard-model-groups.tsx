@@ -4,6 +4,7 @@ import { useCallback, useContext, useEffect, useMemo, useState, useSyncExternalS
 import { CustomBenchmarkEditReset } from "@/lib/custom-benchmark-edit-reset";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
+import { getQueryRefusalTimestamp, maskRefusedQueryResult, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 import { useLeaderboardGrouping } from "@/lib/leaderboard-grouping";
 import { useLeaderboardSort } from "@/lib/leaderboard-sort";
 import { groupChangedAt, pageReadResult, useRefreshComparisonMetadata, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
@@ -125,6 +126,7 @@ export function LeaderboardGrouping({ standard, ...props }: Props & { standard: 
 /** Read and edit all dedicated model groups against one shared task selection. */
 export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "custom", canEdit = true, canLaunch = canEdit, canConvert = false, isAdmin = false, openingAudience = "custom", keepComparisonFocus = false }: Props & { openingAudience?: ModelGroupAudience }) {
   const queryClient = useQueryClient();
+  useObserveQueryRefusals();
   const audience = useSyncExternalStore(subscribeAudience, readAudience, serverAudience) ?? openingAudience;
   const { sort, setSort } = useLeaderboardSort("leaderboard_models_sort");
   const [position, setPosition] = useState({ key: "", offset: 0 });
@@ -184,7 +186,13 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   );
   useRestFollowsStoredRow(restKey, live);
   useLiveSubjects([restEnabled && !live.row && liveSubject.leaderboard(benchmarkId)], restKey);
-  const query = pageReadResult(restQuery, live.page, live.freshAfter, live.updatedAt);
+  const maskedRest = maskRefusedQueryResult(queryClient, restKey, restQuery);
+  const restRefusalAt = getQueryRefusalTimestamp(queryClient, restKey);
+  const replicaRecovered =
+    live.page !== undefined &&
+    (restRefusalAt === undefined || (live.receivedAt ?? 0) > restRefusalAt);
+  const freshReplicaPage = replicaRecovered ? live.page : undefined;
+  const query = pageReadResult(maskedRest, freshReplicaPage, live.freshAfter, live.updatedAt);
   // The rules list names each group's effort as its row does, the level its runs ran at rather than the request.
   // A page holds 50 groups and the largest setup has 7 (2026-11-09), so every saved group is on it.
   const shownEfforts = useMemo(() => new Map((query.data?.items ?? []).flatMap((row) => ("model_group_id" in row ? [[String(row.model_group_id), effortLabel(row.configuration)] as const] : []))), [query.data]);
@@ -204,7 +212,8 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   const changedAt = shown.owner === shownOwner ? shown.changedAt : 0, refetchSummary = summaryQuery.refetch;
   useRefreshComparisonMetadata(changedAt, [...ownerKey, "summary"], settingsKey);
   useEffect(/** A group the fresh read lacks is gone from the panel's list too. */ () => { if (missingGroup) void refetchSummary(); }, [missingGroup, refetchSummary]);
-  const summary = summaryQuery.isError && accessFailure(summaryQuery.error) ? undefined : summaryQuery.data;
+  const maskedSummary = maskRefusedQueryResult(queryClient, [...ownerKey, "summary"], summaryQuery);
+  const summary = summaryQuery.isError && accessFailure(summaryQuery.error) ? undefined : maskedSummary.data;
   const scopeUnavailable = !!summary?.unavailable || modelGroupAccessFailure(summaryQuery.error ?? summaryQuery.failureReason) || modelGroupAccessFailure(query.error ?? query.failureReason);
   // An empty setup is on screen once the summary confirms it (the opening answer may predate a first save), whatever the scope:
   // `noPage` is the first branch of the render below. An unavailable scope hides the table, so a cached or stored page marks
