@@ -743,7 +743,7 @@ which runs the same `LocalHarborRunner`) now fill those names in `_credential_ch
 A task version whose `archive_digest` is NULL is refused before a launch publishes a sandbox image or queues a job. One helper, `require_stored_archive` in `services/jobs.py`, enforces it at four launch entry points:
 
 - `create_job` in `routers/jobs.py`, as the first statement inside its `try`, before `freeze_launch_versions` and `resolve_sandbox`. Model admission and the subject read still run first.
-- `_resolve_sandboxes` in `routers/run_groups.py`, before `resolve_run_group_sandboxes`. Both run-group routes (`submit_group` and `submit_comparison`) reach it first, so no group publishes an image for a refused member.
+- `_resolve_sandboxes` in `routers/run_groups.py`, before `resolve_run_group_sandboxes`, for every member of a group. `submit_comparison` also checks every arm's members before its first `_resolve_sandboxes` call, because arms with the same draft subjects share one resolution and would otherwise skip the check for every arm after the first. So neither run-group route publishes an image for a refused member or arm.
 - `_run_job_submit` in `cli.py`, as the first statement inside its `try`, before `resolve_sandbox`. Its existing handler prints the refusal and exits 2.
 - `submit_task_job`, as its first statement, which backstops every caller that reaches it directly.
 

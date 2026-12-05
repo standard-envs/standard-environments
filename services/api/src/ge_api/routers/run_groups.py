@@ -924,6 +924,11 @@ async def submit_comparison(
             "gateway": next((s.run.gateway for s in siblings if s.run.gateway), None)
         }
     )
+    # Every arm is checked before any resolves: arms sharing one resolution would
+    # otherwise skip the check for all but the first.
+    for entry in prepared:
+        for row in entry.tasks:
+            require_stored_archive(row.ran)
     # Arms differing in drafts run different subjects, so each set is admitted on
     # its own; arms with the same subjects share one resolution.
     by_subjects: dict[tuple[tuple[str, str], ...], list[ResolvedSandbox]] = {}

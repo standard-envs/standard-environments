@@ -12,6 +12,7 @@ from ge_api import cli
 from ge_api.db.tables import Task
 from ge_api.routers import jobs as jobs_router
 from ge_api.routers import run_groups as groups_router
+from ge_api.services import skill_refinement
 from ge_api.services.jobs import (
     DraftRunSubject,
     JobSubmissionRefused,
@@ -208,3 +209,133 @@ def test_a_draft_revision_refusal_names_the_revision() -> None:
     with pytest.raises(JobSubmissionRefused) as refused:
         require_stored_archive(draft)
     assert str(refused.value) == (f"{REFUSAL} Draft revision: {revision} of acme.")
+
+
+def _stored_task() -> Task:
+    """A stored task version whose archive was written at ingest."""
+    return Task(
+        task_id=uuid4(),
+        digest=DIGEST,
+        archive_digest=DIGEST,
+        org="acme",
+        name="gadget",
+        version=1,
+    )
+
+
+class _Run:
+    """The fields of a comparison arm's run request that the route reads."""
+
+    def __init__(self, label: str) -> None:
+        """Name the arm, and give it the fields the route checks before resolving."""
+        self.label = label
+        self.targets = None
+        self.agents = ["claude-code"]
+        self.harness_versions: dict[str, str] = {}
+        self.gateway = None
+        self.credential_id = None
+        self.judge_credential_id = None
+        self.sandbox = Mock(model_dump_json=Mock(return_value='{"lane": "docker"}'))
+
+    def model_dump(self, *, mode: str, exclude: set[str]) -> dict[str, str]:
+        """Dump the arm's identity, which the route compares across arms."""
+        return {"label": self.label}
+
+    def model_copy(self, *, update: dict[str, object]) -> "_Run":
+        """Return the arm itself, since the route only reads its gateway."""
+        return self
+
+
+async def test_a_run_group_refuses_a_later_archive_less_member_before_any_resolve(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A group whose first member is stored is refused when a later one is not."""
+
+    async def reached(*args: object, **kwargs: object) -> None:
+        """Fail the test: the group resolved a sandbox before the later refusal."""
+        raise AssertionError("resolve_run_group_sandboxes ran before the refusal")
+
+    resolve = AsyncMock(side_effect=reached)
+    monkeypatch.setattr(groups_router, "resolve_run_group_sandboxes", resolve)
+    prepared = SimpleNamespace(
+        tasks=[
+            SimpleNamespace(ran=_stored_task()),
+            SimpleNamespace(ran=_no_archive_task()),
+        ]
+    )
+    with pytest.raises(JobSubmissionRefused) as refused:
+        await groups_router._resolve_sandboxes(
+            session=AsyncMock(),
+            principal=Mock(is_admin=False),
+            services=Mock(),
+            image_publisher=None,
+            image_liveness=None,
+            run=Mock(sandbox=None, gateway="platform"),
+            prepared=prepared,
+        )
+    assert str(refused.value) == REFUSED
+    resolve.assert_not_awaited()
+
+
+async def test_comparison_refuses_a_later_arm_before_an_earlier_one_resolves(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A comparison whose second arm has no archive resolves no arm's sandbox."""
+
+    async def reached(*args: object, **kwargs: object) -> None:
+        """Fail the test: an earlier arm resolved a sandbox before the refusal."""
+        raise AssertionError("resolve_run_group_sandboxes ran before the refusal")
+
+    stored, bare = _stored_task(), _no_archive_task()
+    siblings = [SimpleNamespace(run=_Run("first")), SimpleNamespace(run=_Run("second"))]
+    entries = [
+        SimpleNamespace(
+            replayed=False,
+            group_id=uuid4(),
+            tasks=[SimpleNamespace(task=task, draft=None, ran=task)],
+        )
+        for task in (stored, bare)
+    ]
+    resolve = AsyncMock(side_effect=reached)
+    monkeypatch.setattr(groups_router, "_comparison_siblings", lambda body: siblings)
+    monkeypatch.setattr(
+        groups_router, "prepare_run_group", AsyncMock(side_effect=entries)
+    )
+    monkeypatch.setattr(
+        skill_refinement,
+        "benchmark_skill_default",
+        AsyncMock(side_effect=lambda session, principal, sibling: sibling),
+    )
+    # The newest-versions call, then one call per arm; distinct arms must differ.
+    monkeypatch.setattr(
+        groups_router,
+        "freeze_launch_versions",
+        AsyncMock(side_effect=[{}, {"claude-code": "1"}, {"claude-code": "2"}]),
+    )
+    monkeypatch.setattr(groups_router, "_check_launch", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        groups_router,
+        "with_task_drafts",
+        AsyncMock(
+            side_effect=lambda session, storage, principal, run, prepared: prepared
+        ),
+    )
+    monkeypatch.setattr(groups_router, "_preflight_lane", AsyncMock(return_value=None))
+    monkeypatch.setattr(groups_router, "CredentialPreflight", _Preflight)
+    monkeypatch.setattr(groups_router, "_cover_longest_run", AsyncMock(return_value=[]))
+    monkeypatch.setattr(groups_router, "resolve_run_group_sandboxes", resolve)
+    with pytest.raises(JobSubmissionRefused) as refused:
+        await groups_router.submit_comparison(
+            principal=Mock(is_admin=False, user_id="user-1"),
+            session=AsyncMock(),
+            services=Mock(),
+            settings=Mock(),
+            catalogs=Mock(),
+            harness_registry=Mock(),
+            body=Mock(),
+            image_publisher=None,
+            image_liveness=None,
+            model_admission=_Admission(),
+        )
+    assert str(refused.value) == REFUSED
+    resolve.assert_not_awaited()
