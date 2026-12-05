@@ -38,8 +38,14 @@ WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
 ROUTE_METHODS = frozenset(
     {"get", "post", "put", "patch", "delete", "head", "options", "trace", "api_route"}
 )
-#: Calls that load or find a module by its dotted name, as tests of plugins do.
-NAME_LOADERS = frozenset({"import_module", "__import__", "find_spec"})
+#: Supported imports of functions that load or find a dotted module name.
+IMPORT_LOADERS = {
+    "builtins": frozenset({"__import__"}),
+    "importlib": frozenset({"import_module"}),
+    "importlib.util": frozenset({"find_spec"}),
+}
+NAME_LOADERS = frozenset(name for names in IMPORT_LOADERS.values() for name in names)
+UNRESOLVED_DYNAMIC_IMPORT = "<unresolved dynamic import>"
 #: Names too common to say which code a test is about.
 GENERIC = frozenset(
     {
@@ -167,16 +173,15 @@ def package_of(path: str) -> str:
     return dotted if path.endswith("__init__.py") else dotted.rpartition(".")[0]
 
 
-def _absolute(name: str, call: ast.Call) -> str:
-    """*name* as a loader finds it: a relative one resolved against the literal
-    package argument, left as written when there is none."""
+def _absolute(name: str, call: ast.Call) -> str | None:
+    """Resolve a relative loader name, or return `None` for a computed package."""
     anchor = call.args[1] if len(call.args) > 1 else None
     anchor = anchor or next(
         (k.value for k in call.keywords if k.arg == "package"), None
     )
-    if name.startswith(".") and isinstance(anchor, ast.Constant):
-        if not isinstance(anchor.value, str):
-            return name
+    if name.startswith(".") and anchor is not None:
+        if not isinstance(anchor, ast.Constant) or not isinstance(anchor.value, str):
+            return None
         try:
             return importlib.util.resolve_name(name, anchor.value)
         except (ImportError, TypeError, ValueError):
@@ -191,15 +196,29 @@ def _name_of(node: ast.expr) -> str:
     return node.id if isinstance(node, ast.Name) else ""
 
 
-def _loads_by_name(func: ast.expr) -> bool:
-    """Whether *func* is `importlib.import_module`, `__import__` or `find_spec`."""
-    return _name_of(func) in NAME_LOADERS
+def _loader_names(module: ast.Module) -> set[str]:
+    """Return supported dynamic-import names, including explicit import aliases."""
+    names = set(NAME_LOADERS)
+    for node in ast.walk(module):
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        imported = IMPORT_LOADERS.get(node.module or "", frozenset())
+        names.update(
+            alias.asname or alias.name for alias in node.names if alias.name in imported
+        )
+    return names
+
+
+def _loads_by_name(func: ast.expr, names: set[str]) -> bool:
+    """Whether *func* names one of the supported dynamic-import callables."""
+    return _name_of(func) in names
 
 
 def imported(module: ast.Module, package: str) -> set[str]:
     """Dotted names *module* imports anywhere, a `from` naming its submodules and a
-    literal `import_module` its module, relative ones resolved against *package*."""
+    loader call's module, relative ones resolved against *package*."""
     names: set[str] = set()
+    loaders = _loader_names(module)
     for node in ast.walk(module):
         if isinstance(node, ast.Import):
             names.update(alias.name for alias in node.names)
@@ -209,10 +228,13 @@ def imported(module: ast.Module, package: str) -> set[str]:
             stem = ".".join(part for part in parts if part)
             names.add(stem)
             names.update(f"{stem}.{alias.name}".lstrip(".") for alias in node.names)
-        elif isinstance(node, ast.Call) and _loads_by_name(node.func):
+        elif isinstance(node, ast.Call) and _loads_by_name(node.func, loaders):
             first = node.args[0] if node.args else None
             if isinstance(first, ast.Constant) and isinstance(first.value, str):
-                names.add(_absolute(first.value, node))
+                absolute = _absolute(first.value, node)
+                names.add(absolute or UNRESOLVED_DYNAMIC_IMPORT)
+            else:
+                names.add(UNRESOLVED_DYNAMIC_IMPORT)
     return names
 
 
@@ -398,6 +420,7 @@ class SurfaceMap:
     fixtures: dict[str, frozenset[str]]
     imports: dict[str, frozenset[str]]
     direct: dict[str, frozenset[str]]
+    import_sources: dict[str, frozenset[str]]
 
     def uses(self) -> Counter[str]:
         """How many tests link to each source file."""
@@ -432,13 +455,16 @@ def _helper_links(
     files: dict[str, dict[str, Any]],
     names: dict[str, str],
     helpers: dict[tuple[str, str], str],
+    helper_index: dict[tuple[str, str], tuple[str, ...]],
 ) -> dict[str, set[str]]:
     """Each test-support file with the sources it imports, through other helpers too."""
     direct: dict[str, set[str]] = {}
     uses: dict[str, set[str]] = {}
     for path in helpers.values():
         direct[path] = {names[i] for i in files[path]["imports"] if i in names}
-        uses[path] = _helpers_used(path, files[path]["imports"], helpers)
+        if UNRESOLVED_DYNAMIC_IMPORT in files[path]["imports"]:
+            direct[path].add(UNRESOLVED_DYNAMIC_IMPORT)
+        uses[path] = _helpers_used(path, files[path]["imports"], helper_index)
     closed: dict[str, set[str]] = {}
     for path in helpers.values():
         seen, pending, sources = {path}, [path], set()
@@ -453,15 +479,16 @@ def _helper_links(
 
 
 def _helpers_used(
-    path: str, imports: Iterable[str], helpers: dict[tuple[str, str], str]
+    path: str,
+    imports: Iterable[str],
+    helper_index: dict[tuple[str, str], tuple[str, ...]],
 ) -> set[str]:
     """The support files of *path*'s test root that its *imports* name."""
     root = test_root(path)
     found: set[str] = set()
     for name in imports:
         for piece in {name.split(".")[0], name.split(".")[-1]}:
-            if helper := helpers.get((root, piece)):
-                found.add(helper)
+            found.update(helper_index.get((root, piece), ()))
     return found
 
 
@@ -502,36 +529,77 @@ def build(files: dict[str, dict[str, Any]], ghosts: Iterable[str] = ()) -> Surfa
             for key in handler["keys"]:
                 route_paths.setdefault(key, set()).add(path)
     helpers = {
-        (test_root(path), Path(path).stem): path
+        (test_root(path), path): path
         for path in files
         if "/tests/" in f"/{path}" and not is_test(path)
     }
-    helper_sources = _helper_links(files, names, helpers)
+    helper_index: dict[tuple[str, str], tuple[str, ...]] = {}
+    for root, path in helpers:
+        helper_index.setdefault((root, Path(path).stem), ())
+        helper_index[(root, Path(path).stem)] += (path,)
+    helper_sources = _helper_links(files, names, helpers, helper_index)
+    conftests: dict[str, tuple[str, ...]] = {}
+    for helper in helpers.values():
+        if Path(helper).name == "conftest.py":
+            folder = str(Path(helper).parent)
+            conftests[folder] = (*conftests.get(folder, ()), helper)
     fixtures: dict[str, set[str]] = {}
-    for helper, reached in helper_sources.items():
-        folder = str(Path(helper).parent)
+    for folder, found in conftests.items():
         # A review asked a root conftest's imports to reach its whole suite. That is the
         # fan-out this map removes, by the owner's rule that a test merely running code
         # is not aimed at it; the module's own tests still run because they name it.
-        if Path(helper).name == "conftest.py" and folder != test_root(helper):
-            for source in reached:
+        if folder == test_root(next(iter(found))):
+            continue
+        for helper in found:
+            for source in helper_sources[helper]:
+                if source == UNRESOLVED_DYNAMIC_IMPORT:
+                    continue
                 fixtures.setdefault(source, set()).add(folder)
     tests = tuple(sorted(path for path in files if is_test(path)))
     links: dict[str, dict[str, str]] = {}
     direct: dict[str, frozenset[str]] = {}
+    imports: dict[str, frozenset[str]] = {}
+    import_sources: dict[str, frozenset[str]] = {}
     for test in tests:
         facts = files[test]
         link: dict[str, str] = {}
+        statically_imported: set[str] = set()
+        unknown_import = UNRESOLVED_DYNAMIC_IMPORT in facts["imports"]
         for key in facts["paths"]:
             for source in route_paths.get(key, ()):
                 link[source] = "url"
-        for helper in _helpers_used(test, facts["imports"], helpers):
+        for helper in _helpers_used(test, facts["imports"], helper_index):
             for source in helper_sources[helper]:
-                link[source] = "import"
+                if source == UNRESOLVED_DYNAMIC_IMPORT:
+                    unknown_import = True
+                else:
+                    link[source] = "import"
+                    statically_imported.add(source)
+        test_path = Path(test)
+        applicable = tuple(
+            helper
+            for parent in test_path.parents
+            for helper in conftests.get(parent.as_posix(), ())
+        )
+        unknown_import |= any(
+            UNRESOLVED_DYNAMIC_IMPORT in helper_sources[helper] for helper in applicable
+        )
         # The files its own imports resolve to, apart from those its helpers reach.
         direct[test] = frozenset(names[i] for i in facts["imports"] if i in names)
         for target in direct[test]:
             link[target] = "import"
+        statically_imported.update(direct[test])
+        statically_imported.update(
+            source
+            for helper in applicable
+            for source in helper_sources[helper]
+            if source != UNRESOLVED_DYNAMIC_IMPORT
+        )
+        test_imports = set(facts["imports"])
+        if unknown_import:
+            test_imports.add(UNRESOLVED_DYNAMIC_IMPORT)
+        imports[test] = frozenset(test_imports)
+        import_sources[test] = frozenset(statically_imported)
         for source in _named_sources(test, stems):
             link[source] = "named"
         links[test] = link
@@ -544,8 +612,9 @@ def build(files: dict[str, dict[str, Any]], ghosts: Iterable[str] = ()) -> Surfa
         handlers={path: files[path]["handlers"] for path in sources & files.keys()},
         urls={test: frozenset(files[test]["paths"]) for test in tests},
         fixtures={key: frozenset(value) for key, value in fixtures.items()},
-        imports={test: frozenset(files[test]["imports"]) for test in tests},
+        imports=imports,
         direct=direct,
+        import_sources=import_sources,
     )
 
 
@@ -661,6 +730,7 @@ class Change:
     gone: bool = False
     routes: frozenset[str] = frozenset()
     whole: bool = False
+    adds_code: bool = False
 
 
 def _without_docstrings(module: ast.Module) -> ast.Module:
@@ -858,11 +928,11 @@ def change_in(path: str, before: str | None, after: str | None) -> Change:
     if before is None:
         # A new initializer runs before every module of its folder a test imports.
         runs = Path(path).name == "__init__.py"
-        return Change(path, frozenset(), behaves_differently=runs)
+        return Change(path, frozenset(), behaves_differently=runs, adds_code=True)
     old = _units(before)
     new = _units(after) if after is not None else {}
     if old is None or new is None:
-        return Change(path, frozenset(), behaves_differently=True)
+        return Change(path, frozenset(), behaves_differently=True, adds_code=True)
     # A dropped import matters only if the file still uses the name or re-exports it.
     used = {name for unit in new.values() for name in unit.references}
     package = Path(path).name == "__init__.py"
@@ -897,7 +967,13 @@ def change_in(path: str, before: str | None, after: str | None) -> Change:
             key not in old and not unit.names and not unit.function
             for key, unit in new.items()
         )
-        return Change(path, frozenset(), behaves_differently=runs, gone=after is None)
+        return Change(
+            path,
+            frozenset(),
+            behaves_differently=runs,
+            gone=after is None,
+            adds_code=any(key not in old for key in new),
+        )
     added = {new[key].owner or new[key].reached for key in grown}
     names: set[str] = set(added)
     for key in moved:
@@ -971,6 +1047,47 @@ def _show(tree: Path, revision: str, path: str) -> str | None:
     return shown.stdout if shown.returncode == 0 else None
 
 
+def _source_root(path: str) -> str | None:
+    """The package source root containing *path*, or a scripts root."""
+    parts = Path(path).parts
+    if len(parts) >= 3 and parts[:2] == ("packages", "plugins"):
+        return "/".join(parts[:3])
+    if "src" in parts:
+        return "/".join(parts[: parts.index("src") + 1])
+    if parts[0] == "scripts":
+        return "scripts"
+    if parts[:2] == ("cli", "scripts"):
+        return "cli/scripts"
+    if parts[:3] == ("services", "api", "scripts"):
+        return "services/api/scripts"
+    return None
+
+
+def _unknown_importers(current: SurfaceMap, path: str) -> dict[str, str]:
+    """Tests with unresolved imports in the source roots that contain *path*."""
+    if path not in current.sources or (root := _source_root(path)) is None:
+        return {}
+    found: dict[str, str] = {}
+    for test in current.tests:
+        if UNRESOLVED_DYNAMIC_IMPORT not in current.imports[test]:
+            continue
+        owner = Path(test_root(test)).parent
+        roots = {str(owner / "src")}
+        if owner.parts[:2] == ("packages", "plugins"):
+            roots.add(owner.as_posix())
+        if owner.name in {"cli", "api"}:
+            roots.add(str(owner / "scripts"))
+            roots.add("scripts")
+        roots.update(
+            linked_root
+            for linked in current.import_sources[test]
+            if (linked_root := _source_root(linked))
+        )
+        if root in roots:
+            found[test] = "unknown-import"
+    return found
+
+
 def select(current: SurfaceMap, changes: Iterable[Change]) -> dict[str, dict[str, str]]:
     """For each changed source, the tests aimed at it and how each one links."""
     uses = current.uses()
@@ -978,6 +1095,11 @@ def select(current: SurfaceMap, changes: Iterable[Change]) -> dict[str, dict[str
     chosen: dict[str, dict[str, str]] = {}
     for change in changes:
         found: dict[str, str] = {}
+        unknown = (
+            _unknown_importers(current, change.path)
+            if change.behaves_differently or change.adds_code
+            else {}
+        )
         if change.behaves_differently:
             direct = {
                 **_through_routes(current, change),
@@ -997,7 +1119,8 @@ def select(current: SurfaceMap, changes: Iterable[Change]) -> dict[str, dict[str
             }
             if change.gone:
                 found = {**found, **linked(current, change.path)}
-        chosen[change.path] = found
+        # A test named by no import can still reach new code through a computed loader.
+        chosen[change.path] = {**unknown, **found}
     return chosen
 
 
@@ -1105,7 +1228,7 @@ def linked(current: SurfaceMap, path: str) -> dict[str, str]:
 
 
 #: The map of a tree with nothing a test can be aimed at.
-NO_MAP = SurfaceMap(frozenset(), (), {}, {}, {}, {}, {}, {}, {}, {})
+NO_MAP = SurfaceMap(frozenset(), (), {}, {}, {}, {}, {}, {}, {}, {}, {})
 
 
 @dataclass(frozen=True)

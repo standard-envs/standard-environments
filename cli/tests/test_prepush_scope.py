@@ -2259,10 +2259,10 @@ def test_an_unimported_plugin_source_stays_unmapped() -> None:
     none it is unmapped, never handed the plugin's suite."""
     # Split here: a literal name would make this test the file's own named reader.
     name = "never" + "_imported.py"
-    parts = ("packages", "plugins", "alert-triage", "src", "intake", name)
+    parts = ("packages", "plugins", "run-analysis", "src", "scripts", name)
     roots, _, unknown = gate.touched_surfaces(["/".join(parts)])
 
-    assert "packages/plugins/alert-triage/tests" not in roots
+    assert "packages/plugins/run-analysis/tests" not in roots
     assert unknown == ["/".join(parts)]
 
 

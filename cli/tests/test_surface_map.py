@@ -1,5 +1,6 @@
 """The map from code to tests, on shapes taken from real merged diffs."""
 
+import ast
 import subprocess
 from pathlib import Path
 
@@ -56,6 +57,135 @@ def test_added_code_and_comments_change_no_behaviour(
     assert sm.change_in(SOURCE, before, after).behaves_differently is False
 
 
+def test_new_code_is_selected_for_a_test_whose_computed_import_is_unknown() -> None:
+    """A computed loader can reach code a push adds, so the unknown importer is kept."""
+    current = _map(
+        {SOURCE: "def count(): ...\n"},
+        {
+            "services/api/tests/test_a.py": (
+                "import importlib\nimportlib.import_module(resolve_target())\n"
+            ),
+        },
+    )
+    change = sm.change_in(
+        SOURCE, "def count(): ...\n", "def count(): ...\n\ndef added():\n    return 1\n"
+    )
+    assert not change.behaves_differently
+    assert _chosen(current, change) == {"services/api/tests/test_a.py"}
+
+
+def test_a_comment_only_change_selects_no_unknown_importer() -> None:
+    """An edit a test cannot see does not select every computed loader in its root."""
+    current = _map(
+        {SOURCE: "A = 1\n"},
+        {
+            "services/api/tests/test_a.py": (
+                "import importlib\nimportlib.import_module(resolve_target())\n"
+            ),
+        },
+    )
+    change = sm.change_in(SOURCE, "A = 1\n", "# a note\nA = 1\n")
+    assert not change.behaves_differently and not change.adds_code
+    assert _chosen(current, change) == set()
+
+
+def test_two_supports_with_the_same_stem_both_link() -> None:
+    """A nested support.py must not overwrite the root one's imports."""
+    current = _map(
+        {
+            "services/api/src/ge_api/one.py": "def one(): ...\n",
+            "services/api/src/ge_api/two.py": "def two(): ...\n",
+        },
+        {
+            "services/api/tests/support.py": "from ge_api.one import one\n",
+            "services/api/tests/nested/support.py": "from ge_api.two import two\n",
+            "services/api/tests/test_a.py": "import support\n",
+        },
+    )
+    test = "services/api/tests/test_a.py"
+    one = sm.Change("services/api/src/ge_api/one.py", frozenset({"one"}), True)
+    two = sm.Change("services/api/src/ge_api/two.py", frozenset({"two"}), True)
+    assert _chosen(current, one) == {test}
+    assert _chosen(current, two) == {test}
+
+
+def test_a_helper_name_is_looked_up_only_in_the_tests_own_root() -> None:
+    """A support.py in cli/tests must not link an API test that imports support."""
+    current = _map(
+        {"services/api/src/ge_api/one.py": "def one(): ...\n"},
+        {
+            "services/api/tests/support.py": "VALUE = 1\n",
+            "cli/tests/support.py": "from ge_api.one import one\n",
+            "services/api/tests/test_a.py": "import support\n",
+        },
+    )
+    change = sm.Change("services/api/src/ge_api/one.py", frozenset({"one"}), True)
+    assert _chosen(current, change) == set()
+
+
+def test_a_root_conftest_survives_a_nested_conftest_in_the_same_suite() -> None:
+    """A nested conftest must not hide the root one's unresolved loader."""
+    current = _map(
+        {SOURCE: "def count(): ...\n"},
+        {
+            "services/api/tests/conftest.py": (
+                "import importlib\nimportlib.import_module(resolve_target())\n"
+            ),
+            "services/api/tests/nested/conftest.py": "VALUE = 1\n",
+            "services/api/tests/test_a.py": "def test_it(): ...\n",
+        },
+    )
+    assert _chosen(current, _names("count")) == {"services/api/tests/test_a.py"}
+
+
+def test_a_repository_scripts_change_selects_a_loader_only_cli_test() -> None:
+    """A CLI test with only a computed loader can still reach repository scripts."""
+    current = _map(
+        {"scripts/first.py": "VALUE = 1\n"},
+        {
+            "cli/tests/test_a.py": (
+                "import importlib\nimportlib.import_module(resolve_target())\n"
+            ),
+        },
+    )
+    change = sm.change_in("scripts/first.py", "VALUE = 1\n", "VALUE = 2\n")
+    assert _chosen(current, change) == {"cli/tests/test_a.py"}
+
+
+def test_a_scripts_change_selects_its_unknown_importer_test() -> None:
+    """A test importing one scripts file is an unknown importer of another."""
+    current = _map(
+        {
+            "scripts/first.py": "VALUE = 1\n",
+            "scripts/second.py": "OTHER = 2\n",
+            "cli/tests/test_a.py": (
+                "from scripts import second\n"
+                "import importlib\nimportlib.import_module(resolve_target())\n"
+            ),
+        },
+        {},
+    )
+    change = sm.change_in("scripts/first.py", "VALUE = 1\n", "VALUE = 2\n")
+    assert _chosen(current, change) == {"cli/tests/test_a.py"}
+
+
+def test_an_api_scripts_change_selects_its_unknown_importer_test() -> None:
+    """An API test importing one scripts file can reach another through a loader."""
+    current = _map(
+        {
+            "services/api/scripts/first.py": "VALUE = 1\n",
+            "services/api/scripts/second.py": "OTHER = 2\n",
+            "services/api/tests/test_a.py": (
+                "from services.api.scripts import second\n"
+                "import importlib\nimportlib.import_module(resolve_target())\n"
+            ),
+        },
+        {},
+    )
+    change = sm.change_in("services/api/scripts/first.py", "VALUE = 1\n", "VALUE = 2\n")
+    assert _chosen(current, change) == {"services/api/tests/test_a.py"}
+
+
 def test_a_changed_field_names_itself_and_its_class() -> None:
     """A route is matched by the class, since field names repeat across schemas."""
     change = sm.change_in(
@@ -95,6 +225,153 @@ def test_a_new_function_with_a_generic_name_runs_nothing_at_import() -> None:
     """`main` names no code a test is about, but defining it is still only new code."""
     after = "A = 1\n\n\ndef main():\n    return A\n"
     assert not sm.change_in(SOURCE, "A = 1\n", after).behaves_differently
+
+
+def test_literal_dynamic_import_resolves_its_importlib_alias() -> None:
+    """A literal dynamic import remains discoverable when its callable is aliased."""
+    module = ast.parse(
+        "from importlib import import_module as load\n"
+        "load('ge_api.routers.prompt_workspaces')\n"
+    )
+    assert "ge_api.routers.prompt_workspaces" in sm.imported(
+        module, "ge_api.routers.jobs"
+    )
+
+
+def test_literal_find_spec_names_the_module_it_probes() -> None:
+    """find_spec names its target, so the probing test maps to that module."""
+    module = ast.parse(
+        "import importlib.util\n"
+        "importlib.util.find_spec('ge_api.routers.prompt_workspaces')\n"
+    )
+    assert "ge_api.routers.prompt_workspaces" in sm.imported(
+        module, "ge_api.routers.jobs"
+    )
+
+
+def test_unresolved_dynamic_import_is_marked_as_unknown() -> None:
+    """A computed loader target must not disappear from the import graph."""
+    module = ast.parse("import importlib\nimportlib.import_module(resolve_target())\n")
+    assert "<unresolved dynamic import>" in sm.imported(module, "ge_api.routers.jobs")
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "importlib.import_module('.child', package_name)",
+        "importlib.import_module('.child', package=package_name)",
+    ],
+)
+def test_relative_dynamic_import_with_computed_package_is_unknown(call: str) -> None:
+    """A computed package cannot resolve a literal relative dynamic import."""
+    module = ast.parse(f"import importlib\n{call}\n")
+
+    assert sm.UNRESOLVED_DYNAMIC_IMPORT in sm.imported(module, "ge_api.routers.jobs")
+
+
+@pytest.mark.parametrize(
+    ("test_source", "support"),
+    [
+        (
+            "import importlib\nimportlib.import_module(resolve_target())\n",
+            {},
+        ),
+        (
+            "from loader_support import load\n",
+            {
+                "services/api/tests/loader_support.py": (
+                    "import importlib\nimportlib.import_module(resolve_target())\n"
+                )
+            },
+        ),
+        (
+            "def test_it(): ...\n",
+            {
+                "services/api/tests/conftest.py": (
+                    "import importlib\nimportlib.import_module(resolve_target())\n"
+                )
+            },
+        ),
+    ],
+)
+def test_unresolved_dynamic_import_widens_source_selection(
+    test_source: str, support: dict[str, str]
+) -> None:
+    """Unknown loaders in tests and helpers select that test on source changes."""
+    test = "services/api/tests/test_dynamic_loader.py"
+    current = _map({SOURCE: "def count(): ...\n"}, {test: test_source, **support})
+    assert _chosen(current, _names("count")) == {test}
+
+
+def test_unresolved_dynamic_import_stays_in_its_source_roots() -> None:
+    """Unknown loaders widen within their package, not across unrelated suites."""
+    plugin_source = "packages/plugins/demo-plugin/src/demo_plugin/runner.py"
+    plugin_test = "packages/plugins/demo-plugin/tests/test_dynamic_loader.py"
+    current = _map(
+        {SOURCE: "def count(): ...\n", plugin_source: "def run(): ...\n"},
+        {
+            plugin_test: (
+                "import importlib\nimportlib.import_module(resolve_target())\n"
+            )
+        },
+    )
+    api_change = _names("count")
+    plugin_change = sm.Change(
+        plugin_source, frozenset({"run"}), behaves_differently=True
+    )
+    assert _chosen(current, api_change) == set()
+    assert _chosen(current, plugin_change) == {plugin_test}
+
+
+@pytest.mark.parametrize(
+    ("test_import", "support"),
+    [
+        ("from ge_api.settings import StorageSettings\n", {}),
+        (
+            "from settings_support import StorageSettings\n",
+            {
+                "packages/plugins/demo-plugin/tests/settings_support.py": (
+                    "from ge_api.settings import StorageSettings\n"
+                )
+            },
+        ),
+        (
+            "def test_it(): ...\n",
+            {
+                "packages/plugins/demo-plugin/tests/conftest.py": (
+                    "from ge_api.settings import StorageSettings\n"
+                    "import importlib\n"
+                    "importlib.import_module(resolve_target())\n"
+                )
+            },
+        ),
+    ],
+)
+def test_unresolved_import_keeps_imported_roots_when_named(
+    test_import: str, support: dict[str, str]
+) -> None:
+    """Named static and helper imports still scope unresolved loaders."""
+    imported = "services/api/src/ge_api/settings.py"
+    changed = "services/api/src/ge_api/workspaces.py"
+    test = "packages/plugins/demo-plugin/tests/test_settings.py"
+    current = _map(
+        {
+            imported: "class StorageSettings: ...\n",
+            changed: "def route(): ...\n",
+        },
+        {
+            test: (
+                test_import
+                + "import importlib\n"
+                + "importlib.import_module(resolve_target())\n"
+            ),
+            **support,
+        },
+    )
+    change = sm.Change(changed, frozenset({"route"}), behaves_differently=True)
+
+    assert current.links[test][imported] == "named"
+    assert _chosen(current, change) == {test}
 
 
 @pytest.mark.parametrize("text", ["def broken(:\n", None])
@@ -579,8 +856,9 @@ def test_a_module_under_a_plugin_include_folder_is_importable_from_that_folder()
 ):
     """alert-triage includes `src/graph`, which its tests put on `sys.path`, so an
     `import alert_triage.execute.pr_body` links to the file (nothing did before)."""
-    real = "packages/plugins/alert-triage/src/graph/alert_triage/execute/pr_body.py"
-    package = "packages/plugins/alert-triage/src/graph/alert_triage/__init__.py"
+    plugin = "alert-triage"
+    real = f"packages/plugins/{plugin}/src/graph/alert_triage/execute/pr_body.py"
+    package = f"packages/plugins/{plugin}/src/graph/alert_triage/__init__.py"
     assert "alert_triage.execute.pr_body" in sm.dotted_names(real)
     assert "alert_triage" in sm.dotted_names(package)
     assert sm.dotted_names("packages/plugins/run-analysis/src/scripts/ra_check.py") == [

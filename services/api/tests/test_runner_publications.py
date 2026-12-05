@@ -164,6 +164,75 @@ async def test_registry_adoption_requires_the_exact_trusted_receipt(
     handle.query.assert_not_awaited()
 
 
+async def test_modified_recipe_receipt_is_refused_after_the_source_reverts(
+    tmp_path, signing_authority, monkeypatch
+):
+    """A signed changed-recipe image cannot authorize adoption after a source revert."""
+    from ge_core import runner_contract
+
+    files = {
+        "pyproject.toml": '[tool.uv.workspace]\nmembers = ["packages/*"]\n',
+        "packages/ge-core/pyproject.toml": (
+            '[project]\nname="ge-core"\nversion="0.1"\n'
+            '[build-system]\nrequires=["hatchling==1.32.0"]\n'
+            'build-backend="hatchling.build"\n'
+            '[tool.hatch.build.hooks.custom]\npath="hatch_build.py"\n'
+        ),
+        "packages/ge-core/hatch_build.py": "HOOK = 'reviewed'\n",
+        "images/batch-runner/Dockerfile": (
+            "FROM runner-base AS gcpbatch\nRUN echo runner\n"
+            "FROM catalog-base AS catalogsync\nRUN echo catalog\n"
+        ),
+        "scripts/build_batch_runner_image.py": (
+            "from ge_core.runner_code import stage\nstage()\n"
+        ),
+        "packages/ge-core/src/ge_core/__init__.py": "REGISTRY = 'runner'\n",
+        "packages/ge-core/src/ge_core/runner_code.py": (
+            "from .recipe_helper import COMMAND\ndef stage():\n    return COMMAND\n"
+        ),
+        "packages/ge-core/src/ge_core/recipe_helper.py": "COMMAND = 'reviewed'\n",
+    }
+    for name, content in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    monkeypatch.setattr(runner_contract, "repo_root", lambda: tmp_path)
+    monkeypatch.setattr(runner_contract, "harbor_commit_ingredient", lambda: "a" * 40)
+    monkeypatch.setattr(runner_contract, "requirements_ingredient", lambda: "b" * 16)
+    monkeypatch.setattr(runner_contract, "bootstrap_ingredient", lambda: "c" * 16)
+    recipe_source = tmp_path / "scripts/build_batch_runner_image.py"
+    original = recipe_source.read_text(encoding="utf-8")
+    clean_contract = runner_contract.runner_contract_digest()
+    assert clean_contract is not None
+
+    recipe_source.write_text(
+        original + "\nALTERED_IMAGE_BUILD = True\n", encoding="utf-8"
+    )
+    modified_contract = runner_contract.runner_contract_digest()
+    assert modified_contract is not None and modified_contract != clean_contract
+    request = RunnerImageRequest(
+        "gcpbatch",
+        "registry.test/ge/runner",
+        modified_contract,
+        "d" * 40,
+        publication_authority(signing_authority.public_key()),
+    )
+    digest = request.repository + "@sha256:" + "e" * 64
+    receipt = asdict(sign_publication(request, digest, signing_authority))
+    events = await retained_history(receipt)
+    client = receipt_client(lambda _workflow_id: workerless_handle(events))
+    assert await client.trusted_runner_publication(
+        request.provider, request.repository, modified_contract, digest
+    )
+
+    recipe_source.write_text(original, encoding="utf-8")
+    reverted_contract = runner_contract.runner_contract_digest()
+    assert reverted_contract == clean_contract
+    assert not await client.trusted_runner_publication(
+        request.provider, request.repository, reverted_contract, digest
+    )
+
+
 async def test_a_receipt_reads_with_no_worker_on_its_queue(signing_authority):
     """A launch verifies from retained history, so a missing worker cannot hold it."""
     request = RunnerImageRequest(

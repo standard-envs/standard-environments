@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import builtins
+import contextlib
+import importlib
+import importlib.util
 import os
-import subprocess
 import sys
+import types
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID
 
@@ -127,25 +132,72 @@ def test_operator_names_the_agent_and_can_preview() -> None:
     assert (args.agent, args.dry_run, args.limit) == ("antigravity-cli", True, 3)
 
 
-def test_import_applies_litellm_policy_before_litellm_loads() -> None:
-    """Importing the backfill sets LiteLLM's no-dotenv, offline-map policy first."""
-    probe = (
-        "import ge_api.services.harbor_pricing_backfill, os; e = os.environ; "
-        "print(e.get('LITELLM_MODE'), e.get('LITELLM_LOCAL_MODEL_COST_MAP'))"
+def test_live_cost_policy_is_set_before_litellm_is_imported(monkeypatch) -> None:
+    """Backfill import sets offline policy before its lazy LiteLLM import."""
+    live = importlib.import_module("ge_core.live")
+    cost_name = "ge_core.live.cost"
+    old_cost = sys.modules.pop(cost_name, None)
+    had_cost_attr = "cost" in vars(live)
+    old_cost_attr = vars(live).pop("cost", None)
+    policy_names = ("LITELLM_MODE", "LITELLM_LOCAL_MODEL_COST_MAP")
+    old_policy = {name: os.environ.get(name) for name in policy_names}
+    original_import = builtins.__import__
+    attempts = []
+    module_name = "ge_api.services._sta332_harbor_pricing_backfill"
+    source = (
+        Path(__file__).parents[1]
+        / "src"
+        / "ge_api"
+        / "services"
+        / "harbor_pricing_backfill.py"
     )
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if k not in ("LITELLM_MODE", "LITELLM_LOCAL_MODEL_COST_MAP")
-    }
-    out = subprocess.run(
-        [sys.executable, "-c", probe],
-        env=env,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert out.stdout.split() == ["PRODUCTION", "true"]
+
+    def guarded_import(name, globals=None, locals=None, fromlist=(), level=0):
+        """Verify policy before blocking a LiteLLM import."""
+        if name == "litellm":
+            attempts.append(name)
+            assert os.environ.get("LITELLM_MODE") == "PRODUCTION"
+            assert os.environ.get("LITELLM_LOCAL_MODEL_COST_MAP") == "true"
+            raise ImportError("LiteLLM is replaced by this unit test")
+        if name in {
+            "harbor.utils.litellm_pricing",
+            "harbor.agents.installed.antigravity_cli",
+        }:
+            with contextlib.suppress(ImportError):
+                guarded_import("litellm", globals, locals, (), 0)
+            module = types.ModuleType(name)
+            module.__dict__["aggregate_cost_usd"] = None
+            module.__dict__["PRICING_DECORATIONS"] = ()
+            return module
+        return original_import(name, globals, locals, fromlist, level)
+
+    try:
+        for name in policy_names:
+            os.environ.pop(name, None)
+        monkeypatch.setattr(builtins, "__import__", guarded_import)
+        spec = importlib.util.spec_from_file_location(module_name, source)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[module_name] = module
+        spec.loader.exec_module(module)
+        assert os.environ["LITELLM_MODE"] == "PRODUCTION"
+        assert os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] == "true"
+        assert attempts
+    finally:
+        sys.modules.pop(module_name, None)
+        if old_cost is not None:
+            sys.modules[cost_name] = old_cost
+        else:
+            sys.modules.pop(cost_name, None)
+        if had_cost_attr:
+            live.__dict__["cost"] = old_cost_attr
+        else:
+            vars(live).pop("cost", None)
+        for name, value in old_policy.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
 
 
 def test_runner_price_map_rejects_http_errors(monkeypatch: pytest.MonkeyPatch) -> None:
