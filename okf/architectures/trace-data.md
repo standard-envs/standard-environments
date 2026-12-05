@@ -214,13 +214,17 @@ button-styled "Choose trace files" / "Choose trace folder" pickers uploads immed
 through `uploadTraceGroup` (`web/src/data/traces-client.ts`): it strips one shared outer
 wrapper folder when the inner paths begin at a canonical harness root (preserving
 `.system_generated` for Antigravity and delegating full layout checks to `POST /uploads`),
-hashes each file with Web Crypto SHA-256, opens a `kind: "trace_group"` upload session,
-pages `GET /uploads/{id}/targets`, sends each verified target (`signed-put` directly to
-HTTPS storage with `credentials: "omit"` and `x-goog-content-length-range: <size>,<size>`,
-or local `put` to `/uploads/{id}/files/{ordinal}`), calls `POST /uploads/{id}/finalize`,
-and issues best-effort `DELETE /uploads/{id}` on any failure to free the session slot.
-Browser `signed-put` uploads to GCS require a CORS rule on the CAS bucket allowing the
-app origins, `PUT`, and request headers `x-goog-content-length-range` and `content-type`.
+refuses bare root Codex, Antigravity, Cursor, or Harbor files so directory-dependent
+formats are never uploaded as Claude Code, hashes each file sequentially with Web Crypto
+SHA-256, opens a `kind: "trace_group"` upload session, pages `GET /uploads/{id}/targets`,
+refreshes aging `signed-put` targets older than 10 minutes via `start=<ordinal>&limit=1`,
+sends each verified target (`signed-put` directly to HTTPS storage with `credentials: "omit"`
+and `x-goog-content-length-range: <size>,<size>`, or local `put` to
+`/uploads/{id}/files/{ordinal}`), calls `POST /uploads/{id}/finalize`, and issues
+best-effort `DELETE /uploads/{id}` on any failure to free the session slot.
+Browser `signed-put` uploads to GCS are enabled by the CAS bucket CORS rule in
+`infra/control-plane/dev/cas_bucket.tf` (`PUT` from `https://${var.public_web_host}`,
+headers `Content-Type` and `x-goog-content-length-range`, `max_age_seconds = 3600`).
 The drop zone displays the plain privacy notice in a distinct warning tone: "Masking
 catches known secret shapes, not every secret or personal detail." Under each folder, each
 group shows its label, source, lane count, upload time and status chip: grey for
