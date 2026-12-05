@@ -1,7 +1,7 @@
 """#1075: a new workflow run reuses the libraries its workflow imports."""
 
 import sys
-import time
+from types import ModuleType
 
 import pytest
 from temporalio import workflow
@@ -13,6 +13,40 @@ from ge_worker import main as worker_main
 from ge_worker.activities import JobActivities
 from ge_worker.settings import WorkerSettings
 from ge_worker.workflows.housekeeping import HousekeepingWorkflow
+
+_PASSTHROUGH_PACKAGES = (
+    "ge_core",
+    "ge_worker.settings",
+    "pydantic",
+    "pydantic_core",
+    "pydantic_settings",
+    "dotenv",
+    "annotated_types",
+    "typing_inspection",
+    "typing_extensions",
+)
+
+
+def _prepare_sandbox_modules(
+    monkeypatch: pytest.MonkeyPatch, runner: SandboxedWorkflowRunner
+) -> dict[str, ModuleType]:
+    """Prepare one `HousekeepingWorkflow` run and return its sandbox module map."""
+    instances: list = []
+    create_instance = SandboxedWorkflowRunner.create_instance
+
+    def keep(self, details):
+        """Build the instance as usual and keep it for inspection."""
+        instance = create_instance(self, details)
+        instances.append(instance)
+        return instance
+
+    monkeypatch.setattr(SandboxedWorkflowRunner, "create_instance", keep)
+    definition = workflow._Definition.must_from_class(HousekeepingWorkflow)
+
+    runner.prepare_workflow(definition)
+
+    # Temporal's internal sandbox module map, pinned by our temporalio version.
+    return instances[0].importer.new_modules
 
 
 @pytest.mark.parametrize("scope", ["control", "imports", "host"])
@@ -64,42 +98,37 @@ def test_the_score_worker_runs_its_workflow_in_the_shared_sandbox(monkeypatch) -
     assert built[0]["workflow_runner"] is WORKFLOW_RUNNER
 
 
-async def test_a_new_run_costs_a_fraction_of_reimporting_its_libraries() -> None:
-    """Preparing a run (what each new run does on the event loop) skips ge_core."""
-    definition = workflow._Definition.must_from_class(HousekeepingWorkflow)
+async def test_a_new_run_reuses_passed_through_libraries_instead_of_reimporting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Preparing a run reuses `ge_core` and libraries while isolating workflow code."""
+    sandbox_modules = _prepare_sandbox_modules(monkeypatch, WORKFLOW_RUNNER)
+    reimported = {
+        name
+        for name, mod in sandbox_modules.items()
+        if mod is not sys.modules.get(name)
+    }
+    reused = {
+        name for name, mod in sandbox_modules.items() if mod is sys.modules.get(name)
+    }
 
-    def cost(runner: SandboxedWorkflowRunner) -> float:
-        """The fastest of five preparations, after one to warm the process."""
-        runner.prepare_workflow(definition)
-        times = []
-        for _ in range(5):
-            start = time.perf_counter()
-            runner.prepare_workflow(definition)
-            times.append(time.perf_counter() - start)
-        return min(times)
-
-    assert cost(WORKFLOW_RUNNER) < cost(SandboxedWorkflowRunner()) / 3
+    reimported_libs = [
+        name
+        for name in sorted(reimported)
+        if any(
+            name == pkg or name.startswith(f"{pkg}.") for pkg in _PASSTHROUGH_PACKAGES
+        )
+    ]
+    assert "ge_worker.workflows.housekeeping" in reimported
+    assert reimported_libs == []
+    assert any(name == "ge_core" or name.startswith("ge_core.") for name in reused)
 
 
 async def test_a_run_reuses_the_settings_libraries_the_process_imported(
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A new run holds no other copy of pydantic_settings, dotenv or ge_worker.settings
     than the process's; a name not yet imported is absent, as passthrough is lazy."""
-    instances: list = []
-    create_instance = SandboxedWorkflowRunner.create_instance
-
-    def keep(self, details):
-        """Build the instance as usual and keep it for inspection."""
-        instance = create_instance(self, details)
-        instances.append(instance)
-        return instance
-
-    monkeypatch.setattr(SandboxedWorkflowRunner, "create_instance", keep)
-    definition = workflow._Definition.must_from_class(HousekeepingWorkflow)
-
-    WORKFLOW_RUNNER.prepare_workflow(definition)
-
-    sandbox_modules = instances[0].importer.new_modules
+    sandbox_modules = _prepare_sandbox_modules(monkeypatch, WORKFLOW_RUNNER)
     for name in ("pydantic_settings", "dotenv", "ge_worker.settings"):
         assert sandbox_modules.get(name, sys.modules[name]) is sys.modules[name]
