@@ -469,24 +469,16 @@ test('a release poll without stub functions cannot reach the host docker or nft'
   });
 
 test('the release poller holds the swap lock while the standby container starts', {timeout: hookTimeoutMs},
-  /** Verify apply_once still holds the swap lock when the standby up is in progress. */
-  async t => {
+  /** Verify apply_once holds the swap lock during standby up and releases it on return. */
+  t => {
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
-    let releaseProc: ReturnType<typeof spawn> | undefined;
-    const gate = join(zero.directory, 'up-gate-zero-green');
-    t.after(/** Stop the child before the directory goes, so a blocked subshell cannot hold the gate. */ () => {
-      stopTree(releaseProc);
-      unblockFifo(gate);
-    });
     t.after(zero.clean);
     const lockFile = join(zero.directory, 'ge-zero-swap.lock');
-    assert.equal(spawnSync('mkfifo', [gate]).status, 0);
-    releaseProc = spawn('bash', ['-c', 'source "$GE_ZERO_RELEASE_BIN"; apply_once'], {env: zero.spawnEnv(), detached: true});
-    await waitStdoutHook(releaseProc, 'HOOK_UP_zero-green');
-    assert.notEqual(trySwapLock(lockFile), 0, 'release poller must hold shared swap lock while updating standby');
-    stopTree(releaseProc);
-    await new Promise<void>(resolve => releaseProc.on('close', () => resolve()));
-    assert.equal(trySwapLock(lockFile), 0, 'lock must be released when the poller stops');
+    writeFileSync(join(zero.directory, 'probe-swap-lock'), lockFile);
+    const result = zero.call('apply_once');
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(join(zero.directory, 'probe-swap-lock-status'), 'utf8').trim(), '1');
+    assert.equal(trySwapLock(lockFile), 0, 'lock must be released when apply_once returns');
   });
 
 test('start.sh holds the shared swap lock across slot selection through redirect', {timeout: hookTimeoutMs},
