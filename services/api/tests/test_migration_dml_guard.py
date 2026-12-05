@@ -480,6 +480,22 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         '        run("DELETE FROM t")\n',
     ),
     (
+        "dynamic_getattr_alias",
+        "from alembic import op\n"
+        'def upgrade(method_name="execute"):\n'
+        "    run = getattr(op, method_name)\n"
+        '    run("DELETE FROM t")\n',
+    ),
+    (
+        "attr_target_alias",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    class Runner:\n        pass\n"
+        "    runner = Runner()\n"
+        "    runner.run = op.execute\n"
+        '    runner.run("DELETE FROM t")\n',
+    ),
+    (
         "named_container_for_iter",
         "from alembic import op\ndef upgrade():\n"
         "    runners = (op.execute,)\n"
@@ -750,6 +766,15 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         '    runners = {"cleanup": op.execute}\n'
         '    for label in runners:\n        print("DELETE FROM t")\n'
     )
+    attr_target_rebound = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    class Runner:\n        pass\n"
+        "    runner = Runner()\n"
+        "    runner.run = op.execute\n"
+        "    runner.run = print\n"
+        '    runner.run("DELETE FROM t")\n'
+    )
     a_vals = ", ".join(f'"{i}"' for i in range(17))
     b_vals = ", ".join(f'"{i}"' for i in range(16))
     many_loop_selects = (
@@ -771,6 +796,7 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
     assert migration_dml_violations(loop_scalar_reader, "m.py") == []
     assert migration_dml_violations(nested_lambda_shadowed_default, "m.py") == []
     assert migration_dml_violations(dict_value_unused_in_key_iter, "m.py") == []
+    assert migration_dml_violations(attr_target_rebound, "m.py") == []
     assert migration_dml_violations(many_loop_selects, "m.py") == []
     assert strip_sql_non_top_level("SELECT 'it''s'") == "SELECT  "
     assert strip_sql_non_top_level('SELECT "a""b"') == "SELECT  _ident_ "

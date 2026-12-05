@@ -49,7 +49,7 @@ def _stmt_nodes_scoped(
             for gen_idx, gen in enumerate(current.generators):
                 gen_shadows = shadows if gen_idx == 0 else frozenset(comp_shadows)
                 stack.append((gen.iter, gen_shadows, lam_scopes))
-                _collect_target_names(gen.target, comp_shadows)
+                comp_shadows.update(_target_names(gen.target))
                 for cond in gen.ifs:
                     stack.append((cond, frozenset(comp_shadows), lam_scopes))
             body_shadows = frozenset(comp_shadows)
@@ -65,19 +65,13 @@ def _stmt_nodes_scoped(
 
 def _stmt_nodes(node: ast.AST) -> Iterator[ast.AST]:
     """Yield AST nodes owned directly by `node`, stopping at nested definitions."""
-    for child, _, _ in _stmt_nodes_scoped(node):
-        yield child
+    return (child for child, _, _ in _stmt_nodes_scoped(node))
 
 
 def _arg_names(args: ast.arguments) -> set[str]:
     """Return every parameter name declared on a function signature."""
-    all_args = [
-        *args.posonlyargs,
-        *args.args,
-        *args.kwonlyargs,
-        *(s for s in (args.vararg, args.kwarg) if s is not None),
-    ]
-    return {arg.arg for arg in all_args}
+    extra = {s.arg for s in (args.vararg, args.kwarg) if s is not None}
+    return extra | {a.arg for a in (*args.posonlyargs, *args.args, *args.kwonlyargs)}
 
 
 _MUTATING_METHODS = frozenset(
@@ -116,24 +110,20 @@ def _subscript_root_name(node: ast.AST) -> str | None:
     return cur.id if isinstance(cur, ast.Name) else None
 
 
-def _collect_target_names(target: ast.AST, out: set[str]) -> None:
-    """Collect variable names written directly or via subscript by `target`."""
-    if isinstance(target, ast.Name):
-        out.add(target.id)
-    elif isinstance(target, ast.Subscript):
-        if root := _subscript_root_name(target):
-            out.add(root)
-    elif isinstance(target, ast.Starred):
-        _collect_target_names(target.value, out)
-    elif isinstance(target, (ast.Tuple, ast.List)):
-        for elt in target.elts:
-            _collect_target_names(elt, out)
-
-
 def _target_names(target: ast.AST) -> set[str]:
     """Return variable names written directly or via subscript by `target`."""
     names: set[str] = set()
-    _collect_target_names(target, names)
+    stack = [target]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, ast.Name):
+            names.add(cur.id)
+        elif isinstance(cur, ast.Subscript) and (root := _subscript_root_name(cur)):
+            names.add(root)
+        elif isinstance(cur, ast.Starred):
+            stack.append(cur.value)
+        elif isinstance(cur, (ast.Tuple, ast.List)):
+            stack.extend(cur.elts)
     return names
 
 
@@ -187,13 +177,13 @@ def _mutated_names(nodes: list[ast.stmt]) -> set[str]:
             continue
         if isinstance(cur, (ast.Assign, ast.Delete)):
             for target in cur.targets:
-                _collect_target_names(target, mutated)
+                mutated.update(_target_names(target))
         elif isinstance(cur, (ast.AnnAssign, ast.AugAssign, ast.For, ast.AsyncFor)):
-            _collect_target_names(cur.target, mutated)
+            mutated.update(_target_names(cur.target))
         elif isinstance(cur, (ast.With, ast.AsyncWith)):
             for item in cur.items:
                 if item.optional_vars is not None:
-                    _collect_target_names(item.optional_vars, mutated)
+                    mutated.update(_target_names(item.optional_vars))
         elif isinstance(cur, (ast.Import, ast.ImportFrom)):
             mutated.update(_imported_local_names(cur))
         elif isinstance(cur, ast.ExceptHandler) and cur.name:
@@ -221,15 +211,21 @@ def _combine_sink_methods(first: str | None, second: str | None) -> str | None:
     return first if first == second else "execute"
 
 
+def _attr_alias_key(node: ast.Attribute) -> str:
+    """Return scoped alias key for an object attribute target or lookup."""
+    prefix = f"{node.value.id}." if isinstance(node.value, ast.Name) else "."
+    return f"attr:{prefix}{node.attr}"
+
+
 def _exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
     """Return checked DB method name when `node` names, aliases, or getattr's one."""
-    if isinstance(node, ast.Attribute) and node.attr in CHECKED_METHODS:
-        return node.attr
+    if isinstance(node, ast.Attribute):
+        if node.attr in CHECKED_METHODS:
+            return node.attr
+        return aliases.get(_attr_alias_key(node))
     if isinstance(node, ast.Name) and node.id in aliases:
         return aliases[node.id]
-    if isinstance(node, ast.NamedExpr):
-        return _exec_alias_method(node.value, aliases)
-    if isinstance(node, ast.Starred):
+    if isinstance(node, (ast.NamedExpr, ast.Starred, ast.Subscript)):
         return _exec_alias_method(node.value, aliases)
     if isinstance(node, (ast.Tuple, ast.List, ast.Dict)):
         items = node.values if isinstance(node, ast.Dict) else node.elts
@@ -240,8 +236,6 @@ def _exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
                     combined, _exec_alias_method(item, aliases)
                 )
         return combined
-    if isinstance(node, ast.Subscript):
-        return _exec_alias_method(node.value, aliases)
     if isinstance(node, ast.IfExp):
         return _combine_sink_methods(
             _exec_alias_method(node.body, aliases),
@@ -252,11 +246,11 @@ def _exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
         and isinstance(node.func, ast.Name)
         and node.func.id == "getattr"
         and len(node.args) >= 2
-        and isinstance(node.args[1], ast.Constant)
-        and isinstance(node.args[1].value, str)
-        and node.args[1].value in CHECKED_METHODS
     ):
-        return node.args[1].value
+        attr = node.args[1]
+        if isinstance(attr, ast.Constant) and isinstance(attr.value, str):
+            return attr.value if attr.value in CHECKED_METHODS else None
+        return "execute"
     return None
 
 
@@ -264,9 +258,12 @@ _KEY_ALIAS_PREFIX = "keys:"
 
 
 def _clear_alias_name(aliases: dict[str, str], name: str) -> None:
-    """Drop both value and dict-key sink bindings for `name`."""
+    """Drop value, dict-key, and attribute sink bindings for `name`."""
     aliases.pop(name, None)
     aliases.pop(f"{_KEY_ALIAS_PREFIX}{name}", None)
+    prefix = f"attr:{name}."
+    for key in [k for k in aliases if k.startswith(prefix)]:
+        aliases.pop(key, None)
 
 
 def _dict_key_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
@@ -384,7 +381,9 @@ def _assign_targets(
                 aliases, f"{_KEY_ALIAS_PREFIX}{target.id}", key_alias, value is not None
             )
         elif value is not None:
-            if (
+            if isinstance(target, ast.Attribute):
+                _set_name_alias(aliases, _attr_alias_key(target), alias, clear=True)
+            elif (
                 isinstance(target, ast.Subscript)
                 and (root_name := _subscript_root_name(target)) is not None
                 and (key_m := _exec_alias_method(target.slice, src_aliases)) is not None
@@ -460,27 +459,24 @@ def _bind_for_aliases(
     """Propagate DB sink aliases from static iterables or containers to `target`."""
     src = aliases if eval_aliases is None else eval_aliases
     if not isinstance(iter_node, (ast.Tuple, ast.List)):
-        method: str | None = None
+        fn = iter_node.func if isinstance(iter_node, ast.Call) else None
         if (
-            isinstance(iter_node, ast.Call)
-            and isinstance(iter_node.func, ast.Attribute)
-            and not iter_node.args
-            and not iter_node.keywords
-            and iter_node.func.attr in {"keys", "values"}
+            isinstance(fn, ast.Attribute)
+            and isinstance(iter_node, ast.Call)
+            and not (iter_node.args or iter_node.keywords)
+            and fn.attr in {"keys", "values"}
         ):
-            recv = iter_node.func.value
             method = (
-                _dict_key_alias_method(recv, src)
-                if iter_node.func.attr == "keys"
-                else _exec_alias_method(recv, src)
+                _dict_key_alias_method(fn.value, src)
+                if fn.attr == "keys"
+                else _exec_alias_method(fn.value, src)
             )
-        elif isinstance(iter_node, ast.Dict) or (
-            isinstance(iter_node, ast.Name)
-            and f"{_KEY_ALIAS_PREFIX}{iter_node.id}" in src
-        ):
+        elif isinstance(iter_node, ast.Dict):
             method = _dict_key_alias_method(iter_node, src)
         else:
-            method = _exec_alias_method(iter_node, src)
+            method = _dict_key_alias_method(iter_node, src) or _exec_alias_method(
+                iter_node, src
+            )
         if method is not None:
             for name in _target_names(target):
                 _merge_aliases(aliases, {name: method})
