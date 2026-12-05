@@ -1120,6 +1120,8 @@ class Gh:
         if found is None or found[0] not in self._owned():
             raise Refused("NOT_FOUND", f"Could not resolve to a node with the global id of '{thread_id}'")
         repo, number, thread = found
+        # Review (headless, 2026-12-05), not changed: every thread row is `add_thread`'s, which sets `resolved`,
+        # so the key is always there and the undo below cannot write a null into a row that lacked it.
         was = thread["resolved"]
         self._undo.append(lambda: thread.update(resolved=was))
         thread["resolved"] = True

@@ -66,14 +66,18 @@ def _pull(want: dict[str, Any], *, head: str, title: str, body: str) -> dict[str
 
 
 def test_the_oracles_log_filter_quotes_a_name_that_holds_filter_syntax() -> None:
-    """A log name is one literal in the filter, however it is spelled: escaping keeps a quote in it from ending the
-    value, and the fake's own reader gets the whole name back; a recorded name's filter is unchanged."""
+    """A log name is one literal in the filter, however it is spelled: escaping keeps a quote or a backslash from
+    ending or splitting the value, and the fake's own reader gets that one name back; a recorded name is unchanged."""
     entries, start = world_module("logging_filter"), datetime(2026, 12, 5, tzinfo=UTC)
-    name = 'projects/p/logs/stdout" OR severity=ERROR'
-    test = entries.compiled(solve._log_filter(f"log : {name}\n", start))
-
-    assert test({"logName": name})
-    assert not test({"logName": "projects/p/logs/other", "severity": "ERROR"})
+    quoted, slashed = 'projects/p/logs/std"out', "projects/p/logs/back\\slash"
+    for name, literal in (
+        (quoted, 'logName:"projects/p/logs/std\\"out"'),
+        (slashed, 'logName:"projects/p/logs/back\\\\slash"'),
+    ):
+        filter_text = solve._log_filter(f"log : {name}\n", start)
+        assert filter_text == literal
+        assert entries.compiled(filter_text)({"logName": name})
+    assert not entries.compiled(solve._log_filter(f"log : {quoted}\n", start))({"logName": "projects/p/logs/stdout"})
     assert solve._log_filter("log : projects/p/logs/stdout\n", start) == 'logName:"projects/p/logs/stdout"'
 
 
