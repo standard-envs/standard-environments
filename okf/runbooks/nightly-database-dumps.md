@@ -280,10 +280,12 @@ terraform -chdir=infra/cloud-sql-backups test
 Only Dave plans and applies the reviewed configuration, after supplying all
 variables and the independent GCS state backend. There are no live IAM
 commands or cloud setup in the export script. After the bucket and grants
-are independently verified, the operator runs one export pass:
+are independently verified, the operator submits one export pass:
 
 ```sh
-infra/db-dumps/cloud-sql-export.sh   <source-project-id> <backup-project-id> <backup-bucket>   <export-account-email> <backup-reader-account-email>
+infra/db-dumps/cloud-sql-export.sh submit \
+  <source-project-id> <backup-project-id> <backup-bucket> \
+  <export-account-email> <backup-reader-account-email>
 ```
 
 Use separate, already-authenticated gcloud accounts in a configuration
@@ -293,21 +295,36 @@ the selected backup project's number, and refuses an unverified or nonprivate
 bucket. It submits nonparallel native SQL exports of `ge-dev-pg/ge` and
 `ge-litellm-poc-pg/litellm` directly to the independent bucket, named by
 instance/database and a UTC timestamp plus unique ID. There is no same-project
-staging bucket, overwrite, deletion or new lock. An operation failure stops
-the run; an earlier successful export stays in place. On interruption, the
-Cloud SQL operation may continue: use the logged operation ID to establish
-its outcome before starting a new pass.
+staging bucket, overwrite, deletion or new lock. Submission prints the
+run ID and both operation IDs and exits; it does not wait or report a
+successful backup. A failed second submission leaves the first operation
+and any resulting object in place. Record the IDs before leaving; if
+interrupted, the operation may continue.
 
-Each submitted operation must finish successfully before the backup-reader
-account checks the resulting object's generation, nonzero size and CRC32C
-metadata. These are not a downloaded-byte checksum or a restore proof. A
-successful run prints the object URIs, operation IDs, generations, lengths
+After the operator has confirmed completion (for example from a Cloud SQL
+completion notification or the operation console), run the verification
+checkpoint once, using the same destination and logged IDs:
+
+```sh
+infra/db-dumps/cloud-sql-export.sh verify \
+  <source-project-id> <backup-project-id> <backup-bucket> \
+  <export-account-email> <backup-reader-account-email> \
+  <run-id> <ge-operation-id> <gateway-operation-id>
+```
+
+Verification describes each operation once and requires DONE with no
+errors, the exact source instance/database, SQL export type and destination
+URI. A pending, failed or mismatched operation fails the check; there is
+no wait loop or retry timer. Only an operation that matches is followed
+by a backup-reader check of its object's generation, nonzero size and
+CRC32C metadata. These are not a downloaded-byte checksum or a restore proof.
+Together the commands print object URIs, operation IDs, generations, lengths
 and checksums, never database contents. Record those values in the recovery
 logbook. An isolated import of each dump, schema/row checks and the gateway's
 decryption checks from the [clone drill](cloud-sql-clone-drill.md) are required
 before counting the new path as recoverable. Treat the dump contents as sensitive;
-storage encryption at rest does not replace restricted IAM or independent key recovery. The exports contain the two
-application databases, not other instance databases, IAM users, credential
+storage encryption at rest does not replace restricted IAM or independent key recovery.
+The exports contain the two application databases, not other instance databases, IAM users, credential
 and key versions, or the continuous PITR logs.
 
 Dave chooses the export cadence, retention/storage costs and workload
