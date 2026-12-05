@@ -8,7 +8,6 @@ import {
   datasetFilterParams,
   fetchAllDatasetLeaderboard,
   fetchBenchmarkTaskNames,
-  fetchBenchmarkTaskCounts,
   fetchCorpusTaskPage,
   fetchOwnTaskPage,
   fetchPublicationTaskPage,
@@ -2186,29 +2185,31 @@ it("reads a publication's tasks in its corpus order", async () => {
 });
 
 
-describe("fetchBenchmarkTaskCounts", () => {
-  it("posts the page's ids and maps the facts", /** One page read, one body, no per-task requests. */ async () => {
-    const datasetId = "11111111-1111-4111-8111-111111111111";
-    const taskId = "22222222-2222-4222-8222-222222222222";
-    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify([{
-        task_id: taskId, run_count: 3, graded_trial_count: 5,
-        run_readiness: { runnable: false, admission: "blocked", reason: "image" },
-        source_benchmark: "org/bench", fork_origin: null,
-      }]), { status: 200 }),
-    );
-
-    const facts = await fetchBenchmarkTaskCounts(datasetId, [taskId]);
-
-    expect(fetch).toHaveBeenCalledWith(
-      expect.stringContaining(`/datasets/${datasetId}/tasks/counts`),
-      expect.objectContaining({ method: "POST", body: JSON.stringify({ task_ids: [taskId] }) }),
-    );
-    expect(facts).toEqual([{
-      taskId, runCount: 3, gradedTrialCount: 5,
-      runReadiness: { runnable: false, admission: "blocked", reason: "image" },
-      sourceBenchmark: "org/bench", forkOrigin: null,
-    }]);
-    fetch.mockRestore();
+describe("canonical member page facts", () => {
+  it("opts in on the exact filtered GET and maps its nested member counts", /** Rows and viewer counts share one authorized page response. */ async () => {
+    const fetch = vi.fn().mockResolvedValue(json(taskPageWire(480, [taskWire({
+      member_counts: { run_count: 3, graded_trial_count: 5 },
+      run_readiness: { runnable: false, admission: "blocked", reason: "image" },
+      source_benchmark: "org/bench", fork_origin: { version: 1, latest_version: 4, can_update: false },
+    })], 50, 100)));
+    vi.stubGlobal("fetch", fetch);
+    const page = await fetchCorpusTaskPage({ datasetId: "dataset", includeMemberCounts: true,
+      q: "ledger", domain: "finance", category: "Research", limit: 50, offset: 100 });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const [url, options] = fetch.mock.calls[0];
+    expect(options).toEqual({ method: "GET", signal: undefined });
+    expect(new URL(url, "http://localhost").searchParams).toEqual(new URLSearchParams({
+      provenance: "benchmark_reference", limit: "50", offset: "100", q: "ledger", domain: "finance",
+      category: "Research", dataset_id: "dataset", include_member_counts: "true",
+    }));
+    expect(page.items[0]).toMatchObject({ memberCounts: { runCount: 3, gradedTrialCount: 5 },
+      sourceBenchmark: "org/bench", forkOrigin: { version: 1, latestVersion: 4, canUpdate: false } });
+  });
+  it("leaves counts off ordinary dataset and derived reads", /** Launchers and corpus walks keep their existing GET cost. */ async () => {
+    const fetch = vi.fn().mockImplementation(() => Promise.resolve(json(taskPageWire(1))));
+    vi.stubGlobal("fetch", fetch);
+    await fetchCorpusTaskPage({ datasetId: "dataset" });
+    await fetchCorpusTaskPage();
+    expect(fetch.mock.calls.every(([url]) => !String(url).includes("include_member_counts"))).toBe(true);
   });
 });

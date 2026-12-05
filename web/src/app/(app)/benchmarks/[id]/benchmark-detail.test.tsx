@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CorpusQuery, CorpusTaskPage } from "@/data/dataset-client";
 import { formatViewerTimestamp } from "@/lib/utils";
 import * as datasetApi from "@/data/dataset-client";
-import { qualifiedTaskName } from "@/data/dataset-client";
 import * as modelGroupsApi from "@/data/leaderboard-model-groups";
 import * as personNamesApi from "@/data/person-names-client";
 import * as runGroupsApi from "@/data/run-groups-client";
@@ -134,13 +133,7 @@ beforeEach(() => {
         ? APEX_SECTORS
         : { items: [], total: 480, derived: false, truncated: false },
   );
-  // Membership feeds the Tasks view's per-task run counts, so every scoped
-  // render asks for it. Stubbed here so no test reaches the network for it;
-  // the blocks that care about its content override this.
-  // The batched page-counts route is newer than this fixture API; the page falls back to the names walk.
-  vi.spyOn(datasetApi, "fetchBenchmarkTaskCounts").mockRejectedValue(
-    new Error("counts route unavailable"),
-  );
+  // The derived corpus still reads its membership counts through the names walk.
   vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
     ids: new Set<string>(),
     names: new Set<string>(),
@@ -1169,16 +1162,10 @@ describe("BenchmarkDetail", () => {
   it("shows individual graded runs with zero grades, metadata, and exact links", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
-      items: [{ ...task(1), name: "world131-ib-05" }],
+      items: [{ ...task(1), name: "world131-ib-05", memberCounts: { runCount: 2, gradedTrialCount: 2 } }],
       total: 1,
       limit: 50,
       offset: 0,
-    });
-    vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
-      ids: new Set<string>(),
-      names: new Set(["apex-agents/world131-ib-05"]),
-      runCounts: new Map([["apex-agents/world131-ib-05", 2]]), gradedTrialCounts: new Map([["apex-agents/world131-ib-05", 2]]),
-      truncated: false,
     });
     vi.spyOn(runsApi, "fetchTaskRunBatch").mockImplementation(async (taskIds) =>
       new Map(taskIds.map((taskId) => [taskId, {
@@ -1265,11 +1252,8 @@ describe("BenchmarkDetail", () => {
   it("reads an opened task family from Zero without a batch read", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     const visible = task(1);
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [visible], total: 1, limit: 50, offset: 0 });
-    vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
-      ids: new Set<string>(), names: new Set([qualifiedTaskName(visible)]),
-      runCounts: new Map([[qualifiedTaskName(visible), 1]]), gradedTrialCounts: new Map([[qualifiedTaskName(visible), 1]]),
-      truncated: false,
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [{ ...visible, memberCounts: { runCount: 1, gradedTrialCount: 1 } }], total: 1, limit: 50, offset: 0,
     });
     const batch = vi.spyOn(runsApi, "fetchTaskRunBatch");
     vi.mocked(useZeroRunsByFamily).mockImplementation((family) => family === `apex-agents/${visible.name}` ? [{
@@ -1301,13 +1285,7 @@ describe("BenchmarkDetail", () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     const tasks = [task(1), task(2)];
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
-      items: tasks, total: 2, limit: 50, offset: 0,
-    });
-    vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
-      ids: new Set<string>(),
-      names: new Set(tasks.map(qualifiedTaskName)),
-      runCounts: new Map(tasks.map((item) => [qualifiedTaskName(item), 1])), gradedTrialCounts: new Map(tasks.map((item) => [qualifiedTaskName(item), 1])),
-      truncated: false,
+      items: tasks.map((item) => ({ ...item, memberCounts: { runCount: 1, gradedTrialCount: 1 } })), total: 2, limit: 50, offset: 0,
     });
     const pages = new Map(tasks.map((item) => [
       item.id,
@@ -1353,49 +1331,37 @@ describe("BenchmarkDetail", () => {
     await waitFor(() => expect(within(screen.getAllByRole("table", { name: "Graded runs" })[0]).getAllByRole("row")).toHaveLength(3));
   });
 
-  /** Batch expansion follows trial counts and checks missing counts only for truncated membership. */
-  it.each([false, true])("batches visible trial counts independently of job counts (truncated %s)", async (truncated) => {
+  it("batches visible counted-page trial counts independently of job counts", async () => {
     const tasks = [task(1), task(2), task(3)];
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
-      items: tasks, total: 3, limit: 50, offset: 0,
+      items: tasks.map((item, index) => ({ ...item, memberCounts: {
+        runCount: index === 0 ? 0 : 7, gradedTrialCount: index === 0 ? 5 : 0,
+      } })), total: 3, limit: 50, offset: 0,
     });
-    vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
-      ids: new Set<string>(), names: new Set(tasks.map(qualifiedTaskName)),
-      runCounts: new Map(tasks.map((item, index) => [qualifiedTaskName(item), index === 0 ? 0 : 7])),
-      gradedTrialCounts: new Map([[qualifiedTaskName(tasks[0]), 5], [qualifiedTaskName(tasks[1]), 0]]),
-      truncated,
-    });
-    const expected = truncated ? [tasks[0], tasks[2]] : [tasks[0]];
-    const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map(expected.map((item) => [
-      item.id, { items: [run({ taskId: item.id })], ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0 },
-    ])));
+    const names = vi.spyOn(datasetApi, "fetchBenchmarkTaskNames");
+    const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map([[tasks[0].id, {
+      items: [run({ taskId: tasks[0].id })], ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0,
+    }]]));
     const user = userEvent.setup();
     renderDetail(APEX_AGENTS_ID);
     expect(await screen.findByRole("button", { name: "5 graded trials" })).toBeInTheDocument();
-    expect(await screen.findByLabelText("0 graded trials")).toBeInTheDocument();
+    expect(screen.getAllByLabelText("0 graded trials")).toHaveLength(2);
     await user.click(screen.getByRole("button", { name: "Show all graded runs" }));
     await waitFor(() => expect(batch).toHaveBeenCalledTimes(1));
-    const [opened, limit, , offset] = batch.mock.calls[0] ?? [];
-    expect([...(opened ?? [])].sort()).toEqual(expected.map((item) => item.id).sort());
-    expect(limit).toBe(20);
-    expect(offset).toBe(0);
-    expect(screen.getAllByRole("table", { name: "Graded runs" })).toHaveLength(expected.length);
+    expect(batch).toHaveBeenCalledWith([tasks[0].id], 20, expect.anything(), 0);
+    expect(screen.getAllByRole("table", { name: "Graded runs" })).toHaveLength(1);
     expect(screen.getByRole("columnheader", { name: "Graded trials" })).toBeInTheDocument();
+    expect(names).not.toHaveBeenCalled();
   });
 
-  it("checks visible tasks omitted from a truncated run-count walk", async () => {
+  it("reads graded counts on a late canonical page without a membership walk", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     const visibleTask = task(2001);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
-      items: [visibleTask], total: 2001, limit: 50, offset: 2000,
+      items: [{ ...visibleTask, memberCounts: { runCount: 1, gradedTrialCount: 1 } }], total: 2001, limit: 50, offset: 2000,
     });
-    vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
-      ids: new Set<string>(),
-      names: new Set<string>(),
-      runCounts: new Map<string, number>(), gradedTrialCounts: new Map<string, number>(),
-      truncated: true,
-    });
+    const names = vi.spyOn(datasetApi, "fetchBenchmarkTaskNames");
     const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map([[
       visibleTask.id,
       {
@@ -1412,6 +1378,7 @@ describe("BenchmarkDetail", () => {
 
     expect(await screen.findByRole("table", { name: "Graded runs" })).toBeInTheDocument();
     expect(batch).toHaveBeenCalledWith([visibleTask.id], 20, expect.anything(), 0);
+    expect(names).not.toHaveBeenCalled();
   });
 
   it("keeps an expanded row in the batch when it loses its grade count", async () => {
@@ -1419,14 +1386,8 @@ describe("BenchmarkDetail", () => {
     const visibleTask = task(1);
     let count = 1;
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
-      items: [visibleTask], total: 1, limit: 50, offset: 0,
-    });
-    vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockImplementation(async () => ({
-      ids: new Set<string>(),
-      names: new Set([qualifiedTaskName(visibleTask)]),
-      runCounts: new Map([[qualifiedTaskName(visibleTask), count]]), gradedTrialCounts: new Map([[qualifiedTaskName(visibleTask), count]]),
-      truncated: false,
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(async () => ({
+      items: [{ ...visibleTask, memberCounts: { runCount: count, gradedTrialCount: count } }], total: 1, limit: 50, offset: 0,
     }));
     const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockImplementation(async () => new Map([[
       visibleTask.id,
@@ -1458,13 +1419,7 @@ describe("BenchmarkDetail", () => {
     const visibleTask = task(1);
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
-      items: [visibleTask], total: 1, limit: 50, offset: 0,
-    });
-    vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
-      ids: new Set<string>(),
-      names: new Set([qualifiedTaskName(visibleTask)]),
-      runCounts: new Map([[qualifiedTaskName(visibleTask), 1]]), gradedTrialCounts: new Map([[qualifiedTaskName(visibleTask), 1]]),
-      truncated: false,
+      items: [{ ...visibleTask, memberCounts: { runCount: 1, gradedTrialCount: 1 } }], total: 1, limit: 50, offset: 0,
     });
     vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(undefined);
     const individual = vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({
@@ -1481,10 +1436,8 @@ describe("BenchmarkDetail", () => {
 
   it("shows configured metadata when strict comparability is unresolved", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(corpusPage(0, 1));
-    vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
-      ids: new Set<string>(), names: new Set([qualifiedTaskName(task(1))]),
-      runCounts: new Map([[qualifiedTaskName(task(1)), 2]]), gradedTrialCounts: new Map([[qualifiedTaskName(task(1)), 2]]), truncated: false,
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      ...corpusPage(0, 1), items: [{ ...task(1), memberCounts: { runCount: 2, gradedTrialCount: 2 } }],
     });
     vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map([[task(1).id, {
       items: [
@@ -1537,15 +1490,14 @@ describe("BenchmarkDetail", () => {
     expect(within(table).getByText("xhigh + high")).toBeInTheDocument();
   });
 
-  it("refreshes zero grade counts and open results on the viewer's run changes without refreshing static queries", async () => {
+  it("refreshes counted REST rows and open results on the viewer's run changes without refreshing static queries", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const grades: Run[] = [];
     const detail = vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
-    const corpus = vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(corpusPage(0, 1));
-    const membership = vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockImplementation(async () => ({
-      ids: new Set<string>(), names: new Set([qualifiedTaskName(task(1))]),
-      runCounts: new Map([[qualifiedTaskName(task(1)), grades.length]]), gradedTrialCounts: new Map([[qualifiedTaskName(task(1)), grades.length]]), truncated: false,
+    const corpus = vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(async () => ({
+      ...corpusPage(0, 1), items: [{ ...task(1), memberCounts: { runCount: grades.length, gradedTrialCount: grades.length } }],
     }));
+    const membership = vi.spyOn(datasetApi, "fetchBenchmarkTaskNames");
     const results = vi.spyOn(runsApi, "fetchTaskRunBatch").mockImplementation(async () => new Map([[task(1).id, {
       items: [...grades], ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0,
     }]]));
@@ -1567,7 +1519,8 @@ describe("BenchmarkDetail", () => {
     expect(within(screen.getByRole("table", { name: "Graded runs" })).getAllByRole("row")).toHaveLength(3);
     expect(results).toHaveBeenCalledTimes(2);
     expect(detail).toHaveBeenCalledTimes(1);
-    expect(corpus).toHaveBeenCalledTimes(1);
+    expect(corpus).toHaveBeenCalledTimes(3);
+    expect(membership).not.toHaveBeenCalled();
     expect(datasetApi.fetchBenchmarkTaxonomyFacets).toHaveBeenCalledTimes(2);
 
     mounted.unmount();
@@ -1580,11 +1533,7 @@ describe("BenchmarkDetail", () => {
   it("retains loaded graded runs when the next page is empty", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
-      items: [task(1)], total: 1, limit: 50, offset: 0,
-    });
-    vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
-      ids: new Set<string>(), names: new Set([qualifiedTaskName(task(1))]),
-      runCounts: new Map([[qualifiedTaskName(task(1)), 21]]), gradedTrialCounts: new Map([[qualifiedTaskName(task(1)), 21]]), truncated: false,
+      items: [{ ...task(1), memberCounts: { runCount: 21, gradedTrialCount: 21 } }], total: 1, limit: 50, offset: 0,
     });
     const load = vi.spyOn(runsApi, "fetchTaskRunBatch").mockImplementation(async (taskIds, _limit, _signal, offset = 0) =>
       new Map(taskIds.map((taskId) => [taskId, {
@@ -2484,8 +2433,7 @@ describe("BenchmarkDetail runs tab", () => {
       ],
       total: 3, next: null,
     });
-    const countsSpy = vi.spyOn(datasetApi, "fetchBenchmarkTaskCounts");
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });
+    const fallback = vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });
 
     renderDetail(APEX_AGENTS_ID);
 
@@ -2494,82 +2442,66 @@ describe("BenchmarkDetail runs tab", () => {
     expect(screen.getByRole("button", { name: "1 graded trial" })).toBeInTheDocument();
     expect(await screen.findByText(/image unavailable/)).toBeInTheDocument();
     expect(screen.queryByRole("checkbox", { name: `Select ${first.title}` })).not.toBeChecked();
-    expect(countsSpy).not.toHaveBeenCalled();
+    expect(fallback).not.toHaveBeenCalled();
   });
 
-  it("falls back to batched counts when stored Zero readiness is absent", /** A replica row with stored counts but missing `runReadiness` still fetches `/tasks/counts`. */ async () => {
+  it("uses the counted GET when stored Zero readiness is absent", async () => {
     const first = task(1);
     vi.mocked(useZeroCanonicalMemberPage).mockReturnValue({
       items: [canonicalMemberRow(first, 0, { signedInRunCount: 1, signedInGradedTrialCount: 2, runReadiness: undefined })],
       total: 1, next: null,
     });
-    const countsSpy = vi.spyOn(datasetApi, "fetchBenchmarkTaskCounts").mockResolvedValue([{
-      taskId: first.id, runCount: 3, gradedTrialCount: 5,
-      runReadiness: { runnable: false, admission: "blocked", reason: "image unavailable" },
-      sourceBenchmark: null, forkOrigin: null,
-    }]);
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });
+    const fallback = vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [{ ...first, memberCounts: { runCount: 3, gradedTrialCount: 5 },
+        runReadiness: { runnable: false, admission: "blocked", reason: "image unavailable" } }],
+      total: 1, limit: 50, offset: 0,
+    });
 
     renderDetail(APEX_AGENTS_ID);
 
     expect(await screen.findByRole("button", { name: "5 graded trials" })).toBeInTheDocument();
     expect(await screen.findByText(/image unavailable/)).toBeInTheDocument();
     expect(screen.queryByRole("checkbox", { name: `Select ${first.title}` })).not.toBeChecked();
-    expect(countsSpy).toHaveBeenCalledTimes(1);
+    expect(fallback).toHaveBeenCalledTimes(1);
+    expect(fallback).toHaveBeenCalledWith(expect.objectContaining({ datasetId: APEX_AGENTS_ID, includeMemberCounts: true }), expect.anything());
   });
 
-  it("falls back to batched counts when stored Zero counts are absent", /** A replica row with `runReadiness` present but missing stored counts still fetches `/tasks/counts`. */ async () => {
+  it("uses exact counted GET when stored Zero counts are absent", async () => {
     const first = task(1);
     vi.mocked(useZeroCanonicalMemberPage).mockReturnValue({
       items: [canonicalMemberRow(first, 0, { signedInRunCount: undefined, signedInGradedTrialCount: undefined })],
       total: 1, next: null,
     });
-    const countsSpy = vi.spyOn(datasetApi, "fetchBenchmarkTaskCounts").mockResolvedValue([{
-      taskId: first.id, runCount: 3, gradedTrialCount: 5,
-      runReadiness: { runnable: true, admission: "accepted", reason: null },
-      sourceBenchmark: null, forkOrigin: null,
-    }]);
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });
+    const fallback = vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [{ ...first, memberCounts: { runCount: 3, gradedTrialCount: 5 } }], total: 1, limit: 50, offset: 0,
+    });
 
     renderDetail(APEX_AGENTS_ID);
 
     expect(await screen.findByRole("button", { name: "5 graded trials" })).toBeInTheDocument();
-    expect(countsSpy).toHaveBeenCalledTimes(1);
+    expect(fallback).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps `/tasks/counts` when a canonical replica page includes a fork", /** A fork member still reads `forkOrigin` and `sourceBenchmark` from `/tasks/counts`. */ async () => {
+  it("renders a complete stored fork's origin and counts without a REST page read", async () => {
     const fork = task(1);
     vi.mocked(useZeroCanonicalMemberPage).mockReturnValue({
-      items: [canonicalMemberRow(fork, 0, { forkedFromDigest: "sha256:" + "f".repeat(64) })],
+      items: [{ ...canonicalMemberRow(fork, 0, { forkedFromDigest: "sha256:" + "f".repeat(64), signedInRunCount: 1, signedInGradedTrialCount: 2 }),
+        forkFacts: { ready: true, sourceBenchmark: "org/published", viewerOrigins: [{ viewerId: identityStore.PRESETS.contributor.userId,
+          origin: { version: 1, latest_version: 3, can_update: true } }] } }],
       total: 1, next: null,
     });
-    const countsSpy = vi.spyOn(datasetApi, "fetchBenchmarkTaskCounts").mockResolvedValue([{
-      taskId: fork.id, runCount: 1, gradedTrialCount: 2,
-      runReadiness: { runnable: true, admission: "accepted", reason: null },
-      sourceBenchmark: null, forkOrigin: { version: 1, latestVersion: 3, canUpdate: true },
-    }]);
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });
+    const fallback = vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });
 
     renderDetail(APEX_AGENTS_ID);
 
     expect(await screen.findByRole("button", { name: "2 graded trials" })).toBeInTheDocument();
     expect(await screen.findByText(/behind origin v1/)).toBeInTheDocument();
-    expect(countsSpy).toHaveBeenCalledTimes(1);
+    expect(fallback).not.toHaveBeenCalled();
   });
 
-  /**
-   * The membership walk survives the tab it was written for: it scopes the
-   * per-task run counts on the Tasks view. A failed walk is reported there
-   * rather than silently drawing every count as a dash.
-   */
-  it("reports a failed membership walk on the task list", async () => {
+  it("reports a failed counted GET on the task list", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
-      corpusPage(0, 1),
-    );
-    vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockRejectedValue(
-      new Error("membership unavailable"),
-    );
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockRejectedValue(new Error("membership unavailable"));
 
     renderDetail(APEX_AGENTS_ID);
 
