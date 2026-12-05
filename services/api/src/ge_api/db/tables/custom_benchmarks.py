@@ -227,6 +227,12 @@ class CustomBenchmarkTaskMember(Base):
         sa.CheckConstraint("public_graded_trial_count >= 0", name="pub_trials_nonneg"),
         sa.Index("ix_custom_benchmark_task_members_task", "task_id"),
         sa.Index("ix_custom_benchmark_task_members_family", "org", "name"),
+        sa.Index(
+            "ix_custom_benchmark_task_members_pending_readiness",
+            "org",
+            "name",
+            postgresql_where=sa.text("run_readiness IS NULL"),
+        ),
     )
 
     # No foreign key on custom_benchmarks: trigger writes avoid FOR KEY SHARE locks on

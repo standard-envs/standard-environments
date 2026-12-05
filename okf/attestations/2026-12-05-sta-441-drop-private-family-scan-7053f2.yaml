@@ -1,0 +1,35 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-441-drop-private-family-scan"
+  at: "2026-12-05T19:51:26.434472Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through zero-display-sync.md and custom-benchmarks.md dependencies only. Searched each note for _private_family, refresh_all_canonical_task_counts, pending_readiness, canonical_task_counts and canonical_task_viewer_counts: zero matches. Other passages were not read."
+  details: "STA-441 PR 1 removes the startup _private_family scan and orphan viewer-count sweep from refresh_all_canonical_task_counts and adds concurrent partial indexes on run_readiness IS NULL for both member tables."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9/sta-441-drop-private-family-scan"
+  at: "2026-12-05T19:51:26.434472Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through zero-display-sync.md and custom-benchmarks.md dependencies only. Searched each note for _private_family, refresh_all_canonical_task_counts, pending_readiness, canonical_task_counts and canonical_task_viewer_counts: zero matches. Other passages were not read."
+  details: "STA-441 PR 1 removes the startup _private_family scan and orphan viewer-count sweep from refresh_all_canonical_task_counts and adds concurrent partial indexes on run_readiness IS NULL for both member tables."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent9/sta-441-drop-private-family-scan"
+  at: "2026-12-05T19:51:26.434472Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through zero-display-sync.md and custom-benchmarks.md dependencies only. Searched each note for _private_family, refresh_all_canonical_task_counts, pending_readiness, canonical_task_counts and canonical_task_viewer_counts: zero matches. Other passages were not read."
+  details: "STA-441 PR 1 removes the startup _private_family scan and orphan viewer-count sweep from refresh_all_canonical_task_counts and adds concurrent partial indexes on run_readiness IS NULL for both member tables."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agent9/sta-441-drop-private-family-scan"
+  at: "2026-12-05T19:51:26.434472Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through zero-display-sync.md and custom-benchmarks.md dependencies only. Searched each note for _private_family, refresh_all_canonical_task_counts, pending_readiness, canonical_task_counts and canonical_task_viewer_counts: zero matches. Other passages were not read."
+  details: "STA-441 PR 1 removes the startup _private_family scan and orphan viewer-count sweep from refresh_all_canonical_task_counts and adds concurrent partial indexes on run_readiness IS NULL for both member tables."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "agent9/sta-441-drop-private-family-scan"
+  at: "2026-12-05T19:51:26.434472Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through zero-display-sync.md and custom-benchmarks.md dependencies only. Searched each note for _private_family, refresh_all_canonical_task_counts, pending_readiness, canonical_task_counts and canonical_task_viewer_counts: zero matches. Other passages were not read."
+  details: "STA-441 PR 1 removes the startup _private_family scan and orphan viewer-count sweep from refresh_all_canonical_task_counts and adds concurrent partial indexes on run_readiness IS NULL for both member tables."

@@ -931,55 +931,11 @@ async def refresh_user_canonical_task_counts(
     )
 
 
-def _private_family(model: MemberModel) -> sa.ColumnElement[bool]:
-    """Whether the family of a *model* row has a private run, an owner-only trial, a
-    share or a live private or shared benchmark: startup recounts those each time."""
-    family_task_match = sa.or_(
-        sa.and_(Task.org == model.org, Task.name == model.name),
-        sa.exists().where(
-            TaskRunReturn.fork_task_id == Task.task_id,
-            TaskRunReturn.parent_org == model.org,
-            TaskRunReturn.parent_name == model.name,
-        ),
-    )
-    return sa.or_(
-        sa.exists().where(
-            Task.task_id == JobSubmission.task_id,
-            family_task_match,
-            JobSubmission.kind == HARBOR_RUN_KIND,
-            JobSubmission.purged_at.is_(None),
-            ~AUDIENCES["signed_in"](),
-        ),
-        sa.exists().where(
-            Task.task_id == Trial.task_id,
-            family_task_match,
-            Trial.owner_only.is_(True),
-        ),
-        sa.exists().where(
-            Task.task_id == TaskShare.task_id,
-            family_task_match,
-        ),
-        sa.exists().where(
-            Task.task_id == CustomBenchmarkTask.task_id,
-            family_task_match,
-            CustomBenchmark.benchmark_id == CustomBenchmarkTask.benchmark_id,
-            CustomBenchmark.archived_at.is_(None),
-            CustomBenchmark.deletion_started_at.is_(None),
-            sa.or_(
-                CustomBenchmark.visibility != "public",
-                sa.exists().where(
-                    CustomBenchmarkShare.benchmark_id == CustomBenchmark.benchmark_id
-                ),
-            ),
-        ),
-    )
-
-
 async def refresh_all_canonical_task_counts(
     sessions: async_sessionmaker[AsyncSession],
 ) -> int:
-    """Reconcile missing readiness or drifted counts at startup, one dataset or
-    `CUSTOM_REPAIR_FAMILIES` custom families per transaction."""
+    """Reconcile pending (`run_readiness IS NULL`) member rows at startup through
+    their partial indexes, one dataset or `CUSTOM_REPAIR_FAMILIES` per tx."""
     from ge_api.services.lock_order import lock_families
     from ge_api.services.publication_ranking import returned_fork_families
 
@@ -1023,43 +979,11 @@ async def refresh_all_canonical_task_counts(
         drift_stmt=drift_stmt,
         repair=_repair_dataset,
     )
-    async with sessions() as session:
-        private_rows = (
-            (
-                await session.execute(
-                    sa.select(member.dataset_id)
-                    .where(_private_family(member))
-                    .distinct()
-                    .order_by(member.dataset_id.asc())
-                )
-            )
-            .scalars()
-            .all()
-        )
-        await session.rollback()
-    for dataset_id in private_rows:
-        async with sessions() as session:
-            repaired += await _repair_dataset(session, dataset_id)
-            await session.commit()
-    async with sessions() as session:
-        deleted = await session.execute(
-            sa.delete(CanonicalTaskViewerCount).where(
-                *(
-                    ~sa.exists().where(
-                        table.model.org == CanonicalTaskViewerCount.task_org,
-                        table.model.name == CanonicalTaskViewerCount.task_name,
-                    )
-                    for table in MEMBER_TABLES
-                )
-            )
-        )
-        repaired += int(getattr(deleted, "rowcount", 0) or 0)
-        await session.commit()
-    # Last, so a failing custom chunk cannot stop the canonical passes or the sweep.
+    # Last, so a failing custom chunk cannot stop the canonical pass.
     custom = CustomBenchmarkTaskMember
     due = (
         sa.select(custom.org, custom.name)
-        .where(sa.or_(custom.run_readiness.is_(None), _private_family(custom)))
+        .where(custom.run_readiness.is_(None))
         .distinct()
         .subquery("due_custom_families")
     )
