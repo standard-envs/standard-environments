@@ -487,6 +487,98 @@ def test_a_head_with_no_history_in_common_with_its_base_has_its_files_refused(tm
     assert (answer["data"], {error["type"] for error in answer["errors"]}) == (None, {"UNHELD"})
 
 
+class _ThreeFiles(_StubGit):
+    """`_StubGit` whose branch changes three files."""
+
+    def changes(self, repo: str, base: str, head: str) -> list[dict[str, Any]] | None:
+        """Three files, in path order."""
+        return [{"path": f"{name}.md", "additions": 1, "deletions": 0, "changeType": "ADDED"} for name in "abc"]
+
+
+@pytest.mark.parametrize(
+    ("after", "paths"),
+    [
+        pytest.param("nope", ["a.md", "b.md", "c.md"], id="base64-with-no-number-reads-0"),
+        pytest.param("MQ", ["b.md", "c.md"], id="githubs-own-cursor-for-1"),
+        pytest.param(b64encode(b" 2x").decode(), ["c.md"], id="the-number-the-text-starts-with"),
+        pytest.param(b64encode(b"cursor:1").decode(), ["b.md", "c.md"], id="the-fakes-own-cursor"),
+        pytest.param(b64encode(b"9" * 4301).decode(), [], id="a-number-too-long-for-int-is-past-every-file"),
+    ],
+)
+def test_a_cursor_on_files_reads_the_number_its_base64_starts_with_as_cli_cli_12000s_files_did(
+    tmp_path: Path, after: str, paths: list[str]
+) -> None:
+    """GitHub pages a pull request's files by place, its cursor base64 of the number: on 2026-12-05 cli/cli#12000's
+    `files` read `nope` from the start and base64 of ` 2x` past the second file, with no error."""
+    fake, _ = _fast_rest(tmp_path, git=_ThreeFiles())
+    fake.open_pull(REPO, 1, head=HEAD, title="Capture", author="davidbzyk")
+    read = (
+        f'{{ {IN_REPO} {{ pullRequest(number: 1) {{ files(first: 3, after: "{after}") {{ nodes {{ path }} }} }} }} }}'
+    )
+
+    answer = _ask(fake, read, {})
+
+    assert answer == {"data": {"repository": {"pullRequest": {"files": {"nodes": [{"path": p} for p in paths]}}}}}
+
+
+@pytest.mark.parametrize(
+    ("connection", "cut", "picks", "data", "where"),
+    [
+        pytest.param(
+            "participants",
+            "after",
+            "totalCount nodes { login }",
+            {"totalCount": 0, "nodes": None},
+            ["nodes"],
+            id="empty",
+        ),
+        pytest.param(
+            "assignees",
+            "before",
+            "totalCount nodes { login }",
+            {"totalCount": 0, "nodes": None},
+            ["nodes"],
+            id="empty-before",
+        ),
+        pytest.param(
+            "files",
+            "after",
+            "totalCount edges { cursor }",
+            {"totalCount": 3, "edges": None},
+            ["edges"],
+            id="edges",
+        ),
+        pytest.param(
+            "files",
+            "after",
+            "pageInfo { endCursor }",
+            {"pageInfo": {"endCursor": None}},
+            ["pageInfo", "endCursor"],
+            id="a-nullable-page-field",
+        ),
+        pytest.param(
+            "files", "after", "pageInfo { hasNextPage }", None, ["pageInfo", "hasNextPage"], id="a-non-null-one"
+        ),
+    ],
+)
+def test_text_that_is_no_base64_errs_on_each_field_of_a_page_by_place_but_its_count(
+    tmp_path: Path, connection: str, cut: str, picks: str, data: Any, where: list[str]
+) -> None:
+    """`after: "not a cursor"` on cli/cli#12000's `files`, `participants` and `labels` (2026-12-05) answered the count
+    and gave `Invalid input`, with no `type`, on each other field asked; null then spreads up as the schema says."""
+    fake, _ = _fast_rest(tmp_path, git=_ThreeFiles())
+    fake.open_pull(REPO, 1, head=HEAD, title="Capture", author="davidbzyk")
+    asked = f'{connection}(first: 1, {cut}: "not a cursor") {{ {picks} }}'
+    read = f"{{ {IN_REPO} {{ pullRequest(number: 1) {{ {asked} }} }} }}"
+
+    answer = _ask(fake, read, {})
+
+    assert answer["data"] == {"repository": {"pullRequest": {connection: data}}}
+    assert [{key: error[key] for key in error if key != "locations"} for error in answer["errors"]] == [
+        {"path": ["repository", "pullRequest", connection, *where], "message": 'Invalid input: "not a cursor"'}
+    ]
+
+
 def test_a_comment_is_posted_as_the_viewer_and_logged_by_its_id_never_its_body(tmp_path: Path) -> None:
     """`gh pr comment`'s mutation (G25) adds the owner's comment; the edge's cursor, which GitHub's schema never
     leaves null, reads the comments after it."""
@@ -903,8 +995,8 @@ def test_pull_requests_ordered_by_comments_count_their_comments(tmp_path: Path) 
 
 @pytest.mark.parametrize("side", ["after", "before"])
 def test_a_cursor_the_fake_cannot_read_is_refused_on_an_empty_connection(tmp_path: Path, side: str) -> None:
-    """An unreadable cursor is refused before any node is read, as GitHub refused `labels(first: 2, after: "not a
-    cursor")` on #3481, which has no labels, on 2026-12-04; pull request 1's comments are an empty connection."""
+    """An unreadable cursor on comments is refused before any node is read, as GitHub refused `nope` and `not a
+    cursor` on cli/cli#12000's comments on 2026-12-05; pull request 1's comments are an empty connection."""
     fake, _ = _seeded(tmp_path)
     read = (
         f"{{ {IN_REPO} {{ pullRequest(number: 1) "

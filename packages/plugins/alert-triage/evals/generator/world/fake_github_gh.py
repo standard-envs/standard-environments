@@ -119,7 +119,7 @@ def new_pull(
 
 def _kept(selection: SelectionNode, variables: VariableValues) -> bool:
     """Whether `@skip` and `@include` leave a selection in the answer, as execution decides with `variables`; a
-    directive whose value a refused document never gave keeps it."""
+    directive it cannot read, its variable unsent or null, keeps it, for execution to raise on or a refusal to log."""
     try:
         skip = get_directive_values(GraphQLSkipDirective, selection, variables)
         if skip and skip["if"]:
@@ -349,6 +349,9 @@ class Gh:
                 entry["fields"] = _written(parse(query), name, variables or {})
             return entry | {"refused": kind}, Answer(200, {"errors": errors})
         document, operation, coerced = ready
+        # Review (bot, 2026-12-05), not changed: a null sent to a root `@include` gets no GraphQL error. On 2026-12-05
+        # GitHub answered `rateLimit @include(if: $show)` with `show` null by HTTP 500 and an empty body; here
+        # `_kept` keeps the field, execution raises, and `_said_error`'s RuntimeError is the server's 500 too.
         root = _fields(
             operation.selection_set,
             {d.name.value: d for d in document.definitions if isinstance(d, FragmentDefinitionNode)},
@@ -365,8 +368,8 @@ class Gh:
             field_resolver=self._field,
         )
         said = [self._said_error(error) for error in done.errors or []]
-        if not any(error["type"] == "UNHELD" for error in said):
-            refused = {"refused": said[0]["type"]} if said else {}
+        if not any(error.get("type") == "UNHELD" for error in said):
+            refused = {"refused": said[0].get("type")} if said else {}
             return entry | self._said | refused, Answer(200, {"data": done.data} | ({"errors": said} if said else {}))
         for step in reversed(self._undo):
             step()  # a resolve, comment, edit or card whose answer could not be given changed nothing
@@ -448,10 +451,13 @@ class Gh:
     @staticmethod
     def _said_error(error: GraphQLError) -> dict[str, Any]:
         """A field error as GitHub writes it beside the data; anything but a refusal is the fake's own fault."""
+        # Review (bot, 2026-12-05), not changed: nothing is rolled back before this raises. An error that is not a
+        # `Refused` is a defect in the fake, fixed where it starts; an `UNHELD` answer still undoes its writes.
         refused = error.original_error
         if not isinstance(refused, Refused):
             raise RuntimeError(f"the gh fake answered wrongly at {error.path}: {error.message}") from refused
-        return {"type": refused.kind, "path": error.path, **_located(error), "message": refused.message}
+        kind = {"type": refused.kind} if refused.kind else {}  # GitHub's `Invalid input` has no type
+        return kind | {"path": error.path, **_located(error), "message": refused.message}
 
     def _field(self, source: Any, info: GraphQLResolveInfo, **asked: Any) -> Any:
         """A field's value from the row the world holds; a held callable gets the field's arguments. A field the world
@@ -474,7 +480,8 @@ class Gh:
         if is_list_type(kind.of_type):
             return []
         if get_named_type(kind).name.endswith("Connection"):
-            return page(info, [], **{key: value for key, value in asked.items() if key in ("first", "last")})
+            cuts = ("first", "last", "after", "before")
+            return page(info, [], **{key: value for key, value in asked.items() if key in cuts})
         raise Refused("UNHELD", f"The eval world holds no value for {info.parent_type.name}.{name}")
 
     def _query_root(self) -> dict[str, Any]:
