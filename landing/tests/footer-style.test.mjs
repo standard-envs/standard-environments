@@ -372,6 +372,37 @@ test("a class expression that is not only string literals counts as the button c
   assert.equal(buttonClassed('<a class:list={["x", "y"]} href="/d">D</a>'), false);
 });
 
+/** Checks an unquoted class value is read as the class it names, so `class=button` gives the button class. */
+test("an unquoted class value is read as the class it names", () => {
+  assert.equal(buttonClassed('<a class=button href="/a">A</a>'), true);
+  assert.equal(buttonClassed('<a class=btn-outline href="/b">B</a>'), false);
+});
+
+/** Checks a backslash line continuation inside a class expression's string joins its two lines, so the string reads as `button`. */
+test("a line continuation in a class expression's string joins its lines", () => {
+  assert.equal(buttonClassed('<a class={"but\\\nton"} href="/a">A</a>'), true);
+});
+
+/** Checks a `data-href` pointing at /#access is not the call to action, so the link it sits on is still checked. */
+test("a data-href to /#access is not the call to action", () => {
+  assert.throws(/** Reads a nav whose only /#access is a data attribute. */ () => headerNavMarkup('<nav><a href="/join/" data-href="/#access" class="button">Join</a></nav>'), /exactly one link to/);
+});
+
+/** Checks an HTML character reference in a quoted class value is read as the character it names, so `but&#116;on` is the button class. */
+test("an HTML character reference in a quoted class value is read as its character", () => {
+  assert.equal(buttonClassed('<a class="but&#116;on" href="/a">A</a>'), true);
+  assert.equal(buttonClassed('<a class="but&#x74;on" href="/b">B</a>'), true);
+  assert.equal(buttonClassed('<a class="not&#45;button" href="/c">C</a>'), false);
+});
+
+/** Checks a JavaScript escape in a class expression's string is read as the character it names, so a string with an escape for one letter of `button` is the button class. */
+test("a JavaScript escape in a class expression's string is read as its character", () => {
+  assert.equal(buttonClassed('<a class={"but\\u0074on"} href="/a">A</a>'), true);
+  assert.equal(buttonClassed('<a class:list={["but\\x74on"]} href="/b">B</a>'), true);
+  assert.equal(buttonClassed('<a class:list={["but\\u{74}on"]} href="/c">C</a>'), true);
+  assert.equal(buttonClassed('<a class:list={["not\\u002dbutton"]} href="/d">D</a>'), false);
+});
+
 /** Checks the call to action is found by its destination, so a link labelled Get early access but pointing elsewhere is still checked. */
 test("the call to action is exempt by its /#access destination, not its label", () => {
   const source = '<nav><a class="button" href="/#access">Get early access</a><a class="button" href="/join/">Get early access</a></nav>';
