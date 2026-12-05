@@ -16,6 +16,16 @@ from temporalio.exceptions import ApplicationError
 
 import ge_orchestrator.dataset_activities as activities_module
 import ge_orchestrator.taxonomy_classification as taxonomy_module
+from ge_api.services.harbor_dataset_import import (
+    ConversionRecord,
+    DatasetRecord,
+    SourceRevision,
+    TaskRecord,
+    TaskResources,
+    TopologyRecord,
+    ValidationRecord,
+    taxonomy_evidence_expectation,
+)
 from ge_api.settings import ApiSettings
 from ge_core.adapters.openrouter_taxonomy import (
     TAXONOMY_REQUEST_ATTEMPTS,
@@ -47,6 +57,8 @@ from ge_orchestrator.taxonomy_classification import (
     TaxonomyReport,
     build_report,
     cache_path,
+    evidence_digest,
+    evidence_from_task,
     read_progress,
     read_progress_results,
     read_report,
@@ -1537,6 +1549,104 @@ async def test_reuse_counts_cover_the_tasks_a_prior_run_classified(
     )
 
     assert (tally.fresh, tally.reused) == (1, 1)
+
+
+def test_a_task_keeps_its_evidence_digest_across_dataset_versions(
+    tmp_path: Path,
+) -> None:
+    """An unchanged task hashes to the same digest in a republished dataset."""
+    _write_bundles(tmp_path)
+    manifest = _manifest()
+    first = manifest["dataset"]
+    republished = {**first, "version": "1.0.1"}
+    task = manifest["tasks"][0]
+
+    assert evidence_digest(
+        evidence_from_task(tmp_path, republished, task)
+    ) == evidence_digest(evidence_from_task(tmp_path, first, task))
+
+
+@pytest.mark.asyncio
+async def test_a_republish_reuses_the_rows_the_previous_version_stored(
+    tmp_path: Path,
+) -> None:
+    """A new version of a dataset calls the classifier only for tasks that changed."""
+    _write_bundles(tmp_path)
+    paid = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_accepted_response()),
+        FakeClassifier(_accepted_response()),
+    )
+    cache = tmp_path / "taxonomy-cache"
+    write_progress_results(cache, paid.tasks)
+    republished = _manifest()
+    republished["dataset"] = {**republished["dataset"], "version": "1.0.1"}
+    primary = FakeClassifier(_accepted_response())
+    tally = ClassificationTally()
+
+    async def load_results(digests):
+        return read_progress_results(cache, digests)
+
+    report = await build_report(
+        tmp_path,
+        republished,
+        primary,
+        FakeClassifier(_accepted_response()),
+        load_results=load_results,
+        tally=tally,
+    )
+
+    assert primary.calls == 0
+    assert (tally.fresh, tally.reused) == (0, 2)
+    assert report.tasks == paid.tasks
+
+
+def test_publication_expects_the_evidence_digest_classification_stored(
+    tmp_path: Path,
+) -> None:
+    """The publish check and the classifier derive one digest from the manifest."""
+    _write_bundles(tmp_path)
+    task = TaskRecord(
+        ordinal=0,
+        source_task_id="incident-1",
+        harbor_name="enterpriseops/incident-1",
+        bundle_path="tasks/incident-1",
+        bundle_digest=f"sha256:{'5' * 64}",
+        bundle_manifest_digest=f"sha256:{'6' * 64}",
+        resources=TaskResources(file_count=3, logical_bytes=1, max_file_bytes=1),
+        conversion=ConversionRecord(status="converted", source_record_digest=None),
+        validation=ValidationRecord(
+            status="passed",
+            validator="fixture-validator",
+            validator_version="1.0.0",
+            evidence_digest=f"sha256:{'7' * 64}",
+        ),
+        topology=TopologyRecord(
+            step_count=3,
+            verifier_environment_mode="separate",
+            environment_type="non_docker",
+            criterion_count=1,
+            dimensions=["resolution"],
+        ),
+        app_identities=["servicenow"],
+    )
+    dataset = DatasetRecord(
+        name="enterpriseops/enterpriseops",
+        version="1.0.1",
+        description="Operational browser workflows.",
+        source_revision=SourceRevision(kind="release", value="v1.0.1"),
+    )
+
+    stored = evidence_digest(
+        evidence_from_task(
+            tmp_path, dataset.model_dump(mode="json"), task.model_dump(mode="json")
+        )
+    )
+
+    assert stored == taxonomy_evidence_expectation(
+        task, tmp_path / task.bundle_path, dataset
+    )
 
 
 @pytest.mark.asyncio

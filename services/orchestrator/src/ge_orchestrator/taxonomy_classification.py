@@ -157,14 +157,9 @@ def evidence_from_task(
     if not isinstance(harbor_name, str) or not isinstance(source_task_id, str):
         raise TaxonomyClassificationRefused("taxonomy_manifest_invalid")
     description = dataset.get("description")
-    source_labels = tuple(
-        (key, value)
-        for key, value in (
-            ("dataset_name", dataset.get("name")),
-            ("dataset_version", dataset.get("version")),
-        )
-        if isinstance(value, str)
-    )
+    # No dataset version: a republished, unchanged task must keep its cached digest.
+    name = dataset.get("name")
+    source_labels = (("dataset_name", name),) if isinstance(name, str) else ()
     try:
         return taxonomy_evidence_from_bundle(
             bundle,

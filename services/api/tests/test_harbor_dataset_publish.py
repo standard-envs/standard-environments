@@ -36,6 +36,7 @@ from ge_api.services.harbor_dataset_import import (
     ValidatedObjectSnapshot,
     ValidatedTaskSnapshot,
     ValidationRecord,
+    taxonomy_evidence_expectation,
 )
 from ge_api.services.harbor_dataset_publish import (
     PostgresDatasetPublisher,
@@ -709,3 +710,19 @@ async def test_only_a_missing_or_finished_run_blocks_publication(
         assert refused.value.kind == "run"
     else:
         await publisher._check_run_unfinished(session)
+
+
+def test_taxonomy_evidence_expectation_is_the_same_for_every_dataset_version(
+    tmp_path: Path,
+) -> None:
+    """A republished task keeps its evidence digest, so its taxonomy row is reused."""
+    (tmp_path / "instruction.md").write_text("Resolve the assigned incident.")
+    (tmp_path / "task.toml").write_text('[environment]\nsubtype = "browser"\n')
+    validated = _validated_import()
+    task = validated.manifest.tasks[0]
+    first = validated.manifest.dataset
+    republished = first.model_copy(update={"version": "1.0.1"})
+
+    assert taxonomy_evidence_expectation(
+        task, tmp_path, republished
+    ) == taxonomy_evidence_expectation(task, tmp_path, first)

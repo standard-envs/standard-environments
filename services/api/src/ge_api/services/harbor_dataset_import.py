@@ -1210,10 +1210,8 @@ def taxonomy_evidence_expectation(
         benchmark_id=dataset.name,
         title=task.harbor_name,
         summary=dataset.description or "",
-        source_labels=(
-            ("dataset_name", dataset.name),
-            ("dataset_version", dataset.version),
-        ),
+        # No dataset version: an unchanged republished task keeps its taxonomy row.
+        source_labels=(("dataset_name", dataset.name),),
         declared_tools=task.app_identities,
         runtime_shape=runtime_shape,
     )
