@@ -1031,3 +1031,40 @@ def test_a_merge_refused_before_it_runs_logs_the_fields_it_asked_for(
         "refused": refused,
         "fields": ["mergePullRequest"],
     }
+
+
+ASK_PULL = 'repository(owner: "davidbzyk", name: "general-environments") { pullRequest(number: $n) { id } }'
+MERGE_ONE = 'mergePullRequest(input: {pullRequestId: "PR_eval1"}) %s { clientMutationId }'
+TWO_OPERATIONS = f"query Read($n: Int!) {{ {ASK_PULL} }} mutation Merge {{ {MERGE_ONE % ''} }}"
+COMMENT_THEN = (
+    'mutation($id: ID!, $go: Boolean!) { addComment(input: {subjectId: $id, body: "b"}) { clientMutationId } '
+    + MERGE_ONE
+    + " }"
+)
+
+
+@pytest.mark.parametrize(
+    ("document", "name", "sent", "fields"),
+    [
+        pytest.param(TWO_OPERATIONS, "Read", {}, ["repository"], id="another-operation-merges"),
+        pytest.param(TWO_OPERATIONS, "Other", {}, ["repository", "mergePullRequest"], id="no-operation-of-that-name"),
+        pytest.param(COMMENT_THEN % "@skip(if: true)", None, {}, ["addComment"], id="merge-skipped-by-a-literal"),
+        pytest.param(COMMENT_THEN % "@include(if: $go)", None, {"go": False}, ["addComment"], id="go-sent-false"),
+        pytest.param(
+            COMMENT_THEN % "@include(if: $go)", None, {}, ["addComment", "mergePullRequest"], id="go-never-sent"
+        ),
+        pytest.param(
+            COMMENT_THEN % "@include(if: $go)", None, {"go": "no"}, ["addComment", "mergePullRequest"], id="go-no-bool"
+        ),
+    ],
+)
+def test_a_refused_document_logs_the_root_fields_of_the_operation_it_picks(
+    tmp_path: Path, document: str, name: str | None, sent: dict[str, Any], fields: list[str]
+) -> None:
+    """A refused document logs the fields of the operation the request names, without those a directive drops by a
+    literal or a boolean sent (#3502's ADIMH thread); with no operation to pick, or no boolean, the field stays."""
+    fake, log = _seeded(tmp_path)
+
+    status, answer = _send(fake, {"query": document, "variables": sent, "operationName": name})
+
+    assert (status, "data" in answer, _logged(log)[-1]["fields"]) == (200, False, fields)

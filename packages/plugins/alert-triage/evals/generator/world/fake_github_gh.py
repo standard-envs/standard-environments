@@ -118,11 +118,15 @@ def new_pull(
 
 
 def _kept(selection: SelectionNode, variables: VariableValues) -> bool:
-    """Whether `@skip` and `@include` leave a selection in the answer, as execution decides with `variables`."""
-    skip = get_directive_values(GraphQLSkipDirective, selection, variables)
-    if skip and skip["if"]:
-        return False  # graphql-core's `should_include_node` returns here without reading `@include`
-    include = get_directive_values(GraphQLIncludeDirective, selection, variables)
+    """Whether `@skip` and `@include` leave a selection in the answer, as execution decides with `variables`; a
+    directive whose value a refused document never gave keeps it."""
+    try:
+        skip = get_directive_values(GraphQLSkipDirective, selection, variables)
+        if skip and skip["if"]:
+            return False  # graphql-core's `should_include_node` returns here without reading `@include`
+        include = get_directive_values(GraphQLIncludeDirective, selection, variables)
+    except GraphQLError:
+        return True
     return not (include and not include["if"])
 
 
@@ -150,11 +154,15 @@ def _fields(
     return found
 
 
-def _written(document: DocumentNode) -> list[str]:
-    """Every root field a document writes, through its fragments, with no directive read: what a refused one asked."""
+def _written(document: DocumentNode, name: str | None, variables: Mapping[str, Any]) -> list[str]:
+    """The root fields a refused document asked for: those of the operation `name` picks, or of every operation when
+    none is picked, less what a directive drops by a literal or a boolean variable sent."""
     fragments = {d.name.value: d for d in document.definitions if isinstance(d, FragmentDefinitionNode)}
     operations = [d for d in document.definitions if isinstance(d, OperationDefinitionNode)]
-    return [field.name.value for op in operations for field in _fields(op.selection_set, fragments, None)]
+    named = [op for op in operations if op.name and op.name.value == name]
+    picked = named if name is not None else operations if len(operations) == 1 else []
+    given = VariableValues({}, {key: value for key, value in variables.items() if isinstance(value, bool)})
+    return [field.name.value for op in picked or operations for field in _fields(op.selection_set, fragments, given)]
 
 
 def _reaches(info: GraphQLResolveInfo, *names: str) -> bool:
@@ -338,7 +346,7 @@ class Gh:
         if ready is None:
             if isinstance(query, str) and kind not in ("BAD_REQUEST", "PARSE"):
                 # a document refused once it parses still names what it asked for, a merge among them
-                entry["fields"] = _written(parse(query))
+                entry["fields"] = _written(parse(query), name, variables or {})
             return entry | {"refused": kind}, Answer(200, {"errors": errors})
         document, operation, coerced = ready
         root = _fields(
@@ -832,9 +840,9 @@ class Gh:
         ids = {f"R_eval{index}": repo for index, repo in enumerate(self._repos, start=1)}
         owner, _, name = ids.get(sent["repositoryId"], "/").partition("/")
         repo, login = self._repo(owner, name), self._viewer["login"]
-        held = sent.get("headRepositoryId")
-        if held not in (None, sent["repositoryId"]):
-            if ids.get(held) in self._owned():
+        held = sent.get("headRepositoryId") or sent["repositoryId"]
+        if held != sent["repositoryId"]:
+            if ids.get(held, "") in self._owned():
                 raise Refused("UNHELD", "The eval world opens no pull request whose head is in another repository")
             raise Refused("NOT_FOUND", f"Could not resolve to a node with the global id of '{held}'")
         head, base, draft = sent["headRefName"], sent["baseRefName"], bool(sent.get("draft"))
