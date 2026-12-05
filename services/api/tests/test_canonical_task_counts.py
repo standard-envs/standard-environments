@@ -11,7 +11,11 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 
-from ge_api.db.tables import CanonicalDatasetTaskMember, CanonicalTaskViewerCount
+from ge_api.db.tables import (
+    CanonicalDatasetTaskMember,
+    CanonicalTaskViewerCount,
+    JobSubmission,
+)
 from ge_api.services import canonical_task_counts, task_runtime_backfill
 from ge_core.ports.identity import Principal, Role
 
@@ -79,6 +83,20 @@ def test_shared_job_is_a_set_based_job_id_clause() -> None:
     assert clause.operator is sa.sql.operators.in_op
     sql = str(sa.select(clause).compile(dialect=postgresql.dialect()))
     assert " IN (SELECT " in sql
+
+
+def test_shared_job_family_filter_includes_returned_forks() -> None:
+    """The family shortcut includes a fork by its parent's family."""
+    from sqlalchemy.dialects import postgresql
+
+    from ge_api.services.benchmark_access import _shared_job_ids
+
+    ids = _shared_job_ids(None, benchmark_id=sa.null(), families=[("o", "t")])
+    sql = str(sa.select(ids.subquery()).compile(dialect=postgresql.dialect()))
+
+    assert "task_run_returns" in sql
+    assert "parent_org" in sql
+    assert "family_tasks" in sql
 
 
 def test_migration_adds_count_columns_viewer_table_and_backfill() -> None:
@@ -554,30 +572,29 @@ async def test_resolve_target_families_expands_run_job_ids() -> None:
 
 
 @pytest.mark.asyncio
-async def test_audience_signed_in_passes_null_benchmark_id_to_shared_job(
+async def test_audience_signed_in_builds_one_family_scoped_shared_job_cte(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """signed_in baseline counts pass benchmark_id=NULL to shared_job."""
+    """signed_in passes its families once to the shared-job set, not to a predicate."""
     from ge_api.services import run_visibility
 
-    called_kwargs: list[dict[str, object]] = []
+    called: list[dict[str, object]] = []
 
-    def fake_shared(_principal, _col, **kwargs):
-        """Record keyword arguments passed to `shared_job`."""
-        called_kwargs.append(kwargs)
-        return sa.false()
+    def fake_ids(_principal, **kwargs):
+        """Record the arguments and return a selectable job-id set."""
+        called.append(kwargs)
+        return sa.select(JobSubmission.job_id).where(sa.false())
 
-    monkeypatch.setattr(run_visibility, "shared_job", fake_shared)
+    monkeypatch.setattr(run_visibility, "_shared_job_ids", fake_ids)
     monkeypatch.setattr(
         run_visibility,
         "_graded_counts_for_clauses",
         AsyncMock(return_value={("o", "t"): (1, 1)}),
     )
-    await run_visibility.audience_graded_counts(AsyncMock(), "signed_in", [("o", "t")])
-    assert len(called_kwargs) == 2
-    assert all(
-        "benchmark_id" in kw and kw["benchmark_id"] is not None for kw in called_kwargs
-    )
+    assert await run_visibility.audience_graded_counts(
+        AsyncMock(), "signed_in", [("o", "t")]
+    ) == {("o", "t"): (1, 1)}
+    assert called == [{"benchmark_id": sa.null(), "families": [("o", "t")]}]
 
 
 @pytest.mark.asyncio

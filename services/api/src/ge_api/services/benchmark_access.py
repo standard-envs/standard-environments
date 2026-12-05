@@ -18,6 +18,7 @@ from ge_api.db.tables import (
     RunGroupTask,
     RunGroupTaskRevision,
     Task,
+    TaskRunReturn,
     Trial,
 )
 from ge_api.db.tables.custom_benchmarks import (
@@ -282,20 +283,30 @@ def _in_shared_run(shared: Any, job_id: Any) -> sa.ColumnElement[bool]:
     return job_id.in_(sa.select(jobs.c.job_id))
 
 
-def shared_job(
+def _shared_job_ids(
     principal: QueryViewer | None,
-    job_id: Any,
     *,
     benchmark_id: Any | None = None,
     families: Sequence[tuple[str, str]] | None = None,
-) -> sa.ColumnElement[bool]:
-    """Share pinned retries; a benchmark context supplies its read grant. *families*
-    limits the walk to those task families without changing the rule."""
+) -> sa.CompoundSelect[Any]:
+    """The jobs sharing reaches, directly or through a lineage descent; *families*
+    limits the walk to those task families and their returned forks."""
     # One uncorrelated set of shared job ids: the direct run plus every lineage
     # descent, so a bulk read walks the few lineage rows once (STA-408).
     orgs = text_array(org for org, _ in (families or ()))
     names = text_array(name for _, name in (families or ()))
-
+    family_tasks = None
+    if families:
+        family_tasks = sa.union(
+            sa.select(Task.task_id).where(
+                in_arrays((Task.org, Task.name), orgs, names)
+            ),
+            sa.select(TaskRunReturn.fork_task_id).where(
+                in_arrays(
+                    (TaskRunReturn.parent_org, TaskRunReturn.parent_name), orgs, names
+                )
+            ),
+        ).cte("family_tasks")
     shared_all = (
         sa.select(RunGroup.group_id)
         .where(shared_group(principal, benchmark_id=benchmark_id))
@@ -304,11 +315,10 @@ def shared_job(
     shared_query = sa.select(RunGroup.group_id).where(
         shared_group(principal, benchmark_id=benchmark_id)
     )
-    if families:
+    if family_tasks is not None:
         shared_query = (
             shared_query.join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
-            .join(Task, Task.task_id == RunGroupTask.task_id)
-            .where(in_arrays((Task.org, Task.name), orgs, names))
+            .where(RunGroupTask.task_id.in_(sa.select(family_tasks.c.task_id)))
             .distinct()
         )
     shared = shared_query.cte()
@@ -331,10 +341,8 @@ def shared_job(
             )
         )
     )
-    if families:
-        chain = chain.join(Task, Task.task_id == first.task_id).where(
-            in_arrays((Task.org, Task.name), orgs, names)
-        )
+    if family_tasks is not None:
+        chain = chain.where(first.task_id.in_(sa.select(family_tasks.c.task_id)))
     chain = chain.cte(recursive=True, nesting=True)
     parent = aliased(JobSubmission)
     # Keep each recursive lineage step's source lookup on its trial id, instead of
@@ -371,16 +379,27 @@ def shared_job(
     )
     direct = _shared_run_jobs(shared).subquery()
     direct_jobs = sa.select(direct.c.job_id)
-    if families:
-        direct_jobs = (
-            direct_jobs.join(JobSubmission, JobSubmission.job_id == direct.c.job_id)
-            .join(Task, Task.task_id == JobSubmission.task_id)
-            .where(in_arrays((Task.org, Task.name), orgs, names))
-        )
+    if family_tasks is not None:
+        direct_jobs = direct_jobs.join(
+            JobSubmission, JobSubmission.job_id == direct.c.job_id
+        ).where(JobSubmission.task_id.in_(sa.select(family_tasks.c.task_id)))
     descended = sa.select(chain.c.origin_job_id).where(
         _in_shared_run(shared_all, chain.c.job_id)
     )
-    return job_id.in_(direct_jobs.union(descended))
+    return direct_jobs.union(descended)
+
+
+def shared_job(
+    principal: QueryViewer | None,
+    job_id: Any,
+    *,
+    benchmark_id: Any | None = None,
+    families: Sequence[tuple[str, str]] | None = None,
+) -> sa.ColumnElement[bool]:
+    """Share pinned retries; a benchmark context supplies its read grant. *families*
+    limits the walk to those task families and their returned forks."""
+    ids = _shared_job_ids(principal, benchmark_id=benchmark_id, families=families).cte()
+    return job_id.in_(sa.select(ids.c.job_id))
 
 
 async def may_read_shared_group(
