@@ -771,14 +771,19 @@ interface ConversationPageNode {
   readonly carried: readonly KeptRow[];
 }
 
+/** Compare two ASCII cursor tokens ordinally without locale collation rules. */
+function compareOrdinal(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 /** Compare an exclusive cursor without dropping its submillisecond timestamp precision. */
 function beforeConversationCursor(row: { createdAt: string; id: string }, after: PluginConversationAfter): boolean {
   const milliseconds = Date.parse(row.createdAt) - Date.parse(after.createdAt);
   if (milliseconds) return milliseconds < 0;
-  const left = /\.(\d+)/.exec(row.createdAt)?.[1] ?? "";
-  const right = /\.(\d+)/.exec(after.createdAt)?.[1] ?? "";
-  const fraction = left.padEnd(6, "0").slice(3).localeCompare(right.padEnd(6, "0").slice(3));
-  return (fraction || row.id.localeCompare(after.id)) < 0;
+  const left = (/\.(\d+)/.exec(row.createdAt)?.[1] ?? "").padEnd(6, "0").slice(3);
+  const right = (/\.(\d+)/.exec(after.createdAt)?.[1] ?? "").padEnd(6, "0").slice(3);
+  const fraction = compareOrdinal(left, right);
+  return (fraction || compareOrdinal(row.id.toLowerCase(), after.id.toLowerCase())) < 0;
 }
 
 /** Keep every loaded cursor subscribed so updates and withdrawals reach earlier pages. */
