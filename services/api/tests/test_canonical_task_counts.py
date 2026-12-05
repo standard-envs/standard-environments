@@ -45,6 +45,21 @@ def _scalars_result(items: list[object]) -> MagicMock:
     return result
 
 
+@pytest.mark.asyncio
+async def test_signed_in_counts_map_a_mocked_family_row() -> None:
+    """The family-scoped signed_in path maps the rows its session returns."""
+    from ge_api.services import run_visibility
+
+    session = AsyncMock()
+    session.execute.return_value = _scalars_result([("o", "t", 4, 3)])
+
+    counts = await run_visibility.audience_graded_counts(
+        session, "signed_in", [("o", "t")]
+    )
+
+    assert counts == {("o", "t"): (4, 3)}
+
+
 def test_shared_job_is_a_set_based_job_id_clause() -> None:
     """The sharing rule is one uncorrelated job-id clause, not a per-row walk."""
     from sqlalchemy.dialects import postgresql
@@ -52,8 +67,12 @@ def test_shared_job_is_a_set_based_job_id_clause() -> None:
     from ge_api.db.tables import JobSubmission
     from ge_api.services.benchmark_access import shared_job
 
-    clause = shared_job(
+    clause = shared_job(None, JobSubmission.job_id, benchmark_id=sa.null())
+    family_clause = shared_job(
         None, JobSubmission.job_id, benchmark_id=sa.null(), families=[("o", "t")]
+    )
+    assert " IN (SELECT " in str(
+        sa.select(family_clause).compile(dialect=postgresql.dialect())
     )
 
     assert isinstance(clause, sa.sql.elements.BinaryExpression)
