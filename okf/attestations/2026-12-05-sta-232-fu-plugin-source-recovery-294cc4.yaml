@@ -40,3 +40,31 @@
   status: unknown
   method: "Dependency-only: Checked references to the Zero display note and the modified plugin source paths. Campaigns and comparison measurements were not reread against code."
   details: "The Zero change applies to the Settings plugin source read and does not alter Campaigns or benchmark comparison."
+- note: "okf/architectures/alert-triage.md"
+  by: "codex/sta-232-fu"
+  at: "2026-12-05T01:55:30.462763Z"
+  kind: reread
+  status: pass
+  method: "Read the affected Mail sources, plugin display, plugin sources contract and guide paragraphs against the Save try-lock, 409 handler and manual Retry tests. Other sections were not reviewed."
+  details: "Documents an immediate 409 and released transaction for a competing Save, plus manual retry in Settings."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-232-fu"
+  at: "2026-12-05T01:55:30.462763Z"
+  kind: reread
+  status: pass
+  method: "Read the affected Mail sources, plugin display, plugin sources contract and guide paragraphs against the Save try-lock, 409 handler and manual Retry tests. Other sections were not reviewed."
+  details: "Documents an immediate 409 and released transaction for a competing Save, plus manual retry in Settings."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "codex/sta-232-fu"
+  at: "2026-12-05T01:55:30.462763Z"
+  kind: reread
+  status: pass
+  method: "Read the affected Mail sources, plugin display, plugin sources contract and guide paragraphs against the Save try-lock, 409 handler and manual Retry tests. Other sections were not reviewed."
+  details: "Documents an immediate 409 and released transaction for a competing Save, plus manual retry in Settings."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-232-fu"
+  at: "2026-12-05T01:55:30.462763Z"
+  kind: reread
+  status: pass
+  method: "Read the affected Mail sources, plugin display, plugin sources contract and guide paragraphs against the Save try-lock, 409 handler and manual Retry tests. Other sections were not reviewed."
+  details: "Documents an immediate 409 and released transaction for a competing Save, plus manual retry in Settings."

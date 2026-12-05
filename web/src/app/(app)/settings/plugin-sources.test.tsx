@@ -648,6 +648,44 @@ it.each(["Remove", "Recheck"])("shows a crossing %s result after the fallback GE
   expect(request).toHaveBeenCalledTimes(2);
 });
 
+it("shows a busy Save notice and retries the edit only when asked", async () => {
+  const saved = snapshot(4, ["external@example.com"]);
+  const request = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Another source save is in progress. Try again." }), { status: 409 }))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ ...saved.view, revision: saved.revision })));
+  vi.stubGlobal("fetch", request);
+  show();
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Another save for this plugin is in progress.");
+  expect(screen.getByText("hello@aikido.dev")).toBeInTheDocument();
+
+  act(() => replica.commit(snapshot(3, ["external@example.com", "hello@aikido.dev"])));
+  expect(request).toHaveBeenCalledTimes(1);
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Retry save" })));
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(request.mock.calls[1]?.[1]).toMatchObject({
+    method: "PUT",
+    body: JSON.stringify({ rows: [{ address: "external@example.com" }] }),
+  });
+  act(() => replica.commit(saved));
+  expect(screen.getByText("external@example.com")).toBeInTheDocument();
+  expect(screen.queryByText("hello@aikido.dev")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Retry save" })).not.toBeInTheDocument();
+});
+
+it("asks the admin to review the current list if the row changed before a Save retry", async () => {
+  const request = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(null, { status: 409 }));
+  vi.stubGlobal("fetch", request);
+  show();
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  const retry = await screen.findByRole("button", { name: "Retry save" });
+  act(() => replica.commit(snapshot(3, ["replacement@example.com"])));
+  fireEvent.click(retry);
+  expect(screen.getByRole("alert")).toHaveTextContent("The source changed. Review the current list and try again.");
+  expect(screen.getByText("replacement@example.com")).toBeInTheDocument();
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
 it("retries a failed fallback read once per click and restores the editor", async () => {
   replica.commit(undefined);
   let finishRetry!: (response: Response) => void;

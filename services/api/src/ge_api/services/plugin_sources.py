@@ -108,12 +108,15 @@ async def apply_sources(
     functions: SourcesFunctions,
     rows: list[dict[str, Any]],
 ) -> SourcesRevisionRead | None:
-    """Serialize provider writes and their state commits across API processes."""
+    """Admit one provider write and its state commit per plugin across processes."""
     try:
-        await session.execute(
-            sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+        locked = await session.execute(
+            sa.text("SELECT pg_try_advisory_xact_lock(hashtextextended(:scope, 0))"),
             {"scope": f"plugin-sources-save:{found.name}"},
         )
+        if not locked.scalar_one():
+            await await_without_cancelling(asyncio.create_task(session.rollback()))
+            return None
         context = await plugin_context(
             session, services, found.name, release_transaction=False
         )

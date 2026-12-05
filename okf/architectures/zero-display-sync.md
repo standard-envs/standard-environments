@@ -220,8 +220,10 @@ After a transient fallback failure, **Retry** makes one GET per click. A Save or
 Recheck confirmed during that fallback can supply the list if the editor has
 seen no newer revision from Zero. A GET started before that confirmation cannot
 replace it.
-A save commits the list and checks together. **Recheck** makes one explicit POST
-and writes its observation only if the saved revision still matches. **Find senders**
+A save commits the list and checks together. Settings offers **Retry**
+when another Save for the same plugin is in progress. It retries the edit on click
+if the original row still matches the current list. **Recheck** makes one explicit
+POST and writes its observation only if the saved revision still matches. **Find senders**
 makes its provider GET only on click. An access refusal or a missing plugin clears
 the rows, draft and suggestions and removes **Retry**.
 

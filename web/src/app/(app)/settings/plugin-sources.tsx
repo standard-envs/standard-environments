@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Button } from "@/components/ui/button";
+import { ApiRequestError } from "@/data/client";
 import {
   fetchSources,
   fetchSourceSuggestions,
@@ -137,7 +138,7 @@ function AuthorizedSources({ plugin, spec, scope, snapshot }: {
       {retrying ? <p role="status" className="text-[12px] text-muted">Reading the sources…</p>
         : <p role="alert" className="text-[12px] text-err">{rest.error?.message}</p>}
       <Button type="button" disabled={retrying}
-        onClick={/** Read the fallback again only on request. */ () => void rest.refetch({ cancelRefetch: false })}>
+        onClick={/** Join the in-flight GET if a click arrives before the button disables. */ () => void rest.refetch({ cancelRefetch: false })}>
         Retry
       </Button>
     </div>
@@ -166,6 +167,7 @@ function SourcesEditor({ plugin, spec, snapshot, reading, readNotice, committedR
   const [saving, setSaving] = useState(false);
   const [rechecking, setRechecking] = useState(false);
   const [error, setError] = useState<Error>();
+  const [saveConflict, setSaveConflict] = useState<{ original?: string; values: SourceValues | null }>();
   const [suggestionError, setSuggestionError] = useState<Error>();
   const loaded = snapshot.view !== null;
   const view = snapshot.view ?? { rows: [], needs_sign_in: false, sign_in: false };
@@ -176,6 +178,12 @@ function SourcesEditor({ plugin, spec, snapshot, reading, readNotice, committedR
   const offered = suggestions?.filter((item) => !savedKeys.has(String(item.values[spec.key])));
   const refusal = error instanceof SourceRefusal ? error : null;
   if (loaded && draft?.index !== null && draft?.index !== undefined && draft.original !== JSON.stringify(rows[draft.index])) setDraft(null);
+
+  /** An edit to the form supersedes the previous Save attempt. */
+  const editDraft = (next: typeof draft) => {
+    setDraft(next);
+    setSaveConflict(undefined);
+  };
 
   /** A refusal withdraws every private answer and stops late requests from restoring it. */
   const failed = (cause: unknown, controller: AbortController, suggestion = false) => {
@@ -211,14 +219,32 @@ function SourcesEditor({ plugin, spec, snapshot, reading, readNotice, committedR
     const next = rows.filter((_, at) => at !== index || values !== null).map((row, at) => (at === index && values ? values : row));
     setSaving(true);
     setError(undefined);
+    setSaveConflict(undefined);
     try {
       const saved = await saveSources(plugin, index === null && values ? [...next, values] : next, controller.signal);
       if (!controller.signal.aborted) {
         onCommitted(saved);
         setDraft(null);
       }
-    } catch (cause) { failed(cause, controller); }
+    } catch (cause) {
+      if (!controller.signal.aborted && cause instanceof ApiRequestError && cause.status === 409) {
+        setSaveConflict({ original: index === null ? undefined : JSON.stringify(rows[index]), values });
+      } else {
+        failed(cause, controller);
+      }
+    }
     finally { if (!controller.signal.aborted) setSaving(false); }
+  };
+  /** Retry the edit against the current list if its original row still matches. */
+  const retrySave = () => {
+    if (!saveConflict || busy) return;
+    const index = saveConflict.original === undefined ? null : rows.findIndex((row) => JSON.stringify(row) === saveConflict.original);
+    if (index === -1) {
+      setSaveConflict(undefined);
+      setError(new Error("The source changed. Review the current list and try again."));
+      return;
+    }
+    void commit(index, saveConflict.values);
   };
   /** Observe current provider checks once and apply the committed answer in the active reader. */
   const recheck = async () => {
@@ -241,7 +267,7 @@ function SourcesEditor({ plugin, spec, snapshot, reading, readNotice, committedR
     <section aria-label={spec.title} className="space-y-2 border-t border-border pt-3">
       <div className="flex flex-wrap items-center gap-3">
         <h3 className="font-mono text-[10.5px] text-faint">{spec.title.toLowerCase()}</h3>
-        <Button type="button" variant="ghost" disabled={busy} onClick={() => setDraft({ index: null, values: blank(spec.fields) })}>
+        <Button type="button" variant="ghost" disabled={busy} onClick={() => editDraft({ index: null, values: blank(spec.fields) })}>
           Add a source
         </Button>
         <Button type="button" variant="ghost" disabled={!loaded || finding} onClick={() => void find()}>
@@ -272,7 +298,7 @@ function SourcesEditor({ plugin, spec, snapshot, reading, readNotice, committedR
               </span>
             ))}
             <span className="ml-auto flex gap-2">
-              <Button type="button" variant="ghost" disabled={busy} onClick={() => setDraft({ index, values: blank(spec.fields, row.values), original: JSON.stringify(row.values) })}>
+              <Button type="button" variant="ghost" disabled={busy} onClick={() => editDraft({ index, values: blank(spec.fields, row.values), original: JSON.stringify(row.values) })}>
                 Edit
               </Button>
               <Button type="button" variant="ghost" disabled={busy} onClick={() => commit(index, null)}>
@@ -290,7 +316,7 @@ function SourcesEditor({ plugin, spec, snapshot, reading, readNotice, committedR
             <li key={String(item.values[spec.key])} className="flex items-center gap-3 text-[12px]">
               <span className="font-mono">{String(item.values[spec.key])}</span>
               <span className="truncate text-muted">{item.detail}</span>
-              <Button type="button" variant="ghost" className="ml-auto" disabled={busy} onClick={() => setDraft({ index: null, values: blank(spec.fields, item.values) })}>
+              <Button type="button" variant="ghost" className="ml-auto" disabled={busy} onClick={() => editDraft({ index: null, values: blank(spec.fields, item.values) })}>
                 Add
               </Button>
             </li>
@@ -312,7 +338,7 @@ function SourcesEditor({ plugin, spec, snapshot, reading, readNotice, committedR
                 <input
                   type="checkbox"
                   checked={draft.values[field.name] !== false}
-                  onChange={(event) => setDraft({ ...draft, values: { ...draft.values, [field.name]: event.target.checked } })}
+                  onChange={(event) => editDraft({ ...draft, values: { ...draft.values, [field.name]: event.target.checked } })}
                 />
                 {field.label}
               </label>
@@ -325,7 +351,7 @@ function SourcesEditor({ plugin, spec, snapshot, reading, readNotice, committedR
                   required={field.required}
                   aria-invalid={refusal?.field === field.name}
                   value={shown(field, draft.values[field.name])}
-                  onChange={(event) => setDraft({ ...draft, values: { ...draft.values, [field.name]: event.target.value } })}
+                  onChange={(event) => editDraft({ ...draft, values: { ...draft.values, [field.name]: event.target.value } })}
                 />
                 {field.help ? <span className="text-[11px] text-muted">{field.help}</span> : null}
               </label>
@@ -335,11 +361,17 @@ function SourcesEditor({ plugin, spec, snapshot, reading, readNotice, committedR
             <Button type="submit" variant="primary" disabled={busy}>
               {saving ? "Saving…" : "Save source"}
             </Button>
-            <Button type="button" variant="ghost" onClick={() => setDraft(null)}>
+            <Button type="button" variant="ghost" onClick={() => editDraft(null)}>
               Cancel
             </Button>
           </div>
         </form>
+      ) : null}
+      {saveConflict ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-[12px] text-warn">Another save for this plugin is in progress.</p>
+          <Button type="button" aria-label="Retry save" disabled={busy} onClick={retrySave}>Retry</Button>
+        </div>
       ) : null}
       {error ? <p role="alert" className="font-mono text-[11px] text-err">{error.message}</p> : null}
     </section>

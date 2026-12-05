@@ -120,7 +120,9 @@ async def save_sources(
             {"field": error.field, "message": str(error)},
         ) from error
     if result is None:
-        raise HTTPException(status.HTTP_409_CONFLICT, "sources changed; try again")
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Another source save is in progress. Try again."
+        )
     return result
 
 
