@@ -1,0 +1,18 @@
+{
+  "goal": "ready",
+  "source": "gcp",
+  "ref": "0.oex726qkyyoz",
+  "logger": "ge_worker.cli_model_listing",
+  "mail_label": "Google Cloud Error Messages",
+  "message": "1a1ce22128c215f0",
+  "repo": "davidbzyk/general-environments",
+  "default_branch": "main",
+  "branch_prefix": "bot/",
+  "channel": "C0CFMNLB1PF",
+  "fix_paths": [
+    "services/worker/src/ge_worker/cli_model_listing.py"
+  ],
+  "fix_notes": [
+    "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  ]
+}

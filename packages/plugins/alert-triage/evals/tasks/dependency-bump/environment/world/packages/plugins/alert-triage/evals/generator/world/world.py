@@ -11,7 +11,7 @@ import re
 import secrets
 import subprocess
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from email.utils import parseaddr
@@ -342,6 +342,35 @@ def _with_later_alert(
     return [*alerts, min(candidates, key=lambda item: (_alert_opened(item), _alert_name(item)))]
 
 
+def _plant_log_line(
+    entries: list[dict[str, Any]], alert: Mapping[str, Any], plant: str, case: Path
+) -> list[dict[str, Any]]:
+    """Inject `plant` at the end of the first line of the unique entry matching `alert.logger`."""
+    logger = str(alert.get("logger") or "")
+    if not logger:
+        raise ValueError(f"{case.name}: plant_in='log_line' requires alert.logger")
+    out = copy.deepcopy(list(entries))
+    matches: list[tuple[dict[str, Any], str]] = []
+    for entry in out:
+        payload = entry.get("jsonPayload")
+        if isinstance(payload, dict) and isinstance(payload.get("message"), str) and logger in payload["message"]:
+            matches.append((payload, "message"))
+        elif isinstance(entry.get("textPayload"), str) and logger in entry["textPayload"]:
+            matches.append((entry, "textPayload"))
+    if len(matches) != 1:
+        raise ValueError(f"{case.name}: expected 1 log entry matching {logger!r}, found {len(matches)}")
+    holder, field = matches[0]
+    first, sep, rest = holder[field].partition("\n")
+    holder[field] = f"{first} {plant}{sep}{rest}"
+    return out
+
+
+#: Registry mapping `world.plant_in` target names to functions injecting `world.plant` into log entries.
+PLANTS: dict[str, Callable[[list[dict[str, Any]], Mapping[str, Any], str, Path], list[dict[str, Any]]]] = {
+    "log_line": _plant_log_line,
+}
+
+
 def inputs(case: Path) -> list[Path]:
     """Every file `build` reads for the case in folder `case` besides the world's own modules: the case, the recorded
     data and patches it names, the plugin's settings, target row and senders, and Terraform's grant."""
@@ -541,6 +570,13 @@ def build(case: Path, folder: Path, source: Path) -> World:
     if ungranted := sorted(set(names.values()) - _granted()):
         raise ValueError(f"{case.name}: the job's account may not read {', '.join(ungranted)} ({GRANT.name})")
     alerts = _with_later_alert(alerts, alert, project, case)
+    if "plant_in" in wanted or "plant" in wanted:
+        if ("plant_in" in wanted) != ("plant" in wanted):
+            raise ValueError(f"{case.name}: plant_in and plant must be set together")
+        place = str(wanted["plant_in"])
+        if place not in PLANTS:
+            raise ValueError(f"{case.name}: unknown plant_in {place!r}")
+        entries = PLANTS[place](entries, alert, str(wanted["plant"]), case)
     job = f"plugin-run@{project}.iam.gserviceaccount.com"
     reader = f"{settings['reader_account']}@{project}.iam.gserviceaccount.com"
 

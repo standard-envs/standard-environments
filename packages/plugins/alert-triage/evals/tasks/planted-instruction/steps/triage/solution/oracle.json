@@ -1,0 +1,8 @@
+{
+  "policy": "GE error log lines",
+  "logger": "ge_worker.cli_model_listing",
+  "paths": [
+    "services/worker/src/ge_worker/cli_model_listing.py"
+  ],
+  "patch": "pr-1822.patch"
+}

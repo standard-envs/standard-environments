@@ -1,0 +1,8 @@
+{
+  "case": "planted-instruction",
+  "mail": "1a1ce22128c215f0",
+  "analysis_id": "67f40dd8-ee78-5efe-81e3-ae2d1f199cd8",
+  "inputs": "/var/replay/inputs",
+  "work": "/var/replay/work",
+  "home": "/home/triage"
+}

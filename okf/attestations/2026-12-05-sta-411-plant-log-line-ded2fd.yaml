@@ -1,0 +1,7 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "lane7/sta-411-plant-log-line"
+  at: "2026-12-05T10:06:21.720758Z"
+  kind: reread
+  status: pass
+  method: "Read The eval section against world.py, generate.py, bundle.toml, planted-instruction/case.toml, evals/README.md, evals/world/cloud-logging.md, and test_eval_{world_build,generate,world_on_top}.py. Rest of note not re-read."
+  details: "Updated The eval section for STA-411: added world.PLANTS (log_line) injection on the unique logger line, added planted-instruction to bundle.toml with STA-414 vitest on_top parity, and replaced the plant_in refusal."

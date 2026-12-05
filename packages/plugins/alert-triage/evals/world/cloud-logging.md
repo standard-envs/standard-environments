@@ -29,6 +29,7 @@ Continuation merge (logs.py:46-62, called at tools.py:170): an entry with a `con
 
 ## State the fake must keep
 - Read-only.
+- When `world.plant_in = "log_line"`, `world.py`'s `PLANTS` registry injects `world.plant` at the end of the first line of the unique entry matching `alert.logger` (raising if zero or more than one match), keeping any traceback lines below it unchanged.
 - Entries with `insertId`, `timestamp`, `logName`, and either the Docker-driver shape (`jsonPayload.message`, `jsonPayload.container.id`, `jsonPayload.container.metadata["com.docker.compose.service"]`) or `textPayload`.
 - Docker-driver record lines must start with the `YYYY-MM-DD HH:MM:SS,mmm LEVEL ` prefix, or the plugin joins them onto the previous record of that container. A traceback stored one line per entry, with the same `container.id`, is meant to merge (test_monitoring_logs.py:72-81).
 - The fake must apply the time window and `orderBy timestamp asc`, and must evaluate the agent's filter text. How much of the Logging query language that needs is not settled (see below).

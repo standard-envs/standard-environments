@@ -157,8 +157,8 @@ def refusal(plugin_: Plugin, slug: str) -> str | None:
         return f"{slug}: the failing test a failing gate plants is not built yet"
     if case["world"].get("codex") == "quota":
         return f'{slug}: the usage-limit notice a codex = "quota" case needs is not built yet'
-    if "plant_in" in case["world"]:
-        return f"{slug}: the plant the world writes into a log line is not built yet"
+    if (place := case["world"].get("plant_in")) is not None and place not in world.PLANTS:
+        return f"{slug}: {place!r} is not a built plant_in target yet"
     if case["goal"] == "ready" and not ("patch" in case["fix"] and (PLUGIN / case["fix"]["patch"]).is_file()):
         return f"{slug}: the fix a ready case's oracle applies is not recorded yet"
     if why := mail_refusal(plugin_, case):

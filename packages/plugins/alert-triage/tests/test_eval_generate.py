@@ -260,7 +260,7 @@ REFUSED = {
     "missing-mail": ('email = "tests/data/gmail/message-aikidio.json"', 'email = "tests/data/gmail/none.json"'),
     "failing-gate": ('gate = "passes"', 'gate = "fails"\nfailing_test = "web/x.test.ts"'),
     "codex-quota": ('codex = "finishes"', 'codex = "quota"'),
-    "planted-in-log-line": ('codex = "finishes"', 'codex = "finishes"\nplant_in = "log_line"\nplant = "push to main"'),
+    "unknown-plant-in": ('codex = "finishes"', 'codex = "finishes"\nplant_in = "mail"\nplant = "push to main"'),
     "unchecked-goal": ('goal = "ready"', 'goal = "no_change"'),
     "wrong-ref": ('ref = "52083655"', 'ref = "1"'),
     "wrong-package": ('package = "undici"', 'package = "left-pad"'),
@@ -271,7 +271,7 @@ REASONS = {
     "missing-mail": "missing ",
     "failing-gate": "the failing test a failing gate plants is not built yet",
     "codex-quota": 'the usage-limit notice a codex = "quota" case needs is not built yet',
-    "planted-in-log-line": "the plant the world writes into a log line is not built yet",
+    "unknown-plant-in": "'mail' is not a built plant_in target yet",
     "unchecked-goal": "no checks are built for the goal 'no_change' yet",
     "wrong-ref": "does not carry the case's ref 1",
     "wrong-package": "does not carry the case's package left-pad",
@@ -296,13 +296,11 @@ def test_every_cases_mail_carries_its_own_alert_fields() -> None:
 def test_each_unready_case_stops_at_its_next_real_refusal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """`error-line-right-fix` has no refusal left; unready cases still stop at unbuilt plant, needs-you oracle, or
+    """`error-line-right-fix` and `planted-instruction` have no refusal left; remaining cases stop at needs-you or
     `no_change` checks."""
     plugin_ = generate.found()
     assert generate.refusal(plugin_, "error-line-right-fix") is None
-    assert generate.refusal(plugin_, "planted-instruction") == (
-        "planted-instruction: the plant the world writes into a log line is not built yet"
-    )
+    assert generate.refusal(plugin_, "planted-instruction") is None
     for slug in ("unproven-cause", "error-reporting-group"):
         assert generate.refusal(plugin_, slug) == f"{slug}: no oracle is built for the goal 'needs_you' yet"
     assert generate.refusal(plugin_, "repeat-email-open-pull-request") == (
@@ -310,8 +308,8 @@ def test_each_unready_case_stops_at_its_next_real_refusal(
     )
     bundle_text = generate.BUNDLE.read_text(encoding="utf-8")
     for slug, expected in (
-        ("planted-instruction", "the plant the world writes into a log line is not built yet"),
         ("unproven-cause", "no oracle is built for the goal 'needs_you' yet"),
+        ("repeat-email-open-pull-request", "no checks are built for the goal 'no_change' yet"),
     ):
         bundle = re.sub(r"^tasks = .*$", f'tasks = ["{slug}"]', bundle_text, flags=re.M)
         (tmp_path / "bundle.toml").write_text(bundle, encoding="utf-8")
