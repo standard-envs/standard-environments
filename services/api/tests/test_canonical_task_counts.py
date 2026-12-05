@@ -72,6 +72,25 @@ def test_graded_counts_with_shared_jobs_gates_evidence_and_joins_once() -> None:
     assert "task_run_returns" in sql
 
 
+def test_two_family_shared_job_predicates_compile() -> None:
+    """Two family filters in one statement get distinct anonymous CTEs."""
+    from sqlalchemy.dialects import postgresql
+
+    from ge_api.db.tables import JobSubmission
+    from ge_api.services.benchmark_access import shared_job
+
+    first = shared_job(None, JobSubmission.job_id, families=[("o", "t")])
+    second = shared_job(None, JobSubmission.job_id, families=[("p", "u")])
+    sql = str(
+        sa.select(JobSubmission.job_id)
+        .where(first)
+        .where(second)
+        .compile(dialect=postgresql.dialect())
+    )
+
+    assert sql.count("task_run_returns") >= 2
+
+
 def test_shared_job_is_a_set_based_job_id_clause() -> None:
     """The sharing rule is one uncorrelated job-id clause, not a per-row walk."""
     from sqlalchemy.dialects import postgresql
@@ -104,7 +123,7 @@ def test_shared_job_family_filter_includes_returned_forks() -> None:
 
     assert "task_run_returns" in sql
     assert "parent_org" in sql
-    assert "family_tasks" in sql
+    assert "task_run_returns" in sql
 
 
 def test_migration_adds_count_columns_viewer_table_and_backfill() -> None:

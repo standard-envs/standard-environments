@@ -306,7 +306,7 @@ def _shared_job_ids(
                     (TaskRunReturn.parent_org, TaskRunReturn.parent_name), orgs, names
                 )
             ),
-        ).cte("family_tasks")
+        ).cte()
     shared_all = (
         sa.select(RunGroup.group_id)
         .where(shared_group(principal, benchmark_id=benchmark_id))
