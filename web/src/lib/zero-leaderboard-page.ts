@@ -3,7 +3,7 @@
 import { createContext, createElement, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { z } from "zod";
 import { hashKey, useQueryClient, type QueryClient, type QueryKey, type UseQueryResult } from "@tanstack/react-query";
-import { getQueryRefusalTimestamp, maskRefusedQueryResult } from "@/lib/zero-revocation-gate";
+import { getQueryRefusalBoundary, maskRefusedQueryResult, nextRefusalEventSeq } from "@/lib/zero-revocation-gate";
 
 import { normalizedPage, pageKey, pageSelection } from "../../../services/zero/src/queries";
 import { storedPageSchema, type BenchmarkLeaderboardPage } from "@/data/custom-benchmark-leaderboard";
@@ -81,22 +81,25 @@ function nextRevocationBoundary(previous: number) {
   return Math.max(Date.now(), previous + 1);
 }
 
-const rowReceiptByZeroClient = new WeakMap<
-  object,
-  Map<string, { readonly pageId: string; readonly receivedAt: number }>
->();
+interface ZeroRowReceipt {
+  readonly pageId: string;
+  readonly receivedAt: number;
+  readonly receivedSeq: number;
+}
 
-/** Record or reuse the first confirmed receipt timestamp for `(zero, key, pageId)` across tab toggles and remounts. */
-function resolveZeroRowReceiptAt(
+const rowReceiptByZeroClient = new WeakMap<object, Map<string, ZeroRowReceipt>>();
+
+/** Record or reuse the first confirmed receipt timestamp and sequence for `(zero, key, pageId)` across remounts. */
+function resolveZeroRowReceipt(
   zero: object,
   key: string,
   pageId: string,
   resultType: string | undefined,
-): number | undefined {
+): { readonly receivedAt: number; readonly receivedSeq: number } | undefined {
   let byKey = rowReceiptByZeroClient.get(zero);
   const existing = byKey?.get(key);
   if (existing && existing.pageId === pageId) {
-    return existing.receivedAt;
+    return { receivedAt: existing.receivedAt, receivedSeq: existing.receivedSeq };
   }
   if (resultType !== "complete") {
     return undefined;
@@ -105,9 +108,13 @@ function resolveZeroRowReceiptAt(
     byKey = new Map();
     rowReceiptByZeroClient.set(zero, byKey);
   }
-  const receivedAt = Date.now();
-  byKey.set(key, { pageId, receivedAt });
-  return receivedAt;
+  const receipt: ZeroRowReceipt = {
+    pageId,
+    receivedAt: Date.now(),
+    receivedSeq: nextRefusalEventSeq(),
+  };
+  byKey.set(key, receipt);
+  return { receivedAt: receipt.receivedAt, receivedSeq: receipt.receivedSeq };
 }
 
 /** Clear the stored receipt timestamp for `(zero, key)` once Zero confirms the row was withdrawn. */
@@ -178,9 +185,9 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
   const args = useMemo(() => selectionOf(input), [key]); // eslint-disable-line react-hooks/exhaustive-deps
   const [connection, setConnection] = useState<{ zero: typeof zero; connected: boolean }>();
   const connected = !!zero && (connection?.zero === zero ? connection.connected : zero.connection.state.current.name === "connected");
-  const [snapshot, setSnapshot] = useState<{ key: string; zero: typeof zero; row?: PageRow; receivedAt?: number; removedAt: number }>();
+  const [snapshot, setSnapshot] = useState<{ key: string; zero: typeof zero; row?: PageRow; receivedAt?: number; receivedSeq?: number; removedAt: number }>();
   const [fallbackKey, setFallbackKey] = useState("");
-  if (!enabled && snapshot?.row) setSnapshot({ ...snapshot, row: undefined, receivedAt: undefined });
+  if (!enabled && snapshot?.row) setSnapshot({ ...snapshot, row: undefined, receivedAt: undefined, receivedSeq: undefined });
   if (!enabled && fallbackKey) setFallbackKey("");
   useEffect(() => {
     let active = true;
@@ -190,7 +197,7 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
       if (active) setSnapshot((previous) => {
         if (!previous || previous.zero === zero) return previous;
         const needsFreshBoundary = previous.row !== undefined || previous.removedAt === 0;
-        return { ...previous, zero, row: undefined, receivedAt: undefined, removedAt: needsFreshBoundary ? nextRevocationBoundary(previous.removedAt) : previous.removedAt };
+        return { ...previous, zero, row: undefined, receivedAt: undefined, receivedSeq: undefined, removedAt: needsFreshBoundary ? nextRevocationBoundary(previous.removedAt) : previous.removedAt };
       });
     });
     // A served row stays through a reconnect (Open questions Q1, 2026-11-06); with none shown, REST may show
@@ -218,14 +225,14 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
         clearZeroRowReceipt(zero, key);
         setFallbackKey(key);
       }
-      const receivedAt = row ? resolveZeroRowReceiptAt(zero, key, row.pageId, resultType) : undefined;
+      const receipt = row ? resolveZeroRowReceipt(zero, key, row.pageId, resultType) : undefined;
       setSnapshot((previous) => {
         // A partial answer while the replica re-syncs is not the row going away.
         if (previous?.key === key && !row && previous.row && resultType !== "complete") return previous;
         // A row that was shown and is gone was revoked or deleted, as a rebuild keys its new page in the commit
         // that stores it: REST may show only a read made after this.
-        if (previous?.key === key && !row && previous.row) return { ...previous, row: undefined, receivedAt: undefined, removedAt: nextRevocationBoundary(previous.removedAt) };
-        return { key, zero, row, receivedAt, removedAt: previous?.key === key ? previous.removedAt : 0 };
+        if (previous?.key === key && !row && previous.row) return { ...previous, row: undefined, receivedAt: undefined, receivedSeq: undefined, removedAt: nextRevocationBoundary(previous.removedAt) };
+        return { key, zero, row, receivedAt: receipt?.receivedAt, receivedSeq: receipt?.receivedSeq, removedAt: previous?.key === key ? previous.removedAt : 0 };
       });
     });
     return () => { active = false; unsubscribe(); view.destroy(); };
@@ -260,7 +267,7 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
   // and the list and display reads hold it the same way.
   record(!wait && !zeroAnswered ? reason : undefined);
   useReportFallback(args ? pageRead(args).name : undefined, reason);
-  return { row, updatedAt: row?.computedAt, receivedAt: row ? snapshot?.receivedAt : undefined, fallbackReady, freshAfter: enabled ? freshAfter : 0 };
+  return { row, updatedAt: row?.computedAt, receivedAt: row ? snapshot?.receivedAt : undefined, receivedSeq: row ? snapshot?.receivedSeq : undefined, fallbackReady, freshAfter: enabled ? freshAfter : 0 };
 }
 
 /** Re-read a REST page each time the stored row it stands in for changes: a page Zero cannot cut
@@ -377,14 +384,28 @@ export function maskedPageReadResult<T>(
   client: QueryClient,
   restKey: QueryKey,
   restQuery: UseQueryResult<T, Error>,
-  live: { readonly page: T | undefined; readonly receivedAt?: number; readonly freshAfter: number; readonly updatedAt?: number },
+  live: { readonly page: T | undefined; readonly receivedAt?: number; readonly receivedSeq?: number; readonly freshAfter: number; readonly updatedAt?: number },
   suppressReplica = false,
 ): UseQueryResult<T, Error> {
   const maskedRest = maskRefusedQueryResult(client, restKey, restQuery);
-  const restRefusalAt = getQueryRefusalTimestamp(client, restKey);
-  const replicaRecovered =
-    live.page !== undefined &&
-    (restRefusalAt === undefined || (live.receivedAt ?? 0) > restRefusalAt);
+  const refusal = getQueryRefusalBoundary(client, restKey);
+  let replicaRecovered = false;
+  if (live.page !== undefined) {
+    if (refusal === undefined) {
+      replicaRecovered = true;
+    } else if (live.receivedAt !== undefined) {
+      if (live.receivedAt > refusal.refusedAt) {
+        replicaRecovered = true;
+      } else if (
+        live.receivedAt === refusal.refusedAt &&
+        refusal.seq > 0 &&
+        live.receivedSeq !== undefined &&
+        live.receivedSeq > refusal.seq
+      ) {
+        replicaRecovered = true;
+      }
+    }
+  }
   const freshReplicaPage = !suppressReplica && replicaRecovered ? live.page : undefined;
   return pageReadResult(maskedRest, freshReplicaPage, live.freshAfter, live.updatedAt);
 }

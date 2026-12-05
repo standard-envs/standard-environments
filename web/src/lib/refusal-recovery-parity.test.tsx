@@ -800,7 +800,105 @@ it("isolates retained refusals by authorization boundary and preserves them acro
     now += 1_000;
     await client.invalidateQueries({ queryKey: purgedKey, exact: true, refetchType: "none" });
     expect(isQueryScopeAccessRefused(client, { queryKey: purgeScope })).toBe(false);
+
+    // An explicit setState purge reusing the same error object, updateCount, and rawErrorUpdatedAt must advance refusal time.
+    const reuseKey = [
+      "custom-benchmarks",
+      VIEWER,
+      BENCHMARK_ID,
+      "leaderboard",
+      { groupId: "group-purge-reuse", partitionId: null, revision: null, offset: 0, sort: "", freshAfter: 0 },
+    ] as const;
+    const sharedErr = new CustomBenchmarkRequestError("Forbidden", 403);
+    const reuseQuery = client.getQueryCache().build(client, { queryKey: reuseKey });
+    now += 1_000;
+    const initialErrAt = now;
+    reuseQuery.setState({ status: "error", error: sharedErr, errorUpdatedAt: initialErrAt });
+    expect(getQueryRefusalTimestamp(client, reuseKey)).toBe(initialErrAt);
+
+    now += 2_000;
+    const betweenZeroAt = now;
+    now += 2_000;
+    const laterPurgeAt = now;
+    reuseQuery.setState({ status: "error", error: sharedErr, errorUpdatedAt: initialErrAt });
+    expect(getQueryRefusalTimestamp(client, reuseKey)).toBe(laterPurgeAt);
+
+    const reuseRest = new QueryObserver<{ items: { id: string }[] } | undefined, Error>(client, {
+      queryKey: reuseKey,
+      enabled: false,
+    }).getCurrentResult();
+    const betweenLive = {
+      page: { items: [{ id: "between-zero-row" }] },
+      row: { pageId: "p-between" },
+      updatedAt: betweenZeroAt,
+      receivedAt: betweenZeroAt,
+      freshAfter: 0,
+      fallbackReady: true,
+    };
+    expect(maskedPageReadResult(client, reuseKey, reuseRest, betweenLive).data).toBeUndefined();
   } finally {
     stop();
   }
+});
+
+it("preserves same-millisecond event order between REST 403 and confirmed Zero deliveries", /** A confirmed Zero rebuild in the same millisecond after a 403 recovers, while an earlier same-ms row stays masked. */ async () => {
+  const fixedNow = 1_700_000_000_000;
+  vi.spyOn(Date, "now").mockImplementation(/** Hold client clock at one millisecond to force timestamp ties. */ () => fixedNow);
+  const replica = pageReplica(/** Start with stored row calc 1 at fixedNow. */ (args) => pageRow(args, { calculation: 1 }));
+  ports.replica = replica;
+  installFakeEventSource();
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(/** Serve summary 200 and refuse REST leaderboard page with 403. */ async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/leaderboard/groups/summary")) return jsonResponse(standardGroups, 200);
+      return jsonResponse({ detail: "Forbidden" }, 403);
+    }),
+  );
+
+  /** Render leaderboard comparison probe for same-millisecond tie ordering. */
+  function TieProbe() {
+    const cmp = useLeaderboardComparison({ benchmarkId: BENCHMARK_ID, ownerKind: "custom", devUserId: VIEWER });
+    return <span data-testid="tie-state">{`status:${cmp.query.status}|rows:${cmp.query.data?.items.length ?? 0}`}</span>;
+  }
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  render(
+    <QueryClientProvider client={client}>
+      <IdentityProvider initialIdentity={IDENTITY}>
+        <LiveEventsProvider>
+          <TieProbe />
+        </LiveEventsProvider>
+      </IdentityProvider>
+    </QueryClientProvider>,
+  );
+
+  await waitFor(/** Confirm initial Zero row rendered at fixedNow. */ () =>
+    expect(screen.getByTestId("tie-state")).toHaveTextContent(`status:success|rows:${standardPage.items.length}`),
+  );
+
+  // REST 403 lands in the exact same millisecond after the initial Zero row -> must mask it.
+  await act(/** Record 403 refusal at identical fixedNow timestamp. */ async () => {
+    const restKey = [
+      "custom-benchmarks",
+      VIEWER,
+      BENCHMARK_ID,
+      "leaderboard",
+      { groupId: standardGroups.groups[0].group_id, partitionId: null, revision: null, offset: 0, sort: "", freshAfter: 0 },
+    ];
+    const q = client.getQueryCache().find({ queryKey: restKey, exact: true })!;
+    q.setState({ status: "error", error: new CustomBenchmarkRequestError("Forbidden", 403), errorUpdatedAt: fixedNow });
+  });
+  await waitFor(/** Confirm same-ms refusal masks earlier same-ms Zero row. */ () =>
+    expect(screen.getByTestId("tie-state")).toHaveTextContent("status:error|rows:0"),
+  );
+
+  // Confirmed Zero rebuild arrives in the exact same millisecond AFTER the 403 -> must recover via monotonic event order.
+  await act(/** Emit confirmed rebuilt row at identical fixedNow timestamp. */ async () => {
+    replica.publish(/** Emit rebuilt stored row calc 2 at same millisecond. */ (args) => pageRow(args, { calculation: 2 }), "complete");
+  });
+  await waitFor(/** Confirm same-ms post-refusal Zero rebuild recovers the page. */ () =>
+    expect(screen.getByTestId("tie-state")).toHaveTextContent(`status:success|rows:${standardPage.items.length}`),
+  );
 });

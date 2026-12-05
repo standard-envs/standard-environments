@@ -41,6 +41,11 @@ interface RetainedRefusal {
 }
 
 let cacheEventSequence = 0;
+
+/** Advance and return the shared monotonic event sequence for ordering same-millisecond refusals and recoveries. */
+export function nextRefusalEventSeq(): number {
+  return ++cacheEventSequence;
+}
 const clearedRevocationByClient = new WeakMap<QueryClient, Map<string, number>>();
 const pendingResetByClient = new WeakMap<QueryClient, Map<string, PendingReset>>();
 const refusedByQuery = new WeakMap<object, RefusedRecord>();
@@ -196,9 +201,11 @@ function recordRefusedUpdateCount(
   errorUpdatedAt = 0,
   error: unknown = undefined,
   forceObservedTime = false,
+  isExplicitPurge = false,
 ): RefusedRecord {
   const previous = refusedByQuery.get(cachedQuery);
   if (
+    !isExplicitPurge &&
     previous &&
     previous.updateCount === updateCount &&
     previous.error === error &&
@@ -292,14 +299,16 @@ export function observeQueryCacheRefusals(client: QueryClient): () => void {
           return;
         }
         // Session purges write refusals via setState without advancing errorUpdatedAt; stamp observation time then.
+        const isExplicitPurge = event.action.type === "setState";
         const forceObservedTime =
-          event.action.type === "setState" || errorUpdatedAt <= 0 || errorUpdatedAt < dataUpdatedAt;
+          isExplicitPurge || errorUpdatedAt <= 0 || errorUpdatedAt < dataUpdatedAt;
         recordRefusedUpdateCount(
           event.query,
           dataUpdateCount,
           errorUpdatedAt,
           error,
           forceObservedTime,
+          isExplicitPurge,
         );
         return;
       }
@@ -371,28 +380,31 @@ export function isQueryAccessRefused(
   return recorded !== undefined && cachedQuery.state.dataUpdateCount <= recorded;
 }
 
-/** Return the client-clock refusal timestamp for *queryKey* when access-refused (including retained GC'd refusals), else undefined. */
-export function getQueryRefusalTimestamp(
+/** Return the client-clock refusal timestamp and monotonic event sequence for *queryKey* when access-refused, else undefined. */
+export function getQueryRefusalBoundary(
   client: QueryClient,
   queryKey: QueryKey,
-): number | undefined {
+): { readonly refusedAt: number; readonly seq: number } | undefined {
   const cached = client.getQueryCache().find({ queryKey, exact: true });
-  let cachedRefusalAt: number | undefined;
+  let cachedBoundary: { readonly refusedAt: number; readonly seq: number } | undefined;
   if (cached && isQueryAccessRefused(cached)) {
     const recorded = refusedByQuery.get(cached);
     if (recorded) {
-      cachedRefusalAt = recorded.errorUpdatedAt;
+      cachedBoundary = { refusedAt: recorded.errorUpdatedAt, seq: recorded.seq };
     } else {
-      cachedRefusalAt = cached.state.errorUpdatedAt > 0 ? cached.state.errorUpdatedAt : Date.now();
+      cachedBoundary = {
+        refusedAt: cached.state.errorUpdatedAt > 0 ? cached.state.errorUpdatedAt : Date.now(),
+        seq: 0,
+      };
     }
   }
   const bucket = retainedAuthorizationBucket(queryKey);
   const byBucket = retainedRefusalsByClient.get(client);
   const retained = byBucket?.get(bucket);
-  let retainedRefusalAt: number | undefined;
+  let retainedBoundary: { readonly refusedAt: number; readonly seq: number } | undefined;
   if (retained) {
     if (
-      cachedRefusalAt === undefined &&
+      cachedBoundary === undefined &&
       cached &&
       cached.state.status === "success" &&
       cached.state.dataUpdateCount > 0
@@ -405,16 +417,31 @@ export function getQueryRefusalTimestamp(
       if (!isObservedManualWrite && cached.state.dataUpdatedAt > retained.refusedAt) {
         byBucket?.delete(bucket);
       } else {
-        retainedRefusalAt = retained.refusedAt;
+        retainedBoundary = { refusedAt: retained.refusedAt, seq: retained.seq };
       }
     } else {
-      retainedRefusalAt = retained.refusedAt;
+      retainedBoundary = { refusedAt: retained.refusedAt, seq: retained.seq };
     }
   }
-  if (cachedRefusalAt !== undefined && retainedRefusalAt !== undefined) {
-    return Math.max(cachedRefusalAt, retainedRefusalAt);
+  if (cachedBoundary && retainedBoundary) {
+    if (
+      retainedBoundary.refusedAt > cachedBoundary.refusedAt ||
+      (retainedBoundary.refusedAt === cachedBoundary.refusedAt &&
+        retainedBoundary.seq > cachedBoundary.seq)
+    ) {
+      return retainedBoundary;
+    }
+    return cachedBoundary;
   }
-  return cachedRefusalAt ?? retainedRefusalAt;
+  return cachedBoundary ?? retainedBoundary;
+}
+
+/** Return the client-clock refusal timestamp for *queryKey* when access-refused (including retained GC'd refusals), else undefined. */
+export function getQueryRefusalTimestamp(
+  client: QueryClient,
+  queryKey: QueryKey,
+): number | undefined {
+  return getQueryRefusalBoundary(client, queryKey)?.refusedAt;
 }
 
 /** Return true when any query in *scope* was access-refused more recently than the scope's latest authorized fetch. */
