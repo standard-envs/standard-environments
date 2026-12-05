@@ -91,6 +91,8 @@ patch = "blocked-hosts"
 why = "live-web benchmarks need network_mode public while blocking the hosts that serve their answers, so a public policy takes an opt-in blocked_hosts that fails closed"
 proof = "tests/unit/environments/docker/test_dns_snoop_denylist.py"
 
+# Review note (STA-345): #125's squash body holds these three lines verbatim above a later bullet,
+# so git reads no trailers; the proof file exists at this commit and `pin` accepted the row.
 [a3dc04104c487902438ffe051921954447b67092]
 pr = 125
 patch = "budget-errors-graded"

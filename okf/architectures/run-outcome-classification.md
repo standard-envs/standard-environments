@@ -503,7 +503,9 @@ writes a refused step's 0 itself and stops the trial there. Ingest treats a type
 `ContentPolicyViolationError` on the completed agent record or an executed step as
 proof of a model call. Other proven zero-model-call attempts, including a zero-usage
 safety refusal without a recorded cost, and incomplete grader evidence still fail. An exhausted budget does not force a zero: Harbor's
-grade, including credit for partial output, is retained. Since harbor-patches#99 a
+grade, including credit for partial output, is retained. Since harbor-patches#125 the
+one-machine flow (`SingleStepTrial`, Local Docker) grades a context or output limit too;
+before it, Harbor re-raised that error and the trial ended void. Since harbor-patches#99 a
 refusal is scored 0. Harbor records `reward` 0 for it in place of grading, live and in both
 regrades, and ingest labels it `score_reason = refusal` (`refusal_scored_zero`). Grader timeouts, infrastructure
 exceptions, cancellation, and incomplete evidence keep their existing handling. The
