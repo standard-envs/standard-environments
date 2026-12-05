@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
 import {chmodSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {homedir, tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test, {type TestContext} from 'node:test';
 import {parse as parseYaml} from 'yaml';
 import {LIN, NEW, OLD, REGISTRY, THIRD, composed, hookTimeoutMs, script, startScript, trySwapLock, vm, waitStdoutHook} from './release-helpers.ts';
+
+/** A FIFO directory under the cache root. System temp is not the test scratch location. */
+function fifoDir(): string {
+  const root = join(homedir(), '.cache', 'ge-zero-release-tests');
+  mkdirSync(root, {recursive: true});
+  return mkdtempSync(join(root, 'fifo-'));
+}
 
 /** Kill a detached script and the stub subshell in its process group. */
 function stopTree(proc: ReturnType<typeof spawn> | undefined): void {
@@ -24,7 +31,8 @@ function unblockFifo(gate: string): void {
 test('fifo cleanup reaps the stub subshell before the directory is removed', {timeout: hookTimeoutMs},
   /** Verify a process-group kill ends the subshell that read is blocked in. */
   async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'ge-zero-fifo-'));
+    const dir = fifoDir();
+    assert.ok(dir.startsWith(join(homedir(), '.cache', 'ge-zero-release-tests')));
     const gate = join(dir, 'gate');
     assert.equal(spawnSync('mkfifo', [gate]).status, 0);
     const proc = spawn('bash', ['-c', '( echo "$BASHPID"; echo ready; read -r _ <"$1" )', 'call', gate], {detached: true});
@@ -46,7 +54,8 @@ test('fifo cleanup reaps the stub subshell before the directory is removed', {ti
 test('fifo cleanup returns when no reader has the gate open',
   /** Verify a gate with no reader does not block the way writeFileSync does. */
   () => {
-    const dir = mkdtempSync(join(tmpdir(), 'ge-zero-fifo-'));
+    const dir = fifoDir();
+    assert.ok(dir.startsWith(join(homedir(), '.cache', 'ge-zero-release-tests')));
     try {
       const gate = join(dir, 'gate');
       assert.equal(spawnSync('mkfifo', [gate]).status, 0);
