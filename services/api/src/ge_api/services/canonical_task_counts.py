@@ -196,10 +196,10 @@ def _family_rows(families: Sequence[Family]) -> Callable[[MemberModel], Any]:
 
 
 async def _lock_member_rows(
-    session: AsyncSession, pick: Callable[[MemberModel], Any]
+    session: AsyncSession, pick: Callable[[MemberModel], Any], *, load: bool = True
 ) -> list[Member]:
-    """Lock and load the member rows *pick* chooses, table by table; a custom row's
-    task key goes first, as the member projection locks it before writing the row."""
+    """Lock the member rows *pick* chooses, table by table, loading them when *load*; a
+    custom row's task key goes first, as the member projection locks it first."""
     # A family in both tables, reached by a path that takes key rows before canonical
     # rows (a repin's drain), can deadlock; production held none such on 2026-12-04.
     locked: list[Member] = []
@@ -215,13 +215,17 @@ async def _lock_member_rows(
                 .order_by(TaskKey.task_id.asc())
                 .with_for_update()
             )
-        rows = await session.scalars(
-            sa.select(model)
+        columns = (model,) if load else (table.owner, model.ordinal)
+        rows = (
+            sa.select(*columns)
             .where(pick(model))
             .order_by(table.owner.asc(), model.ordinal.asc())
             .with_for_update()
         )
-        locked.extend(rows.all())
+        if load:
+            locked.extend((await session.scalars(rows)).all())
+        else:
+            await session.execute(rows)
     return locked
 
 
@@ -647,7 +651,7 @@ async def lock_canonical_members(
         return []
     for org, name in target_families:
         reach(session, "rows", f"canonical_members:{org}/{name}")
-    await _lock_member_rows(session, _family_rows(target_families))
+    await _lock_member_rows(session, _family_rows(target_families), load=False)
     return target_families
 
 
@@ -791,7 +795,14 @@ async def invalidate_viewer_overrides(
 
 async def queue_benchmark_families(session: AsyncSession, benchmark_id: UUID) -> int:
     """Queue `(org, name)` families touched by runs or members of *benchmark_id*."""
-    fams = _benchmark_families_select(benchmark_id).subquery("benchmark_families")
+    return await _queue_families(
+        session, _benchmark_families_select(benchmark_id).subquery("benchmark_families")
+    )
+
+
+async def _queue_families(session: AsyncSession, fams: sa.Subquery) -> int:
+    """Queue the `(org, name)` rows of *fams* for the drain as reader-access changes,
+    once per transaction."""
     already_queued_in_tx = sa.exists().where(
         ScoreRefreshQueue.task_org == fams.c.org,
         ScoreRefreshQueue.task_name == fams.c.name,
@@ -873,11 +884,80 @@ async def refresh_user_canonical_task_counts(
     ).all()
     if not rows:
         return 0
+    resolved = await _resolve_target_families(
+        session, families={(org, name) for org, name in rows}
+    )
+    canonical = CanonicalDatasetTaskMember
+    held = {
+        (org, name)
+        for org, name in (
+            await session.execute(
+                sa.select(canonical.org, canonical.name)
+                .where(_family_rows(resolved)(canonical))
+                .distinct()
+            )
+        ).all()
+    }
+    # In a request, one benchmark's 362 custom-only families took 120 s to count
+    # (2026-12-04), so they wait for the drain, as a benchmark access change's do.
+    if custom_only := [family for family in resolved if family not in held]:
+        await _queue_families(
+            session,
+            sa.select(
+                sa.func.unnest(text_array(org for org, _ in custom_only)).label("org"),
+                sa.func.unnest(text_array(name for _, name in custom_only)).label(
+                    "name"
+                ),
+            ).subquery("custom_only_families"),
+        )
+    if not held:
+        return 0
     return await refresh_canonical_task_counts(
-        session,
-        families={(org, name) for org, name in rows},
-        include_readiness=False,
-        user_ids=[user_id],
+        session, families=held, include_readiness=False, user_ids=[user_id]
+    )
+
+
+def _private_family(model: MemberModel) -> sa.ColumnElement[bool]:
+    """Whether the family of a *model* row has a private run, an owner-only trial, a
+    share or a live private or shared benchmark: startup recounts those each time."""
+    family_task_match = sa.or_(
+        sa.and_(Task.org == model.org, Task.name == model.name),
+        sa.exists().where(
+            TaskRunReturn.fork_task_id == Task.task_id,
+            TaskRunReturn.parent_org == model.org,
+            TaskRunReturn.parent_name == model.name,
+        ),
+    )
+    return sa.or_(
+        sa.exists().where(
+            Task.task_id == JobSubmission.task_id,
+            family_task_match,
+            JobSubmission.kind == HARBOR_RUN_KIND,
+            JobSubmission.purged_at.is_(None),
+            ~AUDIENCES["signed_in"](),
+        ),
+        sa.exists().where(
+            Task.task_id == Trial.task_id,
+            family_task_match,
+            Trial.owner_only.is_(True),
+        ),
+        sa.exists().where(
+            Task.task_id == TaskShare.task_id,
+            family_task_match,
+        ),
+        sa.exists().where(
+            Task.task_id == CustomBenchmarkTask.task_id,
+            family_task_match,
+            CustomBenchmark.benchmark_id == CustomBenchmarkTask.benchmark_id,
+            CustomBenchmark.archived_at.is_(None),
+            CustomBenchmark.deletion_started_at.is_(None),
+            sa.or_(
+                CustomBenchmark.visibility != "public",
+                sa.exists().where(
+                    CustomBenchmarkShare.benchmark_id == CustomBenchmark.benchmark_id
+                ),
+            ),
+        ),
     )
 
 
@@ -930,17 +1010,17 @@ async def refresh_all_canonical_task_counts(
         repair=_repair_dataset,
     )
     custom = CustomBenchmarkTaskMember
-    pending = (
+    due = (
         sa.select(custom.org, custom.name)
-        .where(custom.run_readiness.is_(None))
+        .where(sa.or_(custom.run_readiness.is_(None), _private_family(custom)))
         .distinct()
-        .subquery("pending_custom_families")
+        .subquery("due_custom_families")
     )
     numbered = sa.select(
-        pending.c.org,
-        pending.c.name,
+        due.c.org,
+        due.c.name,
         (
-            (sa.func.row_number().over(order_by=(pending.c.org, pending.c.name)) - 1)
+            (sa.func.row_number().over(order_by=(due.c.org, due.c.name)) - 1)
             // CUSTOM_REPAIR_FAMILIES
         ).label("chunk"),
     ).subquery("numbered_custom_families")
@@ -957,54 +1037,12 @@ async def refresh_all_canonical_task_counts(
         .order_by(numbered.c.chunk),
         repair=_repair_custom,
     )
-    family_task_match = sa.or_(
-        sa.and_(Task.org == member.org, Task.name == member.name),
-        sa.exists().where(
-            TaskRunReturn.fork_task_id == Task.task_id,
-            TaskRunReturn.parent_org == member.org,
-            TaskRunReturn.parent_name == member.name,
-        ),
-    )
     async with sessions() as session:
         private_rows = (
             (
                 await session.execute(
                     sa.select(member.dataset_id)
-                    .where(
-                        sa.or_(
-                            sa.exists().where(
-                                Task.task_id == JobSubmission.task_id,
-                                family_task_match,
-                                JobSubmission.kind == HARBOR_RUN_KIND,
-                                JobSubmission.purged_at.is_(None),
-                                ~AUDIENCES["signed_in"](),
-                            ),
-                            sa.exists().where(
-                                Task.task_id == Trial.task_id,
-                                family_task_match,
-                                Trial.owner_only.is_(True),
-                            ),
-                            sa.exists().where(
-                                Task.task_id == TaskShare.task_id,
-                                family_task_match,
-                            ),
-                            sa.exists().where(
-                                Task.task_id == CustomBenchmarkTask.task_id,
-                                family_task_match,
-                                CustomBenchmark.benchmark_id
-                                == CustomBenchmarkTask.benchmark_id,
-                                CustomBenchmark.archived_at.is_(None),
-                                CustomBenchmark.deletion_started_at.is_(None),
-                                sa.or_(
-                                    CustomBenchmark.visibility != "public",
-                                    sa.exists().where(
-                                        CustomBenchmarkShare.benchmark_id
-                                        == CustomBenchmark.benchmark_id
-                                    ),
-                                ),
-                            ),
-                        )
-                    )
+                    .where(_private_family(member))
                     .distinct()
                     .order_by(member.dataset_id.asc())
                 )

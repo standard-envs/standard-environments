@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 from runpy import run_path
 from types import SimpleNamespace
@@ -102,8 +103,8 @@ async def test_resolve_keeps_a_family_only_custom_members_hold() -> None:
 async def test_member_locks_take_custom_task_keys_before_custom_rows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Canonical rows, then each custom member's operator key row, then custom rows:
-    the member projection's own order, so a membership write cannot cross a refresh."""
+    """Canonical rows, then each custom member's operator key row, then custom rows, in
+    the projection's order; a lock alone selects only each row's key, as main did."""
     monkeypatch.setattr(
         canonical_task_counts,
         "_resolve_target_families",
@@ -116,13 +117,19 @@ async def test_member_locks_take_custom_task_keys_before_custom_rows(
     )
     assert len(seen) == 3
     canonical, keys, custom = seen
-    assert canonical.startswith("SELECT canonical_dataset_task_members.")
+    assert canonical.startswith(
+        "SELECT canonical_dataset_task_members.dataset_id, "
+        "canonical_dataset_task_members.ordinal \nFROM"
+    )
     assert canonical.endswith("FOR UPDATE")
     assert keys.startswith("SELECT task_keys.task_id")
     assert "task_keys.key = 'audience:evidence'" in keys
     assert "FROM custom_benchmark_task_members" in keys
     assert keys.endswith("ORDER BY task_keys.task_id ASC FOR UPDATE")
-    assert custom.startswith("SELECT custom_benchmark_task_members.")
+    assert custom.startswith(
+        "SELECT custom_benchmark_task_members.benchmark_id, "
+        "custom_benchmark_task_members.ordinal \nFROM"
+    )
     assert custom.endswith(
         "ORDER BY custom_benchmark_task_members.benchmark_id ASC, "
         "custom_benchmark_task_members.ordinal ASC FOR UPDATE"
@@ -248,7 +255,7 @@ class _StartupSession:
 
 
 @pytest.mark.asyncio
-async def test_startup_fills_pending_custom_families_in_dated_chunks(
+async def test_startup_fills_due_custom_families_in_dated_chunks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Pending custom families repair ten per transaction, locked like a dataset."""
@@ -280,14 +287,42 @@ async def test_startup_fills_pending_custom_families_in_dated_chunks(
     drift = _sql(custom["drift_stmt"])
     assert "custom_benchmark_task_members.run_readiness IS NULL" in drift
     assert (
-        "FLOOR((row_number() OVER (ORDER BY pending_custom_families.org, "
-        "pending_custom_families.name) - 1) / 10) AS chunk"
+        "FLOOR((row_number() OVER (ORDER BY due_custom_families.org, "
+        "due_custom_families.name) - 1) / 10) AS chunk"
     ) in drift
 
     repaired = await custom["repair"](Mock(), [["o", "t"], ["o", "u"]])
     assert repaired == 2
     assert order == ["rows", "families", "refresh"]
     refresh.assert_awaited_once_with(ANY, families={("o", "t"), ("o", "u")})
+
+
+@pytest.mark.asyncio
+async def test_startup_repairs_private_custom_families_as_private_datasets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each start repairs a custom family on the private datasets' conditions, as well
+    as a pending one, so a filled row a missed refresh left behind is recounted."""
+    passes = AsyncMock(return_value=0)
+    monkeypatch.setattr(canonical_task_counts, "run_startup_reconcile_pass", passes)
+    seen: list[str] = []
+    await canonical_task_counts.refresh_all_canonical_task_counts(
+        lambda: _StartupSession(seen)
+    )
+    private = next(
+        sql
+        for sql in seen
+        if sql.startswith("SELECT DISTINCT canonical_dataset_task_members.dataset_id")
+    )
+    conditions = private.split("\nWHERE ", 1)[1].rsplit(" ORDER BY", 1)[0]
+    assert "trials.owner_only IS true" in conditions
+    drift = _sql(passes.await_args_list[1].kwargs["drift_stmt"])
+    assert (
+        "WHERE custom_benchmark_task_members.run_readiness IS NULL OR "
+        + conditions.replace(
+            "canonical_dataset_task_members", "custom_benchmark_task_members"
+        )
+    ) in drift
 
 
 @pytest.mark.asyncio
@@ -307,6 +342,47 @@ async def test_startup_keeps_viewer_counts_of_custom_only_families(
     assert sweep.startswith("DELETE FROM canonical_task_viewer_counts")
     assert "FROM canonical_dataset_task_members" in sweep
     assert "FROM custom_benchmark_task_members" in sweep
+
+
+@pytest.mark.asyncio
+async def test_role_change_leaves_custom_only_families_to_the_drain(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A role change counts families canonical members hold in its request, as before,
+    and queues the families only custom members hold for the drain."""
+    monkeypatch.setattr(
+        canonical_task_counts,
+        "_resolve_target_families",
+        AsyncMock(return_value=[("o", "custom"), ("o", "kept")]),
+    )
+    refresh = AsyncMock(return_value=1)
+    monkeypatch.setattr(canonical_task_counts, "refresh_canonical_task_counts", refresh)
+    seen: list[str] = []
+    results: Iterator[list[object]] = iter(
+        [[("o", "custom"), ("o", "kept")], [("o", "kept")], []]  # union, held, queue
+    )
+
+    async def run(statement: Any) -> MagicMock:
+        """Record *statement* and answer with the next result."""
+        seen.append(_sql(statement))
+        return _result(next(results))
+
+    changed = await canonical_task_counts.refresh_user_canonical_task_counts(
+        SimpleNamespace(execute=run),
+        "u",
+    )
+    assert changed == 1
+    refresh.assert_awaited_once_with(
+        ANY, families={("o", "kept")}, include_readiness=False, user_ids=["u"]
+    )
+    held, queue = seen[1:]
+    assert held.startswith("SELECT DISTINCT canonical_dataset_task_members.org")
+    assert queue.startswith(
+        "INSERT INTO score_refresh_queue (task_org, task_name, queued_by_insert, "
+        "drain_only) SELECT custom_only_families.org, custom_only_families.name, "
+        "true AS anon_1, true AS anon_2 \nFROM (SELECT unnest(ARRAY['o']) AS org, "
+        "unnest(ARRAY['custom']) AS name) AS custom_only_families"
+    )
 
 
 def test_run_keys_follow_runnable_to_rather_than_visible_to() -> None:

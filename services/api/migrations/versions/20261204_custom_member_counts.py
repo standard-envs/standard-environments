@@ -400,6 +400,7 @@ def upgrade() -> None:
     )
     # Every row reads as pending until the startup reconcile (`canonical_task_counts`)
     # fills it, in chunks of `CUSTOM_REPAIR_FAMILIES` families.
+    # bounded: DDL only; defines functions or triggers and touches no rows.
     op.execute(MEMBER_REFRESH)
 
     # No foreign key to `tasks`, for the reason `task_keys` gives.
@@ -414,8 +415,10 @@ def upgrade() -> None:
     op.execute(BACKFILL)
     op.create_index("ix_task_run_keys_key", "task_run_keys", ["key", "task_id"])
     for table, named, columns in SOURCES:
+        # bounded: DDL only; defines functions or triggers and touches no rows.
         op.execute(_triggers(table, named, columns, "task_run_keys"))
         for event, rows in EVENTS:
+            # bounded: DDL only; defines functions or triggers and touches no rows.
             op.execute(
                 f"CREATE TRIGGER task_run_keys_{event.lower()} AFTER {event}"
                 f" ON {table}\n    REFERENCING {rows}\n"
@@ -424,7 +427,9 @@ def upgrade() -> None:
     # bounded: rewrites only rows a commit changed since the backfill's read.
     op.execute(CATCH_UP)
 
+    # bounded: DDL only; defines functions or triggers and touches no rows.
     op.execute(KEYS)
+    # bounded: DDL only; defines functions or triggers and touches no rows.
     op.execute(_share_watch(SHARE_COLUMNS))
     # bounded: one stored list per account (8 active on 2026-12-04).
     op.execute("SELECT refresh_user_permissions(ARRAY(SELECT user_id FROM users))")
@@ -432,13 +437,17 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Restore the account keys and projection, then drop run keys and the columns."""
+    # bounded: DDL only; defines functions or triggers and touches no rows.
     op.execute(_share_watch(PREVIOUS_SHARE_COLUMNS))
+    # bounded: DDL only; defines functions or triggers and touches no rows.
     op.execute(PREVIOUS_KEYS)
     # bounded: one stored list per account.
     op.execute("SELECT refresh_user_permissions(ARRAY(SELECT user_id FROM users))")
     for table, _named, _columns in reversed(SOURCES):
         for event, _rows in EVENTS:
+            # bounded: DDL only; defines functions or triggers and touches no rows.
             op.execute(f"DROP TRIGGER task_run_keys_{event.lower()} ON {table}")
+        # bounded: DDL only; defines functions or triggers and touches no rows.
         op.execute(f"DROP FUNCTION task_run_keys_{table}()")
     op.execute("DROP FUNCTION refresh_task_run_keys(uuid[])")
     op.execute("DROP FUNCTION task_run_key_rows(uuid[])")
