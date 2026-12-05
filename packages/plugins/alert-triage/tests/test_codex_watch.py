@@ -81,8 +81,8 @@ def test_a_summary_someone_else_posted_does_not_end_the_round(tmp_path: Path) ->
 
 
 def jq_gh(tmp_path: Path, comments: list[dict], head: str = HEAD) -> dict[str, str]:
-    """PATH with a `gh` that answers the head read (`head`, open) and the commit read, and runs the watcher's
-    own `--jq` over *comments* with the real `jq`, so its comment predicates are what is tested."""
+    """PATH with a `gh` that answers the head and commit reads, then pages comments like the requested query and
+    runs the watcher's `--jq` over that page with the real `jq`."""
     import json
     import sys
 
@@ -93,15 +93,24 @@ def jq_gh(tmp_path: Path, comments: list[dict], head: str = HEAD) -> dict[str, s
     gh = bin_dir / "gh"
     gh.write_text(
         f"#!{sys.executable}\n"
-        "import subprocess, sys\n"
+        "import json, subprocess, sys\n"
+        f"fixture = {str(fixture)!r}\n"
+        "comments = json.load(open(fixture))['comments']\n"
         "args = sys.argv[1:]\n"
-        "fields = args[args.index('--json') + 1]\n"
-        f"if fields == 'headRefOid,state': print('{head} OPEN')\n"
-        "elif fields == 'commits': print('2026-11-11T10:00:00Z')\n"
+        "if args[:2] == ['pr', 'view']:\n"
+        "    fields = args[args.index('--json') + 1]\n"
+        f"    if fields == 'headRefOid,state': print('{head} OPEN')\n"
+        "    elif fields == 'commits': print('2026-11-11T10:00:00Z')\n"
+        "    else: payload = {'comments': comments[:100]}\n"
+        "elif args[:2] == ['api', 'graphql']:\n"
+        "    query = args[args.index('-f') + 1]\n"
+        "    page = comments[-100:] if 'comments(last: 100)' in query else comments[:100]\n"
+        "    payload = {'data': {'repository': {'pullRequest': {'comments': {'nodes': page}}}}}\n"
         "else:\n"
-        "    expr = args[args.index('--jq') + 1]\n"
-        f"    done = subprocess.run(['jq', '-r', expr, {str(fixture)!r}], capture_output=True, text=True)\n"
-        "    sys.stdout.write(done.stdout)\n"
+        "    sys.exit(2)\n"
+        "expr = args[args.index('--jq') + 1]\n"
+        "done = subprocess.run(['jq', '-r', expr], input=json.dumps(payload), capture_output=True, text=True)\n"
+        "sys.stdout.write(done.stdout)\n"
     )
     gh.chmod(0o755)
     return {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
@@ -122,6 +131,35 @@ def test_each_codex_quota_notice_ends_the_round(tmp_path: Path, notice: str) -> 
     comments = [{"author": {"login": "chatgpt-codex-connector"}, "createdAt": "2026-11-11T11:00:00Z", "body": notice}]
 
     done = watch(jq_gh(tmp_path, comments))
+
+    assert done.stdout.strip() == "CODEX_QUOTA head=abcdef1 at=2026-11-11T11:00:00Z"
+
+
+def test_a_quota_notice_after_the_first_100_comments_ends_the_round(tmp_path: Path) -> None:
+    """The newest comment page keeps a quota notice visible after a busy PR has more than 100 comments."""
+    comments = [f"older-{n}" for n in range(100)]
+    notice = "You have reached your Codex usage limits for code reviews."
+    comments.append(notice)
+    assert notice not in comments[:100] and notice in comments[-100:]
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    gh = bin_dir / "gh"
+    gh.write_text(
+        "#!/usr/bin/env bash\n"
+        'case "$*" in\n'
+        f'  *"headRefOid,state"*) echo "{HEAD} OPEN" ;;\n'
+        '  *"--json commits"*) echo "2026-11-11T10:00:00Z" ;;\n'
+        '  *"comments(last: 100)"*"Codex usage limits"*) echo "2026-11-11T11:00:00Z" ;;\n'
+        '  *) echo "" ;;\n'
+        "esac\n"
+    )
+    gh.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+    sleep = tmp_path / "bin" / "sleep"
+    sleep.write_text('#!/bin/sh\necho slept >&2\nkill -TERM "$PPID"\n')
+    sleep.chmod(0o755)
+
+    done = watch(env)
 
     assert done.stdout.strip() == "CODEX_QUOTA head=abcdef1 at=2026-11-11T11:00:00Z"
 

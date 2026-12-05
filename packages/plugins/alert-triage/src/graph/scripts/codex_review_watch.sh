@@ -6,8 +6,17 @@
 set -u
 repo=$1
 pr=$2
+owner=${repo%%/*}
+name=${repo#*/}
 # Only Codex's own comments count: anyone can post the marker and finished rows (PR 1773 review).
 codex='.author.login == "chatgpt-codex-connector"'
+comments_query='query($owner: String!, $repo: String!, $pr_number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $pr_number) {
+      comments(last: 100) { nodes { author { login } body createdAt } }
+    }
+  }
+}'
 while true; do
   head=$(gh pr view "$pr" -R "$repo" --json headRefOid,state --jq '"\(.headRefOid) \(.state)"' 2>/dev/null)
   sha=${head%% *}
@@ -17,12 +26,14 @@ while true; do
   # Out of Codex quota after this head was committed: the reviews will not run. Every
   # wording Codex posts (scripts/watch_pr.py's QUOTA_NOTICE_PREFIXES too) names its usage limits.
   pushed=$(gh pr view "$pr" -R "$repo" --json commits --jq '.commits[-1].committedDate' 2>/dev/null)
-  quota=$(gh pr view "$pr" -R "$repo" --json comments --jq '[.comments[] | select('"$codex"' and (.body | contains("Codex usage limits")))] | last | .createdAt // ""' 2>/dev/null)
+  quota=$(gh api graphql -F owner="$owner" -F repo="$name" -F pr_number="$pr" -f query="$comments_query" \
+    --jq '[.data.repository.pullRequest.comments.nodes[] | select('"$codex"' and (.body | contains("Codex usage limits")))] | last | .createdAt // ""' 2>/dev/null)
   if [[ "$quota" == 20* && -n "$pushed" && "$quota" > "$pushed" ]]; then
     echo "CODEX_QUOTA head=$short at=$quota"
     exit 0
   fi
-  body=$(gh pr view "$pr" -R "$repo" --json comments --jq '[.comments[] | select('"$codex"' and (.body | contains("codex-pull-request-review-summary")))] | last | .body' 2>/dev/null)
+  body=$(gh api graphql -F owner="$owner" -F repo="$name" -F pr_number="$pr" -f query="$comments_query" \
+    --jq '[.data.repository.pullRequest.comments.nodes[] | select('"$codex"' and (.body | contains("codex-pull-request-review-summary")))] | last | .body' 2>/dev/null)
   rows=$(printf '%s\n' "$body" | grep -E '\*\*(Code|Security) Review\*\*')
   if [[ -n "$sha" && $(printf '%s\n' "$rows" | grep -c "\`$short\`") -eq 2 ]] && ! printf '%s\n' "$rows" | grep -q 'Running'; then
     echo "CODEX_DONE head=$short"
