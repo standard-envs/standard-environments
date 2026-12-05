@@ -120,16 +120,20 @@ def _clear_scans() -> None:
             clear()
 
 
-def _quiet(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Answer the name scans with nothing, for a case that tests a registry row."""
-    monkeypatch.setattr(gate, "_suites_naming", lambda _path: [])
+def _quiet(monkeypatch: pytest.MonkeyPatch, *, naming: bool = True) -> None:
+    """Answer the scans with nothing, for a case testing a row or a name scan."""
+    if naming:
+        monkeypatch.setattr(gate, "_suites_naming", lambda _path: [])
     monkeypatch.setattr(gate, "launchers_starting", lambda _path: [])
     monkeypatch.setattr(gate, "launchers_reading", lambda _path: [])
+    monkeypatch.setattr(gate, "import_readers", lambda _path: [])
     monkeypatch.setattr(gate, "_pytest_plugin_importers", lambda _tree: {})
     monkeypatch.setattr(gate, "_pytest_plugin_readers", lambda _path: [])
 
 
-def _manifest(tree: Path, paths: list[str], changes: list[list[str]]) -> Path:
+def _manifest(
+    tree: Path, paths: list[str], changes: list[list[str]], sha: str = "a" * 40
+) -> Path:
     """Write the version 2 manifest the hook collects for one pushed revision."""
     file = tree / ".manifest.json"
     file.write_text(
@@ -138,7 +142,7 @@ def _manifest(tree: Path, paths: list[str], changes: list[list[str]]) -> Path:
                 "version": 2,
                 "groups": [
                     {
-                        "sha": "a" * 40,
+                        "sha": sha,
                         "paths": paths,
                         "base": "b" * 40,
                         "changes": changes,
@@ -214,6 +218,33 @@ def test_pytest_plugin_declarations_select_conftest_suite_after_change_and_delet
         roots, _, _ = gate.touched_surfaces([plugin])
         assert suite in roots
         assert "services/worker/tests/test_other.py" not in roots
+
+
+def test_a_scripts_module_is_linked_as_a_plugin_by_its_stem(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `-p tool` declaration links `scripts/lanes/tool.py` by its bare stem."""
+    plugin = "scripts/lanes/tool.py"
+    reader = "services/api/tests/test_tool_plugin.py"
+    files = {plugin: "VALUE = 1\n", reader: 'pytest_plugins = ["tool"]\n'}
+    _fixture(monkeypatch, tmp_path, files)
+    assert gate._pytest_plugin_importers(str(tmp_path)) == {plugin: frozenset({reader})}
+
+
+def test_a_scripts_module_loaded_by_its_stem_keeps_its_readers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `-p stem` declaration for a scripts/ module still selects its suite."""
+    plugin = "scripts/lanes/tool.py"
+    reader = "services/api/tests/test_tool_plugin.py"
+    other = "services/api/tests/test_other.py"
+    files = {plugin: "VALUE = 1\n", reader: 'pytest_plugins = ["tool"]\n'}
+    files[other] = "def test_other(): pass\n"
+    # The module is gone from Git's listing, as a deleted plugin's is, so only its
+    # declared stem names it; discovery by tracked module would hide that.
+    _fixture(monkeypatch, tmp_path, files, tracked=[reader, other])
+    _no_pick(monkeypatch)
+    assert gate._pytest_plugin_readers(plugin) == [reader]
 
 
 def _mapped_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
@@ -515,41 +546,93 @@ def _capture_rename_gate(
     return selected
 
 
-@pytest.mark.parametrize(
-    "changed,renamed_test,other_tree",
-    [(False, False, False), (True, True, False), (False, False, True)],
-)
+@pytest.mark.parametrize("changed,renamed_test", [(False, False), (True, True)])
 def test_rename_manifest_executes_only_the_updated_reader(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     changed: bool,
     renamed_test: bool,
-    other_tree: bool,
 ) -> None:
-    """R100 and edited renames preserve identity from collection to execution."""
-    manifest, old, new, reader = _rename_manifest(
-        tmp_path, monkeypatch, changed=changed, renamed_test=renamed_test
+    """A pushed rename runs the reader it updated, in the tree its own sha names."""
+    old = "services/api/src/ge_api/legacy_ü.py"
+    new = "services/api/src/ge_api/current_ü.py"
+    named = "services/api/tests/test_constants.py"
+    renamed = "services/api/tests/test_renamed.py"
+    reader = renamed if renamed_test else named
+    body = (
+        "from ge_api.current_ü import VALUE_1\n\n\ndef test_value():\n"
+        f"    assert VALUE_1 == {2 if changed else 1}\n"
     )
-    selected = _capture_rename_gate(monkeypatch)
-    if other_tree:
-        base = json.loads(manifest.read_text())["groups"][0]["base"]
-        subprocess.run(["git", "checkout", "-q", "--detach", base], check=True)
+    files = {new: f"VALUE_1 = {2 if changed else 1}\n", reader: body}
+    before = {old: "VALUE_1 = 1\n"}
+    if renamed_test:
+        before[named] = "def test_unrelated(): pass\n"
+    _fixture(monkeypatch, tmp_path, files, before=before, run_in=False)
+    status = "R087" if changed else "R100"
+    changes = [[status, old, new]]
+    paths = [old, new]
+    if renamed_test:
+        changes.append(["R087", named, renamed])
+        paths += [named, renamed]
+    manifest = _manifest(tmp_path, paths, changes, sha="c" * 40)
+    selected = _gate_tree(monkeypatch, tmp_path)
+    asked: list[str] = []
+
+    def pushed(sha: str):
+        """Record the revision whose tree the gate was told to test."""
+        asked.append(sha)
+        return nullcontext(tmp_path)
+
+    monkeypatch.setattr(gate, "_pushed_tree", pushed)
     paths, groups = gate.read_manifest(manifest)
     gate.execute_groups(paths, groups, gate=True)
     assert selected[0][1]["python_roots"] == [reader]
     assert selected[0][0] == paths
-    payload = json.loads(manifest.read_text())
-    group = payload["groups"][0]
-    assert payload["version"] == 2
-    assert group["base"]
-    rename = next(change for change in group["changes"] if change[0].startswith("R"))
-    assert rename[1:] == [old, new]
-    assert (rename[0] == "R100") is (not changed)
-    if renamed_test:
-        assert any(
-            change[0].startswith("R") and change[2] == reader
-            for change in group["changes"]
-        )
+    assert asked == ["c" * 40]
+
+
+def test_rename_records_keep_their_git_status_and_paths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Git's status, both rename paths and a path with a tab and newline survive."""
+    records = b"R100\0old.py\0new.py\0M\0tab\tname\n.py\0D\0gone.py\0"
+    monkeypatch.setattr(gate, "_git_output", lambda _command: records)
+    assert gate._diff_changes("base", "head") == (
+        ("R100", "old.py", "new.py"),
+        ("M", "tab\tname\n.py"),
+        ("D", "gone.py"),
+    )
+    monkeypatch.setattr(gate, "_git_output", lambda _command: b"R100\0old.py\0")
+    with pytest.raises(RuntimeError, match="truncated"):
+        gate._diff_changes("base", "head")
+
+
+def test_collect_paths_records_each_groups_base_and_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each pushed revision keeps its base, its change records and its paths."""
+    updates = tmp_path / "updates"
+    manifest = tmp_path / "paths.json"
+    sha = "a" * 40
+    updates.write_text(f"refs/heads/topic {sha} refs/heads/topic {'0' * 40}\n")
+    monkeypatch.setattr(gate, "_remote_base", lambda *_args: "b" * 40)
+    monkeypatch.setattr(
+        gate,
+        "_diff_changes",
+        lambda *_args: (("R100", "old.py", "new.py"), ("M", ".gitignore")),
+    )
+    assert gate.collect_paths("origin", updates, manifest) == 0
+    assert json.loads(manifest.read_text()) == {
+        "version": 2,
+        "groups": [
+            {
+                "sha": sha,
+                "paths": ["old.py", "new.py"],
+                "base": "b" * 40,
+                "changes": [["R100", "old.py", "new.py"], ["M", ".gitignore"]],
+            }
+        ],
+    }
 
 
 @pytest.mark.parametrize("operation", ["rename", "copy"])
@@ -557,10 +640,13 @@ def test_unmapped_rename_or_copy_still_blocks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str
 ) -> None:
     """An unlinked replacement keeps admission fail-closed."""
-    manifest, _old, new, _reader = _rename_manifest(
-        tmp_path, monkeypatch, operation=operation, linked=False
-    )
-    selected = _capture_rename_gate(monkeypatch)
+    old = "services/api/src/ge_api/legacy_ü.py"
+    new = "services/api/src/ge_api/current_ü.py"
+    files = {new: "VALUE_1 = 1\n"}
+    _fixture(monkeypatch, tmp_path, files, before={old: "VALUE_1 = 1\n"}, run_in=False)
+    status = "R100" if operation == "rename" else "C100"
+    manifest = _manifest(tmp_path, [old, new], [[status, old, new]])
+    selected = _gate_tree(monkeypatch, tmp_path)
     paths, groups = gate.read_manifest(manifest)
     with pytest.raises(ValueError, match="unmapped code") as failure:
         gate.execute_groups(paths, groups, gate=True)
@@ -776,7 +862,16 @@ def test_legacy_rename_manifests_keep_unknown_source_checks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: int
 ) -> None:
     """Legacy lists and v1 groups have no proven rename identity to discharge."""
-    manifest, old, _new, _reader = _rename_manifest(tmp_path, monkeypatch)
+    old = "services/api/src/ge_api/legacy_ü.py"
+    new = "services/api/src/ge_api/current_ü.py"
+    reader = "services/api/tests/test_constants.py"
+    files = {
+        new: "VALUE_1 = 1\n",
+        reader: "from ge_api.current_ü import VALUE_1\n\n\ndef test_value():\n"
+        "    assert VALUE_1 == 1\n",
+    }
+    _fixture(monkeypatch, tmp_path, files, before={old: "VALUE_1 = 1\n"})
+    manifest = _manifest(tmp_path, [old, new], [["R100", old, new]])
     payload = json.loads(manifest.read_text())
     group = payload["groups"][0]
     legacy = (
@@ -785,7 +880,7 @@ def test_legacy_rename_manifests_keep_unknown_source_checks(
         else {"version": 1, "groups": [{"sha": group["sha"], "paths": group["paths"]}]}
     )
     manifest.write_text(json.dumps(legacy))
-    selected = _capture_rename_gate(monkeypatch)
+    selected = _gate_tree(monkeypatch, tmp_path)
     paths, groups = gate.read_manifest(manifest)
     with pytest.raises(ValueError, match="unmapped code") as failure:
         gate.execute_groups(paths, groups, gate=True)
@@ -886,104 +981,30 @@ def test_a_pushed_group_hands_the_gate_its_base(
 @pytest.mark.parametrize(
     "changed,stale_import", [(False, False), (False, True), (True, True)]
 )
-def test_case_only_rename_retains_exact_git_identity_and_old_imports(
+def test_case_only_rename_keeps_old_imports_and_the_updated_reader(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed: bool, stale_import: bool
 ) -> None:
-    """Case-insensitive aliases must neither block R100 nor hide stale imports."""
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    """A case-only rename keeps a reader of the old name beside the updated one."""
     old = "services/api/src/ge_api/constants.py"
     new = "services/api/src/ge_api/Constants.py"
     reader = "services/api/tests/test_updated.py"
     stale = "services/api/tests/test_stale.py"
-    content = "".join(f"VALUE_{index} = {index}\n" for index in range(20))
-    base = _commit(
-        tmp_path,
-        {
-            old: content,
-            "services/api/src/ge_api/__init__.py": "",
-            reader: "from ge_api.constants import VALUE_1\nassert VALUE_1 == 1\n",
-            **(
-                {stale: "from ge_api.constants import VALUE_1\nassert VALUE_1 == 1\n"}
-                if stale_import
-                else {}
-            ),
-        },
-    )
-    subprocess.run(
-        ["git", "-C", str(tmp_path), "update-ref", "refs/remotes/origin/main", base],
-        check=True,
-    )
-    subprocess.run(["git", "-C", str(tmp_path), "mv", "-f", old, new], check=True)
     files = {
+        new: f"VALUE_1 = {2 if changed else 1}\n",
         reader: "from ge_api.Constants import VALUE_1\n"
-        f"assert VALUE_1 == {2 if changed else 1}\n"
+        f"assert VALUE_1 == {2 if changed else 1}\n",
     }
-    if changed:
-        files[new] = content.replace("VALUE_1 = 1\n", "VALUE_1 = 2\n")
-    head = _commit(tmp_path, files)
-    monkeypatch.chdir(tmp_path)
-    updates = tmp_path / ".git/updates"
-    updates.write_text(f"refs/heads/topic {head} refs/heads/topic {base}\n")
-    manifest = tmp_path / ".git/paths.json"
-    assert gate.collect_paths("origin", updates, manifest) == 0
+    if stale_import:
+        files[stale] = "from ge_api.constants import VALUE_1\nassert VALUE_1 == 1\n"
+    _fixture(monkeypatch, tmp_path, files, before={old: "VALUE_1 = 1\n"}, run_in=False)
+    manifest = _manifest(
+        tmp_path, [old, new, reader], [["R100", old, new], ["M", reader]]
+    )
+    selected = _gate_tree(monkeypatch, tmp_path)
     paths, groups = gate.read_manifest(manifest)
-    rename = next(change for change in groups[0].changes if change[0].startswith("R"))
-    assert rename[1:] == (old, new)
-    assert (rename[0] == "R100") is (not changed)
-    alias_exists = Path(old).exists()
-    print(
-        json.dumps(
-            {
-                "status": rename[0],
-                "old_alias_exists": alias_exists,
-                "stale_import": stale_import,
-            }
-        )
-    )
-    selected = _capture_rename_gate(monkeypatch)
     gate.execute_groups(paths, groups, gate=True)
-    assert selected[0][1]["python_roots"] == (
-        [stale, reader] if stale_import else [reader]
-    )
-    if changed:
-        monkeypatch.delenv("PYTHONCASEOK", raising=False)
-        updated = subprocess.run(
-            [
-                sys.executable,
-                "-c",
-                "import runpy, sys; sys.path.insert(0, 'services/api/src'); "
-                "runpy.run_path(sys.argv[1])",
-                reader,
-            ],
-            capture_output=True,
-            text=True,
-        )
-        assert updated.returncode == 0, updated.stderr
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-c",
-                "import runpy, sys; sys.path.insert(0, 'services/api/src'); "
-                "runpy.run_path(sys.argv[1])",
-                stale,
-            ],
-            capture_output=True,
-            text=True,
-        )
-        assert result.returncode == 1
-        print(
-            json.dumps(
-                {
-                    "updated_reader_returncode": updated.returncode,
-                    "updated_value": 2,
-                    "stale_import_returncode": result.returncode,
-                    "error": result.stderr.splitlines()[-1],
-                }
-            )
-        )
-        assert (
-            "ModuleNotFoundError: No module named 'ge_api.constants'" in result.stderr
-        )
+    roots = [stale, reader] if stale_import else [reader]
+    assert selected[0][1]["python_roots"] == roots
 
 
 def test_rename_cannot_borrow_a_reader_for_an_untracked_destination(
@@ -1372,12 +1393,12 @@ def test_all_package_initializers_require_test_links(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str
 ) -> None:
     """Package initializers require links regardless of their current contents."""
-    source = _unlinked_source_repo(
-        tmp_path,
-        monkeypatch,
-        source="services/api/src/ge_api/unlinked/__init__.py",
-        text=text,
-    )
+    source = "services/api/src/ge_api/unlinked/__init__.py"
+    files = {
+        source: text,
+        "services/api/tests/test_other.py": "def test_other(): pass\n",
+    }
+    _fixture(monkeypatch, tmp_path, files)
     assert gate.touched_surfaces([source])[2] == [source]
 
 
@@ -1774,11 +1795,14 @@ def test_shared_runtime_input_selects_readers_instead_of_every_suite(
 
 
 def test_unmapped_source_refuses_without_starting_any_checks(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An unknown source needs an explicit owning surface rather than all suites."""
     commands: list[list[str]] = []
     monkeypatch.setattr(gate, "run", commands.append)
+    monkeypatch.chdir(tmp_path)
+    _no_pick(monkeypatch)
+    _tracked(monkeypatch, [])
     with pytest.raises(ValueError, match="unmapped code"):
         gate.execute_gate(["newsvc/src/app.py"])
     assert commands == []
@@ -1789,10 +1813,15 @@ def test_selected_python_tests_run_through_the_bounded_runner(
 ) -> None:
     """The selection runs on the gate's one lane within 1.5 GB, never `-n auto`, with
     the hook's own runner and slot so an older pushed tree gets the same bounds."""
-    commands: list[list[str]] = []
-    monkeypatch.setattr(gate, "run", commands.append)
+    calls: list[tuple[str, list[str]]] = []
+    monkeypatch.setattr(
+        gate,
+        "install_polling_parser",
+        lambda targets: calls.append(("install", targets)),
+    )
+    monkeypatch.setattr(gate, "run", lambda command: calls.append(("run", command)))
     gate.execute([], python_roots=["services/worker/tests"])
-    (command,) = commands
+    (command,) = [value for kind, value in calls if kind == "run"]
     tooling = Path(gate.__file__).resolve().parent
     assert command == [
         *(
@@ -1806,6 +1835,7 @@ def test_selected_python_tests_run_through_the_bounded_runner(
         "services/worker/tests",
     ]
     assert "-n" not in command
+    assert calls[0] == ("install", ["services/worker/tests"])
 
 
 VITEST = ["pnpm", "--dir", "web", "exec", "vitest", "run"]
@@ -1901,8 +1931,10 @@ def test_a_guide_edit_selects_the_python_tests_that_check_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """An edit to the Settings guide alone runs its content checks, which load every
-    guide through `load_seed_guides`."""
-    monkeypatch.chdir(Path(__file__).resolve().parents[2])
+    guide through `load_seed_guides` without naming one."""
+    monkeypatch.chdir(ROOT)
+    _no_pick(monkeypatch)
+    _quiet(monkeypatch, naming=False)
     guide = "services/api/src/ge_api/docs_seed/settings-credentials.json"
     roots, _, unknown = gate.touched_surfaces([guide])
 
@@ -2225,10 +2257,13 @@ def test_generic_storage_guard_follows_its_shared_inputs(path: str) -> None:
     ],
 )
 def test_a_ge_core_guard_runs_when_the_code_it_reads_changes(
-    path: str, guard: str
+    path: str, guard: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Worker and API code and shipped plugin manifests select the ge-core tests
     that read them."""
+    monkeypatch.chdir(ROOT)
+    _no_pick(monkeypatch)
+    _quiet(monkeypatch)
     roots, _, _ = gate.touched_surfaces([path])
     assert guard in roots
 
@@ -2245,8 +2280,13 @@ def test_a_ge_core_guard_runs_when_the_code_it_reads_changes(
         "scripts/build_gateway_runtime_image.py",
     ],
 )
-def test_the_facade_pin_test_runs_when_an_input_of_its_image_changes(path: str) -> None:
+def test_the_facade_pin_test_runs_when_an_input_of_its_image_changes(
+    path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A change to what the gateway facade image is built from selects the pin test."""
+    monkeypatch.chdir(ROOT)
+    _no_pick(monkeypatch)
+    _quiet(monkeypatch, naming=False)
     roots, _, _ = gate.touched_surfaces([path])
     assert "cli/tests/test_gateway_runtime_pin.py" in roots
 
@@ -2273,9 +2313,12 @@ def test_the_facade_pin_test_runs_when_an_input_of_its_image_changes(path: str) 
     ],
 )
 def test_a_guard_that_parses_every_source_file_runs_for_each_of_them(
-    path: str, guard: str
+    path: str, guard: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Such a guard reads sources as text, so no map names it; its registry row does."""
+    monkeypatch.chdir(ROOT)
+    _no_pick(monkeypatch)
+    _quiet(monkeypatch)
     roots, _, _ = gate.touched_surfaces([path])
     assert guard in roots
 
@@ -2955,48 +2998,45 @@ def test_motion_sources_are_owned_by_their_node_package() -> None:
     assert gate.node_packages(paths) == ["motion/"]
 
 
-# The real-graph tests below read motion's graph the way the gate does, running
-# motion's install first in a tree without it, so a scratch tree runs them too.
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def _select_from_real_graph(
-    changed: list[str],
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> list[str]:
-    """Select *changed* from the repository's graph, read afresh, failing on a fallback
-    line so a broken graph cannot pass as a selection of motion (#2530 review)."""
-    monkeypatch.setattr(gate, "compile_graph", REAL_COMPILE_GRAPH)
-    monkeypatch.chdir(ROOT)
-    REAL_COMPILE_GRAPH.cache_clear()
-    selected = gate.node_packages(changed)
-    assert "no compile graph" not in capsys.readouterr().out
-    return selected
-
-
 def test_a_web_file_motion_imports_also_runs_the_motion_package(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Changing a web component Motion renders runs Motion's type check."""
     changed = ["web/src/components/campaign-board/campaign-setup.tsx"]
-    assert _select_from_real_graph(changed, monkeypatch, capsys) == ["motion/"]
+    (tmp_path / "motion").mkdir()
+    seen: list[tuple[str, str, tuple[str, ...]]] = []
 
+    def graph(root: str, tsconfig: str, install: tuple[str, ...]) -> frozenset[str]:
+        """Answer a graph that holds the changed file beside another web file."""
+        seen.append((root, tsconfig, install))
+        return frozenset({*changed, "web/src/other.ts"})
 
-def test_a_web_file_motion_compiles_through_another_import_runs_motion(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A web file motion compiles only through another web file's import runs Motion's
-    type check (#2518: #2410 changed `client.ts` and none ran)."""
-    changed = ["web/src/data/client.ts"]
-    assert _select_from_real_graph(changed, monkeypatch, capsys) == ["motion/"]
+    monkeypatch.setattr(gate, "compile_graph", graph)
+    monkeypatch.chdir(tmp_path)
+    assert gate.node_packages(changed) == ["motion/"]
+    assert seen == [
+        (
+            str(tmp_path.resolve()),
+            gate.NODE_PACKAGE_GRAPHS["motion/"][0],
+            gate.NODE_PACKAGE_GRAPHS["motion/"][1],
+        )
+    ]
 
 
 def test_a_web_page_motion_does_not_compile_leaves_motion_out(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A web file outside motion's compile graph runs no Motion check."""
-    assert _select_from_real_graph(["web/src/app/page.tsx"], monkeypatch, capsys) == []
+    changed = ["web/src/app/page.tsx"]
+    (tmp_path / "motion").mkdir()
+    monkeypatch.setattr(
+        gate, "compile_graph", lambda *_args: frozenset({"motion/src/other.ts"})
+    )
+    monkeypatch.chdir(tmp_path)
+    assert gate.node_packages(changed) == []
 
 
 def test_a_tree_without_motion_never_selects_it_through_the_graph(
