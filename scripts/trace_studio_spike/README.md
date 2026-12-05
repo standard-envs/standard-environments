@@ -72,10 +72,21 @@ private tmux, not an arbitrary command shell. The dashboard request adapter
 accepts only the pinned synthetic dashboard's exact methods and paths over the
 provider command channel. No model or private traces are needed for this test.
 The provider CLI is required; unsupported isolation or command transport fails
-closed. The job deletes its owned sandbox on exit.
+closed. Refused isolation emits only a fixed category and known boolean check
+results, never provider output or credential material. The job deletes its
+owned sandbox on exit and reports cleanup independently.
 
 `phase2-assets.json` records the immutable parent image and upstream asset pins;
 `prepare_image.py` checks clean committed source and hashes of those exact inputs
 before staging an offline build context. `Dockerfile.phase2` is separate from
 shared release images. The default image command verifies imports rather than
 starting a listener. The fixture must never be used as a general remote terminal.
+
+The host-only experiment controller and manual Chromium harness live with this
+source, not inside the deployed image. The controller requires an explicitly
+approved disposable launch and verifies the clean source and image provenance.
+It configures the provider-reported exact origin while the relay is private,
+checks that profile before opening public transport, and waits for confirmed
+isolation admission before starting the browser. Teardown steps are independent
+so recording an execution or cleanup receipt cannot prevent later owned-resource
+deletes. A failed hosted isolation check is not a browser acceptance result.

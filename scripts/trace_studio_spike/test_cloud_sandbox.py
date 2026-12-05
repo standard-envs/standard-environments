@@ -1,5 +1,6 @@
 """Exercise named sandbox admission and its fixed synthetic dashboard bridge."""
 
+import asyncio
 import base64
 import json
 from unittest.mock import AsyncMock, Mock
@@ -28,25 +29,162 @@ def _runner(*, denied: bool = True, credentials_absent: bool = True):
     )
 
 
-@pytest.mark.parametrize("failure", ["egress", "credential"])
+@pytest.mark.parametrize("failure", sorted(sandbox.PROOF_KEYS) + ["all"])
 async def test_failed_security_probe_refuses_terminal_and_deletes_owned_name(failure):
-    """Unverified egress or a shell credential closes admission before a PTY."""
-    runner = _runner(
-        denied=failure != "egress", credentials_absent=failure != "credential"
+    """Every false check stays visible while the dashboard and PTY remain closed."""
+    proof = {key: failure not in {key, "all"} for key in sandbox.PROOF_KEYS}
+    runner = AsyncMock(
+        side_effect=[
+            sandbox.CommandResult(0, b""),
+            sandbox.CommandResult(0, json.dumps(proof).encode()),
+            sandbox.CommandResult(0, b""),
+        ]
     )
-    runner.side_effect = [
-        runner.side_effect.__next__(),
-        runner.side_effect.__next__(),
-        sandbox.CommandResult(0, b""),
-    ]
     fixture = sandbox.NamedCloudSandbox(
         "sta279-synthetic",
         relay_origin="https://sta279-synthetic-abc.a.run.app",
         runner=runner,
         relay_peer=AsyncMock(return_value="192.0.2.1"),
     )
-    with pytest.raises(sandbox.SandboxUnavailable):
+    with pytest.raises(sandbox.SandboxIsolationRefused) as refusal:
         await fixture.start()
+    assert refusal.value.reason == "checks_failed"
+    assert refusal.value.checks == proof
+    assert fixture.proof == {}
+    with pytest.raises(sandbox.SandboxUnavailable):
+        fixture.pty_argv()
+    assert runner.await_count == 3
+    assert runner.await_args.args[0] == (
+        sandbox.SANDBOX_BINARY,
+        "delete",
+        "--force",
+        fixture.name,
+    )
+
+
+@pytest.mark.parametrize(
+    ("returncode", "output", "reason"),
+    [
+        (1, b"provider-secret /private/path KEY=value", "command_failed"),
+        (
+            1,
+            json.dumps(dict.fromkeys(sandbox.PROOF_KEYS, True)).encode(),
+            "command_failed",
+        ),
+        (0, b"provider-secret /private/path KEY=value", "shape_invalid"),
+        (0, b"\xff", "shape_invalid"),
+        (0, b"[]", "shape_invalid"),
+        (0, b"{}", "shape_invalid"),
+        (0, b'{"provider-secret /private/path KEY=value":true}', "shape_invalid"),
+        *[
+            (
+                0,
+                json.dumps(
+                    {**dict.fromkeys(sandbox.PROOF_KEYS, True), "non_root": value}
+                ).encode(),
+                "shape_invalid",
+            )
+            for value in (1, "provider-secret /private/path KEY=value", None)
+        ],
+    ],
+)
+async def test_invalid_probe_has_sanitized_refusal_and_never_starts_dashboard(
+    returncode, output, reason
+):
+    """Command and malformed-proof refusals discard untrusted provider output."""
+    runner = AsyncMock(
+        side_effect=[
+            sandbox.CommandResult(0, b""),
+            sandbox.CommandResult(returncode, output),
+            sandbox.CommandResult(0, b""),
+        ]
+    )
+    fixture = sandbox.NamedCloudSandbox(
+        "sta279-synthetic",
+        relay_origin="https://sta279-synthetic-abc.a.run.app",
+        runner=runner,
+        relay_peer=AsyncMock(return_value="192.0.2.1"),
+    )
+    with pytest.raises(sandbox.SandboxIsolationRefused) as refusal:
+        await fixture.start()
+    assert refusal.value.reason == reason
+    assert refusal.value.checks == {}
+    assert str(refusal.value) == "Sandbox isolation proof failed."
+    assert "provider-secret" not in repr(refusal.value)
+    assert fixture.proof == {}
+    with pytest.raises(sandbox.SandboxUnavailable):
+        fixture.pty_argv()
+    assert runner.await_count == 3
+    assert runner.await_args.args[0] == (
+        sandbox.SANDBOX_BINARY,
+        "delete",
+        "--force",
+        fixture.name,
+    )
+
+
+@pytest.mark.parametrize(
+    "cleanup_result",
+    [
+        sandbox.CommandResult(1, b"provider-secret /private/path KEY=value"),
+        RuntimeError("provider-secret /private/path KEY=value"),
+    ],
+)
+async def test_isolation_refusal_survives_cleanup_failure(cleanup_result):
+    """A failed owned deletion cannot erase the original safe check evidence."""
+    proof = {key: key != "non_root" for key in sandbox.PROOF_KEYS}
+    runner = AsyncMock(
+        side_effect=[
+            sandbox.CommandResult(0, b""),
+            sandbox.CommandResult(0, json.dumps(proof).encode()),
+            cleanup_result,
+        ]
+    )
+    fixture = sandbox.NamedCloudSandbox(
+        "sta279-synthetic",
+        relay_origin="https://sta279-synthetic-abc.a.run.app",
+        runner=runner,
+        relay_peer=AsyncMock(return_value="192.0.2.1"),
+    )
+    with pytest.raises(sandbox.SandboxIsolationRefused) as refusal:
+        await fixture.start()
+    assert refusal.value.reason == "checks_failed"
+    assert refusal.value.checks == proof
+    assert refusal.value.cleanup_failed is True
+    assert "provider-secret" not in str(refusal.value)
+    with pytest.raises(sandbox.SandboxUnavailable):
+        fixture.pty_argv()
+    assert runner.await_count == 3
+
+
+@pytest.mark.parametrize("error_type", [OSError, TimeoutError, asyncio.CancelledError])
+async def test_probe_command_exception_is_sanitized_without_swallowing_cancellation(
+    error_type,
+):
+    """Expected command errors become safe refusals while cancellation propagates."""
+    runner = AsyncMock(
+        side_effect=[
+            sandbox.CommandResult(0, b""),
+            error_type("provider-secret /private/path KEY=value"),
+            sandbox.CommandResult(0, b""),
+        ]
+    )
+    fixture = sandbox.NamedCloudSandbox(
+        "sta279-synthetic",
+        relay_origin="https://sta279-synthetic-abc.a.run.app",
+        runner=runner,
+        relay_peer=AsyncMock(return_value="192.0.2.1"),
+    )
+    if error_type is asyncio.CancelledError:
+        with pytest.raises(asyncio.CancelledError):
+            await fixture.start()
+    else:
+        with pytest.raises(sandbox.SandboxIsolationRefused) as refusal:
+            await fixture.start()
+        assert refusal.value.reason == "command_failed"
+        assert refusal.value.checks == {}
+        assert refusal.value.__suppress_context__ is True
+        assert "provider-secret" not in str(refusal.value)
     with pytest.raises(sandbox.SandboxUnavailable):
         fixture.pty_argv()
     assert runner.await_count == 3

@@ -5,3 +5,10 @@
   status: pass
   method: "Read TM-39 against local and hosted synthetic relay, launcher, sandbox admission, dashboard fixture, and focused tests; hosted provider verification remains separate"
   details: "Record isolated hosted fixture security scope and limits"
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-279-phase2"
+  at: "2026-12-05T18:35:26.628672Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against retained fail-closed named-sandbox predicate, sanitized refusal logging, exact private-first origin controller and independent cleanup, plus mocked tests; no hosted proof claim"
+  details: "Record attempt3 diagnostic and controller scope"

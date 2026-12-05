@@ -1,11 +1,12 @@
 """Pin hosted fixture configuration and isolation admission without cloud calls."""
 
+import json
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from scripts.trace_studio_spike import phase2
+from scripts.trace_studio_spike import cloud_sandbox, phase2
 
 
 def _settings():
@@ -35,7 +36,75 @@ async def test_failed_admission_does_not_construct_terminal(monkeypatch, tmp_pat
     sandbox.close.assert_awaited_once()
 
 
-async def test_job_cleans_sandbox_when_launcher_fails(monkeypatch, tmp_path):
+@pytest.mark.parametrize("reason", ["command_failed", "shape_invalid", "checks_failed"])
+async def test_isolation_refusal_logs_only_reason_and_boolean_checks(
+    monkeypatch, tmp_path, capsys, reason
+):
+    """Refusal logs contain only fixed categories and check IDs before cleanup."""
+    checks = (
+        {key: key != "non_root" for key in cloud_sandbox.PROOF_KEYS}
+        if reason == "checks_failed"
+        else {}
+    )
+    refusal = cloud_sandbox.SandboxIsolationRefused(reason, checks)
+    sandbox = Mock(start=AsyncMock(side_effect=refusal), close=AsyncMock())
+    monkeypatch.setattr(phase2, "NamedCloudSandbox", Mock(return_value=sandbox))
+    terminal = Mock()
+    launcher = AsyncMock()
+    monkeypatch.setattr(phase2, "PtySession", terminal)
+    monkeypatch.setattr(phase2, "run_launcher", launcher)
+    with pytest.raises(cloud_sandbox.SandboxIsolationRefused):
+        await phase2.run_job(_settings(), tmp_path)
+    assert [json.loads(line) for line in capsys.readouterr().out.splitlines()] == [
+        {"fixture": "isolation_refused", "reason": reason, "checks": checks},
+        {"fixture": "sandbox_cleanup_completed"},
+    ]
+    terminal.assert_not_called()
+    launcher.assert_not_awaited()
+    sandbox.close.assert_awaited_once()
+
+
+@pytest.mark.parametrize("final_cleanup_code", [0, 1])
+async def test_job_reports_refusal_and_cleanup_failure_separately(
+    monkeypatch, tmp_path, capsys, final_cleanup_code
+):
+    """Delete failure keeps refusal checks and reports only proven cleanup success."""
+    checks = {key: key != "non_root" for key in cloud_sandbox.PROOF_KEYS}
+    runner = AsyncMock(
+        side_effect=[
+            cloud_sandbox.CommandResult(0, b""),
+            cloud_sandbox.CommandResult(0, json.dumps(checks).encode()),
+            cloud_sandbox.CommandResult(1, b"provider-secret /private/path KEY=value"),
+            cloud_sandbox.CommandResult(final_cleanup_code, b"provider-secret"),
+        ]
+    )
+    sandbox = cloud_sandbox.NamedCloudSandbox(
+        "sta279-test",
+        relay_origin="https://sta279-test.a.run.app",
+        runner=runner,
+        relay_peer=AsyncMock(return_value="192.0.2.1"),
+    )
+    monkeypatch.setattr(phase2, "NamedCloudSandbox", Mock(return_value=sandbox))
+    terminal = Mock()
+    launcher = AsyncMock()
+    monkeypatch.setattr(phase2, "PtySession", terminal)
+    monkeypatch.setattr(phase2, "run_launcher", launcher)
+    with pytest.raises(cloud_sandbox.SandboxIsolationRefused) as refusal:
+        await phase2.run_job(_settings(), tmp_path)
+    assert refusal.value.checks == checks
+    output = capsys.readouterr()
+    assert output.err == ""
+    assert [json.loads(line) for line in output.out.splitlines()] == [
+        {"fixture": "isolation_refused", "reason": "checks_failed", "checks": checks},
+        {"fixture": "sandbox_cleanup_failed"},
+        *([{"fixture": "sandbox_cleanup_completed"}] if not final_cleanup_code else []),
+    ]
+    terminal.assert_not_called()
+    launcher.assert_not_awaited()
+    assert runner.await_count == 4
+
+
+async def test_job_cleans_sandbox_when_launcher_fails(monkeypatch, tmp_path, capsys):
     """A failed launcher cannot leave an owned sandbox running."""
     sandbox = Mock(start=AsyncMock(), close=AsyncMock(), proof={"non_root": True})
     sandbox.pty_argv.return_value = ("fixed-fixture",)
@@ -53,6 +122,10 @@ async def test_job_cleans_sandbox_when_launcher_fails(monkeypatch, tmp_path):
     }
     assert terminal.call_args.kwargs["cwd"] == Path("/opt/trace-studio")
     sandbox.close.assert_awaited_once()
+    assert [json.loads(line) for line in capsys.readouterr().out.splitlines()] == [
+        {"fixture": "isolation_admitted", "checks": {"non_root": True}},
+        {"fixture": "sandbox_cleanup_completed"},
+    ]
 
 
 @pytest.mark.parametrize(

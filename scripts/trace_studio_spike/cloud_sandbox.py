@@ -25,6 +25,7 @@ import tty
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
 from scripts.trace_studio_spike.launcher import REQUEST_HEADERS, RESPONSE_HEADERS
@@ -71,6 +72,25 @@ PROOF_KEYS = frozenset(
 
 class SandboxUnavailable(RuntimeError):
     """Report a failed boundary without exposing provider output or credentials."""
+
+
+class SandboxIsolationRefused(SandboxUnavailable):
+    """Carry fixed refusal categories and allowlisted boolean isolation evidence."""
+
+    def __init__(
+        self,
+        reason: Literal["command_failed", "shape_invalid", "checks_failed"],
+        checks: dict[str, bool] | None = None,
+    ) -> None:
+        """Keep provider output and unknown fields out of structured diagnostics."""
+        super().__init__("Sandbox isolation proof failed.")
+        self.reason = reason
+        self.cleanup_failed = False
+        self.checks = {
+            key: value
+            for key, value in sorted((checks or {}).items())
+            if key in PROOF_KEYS and type(value) is bool
+        }
 
 
 @dataclass(frozen=True)
@@ -186,25 +206,39 @@ class NamedCloudSandbox:
             raise SandboxUnavailable("Named sandbox creation refused.")
         self._owned = True
         try:
-            result = await self._runner(
-                _exec_argv(self.name, "probe", stdin=True),
-                stdin=json.dumps({"relay_ip": peer}).encode(),
-            )
-            proof = json.loads(result.stdout)
+            try:
+                result = await self._runner(
+                    _exec_argv(self.name, "probe", stdin=True),
+                    stdin=json.dumps({"relay_ip": peer}).encode(),
+                )
+            except OSError:
+                raise SandboxIsolationRefused("command_failed") from None
+            if result.returncode:
+                raise SandboxIsolationRefused("command_failed")
+            try:
+                proof = json.loads(result.stdout)
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                raise SandboxIsolationRefused("shape_invalid") from None
             if (
-                result.returncode
-                or not isinstance(proof, dict)
+                not isinstance(proof, dict)
                 or set(proof) != PROOF_KEYS
-                or any(value is not True for value in proof.values())
+                or any(type(value) is not bool for value in proof.values())
             ):
-                raise SandboxUnavailable("Sandbox isolation proof failed.")
+                raise SandboxIsolationRefused("shape_invalid")
+            if any(value is not True for value in proof.values()):
+                raise SandboxIsolationRefused("checks_failed", proof)
             self.proof = proof
             result = await self._runner(_exec_argv(self.name, "start-dashboard"))
             if result.returncode or json.loads(result.stdout) != "ready":
                 raise SandboxUnavailable("Sandbox dashboard proof failed.")
             self._ready = True
-        except BaseException:
-            await self.close()
+        except BaseException as error:
+            try:
+                await self.close()
+            except Exception:
+                if not isinstance(error, SandboxIsolationRefused):
+                    raise
+                error.cleanup_failed = True
             raise
 
     def pty_argv(self) -> tuple[str, ...]:

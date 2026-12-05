@@ -16,7 +16,11 @@ import uvicorn
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from scripts.trace_studio_spike.browser_origins import SyntheticHttpsProfile
-from scripts.trace_studio_spike.cloud_sandbox import NamedCloudSandbox
+from scripts.trace_studio_spike.cloud_sandbox import (
+    NamedCloudSandbox,
+    SandboxIsolationRefused,
+    SandboxUnavailable,
+)
 from scripts.trace_studio_spike.launcher import LauncherConfig, PtySession, run_launcher
 from scripts.trace_studio_spike.relay import Binding, LocalRelay, create_relay
 
@@ -81,8 +85,23 @@ async def run_job(settings: Settings, scratch: Path) -> None:
     """Admit one proven isolation boundary before starting an echo terminal."""
     profile = settings.profile
     sandbox = NamedCloudSandbox(profile.session_id, relay_origin=profile.relay_origin)
+    refusal: SandboxIsolationRefused | None = None
     try:
-        await sandbox.start()
+        try:
+            await sandbox.start()
+        except SandboxIsolationRefused as error:
+            refusal = error
+            print(
+                json.dumps(
+                    {
+                        "fixture": "isolation_refused",
+                        "reason": refusal.reason,
+                        "checks": refusal.checks,
+                    }
+                ),
+                flush=True,
+            )
+            raise
         print(
             json.dumps({"fixture": "isolation_admitted", "checks": sandbox.proof}),
             flush=True,
@@ -108,8 +127,20 @@ async def run_job(settings: Settings, scratch: Path) -> None:
         )
         await run_launcher(config, terminal)
     finally:
-        await sandbox.close()
-        print(json.dumps({"fixture": "sandbox_cleanup_completed"}), flush=True)
+        cleanup_failed = refusal is not None and refusal.cleanup_failed
+        cleanup_completed = False
+        try:
+            await sandbox.close()
+            cleanup_completed = True
+        except Exception:
+            cleanup_failed = True
+            if refusal is None:
+                raise SandboxUnavailable("Sandbox cleanup failed.") from None
+        finally:
+            if cleanup_failed:
+                print(json.dumps({"fixture": "sandbox_cleanup_failed"}), flush=True)
+            if cleanup_completed:
+                print(json.dumps({"fixture": "sandbox_cleanup_completed"}), flush=True)
 
 
 async def _job_until_signal(settings: Settings, scratch: Path) -> None:
