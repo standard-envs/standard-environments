@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable
 
 from migration_dml_guard_sa import (
     AST_LEAF_NODES,
@@ -37,7 +37,6 @@ from migration_dml_guard_sql import (
     attr_key_root,
     attr_prefixes,
     attr_root_name,
-    child_stmt_blocks,
     clear_alias_name,
     clear_attr_and_sa,
     clear_attr_prefix,
@@ -218,9 +217,7 @@ def exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
             return _getattr_method(node.args[0], fn.value, aliases)
         if isinstance(fn, ast.Name) and f"{SINK_RET_PREFIX}{fn.id}" in aliases:
             return aliases[f"{SINK_RET_PREFIX}{fn.id}"]
-        if isinstance(fn, ast.Attribute) and (
-            ret_m := _ret_lookup_method(fn, aliases)
-        ):
+        if isinstance(fn, ast.Attribute) and (ret_m := _ret_lookup_method(fn, aliases)):
             return ret_m
         if (
             (isinstance(fn, ast.Name) and fn.id == "methodcaller")
@@ -531,7 +528,17 @@ def invalidate_fresh_loads(
 def bind_class_attrs(
     cls_stmt: ast.ClassDef, cls_aliases: dict[str, str], dst: dict[str, str]
 ) -> None:
-    """Record direct class-body attribute sinks (`class C: run = op.execute`)."""
+    """Record direct class-body attribute, property, and `__getattr__` sinks."""
+    prop_names = {
+        s.name
+        for s in cls_stmt.body
+        if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and any(
+            (isinstance(d, ast.Name) and d.id == "property")
+            or (isinstance(d, ast.Attribute) and d.attr == "property")
+            for d in s.decorator_list
+        )
+    }
     bound = later_aliases(cls_stmt.body, cls_aliases)
     for name, method in bound.items():
         if ":" not in name:
@@ -541,6 +548,10 @@ def bind_class_attrs(
             merge_aliases(
                 dst, {f"{SINK_RET_PREFIX}{cls_stmt.name}.{attr_name}": method}
             )
+            if attr_name in prop_names:
+                merge_aliases(dst, {f"attr:{cls_stmt.name}.{attr_name}": method})
+            elif attr_name in {"__getattr__", "__getattribute__"}:
+                merge_aliases(dst, {f"{ANY_ATTR_PREFIX}{cls_stmt.name}": method})
 
 
 def later_aliases(
@@ -654,9 +665,7 @@ def assign_leaf_target(
     """Update sink and provenance bindings for one non-sequence assignment target."""
     if isinstance(target, ast.Name):
         sa_prov = (
-            None
-            if SA_DISABLED_KEY in aliases
-            else sa_expr_provenance(rhs, src_aliases)
+            None if SA_DISABLED_KEY in aliases else sa_expr_provenance(rhs, src_aliases)
         )
         if clear:
             rhs_loads = (
@@ -763,6 +772,14 @@ def checked_call_method(
 ) -> str | None:
     """Return checked DB method called directly, aliased, or escaped as an arg."""
     method = exec_alias_method(call.func, aliases)
+    if method is None and isinstance(call.func, ast.Call):
+        mc = call.func.func
+        if (
+            (isinstance(mc, ast.Name) and mc.id == "methodcaller")
+            or (isinstance(mc, ast.Attribute) and mc.attr == "methodcaller")
+        ) and call.func.args:
+            recv = call.args[0] if call.args else None
+            method = _getattr_method(call.func.args[0], recv, aliases)
     if method in {"scalar", "scalars"} and not call.args and not call.keywords:
         return None
     if method is not None:
@@ -805,7 +822,8 @@ def collect_helper_returns(
             stmt, (ast.FunctionDef, ast.AsyncFunctionDef)
         ) and stmt.name not in {"upgrade", "downgrade"}:
             if (
-                stmt.name in mutated_names(tree.body[idx + 1 :])
+                stmt.decorator_list
+                or stmt.name in mutated_names(tree.body[idx + 1 :])
                 or stmt.name in skip_names
             ):
                 continue
@@ -875,6 +893,9 @@ def apply_call_side_effects(
                         merge_target_method(aliases, arg_expr, val)
                         for aname in target_names(arg_expr):
                             aliases.pop(f"{FRESH_PREFIX}{aname}", None)
+                elif key.startswith("drop:"):
+                    if env is not None:
+                        env.pop(key.split(":", 1)[1], None)
                 else:
                     merge_aliases(aliases, {key: val})
                     if ":" not in key:
@@ -911,37 +932,37 @@ def apply_named_exprs(
 
 def bind_aug_assign(stmt: ast.AugAssign, env: SqlEnv, aliases: dict[str, str]) -> None:
     """Update or invalidate SQL and sink bindings for an `AugAssign` statement."""
-    prev = env.get(stmt.target.id) if isinstance(stmt.target, ast.Name) else None
-    is_add = isinstance(stmt.op, ast.Add)
-    keep_container = isinstance(stmt.op, (ast.Add, ast.BitOr, ast.Mult))
+    tgt = stmt.target
+    tname = tgt.id if isinstance(tgt, ast.Name) else None
+    keep = isinstance(stmt.op, (ast.Add, ast.BitOr, ast.Mult))
     merge_rhs = isinstance(stmt.op, (ast.Add, ast.BitOr))
-    prev_method = (
-        aliases.get(stmt.target.id)
-        if isinstance(stmt.target, ast.Name) and keep_container
+    prev = env.get(tname) if tname else None
+    prev_m = aliases.get(tname) if tname and keep else None
+    prev_k = aliases.get(f"{KEY_ALIAS_PREFIX}{tname}") if tname and keep else None
+    rhs = (
+        eval_sql_expr(stmt.value, env, sa_refs(aliases))
+        if isinstance(stmt.op, ast.Add)
         else None
     )
-    prev_key = (
-        aliases.get(f"{KEY_ALIAS_PREFIX}{stmt.target.id}")
-        if isinstance(stmt.target, ast.Name) and keep_container
-        else None
-    )
-    rhs = eval_sql_expr(stmt.value, env, sa_refs(aliases)) if is_add else None
-    rhs_method = exec_alias_method(stmt.value, aliases) if merge_rhs else None
-    rhs_key = dict_key_alias_method(stmt.value, aliases) if merge_rhs else None
-    drop_names(env, target_names(stmt.target))
-    drop_sa_target_attr(stmt.target, aliases)
-    if isinstance(stmt.target, ast.Name):
+    rhs_m = exec_alias_method(stmt.value, aliases) if merge_rhs else None
+    rhs_k = dict_key_alias_method(stmt.value, aliases) if merge_rhs else None
+    drop_names(env, target_names(tgt))
+    drop_sa_target_attr(tgt, aliases)
+    if tname:
         if (combined := add_sql_vals(prev, rhs)) is not None:
-            env[stmt.target.id] = combined
-        clear_alias_name(aliases, stmt.target.id)
-        for method in (prev_method, rhs_method):
-            if method is not None:
-                merge_aliases(aliases, {stmt.target.id: method})
-        for km in (prev_key, rhs_key):
-            if km is not None:
-                merge_aliases(aliases, {f"{KEY_ALIAS_PREFIX}{stmt.target.id}": km})
-    elif rhs_method is not None and merge_rhs:
-        merge_target_method(aliases, stmt.target, rhs_method)
+            env[tname] = combined
+        clear_alias_name(aliases, tname)
+        key_name = f"{KEY_ALIAS_PREFIX}{tname}"
+        for k, v in (
+            (tname, prev_m),
+            (tname, rhs_m),
+            (key_name, prev_k),
+            (key_name, rhs_k),
+        ):
+            if v is not None:
+                merge_aliases(aliases, {k: v})
+    elif rhs_m is not None and merge_rhs:
+        merge_target_method(aliases, tgt, rhs_m)
 
 
 def bind_delete_or_import(
@@ -966,21 +987,3 @@ def bind_delete_or_import(
             env.clear()
             clear_sa_aliases(aliases)
         aliases.update(import_aliases(stmt))
-
-
-def top_callable_defs(
-    stmts: Sequence[ast.stmt],
-) -> set[ast.FunctionDef | ast.AsyncFunctionDef]:
-    """Return functions/class methods reachable without entering function bodies."""
-    found: set[ast.FunctionDef | ast.AsyncFunctionDef] = set()
-    stack: list[ast.stmt] = list(stmts)
-    while stack:
-        cur = stack.pop()
-        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            found.add(cur)
-        elif isinstance(cur, ast.ClassDef):
-            stack.extend(cur.body)
-        else:
-            for block in child_stmt_blocks(cur):
-                stack.extend(block)
-    return found

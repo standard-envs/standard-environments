@@ -1566,7 +1566,7 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
     ),
     (
         "module_helper_default_sink_return",
-        'from alembic import op\ndef get(f=op.execute): return f\n'
+        "from alembic import op\ndef get(f=op.execute): return f\n"
         'def upgrade(): get()("DELETE FROM t")\n',
     ),
     (
@@ -1619,7 +1619,7 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
     ),
     (
         "helper_alias_dict_subscript_sink",
-        'from alembic import op\nd = {}\ndef setup():\n    x = d\n'
+        "from alembic import op\nd = {}\ndef setup():\n    x = d\n"
         '    x["run"] = op.execute\ndef upgrade():\n    setup()\n'
         '    d["run"]("DELETE FROM t")\n',
     ),
@@ -1748,8 +1748,7 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
     ),
     (
         "reflective_vars_op_execute_sink",
-        "from alembic import op\n"
-        'def upgrade(): vars(op)["execute"]("DELETE FROM t")\n',
+        'from alembic import op\ndef upgrade(): vars(op)["execute"]("DELETE FROM t")\n',
     ),
     (
         "reflective_attrgetter_instance_attr_sink",
@@ -1778,6 +1777,68 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         "container_copy_sink",
         "from alembic import op\n"
         'def upgrade():\n    a = [op.execute]\n    a.copy()[0]("DELETE FROM t")\n',
+    ),
+    (
+        "param_subscript_mismatched_var",
+        "from alembic import op\n"
+        'def setit(target):\n    target["k"] = op.execute\n'
+        'def upgrade():\n    d = {}\n    setit(d)\n    d["k"]("DELETE FROM t")\n',
+    ),
+    (
+        "nested_class_nonlocal_sql_rebind",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    sql = "SELECT 1"\n'
+        "    class C:\n"
+        "        def m(self):\n"
+        "            nonlocal sql\n"
+        '            sql = "DELETE FROM t"\n'
+        "    C().m()\n"
+        "    op.execute(sql)\n",
+    ),
+    (
+        "contextmanager_yield_sink_with_as",
+        "import contextlib\nfrom alembic import op\n"
+        "@contextlib.contextmanager\n"
+        "def cm():\n    yield op.execute\n"
+        'def upgrade():\n    with cm() as f:\n        f("DELETE FROM t")\n',
+    ),
+    (
+        "module_level_global_sql_helper_call",
+        'from alembic import op\nsql = "SELECT 1"\n'
+        'def f():\n    global sql\n    sql = "DELETE FROM t"\n'
+        "f()\nop.execute(sql)\ndef upgrade(): pass\n",
+    ),
+    (
+        "methodcaller_instance_attr_alias_sink",
+        "from operator import methodcaller\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    x = object()\n"
+        "    x.run = op.execute\n"
+        '    methodcaller("run", "DELETE FROM t")(x)\n',
+    ),
+    (
+        "class_property_sink_return",
+        "from alembic import op\n"
+        "class C:\n"
+        "    @property\n"
+        "    def run(self): return op.execute\n"
+        'def upgrade(): C().run("DELETE FROM t")\n',
+    ),
+    (
+        "class_dunder_getattr_sink_return",
+        "from alembic import op\n"
+        "class C:\n"
+        "    def __getattr__(self, name): return op.execute\n"
+        'def upgrade(): C().anything("DELETE FROM t")\n',
+    ),
+    (
+        "decorated_helper_sql_not_trusted",
+        "from alembic import op\n"
+        'def deco(f): return lambda: "DELETE FROM t"\n'
+        "@deco\n"
+        'def q(): return "SELECT 1"\n'
+        "def upgrade(): op.execute(q())\n",
     ),
 ]
 

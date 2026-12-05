@@ -26,3 +26,10 @@
   status: pass
   method: "Re-read approved-database-migrations.md after fixing all 7 round-13 /review high findings red-first (fresh constructor shadowing detection via collect_fresh_shadows, rebound SA alias/text assignment provenance in assign_leaf_target, param subscript sink sub_param: replay, closure/helper side-effect replay via apply_call_side_effects and written_keys tracking, Pass 1 module-level helper return/effect parity, reflective getattr/__getattribute__/attrgetter/__dict__/vars reads, BinOp +/|/* and .copy() sink propagation) plus AST_LEAF_NODES/top_callable_defs cleanups; verified ruff check, mypy (6 files, 0 issues), pytest services/api/tests/test_migration_dml_guard.py (305 passed in 4.06s, allowlist call <1s twice), all guard modules <=987 lines, and ge-okf validate."
   details: "No changes required to approved-database-migrations.md covers or scope."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-05T14:28:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read approved-database-migrations.md after fixing round-14 /review high findings red-first (direct_only parameter subtraction in summarize_fn_effects and _collect_global_sinks for sub_param: replay, ClassDef nonlocal/global SQL invalidation, With/AsyncWith context manager sink target binding, global SQL mutation drop: replay for module helpers, methodcaller receiver lookup in checked_call_method, @property and __getattr__ class attribute sink binding, decorated helper exclusion in collect_helper_returns, and ruff format compliance); verified ruff format/check, mypy (6 files, 0 issues), pytest services/api/tests/test_migration_dml_guard.py (313 passed in 3.62s, allowlist call <1s twice), all guard modules <=1000 lines, and ge-okf validate."
+  details: "No changes required to approved-database-migrations.md covers or scope."

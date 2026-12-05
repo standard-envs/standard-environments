@@ -21,7 +21,6 @@ from migration_dml_guard_aliases import (
     is_isolated_fresh_call,
     later_aliases,
     merge_target_method,
-    top_callable_defs,
 )
 from migration_dml_guard_aliases import (
     apply_named_exprs as _apply_named_exprs,
@@ -100,6 +99,7 @@ from migration_dml_guard_sql import (
     pattern_bound_names,
     subscript_root_name,
     target_names,
+    top_callable_defs,
 )
 from migration_dml_guard_sql import (
     bind_target_names as _bind_target_names,
@@ -262,11 +262,7 @@ def _merge_fn_side_effects(
     while stack:
         cur = stack.pop()
         if isinstance(cur, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
-            tgts = (
-                cur.targets
-                if isinstance(cur, ast.Assign)
-                else [cur.target]
-            )
+            tgts = cur.targets if isinstance(cur, ast.Assign) else [cur.target]
             for tgt in tgts:
                 if isinstance(tgt, ast.Attribute):
                     written_keys.add(attr_alias_key(tgt))
@@ -328,10 +324,7 @@ def _merge_fn_side_effects(
                                 merge_aliases(
                                     out, {f"{SUB_PARAM_PREFIX}{idx}:{orig}": val}
                                 )
-                            elif (
-                                orig not in non_sub_locals
-                                and orig not in param_roots
-                            ):
+                            elif orig not in non_sub_locals and orig not in param_roots:
                                 merge_aliases(out, {orig: val})
                 elif key.startswith(("attr:", "attr*:", ANY_ATTR_PREFIX)):
                     root = (
@@ -391,7 +384,7 @@ def _collect_global_sinks(
         body_mut = mutated_names(fn.body, include_calls=False)
         local_only = body_mut - (fn_globals | fn_nonlocals)
         direct_only = direct_name_rebounds(fn.body) - (fn_globals | fn_nonlocals)
-        param_roots = arg_names(fn.args) - body_mut
+        param_roots = arg_names(fn.args) - direct_only
         for root in _merge_fn_side_effects(
             fn,
             base_aliases,
@@ -439,7 +432,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         body_mut = mutated_names(fn.body, include_calls=False)
         local_only = body_mut - (global_names | nonlocal_names)
         direct_only = direct_name_rebounds(fn.body) - (global_names | nonlocal_names)
-        param_roots = arg_names(fn.args) - body_mut
+        param_roots = arg_names(fn.args) - direct_only
         fx: dict[str, str] = {}
         for root in _merge_fn_side_effects(
             fn,
@@ -452,11 +445,17 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
             scan_exprs=has_walrus,
         ):
             out_aliases.pop(f"{FRESH_PREFIX}{root}", None)
+        for g_mut in (global_names | nonlocal_names) & mutated_names(fn.body):
+            fx[f"drop:{g_mut}"] = "1"
         if fx:
             merge_aliases(fn_effects.setdefault(fn.name, {}), fx)
             merge_aliases(
                 out_aliases,
-                {k: v for k, v in fx.items() if not k.startswith(SUB_PARAM_PREFIX)},
+                {
+                    k: v
+                    for k, v in fx.items()
+                    if not k.startswith((SUB_PARAM_PREFIX, "drop:"))
+                },
             )
 
     def check_expr_calls(
@@ -729,6 +728,15 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                     ),
                 )
                 bind_class_attrs(stmt, cls_aliases, local_aliases)
+                _drop_names(
+                    local_env,
+                    decl_names(
+                        stmt,
+                        ast.Nonlocal,
+                        ast.Global,
+                        enabled=has_global or has_nonlocal,
+                    ),
+                )
                 merge_aliases(seen_aliases, local_aliases)
                 continue
             _apply_named_exprs(
@@ -846,6 +854,11 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                                 clear_sa_aliases(child_aliases, wnames)
                                 for wname in wnames:
                                     child_aliases.pop(f"{FRESH_PREFIX}{wname}", None)
+                                merge_target_method(
+                                    child_aliases,
+                                    item.optional_vars,
+                                    exec_alias_method(item.context_expr, local_aliases),
+                                )
                     if isinstance(stmt, ast.While):
                         _drop_names(child_env, mutated_names(stmt.body))
                         clear_sa_aliases(
@@ -954,11 +967,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
     # Pass 2: walk every function and class entrypoint with finalized bindings.
     for top_idx, top, snap_sa in top_defs:
         top_aliases = dict(mod_aliases)
-        alive_sa = {
-            k: v
-            for k, v in snap_sa.items()
-            if k in top_aliases
-        }
+        alive_sa = {k: v for k, v in snap_sa.items() if k in top_aliases}
         clear_sa_aliases(top_aliases)
         top_aliases.update(alive_sa)
         walk_stmts(

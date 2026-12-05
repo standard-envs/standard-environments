@@ -980,3 +980,21 @@ def copy_global_aliases(
         for key, val in mod_aliases.items():
             if key.startswith(prefixes):
                 fn_aliases[key] = val
+
+
+def top_callable_defs(
+    stmts: Sequence[ast.stmt],
+) -> set[ast.FunctionDef | ast.AsyncFunctionDef]:
+    """Return functions/class methods reachable without entering function bodies."""
+    found: set[ast.FunctionDef | ast.AsyncFunctionDef] = set()
+    stack: list[ast.stmt] = list(stmts)
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            found.add(cur)
+        elif isinstance(cur, ast.ClassDef):
+            stack.extend(cur.body)
+        else:
+            for block in child_stmt_blocks(cur):
+                stack.extend(block)
+    return found
