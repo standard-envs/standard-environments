@@ -1,10 +1,12 @@
 """Validate authored Compose before any Docker lane starts its task environment."""
 
 import asyncio
+import inspect
 import os
 from pathlib import Path
 from typing import Any, Literal
 
+from harbor.environments.base import EnvironmentOptions
 from harbor.environments.docker.docker import DockerEnvironment
 
 from ge_core.credential_channel import (
@@ -51,11 +53,32 @@ class GuardedDockerEnvironment(DockerEnvironment):
     def __init__(
         self, *args: Any, requested_docker_stream: bool | None = None, **kwargs: Any
     ) -> None:
-        """Restore Docker streaming after the pinned Harbor factory's translation."""
+        """Restore Docker's SSH request after the pinned factory's import check."""
         if requested_docker_stream is not None:
-            kwargs["stream"] = requested_docker_stream
+            kwargs["enable_ssh"] = requested_docker_stream
         self._service_env = service_channel_env()
         super().__init__(*args, **kwargs)
+
+    @classmethod
+    def parse_options(
+        cls, kwargs: dict[str, Any] | None = None
+    ) -> EnvironmentOptions | None:
+        """Docker's options check without a lane's constructor arguments (`enable_ssh`,
+        `frozen_images`); a name that is also an option (`auto_mounting`) stays."""
+        options = set(cls.options_model.model_fields) if cls.options_model else set()
+        named = {
+            parameter.name
+            for klass in cls.__mro__
+            if "__init__" in vars(klass)
+            for parameter in inspect.signature(
+                vars(klass)["__init__"]
+            ).parameters.values()
+            if parameter.kind
+            in (parameter.POSITIONAL_OR_KEYWORD, parameter.KEYWORD_ONLY)
+        } - options
+        return super().parse_options(
+            {name: value for name, value in (kwargs or {}).items() if name not in named}
+        )
 
     def _resource_value(self, resource: Literal["cpu", "memory"]) -> int | None:
         """Harbor's CPU or memory value, lowered to what this VM holds; Harbor's Compose

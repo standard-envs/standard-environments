@@ -70,7 +70,9 @@ def _environment(uploads: dict[str, str], logs: Path) -> AsyncMock:
 
     async def upload(source_path: Any, target_path: Any, *_: Any, **__: Any) -> None:
         """Keep the uploaded file's text under its path in the trial."""
-        uploads[str(target_path)] = _scrub(Path(source_path).read_text(), logs)
+        uploads[_scrub(str(target_path), logs)] = _scrub(
+            Path(source_path).read_text(), logs
+        )
 
     environment.exec.side_effect = run
     environment.upload_file.side_effect = upload
@@ -80,7 +82,8 @@ def _environment(uploads: dict[str, str], logs: Path) -> AsyncMock:
 async def _launch(
     harness: str, model: str, env: dict[str, str], kwargs: dict[str, Any], logs: Path
 ) -> dict[str, Any]:
-    """Build the agent as Harbor would and record every command its run() issues."""
+    """Build the agent as Harbor would and record every command and file its
+    configure() and run() issue, in Harbor 0.28's order."""
     from harbor.agents.factory import AgentFactory
     from harbor.models.agent.context import AgentContext
     from harbor.models.agent.name import AgentName
@@ -96,18 +99,21 @@ async def _launch(
             AgentName(harness), logs_dir=logs, model_name=model, extra_env=env, **kwargs
         )
         environment = _environment(uploads, logs)
+
+        async def configured_run() -> None:
+            """Run configure, which writes the run's files (DeerFlow's config.yaml),
+            then run."""
+            await agent.configure(environment)
+            await agent.run("PROBE-INSTRUCTION", environment, AgentContext())
+
         try:
-            await asyncio.wait_for(
-                agent.run("PROBE-INSTRUCTION", environment, AgentContext()), timeout=30
-            )
+            await asyncio.wait_for(configured_run(), timeout=30)
         except RuntimeError:
             # Its run reads what install prepares (DeerFlow's workdir and user), and
-            # Harbor installs first: do that, then record the run alone.
+            # Harbor installs first: do that, then record configure and run alone.
             await agent.install(environment)
             environment.exec.reset_mock()
-            await asyncio.wait_for(
-                agent.run("PROBE-INSTRUCTION", environment, AgentContext()), timeout=30
-            )
+            await asyncio.wait_for(configured_run(), timeout=30)
     except Exception as error:
         record["error"] = f"{type(error).__name__}: {_scrub(str(error), logs)}"
         return record

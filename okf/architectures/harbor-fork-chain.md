@@ -201,6 +201,6 @@ Skill2Env was removed on 2026-11-21 (#2571), including its `skill2env` batch ima
 
 ## Pin move history
 
-Current pin: `a3dc04104c487902438ffe051921954447b67092` (`2026-12-05`, `harbor-patches#125` -- `SingleStepTrial._run_agent` records an error whose policy row is `reward_valid` and goes on, so a host-process agent that runs out of context or output tokens is graded instead of ending its one-machine trial void, and `GRADED_AGENT_ERRORS` keeps only `NonZeroAgentExitCodeError`; the pin before it, `38fc06e7` from `harbor-patches#120/#122/#123`, dropped `NET_RAW`, replaced `gost` with a fail-closed `bin/egress-proxy` and added opt-in `blocked_hosts`, see [harbor-fork-pin-history.md](harbor-fork-pin-history.md)).
+Current pin: `6d79379682fafda4f44d8aa4258c9f0de924006f` (`2026-12-05`, `harbor-patches#126`): the fork's patches replayed onto upstream Harbor v0.28.0 as `patched/v0.28.0` (STA-377), with GE ported to 0.28's error-policy rows, Docker options check and trial-config fields in STA-378. The pin before it, `a3dc0410` (`harbor-patches#125`, on `patched/v0.25.0`), made `SingleStepTrial._run_agent` record an error whose policy row counts its reward and go on, so a host-process agent that runs out of context or output tokens is graded instead of ending its one-machine trial void. See [harbor-fork-pin-history.md](harbor-fork-pin-history.md).
 
 Earlier dated pin-move narratives (2026-10-29 through 2026-12-02) live in [Harbor fork pin history](harbor-fork-pin-history.md).

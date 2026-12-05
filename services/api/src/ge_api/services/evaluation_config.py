@@ -118,6 +118,9 @@ _TOP_LEVEL_CONTROL_DEFAULTS: dict[str, object] = {
     "extra_instruction_paths": [],
     "extra_instructions": [],
     "user_agent": None,
+    # Harbor 0.28 records these two on every trial; the runner sets neither.
+    "schema_version": 1,
+    "override_error_policy": {},
 }
 #: Time limits on getting ready (agent install, image build): they leave the task alone.
 _PREPARATION_TIME_CONTROLS = frozenset(
@@ -140,12 +143,20 @@ _ENVIRONMENT_CONTROL_DEFAULTS: dict[str, object] = {
     "kwargs": {},
     "extra_allowed_hosts": [],
     "stream": False,
+    "record": False,
 }
 _SOURCE_BUILD_IMPORT = "ge_core.harbor.source_environment:SourceDockerEnvironment"
 _PINNED_IMPORT = "ge_core.harbor.pinned_environment:PinnedDockerEnvironment"
 _GUARDED_IMPORT = "ge_core.harbor.guarded_environment:GuardedDockerEnvironment"
 _DOCKER_IMPORTS = frozenset({_SOURCE_BUILD_IMPORT, _PINNED_IMPORT, _GUARDED_IMPORT})
-_DOCKER_STREAM_KWARGS = {"stream": False, "requested_docker_stream": False}
+#: The runner's Docker SSH request: `stream` in Harbor 0.25, `enable_ssh` in 0.28.
+_DOCKER_STREAM_KWARGS = (
+    {"stream": False, "requested_docker_stream": False},
+    {"enable_ssh": False, "requested_docker_stream": False},
+)
+_DOCKER_STREAM_NAMES = frozenset(
+    name for shape in _DOCKER_STREAM_KWARGS for name in shape
+)
 #: The runner asks Harbor 0.25 to mount logs live, as every earlier run had them.
 _DOCKER_MOUNT_KWARG = "auto_mounting"
 _SOURCE_BUILD_KWARGS = {
@@ -661,18 +672,20 @@ def _safe_environment(value: object) -> dict[str, object] | None:
     if import_path is not None:
         if environment_type != "docker" or not isinstance(kwargs, Mapping):
             return None
-        if _DOCKER_STREAM_KWARGS.keys() & kwargs.keys():
+        if _DOCKER_STREAM_NAMES & kwargs.keys():
             stream_controls = {
-                name: kwargs[name] for name in _DOCKER_STREAM_KWARGS if name in kwargs
+                name: kwargs[name] for name in _DOCKER_STREAM_NAMES if name in kwargs
             }
-            if not _uses_only_defaults(stream_controls, _DOCKER_STREAM_KWARGS) or (
-                stream_controls.keys() != _DOCKER_STREAM_KWARGS.keys()
+            if not any(
+                stream_controls.keys() == shape.keys()
+                and _uses_only_defaults(stream_controls, shape)
+                for shape in _DOCKER_STREAM_KWARGS
             ):
                 return None
             kwargs = {
                 name: item
                 for name, item in kwargs.items()
-                if name not in _DOCKER_STREAM_KWARGS
+                if name not in _DOCKER_STREAM_NAMES
             }
         if _DOCKER_MOUNT_KWARG in kwargs:
             if kwargs[_DOCKER_MOUNT_KWARG] is not True:

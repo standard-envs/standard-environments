@@ -2713,11 +2713,12 @@ async def test_pinned_harbor_codex_uploads_the_host_auth_path_into_the_container
 
     await agent.run("Return the answer.", environment, AgentContext())
 
-    # Harbor 0.25 also uploads the config it renders for the agent's own home.
+    # Harbor 0.25 also uploads the config it renders for the agent's own home, and 0.28
+    # the instruction as a private file Codex reads on stdin.
     assert environment.uploads[0] == (selected_path, "/tmp/codex-secrets/auth.json")
-    assert [target for _, target in environment.uploads[1:]] == [
-        "/installed-agent/codex-home/config.toml"
-    ]
+    config, instruction = (target for _, target in environment.uploads[1:])
+    assert config == "/installed-agent/codex-home/config.toml"
+    assert instruction.startswith("/tmp/codex-instruction-")
 
 
 def test_an_agy_token_lands_as_an_owner_only_file(tmp_path: Path) -> None:
@@ -3790,7 +3791,7 @@ def test_a_docker_job_with_frozen_images_runs_the_pinned_environment(
     )
     assert environment["kwargs"] == {
         "frozen_images": frozen,
-        "stream": False,
+        "enable_ssh": False,
         "requested_docker_stream": False,
         "auto_mounting": True,
     }
@@ -3816,7 +3817,7 @@ def test_a_docker_job_whose_images_are_all_digests_uses_guarded_environment(
     )
     assert mixed["environment"]["kwargs"] == {
         "frozen_images": alias,
-        "stream": False,
+        "enable_ssh": False,
         "requested_docker_stream": False,
         "auto_mounting": True,
     }

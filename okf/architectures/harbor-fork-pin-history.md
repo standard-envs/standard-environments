@@ -978,3 +978,46 @@ as trailers, so its row in `scripts/harbor_patch_trailers.toml` is what `harbor_
   error is recorded, that the verifier runs once, and that the trial is graded 1. On `38fc06e7`
   both cases fail, because `_run_agent` re-raises the error.
 - Not verified: no platform trial has run on this pin.
+
+## 2026-12-05 pin move to Harbor 0.28.0
+
+The pin moved from `a3dc0410` (`patched/v0.25.0`) to `6d793796` (`patched/v0.28.0`,
+`harbor-patches#126`, `STA-377`): the fork's patches replayed onto upstream v0.28.0.
+`packages/ge-core/pyproject.toml` (both `harbor[dspy]` and `harbor-rewardkit`),
+`packages/ge-criteria/pyproject.toml` and `uv.lock` all name `6d793796`, and
+`HARBOR_PINNED_VERSION` is `0.28.0`. RewardKit is still 0.2.4 but carries upstream's RewardKit
+fixes since 0.25, among them a judge `on_error` policy. A judge criterion that ends with no valid
+score still counts 0 (STA-373 ruling Q2). GE's port (`STA-378`):
+
+- **Error policy.** 0.28's rows carry `should_retry`, `should_grade` and `has_valid_reward`, and
+  `FailureCause` is gone. `ge_core.harbor.error_policy` reads the rows. `exhausted_budget()` (the
+  reward counts and the verifier grades) replaces `FailureCause.AGENT_EXHAUSTED_BUDGET` in
+  `attempt_outcome.py`, and `refused()` reads `ungraded_reward`. A run group retries what 0.28's
+  in-job list retries, so `AgentVersionTooOldError`, `UnsupportedModelParametersError`,
+  `JudgeCliCheckFailedError` and `JudgeCliStaleError` stop retrying, while
+  `NonZeroAgentExitCodeError` keeps retrying. GE sets no in-job retry. SE's
+  `TaskImageBuildError` is still not retried, and `EvidenceIsolationUnavailable` takes the unknown
+  row, which retries.
+- **Docker SSH.** 0.25's `stream` kwarg is 0.28's `enable_ssh`, the same SSH overlay. The runner
+  writes `enable_ssh: False` with `requested_docker_stream` (`stream or record`), which
+  `GuardedDockerEnvironment` restores after Harbor's import check.
+- **Options check.** 0.28's job start runs `EnvironmentFactory.validate_options`, which hands an
+  environment's `kwargs` to Docker's strict `DockerOptions`. It refused every GE Docker
+  environment because of `enable_ssh`, `requested_docker_stream` and `frozen_images`.
+  `GuardedDockerEnvironment.parse_options` drops the class chain's constructor names first and
+  keeps a name that is also an option (`auto_mounting`).
+- **Trial config.** A 0.28 trial's `config.json` adds `schema_version: 1`,
+  `override_error_policy: {}` and `environment.record: false`. `evaluation_config` admits each
+  only at that default and reads the Docker SSH kwargs under either name, so a 0.25 trial and a
+  0.28 trial of one setup keep one evaluation identity.
+- **Lint.** `lint_task` moved to `harbor.lint.runner`, and 0.28 adds an 18th rule,
+  `unused-harborignore`. The analyze and check rubric names are unchanged.
+- **Agents.** `opencode-v2` and `kiro-cli` join the roster as unproven: undetermined provider
+  rows, refused on on-demand tasks (`OPAQUE` in `test_harness_host_coverage.py`). STA-478 offers
+  and proves them. opencode's free-string `variant` is now `reasoning_effort` (alias `variant`,
+  flag `--variant`) and stays hidden. Several agents write their run files in 0.28's new
+  `configure()` step, which `test_harness_launch_snapshot.py` now runs before `run()`.
+- `HARBOR_READERS` gains `test_local_runner_environments.py` and
+  `test_evaluation_config_runner_fields.py`, the two readers that caught the options check and
+  the trial-config fields.
+- Not verified: no platform trial has run on this pin.

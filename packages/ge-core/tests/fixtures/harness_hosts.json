@@ -869,6 +869,31 @@
       "releases.astral.sh"
     ]
   },
+  "kiro-cli": {
+    "inference": [],
+    "setup": [
+      "deb.debian.org",
+      "debian.map.fastlydns.net",
+      "security.debian.org",
+      "archive.ubuntu.com",
+      "security.ubuntu.com",
+      "ports.ubuntu.com",
+      "dl-cdn.alpinelinux.org",
+      "raw.githubusercontent.com",
+      "github.com",
+      "codeload.github.com",
+      "release-assets.githubusercontent.com",
+      "objects.githubusercontent.com",
+      "nodejs.org",
+      "registry.npmjs.org",
+      "pypi.org",
+      "files.pythonhosted.org",
+      "astral.sh",
+      "releases.astral.sh",
+      "cli.kiro.dev",
+      "kiro.dev"
+    ]
+  },
   "langgraph": {
     "inference": [],
     "setup": [
@@ -1031,7 +1056,8 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh",
-      "dev.meta.ai"
+      "dev.meta.ai",
+      "lookaside.facebook.com"
     ]
   },
   "nemo-agent": {
@@ -1104,6 +1130,29 @@
     ]
   },
   "opencode": {
+    "inference": [],
+    "setup": [
+      "deb.debian.org",
+      "debian.map.fastlydns.net",
+      "security.debian.org",
+      "archive.ubuntu.com",
+      "security.ubuntu.com",
+      "ports.ubuntu.com",
+      "dl-cdn.alpinelinux.org",
+      "raw.githubusercontent.com",
+      "github.com",
+      "codeload.github.com",
+      "release-assets.githubusercontent.com",
+      "objects.githubusercontent.com",
+      "nodejs.org",
+      "registry.npmjs.org",
+      "pypi.org",
+      "files.pythonhosted.org",
+      "astral.sh",
+      "releases.astral.sh"
+    ]
+  },
+  "opencode-v2": {
     "inference": [],
     "setup": [
       "deb.debian.org",

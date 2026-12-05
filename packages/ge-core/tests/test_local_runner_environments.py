@@ -21,7 +21,8 @@ from ge_core.adapters.local_runner import LocalHarborRunner
 def test_docker_factory_preserves_requested_stream_and_compose_policy(
     tmp_path, runtime, requested_stream, role, compose_at_creation
 ):
-    """The real Harbor factory preserves canonical streaming and resolved privileges."""
+    """The real Harbor factory passes the job start options check, keeps the requested
+    SSH access (`stream`) and the resolved privileges."""
     from harbor.environments.factory import EnvironmentFactory
     from harbor.models.job.config import JobConfig
     from harbor.models.task.config import EnvironmentConfig
@@ -51,7 +52,7 @@ def test_docker_factory_preserves_requested_stream_and_compose_policy(
                 "environment": {
                     "stream": requested_stream,
                     "kwargs": {
-                        "stream": not requested_stream,
+                        "enable_ssh": not requested_stream,
                         "requested_docker_stream": not requested_stream,
                     },
                 },
@@ -60,6 +61,7 @@ def test_docker_factory_preserves_requested_stream_and_compose_policy(
     )
     assert config["environment"]["stream"] is requested_stream
     parsed = JobConfig.model_validate(config)
+    EnvironmentFactory.validate_options(parsed.environment)
     root = tmp_path / "task"
     directory = root / role
     directory.mkdir(parents=True)
@@ -77,7 +79,7 @@ def test_docker_factory_preserves_requested_stream_and_compose_policy(
         "task_env_config": EnvironmentConfig(docker_image="image:test"),
     }
     if requested_stream and compose_at_creation:
-        with pytest.raises(ValueError, match="does not support stream mode"):
+        with pytest.raises(ValueError, match="does not support SSH access"):
             EnvironmentFactory.create_environment_from_config(
                 parsed.environment, **constructor
             )
@@ -86,7 +88,9 @@ def test_docker_factory_preserves_requested_stream_and_compose_policy(
         parsed.environment, **constructor
     )
     assert type(env) is classes[runtime]
-    assert env.stream_enabled is requested_stream
+    assert env.ssh_enabled is requested_stream
+    # The runner's live log mounts: `auto_mounting` is an option and a constructor name.
+    assert env.auto_mounting is True
     compose.write_text(compose_text)
     if role == "environment":
         with pytest.raises(ValueError, match="privileged"):

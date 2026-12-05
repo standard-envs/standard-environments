@@ -24,8 +24,7 @@ from harbor.agents.installed.base import (
 
 from ge_core.harbor.error_policy import (
     REWARD_VALID_TYPES,
-    FailureCause,
-    error_policy,
+    exhausted_budget,
     refused,
     retry_can_help,
     reward_counts,
@@ -482,9 +481,7 @@ def budget_zero_key(
         not kinds
         or reward_errors
         or any(
-            not isinstance(kind, str)
-            or error_policy(kind).cause is not FailureCause.AGENT_EXHAUSTED_BUDGET
-            for kind in kinds
+            not isinstance(kind, str) or not exhausted_budget(kind) for kind in kinds
         )
     ):
         return None

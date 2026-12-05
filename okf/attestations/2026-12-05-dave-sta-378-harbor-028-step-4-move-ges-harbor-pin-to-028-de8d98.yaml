@@ -1,0 +1,12 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-378-harbor-028-pin"
+  at: "2026-12-05T22:52:05.283283Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for test_local_runner.py and read its one passage, Test polling families (the _await_terminal helpers), against the diff: STA-378 changes only the codex upload assertion in that file (0.28 uploads the instruction as a private file) and leaves the _await_terminal helpers untouched. The rest of the note was not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-378-harbor-028-pin"
+  at: "2026-12-05T22:52:06.897279Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for langgraph and pinned_clis and read the conversation-CLIs passage against pinned_clis.toml: the only change is the langgraph row's version, 0.25.0 to 0.28.0, which the note does not name; it still says nothing is installed or version-checked for that row, and harbor.agents.installed.langgraph_runner still imports on the 0.28 pin. The rest of the note was not re-read."

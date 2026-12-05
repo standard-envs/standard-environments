@@ -111,7 +111,9 @@ HARBOR_READERS = (
     "packages/ge-core/tests/test_harness_launch_snapshot.py",
     "packages/ge-core/tests/test_harness_registry_integrity.py",
     "packages/ge-core/tests/test_launch_options.py",
+    "packages/ge-core/tests/test_local_runner_environments.py",
     "services/api/tests/test_agents_roster.py",
+    "services/api/tests/test_evaluation_config_runner_fields.py",
 )
 # Read every seeded guide through `load_seed_guides`, so none names the file it reads.
 GUIDE_READERS = (

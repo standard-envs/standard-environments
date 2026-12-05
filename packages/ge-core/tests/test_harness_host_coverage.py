@@ -28,15 +28,17 @@ with local_litellm_model_cost_map():
 
 #: Gate agents: they install nothing and call no model.
 _GATE_AGENTS = {"nop", "oracle"}
-#: CLIs whose model calls go to a vendor service no row or source names; refused at
-#: launch on on-demand tasks until `REVIEWED_HOSTS` gains their row.
+#: CLIs whose model calls go to a vendor service no row or source names, or new and
+#: unproven ones; refused at launch on on-demand tasks until `REVIEWED_HOSTS` has a row.
 OPAQUE = {
     "acp",
     "cortex-code",
     "devin",
     "eve",
     "fabric",
+    "kiro-cli",
     "langgraph",
+    "opencode-v2",
     "rovodev-cli",
     "strands",
 }

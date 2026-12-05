@@ -209,7 +209,7 @@ git -C <fork checkout> log --oneline <current pin>..origin/patched/<tag>
 ```
 
 A pin move changes only the pin lines and `uv.lock`, which no Harbor test names. The
-push hook runs these fifteen on any `uv.lock` change (`HARBOR_READERS` in
+push hook runs these seventeen on any `uv.lock` change (`HARBOR_READERS` in
 `scripts/run_touched_tests.py`). Measured 2026-11-11 on two workers: 326 tests in
 22 s for the first five in ge-core (`test_harbor_pin_artifacts.py` adds under a second;
 `test_harbor_pin_refusals.py` ran 14 tests in 1.3 s on 2026-11-16, `test_error_policy.py` 62 in 0.2 s on 2026-11-14), 84 tests in 39 s for the roster.
@@ -231,9 +231,12 @@ push hook runs these fifteen on any `uv.lock` change (`HARBOR_READERS` in
 | `test_harness_host_coverage.py` | a harness GE offers has no host coverage behind an allowlist |
 | `test_launch_options.py` | the launch options Harbor declares no longer fit GE's policy |
 | `test_agents_roster.py` | the launcher's roster no longer matches Harbor's agents and routes |
+| `test_local_runner_environments.py` | a GE Docker environment no longer passes the installed Harbor's options check at job start, or Harbor renamed or dropped a constructor argument the runner writes (the 0.28 `stream` to `enable_ssh` rename, `STA-378`) |
+| `test_evaluation_config_runner_fields.py` | a trial config the installed Harbor writes leaves its run without an evaluation identity, so no leaderboard gains it (0.28's `schema_version`, `override_error_policy` and `environment.record`, `STA-378`) |
 
 A launch snapshot diff is reviewed case by case, then rewritten with
-`uv run python packages/ge-core/tests/test_harness_launch_snapshot.py`. On a move
+`uv run python packages/ge-core/tests/test_harness_launch_snapshot.py`. The snapshot runs each
+agent's `configure()` before `run()`, as Harbor 0.28's `setup()` does. On a move
 within one upstream release nothing else is needed.
 
 ## When upstream's release moves

@@ -211,7 +211,7 @@ tree = "dist-package"
 [[cli]]
 name = "langgraph"
 # The Harbor release whose runner this runs: the pin's version (a test holds them equal).
-version = "0.25.0"
+version = "0.28.0"
 
 [cli.run]
 command = ["python", "-m", "harbor.agents.installed.langgraph_runner"]

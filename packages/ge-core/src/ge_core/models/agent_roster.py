@@ -72,6 +72,8 @@ HARBOR_PINNED_NATIVE_AGENT_NAMES = (
     "muse-code",
     "strands",
     "fabric",
+    "opencode-v2",
+    "kiro-cli",
 )
 
 

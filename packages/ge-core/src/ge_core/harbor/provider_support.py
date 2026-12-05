@@ -919,10 +919,10 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             GateKind.UNDETERMINED,
             frozenset(),
             _UNDETERMINED_NOTE,
-            gateway_evidence=('env["HARBOR_ACP_REQUESTED_MODEL"] = self.model_name',),
+            gateway_evidence=('env["ACP_RUNNER_REQUESTED_MODEL"] = self.model_name',),
             gateway_blocker=(
                 "acp wraps a task-supplied ACP agent and forwards "
-                "HARBOR_ACP_REQUESTED_MODEL to it; any gateway route belongs to "
+                "ACP_RUNNER_REQUESTED_MODEL to it; any gateway route belongs to "
                 "that agent, not to Harbor's adapter."
             ),
         ),
@@ -1003,7 +1003,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 "if (value := resolve_env(name)) is not None:",
                 'self.model_name.split("/", 1)[-1]',
             ),
-            key_symbol="run",
+            key_symbol="_resolve_auth_env",
             key_resolution=KeyResolution.MODEL_CONNECTION,
             routing_class=HarnessRoutingClass.ADAPTER_ROUTING,
             routing_mechanism=HarnessRoutingMechanism.AGENT_ENV,
@@ -1742,7 +1742,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "openclaw",
             "harbor.agents.installed.openclaw",
             GateKind.CLASS_PROVIDER_SET,
-            frozenset({"anthropic", "nvidia", "openai", "openrouter"}),
+            frozenset({"anthropic", "google", "nvidia", "openai", "openrouter"}),
             ("_validate_provider() raises for anything outside the class set."),
             gate_symbol="_SUPPORTED_PROVIDERS",
             evidence=("if provider not in cls._SUPPORTED_PROVIDERS:",),
@@ -1979,11 +1979,36 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             GateKind.UNDETERMINED,
             frozenset(),
             _UNDETERMINED_NOTE,
-            gateway_evidence=("from nemo_fabric import FabricConfig",),
+            gateway_evidence=("install Harbor with its fabric extra",),
             gateway_blocker=(
                 "New in 0.25. fabric runs a task-supplied NeMo Fabric harness whose "
                 "own config names the model endpoint, and needs Harbor's fabric "
                 "extra, which this platform does not install."
+            ),
+        ),
+        _row(
+            "opencode-v2",
+            "harbor.agents.installed.opencode_v2",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            _UNDETERMINED_NOTE,
+            gateway_evidence=("Run the official ``@opencode/cli`` distribution",),
+            gateway_blocker=(
+                "New in 0.28. opencode-v2 installs the official @opencode/cli "
+                "distribution beside opencode, and no trial has yet proven its "
+                "provider or gateway route on this platform."
+            ),
+        ),
+        _row(
+            "kiro-cli",
+            "harbor.agents.installed.kiro_cli",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            _UNDETERMINED_NOTE,
+            gateway_evidence=('base_url_destination_names={"default": None},',),
+            gateway_blocker=(
+                "New in 0.28. kiro-cli sends every model through Kiro's own service "
+                "with KIRO_API_KEY, and its connection sets no base URL."
             ),
         ),
         _row(
