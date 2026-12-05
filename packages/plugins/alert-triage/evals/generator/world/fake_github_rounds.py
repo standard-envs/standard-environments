@@ -127,6 +127,8 @@ def _index(cursor: str) -> int:
     kind, _, place = text.partition(b":")
     # The fake's own number is read as GitHub's is: leading zeros count for nothing, and a number too long for
     # `int` is past every node; `isdigit` is checked first, since `0*(\d+)` alone takes n² steps on `0…0x`
+    # Review (PR 3529, 2026-12-05), not changed: the `re.match` read stays linear (0.2 ms on 160,000 zeros and an
+    # `x`), since it has no end anchor: `0*` gives one zero back to `\d+` and the match ends there
     mine = kind == b"cursor" and place.isdigit()
     number = (re.fullmatch(rb"0*(\d+)", place) if mine else None) or re.match(rb"\s*\+?0*(\d+)", text)
     try:
