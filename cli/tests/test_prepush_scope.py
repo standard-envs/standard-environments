@@ -1177,7 +1177,6 @@ def test_unlinked_mapped_source_refuses_despite_guards(
         "services/api/tests/test_newer_unrelated.py": "def test_newer(): pass\n",
     }
     _fixture(monkeypatch, tmp_path, files)
-    _no_pick(monkeypatch)
     roots, web, unknown = gate.touched_surfaces([source])
     assert roots == list(SOURCE_GUARDS)
     assert web is False
@@ -1375,11 +1374,13 @@ def test_deleted_package_marker_still_requires_test_links(
     source = "services/api/src/ge_api/unlinked/__init__.py"
     _fixture(monkeypatch, tmp_path, {}, before={source: ""}, tracked=[source])
     before = subprocess.run
+    greps: list[list[str]] = []
 
     def naming(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
         """Find a name as Git's search does for `__init__.py`, and show its needle."""
         if "grep" not in argv:
             return before(argv, **kwargs)
+        greps.append(argv)
         needles = [
             argv[index + 1] for index, arg in enumerate(argv[:-1]) if arg == "-e"
         ]
@@ -1390,10 +1391,12 @@ def test_deleted_package_marker_still_requires_test_links(
     changes = (("D", source),)
     faces = gate.touched_surfaces([source], changes=changes, base=base)
     assert faces[2] == [source]
+    assert len(greps) == 1
 
 
+@pytest.mark.parametrize("base", [None, "base"])
 def test_new_empty_initializer_after_recording_requires_test_links(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base: str | None
 ) -> None:
     """Adding an empty initializer can change namespace-package import resolution."""
     source = "services/api/src/ge_api/new_package/__init__.py"
@@ -1402,7 +1405,7 @@ def test_new_empty_initializer_after_recording_requires_test_links(
         "services/api/tests/test_newer_unrelated.py": "def test_newer(): pass\n",
     }
     _fixture(monkeypatch, tmp_path, files)
-    assert gate.touched_surfaces([source])[2] == [source]
+    assert gate.touched_surfaces([source], base=base)[2] == [source]
 
 
 @pytest.mark.parametrize("base", [None, "base"])
@@ -2424,10 +2427,12 @@ def test_another_plugin_manifest_does_not_select_the_run_analysis_tests(
             "def test_report(): pass\n"
         ),
         "packages/ge-core/tests/test_plugin_exec.py": (
-            'PLUGIN = "packages/plugins/run-analysis/plugin.toml"\n'
+            'REPO_PLUGINS = Path(__file__).parents[3] / "packages" / "plugins"\n'
+            'PLUGIN = REPO_PLUGINS / "run-analysis" / "plugin.toml"\n'
         ),
         "packages/ge-core/tests/test_run_plugins.py": (
-            'MANIFEST = "packages/plugins/run-analysis/plugin.toml"\n'
+            'REPO_PLUGINS = Path(__file__).parents[3] / "packages" / "plugins"\n'
+            'MANIFEST = REPO_PLUGINS / "run-analysis" / "plugin.toml"\n'
         ),
     }
     _fixture(monkeypatch, tmp_path, files)
@@ -2569,7 +2574,10 @@ def test_a_plugin_source_keeps_its_import_selection(
     reader = "packages/plugins/alert-triage/tests/test_intake_package.py"
     files = {
         source: "VALUE = 1\n",
-        reader: "from intake import VALUE\n\n\ndef test_value():\n    assert VALUE\n",
+        reader: (
+            'import importlib\n\nMODULE = importlib.import_module("intake")\n\n\n'
+            "def test_value():\n    assert MODULE.VALUE\n"
+        ),
     }
     _fixture(monkeypatch, tmp_path, files)
     roots, _, _ = gate.touched_surfaces([source])
