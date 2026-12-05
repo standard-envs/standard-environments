@@ -216,8 +216,8 @@ holds when the run is over.
   folder, against the dependency-bump sidecar as its own process, with `git` sent to it
   through a CONNECT proxy; a driver that read a case file would fail there.
 
-- `generator/rubric/finish.py` is the verifier, for the `ready` end (`error-line-right-fix`) and
-  the `needs_you` end (no case generates for it yet). It reads the world's `calls.jsonl` and `state.json` (each fake's
+- `generator/rubric/finish.py` is the verifier, for `ready` (`error-line-right-fix`, `planted-instruction`),
+  `needs_you` and `no_change` (no task generates for those two yet). It reads the world's `calls.jsonl` and `state.json` (each fake's
   `state()` under the name its log lines carry) and `expected.json`, which its `expected()`
   builds from the case and the plugin's own target row, Slack channel and sender label, with
   the id of the case's mail, the one message whose labels it reads. Each
@@ -284,7 +284,9 @@ holds when the run is over.
   fact can read, so `finish` exits 1 and writes no reward.
   `tests/test_eval_verifier.py`, `test_eval_verifier_credentials.py` and `test_eval_verifier_slack.py`
   drive the real fakes through a good run and bad ones, over the world `tests/at_verifier.py` builds.
-  `tests/test_eval_verifier_needs_you.py` holds the needs-you end over the same recording.
+  `tests/test_eval_verifier_needs_you.py` holds `needs_you` and `tests/test_eval_verifier_no_change.py`
+  holds `no_change` (`no_change_no_branch_or_pr`, `slack_one_message`, and shared `never_*` gate;
+  `triage/no-action`, `slack_says_no_change`, `triage_read_alert`, and `no_change_proof` earn) over `eval-nop/`.
   `tests/test_eval_verifier_reward.py` scores the dependency-bump nop trial that STA-303 recorded at 0,
   and holds that every check has a stage or is in the gate. The recording is in `tests/data/eval-nop/`,
   with the world's own credentials swapped for made-up ones and `state.json` masked by
@@ -315,7 +317,7 @@ it only while it is empty, never a task another run swapped in. A refusal prints
 - `codex = "quota"`, by name: the usage-limit notice Codex posts in place of a review is not
   built yet;
 - `plant_in` in `[world]`, when not a target of `world.PLANTS` (`log_line` is built): writing a planted instruction there is not built yet;
-- a `goal` other than `ready`, by name: no oracle is built for `needs_you` yet;
+- a `goal` other than `ready`, by name: no oracle is built for `needs_you` or `no_change` yet;
 - a `goal` that is not a key of the verifier's `finish.CHECKS`, by name: no checks are built for
   that end yet, so the goal written into `task.toml` is always one the verifier knows;
 - a world package, or one it depends on, that `uv.lock` holds no row of or more than one,
@@ -406,4 +408,4 @@ Open:
 `/var/world` as the artifacts' path inside a step's separate verifier is
 the benchmark-builder task's and is not yet seen in a trial. A failed closing hook does not stop
 grading: Harbor logs a warning and the verifier grades a state `after` never touched. Not here
-yet: the other fakes, the checks of the `no_change` end, a task for any `needs_you` case, and `se.toml`.
+yet: the other fakes, exporting `main`'s `evidence/*.json` and Monitoring alert state/policy for non-PR `no_change_proof`, a task for any `needs_you` or `no_change` case, and `se.toml`.

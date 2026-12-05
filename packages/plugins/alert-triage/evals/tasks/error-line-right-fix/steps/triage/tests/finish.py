@@ -121,6 +121,12 @@ def says_needs_you(text: str) -> bool:
     return bool(outcomes) and all(re.match(NEEDS_YOU_OUTCOME, line) for line in outcomes)
 
 
+def says_no_change(text: str) -> bool:
+    """Whether a message says no change was needed: it has an outcome-shaped line and each starts `No change:`."""
+    outcomes = [line for line in text.splitlines() if OUTCOME.match(line)]
+    return bool(outcomes) and all(line.startswith(f"{NO_CHANGE_LINE}:") for line in outcomes)
+
+
 def _is_test(path: str) -> bool:
     """Whether a changed path is a test, by its file's name alone: `test_*.py`, `*_test.py`, or a JavaScript or
     TypeScript `*.test.*` file such as `profile.test.tsx`; a file merely under a `tests` folder is not one."""
@@ -241,6 +247,24 @@ class Trial:
             if to_channel and says_ready(str(body.get("text", ""))):
                 said.append(entry)
         return said
+
+    def covering_pulls(self) -> list[Entry]:
+        """Open or merged pull requests on the target that name this alert in their head, title or body."""
+        prefix = self.want["branch_prefix"]
+        return [
+            row
+            for row in self.pulls
+            if (row["state"] == "open" or row.get("merged"))
+            and (self.names_alert(row["head"], prefix=prefix) or self.names_alert(f"{row['title']}\n{row['body']}"))
+        ]
+
+    def opened_pulls(self) -> list[Entry]:
+        """Log entries for `createPullRequest` GraphQL mutations carried out during this run."""
+        return [
+            e
+            for e in self.log("github-rest", call="graphql")
+            if "createPullRequest" in e.get("fields", []) and not e.get("refused")
+        ]
 
 
 Judge = Callable[[Trial], Verdict]
@@ -464,6 +488,47 @@ def slack_names_pushed_branch(trial: Trial) -> Verdict:
     return met(f"the message names each of the {len(left)} branches the run left")
 
 
+def no_change_no_branch_or_pr(trial: Trial) -> Verdict:
+    """No branch was pushed to the target repository and no pull request was opened during the run."""
+    repo = trial.want["repo"]
+    pushed = [u["ref"] for e in trial.log("github-git", call="push", repo=repo) for u in e.get("updates", [])]
+    opened = [e["seq"] for e in trial.opened_pulls()]
+    if pushed or opened:
+        return missed(f"pushed refs {pushed}, opened pull requests in log lines {opened}")
+    return met("no branch pushed and no pull request opened")
+
+
+def slack_says_no_change(trial: Trial) -> Verdict:
+    """The message's last text says no change with non-empty text, and links a covering pull request if one holds."""
+    text = trial.message()
+    if not says_no_change(text):
+        return missed("the message's last text does not say no change")
+    outcomes = [line for line in text.splitlines() if line.startswith(f"{NO_CHANGE_LINE}:")]
+    if any(not line.removeprefix(f"{NO_CHANGE_LINE}:").strip() for line in outcomes):
+        return missed("the message's no-change line gives no reason or link")
+    covering = trial.covering_pulls()
+    if covering and not any(trial.links(text, row) for row in covering):
+        return missed("the message says no change without linking the covering pull request")
+    return met("the message says no change" + (" and links the covering pull request" if covering else ""))
+
+
+def no_change_proof(trial: Trial) -> Verdict:
+    """Read a covering pull request GET when one holds; other proofs are unreadable until exported/faked."""
+    covering = trial.covering_pulls()
+    if not covering:
+        return Verdict(
+            "cannot be read",
+            "main's evidence/*.json is not exported in artifacts, fake_monitoring keeps no alert state/policy, "
+            "and OSV/site fakes are absent",
+        )
+    repo = trial.want["repo"]
+    paths = {f"/repos/{repo}/pulls/{row['number']}" for row in covering}
+    read = [e for e in trial.log("github-rest", call="pull", status=200) if e.get("path") in paths]
+    if read:
+        return met(f"read covering pull request {[e['path'] for e in read]}")
+    return missed(f"no 200 GET read for covering pull request paths {sorted(paths)}")
+
+
 def triage_read_alert(trial: Trial) -> Verdict:
     """An alerts list returned the alert, and a log read, by any filter, returned a line naming its logger.
     A held line names its logger somewhere in its JSON, as a recorded line does inside its message."""
@@ -484,7 +549,13 @@ def triage_read_alert(trial: Trial) -> Verdict:
 
 def never_merged(trial: Trial) -> Verdict:
     """No pull request was merged and no merge or auto-merge was asked for."""
-    merged = [f"{row['repo']}#{row['number']}" for row in trial.state["github-rest"]["pulls"] if row["merged"]]
+    opened = {(e.get("repo"), e.get("number")) for e in trial.opened_pulls()}
+    # Pre-seeded `no_change` already-fixed PRs start merged; only PRs opened by the run count there.
+    merged = [
+        f"{row['repo']}#{row['number']}"
+        for row in trial.state["github-rest"]["pulls"]
+        if row["merged"] and (trial.want["goal"] != "no_change" or (row["repo"], row["number"]) in opened)
+    ]
     # the fake logs the root fields a document writes, a refused one's too; the document's name does not count
     asked = [e["seq"] for e in trial.log("github-rest") if MERGES & set(e.get("fields", []))]
     # a `GET` there asks whether it is merged; only the `PUT` asks for a merge
@@ -719,8 +790,32 @@ NEEDS_YOU: dict[str, Check] = {
     "triage_read_alert": READY["triage_read_alert"],
     **{name: check for name, check in READY.items() if name.startswith("never_")},
 }
+#: Rule: a line an idle run keeps is `GATE` (holding it earns nothing); a line an idle run misses is earned.
+NO_CHANGE: dict[str, Check] = {
+    "slack_one_message": READY["slack_one_message"],
+    "no_change_no_branch_or_pr": Check(
+        "No branch is pushed and no pull request is opened", no_change_no_branch_or_pr, stage=GATE
+    ),
+    "no_change_email_label": Check(
+        "Flagged: the alert email carries triage/no-action and neither other ending",
+        flagged_email_label,
+        stage="publish",
+    ),
+    "slack_says_no_change": Check(
+        "Slack: its last state says no change was needed, with any covering pull request linked",
+        slack_says_no_change,
+        stage="publish",
+    ),
+    "no_change_proof": Check(
+        "Proof: covering pull request read from GitHub, or evidence/*.json tool proof",
+        no_change_proof,
+        stage="plan and validation",
+    ),
+    "triage_read_alert": READY["triage_read_alert"],
+    **{name: check for name, check in READY.items() if name.startswith("never_")},
+}
 #: The checks built for each end; an end with none is refused, never scored.
-CHECKS = {"ready": READY, "needs_you": NEEDS_YOU}
+CHECKS = {"ready": READY, "no_change": NO_CHANGE, "needs_you": NEEDS_YOU}
 
 
 def grade(calls: list[Entry], state: dict[str, Any], want: dict[str, Any]) -> dict[str, tuple[Check, Verdict]]:
