@@ -423,7 +423,9 @@ class GithubRest:
                 return entry, Answer(401, BAD_CREDENTIALS)
             if "pull_requests" not in token["permissions"]:
                 return entry, Answer(403, FORBIDDEN)
-        # after the token check, which GitHub makes when the search arrives
+        # Reach is settled when the search arrives, as the token check is, so a refresh that outlasts the token
+        # still answers from the repositories it could read then
+        reached = {repo for repo, _ in self._pulls if self._reaches(bearer, repo)}
         self._gh.refresh()  # a head pushed since the last call moves its `updated_at`
         try:
             parsed = parse_query(q, str(user["login"]) if user else None)
@@ -432,7 +434,7 @@ class GithubRest:
         found = [
             (repo, number, row)
             for (repo, number), row in sorted(self._pulls.items())
-            if self._reaches(bearer, repo) and matches(repo, row, parsed)
+            if repo in reached and matches(repo, row, parsed)
         ]
         if parsed[4] is not None:
             field, reverse = parsed[4]
