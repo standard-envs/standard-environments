@@ -1,0 +1,44 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+const privacyPath = new URL("../src/pages/privacy.astro", import.meta.url);
+const privacy = readFileSync(privacyPath, "utf8");
+const terms = readFileSync(new URL("../src/pages/terms.astro", import.meta.url), "utf8");
+const siteFooter = readFileSync(new URL("../src/components/SiteFooter.astro", import.meta.url), "utf8");
+const brand = readFileSync(new URL("../src/lib/brand.ts", import.meta.url), "utf8");
+
+test("privacy policy states how the service handles information", /** Checks the agreed privacy disclosures and public navigation. */ () => {
+  assert.match(privacy, /<h1>Privacy policy<\/h1>/);
+  assert.match(privacy, /The service records evaluation runs and their outputs/);
+  assert.match(privacy, /when account recording is enabled we also record requests and prompts sent through the gateway and the model responses it returns; when disabled, we write no new gateway call records/);
+  assert.match(privacy, /the service receives an account identifier from your identity provider and stores it to recognize your account/);
+  assert.match(privacy, /It also stores your email address when provided for account display/);
+  assert.match(privacy, /Your profile can store your name, GitHub username, LinkedIn URL and website address when you provide them/);
+  assert.match(privacy, /By using Standard Environments, you agree to this data handling/);
+  assert.match(privacy, /If you are not comfortable with this data handling, please do not use the service/);
+  assert.match(privacy, /Standard Environments LLC is a Florida limited liability company/);
+  assert.match(privacy, /your name, email address, request type and message/);
+  assert.match(privacy, /Organization is optional/);
+  assert.match(privacy, /Cloudflare Turnstile/);
+  assert.match(privacy, /Google Workspace/);
+  assert.match(privacy, /CONTACT_EMAIL/);
+  assert.match(privacy, /MAILING_ADDRESS/);
+  assert.match(brand, /407 Lincoln Rd\., Suite 6H PMB 1161, Miami Beach, FL 33139/);
+  assert.match(privacy, /We do not choose a model provider for you or send information to one on our own/);
+  assert.match(privacy, /bring your own key/);
+  assert.match(privacy, /When you save a provider key, the service receives it and keeps it in its secret store, with only a reference to it in the database, and uses it to call that provider for your runs and gateway requests/);
+  assert.match(privacy, /A provider receives only information you route to it/);
+  assert.match(privacy, /evaluation files/);
+  assert.match(privacy, /you specify the folder/);
+  assert.match(privacy, /we keep no other contents from your repository/i);
+  assert.match(privacy, /We have not set a retention period for information the service records/);
+  assert.doesNotMatch(privacy, /\b(?:Harbor|vendor)\b/i);
+  assert.doesNotMatch(terms, /\b(?:Harbor|vendor)\b/i);
+  assert.doesNotMatch(privacy, /redact|bucket|turning recording off|turn off recording|self-service/i);
+  assert.doesNotMatch(privacy, /<a\b(?=[^>]*\bclass="button")[^>]*>/s);
+  assert.match(terms, /<a href="\/privacy\/">privacy policy<\/a>/);
+  assert.doesNotMatch(terms, /<a\b(?=[^>]*\bclass="button")[^>]*>/s);
+  assert.match(siteFooter, /\{ label: "Privacy", href: "\/privacy\/" \}/);
+  assert.doesNotMatch(siteFooter, /class="button"/);
+});

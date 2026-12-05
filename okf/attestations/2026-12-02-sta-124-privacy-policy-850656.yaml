@@ -1,0 +1,91 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/agent6"
+  at: "2026-12-02T00:04:04.772303Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed public-route paragraph against landing/src/pages/privacy.astro, landing/src/pages/terms.astro and all public footer sources; checked the contact form and provider statements against landing/src/components/ContactForm.astro, landing/worker/contact.ts, landing/worker/smtp.ts and landing/README.md. The rest of the runbook was not re-read."
+  details: "Documents /privacy/ and its footer and Terms links; adds direct landing sources for those routes and verified contact handling."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/agent6"
+  at: "2026-12-02T00:30:21.135779Z"
+  kind: reread
+  status: pass
+  method: "Re-read the landing route paragraph and added source paths against the privacy page, public footers, Terms, contact form and Worker/SMTP, plus the API keys guide, settings endpoint, identity switch and gateway call-record schema; other main-vm claims were not re-read."
+  details: "Documents /privacy/, its public footer and Terms links, verified contact handling, and hosted-gateway call-record fields and switch behavior."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/agent6"
+  at: "2026-12-02T03:07:23.149110Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed public-route and footer text against landing/src/pages/privacy.astro, landing/src/pages/terms.astro and landing/src/components/SiteFooter.astro; checked contact and gateway-record statements against the landing contact Worker and the API recording setting and record schema; other main-vm claims were not re-read."
+  details: "Documents /privacy/, its shared button footer and Terms link, contact handling, and hosted gateway call-record fields and recording behavior."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/agent6"
+  at: "2026-12-02T11:43:27.611183Z"
+  kind: reread
+  status: unknown
+  method: "Re-read the privacy route and Gateway call-record paragraph against landing/src/pages/privacy.astro and services/api/src/ge_api/db/tables/gateway_routes.py; checked how the Worker maps stored metadata in services/worker/src/ge_worker/batch_events.py and the credential statement against services/api/src/ge_api/docs_seed/settings-api-keys.json; other main-vm claims were not re-read."
+  details: "Documents the SE-key public prefix and optional gateway-call metadata while limiting failure disclosure to the schema's error code.\nRetraction: The previous reread did not inspect infra/litellm/callbacks/ge_call_records.py, which stores failed-call error class and message; retract its verification and re-read the note against that source."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/agent6"
+  at: "2026-12-02T11:51:12.859366Z"
+  kind: reread
+  status: unknown
+  method: "Re-read the /privacy/ route and Gateway call-record paragraph against landing/src/pages/privacy.astro and services/api/src/ge_api/db/tables/gateway_routes.py; checked indexed metadata in services/worker/src/ge_worker/batch_events.py and the corrected credential statement in services/api/src/ge_api/docs_seed/settings-api-keys.json; other main-vm claims were not re-read."
+  details: "Documents the public SE-key prefix and optional indexed metadata while naming only the stored error code.\nRetraction: The previous reread did not inspect infra/litellm/callbacks/ge_call_records.py, which stores failed-call error class and message; retract its verification and re-read the note against that source."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/agent6"
+  at: "2026-12-02T12:00:18.274959Z"
+  kind: reread
+  status: pass
+  method: "Re-read the /privacy/ paragraph and route sources against landing/src/pages/privacy.astro, the GatewayCallRecord schema, the callback writer in infra/litellm/callbacks/ge_call_records.py and the Worker indexer in services/worker/src/ge_worker/batch_events.py; checked the matching in-app guide in services/api/src/ge_api/docs_seed/settings-api-keys.json; other main-vm claims were not re-read."
+  details: "Documents the stored SE-key public prefix and optional indexed metadata, plus the error code, class and message a failed call can include."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/agent6"
+  at: "2026-12-02T12:43:53.596182Z"
+  kind: reread
+  status: pass
+  method: "Re-read the /privacy/ route paragraph against landing/src/pages/privacy.astro and infra/litellm/callbacks/ge_call_records.py, including the eight-character redaction guard; checked stored metadata against the GatewayCallRecord schema and worker indexer and checked the in-app guide; other main-vm claims were not re-read."
+  details: "Documents the provider-key replacement threshold and stored SE-key prefix and optional call-record metadata."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/agent6"
+  at: "2026-12-02T13:05:25.607966Z"
+  kind: reread
+  status: pass
+  method: "Re-read the public-route paragraph against landing/src/pages/privacy.astro, landing/src/components/Header.astro and landing/src/styles/landing.css; checked request and response record construction and the provider-key replacement guard in infra/litellm/callbacks/ge_call_records.py, plus the GatewayCallRecord schema, worker indexer and API keys guide; other main-vm claims were not re-read."
+  details: "Documents button-styled shared header links and the conditional active-key replacement while noting credentials in request or response content may remain."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/agent6"
+  at: "2026-12-02T13:19:13.101624Z"
+  kind: reread
+  status: pass
+  method: "Re-read the /privacy/ route against its Astro page, Header.astro and landing.css; checked ge_call_records.py key redaction, request/response construction, owner and object metadata mapping against mint_se_key, GatewayCallRecord and the worker indexer; checked the API keys guide; other main-vm claims were not re-read."
+  details: "Records the current privacy disclosures and button-styled main navigation in the runbook."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/agent6"
+  at: "2026-12-02T13:33:11.076261Z"
+  kind: reread
+  status: pass
+  method: "Re-read the /privacy/ paragraphs against the Astro page, Header.astro, landing.css, ge_call_records.py and call_records.tf; checked GatewayCallRecord, the worker indexer and settings.py switch route, confirmed no user-facing record view/delete route, and checked the API keys guide; other main-vm claims were not re-read."
+  details: "Documents post-serialization literal replacement limits and the current call-record retention and self-service state."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/agent6"
+  at: "2026-12-02T13:45:47.722582Z"
+  kind: reread
+  status: pass
+  method: "Re-read the /privacy/ route summary against privacy.astro, ge_call_records.py JSON serialization and replacement, GatewayCallRecord metadata fields, call_records.tf lifecycle, settings.py switch route, and settings API guide; checked the revised Header.astro paragraph and source paths; other main-vm claims were not re-read."
+  details: "Records the exact privacy disclosures, no configured call-record retention, lack of self-service view/delete, and button-styled shared navigation without the duplicated header fragment."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent6"
+  at: "2026-12-04T17:50:27.648212Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed API keys guide paragraph against settings-api-keys.json, the record constructor and encode in infra/litellm/callbacks/ge_call_records.py, settings.py's deletion/status routes, and infra/litellm/gcp/call_records.tf; other statements in docs-authoring.md were not re-read."
+  details: "Documents failed-call fields and exact provider-key replacement limits in the in-app Call records guide."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/agent2"
+  at: "2026-12-05T15:10:33.684650Z"
+  kind: reread
+  status: pass
+  method: "Re-read the /privacy/ Model providers sentence against landing/src/pages/privacy.astro, services/api/src/ge_api/db/tables/credentials.py (secret_ref resolved through SecretStore, no plaintext column) and resolve_gateway_api_key in services/api/src/ge_api/services/credentials.py (store.get of the saved key for the gateway); other main-vm claims were not re-read."
+  details: "Adds the saved provider key's receipt, secret-store keeping, database reference and gateway use to the /privacy/ summary."

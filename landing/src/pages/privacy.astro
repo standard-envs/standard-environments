@@ -1,0 +1,41 @@
+---
+import { CONTACT_EMAIL, MAILING_ADDRESS, SITE_NAME } from "../lib/brand";
+/** Privacy policy for information sent through the service and the contact form. */
+import Header from "../components/Header.astro";
+import SiteFooter from "../components/SiteFooter.astro";
+import Base from "../layouts/Base.astro";
+import "../styles/blog.css";
+---
+<Base title={`Privacy policy · ${SITE_NAME}`} description={`How ${SITE_NAME} records information sent through the service and contact form.`}>
+  <Header />
+  <main id="main" class="post">
+    <div class="postHead">
+      <h1>Privacy policy</h1>
+      <p class="dek">How we handle information you send through Standard Environments.</p>
+    </div>
+    <div class="prose">
+      <p>Effective date: December 3, 2026</p>
+      <p>Standard Environments LLC is a Florida limited liability company. The service records evaluation runs and their outputs so it can analyze your evaluations and show you their results. For calls routed through the hosted gateway, when account recording is enabled we also record requests and prompts sent through the gateway and the model responses it returns; when disabled, we write no new gateway call records. By using Standard Environments, you agree to this data handling. If you are not comfortable with this data handling, please do not use the service.</p>
+
+      <p>When you sign in, the service receives an account identifier from your identity provider and stores it to recognize your account. It also stores your email address when provided for account display. Your profile can store your name, GitHub username, LinkedIn URL and website address when you provide them.</p>
+
+      <h2>Contact form</h2>
+      <p>The contact form asks for your name, email address, request type and message. Organization is optional. We use those details to respond to you.</p>
+      <p>Cloudflare Turnstile checks each submission. Cloudflare receives the verification response and, when available, your request IP address. The message is sent through Google Workspace to <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>, with your email address as the reply address. The contact form does not store a separate copy.</p>
+
+      <h2>Model providers</h2>
+      <p>We do not choose a model provider for you or send information to one on our own. You choose the provider, bring your own key and decide what to route to it. When you save a provider key, the service receives it and keeps it in its secret store, with only a reference to it in the database, and uses it to call that provider for your runs and gateway requests. A provider receives only information you route to it, under its own terms. You can also use a model you serve yourself.</p>
+
+      <h2>Repository evaluations</h2>
+      <p>For a repository evaluation, you specify the folder to send us. We keep only the evaluation files from that folder; we keep no other contents from your repository.</p>
+
+      <h2>Retention</h2>
+      <p>We have not set a retention period for information the service records.</p>
+      <p>These privacy practices accompany our <a href="/terms/">Terms of service</a>.</p>
+
+      <h2>Contact us</h2>
+      <p>Questions about this policy can go to <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> or to {MAILING_ADDRESS}.</p>
+    </div>
+  </main>
+  <SiteFooter />
+</Base>

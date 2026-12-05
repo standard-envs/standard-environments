@@ -16,6 +16,37 @@ before(/** Builds the public site once for the policy checks. */ () => {
   assert.equal(site.status, 0, site.log);
 });
 
+test("the privacy policy renders its disclosures at /privacy/", /** Checks policy copy in Astro's generated HTML, not just its source. */ () => {
+  const html = readBuilt(site.out, "privacy/index.html");
+  assert.ok(html, "privacy/index.html was not built");
+  assert.match(html, /<h1[^>]*>Privacy policy<\/h1>/);
+  for (const detail of [
+    "The service records evaluation runs and their outputs so it can analyze your evaluations and show you their results",
+    "when account recording is enabled we also record requests and prompts sent through the gateway and the model responses it returns; when disabled, we write no new gateway call records",
+    "the service receives an account identifier from your identity provider and stores it to recognize your account",
+    "It also stores your email address when provided for account display",
+    "Your profile can store your name, GitHub username, LinkedIn URL and website address when you provide them",
+    "By using Standard Environments, you agree to this data handling",
+    "If you are not comfortable with this data handling, please do not use the service",
+    "Cloudflare Turnstile",
+    "your request IP address",
+    "Google Workspace",
+    "The contact form asks for your name, email address, request type and message",
+    "Organization is optional",
+    "The contact form does not store a separate copy",
+    "We do not choose a model provider for you or send information to one on our own",
+    "bring your own key",
+    "When you save a provider key, the service receives it and keeps it in its secret store, with only a reference to it in the database, and uses it to call that provider for your runs and gateway requests",
+    "A provider receives only information you route to it",
+    "For a repository evaluation, you specify the folder to send us",
+    "We keep only the evaluation files from that folder",
+    "we keep no other contents from your repository",
+    "We have not set a retention period for information the service records",
+  ]) {
+    assert.ok(html.includes(detail), `rendered privacy page is missing: ${detail}`);
+  }
+});
+
 test("the security policy is built at /security-policy/ with its sections and report address", /** Checks the public policy route and its navigation targets. */ () => {
   const html = readBuilt(site.out, "security-policy/index.html");
   assert.ok(html, "security-policy/index.html was not built");
