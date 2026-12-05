@@ -11,6 +11,7 @@ import secrets
 import shutil
 import signal
 import socket
+import stat
 import sys
 import tempfile
 from collections.abc import AsyncIterator, Iterator
@@ -50,10 +51,24 @@ def _trusted_path(path: Path, writable_root: Path, *, package: bool = False) -> 
             raise ValueError(
                 "Choose a root containing the installed trace_to_skill package."
             )
-        if source.is_symlink() or any(path.is_symlink() for path in source.rglob("*")):
+        if source.is_symlink():
             raise ValueError("The installed TTS package must not contain a symlink.")
+        for entry in source.rglob("*"):
+            metadata = entry.lstat()
+            if stat.S_ISLNK(metadata.st_mode):
+                raise ValueError(
+                    "The installed TTS package must not contain a symlink."
+                )
+            # Directory link counts include child directories; only regular files
+            # must have a single name before the sandbox's file-link deny applies.
+            if stat.S_ISREG(metadata.st_mode) and metadata.st_nlink != 1:
+                raise ValueError(
+                    "Installed TTS package files must have one filesystem link."
+                )
     elif not canonical.is_file():
         raise ValueError("Choose an installed regular asset file.")
+    elif canonical.stat().st_nlink != 1:
+        raise ValueError("Installed asset files must have one filesystem link.")
     return canonical
 
 

@@ -126,6 +126,21 @@ def test_cookie_timeout_before_dispatch_refuses_without_uncertain_write() -> Non
     asyncio.run(scenario())
 
 
+def test_absent_launcher_write_is_definitely_unavailable() -> None:
+    """A POST with no launcher remains a definite pre-dispatch failure."""
+    relay = _relay()
+
+    async def scenario() -> None:
+        """Refuse the write before sending it to an absent launcher."""
+        with pytest.raises(HTTPException) as error:
+            await relay.dashboard({"method": "POST"}, relay.binding)
+        assert error.value.status_code == 503
+        assert error.value.detail == "Launcher unavailable"
+        assert relay._pending == {}
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize(
     "failure", ["send", "disconnect", "timeout", "upstream", "revoked_confirmation"]
 )

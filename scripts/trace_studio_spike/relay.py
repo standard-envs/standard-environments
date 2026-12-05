@@ -23,6 +23,7 @@ from scripts.trace_studio_spike.browser_origins import validate_browser_origins
 # size format.
 from scripts.trace_studio_spike.launcher import (
     READ_ONLY_DASHBOARD_METHODS,
+    WRITE_OUTCOME_UNKNOWN_CODE,
     valid_terminal_dimension,
 )
 
@@ -221,7 +222,10 @@ class LocalRelay:
                         403, "Dashboard authorization required"
                     ) from error
                 raise
-            if dispatch.mutating and response.get("error") == "write_outcome_unknown":
+            if (
+                dispatch.mutating
+                and response.get("error") == WRITE_OUTCOME_UNKNOWN_CODE
+            ):
                 raise HTTPException(502, _WRITE_OUTCOME_UNKNOWN)
             return response
         finally:

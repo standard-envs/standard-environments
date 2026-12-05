@@ -10,9 +10,10 @@ the dashboard's asset URLs to the session path.
 Create a dedicated runtime directory beneath `~/.cache/ge-trace-studio/` for
 `SCRATCH`. Point `TRUSTED_TTS_ROOT` at a trusted installation containing the
 `trace_to_skill` package. Point `TRUSTED_XTERM_JS` and `TRUSTED_XTERM_CSS` at
-trusted installed xterm assets. Use installations outside the scratch tree so
-the terminal cannot change the inputs to a future launch. Run from the worktree
-with an existing repository virtual environment and its Python runtime.
+trusted installed xterm assets. Keep both installations outside the scratch
+tree. Use xterm files and TTS package files with a single hard link each.
+The TTS package must be a real directory with no symlinks. Run from the
+worktree with an existing repository virtual environment and its Python runtime.
 
 ```sh
 scripts/trace_studio_spike/run-isolated.sh "$SCRATCH" "$VENV" "$PYTHON_RUNTIME" \

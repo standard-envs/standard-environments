@@ -19,3 +19,10 @@
   status: pass
   method: "Reread TM-39 against the file-link denial and generated profile. The mocked profile cases passed, and the actual compiled sandbox could still read the selected installed inputs."
   details: "The local policy explicitly denies hard-link creation and preserves exact trusted directory metadata grants."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/agent4"
+  at: "2026-12-05T01:31:41.284695Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against the trusted-path checks and shared dashboard outcome code. Checked mocked refusal, dispatch and wire behavior, then opened the selected installed files through the macOS wrapper."
+  details: "The wrapper rejects multi-link startup files, and both sides use one wire code for an unconfirmed write. An absent launcher returns 503 before dispatch."

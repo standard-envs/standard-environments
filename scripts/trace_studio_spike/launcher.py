@@ -33,6 +33,7 @@ REQUEST_HEADERS = frozenset(
     {"accept", "accept-language", "content-type", "x-review-token"}
 )
 READ_ONLY_DASHBOARD_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+WRITE_OUTCOME_UNKNOWN_CODE = "write_outcome_unknown"
 RESPONSE_HEADERS = frozenset(
     {
         "content-type",
@@ -365,7 +366,7 @@ def _dashboard_request(config: LauncherConfig, message: dict) -> dict:
     except (OSError, http.client.HTTPException):
         result = {"status": 502, "headers": {}, "body": ""}
         if write_started:
-            result["error"] = "write_outcome_unknown"
+            result["error"] = WRITE_OUTCOME_UNKNOWN_CODE
     return {"type": "dashboard_response", "id": request_id, **result}
 
 
