@@ -75,7 +75,7 @@ _TOP_LEVEL_DML = re.compile(
     r"|VACUUM\s*\([^)]*\bFULL\b[^)]*\)"
     r"|CREATE\s+(?:MATERIALIZED\s+VIEW"
     r"|(?:(?:GLOBAL|LOCAL)\s+)?(?:TEMP(?:ORARY)?\s+|UNLOGGED\s+)?TABLE)\b"
-    r".*\bAS\s+\(*\s*(?:SELECT|WITH|VALUES|TABLE)\b"
+    r".*\bAS\b\s*\(*\s*(?:SELECT|WITH|VALUES|TABLE)\b"
     r"|ALTER\s+TABLE\b.*\bUSING\b"
     rf"|SELECT\b.*(?:\bINTO\b|{_FN_CALL_PAT})"
     rf"|VALUES\b.*{_FN_CALL_PAT}"
@@ -161,6 +161,9 @@ def strip_sql_non_top_level(sql: str) -> str | None:
             continue
         if tok in {"'", '"'}:
             quote = tok
+            # PostgreSQL preserves E'...' escape mode across newline-only continuations
+            # without repeating E (docs 4.1.2.1; scan.l <xqs> -> state_before_str_stop).
+            # Escaped backslash `\\` (e.g. `E'a'\n'b\\'`) still closes `'`.
             if quote == "'" and cont_escape is not None and saw_nl:
                 escape_backslash = cont_escape
             else:
@@ -230,9 +233,11 @@ def flatten_sql_vals(vals: list[SqlVal | None]) -> tuple[str, ...] | None:
     return tuple(out)
 
 
-def _eval_sql_str(node: ast.AST, env: SqlEnv) -> str | None:
+def _eval_sql_str(
+    node: ast.AST, env: SqlEnv, sa_refs: frozenset[str] = frozenset()
+) -> str | None:
     """Resolve an expression to a SQL string, joining balanced tuple items with `;`."""
-    val = eval_sql_expr(node, env)
+    val = eval_sql_expr(node, env, sa_refs)
     if isinstance(val, str):
         return val
     if isinstance(val, LoopAlts):
@@ -337,26 +342,29 @@ def _map_sql_alts(
 
 
 def _eval_percent_format(
-    left_node: ast.AST, right_node: ast.AST, env: SqlEnv
+    left_node: ast.AST,
+    right_node: ast.AST,
+    env: SqlEnv,
+    sa_refs: frozenset[str] = frozenset(),
 ) -> SqlVal | None:
     """Resolve `%` SQL formatting only when template and arguments are static."""
-    template = eval_sql_expr(left_node, env)
+    template = eval_sql_expr(left_node, env, sa_refs)
     if isinstance(right_node, ast.Tuple):
-        args = [eval_sql_expr(elt, env) for elt in right_node.elts]
+        args = [eval_sql_expr(elt, env, sa_refs) for elt in right_node.elts]
         return _map_sql_alts([template, *args], lambda xs: xs[0] % xs[1:])
     if isinstance(right_node, ast.Dict):
         keys: list[str] = []
         vals: list[SqlVal | None] = []
         for k_node, v_node in zip(right_node.keys, right_node.values, strict=True):
-            if k_node is None or (key := _eval_sql_str(k_node, env)) is None:
+            if k_node is None or (key := _eval_sql_str(k_node, env, sa_refs)) is None:
                 return None
             keys.append(key)
-            vals.append(eval_sql_expr(v_node, env))
+            vals.append(eval_sql_expr(v_node, env, sa_refs))
         return _map_sql_alts(
             [template, *vals],
             lambda xs: xs[0] % dict(zip(keys, xs[1:], strict=True)),
         )
-    rhs = eval_sql_expr(right_node, env)
+    rhs = eval_sql_expr(right_node, env, sa_refs)
     return _map_sql_alts([template, rhs], lambda xs: xs[0] % xs[1])
 
 
@@ -371,7 +379,9 @@ def add_sql_vals(left: SqlVal | None, right: SqlVal | None) -> SqlVal | None:
     return None
 
 
-def eval_sql_expr(node: ast.AST, env: SqlEnv) -> SqlVal | None:
+def eval_sql_expr(
+    node: ast.AST, env: SqlEnv, sa_refs: frozenset[str] = frozenset()
+) -> SqlVal | None:
     """Statically resolve SQL expressions to strings/tuples, else None."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
@@ -381,24 +391,26 @@ def eval_sql_expr(node: ast.AST, env: SqlEnv) -> SqlVal | None:
         return None
     if isinstance(node, ast.JoinedStr):
         return _map_sql_alts(
-            [eval_sql_expr(part, env) for part in node.values], lambda xs: "".join(xs)
+            [eval_sql_expr(part, env, sa_refs) for part in node.values],
+            lambda xs: "".join(xs),
         )
     if isinstance(node, ast.FormattedValue):
         if node.conversion != -1 or node.format_spec is not None:
             return None
-        return eval_sql_expr(node.value, env)
+        return eval_sql_expr(node.value, env, sa_refs)
     if isinstance(node, ast.BinOp):
         if isinstance(node.op, ast.Add):
             return add_sql_vals(
-                eval_sql_expr(node.left, env), eval_sql_expr(node.right, env)
+                eval_sql_expr(node.left, env, sa_refs),
+                eval_sql_expr(node.right, env, sa_refs),
             )
         if isinstance(node.op, ast.Mod):
-            return _eval_percent_format(node.left, node.right, env)
+            return _eval_percent_format(node.left, node.right, env, sa_refs)
         return None
     if isinstance(node, (ast.List, ast.Set)):
         return None
     if isinstance(node, ast.Tuple):
-        elt_vals = [eval_sql_expr(elt, env) for elt in node.elts]
+        elt_vals = [eval_sql_expr(elt, env, sa_refs) for elt in node.elts]
         flat = flatten_sql_vals(elt_vals)
         if (
             flat is not None
@@ -413,27 +425,32 @@ def eval_sql_expr(node: ast.AST, env: SqlEnv) -> SqlVal | None:
         return flat
     if isinstance(node, ast.Dict):
         return flatten_sql_vals(
-            [None if key is None else eval_sql_expr(key, env) for key in node.keys]
+            [
+                None if key is None else eval_sql_expr(key, env, sa_refs)
+                for key in node.keys
+            ]
         )
     if isinstance(node, ast.Call):
-        return _eval_sql_call(node, env)
+        return _eval_sql_call(node, env, sa_refs)
     return None
 
 
-def _eval_strip_call(node: ast.Call, method: str, env: SqlEnv) -> SqlVal | None:
+def _eval_strip_call(
+    node: ast.Call, method: str, env: SqlEnv, sa_refs: frozenset[str]
+) -> SqlVal | None:
     """Evaluate `.strip`/`.lstrip`/`.rstrip`, keeping `LoopAlts` correlated."""
     if len(node.args) > 1 or node.keywords or not isinstance(node.func, ast.Attribute):
         return None
-    base = eval_sql_expr(node.func.value, env)
+    base = eval_sql_expr(node.func.value, env, sa_refs)
     if not isinstance(base, (str, LoopAlts)):
-        base = _eval_sql_str(node.func.value, env)
+        base = _eval_sql_str(node.func.value, env, sa_refs)
     if not node.args:
         if isinstance(base, LoopAlts):
             return _map_sql_alts([base], lambda vals: str(getattr(vals[0], method)()))
         return None if base is None else str(getattr(base, method)())
-    chars = eval_sql_expr(node.args[0], env)
+    chars = eval_sql_expr(node.args[0], env, sa_refs)
     if not isinstance(chars, (str, LoopAlts)):
-        chars = _eval_sql_str(node.args[0], env)
+        chars = _eval_sql_str(node.args[0], env, sa_refs)
     if base is None or chars is None:
         return None
     if isinstance(base, LoopAlts) or isinstance(chars, LoopAlts):
@@ -443,29 +460,57 @@ def _eval_strip_call(node: ast.Call, method: str, env: SqlEnv) -> SqlVal | None:
     return str(getattr(base, method)(chars))
 
 
-def _eval_text_arg(node: ast.AST, env: SqlEnv) -> SqlVal | None:
+def _eval_text_arg(
+    node: ast.AST, env: SqlEnv, sa_refs: frozenset[str] = frozenset()
+) -> SqlVal | None:
     """Resolve `sa.text(arg)`, keeping `LoopAlts` options intact across loop bodies."""
-    val = eval_sql_expr(node, env)
+    val = eval_sql_expr(node, env, sa_refs)
     if isinstance(val, (str, LoopAlts)):
         return val
-    return _eval_sql_str(node, env)
+    return _eval_sql_str(node, env, sa_refs)
 
 
-def _eval_sql_call(node: ast.Call, env: SqlEnv) -> SqlVal | None:
+def _is_sa_text_call(func: ast.AST, sa_refs: frozenset[str]) -> bool:
+    """True only when `func` resolves to SQLAlchemy's `text()` helper."""
+    if isinstance(func, ast.Name):
+        return f"sa_text:{func.id}" in sa_refs
+    if isinstance(func, ast.Attribute) and func.attr == "text":
+        base = func.value
+        if isinstance(base, ast.Name):
+            return f"sa_mod:{base.id}" in sa_refs
+        if (
+            isinstance(base, ast.Attribute)
+            and base.attr == "sql"
+            and isinstance(base.value, ast.Name)
+        ):
+            return f"sa_mod:{base.value.id}" in sa_refs
+    return False
+
+
+def _eval_sql_call(
+    node: ast.Call, env: SqlEnv, sa_refs: frozenset[str] = frozenset()
+) -> SqlVal | None:
     """Resolve string operations, SQLAlchemy text helpers, and local SQL functions."""
     func = node.func
+    if _is_sa_text_call(func, sa_refs):
+        arg = (
+            node.args[0]
+            if node.args
+            else next((kw.value for kw in node.keywords if kw.arg == "text"), None)
+        )
+        return None if arg is None else _eval_text_arg(arg, env, sa_refs)
     if isinstance(func, ast.Attribute):
         if func.attr in {"strip", "lstrip", "rstrip"}:
-            return _eval_strip_call(node, func.attr, env)
+            return _eval_strip_call(node, func.attr, env, sa_refs)
         if func.attr in {"bindparams", "execution_options", "columns", "params"}:
-            return eval_sql_expr(func.value, env)
+            return eval_sql_expr(func.value, env, sa_refs)
         if func.attr == "join" and len(node.args) == 1 and not node.keywords:
-            sep = eval_sql_expr(func.value, env)
+            sep = eval_sql_expr(func.value, env, sa_refs)
             seq = node.args[0]
             if not isinstance(seq, (ast.List, ast.Tuple)):
                 return None
             return _map_sql_alts(
-                [sep, *(eval_sql_expr(elt, env) for elt in seq.elts)],
+                [sep, *(eval_sql_expr(elt, env, sa_refs) for elt in seq.elts)],
                 lambda xs: xs[0].join(xs[1:]),
             )
         if func.attr == "format":
@@ -473,10 +518,12 @@ def _eval_sql_call(node: ast.Call, env: SqlEnv) -> SqlVal | None:
                 k.arg is None for k in node.keywords
             ):
                 return None
-            base = eval_sql_expr(func.value, env)
-            pos = [eval_sql_expr(a, env) for a in node.args]
+            base = eval_sql_expr(func.value, env, sa_refs)
+            pos = [eval_sql_expr(a, env, sa_refs) for a in node.args]
             kw_keys = [k.arg for k in node.keywords if k.arg]
-            kw_vals = [eval_sql_expr(k.value, env) for k in node.keywords if k.arg]
+            kw_vals = [
+                eval_sql_expr(k.value, env, sa_refs) for k in node.keywords if k.arg
+            ]
             return _map_sql_alts(
                 [base, *pos, *kw_vals],
                 lambda xs: xs[0].format(
@@ -484,13 +531,13 @@ def _eval_sql_call(node: ast.Call, env: SqlEnv) -> SqlVal | None:
                     **dict(zip(kw_keys, xs[1 + len(pos) :], strict=True)),
                 ),
             )
-        if func.attr == "text":
-            return _eval_text_arg(node.args[0], env) if node.args else None
-    if isinstance(func, ast.Name):
-        if func.id == "text":
-            return _eval_text_arg(node.args[0], env) if node.args else None
-        if not node.args and not node.keywords:
-            return env.get(func.id)
+    if (
+        isinstance(func, ast.Name)
+        and not node.args
+        and not node.keywords
+        and f"sa_text:{func.id}" not in sa_refs
+    ):
+        return env.get(func.id)
     return None
 
 

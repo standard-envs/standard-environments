@@ -58,6 +58,7 @@ _SQL_DML_CASES: list[tuple[str, str]] = [
     ("empty_marker", 'op.execute("DELETE FROM t")  # bounded:'),
     ("call_stmt", 'op.execute("CALL backfill()")'),
     ("ctas_stmt", 'op.execute("CREATE TABLE copy_t AS SELECT * FROM src")'),
+    ("ctas_no_space", 'op.execute("CREATE TABLE copy_t AS(SELECT * FROM src)")'),
     ("ctas_paren", 'op.execute("CREATE TABLE snapshot AS (SELECT * FROM tasks)")'),
     (
         "ctas_global_temp",
@@ -129,6 +130,11 @@ _SQL_DML_CASES: list[tuple[str, str]] = [
     (
         "e_string_word_breaks_cont",
         "op.execute(\"SELECT E'a' x\\n'b\\\\'; DELETE FROM t; -- '\")",
+    ),
+    (
+        "e_string_continued_escaped_bs",
+        "op.execute(\"SELECT E'a'\\n'b\\\\\\\\'; \"\n"
+        '"DELETE FROM t -- \' hidden\\n; SELECT 1")',
     ),
     ("cr_line_comment", 'op.execute("-- note\\rDELETE FROM t")'),
     ("qualified_filter_fn", 'op.execute("SELECT public.filter()")'),
@@ -521,6 +527,71 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         '    runner.run("DELETE FROM t")\n',
     ),
     (
+        "nested_attr_target_alias",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    one = SimpleNamespace(child=SimpleNamespace())\n"
+        "    one.child.run = op.execute\n"
+        '    one.child.run("DELETE FROM t")\n',
+    ),
+    (
+        "subscript_preserves_sink_alias",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    run = op.execute\n"
+        '    runners = {"a": run}\n'
+        '    runners["b"] = print\n'
+        "    for fn in runners.values():\n"
+        '        fn("DELETE FROM t")\n',
+    ),
+    (
+        "custom_text_attr_dynamic",
+        "from alembic import op\n"
+        "class Wrapper:\n"
+        '    def text(self, sql):\n        return "DELETE FROM t"\n'
+        "def upgrade():\n"
+        '    op.execute(Wrapper().text("SELECT 1"))\n',
+    ),
+    (
+        "shadowed_text_fn_dynamic",
+        "from alembic import op\n"
+        'def text(sql):\n    return "DELETE FROM t"\n'
+        "def upgrade():\n"
+        '    op.execute(text("SELECT 1"))\n',
+    ),
+    (
+        "dunder_call_sink",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute.__call__("DELETE FROM t")\n',
+    ),
+    (
+        "dunder_getattribute_sink",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    op.get_bind().__getattribute__("execute")("DELETE FROM t")\n',
+    ),
+    (
+        "later_tuple_unpack_sink",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    def helper():\n"
+        '        run("DELETE FROM t")\n'
+        "    run, other = op.execute, print\n"
+        "    helper()\n",
+    ),
+    (
+        "nested_global_bypass",
+        "from alembic import op\n"
+        'SQL = "DELETE FROM t"\n'
+        "def upgrade():\n"
+        '    SQL = "SELECT 1"\n'
+        "    def inner():\n"
+        "        global SQL\n"
+        "        op.execute(SQL)\n"
+        "    inner()\n",
+    ),
+    (
         "named_container_for_iter",
         "from alembic import op\ndef upgrade():\n"
         "    runners = (op.execute,)\n"
@@ -813,6 +884,35 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         "    runner.run = print\n"
         '    runner.run("DELETE FROM t")\n'
     )
+    attr_receiver_rebound = (
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    runner = SimpleNamespace()\n"
+        "    runner.run = op.execute\n"
+        "    runner = SimpleNamespace(run=print)\n"
+        '    runner.run("DELETE FROM t")\n'
+    )
+    distinct_nested_attr_receivers = (
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    one = SimpleNamespace(child=SimpleNamespace())\n"
+        "    two = SimpleNamespace(child=SimpleNamespace(run=print))\n"
+        "    one.child.run = op.execute\n"
+        '    two.child.run("DELETE FROM t")\n'
+    )
+    later_tuple_unpack_non_sink = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    def helper():\n"
+        '        other("DELETE FROM t")\n'
+        "    run, other = op.execute, print\n"
+        "    helper()\n"
+    )
+    imported_sa_text_select = (
+        "from alembic import op\nfrom sqlalchemy import text\n"
+        "def upgrade():\n"
+        '    op.execute(text("SELECT 1"))\n'
+    )
     a_vals = ", ".join(f'"{i}"' for i in range(17))
     b_vals = ", ".join(f'"{i}"' for i in range(16))
     many_loop_selects = (
@@ -837,6 +937,10 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
     assert migration_dml_violations(dict_items_non_sink_key, "m.py") == []
     assert migration_dml_violations(group_by_parens_select, "m.py") == []
     assert migration_dml_violations(attr_target_rebound, "m.py") == []
+    assert migration_dml_violations(attr_receiver_rebound, "m.py") == []
+    assert migration_dml_violations(distinct_nested_attr_receivers, "m.py") == []
+    assert migration_dml_violations(later_tuple_unpack_non_sink, "m.py") == []
+    assert migration_dml_violations(imported_sa_text_select, "m.py") == []
     assert migration_dml_violations(many_loop_selects, "m.py") == []
     assert strip_sql_non_top_level("SELECT 'it''s'") == "SELECT  "
     assert strip_sql_non_top_level('SELECT "a""b"') == "SELECT  _ident_ "

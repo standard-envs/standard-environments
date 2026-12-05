@@ -1,0 +1,287 @@
+"""Sink, attribute, dict-key, and SQLAlchemy `text` alias tracking for DML guard."""
+
+from __future__ import annotations
+
+import ast
+
+from migration_dml_guard_sql import ALWAYS_BOUNDED_METHODS, CHECKED_METHODS
+
+KEY_ALIAS_PREFIX = "keys:"
+SA_MOD_PREFIX = "sa_mod:"
+SA_TEXT_PREFIX = "sa_text:"
+
+
+def target_names(target: ast.AST) -> set[str]:
+    """Return variable names written directly or via subscript by `target`."""
+    names: set[str] = set()
+    stack = [target]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, ast.Name):
+            names.add(cur.id)
+        elif isinstance(cur, ast.Subscript) and (root := subscript_root_name(cur)):
+            names.add(root)
+        elif isinstance(cur, ast.Starred):
+            stack.append(cur.value)
+        elif isinstance(cur, (ast.Tuple, ast.List)):
+            stack.extend(cur.elts)
+    return names
+
+
+def subscript_root_name(node: ast.AST) -> str | None:
+    """Return base variable name for nested `obj[k]` subscript targets."""
+    cur = node
+    while isinstance(cur, ast.Subscript):
+        cur = cur.value
+    return cur.id if isinstance(cur, ast.Name) else None
+
+
+def is_plain_seq_pair(lhs: ast.AST | None, rhs: ast.AST | None) -> bool:
+    """True when `lhs` and `rhs` are equal-length non-starred tuple/list nodes."""
+    return (
+        isinstance(lhs, (ast.Tuple, ast.List))
+        and isinstance(rhs, (ast.Tuple, ast.List))
+        and len(lhs.elts) == len(rhs.elts)
+        and not any(isinstance(e, ast.Starred) for e in (*lhs.elts, *rhs.elts))
+    )
+
+
+def imported_local_names(stmt: ast.Import | ast.ImportFrom) -> list[str]:
+    """Return local names bound by an `import` or `from ... import ...` statement."""
+    if isinstance(stmt, ast.Import):
+        return [alias.asname or alias.name.split(".")[0] for alias in stmt.names]
+    if any(alias.name == "*" for alias in stmt.names):
+        return [*CHECKED_METHODS] if (stmt.module or "") == "alembic.op" else []
+    return [alias.asname or alias.name for alias in stmt.names]
+
+
+def import_aliases(stmt: ast.Import | ast.ImportFrom) -> dict[str, str]:
+    """Return tracked `alembic.op` sinks and `sqlalchemy` text bindings from imports."""
+    if isinstance(stmt, ast.Import):
+        return {
+            f"{SA_MOD_PREFIX}{a.asname or a.name.split('.')[0]}": "sqlalchemy"
+            for a in stmt.names
+            if a.name == "sqlalchemy" or a.name.startswith("sqlalchemy.")
+        }
+    mod = stmt.module or ""
+    if mod == "alembic.op":
+        if any(a.name == "*" for a in stmt.names):
+            return {name: name for name in CHECKED_METHODS}
+        return {
+            a.asname or a.name: a.name for a in stmt.names if a.name in CHECKED_METHODS
+        }
+    if mod in {"sqlalchemy", "sqlalchemy.sql", "sqlalchemy.sql.expression"}:
+        out: dict[str, str] = {}
+        for a in stmt.names:
+            if a.name == "*":
+                out[f"{SA_TEXT_PREFIX}text"] = "text"
+            elif a.name == "text":
+                out[f"{SA_TEXT_PREFIX}{a.asname or 'text'}"] = "text"
+            elif a.name == "sql":
+                out[f"{SA_MOD_PREFIX}{a.asname or 'sql'}"] = "sqlalchemy"
+        return out
+    return {}
+
+
+def combine_sink_methods(first: str | None, second: str | None) -> str | None:
+    """Preserve strongest DB sink marker requirement across alternatives."""
+    if first is None:
+        return second
+    if second is None:
+        return first
+    if first in ALWAYS_BOUNDED_METHODS or second in ALWAYS_BOUNDED_METHODS:
+        return "bulk_insert"
+    return first if first == second else "execute"
+
+
+def attr_alias_key(node: ast.Attribute) -> str:
+    """Return dotted receiver alias key for an attribute target or lookup."""
+    return f"attr:{ast.unparse(node)}"
+
+
+def _getattr_method(attr: ast.AST) -> str | None:
+    """Resolve `getattr`/`__getattribute__` attr arg to method or fail closed."""
+    if isinstance(attr, ast.Constant) and isinstance(attr.value, str):
+        return attr.value if attr.value in CHECKED_METHODS else None
+    return "execute"
+
+
+def exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
+    """Return checked DB method name when `node` names, aliases, or reflects one."""
+    if isinstance(node, ast.Attribute):
+        if node.attr == "__call__":
+            return exec_alias_method(node.value, aliases)
+        if node.attr in CHECKED_METHODS:
+            return node.attr
+        return aliases.get(attr_alias_key(node))
+    if isinstance(node, ast.Name) and node.id in aliases:
+        return aliases[node.id]
+    if isinstance(node, (ast.NamedExpr, ast.Starred, ast.Subscript)):
+        return exec_alias_method(node.value, aliases)
+    if isinstance(node, (ast.Tuple, ast.List, ast.Dict)):
+        items = node.values if isinstance(node, ast.Dict) else node.elts
+        combined: str | None = None
+        for item in items:
+            if item is not None:
+                combined = combine_sink_methods(
+                    combined, exec_alias_method(item, aliases)
+                )
+        return combined
+    if isinstance(node, ast.IfExp):
+        return combine_sink_methods(
+            exec_alias_method(node.body, aliases),
+            exec_alias_method(node.orelse, aliases),
+        )
+    if isinstance(node, ast.Call):
+        fn = node.func
+        if isinstance(fn, ast.Name) and fn.id == "getattr" and len(node.args) >= 2:
+            return _getattr_method(node.args[1])
+        if (
+            isinstance(fn, ast.Attribute)
+            and fn.attr in {"__getattribute__", "__getattr__"}
+            and node.args
+        ):
+            return _getattr_method(node.args[0])
+    return None
+
+
+def clear_attr_and_sa(aliases: dict[str, str], name: str) -> None:
+    """Drop attribute and SQLAlchemy text bindings anchored on receiver `name`."""
+    aliases.pop(f"{SA_MOD_PREFIX}{name}", None)
+    aliases.pop(f"{SA_TEXT_PREFIX}{name}", None)
+    prefixes = (f"attr:{name}.", f"attr:{name}[")
+    for key in [k for k in aliases if k.startswith(prefixes)]:
+        aliases.pop(key, None)
+
+
+def clear_alias_name(aliases: dict[str, str], name: str) -> None:
+    """Drop value, dict-key, attribute, and SQLAlchemy text bindings for `name`."""
+    aliases.pop(name, None)
+    aliases.pop(f"{KEY_ALIAS_PREFIX}{name}", None)
+    clear_attr_and_sa(aliases, name)
+
+
+def dict_key_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
+    """Return checked DB sink method yielded when iterating dictionary keys."""
+    if isinstance(node, ast.Dict):
+        combined: str | None = None
+        for key, val in zip(node.keys, node.values, strict=True):
+            key_method = (
+                dict_key_alias_method(val, aliases)
+                if key is None
+                else exec_alias_method(key, aliases)
+            )
+            combined = combine_sink_methods(combined, key_method)
+        return combined
+    if isinstance(node, ast.Name):
+        return aliases.get(f"{KEY_ALIAS_PREFIX}{node.id}")
+    return None
+
+
+def merge_aliases(dst: dict[str, str], src: dict[str, str]) -> None:
+    """Keep all possible DB sink aliases across control-flow merges."""
+    for name, method in src.items():
+        if name not in dst:
+            dst[name] = method
+        elif (merged := combine_sink_methods(dst[name], method)) is not None:
+            dst[name] = merged
+
+
+def set_name_alias(
+    aliases: dict[str, str], key: str, method: str | None, clear: bool
+) -> None:
+    """Assign `aliases[key]` or clear it when `clear` is True."""
+    if method is not None:
+        aliases[key] = method
+    elif clear:
+        aliases.pop(key, None)
+
+
+def merge_target_method(
+    aliases: dict[str, str], target: ast.AST, method: str | None
+) -> None:
+    """Bind `method` across all names in `target` when non-None."""
+    if method is not None:
+        merge_aliases(aliases, dict.fromkeys(target_names(target), method))
+
+
+def merge_unpacked_later(
+    target: ast.AST, rhs: ast.AST, aliases: dict[str, str], out: dict[str, str]
+) -> None:
+    """Propagate late sink aliases element-wise across matching unpack targets."""
+    if (
+        is_plain_seq_pair(target, rhs)
+        and isinstance(target, (ast.Tuple, ast.List))
+        and isinstance(rhs, (ast.Tuple, ast.List))
+    ):
+        for sub_t, sub_v in zip(target.elts, rhs.elts, strict=True):
+            merge_unpacked_later(sub_t, sub_v, aliases, out)
+        return
+    if method := exec_alias_method(rhs, aliases):
+        for name in target_names(target):
+            merge_aliases(out, {name: method})
+            merge_aliases(aliases, {name: method})
+
+
+def bind_for_aliases(
+    target: ast.AST,
+    iter_node: ast.AST,
+    aliases: dict[str, str],
+    eval_aliases: dict[str, str] | None = None,
+) -> None:
+    """Propagate DB sink aliases from static iterables or containers to `target`."""
+    src = aliases if eval_aliases is None else eval_aliases
+    if not isinstance(iter_node, (ast.Tuple, ast.List)):
+        fn = iter_node.func if isinstance(iter_node, ast.Call) else None
+        if (
+            isinstance(fn, ast.Attribute)
+            and isinstance(iter_node, ast.Call)
+            and not (iter_node.args or iter_node.keywords)
+            and fn.attr in {"keys", "values", "items"}
+        ):
+            key_m = (
+                dict_key_alias_method(fn.value, src) if fn.attr != "values" else None
+            )
+            val_m = exec_alias_method(fn.value, src) if fn.attr != "keys" else None
+            if (
+                fn.attr == "items"
+                and isinstance(target, (ast.Tuple, ast.List))
+                and len(target.elts) == 2
+                and not any(isinstance(e, ast.Starred) for e in target.elts)
+            ):
+                merge_target_method(aliases, target.elts[0], key_m)
+                merge_target_method(aliases, target.elts[1], val_m)
+                return
+            merge_target_method(aliases, target, combine_sink_methods(key_m, val_m))
+            return
+        if isinstance(iter_node, ast.Dict):
+            method = dict_key_alias_method(iter_node, src)
+        else:
+            method = dict_key_alias_method(iter_node, src) or exec_alias_method(
+                iter_node, src
+            )
+        merge_target_method(aliases, target, method)
+        return
+    if (
+        isinstance(target, (ast.Tuple, ast.List))
+        and iter_node.elts
+        and not any(isinstance(elt, ast.Starred) for elt in target.elts)
+        and all(
+            isinstance(row, (ast.Tuple, ast.List))
+            and not any(isinstance(e, ast.Starred) for e in row.elts)
+            and len(row.elts) == len(target.elts)
+            for row in iter_node.elts
+        )
+    ):
+        for col_idx, sub_target in enumerate(target.elts):
+            col_nodes = [
+                row.elts[col_idx]
+                for row in iter_node.elts
+                if isinstance(row, (ast.Tuple, ast.List))
+            ]
+            bind_for_aliases(sub_target, ast.Tuple(elts=col_nodes), aliases, src)
+        return
+    combined: str | None = None
+    for elt in iter_node.elts:
+        combined = combine_sink_methods(combined, exec_alias_method(elt, src))
+    merge_target_method(aliases, target, combined)
