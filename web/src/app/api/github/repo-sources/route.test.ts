@@ -47,6 +47,25 @@ it("accepts a push above the shared 256 KiB limit and refuses one over GitHub's 
   expect(refused).not.toHaveBeenCalled();
 });
 
+it("refuses a streamed body over 25 MB even without Content-Length", async () => {
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  const chunk = new Uint8Array(1024 * 1024);
+  const stream = new ReadableStream({
+    start(controller) {
+      for (let index = 0; index <= MAX_GITHUB_WEBHOOK_BYTES / chunk.byteLength; index += 1) controller.enqueue(chunk);
+      controller.close();
+    },
+  });
+  const request = new Request(url, {
+    method: "POST",
+    body: stream,
+    duplex: "half",
+  } as RequestInit & { duplex: "half" });
+  expect((await POST(request)).status).toBe(413);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 it("releases the upstream body it does not forward, so an error answer frees its connection", async () => {
   vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
   const cancel = vi.fn();

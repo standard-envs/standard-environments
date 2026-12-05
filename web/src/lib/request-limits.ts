@@ -1,7 +1,7 @@
 /** The most an unauthenticated route buffers before it can authenticate a body (OWASP's denial-of-service guidance). */
 export const MAX_BODY_BYTES = 256 * 1024;
 
-/** GitHub caps a webhook delivery at 25 MB; push payloads can carry up to 2,048 commits, so the repo relay takes the platform cap. */
+/** 2026-12-05 #3470 review: GitHub caps a delivery at 25 MB and pushes can carry 2,048 commits, so the repo relay takes the platform cap, not the shared 256 KiB. */
 export const MAX_GITHUB_WEBHOOK_BYTES = 25 * 1024 * 1024;
 
 /** A request's bytes, or null once they pass *limit* (a declared length is refused unread); no body reads as empty. */

@@ -258,6 +258,79 @@ async def test_an_invalid_reason_is_bounded_while_reading(monkeypatch) -> None:
     assert len(report.reason) == SNAPSHOT_REASON_LIMIT
 
 
+@pytest.mark.anyio
+async def test_an_oversized_clean_read_marks_the_source_stale(monkeypatch) -> None:
+    """An oversized read found the stored snapshot wrong; leave it marked stale."""
+    source = _source()
+    source.snapshot_stale_at = None
+    session = _session()
+    monkeypatch.setattr(repo_sources, "authorize_source", AsyncMock(return_value="t"))
+    monkeypatch.setattr(
+        repo_sources, "eval_sets", AsyncMock(return_value=_oversized_reports())
+    )
+
+    await repo_sources.read_sets(session, source, object())
+
+    assert source.snapshot is None
+    assert source.snapshot_stale_at is not None
+    session.execute.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_a_read_of_a_changed_manifest_path_does_not_clear_the_marker(
+    monkeypatch,
+) -> None:
+    """A re-add that moved manifest_path leaves the old path's snapshot unconfirmed."""
+    source = _source()
+    source.snapshot_stale_at = None
+    source.snapshot = None
+
+    class Session:
+        """Require the update to compare the manifest path it read."""
+
+        async def execute(self, statement):  # noqa: ANN001, ANN202
+            """The path predicate is present; the fake row no longer matches it."""
+            assert statement.compile().params["manifest_path_1"] == "se.toml"
+            return SimpleNamespace(rowcount=0)
+
+        flush = AsyncMock()
+
+    monkeypatch.setattr(repo_sources, "authorize_source", AsyncMock(return_value="t"))
+    monkeypatch.setattr(repo_sources, "eval_sets", AsyncMock(return_value=_reports()))
+
+    await repo_sources.read_sets(Session(), source, object())
+
+    assert source.snapshot_stale_at is None
+
+
+class _Gate:
+    """A fake semaphore that records whether it was entered."""
+
+    def __init__(self) -> None:
+        """Nothing entered yet."""
+        self.entered = 0
+
+    async def __aenter__(self):  # noqa: ANN204
+        """Record the entry."""
+        self.entered += 1
+
+    async def __aexit__(self, *_args):  # noqa: ANN002, ANN204
+        """Record nothing else."""
+
+
+@pytest.mark.anyio
+async def test_eval_sets_reads_under_the_shared_github_limit(monkeypatch) -> None:
+    """Snapshot reads take the import worker's GitHub concurrency slot."""
+    source, session = _source(), _session()
+    gate = _Gate()
+    monkeypatch.setattr(repo_sources, "authorize_source", AsyncMock(return_value="t"))
+    monkeypatch.setattr(repo_sources, "eval_sets", AsyncMock(return_value=_reports()))
+
+    await repo_sources.read_sets(session, source, object(), reads=gate)  # type: ignore[arg-type]
+
+    assert gate.entered == 1
+
+
 def test_an_oversized_snapshot_is_not_built() -> None:
     """The aggregate budget applies after every reason and set is added."""
     assert repo_sources.snapshot_of(_oversized_reports()) is None
@@ -276,7 +349,7 @@ async def test_a_read_with_an_oversized_snapshot_stores_nothing(monkeypatch) -> 
 
     assert source.snapshot is None
     assert source.snapshot_stale_at is not None
-    session.execute.assert_not_awaited()
+    session.execute.assert_awaited_once()
     session.flush.assert_not_awaited()
 
 

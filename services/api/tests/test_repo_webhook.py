@@ -23,7 +23,9 @@ def test_the_webhook_is_registered_on_the_production_app() -> None:
     """A route mounted only in tests answers 404 in production."""
     from ge_api.main import create_app
 
-    assert create_app().url_path_for("repo_source_webhook") == "/repo-sources/github/webhook"
+    app = create_app()
+
+    assert app.url_path_for("repo_source_webhook") == "/repo-sources/github/webhook"
 
 
 def _signature(secret: str, body: bytes) -> str:
@@ -183,7 +185,13 @@ def test_event_ids_cover_push_repository_and_installation() -> None:
     ) == ([], [])
     installation = {"installation": {"id": 99}}
     assert snapshot_event_ids("installation", installation) == ([], [99])
-    assert snapshot_event_ids("installation_repositories", installation) == ([], [99])
+    changed = {
+        "installation": {"id": 99},
+        "repositories_added": [{"id": 7}],
+        "repositories_removed": [{"id": 8}],
+    }
+    assert snapshot_event_ids("installation_repositories", changed) == ([7, 8], [])
+    assert snapshot_event_ids("installation_repositories", installation) == ([], [])
     assert snapshot_event_ids("issues", {}) == ([], [])
 
 

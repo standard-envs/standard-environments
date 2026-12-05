@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+from contextlib import nullcontext
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import PurePosixPath
 from typing import Any, Literal, NamedTuple, cast
@@ -495,7 +497,15 @@ def snapshot_event_ids(
         if action in {"edited", "renamed", "transferred", "privatized", "deleted"}:
             return ([repo_id] if isinstance(repo_id, int) else []), []
         return [], []
-    if event in {"installation", "installation_repositories"}:
+    if event == "installation_repositories":
+        changed = [
+            repository["id"]
+            for key in ("repositories_added", "repositories_removed")
+            for repository in payload.get(key) or []
+            if isinstance(repository, dict) and isinstance(repository.get("id"), int)
+        ]
+        return changed, []
+    if event == "installation":
         installation = payload.get("installation") or {}
         installation_id = installation.get("id")
         return ([], [installation_id] if isinstance(installation_id, int) else [])
@@ -587,6 +597,7 @@ async def read_sets(
     github: GithubApp,
     *,
     ref: str | None = None,
+    reads: asyncio.Semaphore | None = None,
 ) -> list[ManifestReport]:
     """The source's eval sets at *ref* (its default branch when None); a repository
     renamed or given a new default branch on GitHub is refreshed first."""
@@ -594,23 +605,27 @@ async def read_sets(
     # The snapshot seen, so a read begun before another store cannot publish over it.
     seen_snapshot = source.snapshot if ref is None else None
     try:
-        token = await authorize_source(session, source, github)
+        async with reads or nullcontext():
+            token = await authorize_source(session, source, github)
+            reports = await eval_sets(
+                source, github, token, ref or source.default_branch
+            )
     except SourceUnavailable as exc:
         reports = [ManifestReport(exc.status, reason=_bounded_reason(str(exc)))]
-    else:
-        reports = await eval_sets(source, github, token, ref or source.default_branch)
     if ref is None:
         payload = snapshot_of(reports)
+        matches = (
+            RepoSource.source_id == source.source_id,
+            RepoSource.snapshot_stale_at.is_not_distinct_from(stale_at),
+            RepoSource.snapshot.is_not_distinct_from(seen_snapshot),
+            RepoSource.manifest_path == source.manifest_path,
+        )
         if payload is not None:
             cleared = cast(
                 CursorResult[Any],
                 await session.execute(
                     sa.update(RepoSource)
-                    .where(
-                        RepoSource.source_id == source.source_id,
-                        RepoSource.snapshot_stale_at.is_not_distinct_from(stale_at),
-                        RepoSource.snapshot.is_not_distinct_from(seen_snapshot),
-                    )
+                    .where(*matches)
                     .values(snapshot=payload, snapshot_stale_at=None)
                 ),
             )
@@ -618,6 +633,16 @@ async def read_sets(
                 source.snapshot = payload
                 source.snapshot_stale_at = None
             await session.flush()
+        else:
+            now = datetime.now(UTC)
+            marked = cast(
+                CursorResult[Any],
+                await session.execute(
+                    sa.update(RepoSource).where(*matches).values(snapshot_stale_at=now)
+                ),
+            )
+            if marked.rowcount:
+                source.snapshot_stale_at = now
     return reports
 
 
