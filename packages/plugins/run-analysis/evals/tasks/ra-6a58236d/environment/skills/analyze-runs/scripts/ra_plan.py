@@ -326,8 +326,9 @@ HEADING = re.compile(r"^( {0,3})(#{1,6})(?:[ \t]|$)")
 
 
 def demoted(lines: list[str]) -> list[str]:
-    """*lines* with each Markdown heading one level deeper (refused at level 6); a fenced block's `#` line is
-    code and kept, and a block closes only on a fence of its own character at least as long as its opener."""
+    """*lines* with each ATX heading one level deeper (refused at level 6, Setext refused); a fenced block's `#`
+    line is code and kept, and a block closes only on a fence of its own character at least as long as its opener."""
+    ra_common.refuse_setext(lines)
     out = []
     for line, code in zip(lines, ra_common.in_fence(lines), strict=True):
         if not code and (heading := HEADING.match(line)):

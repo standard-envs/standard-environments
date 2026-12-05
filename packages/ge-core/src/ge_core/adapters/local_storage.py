@@ -65,6 +65,7 @@ from ge_core.storage_stream import (
     HashingReader,
     VerifyingReader,
 )
+from ge_core.thread_work import joined
 
 _ALGO = "sha256"
 _FANOUT = (2, 4)  # <hex[0:2]>/<hex[2:4]>/<hex>
@@ -579,7 +580,13 @@ class LocalFileStorage:
         *,
         select: Callable[[LayerEntry], bool] | None = None,
     ) -> None:
-        await asyncio.to_thread(self._materialise_sync, digest, target, select)
+        """Rebuild *digest*'s directory at *target* in a thread a cancel waits for,
+        as on GCS, so no caller cleans *target* up while the copy still writes."""
+        await joined(
+            asyncio.create_task(
+                asyncio.to_thread(self._materialise_sync, digest, target, select)
+            )
+        )
 
     def _get_bytes_sync(self, digest: str) -> bytes:
         path = self._path_for(digest)
@@ -646,7 +653,13 @@ class LocalFileStorage:
             tar.extractall(path=target, filter="data")
 
     async def extract_dir(self, digest: str, target: Path) -> None:
-        await asyncio.to_thread(self._extract_dir_sync, digest, target)
+        """Unpack *digest*'s tarball into *target* in a thread a cancel waits for,
+        as `materialise_dir` does."""
+        await joined(
+            asyncio.create_task(
+                asyncio.to_thread(self._extract_dir_sync, digest, target)
+            )
+        )
 
     async def exists(self, digest: str) -> bool:
         return await asyncio.to_thread(self._path_for(digest).exists)

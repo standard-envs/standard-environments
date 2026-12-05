@@ -1719,7 +1719,8 @@ def test_the_diagnosis_judges_key_shows_what_a_grader_applied_never_whether_it_w
 
 
 def test_the_digest_covers_every_shared_component_plugin_toml_names(tmp_path):
-    """A second component in `[skill] shared` moves the digest too; none is named in se.toml itself."""
+    """An edit to each component in `[skill] shared` moves the digest, the first as well as the last;
+    none is named in se.toml itself."""
     se = tomllib.loads((GENERATOR.parents[1] / "se.toml").read_text())
     plugin = tmp_path / "packages" / "plugins" / "run-analysis"
     for path in ("src/x", "evals/generator/y", "../shared/a/m", "../shared/b/n"):
@@ -1733,5 +1734,8 @@ def test_the_digest_covers_every_shared_component_plugin_toml_names(tmp_path):
         return run.stdout
 
     before = digest()
-    (plugin / "../shared/b/n").write_text("v2")
-    assert before and digest() != before
+    for component in ("../shared/a/m", "../shared/b/n"):
+        (plugin / component).write_text("v2")
+        after = digest()
+        assert before and after != before, component
+        before = after

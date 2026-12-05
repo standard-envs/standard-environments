@@ -82,7 +82,7 @@ def shared_file(component: str, name: str) -> str:
     for path in (baked, checkout):
         if path.is_file():
             return path.read_text(encoding="utf-8")
-    raise FileNotFoundError(f"shared file {component}/{name} is neither baked at {baked} nor at {checkout}")
+    raise Fatal(f"shared file {component}/{name} is neither baked at {baked} nor at {checkout}")
 
 
 #: Each Task QA key's line in the shared METHOD.md and the heading or lead line of the section it must
@@ -107,14 +107,20 @@ METHOD_LINES = {
         re.compile(r"^- `(\w+)` \(([^,)]+), a (point|flaw) the task should (?:meet|not show)\): ", re.M),
     ),
 }
-#: A line shaped like a tier of any label, rating or keyed bullet, indented or with an empty key; one no pattern
-#: above reads is refused, never dropped.
+#: A line shaped like a tier, rating or keyed bullet at any indent, any bullet marker, backticked or not (`Tier3`
+#: too); a line that no pattern above reads is refused, never dropped.
 # Review note (STA-372): refusing such a line anywhere, examples included, is deliberate, and so is refusing a
 # second pass-line sentence. Skipping either would let `ra_check` hold less than the brief shows. A revision that
 # adds one fails by name at plan time; a worked example belongs in a fence, which is never read.
-KEY_LINE_SHAPE = re.compile(r"^ {0,3}(?:- \*\*Tier\b|\| [^|]*\(`[^`]*`\) \||- `[^`]*`)", re.M)
+KEY_LINE_SHAPE = re.compile(
+    r"^[ \t]*(?:[-*+] \*\*Tier(?![a-z])|\| [^|]*\((?:`[^`]*`|\w+)\) \||[-*+] (?:`[^`]*`|\w+ ?[(:]))", re.M
+)
 #: A Markdown code fence: up to three spaces in, then three or more backticks or tildes.
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+#: A Setext underline: up to three spaces in, then only `=` or only `-`.
+SETEXT = re.compile(r"^ {0,3}(?:=+|-+)[ \t]*$")
+#: A line that cannot be a Setext heading's text: blank, a heading, a list item, a quote or a table row.
+NOT_TITLE = re.compile(r"^[ \t]*$|^ {0,3}(?:#|[-*+][ \t]|\d+[.)][ \t]|>|\|)")
 
 
 def in_fence(lines: list[str]) -> list[bool]:
@@ -131,14 +137,31 @@ def in_fence(lines: list[str]) -> list[bool]:
     return out
 
 
+def refuse_setext(lines: list[str]) -> None:
+    """Refuse a Setext heading (a prose line over `=` or `-`), which Markdown shows as a heading but the
+    ATX section bounds here and in the brief would miss."""
+    code = in_fence(lines)
+    for at in range(1, len(lines)):
+        above = lines[at - 1]
+        if SETEXT.match(lines[at]) and not (code[at] or code[at - 1] or NOT_TITLE.match(above) or SETEXT.match(above)):
+            raise Fatal(
+                f"METHOD.md line {at + 1} underlines {above.strip()!r} as a Setext heading; write it as an ATX "
+                "`#` heading, or put a blank line above a `---` rule"
+            )
+
+
 def method_section(text: str, heading: str | None) -> tuple[int, str]:
-    """The offset and text of *heading*'s section of *text* (a plain line: up to any heading), ending at
-    the next heading of its level or above; all of *text* for None, and nothing when it is absent."""
+    """The offset and text of the section *heading* (closing `#`s allowed) opens in *text*, up to the next heading
+    of its level or above, or any heading for a plain line. None gives all of *text*; a repeat is refused."""
     if heading is None:
         return 0, text
-    found = re.search(rf"^ {{0,3}}{re.escape(heading)}[ \t]*$", text, re.M)
-    if not found:
+    closing = r"(?:[ \t]+#+)?" if heading.startswith("#") else ""
+    matches = list(re.finditer(rf"^ {{0,3}}{re.escape(heading)}{closing}[ \t]*$", text, re.M))
+    if len(matches) > 1:
+        raise Fatal(f"METHOD.md repeats {heading!r}, so ra_check would read only the first of its sections")
+    if not matches:
         return 0, ""
+    found = matches[0]
     level = len(heading) - len(heading.lstrip("#")) or 6
     end = re.compile(rf"^ {{0,3}}#{{1,{level}}}(?:[ \t]|$)", re.M).search(text, found.end())
     return found.start(), text[found.start() : end.start() if end else len(text)]
@@ -163,8 +186,8 @@ def method_rows(text: str) -> dict[str, list[Any]]:
 
 
 def check_method_names(found: dict[str, list[Any]]) -> None:
-    """Refuse a repeated key, rating label, owner or pass line in *found*, and an issue owner that
-    `The owners:` lacks."""
+    """Refuse a repeated key, rating label, owner or pass line in *found*, an issue owner that
+    `The owners:` lacks, and a tier list without Tier 1."""
     keys = {kind: [row[0] for row in found[kind]] for kind in ("tiers", "issues", "realism")}
     keys |= {"ratings": [row[1] for row in found["ratings"]], "rating labels": [row[0] for row in found["ratings"]]}
     for kind, names in (keys | {"owners": found["owners"]}).items():
@@ -175,6 +198,8 @@ def check_method_names(found: dict[str, list[Any]]) -> None:
         raise Fatal(f"METHOD.md's issues name owners {stray} that `The owners:` lacks, so no report could file them")
     if len(found["pass_line"]) > 1:
         raise Fatal(f"METHOD.md repeats pass_line {found['pass_line']}; ra_check would hold only the first")
+    if 1 not in {int(number) for number, *_ in found["tiers"]}:
+        raise Fatal("METHOD.md states no Tier 1, though every task must fail on a Tier 1 call")
 
 
 def method_ratings(found: dict[str, list[Any]]) -> dict[str, dict[str, Any]]:
@@ -205,13 +230,45 @@ def method_ratings(found: dict[str, list[Any]]) -> dict[str, dict[str, Any]]:
     return ratings
 
 
+def check_score_scale(text: str, found: dict[str, list[Any]], ratings: dict[str, dict[str, Any]]) -> None:
+    """Refuse a pass line or rating cutoff above 1, the top of the score scale, and a rule in *text* that
+    restates the pass line as another number (compared as numbers, so `0.6` and `0.60` agree)."""
+    line = float(found["pass_line"][0])
+    cutoffs = [row["max_gap"] for row in ratings.values() if row["max_gap"] != math.inf]
+    if outside := [value for value in (line, *cutoffs) if value > 1]:
+        raise Fatal(f"METHOD.md's pass line or rating cutoffs {outside} fall outside the 0-1 score scale")
+    restated = re.findall(r"\b(?:at or below|score (?:is )?above) (\d\.\d+)", text)
+    if stray := sorted({value for value in restated if float(value) != line}):
+        raise Fatal(
+            f"METHOD.md's rules restate the pass line as {stray}, not {found['pass_line'][0]}, "
+            "so brief and check differ"
+        )
+
+
+def check_rule_bans(text: str, ratings: dict[str, dict[str, Any]]) -> None:
+    """Refuse a rating the Important rules in *text* quote that no false-pass clause marks, so a ban worded
+    another way cannot bind the brief while ra_check misses it."""
+    by_name = {name.casefold(): row for key, row in ratings.items() for name in (key, row["label"])}
+    _, rules = method_section(text, METHOD_LINES["false_pass"][0])
+    quoted = {word for word in re.findall(r"[\"“](\w+)[\"”]", rules) if word.casefold() in by_name}
+    if unmarked := sorted(word for word in quoted if not by_name[word.casefold()].get("refused_on_false_pass")):
+        raise Fatal(
+            f"METHOD.md's Important rules quote ratings {unmarked} that no `you cannot rate its performance as` "
+            "clause names, so ra_check would not refuse them; state each ban in that form"
+        )
+
+
 def diagnosis() -> dict[str, Any]:
-    """The Task QA keys (issue #2341) read from the shared METHOD.md, which alone states them, for ra_check; refused
-    when a kind is missing, a key repeats or goes unread, rule 2 names no rating, or the gap bands do not join."""
+    """The Task QA keys (issue #2341) read from the shared METHOD.md, which alone states them, for ra_check; refused,
+    never read in part, when a check it runs finds a line the brief and ra_check would read differently."""
     lines = shared_file("failure-analysis", "METHOD.md").split("\n")
-    found = method_rows("\n".join("" if code else line for line, code in zip(lines, in_fence(lines), strict=True)))
+    refuse_setext(lines)
+    text = "\n".join("" if code else line for line, code in zip(lines, in_fence(lines), strict=True))
+    found = method_rows(text)
     check_method_names(found)
     ratings = method_ratings(found)
+    check_score_scale(text, found, ratings)
+    check_rule_bans(text, ratings)
     return {
         "pass_line": float(found["pass_line"][0]),
         "owners": found["owners"],
