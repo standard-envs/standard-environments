@@ -163,6 +163,8 @@ def refusal(plugin_: Plugin, slug: str) -> str | None:
         return f"{slug}: the fix a ready case's oracle applies is not recorded yet"
     if why := mail_refusal(plugin_, case):
         return f"{slug}: {why}"
+    # Review (local, 2026-12-04), not changed: sits after `mail_refusal` so an Aikido case missing `package`
+    # still gets its missing-field refusal, while a valid non-Aikido ready case names the unbuilt patch oracle.
     if case["goal"] == "ready" and "package" not in case["alert"]:
         return f"{slug}: the oracle cannot apply a recorded fix patch yet"
     return None
