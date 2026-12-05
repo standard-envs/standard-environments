@@ -44,7 +44,13 @@ function renderSource(serverOverrides: Partial<typeof sampleServer> = {}, fileBo
     "fetch",
     vi.fn(/** Serve exact M1 MCP server metadata, source tree, and file URLs. */ async (url: string) => {
       if (url === "/api/ge/mcp-catalog/github-mcp/tree") return Response.json(sampleTree);
-      if (url.startsWith("/api/ge/mcp-catalog/github-mcp/file?")) return new Response(fileBody);
+      if (url.startsWith("/api/ge/mcp-catalog/github-mcp/file?")) {
+        const params = new URL(url, "http://localhost").searchParams;
+        if (params.get("revision") !== sampleServer.digest) {
+          return Response.json({ detail: "Missing or wrong revision" }, { status: 400 });
+        }
+        return new Response(fileBody);
+      }
       if (url === "/api/ge/mcp-catalog/github-mcp") return Response.json(server);
       return Response.json({ detail: "Not found" }, { status: 404 });
     }),
@@ -70,6 +76,7 @@ it("renders a single source view with Download source, Copy, Raw / download, saf
     "/api/ge/mcp-catalog/github-mcp/archive",
   );
   expect(screen.getByRole("link", { name: "Upstream ↗" })).toHaveAttribute("href", sampleServer.upstream);
+  expect(screen.getByText(`github-mcp · ${sampleServer.digest}`)).toBeVisible();
   expect(await screen.findByRole("link", { name: "Raw / download" })).toHaveAttribute(
     "href",
     `/api/ge/mcp-catalog/github-mcp/file?${new URLSearchParams({
@@ -103,13 +110,18 @@ it("hides unsafe upstream links and emits url for streamable HTTP transport", /*
 
 it("syncs selected file paths to ?path= and loads non-default files", /** Verify clicking a tree file updates ?path= and fetches its content. */ async () => {
   const user = userEvent.setup();
-  const fetchMock = vi.fn(/** Serve metadata, tree, and per-path file contents. */ async (url: string) => {
-    if (url.endsWith("/tree")) return Response.json(sampleTree);
-    if (url.includes("/file?")) {
-      const target = new URL(url, "http://localhost").searchParams.get("path");
+  const fetchMock = vi.fn(/** Serve metadata, tree, and revision-pinned file contents. */ async (url: string) => {
+    if (url === "/api/ge/mcp-catalog/github-mcp/tree") return Response.json(sampleTree);
+    if (url.startsWith("/api/ge/mcp-catalog/github-mcp/file?")) {
+      const params = new URL(url, "http://localhost").searchParams;
+      if (params.get("revision") !== sampleServer.digest) {
+        return Response.json({ detail: "Missing or wrong revision" }, { status: 400 });
+      }
+      const target = params.get("path");
       return new Response(target === "src/index.ts" ? "export const ok = true;\n" : "# GitHub MCP\n");
     }
-    return Response.json(sampleServer);
+    if (url === "/api/ge/mcp-catalog/github-mcp") return Response.json(sampleServer);
+    return Response.json({ detail: "Not found" }, { status: 404 });
   });
   vi.stubGlobal("fetch", fetchMock);
   render(
@@ -119,10 +131,24 @@ it("syncs selected file paths to ?path= and loads non-default files", /** Verify
   );
 
   expect(await screen.findByText(/# GitHub MCP/)).toBeVisible();
+  expect(fetchMock).toHaveBeenCalledWith(
+    `/api/ge/mcp-catalog/github-mcp/file?${new URLSearchParams({
+      path: "README.md",
+      revision: sampleServer.digest,
+    })}`,
+    { signal: expect.any(AbortSignal) },
+  );
   await user.click(screen.getByRole("button", { name: /src\s*\// }));
   await user.click(screen.getByRole("button", { name: /index\.ts/ }));
   const preview = await screen.findByRole("region", { name: "Preview src/index.ts" });
   expect(preview).toHaveTextContent("export const ok = true;");
+  expect(fetchMock).toHaveBeenCalledWith(
+    `/api/ge/mcp-catalog/github-mcp/file?${new URLSearchParams({
+      path: "src/index.ts",
+      revision: sampleServer.digest,
+    })}`,
+    { signal: expect.any(AbortSignal) },
+  );
   expect(window.location.search).toBe("?path=src%2Findex.ts");
   expect(screen.getByRole("link", { name: "Raw / download" })).toHaveAttribute(
     "href",
@@ -137,13 +163,18 @@ it("syncs selected file paths to ?path= and loads non-default files", /** Verify
 it("updates the previewed file when initialPath changes via query navigation", /** Verify prop-driven ?path= updates reset the active previewed path cleanly. */ async () => {
   vi.stubGlobal(
     "fetch",
-    vi.fn(/** Serve metadata, tree, and per-path file contents. */ async (url: string) => {
-      if (url.endsWith("/tree")) return Response.json(sampleTree);
-      if (url.includes("/file?")) {
-        const target = new URL(url, "http://localhost").searchParams.get("path");
+    vi.fn(/** Serve metadata, tree, and revision-pinned per-path file contents. */ async (url: string) => {
+      if (url === "/api/ge/mcp-catalog/github-mcp/tree") return Response.json(sampleTree);
+      if (url.startsWith("/api/ge/mcp-catalog/github-mcp/file?")) {
+        const params = new URL(url, "http://localhost").searchParams;
+        if (params.get("revision") !== sampleServer.digest) {
+          return Response.json({ detail: "Missing or wrong revision" }, { status: 400 });
+        }
+        const target = params.get("path");
         return new Response(target === "src/index.ts" ? "export const ok = true;\n" : "# GitHub MCP\n");
       }
-      return Response.json(sampleServer);
+      if (url === "/api/ge/mcp-catalog/github-mcp") return Response.json(sampleServer);
+      return Response.json({ detail: "Not found" }, { status: 404 });
     }),
   );
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -179,6 +210,28 @@ it("reports distinct clipboard denial guidance for file vs snippet copies", /** 
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Could not copy. Try again or use Raw / download.",
   );
+});
+
+it("ignores late clipboard completion after switching files", /** Verify an in-flight copy from README does not mark a newly opened file as Copied. */ async () => {
+  const user = userEvent.setup();
+  let resolveCopy: (() => void) | undefined;
+  vi.spyOn(navigator.clipboard, "writeText").mockImplementation(
+    /** Keep the clipboard write pending until manually resolved. */
+    () => new Promise<void>(/** Capture resolver callback. */ (resolve) => {
+      resolveCopy = resolve;
+    }),
+  );
+  renderSource();
+
+  await user.click(await screen.findByRole("button", { name: "Copy" }));
+  await user.click(screen.getByRole("button", { name: /src\s*\// }));
+  await user.click(screen.getByRole("button", { name: /index\.ts/ }));
+  await screen.findByRole("region", { name: "Preview src/index.ts" });
+  expect(await screen.findByRole("button", { name: "Copy" })).toBeVisible();
+  resolveCopy?.();
+  await Promise.resolve();
+  expect(screen.getByRole("button", { name: "Copy" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Copied" })).not.toBeInTheDocument();
 });
 
 it("surfaces HTTP error details when metadata or source tree requests fail", /** Verify explicit error alerts for server and tree load failures. */ async () => {

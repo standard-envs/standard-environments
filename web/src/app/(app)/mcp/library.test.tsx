@@ -22,7 +22,7 @@ const servers = [
     group: "modelcontextprotocol/servers",
     language: "typescript",
     transport: "stdio",
-    upstream: "https://github.com/modelcontextprotocol/servers",
+    upstream: "https://git.invalid/octocat/repo-tools",
     version_or_pin: "v0.6.2",
     tool_count: 14,
     needs_credentials: true,
@@ -38,7 +38,7 @@ const servers = [
     group: "anthropic/tools",
     language: "python",
     transport: "sse",
-    upstream: "https://example.org/sqlite-mcp",
+    upstream: "https://db.invalid/addon",
     version_or_pin: null,
     tool_count: null,
     needs_credentials: null,
@@ -85,23 +85,38 @@ it("owns its scroll container and renders the MCP catalogue columns", /** Verify
   expect(screen.getByText("Unknown")).toBeVisible();
 });
 
-it("filters servers across name, group, upstream, description, and tool names", /** Verify client search matches all five server fields. */ async () => {
+it("filters servers across name, group, upstream, description, and tool names", /** Verify mutually exclusive search queries match each of the five server fields. */ async () => {
   const user = userEvent.setup();
   renderLibrary();
   await screen.findByRole("link", { name: "GitHub" });
   const input = screen.getByRole("searchbox", { name: "Search MCP servers" });
 
+  await user.type(input, "GitHub");
+  expect(screen.getByRole("link", { name: "GitHub" })).toBeVisible();
+  expect(screen.queryByRole("link", { name: "SQLite" })).not.toBeInTheDocument();
+
+  await user.clear(input);
+  await user.type(input, "anthropic/tools");
+  expect(screen.queryByRole("link", { name: "GitHub" })).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "SQLite" })).toBeVisible();
+
+  await user.clear(input);
+  await user.type(input, "db.invalid");
+  expect(screen.queryByRole("link", { name: "GitHub" })).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "SQLite" })).toBeVisible();
+
+  await user.clear(input);
+  await user.type(input, "repositories");
+  expect(screen.getByRole("link", { name: "GitHub" })).toBeVisible();
+  expect(screen.queryByRole("link", { name: "SQLite" })).not.toBeInTheDocument();
+
+  await user.clear(input);
   await user.type(input, "describe_schema");
   expect(screen.queryByRole("link", { name: "GitHub" })).not.toBeInTheDocument();
   expect(screen.getByRole("link", { name: "SQLite" })).toBeVisible();
 
   await user.clear(input);
   await user.type(input, "GitHub create_issue");
-  expect(screen.getByRole("link", { name: "GitHub" })).toBeVisible();
-  expect(screen.queryByRole("link", { name: "SQLite" })).not.toBeInTheDocument();
-
-  await user.clear(input);
-  await user.type(input, "modelcontextprotocol/servers");
   expect(screen.getByRole("link", { name: "GitHub" })).toBeVisible();
   expect(screen.queryByRole("link", { name: "SQLite" })).not.toBeInTheDocument();
 });

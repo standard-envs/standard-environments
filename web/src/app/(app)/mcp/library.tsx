@@ -39,6 +39,64 @@ function matchesMcpSearch(server: McpServer, needle: string): boolean {
   );
 }
 
+/** Render explicit loading, empty, or populated states for the MCP table. */
+function McpCatalogueBody({
+  isPending,
+  hasError,
+  items,
+}: {
+  isPending: boolean;
+  hasError: boolean;
+  items: McpServer[];
+}) {
+  if (isPending) return <p className="text-sm text-muted">Loading MCP servers…</p>;
+  if (hasError) return null;
+  if (items.length === 0) return <p className="text-sm text-muted">No MCP servers match your search.</p>;
+
+  return (
+    <div className="overflow-x-auto rounded-lg border border-border">
+      <table className="w-full border-collapse text-left text-sm">
+        <thead className="border-b border-border bg-panel text-xs text-muted">
+          <tr>
+            <th scope="col" className="px-4 py-3 font-medium">Name</th>
+            <th scope="col" className="px-4 py-3 font-medium">Group</th>
+            <th scope="col" className="px-4 py-3 font-medium">Language</th>
+            <th scope="col" className="px-4 py-3 font-medium">Transport</th>
+            <th scope="col" className="px-4 py-3 font-medium">Tools</th>
+            <th scope="col" className="px-4 py-3 font-medium">Credentials</th>
+            <th scope="col" className="px-4 py-3 font-medium">Description</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-border">
+          {items.map(/** Render one MCP catalogue row linking to its source browser. */ (server) => {
+            const creds = formatCredentials(server.needs_credentials);
+            return (
+              <tr key={server.slug} className="align-top hover:bg-panel/50">
+                <td className="px-4 py-3 font-medium">
+                  <Link
+                    href={`/mcp/${encodeURIComponent(server.slug)}`}
+                    className="inline-flex items-center rounded-md border border-border bg-panel px-2.5 py-1 text-xs font-medium text-accent hover:border-accent/60"
+                  >
+                    {server.name}
+                  </Link>
+                </td>
+                <td className="px-4 py-3 font-mono text-xs text-muted">{server.group}</td>
+                <td className="px-4 py-3 text-xs text-muted">{server.language}</td>
+                <td className="px-4 py-3 font-mono text-xs text-muted">{server.transport}</td>
+                <td className="px-4 py-3 font-mono text-xs text-muted">{formatToolCount(server)}</td>
+                <td className={`px-4 py-3 text-xs font-medium ${creds.className}`}>{creds.label}</td>
+                <td className="max-w-md px-4 py-3 text-muted">
+                  <p>{server.description ?? "—"}</p>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 /** Searchable catalogue of real, distinct MCP servers. */
 export function McpLibrary() {
   const { identity } = useIdentity();
@@ -93,52 +151,7 @@ export function McpLibrary() {
             </div>
           )}
 
-          {catalog.isPending ? (
-            <p className="text-sm text-muted">Loading MCP servers…</p>
-          ) : !catalog.error && items.length === 0 ? (
-            <p className="text-sm text-muted">No MCP servers match your search.</p>
-          ) : !catalog.error ? (
-            <div className="overflow-x-auto rounded-lg border border-border">
-              <table className="w-full border-collapse text-left text-sm">
-                <thead className="border-b border-border bg-panel text-xs text-muted">
-                  <tr>
-                    <th scope="col" className="px-4 py-3 font-medium">Name</th>
-                    <th scope="col" className="px-4 py-3 font-medium">Group</th>
-                    <th scope="col" className="px-4 py-3 font-medium">Language</th>
-                    <th scope="col" className="px-4 py-3 font-medium">Transport</th>
-                    <th scope="col" className="px-4 py-3 font-medium">Tools</th>
-                    <th scope="col" className="px-4 py-3 font-medium">Credentials</th>
-                    <th scope="col" className="px-4 py-3 font-medium">Description</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {items.map(/** Render one MCP catalogue row linking to its source browser. */ (server) => {
-                    const creds = formatCredentials(server.needs_credentials);
-                    return (
-                      <tr key={server.slug} className="align-top hover:bg-panel/50">
-                        <td className="px-4 py-3 font-medium">
-                          <Link
-                            href={`/mcp/${encodeURIComponent(server.slug)}`}
-                            className="inline-flex items-center rounded-md border border-border bg-panel px-2.5 py-1 text-xs font-medium text-accent hover:border-accent/60"
-                          >
-                            {server.name}
-                          </Link>
-                        </td>
-                        <td className="px-4 py-3 font-mono text-xs text-muted">{server.group}</td>
-                        <td className="px-4 py-3 text-xs text-muted">{server.language}</td>
-                        <td className="px-4 py-3 font-mono text-xs text-muted">{server.transport}</td>
-                        <td className="px-4 py-3 font-mono text-xs text-muted">{formatToolCount(server)}</td>
-                        <td className={`px-4 py-3 text-xs font-medium ${creds.className}`}>{creds.label}</td>
-                        <td className="max-w-md px-4 py-3 text-muted">
-                          <p className="line-clamp-2">{server.description ?? "—"}</p>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          ) : null}
+          <McpCatalogueBody isPending={catalog.isPending} hasError={!!catalog.error} items={items} />
         </div>
       </div>
     </div>

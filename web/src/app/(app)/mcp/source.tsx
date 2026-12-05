@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { SourceBrowser } from "@/components/source-browser";
@@ -55,13 +55,16 @@ export function McpSource({
   const { identity } = useIdentity();
   const [prevInitialPath, setPrevInitialPath] = useState<string | null>(initialPath);
   const [selected, setSelected] = useState<string | null>(initialPath);
+  const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const [copiedSnippet, setCopiedSnippet] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
+  const copyTokenRef = useRef(0);
   if (initialPath !== prevInitialPath) {
     setPrevInitialPath(initialPath);
     setSelected(initialPath);
+    setCopiedPath(null);
+    setCopyError(null);
   }
-  const [copiedFile, setCopiedFile] = useState(false);
-  const [copiedSnippet, setCopiedSnippet] = useState(false);
-  const [copyError, setCopyError] = useState<string | null>(null);
 
   const server = useQuery({
     queryKey: ["mcp-server", identity.userId, slug],
@@ -98,22 +101,26 @@ export function McpSource({
 
   /** Keep the selected file path reflected in the browser URL. */
   const selectFile = useCallback((nextPath: string) => {
+    copyTokenRef.current += 1;
     setSelected(nextPath);
-    setCopiedFile(false);
+    setCopiedPath(null);
     setCopyError(null);
     window.history.replaceState(null, "", `?${new URLSearchParams({ path: nextPath })}`);
   }, []);
 
   /** Copy file contents or TOML snippet with visible clipboard denial feedback. */
-  async function copyText(value: string, kind: "file" | "snippet") {
+  async function copyText(value: string, kind: "file" | "snippet", activePath?: string) {
+    const token = ++copyTokenRef.current;
     setCopyError(null);
-    if (kind === "file") setCopiedFile(false);
+    if (kind === "file") setCopiedPath(null);
     else setCopiedSnippet(false);
     try {
       await navigator.clipboard.writeText(value);
-      if (kind === "file") setCopiedFile(true);
+      if (copyTokenRef.current !== token) return;
+      if (kind === "file") setCopiedPath(activePath ?? null);
       else setCopiedSnippet(true);
     } catch {
+      if (copyTokenRef.current !== token) return;
       setCopyError(
         kind === "file"
           ? "Could not copy. Try again or use Raw / download."
@@ -213,7 +220,7 @@ export function McpSource({
           <>
             <div className="flex flex-wrap justify-between gap-3 text-xs text-muted">
               <span className="font-mono">
-                {tree.data.repository} · {tree.data.revision.slice(0, 12)}
+                {tree.data.repository} · {tree.data.revision}
               </span>
             </div>
             <SourceBrowser
@@ -224,8 +231,8 @@ export function McpSource({
               content={file.data}
               loading={file.isFetching}
               error={file.error}
-              copied={copiedFile}
-              onCopy={/** Copy the currently previewed MCP source file. */ (value) => copyText(value, "file")}
+              copied={!!path && copiedPath === path}
+              onCopy={/** Copy the currently previewed MCP source file. */ (value) => copyText(value, "file", path)}
               rawUrl={path ? mcpFileUrl(slug, tree.data.revision, path, true) : undefined}
             />
           </>
