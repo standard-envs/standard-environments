@@ -146,12 +146,11 @@ def test_all_world_fakes_accept_lowercase_auth_schemes(tmp_path: Path):
 
     slack = Slack(log, token="xoxb-test", channels=["C1"])
     msg = json.dumps({"channel": "C1", "text": "hi"}).encode()
-    assert (
-        slack.answer(
-            Call("POST", "slack.com", "/api/chat.postMessage", {"authorization": "bearer xoxb-test"}, msg)
-        ).status
-        == 200
+    slack_reply = slack.answer(
+        Call("POST", "slack.com", "/api/chat.postMessage", {"authorization": "bearer xoxb-test"}, msg)
     )
+    assert slack_reply.status == 200
+    assert slack_reply.body["ok"] is True
 
     rest = GithubRest(
         log,
