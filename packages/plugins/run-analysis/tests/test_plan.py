@@ -771,6 +771,7 @@ def test_two_rules_in_a_row_are_kept_not_read_as_a_setext_heading():
         ["Intro", "", "_ _ _", "---"],
         ["Intro", "", "- # Heading", "  ---"],
         ["| a | b |", "|---|---|", "| x | y |", "---"],
+        ["| a | b |", "|---|---|", "Title", "---"],
     ],
 )
 def test_a_rule_under_another_break_a_list_heading_or_a_table_row_is_kept(lines):
@@ -822,6 +823,7 @@ def test_hash_text_or_an_indented_continuation_is_a_title_a_rule_underlines(line
         (["> Title", "> ---"], "> Title"),
         ([">    Title", "> ---"], ">    Title"),
         (["-", "     Title", "     ---"], "Title"),
+        (["- outer", "  - inner", "", "    Title", "    ---"], "Title"),
     ],
 )
 def test_a_setext_heading_inside_a_list_item_or_quote_is_refused(lines, title):
@@ -838,6 +840,8 @@ def test_a_setext_heading_inside_a_list_item_or_quote_is_refused(lines, title):
         ["- item", "lazy", "---"],
         ["- a", "  - b", "  ---"],
         ["> quote", "---"],
+        ["- item", "===", "---"],
+        ["> quote", "===", "---"],
     ],
 )
 def test_a_rule_that_closes_a_list_item_or_quote_is_kept(lines):
@@ -880,6 +884,7 @@ def test_any_item_marker_outside_the_open_item_or_quote_opens_a_new_item(lines, 
         ["- item", "2. x", "  ---"],
         ["- item", "-", "  ---"],
         ["1. a", "10. c", "   ==="],
+        ["> quote", "+", "> ---"],
     ],
 )
 def test_a_new_item_outside_the_open_one_takes_its_own_width(lines):

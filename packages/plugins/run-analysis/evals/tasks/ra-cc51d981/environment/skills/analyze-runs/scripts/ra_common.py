@@ -189,12 +189,16 @@ def refuse_setext(lines: list[str]) -> list[bool]:
             fence = "" if closes(fence, rest) else fence
             continue
         if held < len(boxes):
-            # Review note (STA-372): any list marker here, `2.` to `9.` too, starts a new list, since the paragraph is
-            # in the box this line left. commonmark.py 0.9.1 reads `> a` then `2. b` as a quote, then a list from 2.
-            # A `===` here is lazy paragraph text: the spec says an underline cannot be a lazy line.
+            # Review note (STA-372): any list marker here, empty or `2.` to `9.`, starts a new list, since the paragraph
+            # is in the box this line left: commonmark.py 0.9.1 reads `> a`, `2. b` as a quote, then a list from 2. A
+            # `===` here is lazy text, never an underline, since an underline cannot be a lazy line. `- item`, `===`,
+            # `---` renders one item holding `item` and `===`, then a rule, so `SETEXT` stays out of this check.
             if para and rest.strip() and not any(block.match(rest) for block in (*OPENERS, LIST_ITEM)):
                 table = piped = False
                 continue  # a lazy line: paragraph text that stays in the item or quote above, never an underline
+            # Review note (STA-372): a blank line reaches here only when it lacks an open quote's `>` or follows an item
+            # opened empty, since its empty columns match every item's width above. So `- outer`, `  - inner`, a blank
+            # line, `    Title`, `    ---` keeps both items, so its heading is refused, as commonmark.py renders `<h2>`.
             del boxes[held:]
             fence, para, table, piped = "", False, False, False  # a fence closes with the item or quote that holds it
         elif para and SETEXT.match(rest):
@@ -223,6 +227,9 @@ def refuse_setext(lines: list[str]) -> list[bool]:
         blank = not rest.strip()
         code = not (blank or para) and bool(INDENTED.match(rest))
         opens = any(block.match(rest) for block in OPENERS)
+        # Review note (STA-372): a line without pipes under a table is still a row in GFM (spec example 202), and
+        # cmark-gfm renders `| a | b |`, `|---|---|`, `Title`, `---` as a table whose last row is `Title`, then a rule.
+        # So only a blank line or another block ends `table`.
         table = not (blank or opens) and (table or piped and bool(TABLE_DELIMITER.match(rest)))
         para = not (blank or code or table or ATX_HEADING.match(rest) or THEMATIC_BREAK.match(rest))
         piped = para and "|" in rest
