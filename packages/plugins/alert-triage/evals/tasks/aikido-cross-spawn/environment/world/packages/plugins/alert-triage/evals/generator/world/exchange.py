@@ -108,6 +108,15 @@ def has_scope(held: Held, accepted: Collection[str]) -> bool:
     return any(scope in held.scopes for scope in accepted)
 
 
+def auth_credential(header: str, *schemes: str) -> str | None:
+    """Return the credential after a matched HTTP auth scheme, or None when absent or unmatched."""
+    # RFC 9110 section 11.1: HTTP auth-scheme tokens are case-insensitive.
+    scheme, sep, value = header.partition(" ")
+    if not sep or scheme.lower() not in {name.lower() for name in schemes}:
+        return None
+    return value
+
+
 class TokenCheck:
     """Check one Bearer header against either a legacy boolean predicate or a token `holder`."""
 
@@ -126,8 +135,8 @@ class TokenCheck:
 
     def check(self, call: Call) -> tuple[bool, Held | None]:
         """Return `(authenticated, held)` for `call`'s Authorization header."""
-        scheme, _, bearer = call.headers.get("authorization", "").partition(" ")
-        if scheme != "Bearer":
+        bearer = auth_credential(call.headers.get("authorization", ""), "bearer")
+        if bearer is None:
             return False, None
         if self._holder is not None:
             held = self._holder(bearer)

@@ -12,7 +12,7 @@ from typing import Any
 from urllib.parse import parse_qs
 
 import jwt
-from exchange import Access, Answer, Call, Log, path_number, stamp
+from exchange import Access, Answer, Call, Log, auth_credential, path_number, stamp
 from fake_github_gh import SCOPES, Gh, Git, Unserved, new_pull
 from fake_github_rounds import INVALID, WRITES, Reviewer, Rounds, rest_account
 from fake_github_search import matches, parse_query, sort_key, updated_at
@@ -282,11 +282,10 @@ class GithubRest:
         if call.host not in self.HOSTS:
             return {"call": "unknown_host", "host": call.host}, Answer(404, NOT_FOUND)
         sent = call.headers.get("authorization", "")
-        scheme, _, bearer = sent.partition(" ")
-        bearer = bearer if scheme in ("Bearer", "token") else ""
+        bearer = auth_credential(sent, "bearer", "token") or ""
         mint, pull = MINT.fullmatch(call.path), PULL.fullmatch(call.path)
         if call.method == "POST" and mint:
-            return self._mint(path_number(mint.group(1)), bearer if scheme == "Bearer" else "", call.json())
+            return self._mint(path_number(mint.group(1)), auth_credential(sent, "bearer") or "", call.json())
         # Review (pre-push, 2026-12-05), not changed: a diff or patch read logs `unknown_route` with its verb and
         # path, and any other GET of that path logs `pull`, so the log tells it from a mistyped path.
         if call.method == "GET" and pull and not TEXT_MEDIA.search(call.headers.get("accept", "")):

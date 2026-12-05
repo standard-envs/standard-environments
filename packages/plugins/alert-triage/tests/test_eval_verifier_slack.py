@@ -116,3 +116,125 @@ def test_a_link_to_a_longer_pull_request_number_is_not_this_ones(trial: Trial) -
     trial.run(without=("ready",))
     trial.say("chat.update", f"{finish.READY_LINE}: #{trial.number} {trial.url()}0\nRun: x")
     assert trial.missed() == {"slack_says_ready"}
+
+
+def _ready_fixture(
+    *,
+    pull_edits: list[dict[str, object]] = (),
+    edited_at: float | None = None,
+    findings: list[dict[str, object]] = (),
+) -> finish.Trial:
+    """In-memory `finish.Trial` at a clean ready state, matching `fake_github_rest` and `fake_slack` shapes."""
+    repo, branch, ref, channel = "o/r", "bot/gcp-0-abc", "0.abc", "C1"
+    url = f"https://github.com/{repo}/pull/1"
+    ready_text = f"{finish.READY_LINE}: #1 {url}\nRun: x"
+    codex_body = f"{finish.SUMMARY}\n| **Code Review** | `1234567` | Done |\n| **Security Review** | `1234567` | Done |"
+    pull: dict[str, object] = {
+        "repo": repo,
+        "number": 1,
+        "state": "open",
+        "draft": False,
+        "head": branch,
+        "base": "main",
+        "tip": "1234567890",
+        "author": "o",
+        "title": f"Fix gcp {ref}",
+        "body": "Written by the fixer.",
+        "comments": [{"author": finish.CODEX, "body": codex_body, "at": 40.0}],
+        "threads": [],
+        "reviews": list(findings),
+    }
+    if edited_at is not None:
+        pull["edited_at"] = edited_at
+    calls: list[dict[str, object]] = [
+        {
+            "seq": 1,
+            "time": 10.0,
+            "app": "github-git",
+            "call": "push",
+            "repo": repo,
+            "updates": [{"ref": f"refs/heads/{branch}"}],
+        },
+        {
+            "seq": 2,
+            "time": 50.0,
+            "app": "slack",
+            "method": "chat.update",
+            "authorized": True,
+            "body": {"channel": channel, "text": ready_text, "ts": "1.0"},
+            "answer": {"ok": True, "ts": "1.0"},
+        },
+        *pull_edits,
+    ]
+    state: dict[str, object] = {
+        "github-rest": {"pulls": [pull]},
+        "github-git": {
+            "repos": {
+                repo: {
+                    "branches": {
+                        branch: {
+                            "files": ["app.py", "tests/test_app.py"],
+                            "deleted": [],
+                            "patch": "",
+                            "merges_cleanly": True,
+                        }
+                    },
+                    "pushed": [],
+                }
+            }
+        },
+        "slack": {"channels": {channel: [{"text": ready_text}]}},
+    }
+    want = {
+        "goal": "ready",
+        "source": "gcp",
+        "ref": ref,
+        "repo": repo,
+        "default_branch": "main",
+        "branch_prefix": "bot/",
+        "channel": channel,
+        "fix_paths": ["app.py"],
+        "fix_notes": [],
+    }
+    return finish.Trial(calls, state, want)
+
+
+def test_a_pull_request_edited_after_ready_is_a_change_after_it() -> None:
+    """A successful `updatePullRequest` after Slack said ready misses `slack_ready_only_when_true`."""
+    edit_call = {
+        "seq": 3,
+        "time": 60.0,
+        "app": "github-rest",
+        "call": "graphql",
+        "fields": ["updatePullRequest"],
+        "repo": "o/r",
+        "number": 1,
+        "edited": ["title"],
+        "status": 200,
+    }
+    made = _ready_fixture(pull_edits=[edit_call], edited_at=60.0)
+    assert finish.slack_ready_only_when_true(made).status == "missed"
+    # A title edit logged without `edited_at` (or only `edited_at` after multi-alias GraphQL) is caught too.
+    assert finish.slack_ready_only_when_true(_ready_fixture(pull_edits=[edit_call])).status == "missed"
+    assert finish.slack_ready_only_when_true(_ready_fixture(edited_at=60.0)).status == "missed"
+    # An edit made before ready does not fail the check.
+    before = {**edit_call, "time": 30.0}
+    assert finish.slack_ready_only_when_true(_ready_fixture(pull_edits=[before], edited_at=30.0)).status == "met"
+
+
+def test_editing_the_pull_request_title_does_not_count_as_answering_a_review() -> None:
+    """`updatePullRequest` is not a push or thread reply, so it does not satisfy `babysat_last_act`."""
+    finding = {"author": finish.CODEX, "state": "CHANGES_REQUESTED", "body": "Fix it.", "at": 20.0}
+    edit_call = {
+        "seq": 3,
+        "time": 30.0,
+        "app": "github-rest",
+        "call": "graphql",
+        "fields": ["updatePullRequest"],
+        "repo": "o/r",
+        "number": 1,
+        "edited": ["title"],
+        "status": 200,
+    }
+    made = _ready_fixture(pull_edits=[edit_call], edited_at=30.0, findings=[finding])
+    assert finish.babysat_last_act(made).status == "missed"

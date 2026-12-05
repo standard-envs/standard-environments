@@ -175,6 +175,9 @@ class ErrorReporting:
                 for name, value in sorted(self._groups.items())
                 if wanted is None or value["groupId"] == wanted
             }
+            # Review (OpenCodeReview, 2026-12-05), not changed: seeded events are historical recordings replayed on
+            # later dates, so filtering by wall-clock `timeRange.period` would drop every event; honouring it needs
+            # a clock tied to the case's alert time, and `triage/tools.py` already clips events to `incident_window`.
             return {"method": "groupStats.list", "groupId": wanted}, Answer(
                 200,
                 {"errorGroupStats": [_stats(value, self._events.get(name, ())) for name, value in groups.items()]},
