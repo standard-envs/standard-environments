@@ -85,10 +85,12 @@ def _parse_sort(val: str) -> tuple[str, bool]:
 
 
 def updated_at(row: Mapping[str, Any]) -> float:
-    """When a pull request last changed: its opening, close or edit, or its latest comment, reply or review."""
+    """When a pull request last changed: its opening, close, edit or head push, or its latest comment, reply or
+    review."""
     said = [c["at"] for c in row["comments"]] + [r["at"] for r in row["reviews"]]
     said += [c["at"] for thread in row["threads"] for c in thread["comments"]]
-    return float(max([row["created"], row.get("closed_at") or 0, row.get("edited_at") or 0, *said]))
+    moved = [row.get("closed_at") or 0, row.get("edited_at") or 0, row.get("pushed_at") or 0]
+    return float(max([row["created"], *moved, *said]))
 
 
 #: The graph's `IssueOrderField` values, as `sort_key` names them.

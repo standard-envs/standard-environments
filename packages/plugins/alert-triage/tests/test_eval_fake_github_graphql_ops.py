@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import time
 from base64 import b64decode, b64encode
 from collections.abc import Callable
 from pathlib import Path
@@ -87,8 +88,20 @@ class _StubGit:
         return True
 
 
-def _fast_rest(tmp_path: Path, clock: Callable[[], float] = lambda: 1764652800.0) -> tuple[Any, Any]:
-    """Build a GithubRest backed by _StubGit so tests run in milliseconds."""
+class _PushedGit(_StubGit):
+    """`_StubGit` whose branches a test can push to another commit."""
+
+    def __init__(self) -> None:
+        """Start each branch where `_StubGit` puts it."""
+        self.tips = _StubGit().refs(REPO)
+
+    def refs(self, repo: str) -> dict[str, str]:
+        """Each branch's tip as last pushed."""
+        return dict(self.tips)
+
+
+def _fast_rest(tmp_path: Path, clock: Callable[[], float] = lambda: 1764652800.0, git: Any = None) -> tuple[Any, Any]:
+    """Build a GithubRest backed by _StubGit, or the given stub, so tests run in milliseconds."""
     log = Log(tmp_path / "calls.jsonl")
     fake = GithubRest(
         log,
@@ -97,7 +110,7 @@ def _fast_rest(tmp_path: Path, clock: Callable[[], float] = lambda: 1764652800.0
         installations={1: [REPO]},
         users={OWNER: {"login": "davidbzyk", "id": 7, "name": "Owner"}},
         clock=clock,
-        git=_StubGit(),
+        git=git or _StubGit(),
     )
     return fake, log
 
@@ -687,6 +700,27 @@ def test_an_edit_counts_as_the_last_change_in_both_searches(tmp_path: Path) -> N
     graph = _ask(fake, SEARCH, {"q": query})["data"]["search"]["nodes"]
 
     assert [item["number"] for item in rest.body["items"]] == [1, 2]
+    assert [node["number"] for node in graph] == [1, 2]
+
+
+def test_a_push_to_the_head_counts_as_the_last_change_in_both_searches(tmp_path: Path) -> None:
+    """A push that moves a pull request's head makes it the last changed in both searches, dated when the fake
+    first sees the new head. GitHub moved #3481's `updated_at` to its force-push, 05:03:12Z on 2026-12-05."""
+    now, git = [1764652800.0], _PushedGit()
+    fake, _ = _fast_rest(tmp_path, clock=lambda: now[0], git=git)
+    fake.open_pull(REPO, 1, head=HEAD, title="Older", author="davidbzyk")
+    now[0] += 60
+    fake.open_pull(REPO, 2, head=CAPTURE, title="Newer", author="davidbzyk")
+    now[0] += 60
+    git.tips[f"refs/heads/{HEAD}"] = CAPTURE_TIP
+    query = f"repo:{REPO} sort:updated-desc"
+    headers = {"authorization": f"token {OWNER}"}
+
+    rest = fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", urlencode({"q": query})))
+    graph = _ask(fake, SEARCH, {"q": query})["data"]["search"]["nodes"]
+
+    pushed, opened = (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at)) for at in (now[0], now[0] - 60))
+    assert [(item["number"], item["updated_at"]) for item in rest.body["items"]] == [(1, pushed), (2, opened)]
     assert [node["number"] for node in graph] == [1, 2]
 
 

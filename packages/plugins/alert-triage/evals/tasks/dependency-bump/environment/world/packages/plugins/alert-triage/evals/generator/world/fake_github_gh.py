@@ -303,6 +303,9 @@ class Gh:
                 # took it in adds what it grew by, and one that moved back holds nothing.
                 if ahead or last != tip:
                     row["commits"] = ahead or (row.get("commits", []) + grown if grown else [])
+                if last and last != tip:
+                    # a push moves GitHub's `updated_at`, dated when refresh reads the new tip
+                    row["pushed_at"] = self._clock()
                 row["tip"] = tip
 
     def root(self) -> Answer:

@@ -337,6 +337,8 @@ class GithubRest:
         """Search pull requests visible to `bearer` using GitHub's `/search/issues` response shape."""
         q = parse_qs(query).get("q", [""])[0]
         entry = {"call": "search_issues", "query": q}
+        if self._gh:
+            self._gh.refresh()  # a head pushed since the last call moves its `updated_at`
         user, token = self._users.get(bearer), self._tokens.get(bearer)
         login: str | None = None
         allowed: set[str] = set()
