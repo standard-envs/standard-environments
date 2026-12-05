@@ -74,9 +74,8 @@ EXPORT = (
 def _checkout(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, status: str
 ) -> SimpleNamespace:
-    """The build script on the tracked tree in *tmp_path* with git saying *status*;
-    the result records the docker commands, the Dockerfiles they name and each wheel
-    build's Python files, and runs its `edit` before each of those."""
+    """The build script on the tracked tree in *tmp_path*, git saying *status*; it
+    records what it builds, and runs the result's `edit` before each build step."""
     for name, content in TRACKED.items():
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_bytes(content)
