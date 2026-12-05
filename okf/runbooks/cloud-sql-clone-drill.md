@@ -136,8 +136,8 @@ procedure below).
 The app's `session_revocations.created_at` records the inserting transaction's start
 time, not the WorkOS event time or the transaction commit time.
 The migration assigns its own time to pre-existing rows; duplicate deliveries
-leave the original row and timestamp intact. A timestamp comparison helps measure
-the recovery gap, but is not sufficient to recover every denial.
+leave the original row and timestamp intact. A timestamp comparison gives a diagnostic count of recorded times, not the
+recovery gap or the set of rows to replay.
 
 1. Use the [cutover fences](cloud-sql-database-cutover.md) to stop API, worker, Zero,
    webhook and contributor writers. Keep the source/other current authority intact.
@@ -173,8 +173,9 @@ the recovery gap, but is not sufficient to recover every denial.
    ) ON COMMIT DROP;
    \copy recovered_revocations FROM '/protected/recovery/revocations.csv' WITH (FORMAT csv)
    SELECT count(*) FROM recovered_revocations;
-   -- Compare to the actual restore point, including its UTC offset.
-   SELECT count(*) FROM recovered_revocations WHERE created_at >= :'restore_point'::timestamptz;
+   -- Indicative only: migration-time backfills do not measure the recovery gap.
+   SELECT count(*) AS recorded_at_or_after_point
+   FROM recovered_revocations WHERE created_at >= :'restore_point'::timestamptz;
    INSERT INTO public.session_revocations (provider, session_id, created_at)
    SELECT provider, session_id, created_at FROM recovered_revocations
    ON CONFLICT (provider, session_id) DO NOTHING;
