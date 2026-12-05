@@ -657,6 +657,32 @@ it("wipes every cached refinement picker offset page on revocation even after re
   });
 });
 
+it("hides an existing corpus page when a sibling dataset scope was refused before mount", async () => {
+  const query = { datasetId: DATASET_ID, limit: 50, offset: 0 };
+  const cachedKey = corpusTasksKey("alice", query);
+  const refusedKey = corpusTasksKey("alice", { ...query, offset: 50 });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(cachedKey, makeCanonicalPage("private-cached-page"), { updatedAt: 1 });
+  await expect(client.fetchQuery({
+    queryKey: refusedKey,
+    queryFn: /** Record a sibling scope refusal before any consumer subscribes. */ () =>
+      Promise.reject(new customApi.CustomBenchmarkRequestError("403 Forbidden", 403)),
+  })).rejects.toThrow("403 Forbidden");
+  vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
+    /** Hold the fresh authorization check without discarding the existing cached page. */ () => new Promise(() => {}),
+  );
+
+  /** Render the direct consumer's effective row visibility, not the cache's raw data. */
+  function Probe() {
+    const page = useCorpusTasks("alice", query);
+    return <span data-testid="state">{page.data?.items[0]?.name ?? "hidden"}</span>;
+  }
+
+  render(<QueryClientProvider client={client}><Probe /></QueryClientProvider>);
+  expect(client.getQueryData(cachedKey)).toEqual(makeCanonicalPage("private-cached-page"));
+  expect(screen.getByTestId("state")).toHaveTextContent("hidden");
+});
+
 it("protects direct useCorpusTasks consumers against provider revocation and shared 403 refusals", /** BenchmarkRunLauncher's direct useCorpusTasks call shares revocation reset and refusal masking with useCanonicalTaskPage. */ async () => {
   const query = { datasetId: DATASET_ID, limit: 50, offset: 0 };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
