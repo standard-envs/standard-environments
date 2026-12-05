@@ -326,18 +326,12 @@ def test_a_mapped_source_file_selects_the_tests_aimed_at_it_not_its_suite(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The counts fix's shape: one API service file runs the one file that calls it."""
-    _fixture(
-        monkeypatch,
-        tmp_path,
-        {
-            VISIBLE: VISIBILITY.replace("return LIMIT", "return LIMIT + 1"),
-            "services/api/tests/test_rounds.py": (
-                "from ge_api.visibility import LIMIT, Row, count\n\n\n"
-                "def test_rounds():\n    assert count() == LIMIT and Row().key()\n"
-            ),
-            "services/api/tests/test_uploads.py": "def test_uploads(): pass\n",
-        },
-    )
+    files = {
+        VISIBLE: VISIBILITY.replace("return LIMIT", "return LIMIT + 1"),
+        ROUNDS: ROUNDS_TEXT,
+        "services/api/tests/test_uploads.py": "def test_uploads(): pass\n",
+    }
+    _fixture(monkeypatch, tmp_path, files, tracked=sorted(files))
     roots, _, _ = gate.touched_surfaces([VISIBLE])
     assert roots == ["services/api/tests/test_rounds.py"]
 
@@ -459,16 +453,10 @@ def test_a_test_that_starts_python_selects_on_what_its_child_starts(
             "    subprocess.run([sys.executable, '-c', program])\n"
         ),
     }
-    files[VISIBLE] = VISIBILITY
-    files["services/api/tests/test_rounds.py"] = (
-        "from ge_api.visibility import LIMIT, Row, count\n\n\n"
-        "def test_rounds():\n    assert count() == LIMIT and Row().key()\n"
-    )
-    files["services/api/src/ge_api/visibility.py"] = VISIBILITY.replace(
-        "return LIMIT", "return LIMIT + 1"
-    )
-    _fixture(monkeypatch, tmp_path, files)
-    roots, _, _ = gate.touched_surfaces(["services/api/src/ge_api/visibility.py"])
+    files[VISIBLE] = VISIBILITY.replace("return LIMIT", "return LIMIT + 1")
+    files[ROUNDS] = ROUNDS_TEXT
+    _fixture(monkeypatch, tmp_path, files, tracked=sorted(files))
+    roots, _, _ = gate.touched_surfaces([VISIBLE])
     assert roots == [
         "services/api/tests/test_router_load.py",
         "services/worker/tests/test_snippet.py",
@@ -1546,19 +1534,23 @@ def test_a_new_migration_selects_the_check_of_the_head_constant(
 
 
 def test_a_new_migration_selects_the_check_of_the_head_file(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A revision that leaves `migrations/HEAD` behind merges beside another head
     without a conflict, as #1907 did beside #1896 (run 43753669719)."""
+    _write(tmp_path, {"services/api/tests/test_schema_revision.py": ""})
+    monkeypatch.chdir(tmp_path)
     _empty_map(monkeypatch)
     roots, _, _ = gate.touched_surfaces(["services/api/migrations/versions/new.py"])
     assert "services/api/tests/test_schema_revision.py" in roots
 
 
 def test_a_new_migration_selects_the_dml_guard(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Any migration edit selects the static DML/while-loop guard."""
+    _write(tmp_path, {"services/api/tests/test_migration_dml_guard.py": ""})
+    monkeypatch.chdir(tmp_path)
     _empty_map(monkeypatch)
     roots, _, _ = gate.touched_surfaces(["services/api/migrations/versions/new.py"])
     assert "services/api/tests/test_migration_dml_guard.py" in roots
