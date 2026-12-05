@@ -785,3 +785,32 @@ def test_unattested_registry_collision_is_never_deleted(
         args[1:5] == ("artifacts", "docker", "images", "delete") for args in actions
     )
     assert experiment.cleanup_errors
+
+
+def test_controller_keeps_only_exact_numeric_identity_on_refusal(offline):
+    """The host receipt keeps numeric evidence, never arbitrary provider fields."""
+    experiment, state, _, _, _ = offline
+    identity = {"uid": [0, 0, 0], "gid": [1, 1, 1], "groups": [0], "sandbox_id": 65534}
+    base = {
+        "fixture": "isolation_refused",
+        "reason": "command_failed",
+        "stage": "identity_assert",
+        "errno": None,
+        "checks": {},
+    }
+    state["logs"] = [
+        {"jsonPayload": {**base, "identity": identity}},
+        {"jsonPayload": {**base, "identity": {**identity, "groups": ["secret"]}}},
+        {"jsonPayload": {**base, "stage": "home", "identity": identity}},
+    ]
+    assert experiment.run() == 0
+    rows = [
+        json.loads(line)
+        for line in (experiment.receipt_dir / "cloud-receipt.jsonl")
+        .read_text()
+        .splitlines()
+    ]
+    records = next(
+        row["records"] for row in rows if row["stage"] == "job_isolation_receipts"
+    )
+    assert records == [{**base, "identity": identity}, base, {**base, "stage": "home"}]

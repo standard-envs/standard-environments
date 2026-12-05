@@ -92,18 +92,16 @@ async def run_job(settings: Settings, scratch: Path) -> None:
             await sandbox.start()
         except SandboxIsolationRefused as error:
             refusal = error
-            print(
-                json.dumps(
-                    {
-                        "fixture": "isolation_refused",
-                        "reason": refusal.reason,
-                        "stage": refusal.stage,
-                        "errno": refusal.errno_name,
-                        "checks": refusal.checks,
-                    }
-                ),
-                flush=True,
-            )
+            receipt: dict[str, object] = {
+                "fixture": "isolation_refused",
+                "reason": refusal.reason,
+                "stage": refusal.stage,
+                "errno": refusal.errno_name,
+                "checks": refusal.checks,
+            }
+            if refusal.identity is not None:
+                receipt["identity"] = refusal.identity
+            print(json.dumps(receipt), flush=True)
             raise
         print(
             json.dumps({"fixture": "isolation_admitted", "checks": sandbox.proof}),

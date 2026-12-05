@@ -20,7 +20,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from scripts.trace_studio_spike.cloud_sandbox import REFUSAL_ERRNO_NAMES, REFUSAL_STAGES
+from scripts.trace_studio_spike.cloud_sandbox import (
+    REFUSAL_ERRNO_NAMES,
+    REFUSAL_STAGES,
+    sanitized_identity,
+)
 from scripts.trace_studio_spike.prepare_image import SOURCE_FILES, SPIKE, checked_bytes
 
 PROJECT = "general-envs-poc-20260824"
@@ -807,6 +811,13 @@ class Experiment:
                                 and errno_name in REFUSAL_ERRNO_NAMES
                             ):
                                 sanitized["errno"] = errno_name
+                            if (
+                                stage == "identity_assert"
+                                and payload["reason"] == "command_failed"
+                            ):
+                                identity = sanitized_identity(payload.get("identity"))
+                                if identity is not None:
+                                    sanitized["identity"] = identity
                     records.append(sanitized)
                 elif fixture in {"sandbox_cleanup_completed", "sandbox_cleanup_failed"}:
                     records.append({"fixture": fixture})

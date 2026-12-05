@@ -1,0 +1,7 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-279-identity-diagnostics"
+  at: "2026-12-05T21:43:45.781109Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against numeric-only failed identity evidence, exact parser schema, job/controller allowlist and mocked red-first refusal cases; no admission changes or hosted claim"
+  details: "Record bounded identity refusal diagnostics"

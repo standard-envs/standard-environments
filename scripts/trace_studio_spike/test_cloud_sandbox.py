@@ -937,3 +937,59 @@ def test_dangling_protected_credential_link_is_not_absent(monkeypatch):
     assert not sandbox._credential_absent(
         "/root/.config/gcloud/application_default_credentials.json"
     )
+
+
+def test_identity_refusal_reports_observed_numbers_without_admission(
+    monkeypatch, identity_boundary, capsys
+):
+    """A mismapped runtime reports numeric IDs but refuses before actions."""
+    monkeypatch.setattr(sandbox.sys, "argv", [sandbox.MODULE, "probe"])
+    identity_boundary.update(uid=(0, 1, 2), gid=(3, 4, 5), groups=[0, 4])
+    with pytest.raises(SystemExit) as stopped:
+        sandbox._main()
+    assert stopped.value.code == 1
+    assert json.loads(capsys.readouterr().out) == {
+        "refusal": "isolation_refused",
+        "stage": "identity_assert",
+        "errno": None,
+        "identity": {
+            "uid": [0, 1, 2],
+            "gid": [3, 4, 5],
+            "groups": [0, 4],
+            "sandbox_id": 65534,
+        },
+    }
+    assert identity_boundary["events"] == []
+    identity_boundary["mkdir"].assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "change", [None, "bool", "text", "extra", "short", "expected", "stage"]
+)
+def test_numeric_identity_receipt_is_exact_and_diagnostic_only(change):
+    """Malformed or foreign-stage identity data never survives the parser."""
+    identity = {"uid": [0, 0, 0], "gid": [1, 1, 1], "groups": [0], "sandbox_id": 65534}
+    receipt = {
+        "refusal": "isolation_refused",
+        "stage": "identity_assert",
+        "errno": None,
+        "identity": identity,
+    }
+    if change == "bool":
+        identity["uid"] = [True, 0, 0]
+    elif change == "text":
+        identity["groups"] = ["secret"]
+    elif change == "extra":
+        identity["extra"] = 3
+    elif change == "short":
+        identity["gid"] = [1, 1]
+    elif change == "expected":
+        identity["sandbox_id"] = 1
+    elif change == "stage":
+        receipt["stage"] = "home"
+    refusal = sandbox._child_refusal(json.dumps(receipt).encode())
+    assert refusal.reason == "command_failed" and refusal.checks == {}
+    if change is None:
+        assert refusal.stage == "identity_assert" and refusal.identity == identity
+    else:
+        assert refusal.stage == "exec" and refusal.identity is None

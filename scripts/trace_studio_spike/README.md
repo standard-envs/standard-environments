@@ -81,7 +81,9 @@ provider command channel. No model or private traces are needed for this test.
 Both hosted listeners share the signal-driven shutdown path, without polling.
 The provider CLI is required; unsupported isolation or command transport fails
 closed. Refused isolation emits only a fixed category, known boolean check results,
-and an allowlisted failing step and symbolic errno if available. No provider
+and an allowlisted failing step and symbolic errno if available. An identity
+assertion refusal can also include only the observed numeric UID/GID triplets,
+supplementary GIDs and fixed expected ID. No provider
 output, environment values or credential material crosses this receipt. The job deletes its
 owned sandbox on exit and reports cleanup independently.
 

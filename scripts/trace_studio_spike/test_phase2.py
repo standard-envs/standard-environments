@@ -310,3 +310,30 @@ async def test_ambiguous_sandbox_create_reports_unverified_cleanup(
     ]
     terminal.assert_not_called()
     assert runner.await_count == 1
+
+
+async def test_identity_refusal_logs_only_numeric_evidence(
+    monkeypatch, tmp_path, capsys
+):
+    """The job preserves the bounded numeric refusal and never creates a terminal."""
+    identity = {"uid": [0, 0, 0], "gid": [1, 1, 1], "groups": [0], "sandbox_id": 65534}
+    refusal = cloud_sandbox.SandboxIsolationRefused(
+        "command_failed", stage="identity_assert", identity=identity
+    )
+    fixture = Mock(start=AsyncMock(side_effect=refusal), close=AsyncMock())
+    monkeypatch.setattr(phase2, "NamedCloudSandbox", Mock(return_value=fixture))
+    terminal = Mock()
+    monkeypatch.setattr(phase2, "PtySession", terminal)
+    with pytest.raises(cloud_sandbox.SandboxIsolationRefused):
+        await phase2.run_job(_settings(), tmp_path)
+    record = json.loads(capsys.readouterr().out.splitlines()[0])
+    assert record == {
+        "fixture": "isolation_refused",
+        "reason": "command_failed",
+        "stage": "identity_assert",
+        "errno": None,
+        "checks": {},
+        "identity": identity,
+    }
+    terminal.assert_not_called()
+    fixture.close.assert_awaited_once()
