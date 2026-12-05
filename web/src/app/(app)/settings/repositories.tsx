@@ -2,7 +2,7 @@
 
 import { queryView, useMarkContent } from "@/lib/page-reads";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { RepoImportCell, markRepoWrite, repoManifestQuery, useRepoSources } from "@/components/repo-imports";
 import { Button } from "@/components/ui/button";
@@ -67,7 +67,7 @@ function ManifestStatus({
 }: {
   readonly set: RepoSet | null;
   readonly source: RepoSource;
-  readonly data: RepoManifestStatus | undefined;
+  readonly data: Pick<RepoManifestStatus, "status" | "reason"> | undefined;
   readonly error: Error | null;
 }) {
   if (set) return <SetStatus set={set} source={source} />;
@@ -80,9 +80,25 @@ function ManifestStatus({
 function SourceRow({ source }: { readonly source: RepoSource }) {
   const queryClient = useQueryClient();
   const { identity, capabilities } = useIdentity();
-  // Review note (PR 797): one manifest read per row is deliberate; a user's sources are
-  // the handful they connected, and the list stops at 200 with a notice.
-  const manifest = useQuery(repoManifestQuery(identity.userId, source, queryClient));
+  // The stored snapshot answers while it is current; a missing or stale one falls back
+  // to the REST read. Refresh is the one-shot way to reread a current snapshot.
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  const [refreshFrom, setRefreshFrom] = useState<RepoSource["snapshot"]>();
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const refreshId = useId();
+  const refreshKey = refreshVersion === 0 ? 0 : `${refreshId}:${refreshVersion}`;
+  const refreshActive = refreshing && source.snapshot === refreshFrom;
+  const stored =
+    source.snapshot !== null && source.snapshot_stale_at === null && !refreshActive;
+  const settleRefresh = (failed: boolean) => {
+    setRefreshing(false);
+    setRefreshFailed(failed);
+  };
+  const manifest = useQuery({
+    ...repoManifestQuery(identity.userId, source, queryClient, refreshKey, settleRefresh),
+    enabled: !stored,
+  });
   const refreshed = manifest.data;
   const moved =
     refreshed !== undefined &&
@@ -107,9 +123,25 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
   });
   // One row per eval set; before the read lands, or when the repository is
   // unreadable, a single row says why.
-  const sets: readonly (RepoSet | null)[] = manifest.data?.sets.length
-    ? manifest.data.sets
-    : [null];
+  const cachedManifest = queryClient
+    .getQueryCache()
+    .findAll({ queryKey: ["repo-manifest", identity.userId, source.source_id] })
+    .filter((query) => query.state.data !== undefined)
+    .sort((left, right) => right.state.dataUpdatedAt - left.state.dataUpdatedAt)[0]
+    ?.state.data as RepoManifestStatus | undefined;
+  const currentSnapshot =
+    source.snapshot !== null && source.snapshot_stale_at === null
+      ? source.snapshot
+      : undefined;
+  const manualResult =
+    source.snapshot === refreshFrom && manifest.data !== undefined
+      ? manifest.data
+      : undefined;
+  const shown = stored
+    ? manualResult ?? source.snapshot
+    : manifest.data ?? currentSnapshot ?? cachedManifest ?? source.snapshot;
+  const refreshError = refreshFailed && source.snapshot === refreshFrom;
+  const sets: readonly (RepoSet | null)[] = shown?.sets.length ? shown.sets : [null];
   return (
     <>
       {sets.map((set, index) => (
@@ -136,10 +168,10 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
             <ManifestStatus
               set={set}
               source={source}
-              data={manifest.data}
-              error={manifest.error}
+              data={shown ?? undefined}
+              error={stored && !refreshError ? null : manifest.error}
             />
-            {index === 0 && manifest.error ? (
+            {index === 0 && (refreshError || !stored) && manifest.error ? (
               <p role="alert" className="text-[11px] text-err">
                 {manifest.error.message}
               </p>
@@ -157,6 +189,19 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
           </td>
           {index === 0 ? (
             <td rowSpan={sets.length} className="px-3 py-1.5 text-right">
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={manifest.isFetching}
+                onClick={() => {
+                  setRefreshFailed(false);
+                  setRefreshFrom(source.snapshot);
+                  setRefreshing(true);
+                  setRefreshVersion((version) => version + 1);
+                }}
+              >
+                Refresh
+              </Button>
               <Button
                 variant="ghost"
                 size="sm"

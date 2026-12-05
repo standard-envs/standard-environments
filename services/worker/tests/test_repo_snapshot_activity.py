@@ -42,18 +42,21 @@ async def test_a_configured_refresh_reads_and_commits_the_source(monkeypatch) ->
 
     load = AsyncMock(side_effect=lambda *_: order.append("load") or source)
     read = AsyncMock(side_effect=lambda *_, **__: order.append("read"))
+    legacy = AsyncMock(side_effect=lambda *_, **__: order.append("legacy"))
     monkeypatch.setattr(
         RepoImportActivities, "_github_app", lambda _self: _github_app()
     )
     monkeypatch.setattr(repo_imports, "load_repo_source_by_id", load)
     monkeypatch.setattr(repo_imports, "read_sets", read)
+    monkeypatch.setattr(repo_imports, "resolve_legacy", legacy)
     activities = RepoImportActivities(sessions, object(), object())  # type: ignore[arg-type]
 
     await activities.snapshot(str(uuid4()))
 
     load.assert_awaited_once()
     read.assert_awaited_once()
-    assert order == ["load", "commit", "read", "commit"]
+    legacy.assert_awaited_once()
+    assert order == ["load", "commit", "read", "legacy", "commit"]
 
 
 async def test_a_refresh_for_a_disconnected_source_returns_quietly(monkeypatch) -> None:

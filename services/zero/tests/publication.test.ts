@@ -97,7 +97,7 @@ test('the owner account tables publish only the columns the browser reads, and n
   const columns = /** One table's published columns. */ (name: string) => committed.tables.find(/** The table of that name. */ (entry: {table: string}) => entry.table === name)?.columns;
   assert.deepEqual(columns('api_keys'), ['created_at', 'expires_at', 'label', 'last_used_at', 'prefix', 'revoked_at', 'user_id']);
   assert.deepEqual(columns('account_profile_rows'), ['first_name', 'github_username', 'last_name', 'linkedin_url', 'profile_complete', 'record_gateway_calls', 'user_id', 'website_url']);
-  assert.deepEqual(columns('repo_sources'), ['created_at', 'default_branch', 'full_name', 'github_repo_id', 'installation_id', 'manifest_path', 'owner_id', 'source_id']);
+  assert.deepEqual(columns('repo_sources'), ['created_at', 'default_branch', 'full_name', 'github_repo_id', 'installation_id', 'manifest_path', 'owner_id', 'snapshot', 'snapshot_stale_at', 'source_id']);
   assert.deepEqual(columns('repo_benchmarks'), ['benchmark_id', 'import_id', 'manifest_path', 'source_id']);
   assert.ok(columns('custom_benchmarks')?.includes('archived_at'));
   assert.ok(columns('custom_benchmarks')?.includes('benchmark_id'));

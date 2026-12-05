@@ -142,8 +142,10 @@ whose benchmark is archived is not read, as REST's live-benchmark join drops it,
 two columns that decides are `custom_benchmarks.benchmark_id` and `archived_at`. The
 repository list has no cap: the 200 came with #797, which named no incident. A page
 trades one `read_fallback` line per read and reason when it answers from REST instead;
-the Repositories page's per-source manifest and import reads are GitHub-backed and
-stay REST (`okf/architectures/repo-sources.md`).
+the Repositories page reads the published `snapshot` while `snapshot_stale_at` is null and
+falls back to the GitHub-backed manifest read when it is absent or stale, or when the user
+clicks Refresh (which enables one read even for a current snapshot); its import reads stay
+REST (`okf/architectures/repo-sources.md`).
 
 Settings Credentials, Plugins, run setup and the benchmark run launcher read the
 owner's live credentials through `vault.credentials` (STA-223). The server takes

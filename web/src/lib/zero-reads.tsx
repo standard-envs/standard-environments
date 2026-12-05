@@ -12,6 +12,7 @@ import { decodeSourcesView, type SourcesView } from "@/data/plugin-sources-clien
 import type { BoardPart } from "@/data/analyze-board";
 import type { ZeroOwnPick, ZeroPluginCard, ZeroRolePick, ZeroSharedPick } from "@/data/plugin-cards-zero";
 import type { CampaignTask } from "@/data/campaigns-client";
+import type { RepoSnapshot } from "@/data/repo-sources-client";
 import type { StoredAttemptDocument, StoredMarkup, StoredMonthIndexEntry, StoredUsageMonth } from "@/data/compute-usage-stored";
 import type { DatasetPipelineDefinition, DatasetPipelineRun, DatasetPipelinePage, PipelinePageRequest } from "@/data/dataset-pipeline-client";
 import type { RunReadiness } from "@/data/dataset-client";
@@ -640,7 +641,8 @@ export function useZeroComputeUsageAttempts(
 export type ZeroRepoBenchmark = { benchmarkId: string; sourceId: string; manifestPath: string | null; importId: string | null };
 /** One repository the viewer connected, with its eval-set links. */
 export type ZeroRepoSource = { sourceId: string; ownerId: string; installationId: number; githubRepoId: number;
-  fullName: string; defaultBranch: string; manifestPath: string; createdAt: number; benchmarks?: ZeroRepoBenchmark[] };
+  fullName: string; defaultBranch: string; manifestPath: string; createdAt: number; benchmarks?: ZeroRepoBenchmark[];
+  snapshot?: RepoSnapshot | null; snapshotStaleAt?: number | null };
 /** The viewer's connected repositories with their links, live. */
 const openRepoSources = (zero: Zero<Schema>) => zero.materialize(queries.repoSources.own({}), { ttl: 60 }) as FileView;
 /** A repository row with its links unchanged; the page lists both. */

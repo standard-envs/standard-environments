@@ -26,6 +26,20 @@ const connectSchema = z.object({ installations: z.array(installationSchema) });
 
 const startSchema = z.object({ authorize_url: z.string(), install_url: z.string() });
 
+const setSchema = z.object({
+  path: z.string(),
+  status: z.enum(["found", "missing", "invalid"]),
+  reason: z.string().nullable(),
+});
+
+const snapshotSchema = z.object({
+  status: z.enum(["found", "missing", "invalid", "disconnected", "no-access"]),
+  commit: z.string().nullable(),
+  reason: z.string().nullable(),
+  // Every eval set: each se.toml in the repository, or evals/ when it has none.
+  sets: z.array(setSchema),
+});
+
 const sourceSchema = z.object({
   source_id: z.string(),
   installation_id: z.number().int(),
@@ -34,6 +48,10 @@ const sourceSchema = z.object({
   default_branch: z.string(),
   manifest_path: z.string(),
   created_at: z.string(),
+  // The stored default-branch read; null until the first read.
+  snapshot: snapshotSchema.nullable().default(null),
+  // When an event marked the stored snapshot stale; null means current.
+  snapshot_stale_at: z.string().nullable().default(null),
   // The benchmark each eval set keeps; a null path is a link from before eval sets.
   benchmarks: z.array(
     z.object({
@@ -72,18 +90,7 @@ const repoBenchmarkSchema = z.object({
   import_id: z.string().nullable(),
 });
 
-const setSchema = z.object({
-  path: z.string(),
-  status: z.enum(["found", "missing", "invalid"]),
-  reason: z.string().nullable(),
-});
-
-const manifestSchema = z.object({
-  status: z.enum(["found", "missing", "invalid", "disconnected", "no-access"]),
-  commit: z.string().nullable(),
-  reason: z.string().nullable(),
-  // Every eval set: each se.toml in the repository, or evals/ when it has none.
-  sets: z.array(setSchema),
+const manifestSchema = snapshotSchema.extend({
   full_name: z.string(),
   default_branch: z.string(),
 });
@@ -93,6 +100,7 @@ export type GithubInstallation = z.infer<typeof installationSchema>;
 export type GithubConnection = z.infer<typeof connectSchema>;
 export type GithubStart = z.infer<typeof startSchema>;
 export type RepoSource = z.infer<typeof sourceSchema>;
+export type RepoSnapshot = z.infer<typeof snapshotSchema>;
 export type RepoManifestStatus = z.infer<typeof manifestSchema>;
 export type RepoImport = z.infer<typeof importSchema>;
 export type RepoBenchmark = z.infer<typeof repoBenchmarkSchema>;

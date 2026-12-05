@@ -27,6 +27,8 @@ function source(benchmark: string | null): repoSources.RepoSource {
     default_branch: "main",
     manifest_path: "se.toml",
     created_at: "2026-10-09T18:00:00Z",
+    snapshot: null,
+    snapshot_stale_at: null,
     benchmarks: benchmark
       ? [{ manifest_path: SET, benchmark_id: benchmark, current_import_id: NEWER }]
       : [],

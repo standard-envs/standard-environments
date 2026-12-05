@@ -10,6 +10,9 @@ sources:
   - resource: "services/api/src/ge_api/routers/github_repo_webhook.py"
   - resource: "services/api/src/ge_api/services/github_webhooks.py"
   - resource: "web/src/app/api/github/repo-sources/route.ts"
+  - resource: "web/src/lib/zero-reads.tsx"
+  - resource: "web/src/components/repo-imports.tsx"
+  - resource: "services/zero/src/schema.ts"
   - resource: "services/worker/src/ge_worker/workflows/repo_snapshot.py"
   - resource: "services/api/migrations/versions/20261204_repo_source_snapshot.py"
 verified:
@@ -34,6 +37,9 @@ covers:
   - "services/api/src/ge_api/routers/github_repo_webhook.py"
   - "services/api/src/ge_api/services/github_webhooks.py"
   - "web/src/app/api/github/repo-sources/route.ts"
+  - "web/src/lib/zero-reads.tsx"
+  - "web/src/components/repo-imports.tsx"
+  - "services/zero/src/schema.ts"
   - "services/worker/src/ge_worker/workflows/repo_snapshot.py"
   - "services/api/migrations/versions/20261204_repo_source_snapshot.py"
   - "services/api/src/ge_api/routers/repo_sources.py"
@@ -61,8 +67,15 @@ branch writes it and clears `snapshot_stale_at` only when neither that marker no
 snapshot moved meanwhile; a write that lost that race publishes nothing, and an explicit
 `?ref=` read never writes either column. Every reason is cut to 2,000 characters as it is read, so neither the
 report list nor JSONB holds more. A snapshot whose compact JSON exceeds 1 MiB is not stored;
-its marker stays stale for a later read. The manifest route remains for explicit refs and API
-reads.
+a clean row is marked stale once, and an already-stale marker is left unchanged so a
+fallback read cannot retrigger itself. The manifest route remains for explicit refs and API
+reads. Zero publishes the snapshot and `snapshot_stale_at` on the owner's `repoSources` row;
+the Repositories page renders the snapshot's sets while the marker is null, and falls back to
+the GitHub-backed manifest read only when the snapshot is absent or stale. A current snapshot
+costs no per-source manifest GET, its Refresh button rereads it on demand, and the fallback
+read stores a fresh one. The worker
+refresh also runs `resolve_legacy`, so the page's read is not what names old import and link
+sets.
 
 `POST /repo-sources/github/webhook` verifies `x-hub-signature-256` with
 `GE_API_GITHUB_APP_WEBHOOK_SECRET` before any database read; with the unset secret it answers

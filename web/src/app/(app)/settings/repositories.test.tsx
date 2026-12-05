@@ -1,7 +1,7 @@
 import { githubCallbackQuery } from "@/lib/github-callback";
 import { act } from "@testing-library/react";
 import * as identityStore from "@/lib/identity-store";
-import { screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -27,6 +27,264 @@ afterEach(() => {
 });
 
 describe("Repositories", () => {
+  it("renders a current stored snapshot without reading the manifest route", async () => {
+    const stored = {
+      ...sourceWire,
+      snapshot: {
+        status: "found",
+        commit: "4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c",
+        reason: null,
+        sets: [{ path: "se.toml", status: "found", reason: null }],
+      },
+      snapshot_stale_at: null,
+    };
+    const fetchMock = routes({
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([stored]),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/imports`)}`]: () => response([]),
+    });
+
+    mount();
+
+    const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
+    expect(await within(row).findByText("se.toml found")).toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).includes("/manifest")),
+    ).toBe(false);
+  });
+
+  it("rereads a current snapshot on Refresh without a per-row read before it", async () => {
+    const stored = {
+      ...sourceWire,
+      snapshot: {
+        status: "found",
+        commit: "old",
+        reason: null,
+        sets: [{ path: "old/se.toml", status: "found", reason: null }],
+      },
+      snapshot_stale_at: null,
+    };
+    routes({
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([stored]),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
+        response({
+          status: "found",
+          commit: "new",
+          reason: null,
+          manifest: null,
+          sets: [{ path: "new/se.toml", status: "found", reason: null }],
+          full_name: "davidbzyk/Ollama",
+          default_branch: "main",
+        }),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/imports`)}`]: () => response([]),
+    });
+    const user = userEvent.setup();
+    mount();
+
+    const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
+    expect(await within(row).findByText("old/se.toml")).toBeInTheDocument();
+    await user.click(within(row).getByRole("button", { name: "Refresh" }));
+
+    expect(await within(row).findByText("new/se.toml")).toBeInTheDocument();
+  });
+
+  it("keeps the stored snapshot visible when a Refresh fails", async () => {
+    const stored = {
+      ...sourceWire,
+      snapshot: {
+        status: "found",
+        commit: "old",
+        reason: null,
+        sets: [{ path: "old/se.toml", status: "found", reason: null }],
+      },
+      snapshot_stale_at: null,
+    };
+    routes({
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([stored]),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
+        response({ detail: "GitHub is unavailable" }, 502),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/imports`)}`]: () => response([]),
+    });
+    const user = userEvent.setup();
+    mount();
+
+    const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
+    expect(await within(row).findByText("old/se.toml")).toBeInTheDocument();
+    await user.click(within(row).getByRole("button", { name: "Refresh" }));
+
+    expect(await within(row).findByRole("alert")).toHaveTextContent("GitHub is unavailable");
+    expect(within(row).getByText("old/se.toml")).toBeInTheDocument();
+  });
+
+  it("keeps the current snapshot over an older cached manifest on a failed Refresh", async () => {
+    const cachedA = {
+      status: "found" as const,
+      commit: "a",
+      reason: null,
+      sets: [{ path: "old/se.toml", status: "found" as const, reason: null }],
+      full_name: "davidbzyk/Ollama",
+      default_branch: "main",
+    };
+    const storedB = {
+      ...sourceWire,
+      snapshot: {
+        status: "found" as const,
+        commit: "b",
+        reason: null,
+        sets: [{ path: "new/se.toml", status: "found" as const, reason: null }],
+      },
+      snapshot_stale_at: null,
+    };
+    routes({
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([storedB]),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
+        response({ detail: "GitHub is unavailable" }, 502),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/imports`)}`]: () => response([]),
+    });
+    const { ui, client } = open();
+    client.setQueryData(
+      ["repo-manifest", identityStore.getSnapshot().userId, SOURCE, null, 0],
+      cachedA,
+    );
+    render(ui);
+
+    const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
+    expect(await within(row).findByText("new/se.toml")).toBeInTheDocument();
+    await userEvent.setup().click(within(row).getByRole("button", { name: "Refresh" }));
+
+    expect(await within(row).findByRole("alert")).toHaveTextContent("GitHub is unavailable");
+    expect(within(row).getByText("new/se.toml")).toBeInTheDocument();
+    expect(within(row).queryByText("old/se.toml")).not.toBeInTheDocument();
+  });
+
+  it("keeps the last manifest visible when a later Refresh fails without a snapshot", async () => {
+    let calls = 0;
+    routes({
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([sourceWire]),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
+        ++calls === 1
+          ? response({
+              status: "found",
+              commit: "old",
+              reason: null,
+              manifest: null,
+              sets: [{ path: "old/se.toml", status: "found", reason: null }],
+              full_name: "davidbzyk/Ollama",
+              default_branch: "main",
+            })
+          : response({ detail: "GitHub is unavailable" }, 502),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/imports`)}`]: () => response([]),
+    });
+    const user = userEvent.setup();
+    mount();
+
+    const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
+    expect(await within(row).findByText("old/se.toml")).toBeInTheDocument();
+    await user.click(within(row).getByRole("button", { name: "Refresh" }));
+
+    expect(await within(row).findByRole("alert")).toHaveTextContent("GitHub is unavailable");
+    expect(within(row).getByText("old/se.toml")).toBeInTheDocument();
+  });
+
+  it("keeps the latest successful manifest when a later Refresh fails", async () => {
+    let calls = 0;
+    routes({
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([sourceWire]),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () => {
+        calls += 1;
+        if (calls === 1) {
+          return response({
+            status: "found", commit: "a", reason: null, manifest: null,
+            sets: [{ path: "a/se.toml", status: "found", reason: null }],
+            full_name: "davidbzyk/Ollama", default_branch: "main",
+          });
+        }
+        if (calls === 2) {
+          return response({
+            status: "found", commit: "b", reason: null, manifest: null,
+            sets: [{ path: "b/se.toml", status: "found", reason: null }],
+            full_name: "davidbzyk/Ollama", default_branch: "main",
+          });
+        }
+        return response({ detail: "GitHub is unavailable" }, 502);
+      },
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/imports`)}`]: () => response([]),
+    });
+    const user = userEvent.setup();
+    mount();
+
+    const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
+    expect(await within(row).findByText("a/se.toml")).toBeInTheDocument();
+    await user.click(within(row).getByRole("button", { name: "Refresh" }));
+    expect(await within(row).findByText("b/se.toml")).toBeInTheDocument();
+    await user.click(within(row).getByRole("button", { name: "Refresh" }));
+
+    expect(await within(row).findByRole("alert")).toHaveTextContent("GitHub is unavailable");
+    expect(within(row).getByText("b/se.toml")).toBeInTheDocument();
+    expect(within(row).queryByText("a/se.toml")).not.toBeInTheDocument();
+  });
+
+  it("rereads the manifest on Refresh after a failed fallback", async () => {
+    let calls = 0;
+    routes({
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([sourceWire]),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
+        ++calls === 1
+          ? response({ detail: "GitHub is unavailable" }, 502)
+          : response({
+              status: "found",
+              commit: "new",
+              reason: null,
+              manifest: null,
+              sets: [{ path: "se.toml", status: "found", reason: null }],
+              full_name: "davidbzyk/Ollama",
+              default_branch: "main",
+            }),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/imports`)}`]: () => response([]),
+    });
+    const user = userEvent.setup();
+    mount();
+
+    const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
+    expect(await within(row).findByRole("alert")).toHaveTextContent("GitHub is unavailable");
+    await user.click(within(row).getByRole("button", { name: "Refresh" }));
+
+    expect(await within(row).findByText("se.toml found")).toBeInTheDocument();
+    expect(calls).toBe(2);
+  });
+
+  it("falls back to the manifest when Zero says the stored snapshot is stale", async () => {
+    const stale = {
+      ...sourceWire,
+      snapshot: {
+        status: "found",
+        commit: "old",
+        reason: null,
+        sets: [{ path: "old/se.toml", status: "found", reason: null }],
+      },
+      snapshot_stale_at: "2026-12-05T00:00:00Z",
+    };
+    routes({
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([stale]),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
+        response({
+          status: "found",
+          commit: "new",
+          reason: null,
+          manifest: null,
+          sets: [{ path: "new/se.toml", status: "found", reason: null }],
+          full_name: "davidbzyk/Ollama",
+          default_branch: "main",
+        }),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/imports`)}`]: () => response([]),
+    });
+
+    mount();
+
+    const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
+    expect(await within(row).findByText("se.toml found")).toBeInTheDocument();
+    expect(within(row).getByText("new/se.toml")).toBeInTheDocument();
+  });
+
   it("imports a repository's evals and shows each read and trusted folder", async () => {
     let imported = false;
     const fetchMock = routes({

@@ -126,6 +126,7 @@ const repoSources = table('repoSources').from('repo_sources').columns({
   installationId: number().from('installation_id'), githubRepoId: number().from('github_repo_id'),
   fullName: string().from('full_name'), defaultBranch: string().from('default_branch'),
   manifestPath: string().from('manifest_path'), createdAt: number().from('created_at'),
+  snapshot: json().optional(), snapshotStaleAt: number().from('snapshot_stale_at').optional(),
 }).primaryKey('sourceId');
 // One org a task identity's `org` names; only the columns the Settings page shows.
 const orgs = table('orgs').from('orgs').columns({
