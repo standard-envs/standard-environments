@@ -1,0 +1,26 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-441-private-family-query"
+  at: "2026-12-05T18:32:49.423381Z"
+  kind: reread
+  status: pass
+  method: "Re-read the custom member counts paragraph (line 366) and the refresh-callers sentence (line 529) against canonical_task_counts.py (_private_family, refresh_all_canonical_task_counts, the custom pass) and startup_reconcile.py (run_startup_reconcile_pass), and score_projection.py project_queued for the retry; the rest of the note was not re-read."
+  details: "The private-family read is one task-id CTE inside the locked canonical scan; the old fork half's cross join (564 datasets, 19 meant) is recorded; every startup scan runs under SCAN_TIME_LIMIT_MS."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-441-private-family-query"
+  at: "2026-12-05T18:32:50.760655Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed. Searched both for _private_family, refresh_all_canonical_task_counts, startup_reconcile, statement_timeout, private famil and startup: the only matches are campaign and comparison startup passes and a benchmark method line, none about canonical counts. Neither note was otherwise read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-441-private-family-query"
+  at: "2026-12-05T18:32:50.760655Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed. Searched both for _private_family, refresh_all_canonical_task_counts, startup_reconcile, statement_timeout, private famil and startup: the only matches are campaign and comparison startup passes and a benchmark method line, none about canonical counts. Neither note was otherwise read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-441-private-family-query"
+  at: "2026-12-05T18:39:22.479467Z"
+  kind: reread
+  status: pass
+  method: "Re-read the custom member counts paragraph (line 366) after the per-pass limit change against startup_reconcile.py (SCAN_TIME_LIMITS_MS, run_startup_reconcile_pass) and the four lock_name callers in canonical_task_counts.py and publication_ranking.py; the rest of the note was not re-read."
+  details: "Each startup scan runs under its pass's row of SCAN_TIME_LIMITS_MS: 60 s canonical and custom, 60 min for the two publication scans until STA-443."

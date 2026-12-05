@@ -314,14 +314,14 @@ async def test_startup_repairs_private_custom_families_as_private_datasets(
     await canonical_task_counts.refresh_all_canonical_task_counts(
         lambda: _StartupSession(seen)
     )
-    private = next(
-        sql
-        for sql in seen
-        if sql.startswith("SELECT DISTINCT canonical_dataset_task_members.dataset_id")
-    )
-    conditions = private.split("\nWHERE ", 1)[1].rsplit(" ORDER BY", 1)[0]
-    assert "trials.owner_only IS true" in conditions
+    canonical = _sql(passes.await_args_list[0].kwargs["drift_stmt"])
+    private_tasks = canonical.split("\n SELECT DISTINCT ", 1)[0].removeprefix("WITH ")
+    assert "trials.owner_only IS true" in private_tasks
+    conditions = canonical.split(
+        "\nWHERE canonical_dataset_task_members.run_readiness IS NULL OR ", 1
+    )[1].rsplit(" ORDER BY", 1)[0]
     drift = _sql(passes.await_args_list[1].kwargs["drift_stmt"])
+    assert private_tasks in drift
     assert (
         "WHERE custom_benchmark_task_members.run_readiness IS NULL OR "
         + conditions.replace(
@@ -334,8 +334,8 @@ async def test_startup_repairs_private_custom_families_as_private_datasets(
 async def test_startup_runs_the_custom_pass_after_the_canonical_work(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A failing custom chunk raises only after the canonical passes and the orphan
-    sweep have run, so the new pass cannot stop the work main already did."""
+    """A failing custom chunk raises only after the canonical pass and the orphan sweep
+    have run, so the new pass cannot stop the work main already did."""
     seen: list[str] = []
 
     async def passes(*_args: object, lock_name: str, **_kwargs: object) -> int:
@@ -359,7 +359,7 @@ async def test_startup_runs_the_custom_pass_after_the_canonical_work(
         else sql
         for sql in seen
     ]
-    assert order == ["pass", "private", "sweep", "custom"]
+    assert order == ["pass", "sweep", "custom"]
 
 
 @pytest.mark.asyncio

@@ -10,10 +10,12 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import (
     CanonicalDatasetTaskMember,
     CanonicalTaskViewerCount,
+    CustomBenchmarkTaskMember,
     JobSubmission,
 )
 from ge_api.services import canonical_task_counts, task_runtime_backfill
@@ -373,15 +375,13 @@ async def test_candidate_user_ids_avoids_triple_outer_join() -> None:
 
 
 @pytest.mark.asyncio
-async def test_startup_scan_covers_family_versions_and_returned_forks(
+async def test_startup_private_scan_runs_in_the_locked_canonical_pass(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Startup drift scan checks whole task family & returned forks, not task_id."""
-    monkeypatch.setattr(
-        canonical_task_counts,
-        "run_startup_reconcile_pass",
-        AsyncMock(return_value=0),
-    )
+    """The private-family scan is the canonical pass's locked drift scan, over whole
+    families and returned forks; nothing reads members outside the lock (STA-441)."""
+    passes = AsyncMock(return_value=0)
+    monkeypatch.setattr(canonical_task_counts, "run_startup_reconcile_pass", passes)
     executed: list[str] = []
 
     class _Session:
@@ -411,10 +411,40 @@ async def test_startup_scan_covers_family_versions_and_returned_forks(
             return None
 
     await canonical_task_counts.refresh_all_canonical_task_counts(lambda: _Session())  # type: ignore[arg-type]
-    scan_sql = executed[0]
+    canonical = passes.await_args_list[0].kwargs
+    assert canonical["lock_name"] == "ge.canonical_task_counts.startup"
+    scan_sql = str(canonical["drift_stmt"])
+    assert "canonical_dataset_task_members.run_readiness IS NULL OR" in scan_sql
     assert "LEFT OUTER JOIN job_submissions" not in scan_sql
     assert "task_run_returns" in scan_sql
     assert "custom_benchmark_tasks" in scan_sql
+    assert [sql for sql in executed if sql.startswith("SELECT")] == []
+
+
+@pytest.mark.parametrize(
+    "model", [CanonicalDatasetTaskMember, CustomBenchmarkTaskMember]
+)
+def test_private_families_are_one_set_that_reads_only_the_rows_family(
+    model: type[CanonicalDatasetTaskMember] | type[CustomBenchmarkTaskMember],
+) -> None:
+    """A row's `(org, name)` is looked up in one set built once from a task-id CTE; the
+    old fork half read the member table afresh, matching all 564 datasets (STA-441)."""
+    stmt = sa.select(model.org).where(canonical_task_counts._private_family(model))
+    where = str(stmt.compile(dialect=postgresql.dialect()))
+    table = model.__tablename__
+    assert where.startswith("WITH private_tasks AS")
+    assert f"\nWHERE ({table}.org, {table}.name) IN (" in where
+    assert where.count(f"{table}.") == 3
+    assert where.count(table) == 4
+    for branch in (
+        "job_submissions.purged_at IS NULL",
+        "trials.owner_only IS true",
+        "FROM task_shares",
+        "custom_benchmarks.deletion_started_at IS NULL",
+        "custom_benchmark_shares.benchmark_id",
+        "task_run_returns.parent_org, task_run_returns.parent_name",
+    ):
+        assert branch in where
 
 
 @pytest.mark.asyncio
