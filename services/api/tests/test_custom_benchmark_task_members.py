@@ -261,6 +261,16 @@ def test_migration_trigger_order_seed_sequence_and_downgrade() -> None:
         "DROP FUNCTION IF EXISTS "
         "refresh_custom_benchmark_member_tasks(uuid[], boolean, boolean)" in downgraded
     )
+    for fn in (
+        "refresh_custom_benchmark_members_task_update()",
+        "refresh_custom_benchmark_members_membership_delete()",
+        "refresh_custom_benchmark_members_membership_changed()",
+        "refresh_custom_benchmark_members_taxonomy_changed()",
+        "refresh_custom_benchmark_members_taxonomy_old()",
+        "refresh_custom_benchmark_members_taxonomy_new()",
+        "refresh_custom_benchmark_members_new()",
+    ):
+        assert f"DROP FUNCTION IF EXISTS {fn}" in downgraded
     assert any(
         call.args[0] == "ix_custom_benchmark_task_members_task"
         for call in down.drop_index.call_args_list

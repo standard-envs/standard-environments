@@ -7,42 +7,32 @@ import { benchmarkFlags, isAdminRole } from "../../../services/zero/src/benchmar
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { isZeroRevoked, useZeroCommunityBenchmarks, useZeroCustomBenchmark, type ZeroCustomBenchmark } from "@/lib/zero-reads";
+import {
+  isZeroRevoked,
+  useZeroCommunityBenchmarks,
+  useZeroCustomBenchmark,
+  type ZeroCustomBenchmark,
+} from "@/lib/zero-reads";
 
-import { behindForksKeys, useBehindForksSummary } from "./behind-forks-hooks";
+import { useBehindForksSummary } from "./behind-forks-hooks";
 import { communitySearchTooLongError, normalizeCommunitySearch } from "./community-search";
+import { customBenchmarkKeys } from "./custom-benchmark-keys";
 import {
   fetchCommunityBenchmarks,
   fetchCustomBenchmark,
-  fetchCustomBenchmarkMembers,
   fetchCustomBenchmarks,
   fetchSharedCustomBenchmarks,
   type CommunityFilters,
   type CustomBenchmark,
-  type CustomBenchmarkMember,
 } from "./custom-benchmarks-client";
+import { useCustomBenchmarkMembers } from "./custom-benchmark-members-hooks";
 import { fetchCustomBenchmarkRounds } from "./custom-benchmark-rounds-client";
 import { usePersonNames } from "./person-names-hooks";
 import { fetchRunGroup, type BenchmarkSource } from "./run-groups-client";
 import { groupActive, useRunGroups } from "./run-groups-hooks";
 import { BUNDLED_TAXONOMY_REGISTRY } from "./taxonomy-registry";
 
-export const customBenchmarkKeys = {
-  all: (devUserId: string) => ["custom-benchmarks", devUserId] as const,
-  shared: (userId: string) => ["custom-benchmarks", userId, "shared"] as const,
-  community: (userId: string, filters: CommunityFilters = {}) =>
-    ["custom-benchmarks", userId, "community", filters.q ?? "", filters.domain ?? "", filters.capability ?? ""] as const,
-  list: (devUserId: string) => ["custom-benchmarks", devUserId, "list"] as const,
-  detail: (devUserId: string, benchmarkId: string) => ["custom-benchmarks", devUserId, benchmarkId] as const,
-  members: (devUserId: string, benchmarkId: string) =>
-    ["custom-benchmarks", devUserId, benchmarkId, "members"] as const,
-  behindForks: behindForksKeys.list,
-  behindForksSummary: behindForksKeys.summary,
-  rounds: (devUserId: string, benchmarkId: string) =>
-    ["custom-benchmarks", devUserId, benchmarkId, "rounds"] as const,
-  leaderboard: (devUserId: string, benchmarkId: string) =>
-    ["custom-benchmarks", devUserId, benchmarkId, "leaderboard"] as const,
-};
+export { customBenchmarkKeys };
 
 /** Return the bundled taxonomy registry shipped with the app without a REST request. */
 export function useTaxonomyRegistry() {
@@ -848,31 +838,7 @@ export function useCustomBenchmark(devUserId: string, benchmarkId: string, readE
   };
 }
 
-export { useBehindForksSummary };
-
-/** Every member, paged through: saving an order posts the full list. */
-export function useCustomBenchmarkMembers(
-  devUserId: string,
-  benchmarkId: string,
-  enabled = true,
-) {
-  return useQuery({
-    queryKey: customBenchmarkKeys.members(devUserId, benchmarkId),
-    enabled,
-    queryFn: async ({ signal }) => {
-      const members: CustomBenchmarkMember[] = [];
-      for (;;) {
-        const page = await fetchCustomBenchmarkMembers(
-          benchmarkId,
-          { offset: members.length },
-          signal,
-        );
-        members.push(...page.items);
-        if (page.items.length === 0 || members.length >= page.total) return members;
-      }
-    },
-  });
-}
+export { useBehindForksSummary, useCustomBenchmarkMembers };
 
 /** Refresh members and scores for groups seen settling after the first read, and follow
  * active groups that leave the page until they settle. */
@@ -895,6 +861,7 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
   const refresh = useCallback(() => {
     const filters: QueryFilters[] = [
       { queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) },
+      { queryKey: customBenchmarkKeys.memberCounts(devUserId, benchmarkId) },
       { queryKey: customBenchmarkKeys.members(devUserId, benchmarkId), exact: true },
       { queryKey: customBenchmarkKeys.rounds(devUserId, benchmarkId), exact: true },
     ];

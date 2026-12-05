@@ -6,7 +6,6 @@ import { createPortal } from "react-dom";
 import {
   fetchCustomBenchmark,
   fetchCustomBenchmarks,
-  fetchCustomBenchmarkMembers,
 } from "@/data/custom-benchmarks-client";
 import {
   qaRequest,
@@ -19,6 +18,7 @@ import { FourRowScroll } from "@/components/four-row-scroll";
 import { ComparisonVerdicts } from "@/components/measured-verdicts";
 import { Experiment } from "./experiment";
 import { PromptsDraftReview } from "./prompts-draft-review";
+import { useRefinementEvalMembers } from "./refinement-eval-members";
 import type { RevisionAnchor } from "./timeline";
 
 type Target = {
@@ -548,8 +548,6 @@ function RevisionCard({
     revision.target.benchmark_id ?? benchmarkId ?? "",
   );
   const [tasks, setTasks] = useState<string[]>([]);
-  const [taskOffset, setTaskOffset] = useState(0);
-  const taskPageSize = 100;
   const [busy, setBusy] = useState(false);
   const [revising, setRevising] = useState(false);
   const [error, setError] = useState("");
@@ -586,13 +584,9 @@ function RevisionCard({
   );
   const selectedBenchmark = eligibleBenchmarks?.some((item) => item.benchmarkId === evaluationBenchmark)
     ? evaluationBenchmark : "";
-  const members = useQuery({
-    queryKey: ["refinement-eval-tasks", base, selectedBenchmark, taskOffset],
-    enabled: ready && !!selectedBenchmark && !revision.experiment,
-    queryFn: ({ signal }) => fetchCustomBenchmarkMembers(
-      selectedBenchmark, { offset: taskOffset, limit: taskPageSize }, signal,
-    ),
-  });
+  const pickerEnabled = ready && !!selectedBenchmark && !revision.experiment;
+  const evalMembers = useRefinementEvalMembers(base, selectedBenchmark, pickerEnabled);
+  const { members } = evalMembers;
 
   /** Read the revision again after a storage failure hid its retained artifacts. */
   async function retryArtifacts() {
@@ -785,7 +779,7 @@ function RevisionCard({
               onChange={(event) => {
                 setEvaluationBenchmark(event.target.value);
                 setTasks([]);
-                setTaskOffset(0);
+                evalMembers.reset();
               }}
             >
               <option value="">Choose evaluation tasks</option>
@@ -819,14 +813,14 @@ function RevisionCard({
           ))}
           {selectedBenchmark ? (
             <div className="flex items-center gap-2">
-              <button className="button-secondary" disabled={members.isFetching || taskOffset === 0}
-                onClick={() => setTaskOffset((offset) => Math.max(0, offset - taskPageSize))}>
+              <button className="button-secondary" disabled={members.isFetching || !evalMembers.hasPrevious}
+                onClick={evalMembers.previous}>
                 Previous tasks
               </button>
-              <span>{tasks.length} / 200 selected · Page {Math.floor(taskOffset / taskPageSize) + 1}</span>
+              <span>{tasks.length} / 200 selected · Page {evalMembers.page}</span>
               <button className="button-secondary"
-                disabled={members.isFetching || !members.data || taskOffset + taskPageSize >= members.data.total}
-                onClick={() => setTaskOffset((offset) => offset + taskPageSize)}>
+                disabled={members.isFetching || !evalMembers.hasNext}
+                onClick={evalMembers.next}>
                 Next tasks
               </button>
             </div>

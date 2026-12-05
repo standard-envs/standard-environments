@@ -6,6 +6,7 @@ import {
   deleteTask,
   ForkChunkError,
   fetchCustomBenchmarkMembers,
+  fetchCustomBenchmarkTaskCounts,
   fetchCustomBenchmarks,
   fetchBehindForks,
   fetchBehindForksSummary,
@@ -722,4 +723,73 @@ it.each([true, false])("reads only update availability from the summary endpoint
     apiUrl("/custom-benchmarks/bench-1/behind-forks/summary"),
     expect.objectContaining({ signal }),
   );
+});
+
+it("posts visible task ids to tasks/counts and maps multi-item wire facts and unrunnable ids", async () => {
+  const firstId = taskId(1);
+  const secondId = taskId(2);
+  const offPageBlockedId = taskId(9);
+  const fetchMock = vi.fn().mockResolvedValue(
+    json(200, {
+      items: [
+        {
+          task_id: firstId,
+          run_count: 3,
+          graded_trial_count: 7,
+          can_run: true,
+          run_readiness: { runnable: true, admission: "accepted", reason: null },
+          source_benchmark: "Terminal-Bench",
+          fork_origin: { version: 1, latest_version: 2, can_update: true },
+        },
+        {
+          task_id: secondId,
+          run_count: 0,
+          graded_trial_count: 0,
+          can_run: false,
+          run_readiness: { runnable: false, admission: "no_bundle", reason: "no bundle" },
+          source_benchmark: null,
+          fork_origin: null,
+        },
+      ],
+      unrunnable_task_ids: [secondId, offPageBlockedId],
+    }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  const signal = new AbortController().signal;
+
+  const result = await fetchCustomBenchmarkTaskCounts(BENCHMARK_ID, [firstId, secondId], signal);
+
+  expect(fetchMock).toHaveBeenCalledWith(
+    apiUrl(`/custom-benchmarks/${BENCHMARK_ID}/tasks/counts`),
+    expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ task_ids: [firstId, secondId], include_unrunnable: true }),
+      signal,
+    }),
+  );
+  expect(result.unrunnableTaskIds).toEqual([secondId, offPageBlockedId]);
+  expect(result.items.get(firstId)).toEqual({
+    taskId: firstId,
+    runCount: 3,
+    gradedTrialCount: 7,
+    canRun: true,
+    runReadiness: { runnable: true, admission: "accepted", reason: null },
+    sourceBenchmark: "Terminal-Bench",
+    forkOrigin: { version: 1, latestVersion: 2, canUpdate: true },
+  });
+  expect(result.items.get(secondId)).toEqual({
+    taskId: secondId,
+    runCount: 0,
+    gradedTrialCount: 0,
+    canRun: false,
+    runReadiness: { runnable: false, admission: "no_bundle", reason: "no bundle" },
+    sourceBenchmark: null,
+    forkOrigin: null,
+  });
+
+  fetchMock.mockResolvedValueOnce(json(404, { detail: "Custom benchmark not found" }));
+  await expect(fetchCustomBenchmarkTaskCounts(BENCHMARK_ID, [firstId])).rejects.toMatchObject({
+    status: 404,
+    message: "Custom benchmark not found",
+  });
 });

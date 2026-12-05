@@ -8317,6 +8317,120 @@
         "title": "CustomBenchmarkRoundsPage",
         "type": "object"
       },
+      "CustomBenchmarkTaskCountRead": {
+        "description": "One custom member's viewer-scoped counts, runnable grant, and page facts.",
+        "properties": {
+          "can_run": {
+            "default": false,
+            "title": "Can Run",
+            "type": "boolean"
+          },
+          "fork_origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ForkOriginRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "graded_trial_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Graded Trial Count",
+            "type": "integer"
+          },
+          "run_count": {
+            "title": "Run Count",
+            "type": "integer"
+          },
+          "run_readiness": {
+            "$ref": "#/components/schemas/RunReadinessRead"
+          },
+          "source_benchmark": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Benchmark"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "run_count",
+          "run_readiness"
+        ],
+        "title": "CustomBenchmarkTaskCountRead",
+        "type": "object"
+      },
+      "CustomBenchmarkTaskCountsRequest": {
+        "additionalProperties": false,
+        "description": "The visible-page member ids a custom benchmark Tasks view requests.",
+        "properties": {
+          "include_unrunnable": {
+            "default": false,
+            "title": "Include Unrunnable",
+            "type": "boolean"
+          },
+          "task_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Task Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "task_ids"
+        ],
+        "title": "CustomBenchmarkTaskCountsRequest",
+        "type": "object"
+      },
+      "CustomBenchmarkTaskCountsResponse": {
+        "description": "Visible-page member viewer facts plus optional benchmark-wide unrunnable ids.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CustomBenchmarkTaskCountRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "unrunnable_task_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unrunnable Task Ids"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "CustomBenchmarkTaskCountsResponse",
+        "type": "object"
+      },
       "CustomBenchmarkTaskRead": {
         "description": "One member at its ordinal, with the caller's graded run count and whether\nthe caller may run it (`runnable_to`); a fork also needs write access.",
         "properties": {
@@ -42019,6 +42133,59 @@
           }
         },
         "summary": "Append Benchmark Tasks",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/{benchmark_id}/tasks/counts": {
+      "post": {
+        "description": "One batched read for a custom Tasks page's viewer facts and unrunnable ids.",
+        "operationId": "listBenchmarkTaskCounts",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomBenchmarkTaskCountsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomBenchmarkTaskCountsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No custom benchmark with this id that the caller owns"
+          },
+          "409": {
+            "description": "The benchmark is archived or the change conflicts"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          }
+        },
+        "summary": "Viewer-scoped counts and readiness for named members",
         "tags": [
           "custom-benchmarks"
         ]

@@ -1378,7 +1378,17 @@ with no foreign key to `custom_benchmarks`), kept current by statement triggers 
 `custom_benchmark_tasks`, `tasks`, and `task_taxonomy_assignments` (serialized through `task_keys`,
 with taxonomy triggers locking `tasks` first), and published to Zero for `customBenchmarks.members`,
 `customBenchmarks.memberCount`, and `customBenchmarks.memberDocuments` (each gated by both
-`custom_benchmark_keys` and `task_keys`); the web Tasks tab reads custom members over REST. The
+`custom_benchmark_keys` and `task_keys`). The Tasks tab (`useCustomBenchmarkMembers` and
+`MemberTable`) reads custom members from Zero first (chaining 500-row keyset windows via
+`useZeroCustomMemberList` for full-order editing and Task QA), warms visible-page ready v1 task
+documents via `useZeroCustomMemberDocuments`, and fetches visible-page viewer-scoped run/graded
+counts, `can_run`, `run_readiness`, `source_benchmark`, `fork_origin`, and benchmark-wide
+`unrunnable_task_ids` via `POST /custom-benchmarks/{id}/tasks/counts` (failing closed on
+`401`/`403`/`404` and falling back to `GET /custom-benchmarks/{id}/tasks` when Zero is absent,
+revoked, or counts hits a non-access error). `useMembersRefreshOnSettle` invalidates
+`memberCounts` when run groups settle, and the Task QA refinement evaluation picker
+(`web/src/components/task-qa/refinement.tsx`) pages custom members from `useZeroCustomMemberPage`
+with REST fallback. The
 REST summary route uses
 the same member and origin eligibility rules and returns one SQL existence result, without collecting
 the complete member list. It is read on every tab under those conditions only; a failed summary shows

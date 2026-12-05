@@ -24,6 +24,7 @@ from ge_api.db.tables import (
     Task,
 )
 from ge_api.db.tables.identity import User
+from ge_api.schemas import RunReadinessRead
 from ge_api.services.analyze_rebuild import LISTING, request_rebuilds
 from ge_api.services.benchmark_access import (
     benchmark_access,
@@ -98,6 +99,17 @@ class MemberRow:
     run_count: int
     graded_trial_count: int
     can_run: bool
+
+
+@dataclass(frozen=True, slots=True)
+class MemberCountRow:
+    """Visible member viewer facts computed once for `POST /tasks/counts`."""
+
+    task: Task
+    run_count: int
+    graded_trial_count: int
+    can_run: bool
+    run_readiness: RunReadinessRead
 
 
 def _axis_keys(axis: TaxonomyAxis, keys: Sequence[str]) -> tuple[str, ...]:
@@ -1037,6 +1049,50 @@ async def list_members(
         ],
         total or 0,
     )
+
+
+async def member_counts(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID,
+    task_ids: Sequence[UUID],
+    *,
+    include_unrunnable: bool = False,
+) -> tuple[dict[UUID, MemberCountRow], list[UUID] | None]:
+    """Viewer-scoped counts, `runnable_to` grant, and readiness for named members,
+    plus optional benchmark-wide unrunnable ids when `include_unrunnable` is set."""
+    await load_owned(session, principal, benchmark_id, edit=False)
+    wanted = set(task_ids)
+    if not wanted:
+        return {}, [] if include_unrunnable else None
+    stmt = member_rows_query(benchmark_id, principal).add_columns(
+        runnable_to(principal)
+    )
+    if not include_unrunnable:
+        stmt = stmt.where(Task.task_id == sa.any_(uuid_array(wanted)))
+    rows = (await session.execute(stmt)).all()
+    all_tasks = [task for _, task, _ in rows]
+    readiness = await run_readiness(session, all_tasks)
+    unrunnable = (
+        [task.task_id for task in all_tasks if not readiness[task.task_id].runnable]
+        if include_unrunnable
+        else None
+    )
+    page_rows = [
+        (task, bool(can_run)) for _, task, can_run in rows if task.task_id in wanted
+    ]
+    counts = await graded_counts(session, principal, (task for task, _ in page_rows))
+    facts = {
+        task.task_id: MemberCountRow(
+            task=task,
+            run_count=counts.get((task.org, task.name), (0, 0))[0],
+            graded_trial_count=counts.get((task.org, task.name), (0, 0))[1],
+            can_run=can_run,
+            run_readiness=readiness[task.task_id],
+        )
+        for task, can_run in page_rows
+    }
+    return facts, unrunnable
 
 
 async def _owned_versions(

@@ -8,7 +8,7 @@ import { TASK_QA_PLUGIN } from "@/components/task-qa/types";
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 
 import {
   BenchmarkDeleteConfirm,
@@ -43,6 +43,7 @@ import {
   type CustomBenchmarkFields,
   type CustomBenchmarkMember,
 } from "@/data/custom-benchmarks-client";
+import { useMemberTableCounts } from "@/data/custom-benchmark-member-counts";
 import {
   customBenchmarkKeys,
   useBehindForksSummary,
@@ -150,8 +151,24 @@ function CustomBenchmarkDetailView({
   const qaWorkspace = useRef<HTMLDivElement>(null);
   const [qaOpened, setQaOpened] = useState(view === "qa");
   if (view === "qa" && !qaOpened) setQaOpened(true);
+  const [forceRestMembers, setForceRestMembers] = useState<{ key: string; active: boolean }>({
+    key: `${identity.userId}:${benchmarkId}`,
+    active: false,
+  });
+  const memberFallbackKey = `${identity.userId}:${benchmarkId}`;
+  const membersForceRest = forceRestMembers.key === memberFallbackKey && forceRestMembers.active;
+  const triggerMembersRestFallback = useCallback(
+    /** Fall back to REST member pages when batched counts fail with a non-access error. */
+    () => setForceRestMembers({ key: memberFallbackKey, active: true }),
+    [memberFallbackKey],
+  );
   // Member pages are needed only when Tasks or the Task QA evidence picker opens.
-  const members = useCustomBenchmarkMembers(identity.userId, benchmarkId, view === "tasks" || qaOpened);
+  const members = useCustomBenchmarkMembers(
+    identity.userId,
+    benchmarkId,
+    view === "tasks" || qaOpened,
+    membersForceRest,
+  );
   // Run counts move only when a run group over this benchmark settles; members are reread
   // then, never on a timer, since a reread walks every member page.
   useMembersRefreshOnSettle(identity.userId, source, benchmarkId);
@@ -273,6 +290,8 @@ function CustomBenchmarkDetailView({
   // Membership can change without a grant change; reread it independently of access.
   useLiveSubjects([followsGrant && liveSubject.comparisonDefinition(benchmarkId, identity.userId)],
     customBenchmarkKeys.members(identity.userId, benchmarkId));
+  useLiveSubjects([followsGrant && liveSubject.comparisonDefinition(benchmarkId, identity.userId)],
+    customBenchmarkKeys.memberCounts(identity.userId, benchmarkId));
   // Review finding shown invalid: the benchmark API makes archive permanent,
   // so a masked grant cannot return its mounted draft to active editing.
   // Archived detail masks Edit even when the underlying share did not change.
@@ -630,6 +649,9 @@ function CustomBenchmarkDetailView({
                   <MemberTable
                     benchmark={data}
                     members={members.data}
+                    fromZero={members.fromZero}
+                    readinessPending={members.restFallbackPending}
+                    onCountsFallback={triggerMembersRestFallback}
                     active={view === "tasks"}
                     editable={editable}
                     canLaunch={launchable}
@@ -680,6 +702,9 @@ function MemberTable({
   active,
   benchmark,
   members,
+  fromZero = false,
+  readinessPending = false,
+  onCountsFallback,
   editable,
   canLaunch,
   devUserId,
@@ -691,6 +716,12 @@ function MemberTable({
   active: boolean;
   benchmark: CustomBenchmark;
   members: readonly CustomBenchmarkMember[];
+  /** True when *members* came from Zero and visible-page viewer facts come from batched counts. */
+  fromZero?: boolean;
+  /** True while retained Zero rows wait for REST fallback readiness facts. */
+  readinessPending?: boolean;
+  /** Called when batched counts fail with a non-access error so the view falls back to REST. */
+  onCountsFallback?: () => void;
   editable: boolean;
   /** Whether the reader may select members and launch runs over them. */
   canLaunch: boolean;
@@ -766,8 +797,31 @@ function MemberTable({
     setSelected(new Set([...selected].filter((id) => byId.has(id))));
   }
   const membersMoved = dirty && base.join() !== savedKey;
+  const membershipKey = members.map(/** Key membership cache by id, digest, and review state. */ (member) => `${member.task.id}:${member.task.digest}:${member.task.state}`).join();
   const visibleTaskIds = order.slice(pageStart, pageStart + pageSize);
-  const gradedTaskIds = visibleTaskIds.filter((id) => (byId.get(id)?.gradedTrialCount ?? 0) > 0);
+  const {
+    countsAccessError,
+    countsReady,
+    pageRows,
+    isMemberReadinessKnown,
+    isRowSelectionBlocked,
+    retryCounts,
+  } = useMemberTableCounts({
+    active,
+    benchmarkId: benchmark.benchmarkId,
+    devUserId,
+    fromZero,
+    readinessPending,
+    saved,
+    savedKey: membershipKey,
+    visibleTaskIds,
+    pageStart,
+    byId,
+    onCountsFallback,
+  });
+  const gradedTaskIds = pageRows
+    .filter((row) => (row.gradedTrialCount ?? 0) > 0)
+    .map((row) => row.task.id);
   const graded = useGradedRunExpansion(devUserId, gradedTaskIds, visibleTaskIds, active);
   const people = usePersonNames(visibleTaskIds.flatMap((id) => byId.get(id)?.task.org ?? []));
 
@@ -827,6 +881,10 @@ function MemberTable({
     }
   }
 
+  if (countsAccessError) {
+    return <LoadError error={countsAccessError} onRetry={retryCounts} />;
+  }
+
   if (members.length === 0 && !launching) {
     // Forks cannot reach a benchmark this reader cannot edit (archived, or read-only).
     if (!editable) {
@@ -843,12 +901,9 @@ function MemberTable({
     );
   }
 
-  const pageRows = order.slice(pageStart, pageStart + pageSize).flatMap((id, offset) => {
-    const member = byId.get(id);
-    return member ? [{ task: member.task, runCount: member.runCount, gradedTrialCount: member.gradedTrialCount, canRun: member.canRun === true, index: pageStart + offset }] : [];
-  });
-  // A blocked member cannot run, so selecting every runnable task is a subset launch (capped) and the header toggles over the runnable ids only.
+  // A blocked or not-yet-counted Zero member cannot run, so header select-all and launches exclude them.
   const runnableIds = order.filter((id) => {
+    if (!isMemberReadinessKnown(id)) return false;
     const row = byId.get(id);
     return !row || isSelectable(row.task);
   });
@@ -868,8 +923,8 @@ function MemberTable({
   const picksKey = JSON.stringify([...selected]);
   const nextHeld = heldLaunch(held, liveKey, picksKey, launching);
   if (nextHeld !== held) setHeld(nextHeld);
-  // A held result stays shown over the cap; the launcher itself refuses an over-cap launch.
-  const launchable = !dirty && (nextHeld !== null || (launchIds.length > 0 && !overLimit));
+  // A held result stays shown over the cap; new Zero launches wait until visible/benchmark counts settle.
+  const launchable = !dirty && (nextHeld !== null || (countsReady && launchIds.length > 0 && !overLimit));
   // Mounted on first use and hidden after, so run settings survive order edits.
   if (launchable && !launcherShown) setLauncherShown(true);
   return (
@@ -981,17 +1036,18 @@ function MemberTable({
             canLaunch
               ? {
                   isSelected: (id) => selected.has(id),
-                  // At the cap an unpicked row is disabled unless it would complete the whole set, which a blocked member rules out.
+                  // Uncounted Zero rows and over-cap unpicked rows stay disabled until readiness settles.
                   isDisabled: (id) =>
                     !selected.has(id) &&
-                    launchIds.length >= MAX_SUBSET_TASKS &&
-                    launchIds.length + 1 < order.length,
+                    (isRowSelectionBlocked(id) ||
+                      (launchIds.length >= MAX_SUBSET_TASKS &&
+                        launchIds.length + 1 < order.length)),
                   onToggle: toggle,
                   header: {
                     label: "Select every task",
                     checked: allRunnableSelected,
                     indeterminate: selected.size > 0 && !allRunnableSelected,
-                    disabled: (runnableIds.length === 0 && selected.size === 0) || headerCannotFit,
+                    disabled: !countsReady || (runnableIds.length === 0 && selected.size === 0) || headerCannotFit,
                     title: headerCannotFit
                       ? `Selecting every runnable task would exceed the ${MAX_SUBSET_TASKS}-task subset limit.`
                       : undefined,

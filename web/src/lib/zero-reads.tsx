@@ -20,6 +20,20 @@ import { API_BASE_URL } from "@/lib/api-base";
 import { useIdentity } from "@/lib/identity";
 import { MAX_TIMEOUT_MS } from "@/lib/timers";
 import {
+  openCountedKeysetPage,
+  openCustomMemberDocuments,
+  openCustomMemberList,
+  openCustomMemberPage,
+  pickCustomMemberDocument,
+  pickCustomMemberList,
+  pickCustomMemberPage,
+  type ZeroCustomMember,
+  type ZeroCustomMemberDocumentRow,
+  type ZeroCustomMemberList,
+  type ZeroCustomMemberPage,
+  type ZeroCustomMemberQuery,
+} from "./zero-custom-members";
+import {
   openDatasetFacetsSnapshot,
   pickDatasetFacetsSnapshot,
   pickDatasetPublication,
@@ -33,6 +47,11 @@ import {
 export type {
   ZeroBenchmarkFacetCount,
   ZeroBenchmarkFacetPair,
+  ZeroCustomMember,
+  ZeroCustomMemberDocumentRow,
+  ZeroCustomMemberList,
+  ZeroCustomMemberPage,
+  ZeroCustomMemberQuery,
   ZeroDatasetFacetsSnapshot,
   ZeroDatasetPublication,
 };
@@ -900,30 +919,7 @@ function openCanonicalMemberPage(zero: Zero<Schema>, key: string): FileView {
   const query = JSON.parse(key) as ZeroCanonicalMemberQuery;
   const countView = zero.materialize(queries.canonicalBenchmarks.taskCount(query), { ttl: 60 }) as FileView;
   const rowsView = zero.materialize(queries.canonicalBenchmarks.tasks(query), { ttl: 60 }) as FileView;
-  let total: number | undefined;
-  let rows: ZeroCanonicalMember[] | undefined;
-  return {
-    /** Publish only once both the count and the window are complete. */
-    addListener(listener) {
-      const emit = /** Share the composed page. */ () => {
-        if (total === undefined || rows === undefined) { listener([], "unknown"); return; }
-        const items = rows.slice(0, query.limit);
-        const next = items.length > 0 && rows.length > query.limit ? items[items.length - 1].ordinal : null;
-        listener([{ items, total, next }], "complete");
-      };
-      const stopCount = countView.addListener(/** Take the scalar count. */ (value, resultType) => {
-        total = resultType === "complete" && typeof value === "number" ? value : undefined;
-        emit();
-      });
-      const stopRows = rowsView.addListener(/** Take the keyset window. */ (value, resultType) => {
-        rows = resultType === "complete" && Array.isArray(value) ? value as ZeroCanonicalMember[] : undefined;
-        emit();
-      });
-      return /** Unsubscribe both views. */ () => { stopCount(); stopRows(); };
-    },
-    /** Release both views. */
-    destroy() { countView.destroy(); rowsView.destroy(); },
-  };
+  return openCountedKeysetPage<ZeroCanonicalMember>(countView, rowsView, query.limit);
 }
 /** Copy related viewer-count rows into plain arrays before the composed replica page is torn down. */
 const pickCanonicalMemberPage = (page: ZeroCanonicalMemberPage): ZeroCanonicalMemberPage => {
@@ -945,6 +941,43 @@ export function useZeroCanonicalMemberPage(query: ZeroCanonicalMemberQuery | und
   });
   const result = Array.isArray(answer) ? answer[0] ?? ZERO_PENDING : answer;
   return useZeroPendingDeadline(result, deadlineKey, false, "canonicalBenchmarks.tasks");
+}
+/** One keyset custom benchmark member page from Zero, falling back to REST when absent. */
+export function useZeroCustomMemberPage(
+  query: ZeroCustomMemberQuery | undefined,
+  enabled: boolean,
+): ZeroCustomMemberPage | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  const key = query === undefined ? undefined : JSON.stringify(query);
+  const deadlineKey = useDeadlineKey(key);
+  const { answer } = useZeroRowsAnswer(key, deadlineKey, openCustomMemberPage, pickCustomMemberPage, enabled, {
+    emptyIsAnswer: true, fallbackOnDisconnect: true, read: "customBenchmarks.members",
+  });
+  const result = Array.isArray(answer) ? answer[0] ?? ZERO_PENDING : answer;
+  return useZeroPendingDeadline(result, deadlineKey, false, "customBenchmarks.members");
+}
+/** Every visible member of one custom benchmark in ordinal order from Zero. */
+export function useZeroCustomMemberList(
+  benchmarkId: string | undefined,
+  enabled: boolean,
+): ZeroCustomMemberList | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  const deadlineKey = useDeadlineKey(benchmarkId);
+  const { answer } = useZeroRowsAnswer(benchmarkId, deadlineKey, openCustomMemberList, pickCustomMemberList, enabled, {
+    emptyIsAnswer: true, fallbackOnDisconnect: true, read: "customBenchmarks.members",
+  });
+  const result = Array.isArray(answer) ? answer[0] ?? ZERO_PENDING : answer;
+  return useZeroPendingDeadline(result, deadlineKey, false, "customBenchmarks.members");
+}
+/** Sync visible-page custom member task documents (`state = 'ready'`, v1) through Zero. */
+export function useZeroCustomMemberDocuments(
+  benchmarkId: string | undefined,
+  taskIds: readonly string[],
+  enabled: boolean,
+): ZeroCustomMemberDocumentRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  const key = benchmarkId && taskIds.length > 0 ? JSON.stringify({ benchmarkId, taskIds }) : undefined;
+  return useZeroRows<ZeroCustomMemberDocumentRow>(
+    key, openCustomMemberDocuments, pickCustomMemberDocument, enabled && key !== undefined,
+    { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "customBenchmarks.memberDocuments" },
+  );
 }
 /** Open the shared published benchmark list in the replica. */
 const openCommunityBenchmarks = (zero: Zero<Schema>) => zero.materialize(queries.customBenchmarks.community({}), { ttl: 60 }) as FileView;

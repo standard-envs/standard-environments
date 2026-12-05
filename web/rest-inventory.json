@@ -117,6 +117,7 @@
     {"method":"GET","path":"/custom-benchmarks/{benchmark_id}/tasks","tag":"custom-benchmarks","summary":"A custom benchmark's members, in order","kind":"page-read","files":["src/data/custom-benchmarks-client.ts"]},
     {"method":"PUT","path":"/custom-benchmarks/{benchmark_id}/tasks","tag":"custom-benchmarks","summary":"Reorder or remove existing members","kind":"write","files":["src/data/custom-benchmarks-client.ts"]},
     {"method":"POST","path":"/custom-benchmarks/{benchmark_id}/tasks/append","tag":"custom-benchmarks","summary":"Append Benchmark Tasks","kind":"write","files":[]},
+    {"method":"POST","path":"/custom-benchmarks/{benchmark_id}/tasks/counts","tag":"custom-benchmarks","summary":"Viewer-scoped counts and readiness for named members","kind":"write","files":["src/data/custom-benchmarks-client.ts"]},
     {"method":"POST","path":"/custom-benchmarks/{benchmark_id}/unlist","tag":"custom-benchmarks","summary":"Take a benchmark off the public site (admins)","kind":"write","files":["src/data/custom-benchmarks-client.ts"]},
     {"method":"POST","path":"/custom-benchmarks/{benchmark_id}/unpublish","tag":"custom-benchmarks","summary":"Make a published custom benchmark private again (admins)","kind":"write","files":["src/data/custom-benchmarks-client.ts"]},
     {"method":"GET","path":"/custom-benchmarks/{owner_id}/leaderboard/model-groups","tag":"leaderboard-model-groups","summary":"Benchmark Page","kind":"page-read","files":["src/data/leaderboard-group-owners.ts"]},

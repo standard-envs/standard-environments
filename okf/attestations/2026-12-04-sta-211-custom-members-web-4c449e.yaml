@@ -1,0 +1,80 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agy/sta-211-custom-members-web"
+  at: "2026-12-04T21:57:39.827405Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the custom benchmark member sync paragraphs edited in zero-display-sync.md and custom-benchmarks.md against web/src/lib/zero-reads.tsx, custom-benchmarks-hooks.ts, custom-benchmark-detail.tsx, refinement.tsx, and services/api/src/ge_api/services/custom_benchmarks.py. The rest of each note was not re-read."
+  details: "Switched custom benchmark member reads and Refinement evaluation task picker to Zero with visible-page document warming and batched POST /custom-benchmarks/{id}/tasks/counts."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agy/sta-211-custom-members-web"
+  at: "2026-12-04T21:57:39.827405Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the custom benchmark member sync paragraphs edited in zero-display-sync.md and custom-benchmarks.md against web/src/lib/zero-reads.tsx, custom-benchmarks-hooks.ts, custom-benchmark-detail.tsx, refinement.tsx, and services/api/src/ge_api/services/custom_benchmarks.py. The rest of each note was not re-read."
+  details: "Switched custom benchmark member reads and Refinement evaluation task picker to Zero with visible-page document warming and batched POST /custom-benchmarks/{id}/tasks/counts."
+- note: "okf/architectures/campaigns.md"
+  by: "agy/sta-211-custom-members-web"
+  at: "2026-12-04T21:57:41.270689Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md, custom-benchmarks.md, openapi.json, or rest-inventory.json changed. Searched all 11 notes for custom-benchmark tasks, tasks/counts, memberDocuments, customBenchmarks.member, refinement.tsx, and rest-inventory; read rest-inventory.md in full and confirmed no other note makes claims affected by Zero custom member reads or POST /custom-benchmarks/{benchmark_id}/tasks/counts. Bodies not otherwise re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agy/sta-211-custom-members-web"
+  at: "2026-12-04T21:57:41.270689Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md, custom-benchmarks.md, openapi.json, or rest-inventory.json changed. Searched all 11 notes for custom-benchmark tasks, tasks/counts, memberDocuments, customBenchmarks.member, refinement.tsx, and rest-inventory; read rest-inventory.md in full and confirmed no other note makes claims affected by Zero custom member reads or POST /custom-benchmarks/{benchmark_id}/tasks/counts. Bodies not otherwise re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "agy/sta-211-custom-members-web"
+  at: "2026-12-04T21:57:41.270689Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md, custom-benchmarks.md, openapi.json, or rest-inventory.json changed. Searched all 11 notes for custom-benchmark tasks, tasks/counts, memberDocuments, customBenchmarks.member, refinement.tsx, and rest-inventory; read rest-inventory.md in full and confirmed no other note makes claims affected by Zero custom member reads or POST /custom-benchmarks/{benchmark_id}/tasks/counts. Bodies not otherwise re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agy/sta-211-custom-members-web"
+  at: "2026-12-04T21:57:41.270689Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md, custom-benchmarks.md, openapi.json, or rest-inventory.json changed. Searched all 11 notes for custom-benchmark tasks, tasks/counts, memberDocuments, customBenchmarks.member, refinement.tsx, and rest-inventory; read rest-inventory.md in full and confirmed no other note makes claims affected by Zero custom member reads or POST /custom-benchmarks/{benchmark_id}/tasks/counts. Bodies not otherwise re-read."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "agy/sta-211-custom-members-web"
+  at: "2026-12-04T21:57:41.270689Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md, custom-benchmarks.md, openapi.json, or rest-inventory.json changed. Searched all 11 notes for custom-benchmark tasks, tasks/counts, memberDocuments, customBenchmarks.member, refinement.tsx, and rest-inventory; read rest-inventory.md in full and confirmed no other note makes claims affected by Zero custom member reads or POST /custom-benchmarks/{benchmark_id}/tasks/counts. Bodies not otherwise re-read."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agy/sta-211-custom-members-web"
+  at: "2026-12-04T21:57:41.270689Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md, custom-benchmarks.md, openapi.json, or rest-inventory.json changed. Searched all 11 notes for custom-benchmark tasks, tasks/counts, memberDocuments, customBenchmarks.member, refinement.tsx, and rest-inventory; read rest-inventory.md in full and confirmed no other note makes claims affected by Zero custom member reads or POST /custom-benchmarks/{benchmark_id}/tasks/counts. Bodies not otherwise re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agy/sta-211-custom-members-web"
+  at: "2026-12-04T21:57:41.270689Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md, custom-benchmarks.md, openapi.json, or rest-inventory.json changed. Searched all 11 notes for custom-benchmark tasks, tasks/counts, memberDocuments, customBenchmarks.member, refinement.tsx, and rest-inventory; read rest-inventory.md in full and confirmed no other note makes claims affected by Zero custom member reads or POST /custom-benchmarks/{benchmark_id}/tasks/counts. Bodies not otherwise re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "agy/sta-211-custom-members-web"
+  at: "2026-12-04T21:57:41.270689Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md, custom-benchmarks.md, openapi.json, or rest-inventory.json changed. Searched all 11 notes for custom-benchmark tasks, tasks/counts, memberDocuments, customBenchmarks.member, refinement.tsx, and rest-inventory; read rest-inventory.md in full and confirmed no other note makes claims affected by Zero custom member reads or POST /custom-benchmarks/{benchmark_id}/tasks/counts. Bodies not otherwise re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agy/sta-211-custom-members-web"
+  at: "2026-12-04T21:57:41.270689Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md, custom-benchmarks.md, openapi.json, or rest-inventory.json changed. Searched all 11 notes for custom-benchmark tasks, tasks/counts, memberDocuments, customBenchmarks.member, refinement.tsx, and rest-inventory; read rest-inventory.md in full and confirmed no other note makes claims affected by Zero custom member reads or POST /custom-benchmarks/{benchmark_id}/tasks/counts. Bodies not otherwise re-read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agy/sta-211-custom-members-web"
+  at: "2026-12-04T21:57:41.270689Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md, custom-benchmarks.md, openapi.json, or rest-inventory.json changed. Searched all 11 notes for custom-benchmark tasks, tasks/counts, memberDocuments, customBenchmarks.member, refinement.tsx, and rest-inventory; read rest-inventory.md in full and confirmed no other note makes claims affected by Zero custom member reads or POST /custom-benchmarks/{benchmark_id}/tasks/counts. Bodies not otherwise re-read."
+- note: "okf/schemas/agent-roster.md"
+  by: "agy/sta-211-custom-members-web"
+  at: "2026-12-04T21:57:41.270689Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md, custom-benchmarks.md, openapi.json, or rest-inventory.json changed. Searched all 11 notes for custom-benchmark tasks, tasks/counts, memberDocuments, customBenchmarks.member, refinement.tsx, and rest-inventory; read rest-inventory.md in full and confirmed no other note makes claims affected by Zero custom member reads or POST /custom-benchmarks/{benchmark_id}/tasks/counts. Bodies not otherwise re-read."
