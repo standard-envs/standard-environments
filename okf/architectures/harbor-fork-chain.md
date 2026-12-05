@@ -179,6 +179,8 @@ To change the pin:
    (`harbor-docker-egress-control-sidecar/`), add a `COPY` for it to
    `images/egress-sidecar/Dockerfile`; the pinned fork carries `bin/dns-snoop` (added by #21 at `2b214569`) and `bin/egress-proxy` (added by #122 at `34f9697d`), and
    `test_gcp_batch_egress` asserts the context and the Dockerfile COPY lines list the same files.
+   The Dockerfile pins the direct Debian packages (`ca-certificates`, `curl`, `nftables`) behind
+   ARGs so a release rebuild cannot silently float them.
 4. Retained proofs stay admitted, and discovery re-derives each harness's facts from
    the new Harbor, failing only on real provider drift. When it fails, update that row's
    `evidence` or `gateway_evidence` in `provider_support.py` to the new source and say
