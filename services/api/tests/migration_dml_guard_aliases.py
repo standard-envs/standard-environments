@@ -110,7 +110,10 @@ def exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
     """Return checked DB method name when `node` names, aliases, or reflects one."""
     if isinstance(node, ast.Attribute):
         if node.attr == "__call__":
-            return exec_alias_method(node.value, aliases)
+            return combine_sink_methods(
+                aliases.get(attr_alias_key(node)),
+                exec_alias_method(node.value, aliases),
+            )
         if node.attr in CHECKED_METHODS:
             return node.attr
         return aliases.get(attr_alias_key(node))
@@ -145,13 +148,18 @@ def exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
     return None
 
 
+def clear_attr_prefix(aliases: dict[str, str], target_prefix: str) -> None:
+    """Drop attribute bindings anchored on `target_prefix` (name or subscript)."""
+    prefixes = (f"attr:{target_prefix}.", f"attr:{target_prefix}[")
+    for key in [k for k in aliases if k.startswith(prefixes)]:
+        aliases.pop(key, None)
+
+
 def clear_attr_and_sa(aliases: dict[str, str], name: str) -> None:
     """Drop attribute and SQLAlchemy text bindings anchored on receiver `name`."""
     aliases.pop(f"{SA_MOD_PREFIX}{name}", None)
     aliases.pop(f"{SA_TEXT_PREFIX}{name}", None)
-    prefixes = (f"attr:{name}.", f"attr:{name}[")
-    for key in [k for k in aliases if k.startswith(prefixes)]:
-        aliases.pop(key, None)
+    clear_attr_prefix(aliases, name)
 
 
 def clear_alias_name(aliases: dict[str, str], name: str) -> None:

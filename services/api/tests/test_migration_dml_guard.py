@@ -566,6 +566,23 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         '    op.execute.__call__("DELETE FROM t")\n',
     ),
     (
+        "explicit_dunder_call_attr_sink",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    runner = SimpleNamespace()\n"
+        "    runner.__call__ = op.execute\n"
+        '    runner.__call__("DELETE FROM t")\n',
+    ),
+    (
+        "subscript_preserves_elem_attr_alias",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    holders = [SimpleNamespace(), SimpleNamespace()]\n"
+        "    holders[0].run = op.execute\n"
+        "    holders[1] = SimpleNamespace()\n"
+        '    holders[0].run("DELETE FROM t")\n',
+    ),
+    (
         "dunder_getattribute_sink",
         "from alembic import op\n"
         "def upgrade():\n"
@@ -913,6 +930,13 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         "def upgrade():\n"
         '    op.execute(text("SELECT 1"))\n'
     )
+    helper_sa_text_select = (
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def q():\n"
+        '    return sa.text("SELECT 1")\n'
+        "def upgrade():\n"
+        "    op.execute(q())\n"
+    )
     select_from_subquery = (
         "from alembic import op\n"
         "def upgrade():\n"
@@ -946,6 +970,7 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
     assert migration_dml_violations(distinct_nested_attr_receivers, "m.py") == []
     assert migration_dml_violations(later_tuple_unpack_non_sink, "m.py") == []
     assert migration_dml_violations(imported_sa_text_select, "m.py") == []
+    assert migration_dml_violations(helper_sa_text_select, "m.py") == []
     assert migration_dml_violations(select_from_subquery, "m.py") == []
     assert migration_dml_violations(many_loop_selects, "m.py") == []
     assert strip_sql_non_top_level("SELECT 'it''s'") == "SELECT  "

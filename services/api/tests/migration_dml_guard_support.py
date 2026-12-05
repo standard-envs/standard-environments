@@ -14,6 +14,7 @@ from migration_dml_guard_aliases import (
     bind_for_aliases,
     clear_alias_name,
     clear_attr_and_sa,
+    clear_attr_prefix,
     dict_key_alias_method,
     exec_alias_method,
     import_aliases,
@@ -263,7 +264,7 @@ def _assign_targets(
                 set_name_alias(aliases, attr_alias_key(target), alias, clear=True)
             elif isinstance(target, ast.Subscript):
                 if (root_name := subscript_root_name(target)) is not None:
-                    clear_attr_and_sa(aliases, root_name)
+                    clear_attr_prefix(aliases, ast.unparse(target))
                     if alias is not None:
                         merge_aliases(aliases, {root_name: alias})
                     if (
@@ -377,9 +378,33 @@ def _helper_direct_returns(
     return returns
 
 
-def _collect_helper_returns(tree: ast.Module, base_env: SqlEnv) -> SqlEnv:
+def _helper_sa_refs(
+    stmt: ast.FunctionDef | ast.AsyncFunctionDef,
+    base_aliases: dict[str, str],
+    shadowed: set[str],
+) -> frozenset[str]:
+    """Return SQLAlchemy `text` helper keys active inside `stmt`."""
+    scoped = {
+        k: v
+        for k, v in base_aliases.items()
+        if k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX))
+        and k.split(":", 1)[1] not in shadowed
+    }
+    for imp in stmt.body:
+        if isinstance(imp, (ast.Import, ast.ImportFrom)):
+            for name in imported_local_names(imp):
+                scoped.pop(f"{SA_MOD_PREFIX}{name}", None)
+                scoped.pop(f"{SA_TEXT_PREFIX}{name}", None)
+            scoped.update(import_aliases(imp))
+    return _sa_refs(scoped)
+
+
+def _collect_helper_returns(
+    tree: ast.Module, base_env: SqlEnv, base_aliases: dict[str, str] | None = None
+) -> SqlEnv:
     """Collect helper functions whose every `return` expression resolves statically."""
     out: SqlEnv = {}
+    aliases = base_aliases or {}
     for idx, stmt in enumerate(tree.body):
         if isinstance(
             stmt, (ast.FunctionDef, ast.AsyncFunctionDef)
@@ -390,13 +415,15 @@ def _collect_helper_returns(tree: ast.Module, base_env: SqlEnv) -> SqlEnv:
             if stmt.name in _mutated_names(tree.body[idx + 1 :]):
                 continue
             fn_env = dict(base_env)
-            for name in _arg_names(stmt.args) | _mutated_names(stmt.body):
+            shadowed = _arg_names(stmt.args) | _mutated_names(stmt.body)
+            for name in shadowed:
                 fn_env.pop(name, None)
+            sa_refs = _helper_sa_refs(stmt, aliases, shadowed)
             returns = _helper_direct_returns(stmt)
             if not returns:
                 continue
             evals = [
-                None if ret.value is None else eval_sql_expr(ret.value, fn_env)
+                None if ret.value is None else eval_sql_expr(ret.value, fn_env, sa_refs)
                 for ret in returns
             ]
             if len(evals) == 1 and evals[0] is not None:
@@ -803,7 +830,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         if hasattr(def_node, "name"):
             mod_env.pop(def_node.name, None)
             clear_alias_name(mod_aliases, def_node.name)
-    mod_env.update(_collect_helper_returns(tree, mod_env))
+    mod_env.update(_collect_helper_returns(tree, mod_env, mod_aliases))
 
     # Pass 2: walk every function and class entrypoint with finalized bindings.
     walk_stmts(
