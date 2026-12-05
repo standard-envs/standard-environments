@@ -77,6 +77,8 @@ def _canonical(path: Path) -> tuple[str, str]:
     if path.name == "trajectory.json":
         candidate = "/".join(path.parts[-2:])
     layout = validate_trace_group_paths([candidate])
+    # Review finding shown invalid: projects alone is a valid Claude native path.
+    # Cursor fallback is rejected only when the agent-transcripts component occurs.
     if layout.source == "claude-code" and {
         "sessions",
         "brain",
@@ -162,6 +164,21 @@ def _group(path: Path) -> dict[str, Path]:
     return _validate(group)
 
 
+def _claude_sidecar(file: Path) -> bool:
+    """Recognize auxiliary files only beneath an existing Claude session lead."""
+    for parent in file.parents:
+        if parent.name == "tool-results" or (
+            parent == file.parent
+            and parent.name == "subagents"
+            and file.name.endswith(".meta.json")
+        ):
+            session = parent.parent
+            lead = session.parent / f"{session.name}.jsonl"
+            if lead.is_file() and not lead.is_symlink():
+                return True
+    return False
+
+
 def discover_groups(paths: list[Path]) -> list[dict[str, Path]]:
     """Discover explicit groups, rejecting ambiguous directories and unsafe paths."""
     groups: list[dict[str, Path]] = []
@@ -179,7 +196,9 @@ def discover_groups(paths: list[Path]) -> list[dict[str, Path]]:
         for raw in paths:
             path = _checked(raw)
             if path.is_dir():
-                files = _files(path)
+                files = [file for file in _files(path) if not _claude_sidecar(file)]
+                if not files:
+                    raise TraceLayoutError("Trace directory contains no transcripts")
                 group = group_for(files[0])
                 for file in files[1:]:
                     if group_for(file) != group:

@@ -158,7 +158,8 @@ in `remember_deleted_cas_roots`.
 
 `se traces push <path>... --folder <name> [--label <text>]` discovers complete
 native groups from explicit paths and validates their relative paths and Codex
-ancestry with `ge_core.trace_layout`. The CLI stages masked snapshots, hashes
+ancestry with `ge_core.trace_layout`. Claude session-directory inputs exclude
+native tool results and lane metadata. The CLI stages masked snapshots, hashes
 those bytes and sends them through the existing upload session; the task packed
 fallback does not apply to trace groups. Masking covers known credential shapes,
 the SE login key and available provider credential environment values before

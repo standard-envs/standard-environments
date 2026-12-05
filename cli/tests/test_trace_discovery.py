@@ -192,3 +192,25 @@ def test_validation_refuses_nonregular_lane_before_open() -> None:
     with pytest.raises(TraceLayoutError, match="regular file"):
         _validate({"lead.jsonl": lane})
     lane.open.assert_not_called()
+
+
+def test_native_claude_projects_path_is_supported(tmp_path: Path) -> None:
+    """A normal Claude project path is not a malformed Cursor path."""
+    lead = write(tmp_path, ".claude/projects/demo/lead.jsonl")
+    assert list(discover_groups([lead])[0].values()) == [lead]
+
+
+@pytest.mark.parametrize("scope", ["project", "session", "lanes"])
+def test_claude_directory_ignores_recognized_sidecars(
+    tmp_path: Path, scope: str
+) -> None:
+    """A native session directory expands its group but not tool or metadata files."""
+    project = tmp_path / ".claude/projects/demo"
+    lead = write(project, "lead.jsonl")
+    lane = write(project, "lead/subagents/a.jsonl")
+    write(project, "lead/tool-results/result.txt")
+    write(project, "lead/subagents/a.meta.json")
+    root = {"project": project, "session": project / "lead", "lanes": lane.parent}[
+        scope
+    ]
+    assert list(discover_groups([root])[0].values()) == [lead, lane]
