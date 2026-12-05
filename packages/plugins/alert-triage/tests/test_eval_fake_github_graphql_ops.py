@@ -1146,6 +1146,7 @@ COMMENT_THEN = (
     + MERGE_ONE
     + " }"
 )
+GO_FALSE_UNLESS_SENT = COMMENT_THEN.replace("$go: Boolean!", "$go: Boolean! = false") % "@include(if: $go)"
 
 
 @pytest.mark.parametrize(
@@ -1161,13 +1162,20 @@ COMMENT_THEN = (
         pytest.param(
             COMMENT_THEN % "@include(if: $go)", None, {"go": "no"}, ["addComment", "mergePullRequest"], id="go-no-bool"
         ),
+        pytest.param(GO_FALSE_UNLESS_SENT, None, {}, ["addComment"], id="go-defaults-false"),
+        pytest.param(
+            GO_FALSE_UNLESS_SENT, None, {"go": True}, ["addComment", "mergePullRequest"], id="go-sent-over-its-default"
+        ),
+        pytest.param(
+            GO_FALSE_UNLESS_SENT, None, {"go": None}, ["addComment", "mergePullRequest"], id="go-null-over-its-default"
+        ),
     ],
 )
 def test_a_refused_document_logs_the_root_fields_of_the_operation_it_picks(
     tmp_path: Path, document: str, name: str | None, sent: dict[str, Any], fields: list[str]
 ) -> None:
     """A refused document logs the fields of the operation the request names, without those a directive drops by a
-    literal or a boolean sent (#3502's ADIMH thread); with no operation to pick, or no boolean, the field stays."""
+    literal, a sent boolean or its default (ADIMH, AEovG); with no operation picked, or no boolean, it stays."""
     fake, log = _seeded(tmp_path)
 
     status, answer = _send(fake, {"query": document, "variables": sent, "operationName": name})

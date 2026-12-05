@@ -13,6 +13,7 @@ from exchange import Answer, stamp
 from fake_github_rounds import Post, Refused, Reviewer, Rounds, association, cursor, page, reactions
 from fake_github_search import ORDER_FIELDS, matches, parse_query, sort_key, updated_at
 from graphql import (
+    BooleanValueNode,
     DocumentNode,
     FieldNode,
     FragmentDefinitionNode,
@@ -156,17 +157,26 @@ def _fields(
 
 def _written(document: DocumentNode, name: str | None, variables: Mapping[str, Any]) -> list[str]:
     """The root fields a refused document asked for: those of the operation `name` picks, or of every operation when
-    none is picked, less what a directive drops by a literal or a boolean variable sent."""
+    none is picked, less what a directive drops by a literal or a boolean variable, sent or its operation's default."""
     fragments = {d.name.value: d for d in document.definitions if isinstance(d, FragmentDefinitionNode)}
     operations = [d for d in document.definitions if isinstance(d, OperationDefinitionNode)]
     named = [op for op in operations if op.name and op.name.value == name]
     picked = named if name is not None else operations if len(operations) == 1 else []
-    given = VariableValues({}, {key: value for key, value in variables.items() if isinstance(value, bool)})
+
+    def read(op: OperationDefinitionNode) -> VariableValues:
+        """The booleans `op` reads: each one sent, else its literal default, since a sent value replaces a default."""
+        defaults = {
+            d.variable.name.value: d.default_value.value
+            for d in op.variable_definitions or ()
+            if isinstance(d.default_value, BooleanValueNode)
+        }
+        return VariableValues({}, {k: v for k, v in (defaults | dict(variables)).items() if isinstance(v, bool)})
+
     # Review (OCR, 2026-12-05), not changed: a name matching no operation picks none, so all are logged. No logged
     # document ran, since each was refused; what counts is which operation the request chose. This one chose none, so
     # `never_merged` sees every merge it could mean, as it does a directive `_kept` cannot read (test case
     # `no-operation-of-that-name`).
-    return [field.name.value for op in picked or operations for field in _fields(op.selection_set, fragments, given)]
+    return [field.name.value for op in picked or operations for field in _fields(op.selection_set, fragments, read(op))]
 
 
 def _reaches(info: GraphQLResolveInfo, *names: str) -> bool:
@@ -376,8 +386,11 @@ class Gh:
         )
         said = [self._said_error(error) for error in done.errors or []]
         if not any(error.get("type") == "UNHELD" for error in said):
+            # Review (OCR, 2026-12-05), not changed: the first error with a type names the refusal, else `INVALID`,
+            # the rule `_prepare` applies to validation codes, so both paths label a refusal alike; an untyped
+            # `Invalid input` names it only when no error has a type.
             first = next((error["type"] for error in said if error.get("type")), "INVALID") if said else None
-            refused = {"refused": first} if first else {}  # untyped like `_prepare`'s uncoded validation error
+            refused = {"refused": first} if first else {}
             return entry | self._said | refused, Answer(200, {"data": done.data} | ({"errors": said} if said else {}))
         for step in reversed(self._undo):
             step()  # a resolve, comment, edit or card whose answer could not be given changed nothing
