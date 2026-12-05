@@ -423,7 +423,6 @@ def test_a_module_deleted_but_still_indexed_does_not_stop_the_selection(
         ),
     }
     _fixture(monkeypatch, tmp_path, files, tracked=[VISIBLE, *files])
-    _memory_map(monkeypatch, tmp_path, files)
     roots, _, _ = gate.touched_surfaces([VISIBLE])
     assert "services/worker/tests/test_restart.py" in roots
 
@@ -1263,7 +1262,6 @@ def test_new_source_linked_by_a_new_conftest_in_another_suite(
         "services/worker/tests/test_unrelated.py": "def test_other(): pass\n",
     }
     _fixture(monkeypatch, tmp_path, files)
-    _memory_map(monkeypatch, tmp_path, files)
     roots, web, unknown = gate.touched_surfaces([source])
     assert web is False
     assert unknown == ([] if linked else [source])
@@ -1321,7 +1319,6 @@ def test_support_launcher_requires_a_runnable_reader(
         ),
     }
     _fixture(monkeypatch, tmp_path, files)
-    _memory_map(monkeypatch, tmp_path, files)
     assert gate.launchers_reading(source) == ([reader] if linked else [])
     roots, web, unknown = gate.touched_surfaces([source])
     assert roots == ([reader] if linked else [])
@@ -1376,7 +1373,6 @@ def test_the_nearest_tests_win_over_tests_further_up_the_import_chain(
         broader: "from ge_api.top import value\n\ndef test_top():\n    value()\n",
     }
     _fixture(monkeypatch, tmp_path, files)
-    _memory_map(monkeypatch, tmp_path, files)
     roots, web, unknown = gate.touched_surfaces([source])
     assert roots == [reader]
     assert web is False
@@ -1405,8 +1401,18 @@ def test_deleted_package_marker_still_requires_test_links(
 ) -> None:
     """A missing initializer cannot be classified as an empty package marker."""
     source = "services/api/src/ge_api/unlinked/__init__.py"
-    _fixture(monkeypatch, tmp_path, {}, tracked=[source])
-    assert gate.touched_surfaces([source])[2] == [source]
+    _fixture(monkeypatch, tmp_path, {}, before={source: ""}, tracked=[source])
+    before = subprocess.run
+
+    def naming(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        """Find a name no import carries, as Git's search does for `__init__.py`."""
+        if "grep" not in argv:
+            return before(argv, **kwargs)
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+    monkeypatch.setattr(gate.subprocess, "run", naming)
+    changes = (("D", source),)
+    assert gate.touched_surfaces([source], changes=changes, base="base")[2] == [source]
 
 
 def test_new_empty_initializer_after_recording_requires_test_links(
@@ -1450,7 +1456,6 @@ def test_tests_importing_a_file_run_and_a_longer_chain_stays_out(
         "services/api/tests/test_loaded.py": LOADED,
     }
     _fixture(monkeypatch, tmp_path, files)
-    _memory_map(monkeypatch, tmp_path, files)
     roots, _, _ = gate.touched_surfaces(["services/api/src/ge_api/visibility.py"])
     assert roots == [
         "services/api/tests/test_direct.py",
@@ -1504,7 +1509,6 @@ def test_a_file_no_test_ran_selects_only_the_tests_that_name_it(
     """A new file is reached only through changed code or new tests, both selected."""
     files = {VISIBLE: VISIBILITY, ROUNDS: ROUNDS_TEXT}
     _fixture(monkeypatch, tmp_path, files)
-    _memory_map(monkeypatch, tmp_path, files)
     (tmp_path / "services/api/src/ge_api/never_run.py").write_text("X = 1\n")
     assert gate.touched_surfaces(["services/api/src/ge_api/never_run.py"])[0] == []
 
@@ -2435,12 +2439,22 @@ def test_another_plugin_manifest_does_not_select_the_run_analysis_tests(
     files = {
         path: "[skill]\n",
         "packages/plugins/task-qa/tests/test_task.py": "def test_task(): pass\n",
-        "packages/plugins/run-analysis/tests/test_report.py": "def test_report(): pass\n",
+        "packages/plugins/run-analysis/tests/test_report.py": (
+            "def test_report(): pass\n"
+        ),
+        "packages/ge-core/tests/test_plugin_exec.py": (
+            'PLUGIN = "packages/plugins/run-analysis/plugin.toml"\n'
+        ),
+        "packages/ge-core/tests/test_run_plugins.py": (
+            'MANIFEST = "packages/plugins/run-analysis/plugin.toml"\n'
+        ),
     }
     _fixture(monkeypatch, tmp_path, files)
     _no_pick(monkeypatch)
     roots, _, _ = gate.touched_surfaces([path])
     assert roots == ["packages/plugins/task-qa/tests"]
+    assert "packages/ge-core/tests/test_plugin_exec.py" not in roots
+    assert "packages/ge-core/tests/test_run_plugins.py" not in roots
 
 
 def test_a_plugin_prompt_selects_its_suite() -> None:
@@ -2505,11 +2519,11 @@ def test_a_plugin_script_runs_the_plugin_suite_that_can_run() -> None:
     assert unknown == []
 
 
-def test_plugin_code_with_no_runnable_suite_fails_closed(
+def test_plugin_code_with_only_a_conftest_suite_fails_closed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A plugin's script is code: with no suite to run it, the push is refused rather
-    than admitted with nothing selected."""
+    """A plugin's script is code: a folder of helpers is no suite to run it, so the push
+    is refused rather than admitted with nothing selected."""
     path = "packages/plugins/no-suite-card/hooks/run.sh"
     files = {
         path: "#!/bin/sh\n",
@@ -2577,7 +2591,6 @@ def test_a_plugin_source_keeps_its_import_selection(
         reader: "from intake import VALUE\n\n\ndef test_value():\n    assert VALUE\n",
     }
     _fixture(monkeypatch, tmp_path, files)
-    _memory_map(monkeypatch, tmp_path, files)
     roots, _, _ = gate.touched_surfaces([source])
 
     assert reader in roots
@@ -2922,7 +2935,6 @@ def test_a_module_of_constants_selects_the_tests_importing_it(
         "services/api/tests/test_router.py": "def test_router(): pass\n",
     }
     _fixture(monkeypatch, tmp_path, files)
-    _memory_map(monkeypatch, tmp_path, files)
     roots, _, _ = gate.touched_surfaces(["services/api/src/ge_api/rows.py"])
     assert sorted(roots) == [
         "services/api/tests/test_helped.py",
@@ -2977,7 +2989,6 @@ def test_package_initializer_imports_count_without_expanding_conftest_folders(
         "services/api/tests/test_rows.py": "from ge_api.db.rows import R\n",
     }
     _fixture(monkeypatch, tmp_path, files)
-    _memory_map(monkeypatch, tmp_path, files)
     package, _, unknown = gate.touched_surfaces(
         ["services/api/src/ge_api/db/__init__.py"]
     )
