@@ -59,10 +59,10 @@ One GitHub App, shared by every deployment whose callback it registers, configur
 headline reason and each set's path, status and reason. A read of the default
 branch writes it and clears `snapshot_stale_at` only when neither that marker nor the stored
 snapshot moved meanwhile; a write that lost that race publishes nothing, and an explicit
-`?ref=` read never writes either column. Every stored reason, headline or per-set, is cut to 2,000
-characters before it lands in JSONB. A snapshot whose compact JSON exceeds 1 MiB is not
-stored; its marker stays stale for a later read. The manifest route remains for explicit refs
-and API reads.
+`?ref=` read never writes either column. Every reason is cut to 2,000 characters as it is read, so neither the
+report list nor JSONB holds more. A snapshot whose compact JSON exceeds 1 MiB is not stored;
+its marker stays stale for a later read. The manifest route remains for explicit refs and API
+reads.
 
 `POST /repo-sources/github/webhook` verifies `x-hub-signature-256` with
 `GE_API_GITHUB_APP_WEBHOOK_SECRET` before any database read; with the unset secret it answers

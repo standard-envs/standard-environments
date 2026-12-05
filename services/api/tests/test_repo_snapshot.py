@@ -233,6 +233,31 @@ def _oversized_reports() -> list[ManifestReport]:
     ]
 
 
+@pytest.mark.anyio
+async def test_an_invalid_reason_is_bounded_while_reading(monkeypatch) -> None:
+    """A huge validation reason must not stay in memory before the snapshot bound."""
+
+    class Github:
+        """A reader that returns an unparsable manifest."""
+
+        async def read_file(self, *_args):  # noqa: ANN002, ANN202
+            """The manifest bytes; parsing is replaced below."""
+            return b"bad"
+
+    def invalid(_raw):  # noqa: ANN001, ANN202
+        """Raise the huge joined validation reason Pydantic can produce."""
+        raise repo_sources.ManifestInvalid("x" * (SNAPSHOT_REASON_LIMIT + 500))
+
+    monkeypatch.setattr(repo_sources, "parse_manifest", invalid)
+    source = SimpleNamespace(full_name="acme/widgets")
+
+    report = await repo_sources._read_set(  # noqa: SLF001
+        source, Github(), "t", COMMIT, "se.toml", None
+    )
+
+    assert len(report.reason) == SNAPSHOT_REASON_LIMIT
+
+
 def test_an_oversized_snapshot_is_not_built() -> None:
     """The aggregate budget applies after every reason and set is added."""
     assert repo_sources.snapshot_of(_oversized_reports()) is None

@@ -382,14 +382,20 @@ async def _read_set(
         # Review note (PR 797): the one ValueError expected here is read_file's size
         # cap. head_commit reads GitHub's commits API, which never answers non-JSON.
         except ValueError as exc:
-            return ManifestReport("invalid", commit, str(exc), path=path, tree=tree)
+            return ManifestReport(
+                "invalid", commit, _bounded_reason(str(exc)), path=path, tree=tree
+            )
     if raw is None:
         reason = str(missing) if missing else f"no {path} at {commit}"
-        return ManifestReport("missing", commit, reason, path=path, tree=tree)
+        return ManifestReport(
+            "missing", commit, _bounded_reason(reason), path=path, tree=tree
+        )
     try:
         manifest = parse_manifest(raw)
     except ManifestInvalid as exc:
-        return ManifestReport("invalid", commit, str(exc), path=path, tree=tree)
+        return ManifestReport(
+            "invalid", commit, _bounded_reason(str(exc)), path=path, tree=tree
+        )
     return ManifestReport(
         "found",
         commit,
@@ -407,7 +413,7 @@ async def manifest_at(
     try:
         commit = await github.head_commit(token, source.full_name, ref)
     except GithubFileMissing as exc:
-        return ManifestReport("missing", reason=str(exc), path=path)
+        return ManifestReport("missing", reason=_bounded_reason(str(exc)), path=path)
     return await _read_set(source, github, token, commit, path, None)
 
 
@@ -434,7 +440,11 @@ async def eval_sets(
     try:
         commit = await github.head_commit(token, source.full_name, ref)
     except GithubFileMissing as exc:
-        return [ManifestReport("missing", reason=str(exc), path=source.manifest_path)]
+        return [
+            ManifestReport(
+                "missing", reason=_bounded_reason(str(exc)), path=source.manifest_path
+            )
+        ]
     if canonical_manifest_path(source.manifest_path) != DEFAULT_MANIFEST_PATH:
         return [
             await _read_set(source, github, token, commit, source.manifest_path, None)
@@ -532,8 +542,8 @@ SNAPSHOT_REASON_LIMIT = 2_000
 SNAPSHOT_MAX_BYTES = 1_048_576
 
 
-def _stored_reason(reason: str | None) -> str | None:
-    """The reason as the stored snapshot keeps it, cut to the storage review's bound."""
+def _bounded_reason(reason: str | None) -> str | None:
+    """A read or stored reason, cut to the storage review's bound."""
     if reason is None or len(reason) <= SNAPSHOT_REASON_LIMIT:
         return reason
     return reason[: SNAPSHOT_REASON_LIMIT - 1] + "…"
@@ -546,7 +556,7 @@ def snapshot_of(reports: list[ManifestReport]) -> dict[str, Any] | None:
         {
             "path": report.path,
             "status": report.status,
-            "reason": _stored_reason(report.reason),
+            "reason": _bounded_reason(report.reason),
         }
         for report in reports
         if report.path is not None
@@ -555,7 +565,7 @@ def snapshot_of(reports: list[ManifestReport]) -> dict[str, Any] | None:
     payload = {
         "status": headline.report.status,
         "commit": reports[0].commit,
-        "reason": _stored_reason(headline.reason),
+        "reason": _bounded_reason(headline.reason),
         "sets": sets,
     }
     if len(json.dumps(payload, separators=(",", ":")).encode()) > SNAPSHOT_MAX_BYTES:
@@ -586,7 +596,7 @@ async def read_sets(
     try:
         token = await authorize_source(session, source, github)
     except SourceUnavailable as exc:
-        reports = [ManifestReport(exc.status, reason=str(exc))]
+        reports = [ManifestReport(exc.status, reason=_bounded_reason(str(exc)))]
     else:
         reports = await eval_sets(source, github, token, ref or source.default_branch)
     if ref is None:

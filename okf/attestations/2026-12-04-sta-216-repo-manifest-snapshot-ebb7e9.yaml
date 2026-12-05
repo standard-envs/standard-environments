@@ -208,3 +208,10 @@
   status: unknown
   method: "Dependency-only: named only because web/src/proxy.test.ts changed. Searched its body for proxy, repo-sources, webhook, AuthKit and matcher; none of the relay changes appear there. Not re-read otherwise."
   details: "proxy.test gained a repo-sources relay case; in-app docs are unaffected."
+- note: "okf/architectures/repo-sources.md"
+  by: "pi/sta-216-repo-manifest-snapshot"
+  at: "2026-12-05T01:03:01.111618Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Stored snapshot and events section against services/repo_sources.py after the report-memory review: _read_set bounds every invalid/missing reason with _bounded_reason as the report is created, so a huge validation reason never enters the report list; the aggregate snapshot budget is unchanged. The rest of the note was not re-read."
+  details: "Reasons are bounded while reading, not only when stored."
