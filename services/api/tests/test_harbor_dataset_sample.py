@@ -33,8 +33,6 @@ import json
 import os
 import shutil
 import tomllib
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -43,11 +41,6 @@ import pytest
 from harbor_dataset_test_support import (
     admin_principal,
     valid_storage,
-)
-from sqlalchemy.ext.asyncio import (
-    AsyncEngine,
-    AsyncSession,
-    async_sessionmaker,
 )
 
 from ge_api.services.harbor_dataset_curate import (
@@ -198,30 +191,6 @@ def curate_member(member: FrozenMember, out_root: Path) -> Path:
 
 # ---------------------------------------------------------------------------
 # Two databases
-
-
-def committed_session_scope(engine: AsyncEngine) -> SessionScope:
-    """`db.session.session_scope`'s contract, bound to one engine.
-
-    Commit on success, roll back on anything else. The rest of the suite runs
-    inside one outer transaction that is always rolled back, which is the right
-    isolation for asking what one publisher writes and the wrong one for asking
-    whether two databases agree -- a savepoint cannot be compared with another
-    database's committed rows.
-    """
-    factory = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
-
-    @asynccontextmanager
-    async def scope() -> AsyncIterator[AsyncSession]:
-        async with factory() as session:
-            try:
-                yield session
-                await session.commit()
-            except BaseException:
-                await session.rollback()
-                raise
-
-    return scope
 
 
 async def publish(root: Path, digest: str, scope: SessionScope) -> ImportReport:

@@ -195,28 +195,6 @@ async def _show(tools: BuilderTools, picks, **fields) -> str:
     return shown["list_id"]
 
 
-async def _replied(session, storage, chat, picks, **fields):
-    """A list shown in one turn, and the tools of the user's reply to it."""
-    list_id = await _show(await _turn(session, storage, chat), picks, **fields)
-    return await _turn(session, storage, chat), list_id
-
-
-async def _built(session, storage, chat, parents):
-    """A chat's benchmark, built from *parents*, and its member ids."""
-    tools, list_id = await _replied(session, storage, chat, parents)
-    built = await tools.call("build_benchmark", {"list_id": list_id})
-    forget_for_harness(session)
-    assert built["status"] == "built", built
-    members = list(
-        await session.scalars(
-            sa.select(CustomBenchmarkTask.task_id)
-            .where(CustomBenchmarkTask.benchmark_id == chat.built_benchmark_id)
-            .order_by(CustomBenchmarkTask.ordinal)
-        )
-    )
-    return list_id, members
-
-
 async def _renamed(session, benchmark_id, **changes) -> None:
     """Save the benchmark's fields as its page does, changing *changes*."""
     row = await session.get(CustomBenchmark, benchmark_id)

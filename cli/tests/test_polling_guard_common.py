@@ -50,7 +50,7 @@ def test_site_identity_count_and_order() -> None:
         ("catalog/mcp/server.py", True),
         ("web/src/app.tsx", True),
         ("infra/temporal/config.yaml", True),
-        ("infra/zero/test_bootstrap.sh", True),
+        ("infra/zero/test_sqlite_scratch.sh", True),
         ("mise.toml", True),
         ("Makefile", True),
         ("scripts/.env.local", True),

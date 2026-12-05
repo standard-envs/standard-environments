@@ -8,7 +8,6 @@ from typing import Any
 
 import pytest
 import sqlalchemy as sa
-from custom_benchmark_rounds_api_support import _benchmark, _group
 
 from ge_api.db.tables import (
     TrialMetricProjection,
@@ -25,12 +24,6 @@ from ge_api.services.trace_metrics import (
 )
 
 START = "2026-10-20T10:00:00+00:00"
-
-
-async def _family(session):
-    """One benchmark task and its launch group."""
-    benchmark, tasks = await _benchmark(session, 1)
-    return tasks[0], await _group(session, benchmark, tasks)
 
 
 async def _values(session, trial) -> dict[str, tuple[float, bool]]:

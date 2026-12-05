@@ -31,17 +31,6 @@ and turns red when a fresh plan still shows changes. The confirmed
 `GE_CONTROL_PLANE_APPLY_CONFIRM=create-ge-dev-pg`) is only for bringing up a new
 project before Deploy can reach it.
 
-Exercise the complete data path locally before any cloud operation:
-
-```sh
-mise run control-plane:db:test-transfer
-```
-
-The task creates and removes a disposable PostgreSQL 18 cluster with no TCP
-listener; its private Unix socket lives inside the mode-700 cluster directory.
-It verifies copy integrity, runtime least privilege, enforced source fencing,
-and complete snapshot rollback, including removal of archive-absent objects.
-
 ## Operator connection through automatic IAM authentication
 
 Application services use the in-process Cloud SQL connector; new developers

@@ -7,9 +7,7 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
-from custom_benchmark_leaderboard_support import _launch
-from custom_benchmark_rounds_api_support import OWNER, _benchmark, _trial
-from leaderboard_model_groups_support import _body, _group, _settings, _setup_row, _url
+from custom_benchmark_rounds_api_support import _trial
 
 from ge_api.db.tables import Trial
 from ge_api.services.evaluation_config import (
@@ -20,7 +18,6 @@ from ge_api.services.reasoning_effort_backfill import (
     logging_harnesses,
 )
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
-from ge_api.testing import as_user, build_setup, stored_setup
 
 SESSION = "agent/sessions/projects/-app/e85b428f-958b-4f06-8e9d-d535bfea8f92.jsonl"
 
@@ -64,25 +61,6 @@ async def _default(session, run, task, *, request=PROVIDER_DEFAULT, version="1.0
     trial.evaluation_config_digest = round_identity_digest(document)
     await session.flush()
     return trial
-
-
-async def _built(client, session, request):
-    """A benchmark whose trials sent *request* and whose model setup page is built."""
-    benchmark, tasks = await _benchmark(session, 2)
-    run = await _launch(session, benchmark, tasks, tasks)
-    for task in tasks:
-        await _default(session, run, task, request=request)
-    url = _url(benchmark)
-    group = _group(reasoning_effort=request)
-    saved = await client.put(
-        f"{url}/settings",
-        headers=as_user(OWNER),
-        json=_body(await _settings(client, url), [group]),
-    )
-    assert saved.status_code == 200, saved.text
-    setup = await _setup_row(session, benchmark)
-    await build_setup(session, setup)
-    return await stored_setup(session, setup)
 
 
 @pytest.mark.parametrize("harness", ["opencode", "pi", "antigravity-cli"])

@@ -474,11 +474,8 @@ A bare plugin declaration string may contain comma-separated names; literal
 list and tuple extensions are included, while sequence elements and `-p` arguments
 remain individual names. A runnable test declared as a plugin selects its literal
 consumers in the same test root. Zero changes run its npm lockfile install with lifecycle scripts disabled, type check
-and serial tests. The tests use a disposable migrated local `ge_test` database under
-the shared suite lock; the helper must come from the pushed checkout. The helper runs Zero's npm `test` script; `make coverage-zero` passes `--script test:coverage`, which runs the same suite on the same database under Node's coverage and writes lcov to the path in `ZERO_COVERAGE_LCOV` ([coverage map](coverage-map.md)). The check that the
-database URL is local, a `ge_test*` name and free of a query or fragment is
-`is_local_test_database` in `scripts/local_test_database.py`, which
-`scripts/time_board_rebuild.py` calls too with a narrower list of drivers. Motion changes install
+and serial tests. The tests run under the shared suite lock and reach no database; the helper must come from the pushed checkout. The helper runs Zero's npm `test` script; `make coverage-zero` passes `--script test:coverage`, which runs the same suite under Node's coverage and writes lcov to the path in `ZERO_COVERAGE_LCOV` ([coverage map](coverage-map.md)). The check that `scripts/time_board_rebuild.py`'s database URL is local, a `ge_test*` name and free of a query or fragment is
+`is_local_test_database` in `scripts/local_test_database.py`. Motion changes install
 web's packages (its imports resolve from web), then its own lockfile, then run its type check and tests;
 a change outside `motion/` runs motion's check when it touches a file motion's own tsc compiles.
 `NODE_PACKAGE_GRAPHS["motion/"]` in `scripts/run_touched_tests.py` names the tsconfig and the install, and

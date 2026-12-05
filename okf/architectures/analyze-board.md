@@ -2084,8 +2084,7 @@ drains the score queue (2026-11-19), so they carry planner statistics when its t
 passes run. It refuses any database URL that is not a local
 `ge_test*` one that names an async driver (`postgresql+asyncpg` or `postgresql+psycopg`, the
 two `create_async_engine` can open). `local_dsn` makes that check through
-`is_local_test_database` in `scripts/local_test_database.py`, the same function the Zero
-node gate (`scripts/run_zero_tests.py`) uses with its own scheme list, and
+`is_local_test_database` in `scripts/local_test_database.py`, and
 `cli/tests/test_local_test_database.py` and `cli/tests/test_time_board_rebuild.py` hold it.
 `scripts/time_group_statistics.py` times `group_statistics` and its parts, best and median of five,
 on the seeded fixtures of `services/api/tests/analyze_statistics_support.py`. With `--dump DIR` it

@@ -130,9 +130,6 @@ mise run control-plane:tf:plan
 mise exec -- terraform -chdir=infra/control-plane/dev show ge-dev.tfplan
 ```
 
-Before any cloud operation, run `mise run control-plane:db:test-transfer` to
-exercise the full path against disposable PostgreSQL 18 databases.
-
 The reviewed plan must create `ge-dev-pg`, separate runtime/migrator service
 accounts, and narrowly scoped Token Creator bindings for the declared operator
 on those two accounts. It must not reference `ge-litellm-poc-pg`, contain a

@@ -27,7 +27,6 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
-from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -36,9 +35,7 @@ from uuid import UUID
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import (
-    AsyncEngine,
     AsyncSession,
-    async_sessionmaker,
 )
 
 from ge_api.db.tables import (
@@ -74,7 +71,6 @@ from ge_api.services.harbor_dataset_import import (
 )
 from ge_api.services.harbor_dataset_publish import (
     PostgresDatasetPublisher,
-    SessionScope,
 )
 from ge_api.services.image_spec import directory_digest
 from ge_core.adapters.local_storage import LocalFileStorage
@@ -1081,26 +1077,3 @@ def private_manifest_digest(canonical_private_app_fixture: CanonicalFixture) -> 
 
 
 # -- the committed publication 116-C5 reads back after a restart -------------
-
-
-def committed_session_scope(engine: AsyncEngine) -> SessionScope:
-    """`db.session.session_scope`'s contract, bound to one engine.
-
-    Commit on success, roll back on anything else. `BaseException` rather than
-    `Exception` so a cancelled publication rolls back explicitly instead of
-    relying on `close()` to undo it as a side effect of releasing the
-    connection.
-    """
-    factory = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
-
-    @asynccontextmanager
-    async def scope() -> AsyncIterator[AsyncSession]:
-        async with factory() as session:
-            try:
-                yield session
-                await session.commit()
-            except BaseException:
-                await session.rollback()
-                raise
-
-    return scope

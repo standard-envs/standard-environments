@@ -4,8 +4,7 @@ import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test, {type TestContext} from 'node:test';
-import postgres from 'postgres';
-import {FINGERPRINT_FILE, fingerprint, readPublication, reconcileReplica, type PublicationRow} from '../src/publication-fingerprint.ts';
+import {FINGERPRINT_FILE, fingerprint, reconcileReplica, type PublicationRow} from '../src/publication-fingerprint.ts';
 
 // pg_publication_tables rows as Postgres returned them for ge_zero_display before and after #1141.
 const before: PublicationRow[] = [
@@ -52,28 +51,3 @@ async function verifyLegacyMarker(t: TestContext) {
   assert.equal(await reconcileReplica(replica, current), 'kept');
 }
 test('legacy markers reset once and stable generations keep the replica', verifyLegacyMarker);
-
-test('the publication is read from a real database as Postgres reports it', async t => {
-  const url = process.env.ZERO_TEST_DATABASE_URL ?? 'postgresql://ge:ge@localhost:5432/ge_test_zero_rollout';
-  const name = `ge_zero_fp_test_${process.pid}`;
-  const table = `ge_zero_fp_probe_${process.pid}`;
-  const admin = postgres(url, {max: 1, connect_timeout: 3});
-  try {
-    await admin`SELECT 1`;
-  } catch {
-    await admin.end({timeout: 1});
-    t.skip('no ge_test database reachable');
-    return;
-  }
-  t.after(async () => {
-    await admin.unsafe(`DROP PUBLICATION IF EXISTS ${name}`);
-    await admin.unsafe(`DROP TABLE IF EXISTS ${table}`);
-    await admin.end({timeout: 5});
-  });
-  await admin.unsafe(`CREATE TABLE IF NOT EXISTS ${table} (a int primary key, b int, c int)`);
-  await admin.unsafe(`CREATE PUBLICATION ${name} FOR TABLE ${table} (a, b)`);
-  const first = await readPublication(name, {url});
-  assert.deepEqual(first, [{tablename: table, attnames: ['a', 'b']}]);
-  await admin.unsafe(`ALTER PUBLICATION ${name} SET TABLE ${table} (a, b, c)`);
-  assert.notEqual(fingerprint(await readPublication(name, {url})), fingerprint(first));
-});

@@ -3,45 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import asynccontextmanager
 from uuid import uuid4
 
 import pytest
-import sqlalchemy as sa
 
 from ge_api.services.worker_wakes import LIVE_CHANNEL
-
-
-@asynccontextmanager
-async def _heard(engine):
-    """Collect committed live subjects until the listening connection closes."""
-    async with engine.connect() as connection:
-        raw = (await connection.get_raw_connection()).driver_connection
-        queue = asyncio.Queue()
-
-        def receive(_connection, _pid, _channel, payload):
-            """Keep each delivered subject."""
-            queue.put_nowait(payload)
-
-        await raw.add_listener(LIVE_CHANNEL, receive)
-        yield queue
-
-
-async def _sent_messages(session, heard):
-    """Commit the writes and collect notifications through a trailing marker."""
-    marker = str(uuid4())
-    await session.flush()
-    await session.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, marker)))
-    await session.commit()
-    messages = []
-    while (subject := await asyncio.wait_for(heard.get(), 5)) != marker:
-        messages.append(subject)
-    return [message for message in messages if message.startswith("studio-in-use:")]
-
-
-async def _sent(session, heard):
-    """Return the distinct Studio subjects delivered before the marker."""
-    return set(await _sent_messages(session, heard))
 
 
 async def test_wait_subscribes_before_read_and_ignores_other_endpoints(monkeypatch):

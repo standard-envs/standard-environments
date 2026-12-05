@@ -10,7 +10,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import HarnessReleaseRow
 from ge_api.services.user_cli_models import (
-    read_listing,
     request_sign_in_listings,
 )
 from ge_core.models.credential import CredentialKind, CredentialProvider
@@ -44,16 +43,6 @@ async def _release(
         )
     )
     await session.flush()
-
-
-async def _asks(
-    session: AsyncSession, user_id: str, harness: str
-) -> list[tuple[str, list[str], str]]:
-    """Each listing request queued for this user's `harness`: its group, the sign-ins
-    it was asked through, and the version it lists."""
-    row = await read_listing(session, user_id=user_id, harness=harness)
-    requested = [] if row is None else row.requested
-    return [(r["kind"], r["asked"], r["version"]) for r in requested]
 
 
 async def _refresh(session: AsyncSession, credential) -> None:

@@ -18,7 +18,6 @@ from ge_api.db.background import drain_beside
 from ge_api.db.session import set_dispatcher_waker
 from ge_api.db.tables import JobSubmission
 from ge_core.ports.runner import RunStatus
-from ge_worker.activities import JobActivities
 
 DEPLOYMENT = "look-test"
 CONTROL_QUEUE = "ge-control-test"
@@ -122,13 +121,6 @@ class _Client:
             raise RPCError("unavailable", RPCStatusCode.UNAVAILABLE, b"")
         if (callback := self.during.pop(workflow_id, None)) is not None:
             await callback()
-
-
-def _activities(sessions: async_sessionmaker, client: _Client) -> JobActivities:
-    """`JobActivities` over *sessions* and the fake *client*."""
-    service = SimpleNamespace(sessionmaker=sessions, deployment=DEPLOYMENT)
-    temporal = SimpleNamespace(control_task_queue=CONTROL_QUEUE)
-    return JobActivities(service, client, temporal, host_queue=None)  # type: ignore[arg-type]
 
 
 @asynccontextmanager

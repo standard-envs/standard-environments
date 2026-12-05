@@ -2,7 +2,6 @@
 every kind of reader and every way a run is shared, hidden or graded."""
 
 from datetime import UTC, datetime
-from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -10,28 +9,15 @@ from custom_benchmark_rounds_api_support import (
     ADMIN,
     OWNER,
     STRANGER,
-    _benchmark,
-    _digest,
-    _group,
-    _slot_revision,
-    _trial,
 )
-from shared_job_walk_up_support import _lineage
 from skill2env_support import add_generation, stamp_historical_unapproved_tasks
 from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import (
-    DraftRevision,
-    DraftRevisionRun,
     JobSubmission,
-    RunGroup,
-    RunGroupJob,
-    RunGroupTaskRevision,
     Skill2EnvTaskOrigin,
     Task,
-    TaskDraft,
 )
-from ge_api.db.tables.task_run_returns import TaskRunReturn
 from ge_api.services.benchmark_access import shared_job
 from ge_api.services.run_visibility import (
     job_visible_to,
@@ -151,140 +137,6 @@ async def _origin(session, *tasks: Task, approved: bool) -> None:
             security_approved_at=datetime.now(UTC) if approved else None,
         )
         for task in tasks
-    )
-    await session.flush()
-
-
-async def _ran_a_draft(session, job: JobSubmission, task: Task) -> None:
-    """Bind *job* to a draft revision of *task*, as a draft-slot launch does."""
-    draft_id, revision_id = uuid4(), uuid4()
-    harbor = _digest(f"draft-{revision_id}")
-    session.add(
-        TaskDraft(
-            draft_id=draft_id,
-            contributor_id=OWNER,
-            org=task.org,
-            name=task.name,
-            base_task_id=task.task_id,
-            current_revision_id=revision_id,
-        )
-    )
-    await session.flush()
-    session.add(
-        DraftRevision(
-            revision_id=revision_id,
-            draft_id=draft_id,
-            parent_revision_id=None,
-            sequence=1,
-            manifest_digest=_digest(f"draft-archive-{revision_id}"),
-            harbor_digest=harbor,
-            created_by=OWNER,
-        )
-    )
-    await session.flush()
-    session.add(
-        DraftRevisionRun(job_id=job.job_id, revision_id=revision_id, digest=harbor)
-    )
-    await session.flush()
-
-
-async def _corpus(session, *, include_unapproved_skill2env_cases: bool = True):
-    """Shared run corpus for every audience rule and the extra run groups.
-    It includes approved and unapproved Skill2Env origins and group-held runs."""
-    jobs, benchmark, successor = await _lineage(session)
-    shared = await session.scalar(
-        sa.select(RunGroup)
-        .join(RunGroupJob, RunGroupJob.group_id == RunGroup.group_id)
-        .where(RunGroupJob.job_id == jobs["launched"].job_id)
-    )
-    old = await session.get(Task, jobs["launched"].task_id)
-    _, tasks = await _benchmark(session, 7)
-    public, listed, unlisted, generated, approved, fork, gate = tasks
-    for task in (public, generated, approved, gate):
-        task.visibility = TaskVisibility.BENCHMARK
-    listed.visibility = TaskVisibility.LISTED
-    listed.state = unlisted.state = ReviewState.ACCEPTED
-    fork.visibility = unlisted.visibility = TaskVisibility.PRIVATE
-    await session.flush()
-    session.add(
-        TaskRunReturn(
-            fork_task_id=fork.task_id,
-            parent_task_id=public.task_id,
-            fork_digest=fork.digest,
-            parent_org=public.org,
-            parent_name=public.name,
-            parent_version=public.version,
-        )
-    )
-    await _origin(session, approved, approved=True)
-    if include_unapproved_skill2env_cases:
-        await _origin(session, generated, gate, approved=False)
-
-    async def run(name: str, task: Task, group=shared, **kwargs) -> JobSubmission:
-        """One run of *task* outside any group unless *group* holds it."""
-        kwargs.setdefault("member", group is not shared)
-        jobs[name], _ = await _trial(session, group, task, **kwargs)
-        return jobs[name]
-
-    await run("visitor graded", public)
-    await run("visitor ungraded", public, reward=None)
-    await run("visitor failed", public, failed=True)
-    (await run("purged", public)).purged_at = datetime.now(UTC)
-    (await run("owner-only evidence", public)).harbor_job_config = {"owner_only": True}
-    (await run("owner-only skill", public)).harbor_job_config = {
-        "skill_overlay": {"owner_only": True}
-    }
-    await _ran_a_draft(session, await run("draft", public), public)
-    await run("listed accepted", listed)
-    await run("accepted, not listed", unlisted)
-    await run("generated", generated)
-    await run("approved generated", approved)
-    await run("returned fork", fork)
-    await run("returned fork ungraded", fork, reward=None)
-    # No source trial names the version, so whether the step keeps the task is unknown.
-    await run("retry of legacy parent", successor, retry_of=jobs["legacy parent"])
-    (
-        await run(
-            "private under changed version",
-            successor,
-            retry_of=jobs["under changed version"],
-        )
-    ).harbor_job_config = {"owner_only": True}
-    reader = await _group(session, benchmark, [old], submitted_by=READER)
-    await run("reader's group run", old, group=reader, submitted_by=READER)
-    await run("grantee's own", old, submitted_by=STRANGER)
-    (
-        await run("grantee's own private", old, submitted_by=STRANGER)
-    ).harbor_job_config = {"owner_only": True}
-    (await run("private in shared run", old, member=True)).harbor_job_config = {
-        "owner_only": True
-    }
-    unapproved = await _group(session, benchmark, [old, gate])
-    await run("unapproved group run", old, group=unapproved, submitted_by=ADMIN)
-    # A group launch records owner-only when any child is private, so a sibling isn't.
-    private = await _group(session, benchmark, [old])
-    private.owner_only = True
-    (await run("private group's private run", old, group=private)).harbor_job_config = {
-        "owner_only": True
-    }
-    await run("owner-only group run", old, group=private)
-    await _draft_slot_run(session, run, await _group(session, benchmark, [old]), old)
-    await session.flush()
-    return jobs, benchmark, successor
-
-
-async def _draft_slot_run(session, run, group: RunGroup, task: Task) -> None:
-    """A run of *group*'s draft slot for *task*, bound to the revision as a group
-    launch binds each child job of that slot."""
-    digest = await _slot_revision(session, group, task)
-    revision_id = await session.scalar(
-        sa.select(RunGroupTaskRevision.revision_id).where(
-            RunGroupTaskRevision.group_id == group.group_id
-        )
-    )
-    job = await run("draft slot run", task, group=group, digest=digest)
-    session.add(
-        DraftRevisionRun(job_id=job.job_id, revision_id=revision_id, digest=digest)
     )
     await session.flush()
 

@@ -17,7 +17,6 @@ from contextlib import asynccontextmanager
 import pytest
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
-from ge_api.db.tables import Dataset
 from ge_api.services.images import (
     ResolvedImage,
     parse_reference,
@@ -156,16 +155,3 @@ async def rejects(session, *, match: str | None = None):
         return
     await savepoint.rollback()
     raise AssertionError("expected the database to reject this write")
-
-
-async def _corpus(session, name: str = "apex-agents/apex-agents") -> Dataset:
-    dataset = Dataset(
-        name=name,
-        org=name.partition("/")[0],
-        version="1.0.0",
-        content_hash="sha256:" + "a" * 64,
-        task_count=480,
-    )
-    session.add(dataset)
-    await session.flush()
-    return dataset
