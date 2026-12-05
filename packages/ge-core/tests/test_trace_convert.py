@@ -253,6 +253,8 @@ async def test_claude_code_converts_lead_and_subagent_separately_and_masks(
     assert child.depth == 1
     assert lead.event_count == 2
     assert child.event_count == 2
+    assert lead.started_at is not None and lead.ended_at is not None
+    assert lead.ended_at > lead.started_at
     assert lead.atif_digest is not None
     assert child.atif_digest is not None
     # D4: neither masked native nor masked ATIF may retain raw secret bytes.
@@ -1047,3 +1049,111 @@ async def test_agent_id_is_scrubbed_and_atif_skip_reason_is_logged(
     assert result.lanes[0].agent_id is not None
     assert RAW_SECRET not in result.lanes[0].agent_id
     assert any("skipped ATIF: KeyError" in rec.message for rec in caplog.records)
+
+
+async def test_open_regular_file_rejects_fifo_and_directory_sandbox_outputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Trusted parent rejects non-regular sandbox outputs such as FIFOs and dirs."""
+    from ge_core import trace_convert
+
+    fifo = tmp_path / "out.fifo"
+    os.mkfifo(fifo)
+    directory = tmp_path / "out.dir"
+    directory.mkdir()
+    regular = tmp_path / "out.bin"
+    regular.write_bytes(b"ok")
+
+    with (
+        pytest.raises(ValueError, match="not a regular file"),
+        trace_convert._open_regular_file(tmp_path, "out.fifo", max_bytes=1024),
+    ):
+        pass
+    with (
+        pytest.raises((IsADirectoryError, ValueError)),
+        trace_convert._open_regular_file(tmp_path, "out.dir", max_bytes=1024),
+    ):
+        pass
+    with trace_convert._open_regular_file(tmp_path, "out.bin", max_bytes=1024) as f:
+        assert f.read() == b"ok"
+
+    cas = _MemoryCas()
+    manifest_digest = _upload_manifest(
+        cas,
+        {"trial/trajectory.json": json.dumps(_fake_harbor_trajectory("ok")).encode()},
+    )
+    named = _MemoryNamedStore()
+
+    async def fifo_sandbox(
+        argv: list[str],
+        *,
+        home: Path,
+        env: dict[str, str],
+        launcher: Any,
+        egress: bool,
+        timeout: float | None = None,
+    ) -> int:
+        """Plant a FIFO at the sandbox lane output leaf instead of a regular file."""
+        del home, env, launcher, egress, timeout
+        work_dir = Path(argv[argv.index("--sandbox-convert") + 1])
+        out_dir = work_dir / "out" / "0"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        os.mkfifo(out_dir / "native.bin")
+        (work_dir / "summary.json").write_text(
+            json.dumps({"lanes": [{"index": 0, "has_atif": False, "event_count": 0}]})
+        )
+        return 0
+
+    monkeypatch.setattr("ge_core.trace_convert._run_sandboxed", fifo_sandbox)
+    order = TraceConvertOrder(
+        group_id=GROUP_ID,
+        source="harbor",
+        upload_manifest_digest=manifest_digest,
+        cas_bucket="test-bucket",
+        cas_project="test-project",
+    )
+    result = await run_conversion(
+        order,
+        storage=cast(ObjectStorage, cas),
+        named=named,
+        work=tmp_path / "run",
+        launcher=Path("/bin/true"),
+    )
+    assert result.ok is False
+    assert result.error is not None
+    assert "not a regular file" in result.error
+
+
+def test_atif_summary_returns_distinct_started_and_ended_timestamps() -> None:
+    """`_atif_summary` reports min and max timestamps on a multi-step lane."""
+    from ge_core import trace_convert
+
+    trajectory = {
+        "schema_version": "ATIF-v1.5",
+        "session_id": "sess-span",
+        "steps": [
+            {
+                "step_id": 1,
+                "source": "user",
+                "message": "start",
+                "timestamp": "2026-12-04T12:00:00Z",
+            },
+            {
+                "step_id": 2,
+                "source": "agent",
+                "message": "work",
+                "timestamp": "2026-12-04T12:05:00Z",
+            },
+            {
+                "step_id": 3,
+                "source": "agent",
+                "message": "finish",
+                "timestamp": "2026-12-04T12:12:30Z",
+            },
+        ],
+    }
+    count, started, ended = trace_convert._atif_summary(trajectory)
+    assert count == 3
+    assert started == "2026-12-04T12:00:00+00:00"
+    assert ended == "2026-12-04T12:12:30+00:00"
+    assert ended != started
