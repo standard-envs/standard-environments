@@ -144,8 +144,28 @@ def _sa_target_obj_patched(
     return False
 
 
+def _is_import_module_sa_call(node: ast.AST) -> bool:
+    """True when `node` calls `import_module` for `sqlalchemy` or dynamic name."""
+    if not isinstance(node, ast.Call):
+        return False
+    fn = node.func
+    if not (
+        (isinstance(fn, ast.Name) and fn.id == "import_module")
+        or (isinstance(fn, ast.Attribute) and fn.attr == "import_module")
+    ):
+        return False
+    if (
+        node.args
+        and isinstance(node.args[0], ast.Constant)
+        and isinstance(node.args[0].value, str)
+    ):
+        mod = node.args[0].value
+        return mod == "sqlalchemy" or mod.startswith("sqlalchemy.")
+    return True
+
+
 def _sa_dict_expr(node: ast.AST, sa_mod_roots: set[str]) -> bool:
-    """True for `<sa>.__dict__`, `vars(<sa>)`, or `sys.modules[...]`."""
+    """True for `<sa>.__dict__`, `vars(<sa>)`, `globals()`, `vars()`, `sys.modules`."""
     if _is_sys_modules_access(node):
         return True
     if (
@@ -154,13 +174,16 @@ def _sa_dict_expr(node: ast.AST, sa_mod_roots: set[str]) -> bool:
         and attr_root_name(node) in sa_mod_roots
     ):
         return True
-    return (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "vars"
-        and bool(node.args)
-        and _sa_target_obj_patched(node.args[0], sa_mod_roots)
-    )
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+        if node.func.id in {"globals", "vars"} and not node.args and not node.keywords:
+            return True
+        if (
+            node.func.id == "vars"
+            and bool(node.args)
+            and _sa_target_obj_patched(node.args[0], sa_mod_roots)
+        ):
+            return True
+    return False
 
 
 def setattr_sa_root(node: ast.AST) -> str | None:
@@ -216,6 +239,8 @@ def _sa_attr_chain_patched(
         if cur.id in sa_text_roots:
             return True
         return cur.id in sa_mod_roots and any(seg in _SA_PATCH_ATTRS for seg in segs)
+    if isinstance(cur, ast.Call):
+        return any(seg in _SA_PATCH_ATTRS for seg in segs)
     return False
 
 
@@ -283,8 +308,11 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
         if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
             val = node.value
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            if isinstance(val, ast.Name) or (
-                isinstance(val, ast.Attribute) and val.attr in _SA_PATCH_ATTRS
+            if (
+                isinstance(val, ast.Name)
+                or (isinstance(val, ast.Attribute) and val.attr in _SA_PATCH_ATTRS)
+                or _is_sys_modules_access(val)
+                or _is_import_module_sa_call(val)
             ):
                 alias_binds.append((val, targets))
             for tgt in targets:
@@ -299,8 +327,11 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
                 write_targets.append(node.target)
         elif isinstance(node, ast.NamedExpr):
             val = node.value
-            if isinstance(val, ast.Name) or (
-                isinstance(val, ast.Attribute) and val.attr in _SA_PATCH_ATTRS
+            if (
+                isinstance(val, ast.Name)
+                or (isinstance(val, ast.Attribute) and val.attr in _SA_PATCH_ATTRS)
+                or _is_sys_modules_access(val)
+                or _is_import_module_sa_call(val)
             ):
                 alias_binds.append((val, [node.target]))
         elif isinstance(node, ast.Call):
@@ -316,7 +347,7 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
                     or (
                         isinstance(fn.value, ast.Call)
                         and isinstance(fn.value.func, ast.Name)
-                        and fn.value.func.id == "vars"
+                        and fn.value.func.id in {"globals", "vars"}
                     )
                 )
             ):
@@ -328,7 +359,9 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
         changed = False
         for val, targets in alias_binds:
             src_root = (
-                val.id
+                "sqlalchemy"
+                if (_is_sys_modules_access(val) or _is_import_module_sa_call(val))
+                else val.id
                 if isinstance(val, ast.Name)
                 else attr_root_name(val)
                 if isinstance(val, ast.Attribute) and val.attr in _SA_PATCH_ATTRS

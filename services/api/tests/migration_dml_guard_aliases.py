@@ -11,6 +11,7 @@ from migration_dml_guard_sa import (
     SA_TEXT_PREFIX,
     attr_root_name,
     clear_sa_aliases,
+    drop_sa_attr_and_star,
     drop_sa_target_attr,
     import_aliases,
     imported_local_names,
@@ -404,6 +405,8 @@ def _escaped_load_roots(expr: ast.AST) -> Iterable[str]:
         elif isinstance(cur, ast.Call):
             if not isinstance(cur.func, ast.Attribute):
                 stack.append(cur.func)
+            elif (dict_tgt := _obj_dict_target(cur.func.value)) is not None:
+                stack.append(dict_tgt)
             stack.extend(cur.args)
             stack.extend(kw.value for kw in cur.keywords)
         else:
@@ -441,15 +444,20 @@ def invalidate_fresh_loads(
 def copy_global_aliases(
     fn_aliases: dict[str, str], mod_aliases: dict[str, str], global_names: Iterable[str]
 ) -> None:
-    """Restore module-level sink and attribute aliases for `global` declarations."""
+    """Restore module-level sink, attr, and SA aliases for `global` declarations."""
     for gname in global_names:
-        fn_aliases.pop(gname, None)
-        fn_aliases.pop(f"{KEY_ALIAS_PREFIX}{gname}", None)
-        fn_aliases.pop(f"{FRESH_PREFIX}{gname}", None)
-        clear_attr_prefix(fn_aliases, gname)
-        for direct in (gname, f"{KEY_ALIAS_PREFIX}{gname}", f"{FRESH_PREFIX}{gname}"):
+        sa_keys = (f"{SA_MOD_PREFIX}{gname}", f"{SA_TEXT_PREFIX}{gname}")
+        direct_keys = (
+            gname,
+            f"{KEY_ALIAS_PREFIX}{gname}",
+            f"{FRESH_PREFIX}{gname}",
+            *sa_keys,
+        )
+        for direct in direct_keys:
+            fn_aliases.pop(direct, None)
             if direct in mod_aliases:
                 fn_aliases[direct] = mod_aliases[direct]
+        clear_attr_prefix(fn_aliases, gname)
         prefixes = _attr_prefixes(gname)
         for key, val in mod_aliases.items():
             if key.startswith(prefixes):
@@ -524,6 +532,8 @@ def _stmt_mutated_pair(stmt: ast.stmt) -> tuple[frozenset[str], frozenset[str]]:
             no_calls.add(cur.rest)
         elif (mut_target := mutating_call_target(cur)) is not None:
             calls_only.add(mut_target)
+        if isinstance(cur, (ast.Name, ast.Constant, ast.expr_context)):
+            continue
         stack.extend(ast.iter_child_nodes(cur))
     pair = (frozenset(no_calls), frozenset(calls_only))
     _MUTATED_CACHE[stmt] = pair
@@ -580,21 +590,100 @@ def decl_names(
     }
 
 
+def child_stmt_blocks(stmt: ast.stmt) -> Iterator[list[ast.stmt]]:
+    """Yield every nested statement list owned by any compound statement."""
+    for _, field_val in ast.iter_fields(stmt):
+        if isinstance(field_val, list):
+            if field_val and all(isinstance(item, ast.stmt) for item in field_val):
+                yield field_val
+            for item in field_val:
+                if isinstance(item, ast.AST) and not isinstance(item, ast.stmt):
+                    for _, nested in ast.iter_fields(item):
+                        if (
+                            isinstance(nested, list)
+                            and nested
+                            and all(isinstance(x, ast.stmt) for x in nested)
+                        ):
+                            yield nested
+
+
+def iter_def_scopes(
+    stmts: Sequence[ast.stmt], *, include_classes: bool = False
+) -> Iterator[ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef]:
+    """Yield function (and optionally class) definitions by walking statement blocks."""
+    stack: list[ast.stmt] = list(reversed(stmts))
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            yield cur
+            stack.extend(reversed(cur.body))
+        elif isinstance(cur, ast.ClassDef):
+            if include_classes:
+                yield cur
+            stack.extend(reversed(cur.body))
+        else:
+            for block in reversed(list(child_stmt_blocks(cur))):
+                stack.extend(reversed(block))
+
+
 def assigned_global_names(
     tree: ast.AST, enabled: bool, *, include_calls: bool = True
 ) -> set[str]:
     """Return `global`-declared names mutated in their declaring function or class."""
-    if not enabled:
+    if not enabled or not isinstance(tree, ast.Module):
         return set()
     assigned: set[str] = set()
-    for scope in ast.walk(tree):
-        if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            scope_globals = decl_names(scope, ast.Global, enabled=True)
-            if scope_globals:
-                assigned |= scope_globals & mutated_names(
-                    scope.body, include_calls=include_calls
-                )
+    for scope in iter_def_scopes(tree.body, include_classes=True):
+        scope_globals = decl_names(scope, ast.Global, enabled=True)
+        if scope_globals:
+            assigned |= scope_globals & mutated_names(
+                scope.body, include_calls=include_calls
+            )
     return assigned
+
+
+def mutated_container_globals(tree: ast.AST) -> set[str]:
+    """Return non-local names mutated via container methods or subscript writes."""
+    if not isinstance(tree, ast.Module):
+        return set()
+    mutated: set[str] = set()
+    for scope in iter_def_scopes(tree.body, include_classes=True):
+        args = (
+            arg_names(scope.args)
+            if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef))
+            else set()
+        )
+        local = (args | mutated_names(scope.body, include_calls=False)) - decl_names(
+            scope, ast.Global, enabled=True
+        )
+        stmt_stack: list[ast.stmt] = list(scope.body)
+        while stmt_stack:
+            sub = stmt_stack.pop()
+            if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            for block in child_stmt_blocks(sub):
+                stmt_stack.extend(block)
+            for node in stmt_nodes(sub):
+                if (
+                    mut_target := mutating_call_target(node)
+                ) is not None and mut_target not in local:
+                    mutated.add(mut_target)
+                elif isinstance(node, (ast.Assign, ast.Delete)):
+                    for tgt in node.targets:
+                        if (
+                            isinstance(tgt, ast.Subscript)
+                            and (root := subscript_root_name(tgt)) is not None
+                            and root not in local
+                        ):
+                            mutated.add(root)
+                elif (
+                    isinstance(node, (ast.AnnAssign, ast.AugAssign))
+                    and isinstance(node.target, ast.Subscript)
+                    and (root := subscript_root_name(node.target)) is not None
+                    and root not in local
+                ):
+                    mutated.add(root)
+    return mutated
 
 
 def _obj_dict_target(node: ast.AST) -> ast.expr | None:
@@ -743,6 +832,33 @@ def scope_introspect_shadows(
     return frozenset(bound & INTROSPECT_CALLS)
 
 
+def guaranteed_try_imports(stmt: ast.Try) -> dict[str, str]:
+    """Return unconditional `sqlalchemy` imports from `try` whose handlers all raise."""
+    if (
+        not stmt.handlers
+        or stmt.orelse
+        or not all(h.body and isinstance(h.body[-1], ast.Raise) for h in stmt.handlers)
+    ):
+        return {}
+    imported: dict[str, str] = {}
+    for sub in stmt.body:
+        if isinstance(sub, (ast.Import, ast.ImportFrom)):
+            for name in imported_local_names(sub):
+                clear_sa_aliases(imported, (name,))
+            imported.update(import_aliases(sub))
+        else:
+            clear_sa_aliases(imported, mutated_names([sub], include_calls=False))
+            drop_sa_attr_and_star([sub], imported)
+    fin_mutated = mutated_names(stmt.finalbody, include_calls=False)
+    clear_sa_aliases(imported, fin_mutated)
+    drop_sa_attr_and_star(stmt.finalbody, imported)
+    return {
+        k: v
+        for k, v in imported.items()
+        if k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX))
+    }
+
+
 def stmt_nodes_scoped(
     node: ast.AST,
 ) -> Iterator[tuple[ast.AST, frozenset[str], tuple[_LamScope, ...]]]:
@@ -753,6 +869,8 @@ def stmt_nodes_scoped(
     while stack:
         current, shadows, lam_scopes = stack.pop()
         yield current, shadows, lam_scopes
+        if isinstance(current, (ast.Name, ast.Constant, ast.expr_context)):
+            continue
         if isinstance(current, ast.Lambda):
             for d in [*current.args.defaults, *current.args.kw_defaults]:
                 if d is not None:

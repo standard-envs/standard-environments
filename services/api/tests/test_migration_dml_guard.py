@@ -1235,6 +1235,107 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         "from alembic import op\ndef upgrade():\n"
         '    l = []\n    l += [op.execute]\n    l[0]("DELETE FROM t")\n',
     ),
+    (
+        "chained_fresh_assign_alias",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "def upgrade():\n    one = two = SimpleNamespace()\n"
+        '    one.run = op.execute\n    two.run("DELETE FROM t")\n',
+    ),
+    (
+        "fresh_dict_update_escape",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "def upgrade():\n    one = SimpleNamespace()\n    c = make()\n"
+        "    one.__dict__.update(child=c)\n    c.run = op.execute\n"
+        '    one.child.run("DELETE FROM t")\n',
+    ),
+    (
+        "fresh_vars_update_escape",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "def upgrade():\n    one = SimpleNamespace()\n    c = make()\n"
+        "    vars(one).update(child=c)\n    c.run = op.execute\n"
+        '    one.child.run("DELETE FROM t")\n',
+    ),
+    (
+        "dict_ior_sink_keep",
+        "from alembic import op\ndef upgrade():\n"
+        '    runners = {"a": op.execute}\n    runners |= {"b": print}\n'
+        '    for fn in runners.values():\n        fn("DELETE FROM t")\n',
+    ),
+    (
+        "dict_ior_sink_add",
+        "from alembic import op\ndef upgrade():\n"
+        '    d = {}\n    d |= {"a": op.execute}\n    d["a"]("DELETE FROM t")\n',
+    ),
+    (
+        "list_imul_sink",
+        "from alembic import op\ndef upgrade():\n"
+        '    l = [op.execute]\n    l *= 2\n    l[0]("DELETE FROM t")\n',
+    ),
+    (
+        "sa_sys_modules_alias_patch",
+        "import sys\nimport sqlalchemy as sa\nfrom alembic import op\n"
+        'm = sys.modules["sqlalchemy"]\nm.text = fake\n'
+        'def upgrade():\n    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "sa_import_module_patch",
+        "import importlib\nimport sqlalchemy as sa\nfrom alembic import op\n"
+        'm = importlib.import_module("sqlalchemy")\nm.text = fake\n'
+        'def upgrade():\n    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "sa_getattr_call_patch",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        'getattr(sa, "sql").text = fake\n'
+        'def upgrade():\n    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "param_attr_sink_helper",
+        "from alembic import op\n"
+        "def setup(o):\n    o.run = op.execute\n"
+        "def upgrade():\n    o = make()\n    setup(o)\n"
+        '    o.run("DELETE FROM t")\n',
+    ),
+    (
+        "self_attr_sink_method",
+        "from alembic import op\n"
+        "class M:\n    def setup(self):\n        self.run = op.execute\n"
+        '    def go(self):\n        self.run("DELETE FROM t")\n',
+    ),
+    (
+        "module_dict_update_no_global",
+        "from alembic import op\n"
+        'QUERIES = {"SELECT 1": 1}\n'
+        'def setup():\n    QUERIES.update({"DELETE FROM t": 1})\n'
+        "def upgrade():\n    setup()\n"
+        "    for q in QUERIES:\n        op.execute(q)\n",
+    ),
+    (
+        "sa_globals_subscript_patch",
+        "from alembic import op\nfrom sqlalchemy import text\n"
+        'globals()["text"] = fake\n'
+        'def upgrade():\n    op.execute(text("SELECT 1"))\n',
+    ),
+    (
+        "sa_vars_noarg_subscript_patch",
+        "from alembic import op\nfrom sqlalchemy import text\n"
+        'vars()["text"] = fake\n'
+        'def upgrade():\n    op.execute(text("SELECT 1"))\n',
+    ),
+    (
+        "sa_globals_update_patch",
+        "from alembic import op\nfrom sqlalchemy import text\n"
+        "def upgrade():\n    globals().update(text=fake)\n"
+        '    op.execute(text("SELECT 1"))\n',
+    ),
+    (
+        "nested_global_text_shadow",
+        "from alembic import op\ntext = fake\n"
+        "def upgrade():\n    from sqlalchemy import text\n"
+        "    def inner():\n        global text\n"
+        '        op.execute(text("SELECT 1"))\n'
+        "    inner()\n",
+    ),
 ]
 
 
