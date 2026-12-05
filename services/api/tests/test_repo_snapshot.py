@@ -378,6 +378,11 @@ async def test_a_read_with_an_oversized_snapshot_stores_nothing(monkeypatch) -> 
     session.flush.assert_not_awaited()
 
 
+def test_an_absent_snapshot_is_sql_null_not_json_null() -> None:
+    """`read_sets` compares SQL NULL; a JSON null would never match it."""
+    assert RepoSource.__table__.c.snapshot.type.none_as_null is True
+
+
 def test_a_source_listing_does_not_select_the_snapshot_blob() -> None:
     """The unpaginated list omits the deferred JSONB until a refresh asks for it."""
     sql = str(sa.select(RepoSource).compile(dialect=postgresql.dialect()))

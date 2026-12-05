@@ -84,7 +84,7 @@ class RepoSource(Base):
     )
     #: The default branch's eval sets, written by its next read; None until then.
     snapshot: Mapped[dict[str, Any] | None] = mapped_column(
-        JSONB, nullable=True, deferred=True
+        JSONB(none_as_null=True), nullable=True, deferred=True
     )
     #: The time an event made the snapshot stale; a read clears it only if unchanged.
     snapshot_stale_at: Mapped[datetime | None] = mapped_column(
