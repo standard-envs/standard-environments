@@ -26,50 +26,60 @@ from ge_api.services.se_key_access import (
     FIRST_BACKOFF_SECONDS,
     SYNC_RECONCILE_SUBJECT,
     SYNC_SUBJECT,
+    drain_asks_by_subject,
 )
 from ge_api.services.worker_wakes import wait_for_change, worker_wakes
 from ge_core.scrubber import scrub
+from ge_worker.call_record_config import bucket_name_for_subscription
 
 logger = logging.getLogger(__name__)
-
-
-def bucket_name_for_subscription(
-    subscription: str | None, explicit_bucket: str | None = None
-) -> str | None:
-    """The bucket and its subscription share the gateway Terraform project."""
-    if explicit_bucket:
-        return explicit_bucket
-    parts = (subscription or "").split("/")
-    if len(parts) != 4 or parts[0] != "projects" or parts[2] != "subscriptions":
-        return None
-    return f"{parts[1]}-gateway-calls" if parts[1] and parts[3] else None
 
 
 def delete_owner_objects(
     bucket: Any, user_id: str, cutoff: datetime | None
 ) -> Iterator[str]:
-    """Delete owned objects created by the cutoff, yielding each removed name."""
+    """Delete owned objects, yielding each removed name; with a cutoff, one missing its
+    owner metadata, creation time or generation fails the pass after the rest go."""
     owner_path = re.sub(r"[^A-Za-z0-9._-]", "_", user_id)
+    # Review (#3191), shown invalid: storage sets each object's time and generation and
+    # the gateway sets its owner, so this list holds only objects another writer added,
+    # and no measured cost backs a memory fix (Evidence rule 4).
+    refused = 0
+    first_refused: str | None = None
     for blob in bucket.list_blobs(prefix=f"users/{owner_path}/"):
         owner = (blob.metadata or {}).get("user_id")
         if not owner:
-            raise ValueError(f"object {blob.name} has no owner metadata")
+            # Skipping it would settle a request with an object left under the owner's
+            # prefix, and deleting it could remove a colliding owner's record.
+            refused += 1
+            first_refused = first_refused or f"object {blob.name} has no owner metadata"
+            continue
         if owner != user_id:
             continue
         if cutoff is not None:
             if blob.time_created is None:
-                raise ValueError(f"object {blob.name} has no creation time")
+                refused += 1
+                first_refused = (
+                    first_refused or f"object {blob.name} has no creation time"
+                )
+                continue
             if blob.time_created > cutoff:
                 continue
         if blob.generation is None:
-            raise ValueError(f"object {blob.name} has no generation")
+            refused += 1
+            first_refused = first_refused or f"object {blob.name} has no generation"
+            continue
         with suppress(NotFound):
             blob.delete(if_generation_match=blob.generation)
         yield str(blob.name)
+    if refused:
+        raise ValueError(f"{refused} object(s) refused, first: {first_refused}")
 
 
 def _missing_indexed_objects(bucket: Any, names: list[str]) -> list[str]:
     """Find indexed names whose object is gone, including partial prior attempts."""
+    # Review (pre-push), shown invalid: one lookup per row has no measured cost to fix
+    # (Evidence rule 4), and names last one pass, not across requests (Code rule 13).
     return [name for name in names if exact_object(bucket, name) is None]
 
 
@@ -107,8 +117,17 @@ async def settle_deletion(session: AsyncSession, user_id: str, bucket: Any) -> N
     generation = request.generation
     await session.commit()
     scope = None if account_deleted else cutoff
-    await asyncio.to_thread(_delete_objects, bucket, user_id, scope)
+    refused: ValueError | None = None
+    try:
+        await asyncio.to_thread(_delete_objects, bucket, user_id, scope)
+    except ValueError as exc:
+        # Deleted objects lose their index rows before a refused object fails the pass.
+        refused = exc
     created = GatewayCallRecord.object_created_at
+    # Review (#3097), shown invalid: a page size here is a cap no measured incident
+    # needs (Code rule 12), the names last this pass only (Code rule 13), and key
+    # revocations run apart from this consumer, as
+    # test_slow_record_work_does_not_hold_gateway_revocations shows.
     names = list(
         await session.scalars(
             sa.select(GatewayCallRecord.object_name).where(
@@ -124,6 +143,8 @@ async def settle_deletion(session: AsyncSession, user_id: str, bucket: Any) -> N
         # request arriving mid-pass does not undo this pass's cleanup.
         await session.execute(missing_rows_delete(user_id, missing))
         await session.commit()
+    if refused is not None:
+        raise refused
     result = await session.execute(
         sa.update(GatewayCallDeletion)
         .where(
@@ -202,6 +223,9 @@ def expiry_asks(cutoff: datetime, *, names: list[str] | None = None) -> Any:
 
 async def backfill_creation_times(session: AsyncSession, bucket: Any) -> None:
     """Fill legacy NULL times from GCS, retaining failures for the existing retry."""
+    # Review (#3097), shown invalid: a batch size here is a cap no measured incident
+    # needs (Code rule 12), and the rows are held only for this backfill pass
+    # (Code rule 13).
     rows = (
         await session.execute(
             sa.select(GatewayCallRecord.object_name, GatewayCallRecord.user_id).where(
@@ -308,6 +332,8 @@ def tombstoned_owners() -> sa.Select[tuple[str]]:
 
 def tombstones_requiring_recovery() -> sa.Select[tuple[str]]:
     """Recover an unasked tombstone or an indexed record left after deletion."""
+    # A later upload's finalize notice requeues the pass. With no notice and no
+    # lifecycle rule, an unindexed object stays until an operator removes it.
     request = sa.exists().where(GatewayCallDeletion.user_id == Identity.user_id)
     completed = sa.exists().where(
         GatewayCallDeletion.user_id == Identity.user_id,
@@ -329,34 +355,19 @@ async def drain_record_work(
     handle: Callable[[AsyncSession, str, str], Awaitable[None]],
 ) -> tuple[bool, bool]:
     """Process each recorded ask separately, retaining failures for the retry."""
-    async with sessions() as session:
-        asks = (
-            await session.execute(
-                sa.select(
-                    GatewayCallWork.kind,
-                    GatewayCallWork.subject,
-                    sa.func.array_agg(GatewayCallWork.work_id),
-                ).group_by(GatewayCallWork.kind, GatewayCallWork.subject)
-            )
-        ).all()
-    failed = False
-    for kind, subject, ids in asks:
-        try:
-            async with sessions() as session:
-                await handle(session, kind, subject)
-                await session.execute(
-                    sa.delete(GatewayCallWork).where(
-                        GatewayCallWork.work_id
-                        == sa.any_(sa.literal(ids, sa.ARRAY(sa.BigInteger)))
-                    )
-                )
-                await session.commit()
-        except Exception as exc:  # noqa: BLE001 -- leave this ask for its failure retry
-            logger.warning(
-                "gateway call-record work still pending: %s", scrub(str(exc))
-            )
-            failed = True
-    return bool(asks), failed
+    return await drain_asks_by_subject(
+        sessions,
+        sa.select(
+            GatewayCallWork.kind,
+            GatewayCallWork.subject,
+            sa.func.array_agg(GatewayCallWork.work_id),
+        ).group_by(GatewayCallWork.kind, GatewayCallWork.subject),
+        GatewayCallWork.work_id,
+        lambda session, row: handle(session, row[0], row[1]),
+        lambda _row, exc: logger.warning(
+            "gateway call-record work still pending: %s", scrub(str(exc))
+        ),
+    )
 
 
 async def run_record_work(

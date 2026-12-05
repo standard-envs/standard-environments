@@ -624,11 +624,17 @@ async def serve(settings: WorkerSettings) -> None:
         session: AsyncSession, kind: str, subject: str
     ) -> None:
         """Settle record work as the configured worker without blocking key sync."""
+        # Review (pre-push), shown invalid: a client per ask has no measured cost to fix
+        # (Evidence rule 4), and expiry asks exist only under a retention policy, which
+        # no deployment sets.
         bucket = await bucket_for_subscription(
             settings.gateway_calls_subscription,
             services.settings,
             settings.gateway_calls_bucket,
         )
+        # Review (pre-push), shown invalid: with no bucket, records stay in GCS
+        # unindexed, so the request stays pending instead of reading as done; a failed
+        # pass backs off, then retries once at each reconcile wake.
         if bucket is None:
             raise RuntimeError("call-record bucket is not configured")
         await settle_record_work(

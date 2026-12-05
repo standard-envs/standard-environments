@@ -1,0 +1,28 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "sta-98-call-record-followup"
+  at: "2026-12-02T03:05:55.539334Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Read the gateway call-record deletion paragraph against settle_deletion in services/worker/src/ge_worker/call_record_deletion.py: the absence check is scoped to the request's cutoff (all rows for an account deletion or no cutoff), the missing-row removal commits before the generation compare-and-set, and a zero-row compare-and-set queues a fresh delete ask instead of raising; the deletion-ask trigger comment in 20261201_gateway_call_deletion.py says the same."
+- note: "okf/architectures/platform-gateway.md"
+  by: "sta-98-call-record-followup"
+  at: "2026-12-02T03:26:14.477255Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Read the call-record notice and deletion paragraphs against batch_events.call_record_notice/handle (an unusable creation time is stored empty and acked), call_record_insert's NULL predicate, the backfill trigger in 20261201_gateway_call_deletion.py, and delete_owner_objects (refusals after the owned deletions); the rest of the note was not re-read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-98-call-record-followup"
+  at: "2026-12-02T07:39:26.406152Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Read the record-work and retention sentences against drain_asks_by_subject in services/api/src/ge_api/services/se_key_access.py (each subject settles in its own session; its read ask ids are deleted there only after the settle, failures keep them) and WorkerSettings._retention_requires_a_bucket (retention set with no bucket from bucket_name_for_subscription refuses start); the rest of the note was not re-read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-98-call-record-followup"
+  at: "2026-12-02T07:50:50.674582Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Read the index-insert paragraph against batch_events.call_record_insert (its deletion refusal now compares only object_created_at <= cutoff plus account_deleted, so a NULL time is inserted), queue_tombstoned_records (sa.true() for a NULL-time notice sets the owner's request pending) and settle_deletion (delete_owner_objects deletes by GCS time_created; the names query includes NULL rows and drops those whose object is gone)."

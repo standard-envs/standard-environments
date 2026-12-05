@@ -180,6 +180,69 @@ def _live_wakes(monkeypatch) -> WorkerWakes:
     return wakes
 
 
+async def test_the_se_key_ask_runs_the_stop_adapter_and_clears_its_asks(
+    monkeypatch,
+) -> None:
+    """A `se_key` ask runs the stop adapter, then deletes its asks."""
+    stop = AsyncMock()
+    monkeypatch.setattr(se_key_access, "stop_se_key", stop)
+    rows = [("se_key", "se-prefix", "https://gateway.test", [7])]
+
+    class _Result:
+        """Rows of the asked group."""
+
+        def all(self) -> list[tuple]:
+            """The single gateway-sync group."""
+            return rows
+
+    class _Session:
+        """One pass's session: the asked select, then the ask delete."""
+
+        def __init__(self) -> None:
+            """No statement yet."""
+            self.statements: list[object] = []
+            self.commits = 0
+
+        async def execute(self, statement) -> _Result:  # noqa: ANN001
+            """Answer the asked select, and the delete with no rows."""
+            self.statements.append(statement)
+            if isinstance(statement, sa.sql.dml.Delete):
+                return _Result()
+            return _Result()
+
+        async def commit(self) -> None:
+            """End the pass's transaction."""
+            self.commits += 1
+
+    made: list[_Session] = []
+
+    @asynccontextmanager
+    async def sessions() -> AsyncIterator[_Session]:
+        """One fake session per pass, as the worker opens them."""
+        made.append(_Session())
+        yield made[-1]
+
+    lifecycle = object()
+    asked, failed = await drain_sync_asks(
+        sessions, lifecycle, object(), byok_enabled=False
+    )
+    assert (asked, failed) == (True, False)
+    stop.assert_awaited_once()
+    assert stop.await_args.args[1] is lifecycle
+    endpoint, subject, gateway_id = stop.await_args.args[1:]
+    assert subject == "se-prefix"
+    assert gateway_id == "https://gateway.test"
+    deletes = [
+        statement
+        for session_ in made
+        for statement in session_.statements
+        if isinstance(statement, sa.sql.dml.Delete)
+    ]
+    assert len(deletes) == 1
+    assert deletes[0].table.name == "gateway_sync_asks"
+    assert [7] in deletes[0].compile().params.values()
+
+
 async def test_a_failing_pass_keeps_doubling_its_wait_with_no_ceiling(
     monkeypatch,
 ) -> None:

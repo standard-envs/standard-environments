@@ -55370,6 +55370,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "404": {
+            "description": "The caller has no account row"
           }
         },
         "summary": "Delete your saved gateway call records",

@@ -1,0 +1,133 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-98-call-record-followup"
+  at: "2026-12-04T17:20:42.205827Z"
+  kind: reread
+  status: pass
+  method: "Read the API keys guide and call-record worker sections against the seed and rebased notice and deletion code; the rest of each note was not reread."
+  details: "Describe the seven-day restoration window and missing-time notice backfill."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-98-call-record-followup"
+  at: "2026-12-04T17:20:42.205827Z"
+  kind: reread
+  status: pass
+  method: "Read the API keys guide and call-record worker sections against the seed and rebased notice and deletion code; the rest of each note was not reread."
+  details: "Describe the seven-day restoration window and missing-time notice backfill."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/sta-98-call-record-followup"
+  at: "2026-12-04T17:20:43.828211Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gateway call, call record, gateway_call, drain_asks_by_subject, batch events, and settings API keys; these notes were not read against the diff."
+  details: "The rebased changes affect call-record deletion, notice parsing, settings validation, and a deletion response; these notes are named through shared source files."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/sta-98-call-record-followup"
+  at: "2026-12-04T17:20:43.828211Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gateway call, call record, gateway_call, drain_asks_by_subject, batch events, and settings API keys; these notes were not read against the diff."
+  details: "The rebased changes affect call-record deletion, notice parsing, settings validation, and a deletion response; these notes are named through shared source files."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/sta-98-call-record-followup"
+  at: "2026-12-04T17:20:43.828211Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gateway call, call record, gateway_call, drain_asks_by_subject, batch events, and settings API keys; these notes were not read against the diff."
+  details: "The rebased changes affect call-record deletion, notice parsing, settings validation, and a deletion response; these notes are named through shared source files."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/sta-98-call-record-followup"
+  at: "2026-12-04T17:20:43.828211Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gateway call, call record, gateway_call, drain_asks_by_subject, batch events, and settings API keys; these notes were not read against the diff."
+  details: "The rebased changes affect call-record deletion, notice parsing, settings validation, and a deletion response; these notes are named through shared source files."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-98-call-record-followup"
+  at: "2026-12-04T17:20:43.828211Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gateway call, call record, gateway_call, drain_asks_by_subject, batch events, and settings API keys; these notes were not read against the diff."
+  details: "The rebased changes affect call-record deletion, notice parsing, settings validation, and a deletion response; these notes are named through shared source files."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-98-call-record-followup"
+  at: "2026-12-04T17:20:43.828211Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gateway call, call record, gateway_call, drain_asks_by_subject, batch events, and settings API keys; these notes were not read against the diff."
+  details: "The rebased changes affect call-record deletion, notice parsing, settings validation, and a deletion response; these notes are named through shared source files."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-98-call-record-followup"
+  at: "2026-12-04T17:20:43.828211Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gateway call, call record, gateway_call, drain_asks_by_subject, batch events, and settings API keys; these notes were not read against the diff."
+  details: "The rebased changes affect call-record deletion, notice parsing, settings validation, and a deletion response; these notes are named through shared source files."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-98-call-record-followup"
+  at: "2026-12-04T17:20:43.828211Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gateway call, call record, gateway_call, drain_asks_by_subject, batch events, and settings API keys; these notes were not read against the diff."
+  details: "The rebased changes affect call-record deletion, notice parsing, settings validation, and a deletion response; these notes are named through shared source files."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-98-call-record-followup"
+  at: "2026-12-04T17:20:43.828211Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gateway call, call record, gateway_call, drain_asks_by_subject, batch events, and settings API keys; these notes were not read against the diff."
+  details: "The rebased changes affect call-record deletion, notice parsing, settings validation, and a deletion response; these notes are named through shared source files."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-98-call-record-followup"
+  at: "2026-12-04T17:20:43.828211Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gateway call, call record, gateway_call, drain_asks_by_subject, batch events, and settings API keys; these notes were not read against the diff."
+  details: "The rebased changes affect call-record deletion, notice parsing, settings validation, and a deletion response; these notes are named through shared source files."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-98-call-record-followup"
+  at: "2026-12-04T17:20:43.828211Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gateway call, call record, gateway_call, drain_asks_by_subject, batch events, and settings API keys; these notes were not read against the diff."
+  details: "The rebased changes affect call-record deletion, notice parsing, settings validation, and a deletion response; these notes are named through shared source files."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-98-call-record-followup"
+  at: "2026-12-04T17:20:43.828211Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gateway call, call record, gateway_call, drain_asks_by_subject, batch events, and settings API keys; these notes were not read against the diff."
+  details: "The rebased changes affect call-record deletion, notice parsing, settings validation, and a deletion response; these notes are named through shared source files."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-98-call-record-followup"
+  at: "2026-12-04T17:20:43.828211Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gateway call, call record, gateway_call, drain_asks_by_subject, batch events, and settings API keys; these notes were not read against the diff."
+  details: "The rebased changes affect call-record deletion, notice parsing, settings validation, and a deletion response; these notes are named through shared source files."
+- note: "okf/runbooks/incident-response.md"
+  by: "codex/sta-98-call-record-followup"
+  at: "2026-12-04T17:20:43.828211Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gateway call, call record, gateway_call, drain_asks_by_subject, batch events, and settings API keys; these notes were not read against the diff."
+  details: "The rebased changes affect call-record deletion, notice parsing, settings validation, and a deletion response; these notes are named through shared source files."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-98-call-record-followup"
+  at: "2026-12-04T17:20:43.828211Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gateway call, call record, gateway_call, drain_asks_by_subject, batch events, and settings API keys; these notes were not read against the diff."
+  details: "The rebased changes affect call-record deletion, notice parsing, settings validation, and a deletion response; these notes are named through shared source files."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-98-call-record-followup"
+  at: "2026-12-04T17:20:43.828211Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gateway call, call record, gateway_call, drain_asks_by_subject, batch events, and settings API keys; these notes were not read against the diff."
+  details: "The rebased changes affect call-record deletion, notice parsing, settings validation, and a deletion response; these notes are named through shared source files."
+- note: "okf/architectures/network-topology.md"
+  by: "codex/sta-98-call-record-followup"
+  at: "2026-12-04T17:23:00.444885Z"
+  kind: reread
+  status: pass
+  method: "Read the network and reachability sections against the rebased infra/gcpbatch/main.tf diff; no other Terraform sources or live infrastructure were rechecked."
+  details: "The only Terraform change adds a review comment to the existing gateway call-record bucket IAM grant; no network, subnet, firewall or address changes."

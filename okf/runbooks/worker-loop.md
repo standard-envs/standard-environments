@@ -305,7 +305,8 @@ from the notice's metadata and size for each eligible object (including optional
 stamps `se_key_access.minted_at` for unconfirmed SE keys in the batch with one `minted_at IS NULL`-guarded
 `UPDATE` (no extra reads, zero rows updated for already-confirmed keys), before its
 ack; it never reads the object, and a redelivered notice adds nothing. Tombstoned owners
-and records through a requested deletion cutoff are excluded. A notice past a configured
+and records through a requested deletion cutoff are excluded. A notice without a usable creation
+time is indexed without one and queues backfill, including under a deletion cutoff. A notice past a configured
 retention cutoff is indexed and queues its expiry in the same transaction. A post-commit check requeues a deletion that raced the insert; the existing local
 reconcile recovers tombstoned owners missing a request or retaining index rows and queues expired indexed records by object creation time, without scanning the bucket.
 The separate call-record consumer shares the gateway wake but never delays key revocation; legacy

@@ -336,8 +336,7 @@ class GatewaySyncAsk(Base):
     __tablename__ = "gateway_sync_asks"
     __table_args__ = (
         sa.CheckConstraint(
-            "kind IN ('saved_key', 'se_key', 'record_switch')",
-            name="kind",
+            "kind IN ('saved_key', 'se_key', 'record_switch')", name="kind"
         ),
         sa.Index("ix_gateway_sync_asks_kind_subject", "kind", "subject"),
     )

@@ -1728,32 +1728,38 @@ notification on `users/` (`JSON_API_V1`, which carries the object's metadata) pu
 `call_record_subscriber_members`. The worker's `GATEWAY_CALL_EVENTS` route
 (`GE_WORKER_GATEWAY_CALLS_SUBSCRIPTION`) adds an eligible `gateway_call_records` row from the notice's metadata, size and creation time,
 never reading the object body, with `on conflict do nothing` on `object_name`, and acks after
-the insert and post-commit check. A notice with no valid creation time is retried. With the subscription unset, records stay in GCS
+the insert and post-commit check. A notice with no valid creation time is stored without one and acked, because a redelivery repeats the same payload. With the subscription unset, records stay in GCS
 unindexed. No page reads records yet. `POST /settings/gateway-calls/deletion` asks to remove the
 caller's objects created through the request and `GET` reports whether the request is pending.
 Account tombstones ask for every owned record to be removed. The worker checks each object's
 original owner metadata because owner path sanitization can collide, deletes with a generation
-precondition, and removes index rows only for objects confirmed absent. It checks only the rows the
+precondition, and removes index rows only for objects confirmed absent. GCS keeps deleted objects
+restorable for seven days after deletion, then permanently removes them. It checks only the rows the
 request's cutoff covers or that lack a creation time (every row for an account deletion or a
 request with no cutoff), and commits the removal of absent ones before the generation compare-and-set. When that compare-and-set finds a
 newer request, the pass queues a fresh ask for it instead of failing, so repeating a request
-mid-pass costs one more pass and never repeats the check across retained records. A missing bucket grant,
-missing owner metadata, or failed storage operation leaves the request pending. A deletion
+mid-pass costs one more pass and never repeats the check across retained records. A missing bucket grant
+or failed storage operation leaves the request pending, and so does an object with no owner metadata,
+after the pass deletes every other object the owner is shown to own. A deletion
 request queues a work row only when none waits for the same user, so repeating a request while
 one waits adds no row and no wake. Each legacy insert lacking a creation time queues its own
 backfill row: a pass reads its NULL rows once, so a row inserted mid-pass keeps an ask the drain
-did not read.
+did not read. Record work and the `gateway_sync_asks` drain share one `drain_asks_by_subject`: each subject
+settles in its own session, which deletes the ask ids it read only after the settle succeeds, so a
+failure keeps them for the retry.
 
 The index insert excludes a tombstoned owner and an object at or before its owner's deletion
-cutoff. A notice lacking its creation time is retried because its age is unknown. A post-commit check requeues a deletion that raced the insert; a generation compare-and-set
+cutoff. A notice lacking its creation time is still indexed. The post-commit check marks its owner's deletion request pending, and that pass deletes the object only if its GCS creation time is at or before the cutoff, then removes the row only if the object is gone. A post-commit check requeues a deletion that raced the insert; a generation compare-and-set
 keeps that requeue from being cleared by an older cleanup; the
 existing local reconcile recovers tombstoned owners with no request or surviving index rows and, when `GE_WORKER_GATEWAY_CALLS_RETENTION_DAYS`
 is set, queues indexed objects by GCS creation time for expiry and removes their index rows after deletion.
 A one-time worker pass backfills legacy index times from object metadata; failures retry with backoff.
-Unindexed objects are not covered by the index-only expiry pass. New notices require a creation
-time, and legacy-worker inserts without one enqueue backfill. A later migration can make the
+Unindexed objects are not covered by the index-only expiry pass. A row stored without a creation
+time, from a notice or a legacy worker, enqueues backfill. A later migration can make the
 column NOT NULL after the backfill completes. The setting is unset
-by default: no retention duration is chosen here. A first notice older than the configured cutoff
+by default: no retention duration is chosen here. With it set, the worker refuses to start unless
+`GE_WORKER_GATEWAY_CALLS_SUBSCRIPTION` or `GE_WORKER_GATEWAY_CALLS_BUCKET` names the bucket, because
+expiry work with no bucket could never finish. A first notice older than the configured cutoff
 is indexed and queues expiry in the same transaction, so the object remains discoverable until
 cleanup succeeds. A custom role (`geGatewayCallRecordDeletion`) grants the batch worker's service
 account object list and delete on this bucket only. It is declared in `infra/gcpbatch/main.tf`

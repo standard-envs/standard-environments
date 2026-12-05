@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from urllib.parse import quote
 from uuid import UUID, uuid4
 
@@ -36,6 +36,7 @@ from ge_worker.batch_events import (
     EventConsumer,
     PubSubSubscription,
     Received,
+    Route,
     _call_record_row,
     batch_job_row,
     call_record_notice,
@@ -304,6 +305,34 @@ async def _plugin_run(  # noqa: ANN202
         return row.analysis_id
 
 
+async def test_an_unexpected_parser_error_leaves_the_batch_unacked() -> None:
+    """A parser bug is not a malformed payload: the batch is retried, not dropped."""
+    route = SimpleNamespace(
+        name="batch",
+        skips_are_normal=False,
+        parse=lambda message: (_ for _ in ()).throw(AttributeError("parser bug")),
+    )
+    subscription = FakeSubscription()
+    consumer = EventConsumer(None, DEPLOYMENT, Waker(), [])
+    with pytest.raises(AttributeError):
+        await consumer.handle(route, subscription, [Received("ack-1", {}, b"{}")])
+    assert subscription.acked == []
+    assert subscription.nacked == []
+
+
+async def test_a_malformed_payload_is_the_parsers_own_none_and_is_acked() -> None:
+    """A parser turns a malformed payload into None; the consumer acks that message."""
+    assert cloud_run_execution(Received("ack-1", {}, b"{not json")) is None
+    route = SimpleNamespace(
+        name="batch", skips_are_normal=False, parse=lambda message: None
+    )
+    subscription = FakeSubscription()
+    consumer = EventConsumer(None, DEPLOYMENT, Waker(), [])
+    await consumer.handle(route, subscription, [Received("ack-1", {}, b"{}")])
+    assert subscription.acked == ["ack-1"]
+    assert subscription.nacked == []
+
+
 # -- the reconcile backstop --------------------------------------------------------
 
 
@@ -504,6 +533,30 @@ def _call_record_notice(*, ack_id: str = "ack-call", **fields: str | None) -> Re
             )
         data = json.dumps(resource).encode()
     return Received(ack_id, attributes, data)
+
+
+async def test_a_notice_with_an_unusable_size_keeps_its_row_with_no_size() -> None:
+    """`²` is not decimal: keep the notice, store no size, ack the batch."""
+    good = _call_record_notice(ack_id="good")
+    resource = json.loads(good.data)
+    resource["size"] = "²"
+    bad = Received("bad", dict(good.attributes), json.dumps(resource).encode())
+    notice = call_record_notice(bad)
+    assert notice is not None and notice.size_bytes is None
+
+    session = Mock()
+    session.commit = AsyncMock()
+    session.__aenter__ = AsyncMock(return_value=session)
+    session.__aexit__ = AsyncMock(return_value=None)
+    store = AsyncMock()
+    subscription = FakeSubscription()
+    consumer = EventConsumer(lambda: session, DEPLOYMENT, Waker(), [])
+    route = Route("gateway-calls", call_record_notice, (), store=store)
+    await consumer.handle(route, subscription, [bad, good])
+    store.assert_awaited_once()
+    assert len(store.await_args.args[1]) == 2
+    assert subscription.acked == ["bad", "good"]
+    assert subscription.nacked == []
 
 
 def test_an_unparseable_number_in_metadata_is_left_empty() -> None:

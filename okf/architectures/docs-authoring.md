@@ -283,7 +283,7 @@ sends it, so only its row is checked. Its "Prompt caching on Claude calls" part 
 hook. The Credentials lines open the section
 through the `ui.openGuide` action.
 Its Call records section describes the account-scoped deletion API, pending status, account
-deletion, and the unset-by-default retention period. The API keys page opens the guide from its top
+deletion, the seven-day restoration window after storage deletion, and the unset-by-default retention period. The API keys page opens the guide from its top
 with `?docs=settings-api-keys`
 (`guideHref` in `web/src/lib/guide-links.ts`).
 A guide's image or video block may name a file checked in as `docs_seed/media/<sha256>.<ext>`.
