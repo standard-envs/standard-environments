@@ -20,7 +20,8 @@ from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import Scrubber, scrub
 from ge_core.storage_stream import CorruptObject
 
-RAW_SECRET = "ghp_1234567890abcdef1234567890abcdef1234"
+RAW_SECRET = "ghp_" + "1234567890abcdef" * 2 + "1234"
+TENANT_SECRET = "custom-tenant-secret-token-9876543210"
 
 
 class _RawStream(io.RawIOBase):
@@ -283,7 +284,7 @@ def test_drop_partial_prefix_and_local_read_refuse_truncated_or_changed_file(
         with path.open("r+b") as handle:
             handle.write(b"abcdef1234")
         assert ta._read_exact(fd, stale_stat) is None
-        # Truncate file after stat so pread hits EOF early and fails closed.
+        # Truncate file after stat so fstat size check and `_read_tail` fail closed.
         path.write_bytes(b"ab")
         path.chmod(0o600)
         assert ta._read_exact(fd, stale_stat) is None
@@ -309,13 +310,13 @@ def test_stored_run_file_returns_entry_only_for_unmasked_stored_tree(
         "job-1/trial-1",
         {
             "job-1/trial-1/ok.txt": b"hi",
-            f"job-1/trial-1/{RAW_SECRET}.txt": b"hidden",
+            f"job-1/trial-1/{TENANT_SECRET}.txt": b"hidden",
         },
-        scrubber=Scrubber([RAW_SECRET]),
+        scrubber=Scrubber([TENANT_SECRET]),
     )
     found = ta.stored_run_file(resolved, "trial-1/ok.txt")
     assert found is not None and found.path == "job-1/trial-1/ok.txt"
-    assert ta.stored_run_file(resolved, f"trial-1/{RAW_SECRET}.txt") is None
+    assert ta.stored_run_file(resolved, f"trial-1/{TENANT_SECRET}.txt") is None
 
 
 # -- Cluster 2: output catalog, archive scanning, member reads & downloads -----
@@ -368,6 +369,7 @@ def test_scan_archive_enforces_caps_dedup_safety_and_eof_digest_drain(
     tar_bytes = _build_tar(
         [
             ("subdir", b"", "dir"),
+            ("escape-link", b"", "symlink"),
             ("../escape.txt", b"no", "file"),
             ("/abs.txt", b"no", "file"),
             ("inner.tar.gz", b"nested", "file"),
@@ -418,10 +420,10 @@ def test_output_member_read_scrubbed_head_and_downloads(
 ) -> None:
     """Archive preview rejects binaries, trims split redactions, scrubs downloads."""
     monkeypatch.setattr(ta, "MAX_ARTIFACT_BYTES", 20)
-    scrubber = Scrubber([RAW_SECRET])
+    scrubber = Scrubber([TENANT_SECRET])
 
     # Split `[redacted:...` marker and partial `[` prefix are trimmed cleanly.
-    prefix_cut = ta._scrubbed_output_head(f"12345{RAW_SECRET}".encode(), scrubber)
+    prefix_cut = ta._scrubbed_output_head(f"12345{TENANT_SECRET}".encode(), scrubber)
     assert "[redacted:" not in prefix_cut
     assert prefix_cut == "12345"
     bracket_cut = ta._scrubbed_output_head(b"1234567890123456789[redacted:x]", scrubber)
@@ -429,9 +431,9 @@ def test_output_member_read_scrubbed_head_and_downloads(
 
     tar_bytes = _build_tar(
         [
-            ("notes.txt", f"alpha {RAW_SECRET} trailing padding".encode(), "file"),
-            ("img.png", b"\x89PNG" + RAW_SECRET.encode(), "file"),
-            (f"{RAW_SECRET}.txt", b"masked-name", "file"),
+            ("notes.txt", f"alpha {TENANT_SECRET} trailing padding".encode(), "file"),
+            ("img.png", b"\x89PNG" + TENANT_SECRET.encode(), "file"),
+            (f"{TENANT_SECRET}.txt", b"masked-name", "file"),
         ]
     )
     manifest = json.dumps(
@@ -446,8 +448,8 @@ def test_output_member_read_scrubbed_head_and_downloads(
         {
             "job-1/trial-1/artifacts/manifest.json": manifest,
             "job-1/trial-1/artifacts/out.tar": tar_bytes,
-            "job-1/trial-1/artifacts/text.txt": f"txt {RAW_SECRET}".encode(),
-            "job-1/trial-1/artifacts/bin.png": b"\x89PNG" + RAW_SECRET.encode(),
+            "job-1/trial-1/artifacts/text.txt": f"txt {TENANT_SECRET}".encode(),
+            "job-1/trial-1/artifacts/bin.png": b"\x89PNG" + TENANT_SECRET.encode(),
         },
         scrubber=scrubber,
     )
@@ -456,10 +458,10 @@ def test_output_member_read_scrubbed_head_and_downloads(
     preview = ta.read_output_member(resolved, "artifacts/out.tar", "notes.txt")
     assert preview is not None
     assert preview.truncated is True
-    assert RAW_SECRET not in preview.text
+    assert TENANT_SECRET not in preview.text
     assert ta.read_output_member(resolved, "artifacts/out.tar", "img.png") is None
     assert (
-        ta.read_output_member(resolved, "artifacts/out.tar", f"{RAW_SECRET}.txt")
+        ta.read_output_member(resolved, "artifacts/out.tar", f"{TENANT_SECRET}.txt")
         is None
     )
 
@@ -467,30 +469,30 @@ def test_output_member_read_scrubbed_head_and_downloads(
     dl_text = ta.open_output_member_download(resolved, "artifacts/out.tar", "notes.txt")
     assert dl_text is not None
     text_out = "".join(cast(list[str], list(dl_text.chunks)))
-    assert RAW_SECRET not in text_out and "alpha" in text_out
+    assert TENANT_SECRET not in text_out and "alpha" in text_out
 
     dl_bin = ta.open_output_member_download(resolved, "artifacts/out.tar", "img.png")
     assert dl_bin is not None
     bin_out = b"".join(cast(list[bytes], list(dl_bin.chunks)))
     assert bin_out.startswith(b"\x89PNG")
-    assert RAW_SECRET.encode() not in bin_out
+    assert TENANT_SECRET.encode() not in bin_out
 
     assert (
         ta.open_output_member_download(resolved, "artifacts/missing.tar", "x") is None
     )
 
     # Masked artifact name is refused by `_servable_entry` / `open_artifact_download`.
-    assert ta._servable_entry(resolved, f"artifacts/{RAW_SECRET}.txt") is None
+    assert ta._servable_entry(resolved, f"artifacts/{TENANT_SECRET}.txt") is None
     assert ta.open_artifact_download(resolved, "artifacts/missing.txt") is None
     art_txt = ta.open_artifact_download(resolved, "artifacts/text.txt")
     assert art_txt is not None
-    assert RAW_SECRET not in "".join(cast(list[str], list(art_txt.chunks)))
+    assert TENANT_SECRET not in "".join(cast(list[str], list(art_txt.chunks)))
     art_bin = ta.open_artifact_download(resolved, "artifacts/bin.png")
     assert art_bin is not None
     art_bin_bytes = b"".join(cast(list[bytes], list(art_bin.chunks)))
     assert (
         art_bin_bytes.startswith(b"\x89PNG")
-        and RAW_SECRET.encode() not in art_bin_bytes
+        and TENANT_SECRET.encode() not in art_bin_bytes
     )
 
     monkeypatch.setattr(ta, "MAX_OUTPUT_MEMBER_BYTES", 4)
@@ -661,7 +663,7 @@ def test_scoped_stored_listing_build_logs_and_manifest_run_rows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Stored listings isolate sibling trials, scope cuts, and filter `build_logs`."""
-    scrubber = Scrubber([RAW_SECRET])
+    scrubber = Scrubber([TENANT_SECRET])
     resolved, _ = _stored_resolved(
         "job-1/trial-1",
         {
@@ -670,7 +672,8 @@ def test_scoped_stored_listing_build_logs_and_manifest_run_rows(
             "job-1/trial-1/image-build-1.log": b"building...",
             "job-1/trial-1/image-build-blocked.log": b"blocked",
             "job-1/trial-1/sub/out.txt": b"data",
-            f"job-1/trial-1/{RAW_SECRET}.txt": b"hidden",
+            f"job-1/trial-1/{RAW_SECRET}.txt": b"hidden-global",
+            f"job-1/trial-1/{TENANT_SECRET}.txt": b"hidden-tenant",
         },
         dirs=("job-1/trial-1/sub",),
         scrubber=scrubber,
@@ -684,13 +687,14 @@ def test_scoped_stored_listing_build_logs_and_manifest_run_rows(
     assert all("sibling" not in n and RAW_SECRET not in n for n in names)
     assert cuts == []
 
-    # Scoped directory listing splits files vs child directories and scopes cuts.
+    # Scoped directory listing applies per-run scrubber and splits files vs dirs.
     page_fn = ta.run_file_pages(resolved)
     top = page_fn("trial-1")
     assert [f.path for f in top.files] == [
         "trial-1/image-build-1.log",
         "trial-1/image-build-blocked.log",
     ]
+    assert all(TENANT_SECRET not in f.path for f in top.files)
     assert top.directories == ["trial-1/sub"]
 
     # Cuts in an unrelated directory must not mark `trial-1/sub` truncated.
@@ -715,11 +719,11 @@ def test_read_run_file_and_open_run_file_download_text_binary_and_refusals(
     tmp_path: Path,
 ) -> None:
     """`read_run_file` rejects binaries; `open_run_file_download` scrubs text/binary."""
-    scrubber = Scrubber([RAW_SECRET])
+    scrubber = Scrubber([TENANT_SECRET])
     job_dir = tmp_path / "job-1"
     trial_dir = job_dir / "trial-1"
-    _write_private(trial_dir / "note.txt", f"hello {RAW_SECRET}".encode())
-    _write_private(trial_dir / "pic.png", b"\x89PNG\r\n\x1a\n" + RAW_SECRET.encode())
+    _write_private(trial_dir / "note.txt", f"hello {TENANT_SECRET}".encode())
+    _write_private(trial_dir / "pic.png", b"\x89PNG\r\n\x1a\n" + TENANT_SECRET.encode())
     _write_private(trial_dir / "arch.tar.gz", b"\x1f\x8b" + b"x" * 16)
 
     resolved = ta.ResolvedTrialArtifacts(
@@ -730,13 +734,13 @@ def test_read_run_file_and_open_run_file_download_text_binary_and_refusals(
         scrubber=scrubber,
     )
     txt = ta.read_run_file(resolved, "trial-1/note.txt")
-    assert txt is not None and RAW_SECRET not in txt.text
+    assert txt is not None and TENANT_SECRET not in txt.text
     assert ta.read_run_file(resolved, "trial-1/pic.png") is None
 
     dl_bin = ta.open_run_file_download(resolved, "trial-1/pic.png")
     assert dl_bin is not None
     bin_bytes = b"".join(cast(list[bytes], list(dl_bin.chunks)))
-    assert bin_bytes.startswith(b"\x89PNG") and RAW_SECRET.encode() not in bin_bytes
+    assert bin_bytes.startswith(b"\x89PNG") and TENANT_SECRET.encode() not in bin_bytes
 
     # Nested compressed archive is neither previewable nor downloadable.
     assert ta.open_run_file_download(resolved, "trial-1/arch.tar.gz") is None
@@ -747,12 +751,11 @@ def test_open_run_folder_archive_streams_scrubbed_tar_with_omissions_and_guards(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`open_run_folder_archive` scrubs files, adds `OMITTED.txt`, enforces caps."""
-    custom_secret = "custom-tenant-secret-token-9876543210"
-    scrubber = Scrubber([RAW_SECRET, custom_secret])
+    scrubber = Scrubber([TENANT_SECRET])
     job_dir = tmp_path / "job-1"
     trial_dir = job_dir / "trial-1"
-    _write_private(trial_dir / "good.txt", f"token={RAW_SECRET}\n".encode())
-    _write_private(trial_dir / f"{custom_secret}.txt", b"masked-filename")
+    _write_private(trial_dir / "good.txt", f"token={TENANT_SECRET}\n".encode())
+    _write_private(trial_dir / f"{TENANT_SECRET}.txt", b"masked-filename")
     _write_private(trial_dir / "nested.tar.gz", b"\x1f\x8b" + b"0" * 16)
 
     resolved = ta.ResolvedTrialArtifacts(
@@ -773,8 +776,8 @@ def test_open_run_folder_archive_streams_scrubbed_tar_with_omissions_and_guards(
         assert good_file is not None and omitted_file is not None
         good_text = good_file.read().decode("utf-8")
         omitted_text = omitted_file.read().decode("utf-8")
-    assert RAW_SECRET not in good_text and "token=" in good_text
-    assert custom_secret not in omitted_text
+    assert TENANT_SECRET not in good_text and "token=" in good_text
+    assert TENANT_SECRET not in omitted_text
     assert "nested.tar.gz" in omitted_text and "Not packed" in omitted_text
 
     # `_omission_note` includes truncation banner when `truncated=True`.
