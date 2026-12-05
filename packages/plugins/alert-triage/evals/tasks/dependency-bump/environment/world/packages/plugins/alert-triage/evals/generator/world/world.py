@@ -48,6 +48,8 @@ KINDS = ("slack_bot_token", "github_app", "gmail_client", "gmail_refresh_token",
 JOB_KEY = "job-key.json"
 #: Who makes the commit the world serves on top of a case's commit (`put_on_top`).
 WORLD_GIT = {"NAME": "Alert triage eval world", "EMAIL": "world@alert-triage.invalid"}
+#: The plugin's evals, omitted from the served commit so a trial cannot read how it is graded.
+PLUGIN_EVALS = "packages/plugins/alert-triage/evals"
 #: Where a copied git source keeps each pinned commit, so the git fake lists it as a ref and as no branch.
 PINS = "refs/pins"
 #: Folder of recorded Cloud Monitoring alert pages searched when `alert.fired_again` is true.
@@ -444,6 +446,85 @@ def shallow_copy(bare: Path, branch: str, source: Path, commit: str) -> None:
     _fetch(bare, source, commit, f"refs/heads/{branch}", commit)
 
 
+def drop_plugin_evals(bare: Path, branch: str) -> None:
+    """Replace `branch`'s commit with one whose tree omits the plugin's evals, then delete that object;
+    a commit without that tree, or a repository that was never copied, is left unchanged."""
+    if not bare.is_dir():
+        return
+    env = _git_env() | {"GIT_DIR": str(bare)}
+    index = bare.parent / f".{bare.name}.drop-evals"
+
+    def git(*args: str, data: str | None = None) -> subprocess.CompletedProcess[str]:
+        """One git command on the bare repository."""
+        return subprocess.run(["git", *args], cwd=bare, env=env, capture_output=True, text=True, input=data)
+
+    found = git("rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}")
+    if found.returncode:
+        return
+    base = found.stdout.strip()
+    held = git("ls-tree", "--name-only", base, "--", PLUGIN_EVALS)
+    if held.returncode or not held.stdout.strip():
+        return
+    env["GIT_INDEX_FILE"] = str(index)
+    try:
+        git("read-tree", base).check_returncode()
+        removed = git("rm", "-r", "--cached", "-q", "--", PLUGIN_EVALS)
+        if removed.returncode:
+            raise ValueError(f"{branch}: the plugin's evals could not be dropped: {removed.stderr.strip()}")
+        # The gate collects a test that imports at_support, which loads the world at import.
+        # That tree is gone, so the load waits until the folder is there.
+        support = "packages/plugins/alert-triage/tests/at_support.py"
+        shown = git("show", f":{support}")
+        unguarded = 'certificate = world_module("authority").certificate\n'
+        guarded = f"{unguarded[:-1]} if WORLD.is_dir() else None\n"
+        if shown.returncode == 0 and unguarded in shown.stdout:
+            blob = git("hash-object", "-w", "--stdin", data=shown.stdout.replace(unguarded, guarded, 1))
+            blob.check_returncode()
+            mode = git("ls-files", "-s", "--", support).stdout.split()[0]
+            git("update-index", "--cacheinfo", f"{mode},{blob.stdout.strip()},{support}").check_returncode()
+        tree = git("write-tree")
+        tree.check_returncode()
+    finally:
+        index.unlink(missing_ok=True)
+        env.pop("GIT_INDEX_FILE", None)
+    raw = git("cat-file", "commit", base)
+    raw.check_returncode()
+    header, _, body = raw.stdout.partition("\n\n")
+    # GitHub's gpgsig signs the old tree, so a rewritten commit that keeps it shows BAD.
+    # Both signature headers and their continuation lines (a leading space) are left out.
+    lines: list[str] = []
+    skipping = False
+    for line in header.splitlines():
+        if skipping and line.startswith(" "):
+            continue
+        skipping = line.startswith("gpgsig ") or line.startswith("gpgsig-sha256 ")
+        if skipping:
+            continue
+        if line.startswith("tree "):
+            line = f"tree {tree.stdout.strip()}"
+        lines.append(line)
+    payload = "\n".join(lines) + ("\n\n" + body if body else "\n")
+    if not payload.endswith("\n"):
+        payload += "\n"
+    made = git("hash-object", "-t", "commit", "-w", "--stdin", data=payload)
+    if made.returncode:
+        raise ValueError(f"{branch}: the served commit could not be written: {made.stderr.strip()}")
+    new = made.stdout.strip()
+    git("update-ref", f"refs/heads/{branch}", new, base).check_returncode()
+    shallow = bare / "shallow"
+    if shallow.is_file():
+        rows = [new if row == base else row for row in shallow.read_text().split()]
+        shallow.write_text("".join(f"{row}\n" for row in dict.fromkeys(rows)))
+    if (bare / "logs").is_dir():
+        git("reflog", "expire", "--expire=now", "--all").check_returncode()
+    # `repack -Ad` loosens the unreachable commit and `prune` deletes it. `gc` does the same and more.
+    repacked = git("repack", "-Ad")
+    pruned = git("prune", "--expire=now")
+    if repacked.returncode or pruned.returncode:
+        detail = (repacked.stderr or pruned.stderr).strip()
+        raise ValueError(f"{branch}: the original commit could not be deleted: {detail}")
+
+
 def git_sources(lock: str) -> dict[str, list[str]]:
     """Each GitHub repository a package of the uv.lock text is pinned to, with the sorted commits pinned there; a
     git source elsewhere, with no locked commit or off `owner/name`, is refused by its package's name."""
@@ -690,6 +771,7 @@ def build(case: Path, folder: Path, source: Path) -> World:
     )
     repo, branch, root = target["repo"], target["default_branch"], folder / "repositories"
     shallow_copy(root / f"{repo}.git", branch, source, raw["repository"]["commit"])
+    drop_plugin_evals(root / f"{repo}.git", branch)
     on_top = raw["repository"].get("on_top", [])
     plant = (
         failing_test(wanted["failing_test"], (PLUGIN / wanted["failing_test_source"]).read_text(encoding="utf-8"))

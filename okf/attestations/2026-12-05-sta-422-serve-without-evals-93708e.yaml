@@ -1,0 +1,26 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "lane8/sta-422-serve-without-evals"
+  at: "2026-12-05T15:01:31.396580Z"
+  kind: reread
+  status: pass
+  method: "Read the served-commit sentence and the shallow_copy sentence against world.build, shallow_copy and drop_plugin_evals. Did not reread the rest of the note."
+  details: "The served commit omits packages/plugins/alert-triage/evals and the original object is deleted. The sidecar case-commit.git keeps the recorded sha. main does not mount it."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane8/sta-422-serve-without-evals"
+  at: "2026-12-05T15:10:25.396197Z"
+  kind: reread
+  status: pass
+  method: "Reread the served-commit and shallow_copy sentences against drop_plugin_evals. The rewritten commit drops gpgsig headers, and case-commit.git is named as the sidecar's only original. Did not reread the rest of the note."
+  details: "The served commit omits the plugin evals, drops gpgsig and gpgsig-sha256, and the original object is deleted. The sidecar case-commit.git is the only remaining original, and main does not mount it."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane8/sta-422-serve-without-evals"
+  at: "2026-12-05T16:38:06.722337Z"
+  kind: reread
+  status: pass
+  method: "Reread the served-commit and shallow_copy sentences against drop_plugin_evals after the rebase onto 04cf5a03eb. The rewrite omits evals, deletes the original object, guards at_support's import-time world load, and drops gpgsig headers. case-commit.git is named as the sidecar's only original. Did not reread the rest of the note."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane8/sta-422-serve-without-evals"
+  at: "2026-12-05T17:43:02.278171Z"
+  kind: reread
+  status: pass
+  method: "Reread the served-commit and shallow_copy sentences against drop_plugin_evals after the fast-forward onto 714f4b9025. The rewrite omits evals, deletes the original object, guards at_support's import-time world load, and drops gpgsig headers. case-commit.git is named as the sidecar's only original. Left the STA-421 reviewer sentences as origin/main has them. Did not reread the rest of the note."
