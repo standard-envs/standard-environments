@@ -287,3 +287,60 @@ it("warms visible custom member task documents only for non-empty task id lists"
   act(() => sync.listeners[0]([{ taskId: "t1", ordinal: 0, tags: [], appSlugs: [], document: { taskId: "t1", projectorVersion: 1, state: "ready", payload: {} } }], "complete"));
   expect(screen.getByTestId("docs")).toHaveTextContent("1");
 });
+
+it("coalesces a same-count two-window swap delivered synchronously in one poke without emitting the removed member", /** Synchronous sibling-window poke updates flush once via microtask and never publish removed rows. */ async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
+  const seenSnapshots: string[] = [];
+  const firstWindow = Array.from({ length: 501 }, /** Build initial window 0 rows. */ (_, ordinal) => ({
+    ordinal, taskId: `t-${ordinal}`, tags: [], appSlugs: [],
+  }));
+  const secondWindow = [
+    { ordinal: 500, taskId: "t-500", tags: [], appSlugs: [] },
+    { ordinal: 501, taskId: "t-501", tags: [], appSlugs: [] },
+  ];
+
+  /** Record every settled member list snapshot published by useZeroCustomMemberList. */
+  function Probe() {
+    const list = useZeroCustomMemberList(BENCH_ID, true);
+    const label =
+      list && typeof list === "object" && "items" in list
+        ? `${list.total}:${list.items.length}:${list.items[0]?.taskId}:${list.items.at(-1)?.taskId}`
+        : "other";
+    if (label !== "other" && seenSnapshots.at(-1) !== label) seenSnapshots.push(label);
+    return <span data-testid="swap">{label}</span>;
+  }
+
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(/** Wait for count and first window subscriptions. */ () => expect(sync.listeners).toHaveLength(2));
+  act(() => {
+    sync.listeners[0](502, "complete");
+    sync.listeners[1](firstWindow, "complete");
+  });
+  await waitFor(/** Wait for second window subscription. */ () => expect(sync.listeners).toHaveLength(3));
+  act(() => {
+    sync.listeners[2](secondWindow, "complete");
+  });
+  await waitFor(/** Confirm initial 502-row list settled. */ () =>
+    expect(screen.getByTestId("swap")).toHaveTextContent("502:502:t-0:t-501"),
+  );
+
+  // Deliver a same-count, same-cursor swap synchronously in one Zero poke: window 0 replaces t-0 with t-0-v2
+  // and window 1 replaces t-501 with t-501-v2 inside the same ZeroContext.#endTransaction() turn.
+  const swappedWindow0 = firstWindow.map(/** Replace ordinal 0 with t-0-v2 while keeping cursor ordinal 499. */ (row) =>
+    row.ordinal === 0 ? { ...row, taskId: "t-0-v2" } : row,
+  );
+  const swappedWindow1 = [
+    { ordinal: 500, taskId: "t-500", tags: [], appSlugs: [] },
+    { ordinal: 501, taskId: "t-501-v2", tags: [], appSlugs: [] },
+  ];
+  act(() => {
+    sync.listeners[1](swappedWindow0, "complete");
+    sync.listeners[2](swappedWindow1, "complete");
+  });
+  await waitFor(/** Confirm final swapped list settled with t-0-v2 first and t-501-v2 last. */ () =>
+    expect(screen.getByTestId("swap")).toHaveTextContent("502:502:t-0-v2:t-501-v2"),
+  );
+  // Only the initial and final coherent lists were ever published — never a mixed snapshot with t-0-v2 and removed t-501.
+  expect(seenSnapshots).toEqual(["502:502:t-0:t-501", "502:502:t-0-v2:t-501-v2"]);
+});

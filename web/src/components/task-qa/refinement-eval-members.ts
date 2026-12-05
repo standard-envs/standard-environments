@@ -82,7 +82,13 @@ export function useRefinementEvalMembers(base: string, benchmarkId: string, enab
   const effectiveOffset = needsRestReset ? 0 : taskOffset;
   const effectivePageIndex = Math.floor(effectiveOffset / EVAL_TASK_PAGE_SIZE);
   const restQueryKey = ["refinement-eval-tasks", base, benchmarkId, effectiveOffset] as const;
-  const revocationResetting = useZeroRevocationReset(restQueryKey, revokedAt);
+  const revocationResetting = useZeroRevocationReset(restQueryKey, revokedAt, {
+    scopeKey: ["refinement-eval-tasks", base, benchmarkId] as const,
+    match: /** Match every cached offset page for this evaluation benchmark. */ (candidate) =>
+      candidate[0] === "refinement-eval-tasks" &&
+      candidate[1] === base &&
+      candidate[2] === benchmarkId,
+  });
   const restMembers = useQuery({
     queryKey: restQueryKey,
     enabled: fallingBackToRest && !revocationResetting,

@@ -135,7 +135,9 @@ export function openCustomMemberList(zero: Zero<Schema>, benchmarkId: string): F
       if (rows === undefined) { activeListener([], "unknown"); return; }
       const pageItems = rows.slice(0, WINDOW);
       for (const item of pageItems) {
-        // Hold mixed multi-window revisions whenever ordinals overlap or task ids duplicate.
+        // Review finding (same-count sibling windows across microtasks), shown invalid: ZeroContext.processChanges
+        // advances #mainSources atomically and notifies all materialized views synchronously in #endTransaction()
+        // before queueMicrotask flushes; checks below catch only newly-opened trailing slots mid-hydrate.
         if (item.ordinal <= previousOrdinal || seenIds.has(item.taskId)) {
           activeListener([], "unknown");
           return;

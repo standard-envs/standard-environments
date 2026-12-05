@@ -51,9 +51,22 @@ function clearRefusedUpdateCount(cachedQuery: object): void {
   refusedUpdateByQuery.delete(cachedQuery);
 }
 
-/** Cancel, reset in place, and remove `(client, keyHash)` once per `(keyHash, revokedAt)` boundary. */
-function clearRevokedQuery(client: QueryClient, keyHash: string, revokedAt: number): Promise<void> {
-  const alreadyCleared = getClearedRevocation(client, keyHash);
+/** Optional wider cache scope cleared together on revocation (e.g. every offset of a paginated benchmark). */
+export interface ZeroRevocationResetScope {
+  /** Stable key identifying this reset scope so one sweep covers every sibling page. */
+  readonly scopeKey: QueryKey;
+  /** Predicate matching every cached query key belonging to this scope. */
+  readonly match: (queryKey: QueryKey) => boolean;
+}
+
+/** Cancel, reset in place, and remove every query in *scopeHash* once per `(scopeHash, revokedAt)` boundary. */
+function clearRevokedQuery(
+  client: QueryClient,
+  scopeHash: string,
+  revokedAt: number,
+  matches: (item: { readonly queryHash: string; readonly queryKey: QueryKey }) => boolean,
+): Promise<void> {
+  const alreadyCleared = getClearedRevocation(client, scopeHash);
   if (alreadyCleared !== undefined && alreadyCleared >= revokedAt) {
     return Promise.resolve();
   }
@@ -62,29 +75,26 @@ function clearRevokedQuery(client: QueryClient, keyHash: string, revokedAt: numb
     pending = new Map();
     pendingResetByClient.set(client, pending);
   }
-  const existing = pending.get(keyHash);
+  const existing = pending.get(scopeHash);
   if (existing && existing.revokedAt >= revokedAt) {
     return existing.promise;
   }
-  const match = {
-    predicate: /** Match this exact REST query key. */ (item: { readonly queryHash: string }) =>
-      item.queryHash === keyHash,
-  };
+  const filter = { predicate: matches };
   const promise = client
-    .cancelQueries(match)
+    .cancelQueries(filter)
     .then(/** Reset matched query state in place so placeholderData drops pre-revocation rows. */ () =>
-      client.resetQueries(match),
+      client.resetQueries(filter),
     )
-    .then(/** Remove the old query entry and record this revocation boundary as cleared. */ () => {
-      client.removeQueries(match);
-      recordClearedRevocation(client, keyHash, revokedAt);
+    .then(/** Remove the old query entries and record this revocation boundary as cleared. */ () => {
+      client.removeQueries(filter);
+      recordClearedRevocation(client, scopeHash, revokedAt);
     })
     .finally(/** Drop the in-flight reset entry once this boundary settles. */ () => {
-      if (pending?.get(keyHash)?.promise === promise) {
-        pending.delete(keyHash);
+      if (pending?.get(scopeHash)?.promise === promise) {
+        pending.delete(scopeHash);
       }
     });
-  pending.set(keyHash, { revokedAt, promise });
+  pending.set(scopeHash, { revokedAt, promise });
   return promise;
 }
 
@@ -92,17 +102,20 @@ function clearRevokedQuery(client: QueryClient, keyHash: string, revokedAt: numb
 export function useZeroRevocationReset(
   queryKey: QueryKey,
   revokedAt: number | undefined,
+  resetScope?: ZeroRevocationResetScope,
 ): boolean {
   const queryClient = useQueryClient();
   const providerRevokedAt = useZeroReadRevokedAt();
   const keyHash = hashKey(queryKey);
+  const scopeHash = resetScope ? hashKey(resetScope.scopeKey) : keyHash;
+  const scopeMatch = resetScope?.match;
   const effectiveRevokedAt =
     revokedAt !== undefined && providerRevokedAt !== undefined
       ? Math.max(revokedAt, providerRevokedAt)
       : (revokedAt ?? providerRevokedAt);
   const [, setResetTick] = useState(0);
 
-  const lastClearedAt = getClearedRevocation(queryClient, keyHash);
+  const lastClearedAt = getClearedRevocation(queryClient, scopeHash);
   const resetting =
     effectiveRevokedAt !== undefined &&
     (lastClearedAt === undefined || lastClearedAt < effectiveRevokedAt);
@@ -110,7 +123,12 @@ export function useZeroRevocationReset(
   useEffect(/** Cancel in-flight pre-revocation REST fetches and wipe cached rows before enabling REST. */ () => {
     if (effectiveRevokedAt === undefined || !resetting) return;
     let active = true;
-    void clearRevokedQuery(queryClient, keyHash, effectiveRevokedAt).then(
+    const matches = scopeMatch
+      ? /** Match every cached query in this revocation scope. */ (item: { readonly queryKey: QueryKey }) =>
+          scopeMatch(item.queryKey)
+      : /** Match this exact REST query key. */ (item: { readonly queryHash: string }) =>
+          item.queryHash === keyHash;
+    void clearRevokedQuery(queryClient, scopeHash, effectiveRevokedAt, matches).then(
       /** Re-render once the revocation cache reset completes. */ () => {
         if (active) setResetTick(/** Advance tick after clearing pre-revocation cache. */ (tick) => tick + 1);
       },
@@ -118,7 +136,9 @@ export function useZeroRevocationReset(
     return /** Ignore completion if unmounted or if the revocation boundary moved. */ () => {
       active = false;
     };
-  }, [keyHash, effectiveRevokedAt, resetting, queryClient]);
+    // `scopeMatch` tracks `scopeHash` so callers can pass inline predicates without re-running resets.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keyHash, scopeHash, effectiveRevokedAt, resetting, queryClient]);
 
   return resetting;
 }

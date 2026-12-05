@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { useRefinementEvalMembers } from "@/components/task-qa/refinement-eval-members";
 import { useCanonicalTaskPage } from "@/data/canonical-task-page";
-import { corpusTasksKey } from "@/data/corpus-task-hooks";
+import { corpusTasksKey, useCorpusTasks } from "@/data/corpus-task-hooks";
 import { useCustomBenchmarkMembers } from "@/data/custom-benchmark-members-hooks";
 import * as customApi from "@/data/custom-benchmarks-client";
 import * as datasetApi from "@/data/dataset-client";
@@ -587,4 +587,129 @@ it("scopes persisted refusals to the cached Query instance so a fresh 200 render
     expect(screen.getByTestId("state")).toHaveTextContent("rows:1|names:after-gc-authorized|err:none"),
   );
   expect(fetchSpy).toHaveBeenCalledTimes(3);
+});
+
+it("wipes every cached refinement picker offset page on revocation even after resetting to page 1", /** Scoped revocation reset removes both offset 0 and page-2 offset 100 caches when revoking from page 2. */ async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  const offset0Key = ["refinement-eval-tasks", "base", BENCHMARK_ID, 0] as const;
+  const offset100Key = ["refinement-eval-tasks", "base", BENCHMARK_ID, 100] as const;
+  client.setQueryData(offset0Key, makeCustomMemberPage("stale-offset-0"));
+  client.setQueryData(offset100Key, makeCustomMemberPage("stale-offset-100"));
+
+  zeroMocks.customPage.mockReturnValue({
+    items: [{ taskId: "t-0", name: "zero-page-1" }],
+    total: 150,
+    next: 99,
+  });
+  vi.spyOn(customApi, "fetchCustomBenchmarkMembers").mockImplementation(
+    /** Hold post-revocation REST pending while asserting cached offsets were wiped. */
+    () => new Promise(() => {}),
+  );
+
+  let controls!: ReturnType<typeof useRefinementEvalMembers>;
+  /** Render picker page number and capture pagination controls. */
+  function Probe() {
+    controls = useRefinementEvalMembers("base", BENCHMARK_ID, true);
+    return <span data-testid="page">{`p:${controls.page}|rows:${controls.members.data?.items.length ?? 0}`}</span>;
+  }
+
+  const { rerender } = render(
+    <QueryClientProvider client={client}>
+      <Probe />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByTestId("page")).toHaveTextContent("p:1|rows:1");
+
+  // Advance to page 2 (offset 100) while Zero is active.
+  controls.next();
+  rerender(
+    <QueryClientProvider client={client}>
+      <Probe />
+    </QueryClientProvider>,
+  );
+  await waitFor(/** Confirm picker moved to page 2. */ () => expect(screen.getByTestId("page")).toHaveTextContent("p:2|rows:1"));
+
+  // Revocation resets pagination to page 1 (offset 0) and must wipe BOTH offset 0 and offset 100 caches.
+  zeroMocks.customPage.mockReturnValue({ zeroReadRevokedAt: Date.now() });
+  rerender(
+    <QueryClientProvider client={client}>
+      <Probe />
+    </QueryClientProvider>,
+  );
+  await waitFor(/** Confirm both offset 0 and offset 100 pre-revocation caches were removed. */ () => {
+    expect(screen.getByTestId("page")).toHaveTextContent("p:1|rows:0");
+    expect(client.getQueryData(offset0Key)).toBeUndefined();
+    expect(client.getQueryData(offset100Key)).toBeUndefined();
+  });
+});
+
+it("protects direct useCorpusTasks consumers against provider revocation and shared 403 refusals", /** BenchmarkRunLauncher's direct useCorpusTasks call shares revocation reset and refusal masking with useCanonicalTaskPage. */ async () => {
+  const query = { datasetId: DATASET_ID, limit: 50, offset: 0 };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  zeroMocks.canonicalPage.mockReturnValue(undefined);
+  vi.spyOn(datasetApi, "fetchBenchmarkTaskCounts").mockResolvedValue([
+    { taskId: "44444444-4444-4444-8444-444444444441", runCount: 0, gradedTrialCount: 0 },
+  ]);
+  const fetchSpy = vi
+    .spyOn(datasetApi, "fetchCorpusTaskPage")
+    .mockResolvedValueOnce(makeCanonicalPage("shared-authorized"))
+    .mockRejectedValueOnce(new customApi.CustomBenchmarkRequestError("403 Forbidden", 403))
+    .mockRejectedValueOnce(new customApi.CustomBenchmarkRequestError("503 Service Unavailable", 503))
+    .mockImplementation(/** Hold subsequent refetches open to assert refused/revoked rows stay hidden. */ () => new Promise(() => {}));
+
+  /** Render canonical page alongside a direct useCorpusTasks consumer like BenchmarkRunLauncher. */
+  function Probe({ showLauncher }: { readonly showLauncher: boolean }) {
+    const canonical = useCanonicalTaskPage("alice", query, true, false);
+    const launcher = useCorpusTasks("alice", query, showLauncher);
+    return (
+      <div>
+        <span data-testid="canonical">{`rows:${canonical.data?.items.length ?? 0}|err:${canonical.error?.message ?? "none"}`}</span>
+        <span data-testid="launcher">{`rows:${launcher.data?.items.length ?? 0}|err:${launcher.error?.message ?? "none"}`}</span>
+      </div>
+    );
+  }
+
+  const { rerender } = render(
+    <QueryClientProvider client={client}>
+      <Probe showLauncher={false} />
+    </QueryClientProvider>,
+  );
+
+  await waitFor(/** Confirm initial 200 populates shared corpus-tasks cache. */ () =>
+    expect(screen.getByTestId("canonical")).toHaveTextContent("rows:1|err:none"),
+  );
+
+  await client.refetchQueries({ queryKey: corpusTasksKey("alice", query) });
+  await waitFor(/** Confirm 403 refusal is recorded on the shared Query instance. */ () =>
+    expect(screen.getByTestId("canonical")).toHaveTextContent("rows:0|err:403 Forbidden"),
+  );
+
+  await client.refetchQueries({ queryKey: corpusTasksKey("alice", query) });
+  await waitFor(/** Confirm 503 keeps refusal active. */ () =>
+    expect(screen.getByTestId("canonical")).toHaveTextContent("rows:0|err:503 Service Unavailable"),
+  );
+
+  // Enable direct useCorpusTasks consumer: it must NOT expose the refused cached rows.
+  rerender(
+    <QueryClientProvider client={client}>
+      <Probe showLauncher={true} />
+    </QueryClientProvider>,
+  );
+  await waitFor(/** Confirm enabling launcher starts a fresh refetch while hiding refused rows. */ () =>
+    expect(fetchSpy).toHaveBeenCalledTimes(4),
+  );
+  expect(screen.getByTestId("launcher")).toHaveTextContent("rows:0|err:503 Service Unavailable");
+
+  // Provider revocation cancels the pre-revocation fetch, wipes the shared cache, and starts a fresh fetch.
+  zeroMocks.providerRevokedAt.mockReturnValue(Date.now());
+  rerender(
+    <QueryClientProvider client={client}>
+      <Probe showLauncher={true} />
+    </QueryClientProvider>,
+  );
+  await waitFor(/** Confirm provider revocation cleared the shared cache and started a fresh fetch. */ () => {
+    expect(client.getQueryData(corpusTasksKey("alice", query))).toBeUndefined();
+    expect(fetchSpy).toHaveBeenCalledTimes(5);
+  });
+  expect(screen.getByTestId("launcher")).toHaveTextContent("rows:0");
 });

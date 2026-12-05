@@ -5,9 +5,8 @@ import { useQuery } from "@tanstack/react-query";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { isZeroRevoked, useZeroCanonicalMemberPage, type ZeroCanonicalMember, type ZeroCanonicalViewerCount } from "@/lib/zero-reads";
-import { useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
 
-import { corpusTasksKey, useCorpusTasks } from "./corpus-task-hooks";
+import { useCorpusTasks } from "./corpus-task-hooks";
 import * as datasetApi from "./dataset-client";
 
 /** One benchmark's membership/grade-count key. */
@@ -110,21 +109,14 @@ export function useCanonicalTaskPage(
   const factsComplete = factsCompleteFor(zeroPage?.items.map((row) => row.taskId) ?? [], resolvedZeroFacts);
   const countsFailed = storedFacts === undefined && (pageFacts.isError || (zeroPage !== undefined && pageFacts.data !== undefined && !factsComplete));
   const restEnabled = enabled && (zero === undefined || revoked || countsFailed);
-  const restQueryKey = corpusTasksKey(devUserId, query);
-  const revocationResetting = useZeroRevocationReset(restQueryKey, revokedAt);
   const rest = useCorpusTasks(
     devUserId,
     query,
-    restEnabled && !revocationResetting,
+    restEnabled,
     revokedAt !== undefined ? 0 : undefined,
-  );
-  const revocationGate = useZeroRevocationGate({
-    queryKey: restQueryKey,
     revokedAt,
-    resetting: revocationResetting,
-    enabled: restEnabled,
-    rest,
-  });
+  );
+  const { revocationGate } = rest;
   const visibleRestData = revocationGate.maskCachedData ? undefined : rest.data;
   const restIds = useMemo(
     /** Collect task ids only from authorized REST rows, never pre-revocation cache. */
