@@ -187,3 +187,24 @@
   status: pass
   method: "Re-read the Stored snapshot and events section against services/repo_sources.py after the aggregate-budget review: snapshot_of returns None when the compact JSON exceeds SNAPSHOT_MAX_BYTES (1 MiB), and read_sets skips the update and flush so the marker stays stale. The rest of the note was not re-read."
   details: "An oversized aggregate snapshot is not persisted."
+- note: "okf/architectures/repo-sources.md"
+  by: "pi/sta-216-repo-manifest-snapshot"
+  at: "2026-12-05T00:26:47.168160Z"
+  kind: reread
+  status: pass
+  method: "Re-read the webhook paragraph against the new web/src/app/api/github/repo-sources/route.ts and web/src/proxy.ts: the relay forwards raw bytes, x-hub-signature-256 and x-github-event to /repo-sources/github/webhook and the path is exempt from AuthKit. The rest of the note was not re-read."
+  details: "The webhook has a public signature-preserving relay."
+- note: "okf/architectures/repo-sources.md"
+  by: "pi/sta-216-repo-manifest-snapshot"
+  at: "2026-12-05T00:28:04.236891Z"
+  kind: reread
+  status: pass
+  method: "Re-read the webhook paragraph against web/src/app/api/github/repo-sources/route.ts: it forwards raw bytes, signature and event header to the API's webhook, and proxy.ts exempts it from AuthKit. The rest of the note was not re-read."
+  details: "The note now names the public repo-sources relay."
+- note: "okf/architectures/in-app-docs.md"
+  by: "pi/sta-216-repo-manifest-snapshot"
+  at: "2026-12-05T00:28:05.643359Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because web/src/proxy.test.ts changed. Searched its body for proxy, repo-sources, webhook, AuthKit and matcher; none of the relay changes appear there. Not re-read otherwise."
+  details: "proxy.test gained a repo-sources relay case; in-app docs are unaffected."

@@ -9,6 +9,7 @@ sources:
   - resource: "services/api/src/ge_api/services/repo_sources.py"
   - resource: "services/api/src/ge_api/routers/github_repo_webhook.py"
   - resource: "services/api/src/ge_api/services/github_webhooks.py"
+  - resource: "web/src/app/api/github/repo-sources/route.ts"
   - resource: "services/worker/src/ge_worker/workflows/repo_snapshot.py"
   - resource: "services/api/migrations/versions/20261204_repo_source_snapshot.py"
 verified:
@@ -32,6 +33,7 @@ covers:
   - "services/api/src/ge_api/services/repo_sources.py"
   - "services/api/src/ge_api/routers/github_repo_webhook.py"
   - "services/api/src/ge_api/services/github_webhooks.py"
+  - "web/src/app/api/github/repo-sources/route.ts"
   - "services/worker/src/ge_worker/workflows/repo_snapshot.py"
   - "services/api/migrations/versions/20261204_repo_source_snapshot.py"
   - "services/api/src/ge_api/routers/repo_sources.py"
@@ -64,7 +66,8 @@ and API reads.
 
 `POST /repo-sources/github/webhook` verifies `x-hub-signature-256` with
 `GE_API_GITHUB_APP_WEBHOOK_SECRET` before any database read; with the unset secret it answers
-404. A push whose ref is the repository's default branch, a repository edit, rename, transfer,
+404. GitHub reaches it through the public `api/github/repo-sources` relay, which forwards
+the raw body and signature and is outside the AuthKit matcher. A push whose ref is the repository's default branch, a repository edit, rename, transfer,
 privatization or deletion, and installation additions or removals mark the matching rows stale
 and start one `RepoSnapshotWorkflow` per source on the import queue. Its activity rereads and
 stores the snapshot; a second event signals the running refresh for one more pass after the
