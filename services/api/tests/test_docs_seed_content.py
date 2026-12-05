@@ -11,6 +11,7 @@ from ge_api.routers.judges import OWNERS_JUDGE_REASON
 from ge_api.routers.runs import run_filters
 from ge_api.services.docs_content import walk_blocks
 from ge_api.services.docs_seed import load_seed_guides
+from ge_api.services.jobs import NO_STORED_ARCHIVE_REFUSAL
 from ge_api.services.owner_key_spend import OWNER_KEYS_SPEND_REFUSAL
 from ge_api.services.plugin_runs import NO_OWN_CREDENTIAL, plugin_launch
 from ge_api.services.run_group_lanes import EXECUTION_LANES
@@ -559,6 +560,11 @@ def test_run_setup_quotes_each_refusal_of_the_owners_keys():
         assert refusal in text, refusal
     # agents.py raises the roster's reason as an inline literal, so read it there.
     assert ROSTER_OWNER_REASON in AGENTS.read_text()
+
+
+def test_run_setup_quotes_the_refusal_of_a_version_with_no_archive():
+    """The guide quotes the words the launch refusal raises, as the API raises them."""
+    assert NO_STORED_ARCHIVE_REFUSAL in _section("run-setup", "run-setup-execution")
 
 
 def test_credentials_guide_sends_compute_questions_to_who_pays():

@@ -1624,6 +1624,21 @@ class DraftRunSubject:
     state: ReviewState = ReviewState.DRAFT
 
 
+NO_STORED_ARCHIVE_REFUSAL = (
+    "This task version has no stored archive, so it cannot be launched."
+)
+
+
+def require_stored_archive(subject: Task | DraftRunSubject) -> None:
+    """Refuse a subject with no stored bundle before any launch step starts.
+
+    Harbor reads the bundle from the store, so a version with no `archive_digest`
+    cannot run. Callers check this before resolve_sandbox can start an image publish.
+    """
+    if not subject.archive_digest:
+        raise JobSubmissionRefused(NO_STORED_ARCHIVE_REFUSAL)
+
+
 async def _lock_current_draft_revision(
     session: AsyncSession,
     *,
@@ -4651,6 +4666,7 @@ async def submit_task_job(
     `task_continuation` alone decides continue-until-budget; no launch sets it.
     `keeps_default_effort` replays a round recorded at the CLI's default: no level.
     """
+    require_stored_archive(task)
     normalized_targets = tuple(targets or ())
     if normalized_targets and (agents or models):
         raise JobSubmissionRefused(
@@ -4889,11 +4905,6 @@ async def submit_task_job(
         raise JobSubmissionRefused(
             "exact model targets require a submitter and model gateway"
         )
-    if not task.archive_digest:
-        raise JobSubmissionRefused(
-            f"task {task.task_id} has no archive_digest; there is no bundle to run"
-        )
-
     trial_count = n_attempts * (len(normalized_targets) or len(effective_agents))
     base_estimated_usd, estimated_usd, additional_estimated_usd = _launch_estimate_usd(
         gateway_intent,

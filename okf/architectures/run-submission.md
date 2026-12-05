@@ -738,6 +738,21 @@ which runs the same `LocalHarborRunner`) now fill those names in `_credential_ch
   Docker lane's bundle materialisation takes; on the Batch lane this read is the
   control plane's only one before `submit`.
 
+## Archive-required launch (STA-149, 2026-12-05)
+
+A task version with no stored archive is refused before a launch does anything else. The refused cases are a task row whose `archive_digest` is NULL and a draft revision whose archive digest is empty. One helper, `require_stored_archive` in `services/jobs.py`, enforces it at two points:
+
+- `submit_task_job`, as its first statement. The single-task route, the run-group route and the CLI batch all reach it.
+- `create_job` in `routers/jobs.py`, as the first statement inside its `try`, before `freeze_launch_versions` and `resolve_sandbox`, so an image publish never starts for a launch that will be refused.
+
+Both raise `JobSubmissionRefused` with the text in `NO_STORED_ARCHIVE_REFUSAL`. `create_job` answers 409 with that text as `detail`. The run-setup guide quotes the same text under Execution.
+
+Lanes affected: every lane, because the check runs before lane selection. On 2026-12-05 the B sample found 0 of 356,552 task versions with no archive, so no existing run changes; the exact count is still queued.
+
+Not changed: the gate keeps its own refusal for a subject with no storage digest (`services/gate.py`), and the worker's `prepare_task_job` is unchanged because no new no-archive job can reach it.
+
+Recovery: `ge-ingest restore-layered` cannot repair this case, because it re-stores only rows whose archive digest is set. A push of changed content creates a new version with its archive set. A push of identical bytes returns the existing row unchanged (`existing.get` in the bundle ingest), so pushing the same content again does not repair a NULL-archive version. The refusal therefore states the fact and no recovery step.
+
 ## A launch holds the page's selection (2026-10-01)
 
 A page that owns the launcher's task selection (the catalog and custom benchmark
