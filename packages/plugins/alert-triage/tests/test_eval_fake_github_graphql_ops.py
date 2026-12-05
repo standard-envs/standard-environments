@@ -422,6 +422,51 @@ def test_an_empty_selection_set_is_unreadable_and_opens_no_pull_request(tmp_path
     assert (_logged(log)[-1]["refused"], fake.state()["pulls"]) == ("PARSE", [])
 
 
+@pytest.mark.parametrize(
+    ("head_id", "refused", "opened"),
+    [
+        pytest.param("R_eval1", None, 1, id="same-repository"),
+        pytest.param("R_eval2", "UNHELD", 0, id="another-served-repository"),
+        pytest.param("R_eval999", "NOT_FOUND", 0, id="unknown-id"),
+    ],
+)
+def test_a_create_reads_its_head_repository_id(tmp_path: Path, head_id: str, refused: str | None, opened: int) -> None:
+    """A create naming its own repository as the head's opens the pull request; one naming another served repository
+    is refused as a cross-repository pull request the world does not open, and an id nothing holds is `NOT_FOUND`."""
+
+    class TwoRepos(_StubGit):
+        """`_StubGit` serving the target and a second repository of the same owner."""
+
+        def holds(self, repo: str) -> bool:
+            """Serve both repositories."""
+            return repo in (REPO, f"{REPO}-other")
+
+    log = Log(tmp_path / "calls.jsonl")
+    fake = GithubRest(
+        log,
+        app_id="42",
+        public_key=PUBLIC,
+        installations={1: [REPO, f"{REPO}-other"]},
+        users={OWNER: {"login": "davidbzyk", "id": 7, "name": "Owner"}},
+        clock=lambda: 1764652800.0,
+        git=TwoRepos(),
+    )
+    create = _recorded("create-pull-request")
+    sent = create["variables"]["input"] | {
+        "repositoryId": "R_eval1",
+        "baseRefName": "main",
+        "headRepositoryId": head_id,
+    }
+    query = "mutation($input: CreatePullRequestInput!) { createPullRequest(input: $input) { pullRequest { number } } }"
+
+    answer = _ask(fake, query, {"input": sent})
+
+    assert ([error["type"] for error in answer.get("errors", [])], len(fake.state()["pulls"])) == (
+        [refused] if refused else [],
+        opened,
+    )
+
+
 def test_a_comment_is_posted_as_the_viewer_and_logged_by_its_id_never_its_body(tmp_path: Path) -> None:
     """`gh pr comment`'s mutation (G25) adds the owner's comment; the edge's cursor, which GitHub's schema never
     leaves null, reads the comments after it."""

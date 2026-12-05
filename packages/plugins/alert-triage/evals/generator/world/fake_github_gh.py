@@ -826,6 +826,11 @@ class Gh:
         ids = {f"R_eval{index}": repo for index, repo in enumerate(self._repos, start=1)}
         owner, _, name = ids.get(sent["repositoryId"], "/").partition("/")
         repo, login = self._repo(owner, name), self._viewer["login"]
+        held = sent.get("headRepositoryId")
+        if held not in (None, sent["repositoryId"]):
+            if ids.get(held) in self._owned():
+                raise Refused("UNHELD", "The eval world opens no pull request whose head is in another repository")
+            raise Refused("NOT_FOUND", f"Could not resolve to a node with the global id of '{held}'")
         head, base, draft = sent["headRefName"], sent["baseRefName"], bool(sent.get("draft"))
         refs = self._git.refs(repo)
         if f"refs/heads/{head}" not in refs or f"refs/heads/{base}" not in refs or head == base:
