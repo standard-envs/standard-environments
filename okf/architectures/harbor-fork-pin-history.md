@@ -953,3 +953,28 @@ did not move, and RewardKit is unchanged.
   non-empty). `egress_controlled_phases()` in `compose_networks.py` now counts `public` with
   non-empty `blocked_hosts` as egress-controlled, and `_check_egress_sidecar` refuses `NET_RAW` and
   `ALL` alongside `NET_ADMIN`.
+
+## 2026-12-05 pin move for spent budgets graded on the one-machine trial
+
+The pin moved from `38fc06e7` to `a3dc0410` (`harbor-patches#125`, `STA-345`). Upstream's base
+did not move, and RewardKit is unchanged. `packages/ge-core/pyproject.toml` (both `harbor[dspy]`
+and `harbor-rewardkit`), `packages/ge-criteria/pyproject.toml`, and `uv.lock` all name `a3dc0410`.
+`#125` was squash-merged with its `Patch`, `Why` and `Proof` lines inside the body rather than
+as trailers, so its row in `scripts/harbor_patch_trailers.toml` is what `harbor_update.py pin` reads.
+
+- **#125 (`SingleStepTrial._run_agent`, `reached_verification`).** `ContextLengthExceededError`
+  and `OutputLengthExceededError` subclass plain `Exception`, and `_run_agent` re-raised any such
+  error whose policy row had no `ungraded_reward`. A host-process agent that ran out of context
+  or output tokens therefore ended its one-machine trial void. `_run_agent` now records every
+  error whose row is `reward_valid` (`AGENT_EXHAUSTED_BUDGET`, `AGENT_REFUSED_TASK`) and goes on,
+  so `_run_verifier` grades a spent budget and still scores a refusal 0 unverified, as the
+  multi-step and two-VM flows already did. `GRADED_AGENT_ERRORS` keeps only
+  `NonZeroAgentExitCodeError`: `AgentTimeoutError` is now graded through its own policy row.
+  `reached_verification` is true for a `reward_valid` error whose row grades. No GE code reads
+  `GRADED_AGENT_ERRORS` or `reached_verification`.
+- `test_the_pinned_harbor_grades_a_trial_whose_agent_spent_its_budget` in
+  `packages/ge-core/tests/test_harbor_pin_refusals.py` runs the installed `_run_agent` and
+  `_run_verifier` with each budget error and a stub verifier that awards 1. It asserts that the
+  error is recorded, that the verifier runs once, and that the trial is graded 1. On `38fc06e7`
+  both cases fail, because `_run_agent` re-raises the error.
+- Not verified: no platform trial has run on this pin.

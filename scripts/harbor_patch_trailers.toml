@@ -90,3 +90,9 @@ pr = 123
 patch = "blocked-hosts"
 why = "live-web benchmarks need network_mode public while blocking the hosts that serve their answers, so a public policy takes an opt-in blocked_hosts that fails closed"
 proof = "tests/unit/environments/docker/test_dns_snoop_denylist.py"
+
+[a3dc04104c487902438ffe051921954447b67092]
+pr = 125
+patch = "budget-errors-graded"
+why = "a host-process agent's ContextLengthExceededError or OutputLengthExceededError ended a one-machine trial void instead of graded"
+proof = "tests/unit/test_single_step_trial.py"

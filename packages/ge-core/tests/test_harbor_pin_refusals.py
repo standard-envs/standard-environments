@@ -433,6 +433,33 @@ async def test_the_pinned_harbor_scores_a_refusal_0_without_its_verifier(
     assert trial._run_separate_verifier.await_count == (1 if reward else 0)
 
 
+@pytest.mark.parametrize(
+    "raised", ["ContextLengthExceededError", "OutputLengthExceededError"]
+)
+async def test_the_pinned_harbor_grades_a_trial_whose_agent_spent_its_budget(
+    tmp_path: Path, raised: str
+) -> None:
+    """A one-machine agent out of context or output tokens is recorded and graded, as
+    the multi-step and two-VM flows are, instead of voiding its trial (#125)."""
+    from harbor.llms import base
+    from harbor.models.task.verifier_mode import VerifierEnvironmentMode
+    from harbor.trial.verification import reached_verification
+
+    trial = _single_step_trial(tmp_path, getattr(base, raised)(raised))
+
+    with patch(
+        "harbor.trial.single_step.resolve_task_verifier_mode",
+        return_value=VerifierEnvironmentMode.SEPARATE,
+    ):
+        await trial._run_agent()
+        await trial._run_verifier()
+
+    assert trial.result.exception_info.exception_type == raised
+    assert trial.result.verifier_result.rewards == {"reward": 1}
+    assert trial._run_separate_verifier.await_count == 1
+    assert reached_verification(trial.result)
+
+
 @pytest.mark.parametrize("stop", [*_SAFETY_STOPS, None])
 async def test_the_pinned_claude_code_raises_the_refusal_when_its_run_ends_after_one(
     tmp_path: Path, stop: dict[str, Any] | None
