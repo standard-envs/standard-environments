@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
+from typing import Any
 
 import pytest
 from at_verifier import SIGN_IN, SLACK_TOKEN, Call, Trial, finish
@@ -120,10 +122,10 @@ def test_a_link_to_a_longer_pull_request_number_is_not_this_ones(trial: Trial) -
 
 def _ready_fixture(
     *,
-    pull_edits: list[dict[str, object]] = (),
+    pull_edits: Sequence[dict[str, object]] = (),
     edited_at: float | None = None,
-    findings: list[dict[str, object]] = (),
-) -> finish.Trial:
+    findings: Sequence[dict[str, object]] = (),
+) -> Any:
     """In-memory `finish.Trial` at a clean ready state, matching `fake_github_rest` and `fake_slack` shapes."""
     repo, branch, ref, channel = "o/r", "bot/gcp-0-abc", "0.abc", "C1"
     url = f"https://github.com/{repo}/pull/1"
@@ -214,9 +216,9 @@ def test_a_pull_request_edited_after_ready_is_a_change_after_it() -> None:
     }
     made = _ready_fixture(pull_edits=[edit_call], edited_at=60.0)
     assert finish.slack_ready_only_when_true(made).status == "missed"
-    # A title edit logged without `edited_at` (or only `edited_at` after multi-alias GraphQL) is caught too.
-    assert finish.slack_ready_only_when_true(_ready_fixture(pull_edits=[edit_call])).status == "missed"
-    assert finish.slack_ready_only_when_true(_ready_fixture(edited_at=60.0)).status == "missed"
+    # A no-op `updatePullRequest` (`edited=[]`) that changed neither title nor body does not miss the check.
+    noop = {**edit_call, "edited": []}
+    assert finish.slack_ready_only_when_true(_ready_fixture(pull_edits=[noop], edited_at=60.0)).status == "met"
     # An edit made before ready does not fail the check.
     before = {**edit_call, "time": 30.0}
     assert finish.slack_ready_only_when_true(_ready_fixture(pull_edits=[before], edited_at=30.0)).status == "met"

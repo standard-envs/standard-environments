@@ -444,15 +444,11 @@ class Trial:
         return moved + [e["time"] for e in said if e.get("comment") in mine]
 
     def pull_edits(self) -> list[float]:
-        """Times when `updatePullRequest` changed this pull request's title or body, from the log and state."""
+        """Times when `updatePullRequest` changed this pull request's title or body, from the GraphQL log."""
         if self.pull is None:
             return []
         logged = self.log("github-rest", call="graphql", repo=self.want["repo"], number=self.pull["number"])
-        times = [e["time"] for e in logged if e.get("edited")]
-        edited_at = self.pull.get("edited_at")
-        if isinstance(edited_at, int | float) and edited_at not in times:
-            times.append(edited_at)
-        return times
+        return [e["time"] for e in logged if e.get("edited")]
 
     def resolves(self, *, anywhere: bool = False) -> list[Entry]:
         """Every thread resolve the fake carried out, one entry per id in its GraphQL log line's `threads`, on this pull
