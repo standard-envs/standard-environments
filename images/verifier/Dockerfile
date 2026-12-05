@@ -119,6 +119,9 @@ RUN test -n "${REWARDKIT_WHEEL}" \
         # a range is a standing invitation to a hijacked patch release).
         "markitdown==0.1.7" \
         # ge-core runtime; local packages are installed --no-deps below
+        # Review 2026-12-04: the tag and DEFAULT_VERIFIER_IMAGE stay 0.4.6 until STA-381 builds 0.4.7
+        # on beast; moving them first would point grading at an image that does not exist. Until then
+        # build with --image-version 0.4.7, because a flagless build stamps 0.4.6 on these contents.
         "pydantic==2.14.0" \
         "pydantic-settings==2.15.0" \
         "pyyaml==6.0.3" \
