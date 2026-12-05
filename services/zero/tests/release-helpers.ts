@@ -94,7 +94,8 @@ esac
 function dockerStub(dockerFailsOn?: string): string {
   return `#!/usr/bin/env bash
 service=""
-for arg in "$@"; do case "$arg" in zero-blue|zero-green|ge-zero-zero-1) service="$arg" ;; "name=^/ge-zero-zero-1$") service="ge-zero-zero-1" ;; esac; done
+for arg in "$@"; do case "$arg" in zero-blue|zero-green|ge-zero-zero-1) service="$arg" ;; "name=^/ge-zero-zero-1$") service="ge-zero-zero-1" ;;
+  ge-zero-zero-blue-1) service=zero-blue ;; ge-zero-zero-green-1) service=zero-green ;; esac; done
 if [ "$1" = login ] && [ -f "$TEST_STATE/signal-login" ]; then
   echo "HOOK_LOGIN"
 fi
@@ -104,7 +105,7 @@ case "$service" in
   *) image="\${GE_ZERO_BLUE_IMAGE:-\${GE_ZERO_GREEN_IMAGE:-${OLD}}}" ;;
 esac
 printf '%s | %s\\n' "$*" "$image" >>"$TEST_STATE/docker-calls"
-verb=""; for arg in "$@"; do case "$arg" in pull|up|logs|ps|stop|rm) verb="$arg" ;; esac; done
+verb=""; for arg in "$@"; do case "$arg" in pull|up|logs|ps|stop|rm|update|start) verb="$arg" ;; esac; done
 [ "$1 $2" = "image prune" ] && verb=prune
 [ "$1 $2" = "image inspect" ] && { grep -qxF -- "$3" "$TEST_STATE/images"; exit; }
 if [ -n "$verb" ] && [ -f "$TEST_STATE/kill-on" ] && [ "$verb" = "$(cat "$TEST_STATE/kill-on")" ]; then rm -f "$TEST_STATE/kill-on"; kill -KILL "$$"; exit 1; fi
@@ -112,6 +113,12 @@ if [ -n "$verb" ] && [ -f "$TEST_STATE/kill-on" ] && [ "$verb" = "$(cat "$TEST_S
 images="$TEST_STATE/images"
 containers="$TEST_STATE/containers"
 case "$verb" in
+  update)
+    case " $* " in *" --restart=no "*) echo no >"$TEST_STATE/policy-$service" ;; *) rm -f "$TEST_STATE/policy-$service" ;; esac
+    exit 0 ;;
+  start)
+    [ -f "$containers/$service.stopped" ] && mv "$containers/$service.stopped" "$containers/$service"
+    exit 0 ;;
   ps)
     if [ -f "$TEST_STATE/ps-fails-$service" ]; then exit 1; fi
     ps_file=""
@@ -175,6 +182,12 @@ case "$verb" in
     fi
     rm -f "$containers/$service.stopped"
     printf '%s\\n' "$image" >"$containers/$service"
+    # Zero hands the change log to the slot that just started; the old one exits 14 and Docker restarts it unless its policy is no.
+    for other in zero-blue zero-green ge-zero-zero-1; do
+      [ "$other" != "$service" ] && [ -f "$containers/$other" ] || continue
+      if [ "$(cat "$TEST_STATE/policy-$other" 2>/dev/null)" = no ]; then mv "$containers/$other" "$containers/$other.stopped"
+      else echo "restart:$other" >>"$TEST_STATE/order"; fi
+    done
     if [ -f "$TEST_STATE/exits-once" ] && [ "$image" = "$(cat "$TEST_STATE/exits-once")" ]; then rm -f "$TEST_STATE/exits-once"; exit 1; fi
     if [ -f "$TEST_STATE/next-lineage" ]; then while IFS= read -r lin; do [ -n "$lin" ] && mkdir -p "$GE_ZERO_DATA_DIR/litestream/$lin"; done <"$TEST_STATE/next-lineage"; fi
     if [ -f "$TEST_STATE/kill-after-up-$service" ]; then rm -f "$TEST_STATE/kill-after-up-$service"; kill -KILL "$$"; exit 1; fi ;;
@@ -364,6 +377,8 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
       }
       return result;
     },
+    /** Return a slot container's Docker restart policy as the stub records it. */
+    restartPolicy: (service: string) => read(`policy-${service}`).trim() || 'unless-stopped',
     /** Return true when a path exists inside the VM data directory. */
     dataExists: (rel: string) => existsSync(join(dataDir, rel)),
     /** Seed a Litestream lineage directory and optionally mark it active. */

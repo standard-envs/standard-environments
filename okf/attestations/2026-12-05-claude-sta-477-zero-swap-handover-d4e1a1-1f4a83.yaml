@@ -1,0 +1,19 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-477-zero-swap-handover"
+  at: "2026-12-05T22:30:57.660377Z"
+  kind: reread
+  status: pass
+  method: "Reread the release-swap paragraph and the blue/green slot paragraph against infra/zero/ge-zero-release.sh (swap_to_standby, abandon_standby, cleanup_stale_standby, --restore-restart) and start.sh; other sections not reread"
+  details: "The swap sets the serving container's restart policy to no before the standby starts, restores unless-stopped and starts it when a swap is abandoned, and start.sh restores it on boot (STA-477)"
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-477-zero-swap-handover"
+  at: "2026-12-05T22:31:02.873679Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because zero-display-sync.md changed; searched both for restart, swap, blue, green and ge-zero-release and found no text about the Zero release swap; the notes were not otherwise read"
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-477-zero-swap-handover"
+  at: "2026-12-05T22:31:02.873679Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because zero-display-sync.md changed; searched both for restart, swap, blue, green and ge-zero-release and found no text about the Zero release swap; the notes were not otherwise read"

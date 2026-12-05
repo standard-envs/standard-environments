@@ -55,6 +55,30 @@ test('first transition from legacy container starts green on 24848, installs red
     assert.equal(zero.order().indexOf('report') < zero.order().indexOf('stop:ge-zero-zero-1'), true);
   });
 
+for (const [slot, old] of [['blue', 'zero-blue'], ['green', 'zero-green'], ['legacy', 'ge-zero-zero-1']] as const) {
+  test(`the serving ${slot} slot stays down once the standby takes the change log, so it cannot take it back (STA-477)`,
+    /** Verify Docker does not restart the slot that lost the change log during a swap. */
+    t => {
+      const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), undefined, slot);
+      t.after(zero.clean);
+      const result = zero.run();
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(zero.order().includes(`restart:${old}`), false, zero.order().join(' '));
+      assert.equal(Object.keys(zero.runningContainers()).length, 1);
+    });
+}
+
+test('a failed standby gives the serving slot back its restart policy and starts it again',
+  /** Verify an abandoned swap restores unless-stopped and restarts the slot that lost the change log. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), NEW);
+    t.after(zero.clean);
+    assert.equal(zero.run().status, 0);
+    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
+    assert.equal(zero.restartPolicy('zero-blue'), 'unless-stopped');
+    assert.equal(zero.order().includes('restart:zero-blue'), false);
+  });
+
 test('the image already running calls nothing',
   /** Verify unchanged digest skips compose operations. */
   t => {

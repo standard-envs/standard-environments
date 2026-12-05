@@ -54,6 +54,8 @@ GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
   || docker image inspect "$slot_image" >/dev/null 2>&1
 GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
   docker compose --project-directory "$config_dir" up --detach --wait "zero-$slot"
+# A reboot mid-swap can leave the active slot at restart=no; the /run stale marker does not survive it (STA-477).
+"$release_bin" --restore-restart "$slot" || true
 "$release_bin" --redirect "$slot"
 
 if [ -z "$(cat "$config_dir/active-slot" 2>/dev/null || true)" ]; then
