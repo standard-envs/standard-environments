@@ -366,6 +366,9 @@ def _keys_and_fields(model: Any) -> tuple[list[str], list[str]]:
 async def _written_sql(model: Any) -> str:
     """The SQL `_write_projection` sends for one row of *model*."""
     session = _db()
+    # Review note (STA-371), finding shown invalid: the statement's structure does not
+    # depend on this row's values, so their types change no assertion; the two tests
+    # above that bind rows pin production-typed values column by column.
     row = _row(model, **{column.name: A for column in model.__table__.primary_key})
     await score_projection._write_projection(session, model, {A: row})
     return _sql(session.execute.await_args.args[0])
