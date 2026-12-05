@@ -96,6 +96,9 @@ who sees it and that admins and devs never do. It also says what a group row and
 show, and how the group page plays the lead lane or a picked lane. It gives the group page's
 loading and no-lanes texts, says what stays under the alert and its Retry when a later read
 fails, and shows a `curl` request that creates a folder with an SE key (2026-12-04, STA-284).
+Its conversion paragraph (`tasks-agent-traces-conversion-p`, STA-283) explains offline
+per-lane conversion, D4 credential masking, ATIF-optional native retention, raw upload
+deletion, and failed-group reasons.
 Getting started defines Round in its Core concepts table and has a Roles section (contributor, dev, admin and
 lab) with a "Who can read a run" table, both written from `ADMIN_ROLES`, `job_visible_to` and `can_read_run_group`;
 a run carrying a private skill's instructions is owner-only even for an admin. Getting started's "Signing in" section (STA-122) says access is by invitation and that signing in agrees to the Terms, which the sign-in page links to `TERMS_URL` in `web/src/lib/site.ts`; `site.test.ts` pins that origin to `landing/wrangler.jsonc`. Run setup's Run on row names both
