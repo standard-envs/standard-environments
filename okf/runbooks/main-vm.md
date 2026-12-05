@@ -354,6 +354,10 @@ shows, through the same `terraform_apply_root.sh --check` ([the gateway
 runbook](platform-gateway-cloud-run.md) section 1). `infra/gcpbatch/bootstrap` is exempt, as
 the one-time root that creates the state bucket on local state.
 
+The `infra/cloud-sql-backups` root (STA-359) is exempt from Deploy: Dave
+owns the independent project and state backend and must review and apply
+its plan separately. Its tests use a mock provider; no deploy job plans it.
+
 On every merge (not a rollback, and not while `DEPLOY_PAUSED` is `true`) the `terraform` job:
 
 - fails red when `scripts/terraform_roots.py check` finds a directory of `.tf` files under

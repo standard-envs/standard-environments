@@ -146,6 +146,11 @@ main's Alembic head, and none of its 96 tables with `created_at` held a row newe
 Production is a new regional instance with its own recovery
 objectives, identity, state root, and migration rehearsal.
 
+The separate [Cloud SQL export proposal](../runbooks/nightly-database-dumps.md#independent-cloud-sql-exports-sta-359)
+exports the app and gateway databases to an independently owned project.
+It has no provisioned resources yet and no Deploy apply path; Dave supplies
+the project, bucket, state backend and scoped IAM.
+
 ## Access boundary
 
 Cloud SQL rejects direct database connections. Every client uses a Cloud SQL

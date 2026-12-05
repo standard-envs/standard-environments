@@ -141,6 +141,14 @@ gcloud sql instances delete <inst>-drill-<mmdd> --project=$P --account=$A --quie
 gcloud sql instances list --project=$P --account=$A --filter="name~drill" --format="value(name)"   # prints nothing
 ```
 
+## Independent export rehearsal (STA-359)
+
+The in-project clone drill does not prove recovery from another project.
+The [independent export proposal](nightly-database-dumps.md#independent-cloud-sql-exports-sta-359)
+describes the separate bucket, operator-owned Terraform and the two logical
+database exports. Dave must provision the independently owned destination
+and obtain a verified isolated import before this recovery path is accepted.
+
 ## 6. The check program
 
 `scripts/cloud_sql_clone_drill_check.py` sets the clone-only password and runs the checks.

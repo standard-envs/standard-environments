@@ -490,6 +490,9 @@ properties.
 2. Inventory recoverable secret version identifiers and encryption dependencies
    outside database backups. Restrict Terraform state and backup access; a database
    backup alone does not restore keys, secret versions or authorization state.
+   The [STA-359 independent export proposal](nightly-database-dumps.md#independent-cloud-sql-exports-sta-359)
+   adds a separate project bucket path for both SQL dumps; Dave owns project
+   and IAM provisioning, and its export/import rehearsal is not verified yet.
 3. Restore each database into an isolated destination with no production routes,
    workers or upstream access. Retain original databases and key versions. Verify
    expected records and decryption using synthetic fixtures; measure actual recovery
