@@ -40,6 +40,7 @@ covers:
   - "services/api/tests/test_trace_uploads.py"
   - "services/api/tests/test_trace_upload_finalize.py"
   - "services/worker/tests/test_trace_conversions.py"
+  - "services/api/tests/test_trace_upload_finalize_locking.py"
 ---
 
 # Uploaded trace data

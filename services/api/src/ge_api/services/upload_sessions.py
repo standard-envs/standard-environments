@@ -350,16 +350,22 @@ async def _owned_digests(
 
 
 async def _owned_session(
-    session: AsyncSession, principal: Principal, session_id: UUID
+    session: AsyncSession,
+    principal: Principal,
+    session_id: UUID,
+    *,
+    check_expiry: bool = True,
 ) -> UploadSession:
-    """The caller's unexpired session, locked and authorized for its kind."""
+    """The caller's session, locked and authorized for its kind."""
+    predicates = [
+        UploadSession.session_id == session_id,
+        UploadSession.owner_id == principal.user_id,
+    ]
+    if check_expiry:
+        predicates.append(UploadSession.expires_at > datetime.now(UTC))
     row = await session.scalar(
         sa.select(UploadSession)
-        .where(
-            UploadSession.session_id == session_id,
-            UploadSession.owner_id == principal.user_id,
-            UploadSession.expires_at > datetime.now(UTC),
-        )
+        .where(*predicates)
         .with_for_update()
         .execution_options(populate_existing=True)
     )
@@ -519,7 +525,10 @@ async def finalize(
                     )
                 ),
                 layer_entries=_layer_entries,
-                owned_session=_owned_session,
+                # Phase 1 checked `expires_at`; preserve admission across slow I/O.
+                owned_session=lambda db, actor, sid: _owned_session(
+                    db, actor, sid, check_expiry=False
+                ),
                 drop_staged=_drop_staged,
                 finalized_lookup=_finalized_trace_group,
             )
