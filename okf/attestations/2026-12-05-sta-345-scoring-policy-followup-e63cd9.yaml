@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/agent4"
+  at: "2026-12-05T08:01:43.054100Z"
+  kind: reread
+  status: pass
+  method: "Reread the counted step grade and reward-sidecar rules against classify_step_failures and collect_reward_dimensions; ran the namespace and mixed-budget regression cases."
+  details: "The owning record supplies the exact canonical dimensions for aggregate sidecar validation; mixed budget markers remain distinct."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent4"
+  at: "2026-12-05T08:01:44.788024Z"
+  kind: reread
+  status: pass
+  method: "Reread the trial guide and matched its Batch conditions against the evidence property and source/task/manifest checks."
+  details: "The budget evidence paragraph explains the readable sidecars and checked grader-only regrade."

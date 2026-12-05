@@ -854,6 +854,25 @@ def test_a_step_verifier_that_started_counts_for_a_multi_step_timeout():
     assert ungraded_agent_error(payload)
 
 
+@pytest.mark.parametrize("kind", _BUDGET_ERRORS[1:])
+def test_mixed_budget_errors_use_the_budget_zero_marker(kind: str) -> None:
+    """A timeout beside another exhausted budget stays out of timeout-only counts."""
+    from ge_core.harbor.attempt_outcome import BUDGET_ZERO_KEY, budget_zero_key
+
+    payload = {
+        "finished_at": FINISHED["finished_at"],
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "step_results": [
+            {
+                "exception_info": {"exception_type": kind},
+                "verifier": {"started_at": FINISHED["started_at"]},
+            }
+        ],
+    }
+
+    assert budget_zero_key(payload) == BUDGET_ZERO_KEY
+
+
 @pytest.mark.parametrize(
     ("verifier_result", "scored"),
     [
@@ -1660,6 +1679,102 @@ def test_a_counted_error_keeps_a_successful_step_only_grade(kind, score) -> None
     }
 
     assert classify_step_failures(trial) is None
+
+
+@pytest.mark.parametrize("record", ["single", "agent", "grader"])
+@pytest.mark.parametrize(
+    "kind",
+    ["AgentTimeoutError", "ContextWindowExceededError", "AgentSafetyRefusalError"],
+)
+@pytest.mark.parametrize(
+    "names, dimensions",
+    [
+        (["solve"], ["solve/reward"]),
+        ([None, None], ["step[1]/reward", "step[2]/reward"]),
+        (["solve", "solve"], ["solve[1]/reward", "solve[2]/reward"]),
+        ([None, "step[1]"], ["@step[1]/reward", "step[1]/reward"]),
+    ],
+)
+def test_counted_step_grades_match_parent_sidecar_namespaces(
+    names, dimensions, kind, record
+) -> None:
+    """Each scored record matches aggregate errors in its full parent namespace."""
+    trial = {
+        "finished_at": FINISHED["finished_at"],
+        "step_results": [_step(name, {"exception_type": kind}, 0.5) for name in names],
+    }
+    errors = {
+        dimension: {"status": "errored", "kind": "aggregate", "error": "superseded"}
+        for dimension in dimensions
+    }
+    empty = {"finished_at": FINISHED["finished_at"]}
+    agent_record = trial if record == "agent" else empty if record == "grader" else None
+    grader = empty if record == "agent" else trial
+
+    assert (
+        classify_step_failures(grader, agent_record=agent_record, reward_errors=errors)
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "errors",
+    [
+        {"reward": {"status": "errored", "kind": "aggregate", "error": "unrelated"}},
+        {"other/reward": {"status": "errored", "kind": "aggregate", "error": "x"}},
+        {"solve/reward": {"status": "errored", "kind": "llm", "error": "down"}},
+        {"solve/reward": {"status": "errored", "kind": "aggregate"}},
+        {"solve/reward": []},
+    ],
+)
+def test_parent_sidecars_cannot_clear_unrelated_or_invalid_step_errors(errors) -> None:
+    """A canonical score supersedes only a well-formed aggregate error for its key."""
+    trial = {
+        "step_results": [
+            _step("solve", {"exception_type": "ContextWindowExceededError"}, 0.5)
+        ]
+    }
+
+    assert classify_step_failures(trial, reward_errors=errors) is not None
+
+
+def test_split_step_grading_does_not_join_rewards_from_another_record() -> None:
+    """A grader step's score cannot supply an unscored agent step's own grade."""
+    info = {"exception_type": "ContextWindowExceededError"}
+    agent_record = {"step_results": [_step("solve", info, None)]}
+    grader = {"step_results": [_step("solve", None, 0.5)]}
+    errors = {"solve/reward": {"status": "errored", "kind": "aggregate", "error": "x"}}
+
+    assert (
+        classify_step_failures(grader, agent_record=agent_record, reward_errors=errors)
+        is not None
+    )
+
+
+@pytest.mark.parametrize("sidecar", [False, True])
+@pytest.mark.parametrize("invalid", ["step", "reward", "conflict"])
+def test_step_sidecars_validate_the_parent_without_changing_absent_sidecars(
+    invalid, sidecar
+) -> None:
+    """A sidecar needs valid parent dimensions; absent ones keep local grading."""
+    trial = {
+        "step_results": [
+            _step("solve", {"exception_type": "ContextWindowExceededError"}, 0.5)
+        ]
+    }
+    if invalid == "step":
+        trial["step_results"].append({"step_name": 1})
+    elif invalid == "reward":
+        trial["step_results"].append(_step("other", None, float("nan")))
+    else:
+        trial["verifier_result"] = {"rewards": {"solve/reward": 0.25}}
+    errors = (
+        {"solve/reward": {"status": "errored", "kind": "aggregate", "error": "x"}}
+        if sidecar
+        else None
+    )
+
+    assert (classify_step_failures(trial, reward_errors=errors) is not None) is sidecar
 
 
 @pytest.mark.parametrize(
