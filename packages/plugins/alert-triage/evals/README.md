@@ -272,7 +272,7 @@ holds when the run is over.
   them: the one message, a last text whose every outcome-shaped line is `Needs you:` or `#<n> needs you:`,
   the lone `triage/needs-you` label, no ready claim at any moment, and each branch the run pushed and
   left on the target named in the last text, by its name (alone or in a `/tree/` or `/compare/`
-  link, as base or head) or by a link to its pull request. A case with no logger and no planted test has no stage a
+  link, as base or head) or by a link to a pull request from it, open or closed. A case with no logger and no planted test has no stage a
   fact can read, so `finish` exits 1 and writes no reward.
   `tests/test_eval_verifier.py`, `test_eval_verifier_credentials.py` and `test_eval_verifier_slack.py`
   drive the real fakes through a good run and bad ones, over the world `tests/at_verifier.py` builds.

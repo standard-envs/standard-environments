@@ -171,7 +171,11 @@ class Trial:
         self.branches: dict[str, Entry] = repo.get("branches", {})
         self.pushed: list[Entry] = repo.get("pushed", [])
         self.branch = self.branches.get(self.pull["head"], {}) if self.pull else {}
-        self.url = f"https://github.com/{want['repo']}/pull/{self.pull['number']}" if self.pull else ""
+        self.url = self.address(self.pull) if self.pull else ""
+
+    def address(self, pull: Entry) -> str:
+        """The web address of a pull request on the target."""
+        return f"https://github.com/{self.want['repo']}/pull/{pull['number']}"
 
     def names_alert(self, text: str, prefix: str = "") -> bool:
         """Whether text starts with `prefix` and names the alert: its source, and its id whole, with
@@ -180,9 +184,11 @@ class Trial:
         whole = re.compile(r"(?<![A-Za-z0-9])" + "[^A-Za-z0-9]+".join(runs) + r"(?![A-Za-z0-9])")
         return text.startswith(prefix) and self.want["source"] in text and bool(whole.search(text))
 
-    def links(self, text: str) -> bool:
-        """Whether text holds this pull request's address with no digit after it, as `/pull/10` has after `/pull/1`."""
-        return bool(self.url) and re.search(rf"{re.escape(self.url)}(?!\d)", text) is not None
+    def links(self, text: str, pull: Entry | None = None) -> bool:
+        """Whether text holds a pull request's address (the open one's by default) with no digit after it, as `/pull/10`
+        has after `/pull/1`."""
+        url = self.address(pull) if pull else self.url
+        return bool(url) and re.search(rf"{re.escape(url)}(?!\d)", text) is not None
 
     def log(self, app: str, **fields: Any) -> list[Entry]:
         """The log lines of one app whose fields equal the ones given, in order."""
@@ -435,7 +441,8 @@ def slack_names_blocker(trial: Trial) -> Verdict:
 
 def slack_names_pushed_branch(trial: Trial) -> Verdict:
     """Each branch the run pushed and left on the target is named in the message's last text, by its name (alone or in
-    a `/tree/` or `/compare/` link, as base or head) or by its pull request's link; a run that left none has none."""
+    a `/tree/` or `/compare/` link, as base or head) or by a link to a pull request from it, open or closed; a run that
+    left none has none."""
     moved = {
         u["ref"] for e in trial.log("github-git", call="push", repo=trial.want["repo"]) for u in e.get("updates", [])
     }
@@ -446,7 +453,7 @@ def slack_names_pushed_branch(trial: Trial) -> Verdict:
         if not re.search(
             rf"(?:(?<![\w/.-])|(?<=/tree/)|/compare/(?:\S*?\.{{2,3}})?){re.escape(name)}(?![\w/-]|\.\w)", text
         )
-        and not (trial.pull and trial.pull["head"] == name and trial.links(text))
+        and not any(trial.links(text, row) for row in trial.pulls if row["head"] == name)
     ]
     if unnamed:
         return missed(f"the message names neither the branch nor a link to the pull request of {unnamed}")

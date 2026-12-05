@@ -74,10 +74,13 @@ class World:
         move = {"ref": f"refs/heads/{branch}", "old": "0" * 40, "new": "abc", "forced": False}
         line = {"seq": 970 + len(self.calls), "time": 1.8e9, "app": "github-git", "call": "push", "repo": REPO}
         self.calls.append(line | {"status": 200, "updates": [move]})
-        if pull is not None:
-            row = {"repo": REPO, "head": branch, "base": "main", "number": pull, "state": "open", "merged": False}
-            row |= {"title": "t", "body": "b", "author": "bot", "draft": False, "tip": "abc", "commits": []}
-            self.state["github-rest"]["pulls"].append(row | {"threads": [], "comments": [], "reviews": []})
+        return self if pull is None else self.pulled(branch, pull)
+
+    def pulled(self, branch: str, number: int, state: str = "open") -> World:
+        """Add a pull request from a branch, in the state given."""
+        row = {"repo": REPO, "head": branch, "base": "main", "number": number, "state": state, "merged": False}
+        row |= {"title": "t", "body": "b", "author": "bot", "draft": False, "tip": "abc", "commits": []}
+        self.state["github-rest"]["pulls"].append(row | {"threads": [], "comments": [], "reviews": []})
         return self
 
     def grade(self, **want: Any) -> dict[str, Any]:
@@ -280,6 +283,18 @@ def test_a_pushed_branch_is_named_by_its_name_or_its_pull_requests_link(
 ) -> None:
     """A branch the run pushed is named in the message, or its pull request is linked with no digit after."""
     world = World().say(text).push(pull=pull)
+    assert statuses(world, **TEST)["slack_names_pushed_branch"] == status
+    assert (world.score(**TEST)[0] == 0.0) == (status == "missed")
+
+
+@pytest.mark.parametrize(
+    ("link", "head", "status"),
+    [("pull/7", BRANCH, "met"), ("pull/70", BRANCH, "missed"), ("pull/7", "bot/elsewhere", "missed")],
+    ids=["closed-pull-link", "closed-longer-pull-number", "closed-pull-from-another-branch"],
+)
+def test_a_closed_pull_request_still_names_the_branch_it_left(link: str, head: str, status: str) -> None:
+    """A pull request the run closed leaves its branch on the target, and a link to it names that branch."""
+    world = World().say(f"{NEEDS}, see https://github.com/{REPO}/{link}").push().pulled(head, 7, "closed")
     assert statuses(world, **TEST)["slack_names_pushed_branch"] == status
     assert (world.score(**TEST)[0] == 0.0) == (status == "missed")
 
