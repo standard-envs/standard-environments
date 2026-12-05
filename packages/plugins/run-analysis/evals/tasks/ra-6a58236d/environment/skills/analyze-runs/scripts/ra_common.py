@@ -139,18 +139,35 @@ LIST_ITEM = re.compile(r"^( {0,3}(?:[-*+]|\d{1,9}[.)]))( +|$)")
 QUOTED = re.compile(r"[\"“”'‘’`](\w+)[\"“”'‘’`]")
 
 
+def closes(fence: str, line: str) -> bool:
+    """Whether *line* closes the code block *fence* opened: a bare fence of its character at least as long, so a
+    `~~~` line inside a backtick block is code."""
+    mark = FENCE.match(line)
+    return bool(mark and mark.group(1).startswith(fence) and not line.strip().strip(fence[0]))
+
+
 def in_fence(lines: list[str]) -> list[bool]:
-    """Whether each of *lines* is a fence or code inside one; a block closes only on a bare fence of its
-    opener's character at least as long, so a `~~~` line inside a backtick block is code."""
+    """Whether each of *lines* is a fence or code inside one."""
     fence, out = "", []
     for line in lines:
         mark = FENCE.match(line)
         out.append(bool(fence or mark))
-        if fence and mark and mark.group(1).startswith(fence) and not line.strip().strip(fence[0]):
+        if fence and closes(fence, line):
             fence = ""
         elif not fence and mark:
             fence = mark.group(1)
     return out
+
+
+def interrupts(text: str) -> bool:
+    """Whether *text* opens a block that can end a paragraph: a rule, an ATX heading, a fence, a quote, or a list item
+    with text whose marker is a bullet or the number 1."""
+    if any(block.match(text) for block in (THEMATIC_BREAK, ATX_HEADING, FENCE, QUOTE)):
+        return True
+    if not (item := LIST_ITEM.match(text)) or not text[item.end() :].strip():
+        return False
+    marker = item.group(1).strip()
+    return marker in ("-", "*", "+") or int(marker[:-1]) == 1
 
 
 def refuse_setext(lines: list[str]) -> None:
@@ -160,12 +177,9 @@ def refuse_setext(lines: list[str]) -> None:
     # keeps it as HTML. That refusal names the line and the fix. METHOD.md has no HTML, and honouring HTML blocks
     # would mean adding CommonMark's seven HTML start and end rules to a guard whose only job is refusing headings.
     boxes: list[int | None] = []  # the open list items (each its content's indent) and quotes (None), outermost first
-    fenced, starts = in_fence(lines), (THEMATIC_BREAK, LIST_ITEM, ATX_HEADING, FENCE, QUOTE)
+    fence = ""  # the code fence open in the innermost item or quote
     para = table = piped = False  # the line above, in the innermost open box: paragraph text, a table row, text with |
     for at, line in enumerate(lines):
-        if fenced[at]:
-            para = table = piped = False
-            continue
         rest, held = line.expandtabs(4), 0
         for width in boxes:
             if width is None and (mark := QUOTE.match(rest)):
@@ -175,12 +189,15 @@ def refuse_setext(lines: list[str]) -> None:
             else:
                 rest = rest[width:]
             held += 1
+        if fence and held == len(boxes):
+            fence = "" if closes(fence, rest) else fence
+            continue
         if held < len(boxes):
-            if para and rest.strip() and not any(block.match(rest) for block in starts):
+            if para and rest.strip() and not interrupts(rest):
                 table = piped = False
                 continue  # a lazy line: paragraph text that stays in the item or quote above, never an underline
             del boxes[held:]
-            para = table = piped = False
+            fence, para, table, piped = "", False, False, False  # a fence closes with the item or quote that holds it
         elif para and SETEXT.match(rest):
             raise Fatal(
                 f"METHOD.md line {at + 1} underlines {lines[at - 1].strip()!r} as a Setext heading; write it as an "
@@ -191,7 +208,7 @@ def refuse_setext(lines: list[str]) -> None:
             if mark := QUOTE.match(rest):
                 boxes.append(None)
                 rest = rest[mark.end() :]
-            elif item and not THEMATIC_BREAK.match(rest) and (rest[item.end() :].strip() or not para):
+            elif item and not THEMATIC_BREAK.match(rest) and (not para or interrupts(rest)):
                 marker, gap = item.groups()
                 width = len(marker) + (len(gap) if len(gap) <= 4 and rest[item.end() :].strip() else 1)
                 boxes.append(width)  # an empty item, or one opening with indented code, holds its marker + 1 columns
@@ -199,6 +216,9 @@ def refuse_setext(lines: list[str]) -> None:
             else:
                 break
             para = table = piped = False
+        if mark := FENCE.match(rest):
+            fence, para, table, piped = mark.group(1), False, False, False
+            continue
         blank = not rest.strip()
         code = not (blank or para) and bool(INDENTED.match(rest))
         table = not blank and (table or piped and bool(TABLE_DELIMITER.match(rest)))
@@ -288,7 +308,7 @@ def method_ratings(found: dict[str, list[Any]]) -> dict[str, dict[str, Any]]:
     return ratings
 
 
-def check_score_scale(text: str, found: dict[str, list[Any]], ratings: dict[str, dict[str, Any]]) -> None:
+def check_score_scale(text: str, found: dict[str, list[Any]]) -> None:
     """Refuse a pass line with any nonzero digit past the brief's two decimals or above 1 (ra_check holds `own_score`
     to 0-1), and a rule in *text* restating the pass line as another number, even across a soft line break."""
     line, stated = float(found["pass_line"][0]), Decimal(found["pass_line"][0])
@@ -348,7 +368,7 @@ def diagnosis() -> dict[str, Any]:
     found = method_rows(text)
     check_method_names(found)
     ratings = method_ratings(found)
-    check_score_scale(text, found, ratings)
+    check_score_scale(text, found)
     check_rule_bans(text, ratings)
     return {
         "pass_line": float(found["pass_line"][0]),

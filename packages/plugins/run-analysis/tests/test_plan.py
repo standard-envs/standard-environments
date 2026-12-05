@@ -828,6 +828,45 @@ def test_a_rule_that_closes_a_list_item_or_quote_is_kept(lines):
     assert ra_plan.demoted(lines) == lines
 
 
+@pytest.mark.parametrize(
+    ("lines", "title"),
+    [
+        (["Scoring notes", "2. second point", "---"], "2. second point"),
+        (["- a", "  2. b", "  ---"], "2. b"),
+        (["- item", "2. x", "  ---"], "2. x"),
+    ],
+)
+def test_an_ordered_item_not_starting_at_1_continues_the_paragraph_an_underline_ends(lines, title):
+    """Only a bullet or `1.` item with text can interrupt a paragraph, so a `2.` line there is paragraph text, lazy
+    when it is less indented than its item."""
+    with pytest.raises(ra_common.Fatal, match=f"{re.escape(repr(title))} as a Setext heading"):
+        ra_plan.demoted(lines)
+
+
+def test_an_item_starting_at_1_interrupts_the_paragraph_and_a_rule_below_closes_it():
+    """A `1.` item ends the paragraph above it, so a `---` under the item's text is a rule that closes the list."""
+    lines = ["Scoring notes", "1. first point", "---"]
+    assert ra_plan.demoted(lines) == lines
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ["> ```", "> Title", "> ---", "> ```"],
+        ["- a", "  - b", "", "    ```", "    Title", "    ---", "    ```"],
+    ],
+)
+def test_a_fence_inside_a_list_item_or_quote_holds_code(lines):
+    """A fence is read inside the item or quote that holds it, so the lines it holds are code, never a heading."""
+    assert ra_plan.demoted(lines) == lines
+
+
+def test_a_fence_closes_with_the_quote_that_holds_it():
+    """A line without the quote's `>` ends the quote and the fence inside it, so text over `---` below is a heading."""
+    with pytest.raises(ra_common.Fatal, match="'Title' as a Setext heading"):
+        ra_plan.demoted(["> ```", "> code", "Title", "---"])
+
+
 def test_a_heading_with_closing_hashes_holds_its_section(monkeypatch):
     """`### Grader Rating ###` is the same heading in Markdown, so its ratings are read, not reported missing."""
     edited_method(monkeypatch, "\n### Grader Rating\n", "\n### Grader Rating ###\n")
