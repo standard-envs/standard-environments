@@ -17,20 +17,20 @@ from pathlib import Path
 
 from build_batch_runner_image import PinMismatch, build_harbor_wheels, harbor_fork_pin
 from harbor_branches import (
-    _GITHUB,
-    _RELEASE_TAG,
     UPSTREAM,
     UpdateError,
-    _out,
-    _run,
     declared_base,
     ensure_upstream,
     fork_remote,
+    git_output,
+    github_repo,
+    is_release_tag,
     newest_patched,
     newest_release,
     ordered_bases,
     patched_bases,
     pinned_base,
+    run_git,
     upstream_holds,
 )
 
@@ -97,7 +97,7 @@ def registry_trailers(path: Path) -> dict[str, dict[str, str]]:
 def read_stack(repo: Path, base: str, tip: str, held: str | None = None) -> list[Patch]:
     """Patches `base`..`tip` not in `held`, in order, each with three trailers or a row;
     a slug's later commit joins it unless a patch in between shares a file."""
-    raw = _out(
+    raw = git_output(
         repo,
         "log",
         "--reverse",
@@ -124,7 +124,7 @@ def read_stack(repo: Path, base: str, tip: str, held: str | None = None) -> list
             continue
         slug = found["Patch"]
         touched = set(
-            _out(
+            git_output(
                 repo, "diff-tree", "--no-commit-id", "--name-only", "-r", commit
             ).splitlines()
         )
@@ -147,7 +147,7 @@ def read_stack(repo: Path, base: str, tip: str, held: str | None = None) -> list
 
 def _state_path(repo: Path) -> Path:
     """Where a run is recorded: the fork checkout's own git directory."""
-    common = _out(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    common = git_output(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
     return Path(common) / STATE_FILE
 
 
@@ -188,20 +188,22 @@ def begin(
         raise UpdateError("an update is in progress; --continue, --drop or --abort it")
     ensure_upstream(repo, upstream_url)
     remote = fork_remote(repo, fork_url)
-    _out(repo, "fetch", "--quiet", remote)
+    git_output(repo, "fetch", "--quiet", remote)
     if at is not None:
-        target = _out(repo, "rev-parse", f"{at}^{{commit}}")
+        target = git_output(repo, "rev-parse", f"{at}^{{commit}}")
         name, tag = f"at-{target}", None
     else:
-        if tag and not _RELEASE_TAG.fullmatch(tag):
+        if tag and not is_release_tag(tag):
             raise UpdateError(
                 f"{tag} is not a vX.Y.Z release, so patched/{tag} would name no base; "
                 f"use --at {tag}"
             )
-        if tag and not _out(repo, "ls-remote", "--tags", UPSTREAM, f"refs/tags/{tag}"):
+        if tag and not git_output(
+            repo, "ls-remote", "--tags", UPSTREAM, f"refs/tags/{tag}"
+        ):
             raise UpdateError(f"upstream has no tag {tag}")
         tag = tag or newest_release(repo)
-        target = _out(repo, "rev-parse", f"refs/tags/{tag}^{{commit}}")
+        target = git_output(repo, "rev-parse", f"refs/tags/{tag}^{{commit}}")
         name = tag
     if not upstream_holds(repo, target):
         raise UpdateError(f"{at or tag} is not a commit on an upstream branch")
@@ -235,7 +237,9 @@ def begin(
         ]
     worktree = repo.parent / f"{repo.name}-worktrees" / f"sync-{name}"
     if (
-        _run(repo, "rev-parse", "-q", "--verify", f"refs/heads/sync/{name}").returncode
+        run_git(
+            repo, "rev-parse", "-q", "--verify", f"refs/heads/sync/{name}"
+        ).returncode
         == 0
     ):
         raise UpdateError(
@@ -249,7 +253,7 @@ def begin(
     state = _initial_state(name, tag, target, previous, fork_url, worktree, push, queue)
     made: list[str] = []
     try:
-        _out(
+        git_output(
             repo,
             "worktree",
             "add",
@@ -260,16 +264,16 @@ def begin(
             target,
         )
         made.append("worktree")
-        _out(repo, "branch", f"patched/{name}", target)
+        git_output(repo, "branch", f"patched/{name}", target)
         made.append("patched")
         _save(repo, state)
     except (UpdateError, OSError):
         # Undo only what this run made, so a rerun starts clean.
         if "worktree" in made:
-            _run(repo, "worktree", "remove", "--force", str(worktree))
+            run_git(repo, "worktree", "remove", "--force", str(worktree))
         if "patched" in made:
-            _run(repo, "branch", "--quiet", "-D", f"patched/{name}")
-        _run(repo, "branch", "--quiet", "-D", f"sync/{name}")
+            run_git(repo, "branch", "--quiet", "-D", f"patched/{name}")
+        run_git(repo, "branch", "--quiet", "-D", f"sync/{name}")
         raise
     return state
 
@@ -304,19 +308,19 @@ def _initial_state(
 def _picking(worktree: Path) -> bool:
     """Whether a cherry-pick is stopped in the worktree."""
     return (
-        _run(worktree, "rev-parse", "-q", "--verify", "CHERRY_PICK_HEAD").returncode
+        run_git(worktree, "rev-parse", "-q", "--verify", "CHERRY_PICK_HEAD").returncode
         == 0
     )
 
 
 def _unmerged(worktree: Path) -> list[str]:
     """The files a stopped cherry-pick left in conflict."""
-    return _out(worktree, "diff", "--name-only", "--diff-filter=U").splitlines()
+    return git_output(worktree, "diff", "--name-only", "--diff-filter=U").splitlines()
 
 
 def _nothing_staged(worktree: Path) -> bool:
     """Whether the index equals HEAD, which is how an absorbed commit replays."""
-    return _run(worktree, "diff", "--cached", "--quiet").returncode == 0
+    return run_git(worktree, "diff", "--cached", "--quiet").returncode == 0
 
 
 def _conflict_report(repo: Path, state: dict, item: dict, files: list[str]) -> str:
@@ -324,7 +328,7 @@ def _conflict_report(repo: Path, state: dict, item: dict, files: list[str]) -> s
     upstream = "(first run)"
     if state["previous"] is not None:
         span = f"{state['previous']['base']}..{state['target']}"
-        upstream = _out(repo, "log", "--format=  %h %s", span, "--", *files)
+        upstream = git_output(repo, "log", "--format=  %h %s", span, "--", *files)
     return (
         f"patch `{item['slug']}` conflicts on {state['name']}\n"
         f"Why: {item['why']}\nProof: {item['proof']}\n"
@@ -339,20 +343,24 @@ def _conflict_report(repo: Path, state: dict, item: dict, files: list[str]) -> s
 def _settle(repo: Path, state: dict, worktree: Path, item: dict) -> None:
     """Fold a replayed patch into one commit and record what became of it; a fold
     that an earlier run started and could not commit is finished first."""
-    applied = int(_out(worktree, "rev-list", "--count", f"{item['start']}..HEAD"))
+    applied = int(git_output(worktree, "rev-list", "--count", f"{item['start']}..HEAD"))
     if applied == 0 and not item.get("folding"):
         state["dropped"].append({"slug": item["slug"], "reason": ABSORBED})
         return
     if applied > 1:
         span = f"{item['start']}..HEAD"
-        item["folding"] = _out(worktree, "rev-list", "--reverse", span).splitlines()[0]
+        item["folding"] = git_output(
+            worktree, "rev-list", "--reverse", span
+        ).splitlines()[0]
         _save(repo, state)
-        _out(worktree, "reset", "--quiet", "--soft", item["start"])
+        git_output(worktree, "reset", "--quiet", "--soft", item["start"])
     if item.get("folding"):
         if not _nothing_staged(worktree):
-            _out(worktree, "commit", "--quiet", "-C", item["folding"])
+            git_output(worktree, "commit", "--quiet", "-C", item["folding"])
         item["folding"] = None
-    head = _out(worktree, "log", "-1", "--format=%H%x09%(trailers:key=Patch,valueonly)")
+    head = git_output(
+        worktree, "log", "-1", "--format=%H%x09%(trailers:key=Patch,valueonly)"
+    )
     commit, _, named = head.partition("\t")
     if commit != item["start"] and not named.strip():
         # A registry-described commit gets its trailers, so the new stack needs no row.
@@ -360,7 +368,7 @@ def _settle(repo: Path, state: dict, worktree: Path, item: dict) -> None:
         # a later registry commit's why is dropped as any later commit's is; read_stack
         # admits only described commits, so a HEAD with no Patch trailer needs this.
         values = (item["slug"], item["why"], item["proof"])
-        _out(
+        git_output(
             worktree,
             "commit",
             "--quiet",
@@ -384,20 +392,20 @@ def advance(repo: Path) -> dict:
     while state["queue"]:
         item = state["queue"][0]
         if item["start"] is None:
-            item["start"] = _out(worktree, "rev-parse", "HEAD")
+            item["start"] = git_output(worktree, "rev-parse", "HEAD")
             _save(repo, state)
         while item["done"] < len(item["commits"]):
-            picked = _run(worktree, "cherry-pick", item["commits"][item["done"]])
+            picked = run_git(worktree, "cherry-pick", item["commits"][item["done"]])
             if picked.returncode != 0:
                 if not _picking(worktree):
                     raise UpdateError(f"cherry-pick failed: {picked.stderr.strip()}")
                 files = _unmerged(worktree)
                 if files or not _nothing_staged(worktree):
                     item["conflicted"] = item["stopped"] = True
-                    item["head"] = _out(worktree, "rev-parse", "HEAD")
+                    item["head"] = git_output(worktree, "rev-parse", "HEAD")
                     _save(repo, state)
                     raise Conflict(_conflict_report(repo, state, item, files))
-                _out(worktree, "cherry-pick", "--skip")
+                git_output(worktree, "cherry-pick", "--skip")
             item["done"] += 1
             _save(repo, state)
         _settle(repo, state, worktree, item)
@@ -420,10 +428,12 @@ def resume(repo: Path) -> dict:
             if files:
                 raise UpdateError("still in conflict: " + ", ".join(files))
             if _nothing_staged(worktree):
-                _out(worktree, "cherry-pick", "--skip")
+                git_output(worktree, "cherry-pick", "--skip")
             else:
-                _out(worktree, "-c", "core.editor=true", "cherry-pick", "--continue")
-        elif _out(worktree, "rev-parse", "HEAD") == item["head"]:
+                git_output(
+                    worktree, "-c", "core.editor=true", "cherry-pick", "--continue"
+                )
+        elif git_output(worktree, "rev-parse", "HEAD") == item["head"]:
             raise UpdateError(
                 f"patch `{item['slug']}` was abandoned without a commit; re-patch "
                 "and commit it, or --drop it"
@@ -448,13 +458,13 @@ def drop(repo: Path, slug: str, reason: str) -> dict:
     current = state["queue"][0]
     if current["slug"] == slug and current["start"] is not None:
         if _picking(worktree):
-            _out(worktree, "cherry-pick", "--abort")
-        _out(worktree, "reset", "--quiet", "--hard", current["start"])
+            git_output(worktree, "cherry-pick", "--abort")
+        git_output(worktree, "reset", "--quiet", "--hard", current["start"])
     record: dict = {"slug": slug, "reason": reason}
     if slug in state["kept"] or slug in state["rewritten"]:
         # A split patch's earlier commits are already in the stack under another patch.
         record["only"] = [
-            _out(repo, "log", "-1", "--format=%s", commit)
+            git_output(repo, "log", "-1", "--format=%s", commit)
             for item in state["queue"]
             if item["slug"] == slug
             for commit in item["commits"]
@@ -501,7 +511,7 @@ def finish(
         raise UpdateError("patches are still queued; --continue or --drop them first")
     worktree = Path(state["worktree"])
     # Untracked files count: the gate would test them but the push would leave them out.
-    uncommitted = _out(worktree, "status", "--porcelain")
+    uncommitted = git_output(worktree, "status", "--porcelain")
     if uncommitted:
         raise UpdateError(f"{worktree} has uncommitted changes:\n{uncommitted}")
     stack = read_stack(worktree, state["target"], "HEAD")
@@ -519,7 +529,7 @@ def finish(
         refs = [f"refs/heads/patched/{name}", f"refs/heads/sync/{name}"]
         if state["tag"] is not None:
             refs.append(f"refs/tags/{state['tag']}")
-        _out(repo, "push", "--quiet", "--atomic", remote, *refs)
+        git_output(repo, "push", "--quiet", "--atomic", remote, *refs)
         state["phase"] = "pushed"
         _save(repo, state)
     if open_pr is not None and stack:
@@ -543,9 +553,9 @@ def abort(repo: Path) -> None:
         )
     worktree = Path(state["worktree"])
     if worktree.exists():
-        _out(repo, "worktree", "remove", "--force", str(worktree))
+        git_output(repo, "worktree", "remove", "--force", str(worktree))
     for branch in (f"sync/{state['name']}", f"patched/{state['name']}"):
-        _out(repo, "branch", "--quiet", "-D", branch)
+        git_output(repo, "branch", "--quiet", "-D", branch)
     _state_path(repo).unlink()
 
 
@@ -557,7 +567,7 @@ def run_gate(worktree: Path, base: str) -> None:
         ["uv", "run", "pytest", "tests/unit", "packages/rewardkit/tests", "-q"],
     ):
         subprocess.run(command, cwd=worktree, check=True)
-    changed = _out(
+    changed = git_output(
         worktree, "diff", "--name-only", "--diff-filter=d", base, "HEAD", "--", "*.py"
     ).splitlines()
     if changed:
@@ -576,7 +586,7 @@ def open_pull_request(fork_url: str) -> Callable[..., None]:
     """A `gh pr create` bound to the fork for `finish`; refused without `gh`."""
     if shutil.which("gh") is None:
         raise UpdateError("gh is not on PATH; install it before a pushing run")
-    repository = _GITHUB.sub("", fork_url).removesuffix(".git")
+    repository = github_repo(fork_url)
 
     def create(*, base: str, head: str, title: str, body: str) -> None:
         """Open the pull request whose diff is exactly our patch stack, unless an
@@ -607,7 +617,7 @@ def status(repo: Path, *, fork_url: str, upstream_url: str, pin_commit: str) -> 
     GE's pin."""
     ensure_upstream(repo, upstream_url)
     remote = fork_remote(repo, fork_url)
-    _out(repo, "fetch", "--quiet", remote)
+    git_output(repo, "fetch", "--quiet", remote)
     tag = newest_release(repo)
     name, tip, waiting_on, current = None, None, None, False
     try:
@@ -616,10 +626,10 @@ def status(repo: Path, *, fork_url: str, upstream_url: str, pin_commit: str) -> 
         waiting_on = str(unmerged)
     else:
         if newest is not None:
-            name, tip = newest[0], _out(repo, "rev-parse", newest[1])
+            name, tip = newest[0], git_output(repo, "rev-parse", newest[1])
             release = f"refs/tags/{tag}^{{commit}}"
             base = declared_base(repo, *newest)
-            behind = _run(repo, "merge-base", "--is-ancestor", release, base)
+            behind = run_git(repo, "merge-base", "--is-ancestor", release, base)
             current = behind.returncode == 0
     return {
         "upstream_tag": tag,
@@ -698,7 +708,7 @@ def move_pin(
 def breaking_changes(repo: Path, old_base: str, new_base: str) -> list[str]:
     """The breaking entries upstream's changelog gained between two bases, each
     under the heading it was added to."""
-    diff = _out(
+    diff = git_output(
         repo, "diff", "--unified=1000000", old_base, new_base, "--", "CHANGELOG.md"
     )
     found: list[str] = []
@@ -728,13 +738,13 @@ def checkout(
 ) -> str:
     """Move an editable checkout to the newest `patched/<name>` and refresh its
     environment; refuses when tracked files have uncommitted changes."""
-    uncommitted = _out(path, "status", "--porcelain", "--untracked-files=no")
+    uncommitted = git_output(path, "status", "--porcelain", "--untracked-files=no")
     if uncommitted:
         raise UpdateError(
             f"{path} has uncommitted changes; nothing was switched:\n{uncommitted}"
         )
     remote = fork_remote(path, fork_url)
-    _out(path, "fetch", "--quiet", remote)
+    git_output(path, "fetch", "--quiet", remote)
     # Upstream's tags give each `patched/vX.Y.Z` branch the base it is ordered by.
     ensure_upstream(path, upstream_url)
     newest = newest_patched(path, remote)
@@ -743,19 +753,21 @@ def checkout(
     name = newest[0]
     branch, tracked = f"patched/{name}", f"{remote}/patched/{name}"
     if (
-        _run(path, "rev-parse", "-q", "--verify", f"refs/heads/{branch}").returncode
+        run_git(path, "rev-parse", "-q", "--verify", f"refs/heads/{branch}").returncode
         == 0
     ):
-        _out(path, "switch", "--quiet", branch)
-        _out(path, "merge", "--quiet", "--ff-only", tracked)
-        if _out(path, "rev-parse", "HEAD") != _out(path, "rev-parse", tracked):
+        git_output(path, "switch", "--quiet", branch)
+        git_output(path, "merge", "--quiet", "--ff-only", tracked)
+        if git_output(path, "rev-parse", "HEAD") != git_output(
+            path, "rev-parse", tracked
+        ):
             raise UpdateError(
                 f"{branch} is ahead of {tracked}; push or drop those commits"
             )
     else:
         # Covered: test_checkout_moves_an_editable_checkout_to_the_newest_patched_branch
         # starts on patched/v1.0.0, so patched/v1.1.0 is created here.
-        _out(path, "switch", "--quiet", "-c", branch, "--track", tracked)
+        git_output(path, "switch", "--quiet", "-c", branch, "--track", tracked)
     sync(path)
     return branch
 
@@ -821,13 +833,13 @@ def _pin(args: argparse.Namespace) -> int:
     # upstream's tag of that name, and the fork fetch below needs the network
     # anyway; a wrong `upstream` URL is named.
     ensure_upstream(args.fork, UPSTREAM_URL)
-    _out(args.fork, "fetch", "--quiet", remote)
+    git_output(args.fork, "fetch", "--quiet", remote)
     if args.commit is None:
         newest = newest_patched(args.fork, remote)
         if newest is None:
             raise UpdateError("the fork has no patched/* branch to pin")
         args.commit = newest[1]
-    new = _out(args.fork, "rev-parse", f"{args.commit}^{{commit}}")
+    new = git_output(args.fork, "rev-parse", f"{args.commit}^{{commit}}")
     if new == pin.commit:
         check = subprocess.run(["uv", "lock", "--check"], cwd=REPO_ROOT, check=False)
         if check.returncode != 0:
@@ -838,7 +850,7 @@ def _pin(args: argparse.Namespace) -> int:
     new_base = pinned_base(args.fork, remote, new)
     # A commit with neither trailers nor a registry row is refused here, by name.
     read_stack(args.fork, new_base, new)
-    old_base = _out(args.fork, "merge-base", pin.commit, new_base)
+    old_base = git_output(args.fork, "merge-base", pin.commit, new_base)
     moved = move_pin(REPO_ROOT, url=pin.url, old=pin.commit, new=new, lock=_uv_lock)
     for path in moved:
         print(f"moved the pin in {path.relative_to(REPO_ROOT)}")

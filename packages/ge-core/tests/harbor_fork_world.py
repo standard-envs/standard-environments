@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import os
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -68,12 +69,30 @@ def _init(repo: Path, *, bare: bool = False) -> Path:
     return repo
 
 
+_COMMIT_ENV = {
+    "GIT_AUTHOR_NAME": "t",
+    "GIT_AUTHOR_EMAIL": "t@example.com",
+    "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z",
+    "GIT_COMMITTER_NAME": "t",
+    "GIT_COMMITTER_EMAIL": "t@example.com",
+    "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z",
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+}
+
+
 def _commit(repo: Path, message: str, **files: str) -> str:
     """Write `files` (underscores in a name become dots), commit, return the sha."""
     for name, text in files.items():
         (repo / name.replace("__", ".")).write_text(text)
     _git(repo, "add", "-A")
-    _git(repo, "commit", "--quiet", "-m", message)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "--quiet", "-m", message],
+        check=True,
+        capture_output=True,
+        text=True,
+        env={**os.environ, **_COMMIT_ENV},
+    )
     return _git(repo, "rev-parse", "HEAD")
 
 

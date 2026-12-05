@@ -1,0 +1,7 @@
+- note: "okf/runbooks/harbor-update.md"
+  by: "agy/sta-402-harbor-branches-api"
+  at: "2026-12-05T01:01:05.427281Z"
+  kind: reread
+  status: pass
+  method: "Read the whole okf/runbooks/harbor-update.md against the changed public helpers (run_git, git_output, github_repo, is_release_tag) in scripts/harbor_branches.py and their callers in scripts/harbor_update.py; did not re-read unchanged fork-build code."
+  details: "harbor_update.py now imports public helpers from harbor_branches.py instead of private _-prefixed helpers; behavior and documented commands in the runbook are unchanged."
