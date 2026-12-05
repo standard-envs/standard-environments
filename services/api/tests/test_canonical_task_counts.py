@@ -52,7 +52,9 @@ def test_shared_job_is_a_set_based_job_id_clause() -> None:
     from ge_api.db.tables import JobSubmission
     from ge_api.services.benchmark_access import shared_job
 
-    clause = shared_job(None, JobSubmission.job_id, benchmark_id=sa.null())
+    clause = shared_job(
+        None, JobSubmission.job_id, benchmark_id=sa.null(), families=[("o", "t")]
+    )
 
     assert isinstance(clause, sa.sql.elements.BinaryExpression)
     assert clause.operator is sa.sql.operators.in_op

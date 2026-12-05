@@ -282,6 +282,91 @@ def _in_shared_run(shared: Any, job_id: Any) -> sa.ColumnElement[bool]:
     return job_id.in_(sa.select(jobs.c.job_id))
 
 
+def _shared_job_correlated(
+    principal: QueryViewer | None,
+    job_id: Any,
+    *,
+    benchmark_id: Any | None = None,
+) -> sa.ColumnElement[bool]:
+    """Share pinned retries; a benchmark context supplies its read grant."""
+    # Read from the job outward: its own run, then its parents only when it names one.
+    # Measured 2026-11-13: walking down from every shared run cost each read 130 ms.
+    # Review (pre-push, the walk now runs per row and may slow bulk reads) checked on
+    # production 2026-11-13: only a job naming a parent starts a walk (456 of 14,531),
+    # and bulk reads got faster (count over every job 292 to 70 ms, every trial 164 to
+    # 98 ms); `test_shared_job_walk_up.py` held the walk to them until STA-107.
+    shared = (
+        sa.select(RunGroup.group_id)
+        .where(shared_group(principal, benchmark_id=benchmark_id))
+        .cte()
+    )
+    start, first = aliased(JobSubmission), aliased(JobSubmission)
+    chain = (
+        sa.select(
+            first.job_id,
+            first.task_id,
+            first.retry_of_job_id,
+            first.source_agent_job_id,
+            first.retry_of_trial_id,
+        )
+        .where(first.job_id == start.job_id)
+        .correlate(start)
+        .cte(recursive=True, nesting=True)
+    )
+    parent = aliased(JobSubmission)
+    # Keep each recursive lineage step's source lookup on its trial id, instead of
+    # hashing every trial when the planner chooses a set-based join.
+    source_trial = (
+        sa.select(Trial.job_id, Trial.task_id)
+        .where(Trial.trial_id == chain.c.retry_of_trial_id)
+        .correlate(chain)
+        .offset(0)
+        .lateral("shared_source_trial")
+    )
+    readable_task = (
+        sa.select(1)
+        .where(
+            Task.task_id == chain.c.task_id,
+            visible_to(principal, benchmark_id=benchmark_id),
+        )
+        .correlate(chain)
+        .exists()
+    )
+    chain = chain.union(
+        sa.select(
+            parent.job_id,
+            parent.task_id,
+            parent.retry_of_job_id,
+            parent.source_agent_job_id,
+            parent.retry_of_trial_id,
+        )
+        .select_from(chain)
+        .outerjoin(source_trial, sa.true())
+        .join(parent, lineage_parent(chain.c, parent, source_trial.c))
+        .where(sa.or_(same_task_step(chain.c, parent, source_trial.c), readable_task))
+    )
+    # `start` is a separate row so Postgres can answer one job by its key, or many
+    # jobs from one set built from the few jobs that name a parent.
+    descends = (
+        sa.select(1)
+        .where(
+            start.job_id == job_id,
+            sa.or_(
+                start.retry_of_job_id.is_not(None),
+                start.source_agent_job_id.is_not(None),
+                start.retry_of_trial_id.is_not(None),
+            ),
+            sa.select(1)
+            .select_from(chain)
+            .where(_in_shared_run(shared, chain.c.job_id))
+            .exists(),
+        )
+        .correlate_except(start)
+        .exists()
+    )
+    return sa.or_(_in_shared_run(shared, job_id), descends)
+
+
 def shared_job(
     principal: QueryViewer | None,
     job_id: Any,
@@ -291,6 +376,10 @@ def shared_job(
 ) -> sa.ColumnElement[bool]:
     """Share pinned retries; a benchmark context supplies its read grant. *families*
     limits the walk to those task families without changing the rule."""
+    if families is None:
+        # The set-based form rebuilds a global set; a single-row caller keeps the
+        # correlated walk. Both call the same sharing helpers.
+        return _shared_job_correlated(principal, job_id, benchmark_id=benchmark_id)
     # One uncorrelated set of shared job ids: the direct run plus every lineage
     # descent, so a bulk read walks the few lineage rows once (STA-408).
     orgs = text_array(org for org, _ in (families or ()))
