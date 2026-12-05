@@ -29,6 +29,7 @@ from ge_core.trace_convert import (
     TraceConvertResult,
     result_name,
     trace_conversion_workflow_id,
+    tree_depths,
 )
 from ge_worker.metering import (
     close_cloud_run,
@@ -71,25 +72,7 @@ def _topological_lanes(lanes: list[ConvertedLane]) -> list[tuple[ConvertedLane, 
     if len(roots) != 1:
         raise ValueError("conversion result must have exactly one lead lane")
 
-    depths: dict[UUID, int] = {}
-    for lane in lanes:
-        if lane.lane_id in depths:
-            continue
-        chain: list[UUID] = []
-        visiting: set[UUID] = set()
-        cursor: UUID | None = lane.lane_id
-        while cursor is not None and cursor not in depths:
-            if cursor in visiting:
-                raise ValueError("conversion result contains a cyclic lane parent link")
-            if cursor not in by_id:
-                raise ValueError(f"lane {lane.lane_id} references unknown parent")
-            visiting.add(cursor)
-            chain.append(cursor)
-            cursor = by_id[cursor].parent_lane_id
-        base = -1 if cursor is None else depths[cursor]
-        for offset, node_id in enumerate(reversed(chain), start=1):
-            depths[node_id] = base + offset
-
+    depths = tree_depths({lane.lane_id: lane.parent_lane_id for lane in lanes})
     ordered = sorted(
         enumerate(lanes),
         key=lambda item: (depths[item[1].lane_id], item[0]),

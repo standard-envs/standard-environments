@@ -752,3 +752,53 @@ async def test_harbor_run_registry_and_sandbox_stderr_tail_and_timeout(
             egress=False,
             timeout=0.05,
         )
+
+
+async def test_post_masking_atif_expansion_drops_atif_without_failing_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If JSON escaping expands masked ATIF over `MAX_ATIF_BYTES`, drop ATIF only."""
+    # Non-ASCII UTF-8 (3 bytes/char) expands to 6-byte `\uXXXX` escapes in json.dump.
+    raw_atif = json.dumps(
+        _fake_harbor_trajectory("漢" * 40), ensure_ascii=False
+    ).encode("utf-8")
+    escaped_len = len(
+        json.dumps(_fake_harbor_trajectory("漢" * 40), ensure_ascii=True).encode(
+            "utf-8"
+        )
+    )
+    assert len(raw_atif) < escaped_len
+    monkeypatch.setattr(plugin_atif, "MAX_ATIF_BYTES", len(raw_atif) + 10)
+    assert escaped_len > plugin_atif.MAX_ATIF_BYTES
+
+    cas = _MemoryCas()
+    manifest_digest = _upload_manifest(cas, {"trial-1/trajectory.json": raw_atif})
+    named = _MemoryNamedStore()
+
+    async def run_local(
+        argv: list[str], *, home: Path, env: dict[str, str], launcher: Any, egress: bool
+    ) -> int:
+        """Run sandbox conversion inline."""
+        del home, env, launcher, egress
+        convert_sandbox_dir(Path(argv[argv.index("--sandbox-convert") + 1]))
+        return 0
+
+    monkeypatch.setattr("ge_core.trace_convert._run_sandboxed", run_local)
+    order = TraceConvertOrder(
+        group_id=GROUP_ID,
+        source="harbor",
+        upload_manifest_digest=manifest_digest,
+        cas_bucket="test-bucket",
+        cas_project="test-project",
+    )
+    result = await run_conversion(
+        order,
+        storage=cast(ObjectStorage, cas),
+        named=named,
+        work=tmp_path / "work",
+        launcher=Path("/bin/true"),
+    )
+    assert result.ok is True
+    assert len(result.lanes) == 1
+    assert result.lanes[0].atif_digest is None
+    assert result.lanes[0].native_digest in cas.objects

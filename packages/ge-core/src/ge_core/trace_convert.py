@@ -15,7 +15,7 @@ import shutil
 import stat
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -32,11 +32,15 @@ from ge_core.layer_manifest import LayerEntry, decode_layer_manifest
 from ge_core.pinned_clis import PluginRun, pinned_cli
 from ge_core.plugin_exec import (
     ERROR_TAIL_BYTES,
+    MAX_REPORT_MANIFEST_BYTES,
     SANDBOX_PATH,
     Launcher,
     harbor_conversion,
     sandbox_launcher,
     sandboxed,
+)
+from ge_core.plugin_exec import (
+    _stop as _stop_sandbox,
 )
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub
@@ -56,10 +60,29 @@ TRACE_CONVERT_ORDER_ENV = "GE_TRACE_CONVERT_ORDER"
 WORK_DIR = Path("/work/trace-convert")
 #: Bounded stderr tail retained when the offline sandbox exits non-zero.
 MAX_STDERR_TAIL_BYTES = ERROR_TAIL_BYTES
-#: Wall-clock bound on one offline sandbox invocation inside a conversion job.
-SANDBOX_TIMEOUT_SEC = 1500.0
-#: Byte bound on `summary.json` emitted by the offline conversion sandbox.
-MAX_SUMMARY_BYTES = 16 * 1024 * 1024
+
+
+def tree_depths[NodeT](parents: Mapping[NodeT, NodeT | None]) -> dict[NodeT, int]:
+    """Compute iterative node depths from *parents*, rejecting cycles/orphans."""
+    depths: dict[NodeT, int] = {}
+    for start in parents:
+        if start in depths:
+            continue
+        chain: list[NodeT] = []
+        visiting: set[NodeT] = set()
+        cursor: NodeT | None = start
+        while cursor is not None and cursor not in depths:
+            if cursor in visiting:
+                raise ValueError("lane tree contains a cyclic parent link")
+            if cursor not in parents:
+                raise ValueError(f"lane {start} references unknown parent")
+            visiting.add(cursor)
+            chain.append(cursor)
+            cursor = parents[cursor]
+        base = -1 if cursor is None else depths[cursor]
+        for offset, node in enumerate(reversed(chain), start=1):
+            depths[node] = base + offset
+    return depths
 
 
 def trace_conversion_workflow_id(group_id: UUID | str) -> str:
@@ -267,29 +290,29 @@ _HARNESS_PINNED_CLI: dict[str, str] = {
     "claude-code": "claude-code",
     "codex": "codex",
     "antigravity": "agy",
+    "cursor": "cursor",
 }
-
-#: Cursor IDE is not a pinned classifier CLI; keep its Harbor mapping here.
-_CURSOR_HARBOR_RUN = PluginRun(
-    skills_dir="",
-    argv=(),
-    harbor_agent="cursor-cli",
-    harbor_logs="",
-    harbor_filename="cursor-cli.txt",
-)
 
 
 def _harbor_run_for(harness: str) -> PluginRun | None:
     """Return the `PluginRun` mapping telling Harbor how to convert *harness*."""
     cli_name = _HARNESS_PINNED_CLI.get(harness)
-    if cli_name is not None:
-        cli = pinned_cli(cli_name)
-        if cli is None or cli.run is None:
-            return None
+    if cli_name is None:
+        return None
+    cli = pinned_cli(cli_name)
+    if cli is None:
+        return None
+    if cli.run is not None:
         # Uploaded traces are already path-validated; allow any filename.
         return replace(cli.run, harbor_source=None)
-    if harness == "cursor":
-        return _CURSOR_HARBOR_RUN
+    if harness == "cursor" and cli.harbor_agent:
+        return PluginRun(
+            skills_dir="",
+            argv=(),
+            harbor_agent=cli.harbor_agent,
+            harbor_logs="",
+            harbor_filename=f"{cli.harbor_agent}.txt",
+        )
     return None
 
 
@@ -332,6 +355,10 @@ def _convert_one_lane(
             converted_dir = converted.trajectory.parent
             with atif_out.open("w", encoding="utf-8") as handle:
                 plugin_atif.mask_trajectory(converted.trajectory, handle, ())
+        if atif_out.stat().st_size > plugin_atif.MAX_ATIF_BYTES:
+            raise plugin_atif.AtifLimitExceeded(
+                "masked ATIF exceeds MAX_ATIF_BYTES after JSON serialization"
+            )
         masked_data = json.loads(atif_out.read_text(encoding="utf-8"))
         event_count, started_at, ended_at = _atif_summary(masked_data)
         return {
@@ -416,19 +443,11 @@ def _plan_lanes(
 
         meta = codex_thread_links(layout, _open_lines)
         by_thread = {tid: path for path, (tid, _parent) in meta.items()}
-        depths: dict[str, int] = {}
-        for start in meta:
-            if start in depths:
-                continue
-            chain: list[str] = []
-            cursor: str | None = start
-            while cursor is not None and cursor not in depths:
-                chain.append(cursor)
-                _tid, parent_tid = meta[cursor]
-                cursor = None if parent_tid is None else by_thread[parent_tid]
-            base = -1 if cursor is None else depths[cursor]
-            for offset, node in enumerate(reversed(chain), start=1):
-                depths[node] = base + offset
+        parents = {
+            path: None if parent_tid is None else by_thread[parent_tid]
+            for path, (_tid, parent_tid) in meta.items()
+        }
+        depths = tree_depths(parents)
 
         ordered = sorted(meta, key=lambda p: (depths[p], p))
         lane_ids = {path: uuid4() for path in ordered}
@@ -501,23 +520,6 @@ async def _read_stderr_tail(
     return bytes(tail)
 
 
-async def _stop_sandbox(process: asyncio.subprocess.Process, launch: list[str]) -> None:
-    """Kill *process* (and its docker container on Batch) and reap it."""
-    if process.returncode is None:
-        process.kill()
-    await process.wait()
-    if launch[:2] == ["docker", "run"] and "--name" in launch:
-        name = launch[launch.index("--name") + 1]
-        killer = await asyncio.create_subprocess_exec(
-            "docker",
-            "kill",
-            name,
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
-        await killer.wait()
-
-
 async def _run_sandboxed(
     argv: list[str],
     *,
@@ -525,7 +527,7 @@ async def _run_sandboxed(
     env: dict[str, str],
     launcher: Launcher,
     egress: bool,
-    timeout: float | None = SANDBOX_TIMEOUT_SEC,
+    timeout: float | None = None,
 ) -> int:
     """Execute *argv* inside the offline sandbox with bounded stderr and cleanup."""
     launch = sandboxed(argv, home=home, env=env, launcher=launcher, egress=egress)
@@ -655,7 +657,9 @@ async def run_conversion(
 
         summary = await asyncio.to_thread(
             lambda: json.loads(
-                _read_regular_file(run_dir, "summary.json", max_bytes=MAX_SUMMARY_BYTES)
+                _read_regular_file(
+                    run_dir, "summary.json", max_bytes=MAX_REPORT_MANIFEST_BYTES
+                )
             )
         )
         by_index = {int(item["index"]): item for item in summary["lanes"]}
