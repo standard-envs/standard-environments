@@ -20,6 +20,7 @@ sources:
   - "services/api/src/ge_api/services/dataset_facets.py"
   - "services/api/src/ge_api/db/tables/benchmark_facets.py"
   - "services/api/src/ge_api/services/dataset_reads.py"
+  - "services/api/src/ge_api/services/publication_ranking.py"
   - "services/api/src/ge_api/db/tables/dataset_pipelines.py"
   - "services/api/src/ge_api/routers/dataset_pipelines.py"
   - "services/api/src/ge_api/services/dataset_pipelines.py"
@@ -1051,7 +1052,16 @@ purge, retry, returned forks, and `ScoreRefreshQueue` entries queued by
 `visibility.set_visibility` and `review.transition`), `harbor_dataset_publish`, and
 `cli_run_import` (via `project_then_mark`); `refresh_all_publication_run_counts`
 reconciles every publication once at process startup alongside
-`mark_every_round_registry`. Narrowing `trg_canonical_dataset_membership_publication`
+`mark_every_round_registry`. Since 2026-12-05 (STA-443), its drift scan recounts every
+publication from the scored jobs. `publication_shared_counts_select()` with no target
+reads the eligible jobs once into a materialized `scored_runs` set, with each job's run
+family and public flag. It then finds the members pinned at or above each job's task
+version through `uq_tasks_org_name_version` and `ix_canonical_dataset_tasks_task_dataset`.
+A refresh of named publications still starts from their members. Before, the
+member-first whole-table form compared 461,590 member pairs to the jobs one at a time
+and ran past 18 minutes at full database CPU. On ge-dev-pg the jobs-first scan found
+0 of 565 publications drifted in 1.7 to 2.7 s warm (18.6 s cold), and 64 sampled
+publications had the same counts in both forms. Narrowing `trg_canonical_dataset_membership_publication`
 (`INSERT` plus `UPDATE WHEN (OLD.dataset_id IS DISTINCT FROM NEW.dataset_id)`) and
 `catalog_search_changed` (`UPDATE OF dataset_id, name, created_at`) keeps validation
 and search index notifications intact without rescanning membership or rebuilding

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -141,6 +142,57 @@ def test_shared_recount_sql_scopes_to_targets_and_computes_both_audiences() -> N
     assert "count(DISTINCT job_submissions.job_id) AS signed_in_count" in sql
     assert "count(DISTINCT job_submissions.job_id) FILTER (WHERE EXISTS" in sql
     assert ") AS public_count" in sql
+
+
+def test_the_whole_table_count_starts_from_the_scored_jobs() -> None:
+    """With no target the recount reads scored jobs once, then pinned tasks by index;
+    STA-443: matching every member pair against every job ran for 18+ minutes."""
+    sql = _compile(publication_ranking.publication_shared_counts_select())
+
+    assert "scored_runs AS MATERIALIZED" in sql
+    # Members join through the pinned task, so a job counts for newer pinned versions.
+    assert re.search(
+        r"FROM scored_runs JOIN tasks AS (\w+) ON \1\.org = scored_runs\.org"
+        r" AND \1\.name = scored_runs\.name AND \1\.version >= scored_runs\.version"
+        r" JOIN canonical_dataset_tasks"
+        r" ON canonical_dataset_tasks\.task_id = \1\.task_id",
+        sql,
+    )
+    assert "ranked_target_tasks" not in sql
+    assert "target_members" not in sql
+    # The same signed-in eligibility rules as the targeted recount.
+    assert "job_submissions.kind = 'harbor_run'" in sql
+    assert "job_submissions.purged_at IS NULL" in sql
+    assert "superseded_agent_jobs" in sql
+    assert "tasks.visibility = 'benchmark'" in sql
+    assert "task_run_returns" in sql
+    assert "count(DISTINCT scored_runs.job_id) AS signed_in_count" in sql
+    assert (
+        "count(DISTINCT scored_runs.job_id) FILTER (WHERE scored_runs.public)"
+        " AS public_count"
+    ) in sql
+
+
+@pytest.mark.asyncio
+async def test_the_startup_drift_scan_never_builds_member_pairs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The startup scan's statement recounts from the scored jobs, not member pairs."""
+    passed: dict[str, object] = {}
+
+    async def fake_pass(_sessions, **kwargs):
+        """Keep the drift statement the startup pass would run."""
+        passed.update(kwargs)
+        return 0
+
+    monkeypatch.setattr(publication_ranking, "run_startup_reconcile_pass", fake_pass)
+
+    await publication_ranking.refresh_all_publication_run_counts(Mock())
+
+    sql = _compile(passed["drift_stmt"])
+    assert passed["lock_name"] == "ge.publication_ranking.startup"
+    assert "scored_runs AS MATERIALIZED" in sql
+    assert "ranked_target_tasks" not in sql
 
 
 @pytest.mark.asyncio
