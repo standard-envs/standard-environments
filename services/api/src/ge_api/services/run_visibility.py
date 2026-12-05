@@ -686,7 +686,12 @@ async def audience_graded_counts(
         job_clause = sa.and_(
             job_evidence_allowed(None),
             sa.or_(
-                shared_job(None, JobSubmission.job_id, benchmark_id=sa.null()),
+                shared_job(
+                    None,
+                    JobSubmission.job_id,
+                    benchmark_id=sa.null(),
+                    families=ordered,
+                ),
                 _public_task_runs(),
             ),
         )
@@ -694,7 +699,12 @@ async def audience_graded_counts(
             trial_evidence_allowed(None),
             sa.or_(
                 public_task_trial_clause(),
-                shared_job(None, Trial.job_id, benchmark_id=sa.null()),
+                shared_job(
+                    None,
+                    Trial.job_id,
+                    benchmark_id=sa.null(),
+                    families=ordered,
+                ),
             ),
         )
     else:

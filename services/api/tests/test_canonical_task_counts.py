@@ -45,6 +45,21 @@ def _scalars_result(items: list[object]) -> MagicMock:
     return result
 
 
+def test_shared_job_is_a_set_based_job_id_clause() -> None:
+    """The sharing rule is one uncorrelated job-id clause, not a per-row walk."""
+    from sqlalchemy.dialects import postgresql
+
+    from ge_api.db.tables import JobSubmission
+    from ge_api.services.benchmark_access import shared_job
+
+    clause = shared_job(None, JobSubmission.job_id, benchmark_id=sa.null())
+
+    assert isinstance(clause, sa.sql.elements.BinaryExpression)
+    assert clause.operator is sa.sql.operators.in_op
+    sql = str(sa.select(clause).compile(dialect=postgresql.dialect()))
+    assert " IN (SELECT " in sql
+
+
 def test_migration_adds_count_columns_viewer_table_and_backfill() -> None:
     """Upgrade adds the member columns/checks, viewer override table, and backfill."""
     module = _load_migration()
