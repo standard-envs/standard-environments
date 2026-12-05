@@ -1922,6 +1922,10 @@ def run_bounded_suite(targets: list[str]) -> None:
         ],
         **({"pass_fds": clone_fds} if clone_fds else {}),
     )
+    # Review (PR 3509), not changed: a final group's gate_temp_dir cleanup now runs
+    # after the runner released the clone lock, a window the old retake covered (3 of
+    # 3600 scratch worktree adds lost that race); any agent's own worktree add and
+    # remove races the same way, and retaking here brings back the wait this PR removes.
     _clone_yielded = owed or bool(clone_fds)
 
 
