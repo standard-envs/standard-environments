@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 
 import { accessFailure } from "@/lib/benchmark-query";
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { isZeroRevoked, useZeroCustomMemberList, type ZeroCustomMember } from "@/lib/zero-reads";
+import { isZeroRevoked, useZeroCustomMemberList, useZeroReadRevokedAt, type ZeroCustomMember } from "@/lib/zero-reads";
 import { useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
 
 import { customBenchmarkKeys } from "./custom-benchmark-keys";
@@ -92,6 +92,7 @@ export function useCustomBenchmarkMembers(
 ) {
   const zero = useZeroCustomMemberList(benchmarkId, enabled && !forceRest);
   const zeroRevoked = isZeroRevoked(zero);
+  const providerRevokedAt = useZeroReadRevokedAt();
   const revokedAt = zeroRevoked ? zero.zeroReadRevokedAt : undefined;
   const zeroList =
     !forceRest && zero !== undefined && zero !== ZERO_PENDING && !zeroRevoked
@@ -124,11 +125,12 @@ export function useCustomBenchmarkMembers(
   const membersKey = customBenchmarkKeys.members(devUserId, benchmarkId);
   const restEnabled = enabled && (forceRest || zero === undefined || zeroRevoked);
   const revocationResetting = useZeroRevocationReset(membersKey, revokedAt);
+  const revocationActive = zeroRevoked || providerRevokedAt !== undefined || revocationResetting;
   const rest = useQuery({
     queryKey: membersKey,
     enabled: restEnabled && !revocationResetting,
     // Force a fresh REST read when falling back from Zero or after revocation.
-    staleTime: sameRetainedEntry !== undefined || revokedAt !== undefined ? 0 : undefined,
+    staleTime: sameRetainedEntry !== undefined || revocationActive ? 0 : undefined,
     queryFn: /** Walk REST member pages in order when Zero cannot answer. */ async ({ signal }) => {
       const members: CustomBenchmarkMember[] = [];
       for (;;) {
@@ -177,7 +179,7 @@ export function useCustomBenchmarkMembers(
     }
   } else if (
     retainedZero !== null &&
-    (zeroRevoked ||
+    (revocationActive ||
       (restFallbackActive && (restFreshSinceZero || restAccessRefusedSinceZero)) ||
       retainedZero.devUserId !== devUserId ||
       retainedZero.benchmarkId !== benchmarkId)
@@ -186,7 +188,7 @@ export function useCustomBenchmarkMembers(
   }
   const sameRetained = sameRetainedEntry?.members;
   const activeZeroMembers =
-    zeroMembers ?? (!enabled && !forceRest && !zeroRevoked ? sameRetained : undefined);
+    zeroMembers ?? (!enabled && !forceRest && !revocationActive ? sameRetained : undefined);
   if (activeZeroMembers !== undefined) {
     return {
       ...rest,
@@ -210,7 +212,7 @@ export function useCustomBenchmarkMembers(
   }
   // Keep settled Zero rows mounted during a non-access REST fallback (including non-access REST
   // errors) until fresh REST succeeds or access is revoked, keeping selection gated throughout.
-  if (restFallbackActive && !zeroRevoked && !restFreshSinceZero && sameRetained !== undefined) {
+  if (restFallbackActive && !revocationActive && !restFreshSinceZero && sameRetained !== undefined) {
     return {
       ...rest,
       data: sameRetained,

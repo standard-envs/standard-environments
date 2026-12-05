@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useRefinementEvalMembers } from "@/components/task-qa/refinement-eval-members";
 import { useCanonicalTaskPage } from "@/data/canonical-task-page";
 import { corpusTasksKey, useCorpusTasks } from "@/data/corpus-task-hooks";
+import { customBenchmarkKeys } from "@/data/custom-benchmark-keys";
 import { useCustomBenchmarkMembers } from "@/data/custom-benchmark-members-hooks";
 import * as customApi from "@/data/custom-benchmarks-client";
 import * as datasetApi from "@/data/dataset-client";
@@ -758,5 +759,82 @@ it("keeps placeholderData masked under provider-only revocation until a real pos
   resolvePage2(makeCanonicalPage("page-2-authorized"));
   await waitFor(/** Confirm real page-2 response renders once settled. */ () =>
     expect(screen.getByTestId("state")).toHaveTextContent("pending:false|placeholder:false|rows:1|names:page-2-authorized"),
+  );
+});
+
+it("clears retainedZero on provider revocation during forceRest so stale Zero rows neither leak nor strand fresh REST", /** Provider revocation during forceRest clears retained Zero rows while pending and displays the recreated Query's first 200. */ async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  // Populate cached REST members once so the initial Query has dataUpdateCount === 1.
+  client.setQueryData(customBenchmarkKeys.members("alice", BENCHMARK_ID), makeCustomMemberPage("pre-zero-rest").items);
+
+  zeroMocks.customList.mockReturnValue({
+    items: [
+      {
+        benchmarkId: BENCHMARK_ID,
+        ordinal: 1,
+        taskId: "66666666-6666-4666-8666-666666666661",
+        taskDigest: "sha256:zero",
+        contributorId: "alice",
+        org: "acme",
+        name: "zero-retained-member",
+        title: "Zero Retained Member",
+        domain: null,
+        category: null,
+        difficulty: null,
+        tags: [],
+        appSlugs: [],
+        primaryDomainKey: null,
+        primaryCapabilityKey: null,
+        visibility: "benchmark",
+        provenance: "benchmark_reference",
+        state: "accepted",
+        version: 1,
+        digest: "sha256:zero",
+        forkedFromDigest: null,
+        createdAt: Date.parse("2026-12-01T00:00:00Z"),
+      },
+    ],
+    total: 1,
+  });
+
+  let resolveFreshRest!: (page: customApi.CustomBenchmarkMemberPage) => void;
+  const fetchSpy = vi.spyOn(customApi, "fetchCustomBenchmarkMembers").mockImplementationOnce(
+    /** Hold post-revocation REST open to verify retainedZero is hidden while pending. */
+    () => new Promise((resolve) => { resolveFreshRest = resolve; }),
+  );
+
+  /** Render custom benchmark members state across Zero and forceRest transitions. */
+  function Probe({ forceRest }: { readonly forceRest: boolean }) {
+    const members = useCustomBenchmarkMembers("alice", BENCHMARK_ID, true, forceRest);
+    return (
+      <span data-testid="state">{`pending:${members.isPending}|fallbackPending:${members.restFallbackPending}|names:${members.data?.map(/** Select task name. */ (m) => m.task.name).join(",") ?? ""}`}</span>
+    );
+  }
+
+  const { rerender } = render(
+    <QueryClientProvider client={client}>
+      <Probe forceRest={false} />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByTestId("state")).toHaveTextContent("pending:false|fallbackPending:false|names:zero-retained-member");
+
+  // Counts failure activates forceRest (disabling useZeroCustomMemberList) while provider revocation fires.
+  zeroMocks.customList.mockReturnValue(undefined);
+  zeroMocks.providerRevokedAt.mockReturnValue(Date.now());
+  rerender(
+    <QueryClientProvider client={client}>
+      <Probe forceRest={true} />
+    </QueryClientProvider>,
+  );
+
+  await waitFor(/** Confirm fresh post-revocation REST fetch started. */ () =>
+    expect(fetchSpy).toHaveBeenCalledTimes(1),
+  );
+  expect(screen.getByTestId("state")).toHaveTextContent("pending:true|fallbackPending:false|names:");
+
+  // Fresh 200 on the recreated Query (dataUpdateCount === 1) must render instead of stranding on retainedZero.
+  resolveFreshRest(makeCustomMemberPage("fresh-post-revocation-rest"));
+  await waitFor(/** Confirm fresh REST rows render immediately without stranding. */ () =>
+    expect(screen.getByTestId("state")).toHaveTextContent("pending:false|fallbackPending:false|names:fresh-post-revocation-rest"),
   );
 });
