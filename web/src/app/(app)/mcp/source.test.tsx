@@ -74,6 +74,10 @@ it("renders a single source view with Download source, Copy, Raw / download, saf
     "href",
     expect.stringContaining("/api/ge/mcp-catalog/github-mcp/file?"),
   );
+  expect(screen.getByRole("link", { name: "Raw / download" })).toHaveClass("border", "bg-panel");
+  expect(screen.getByRole("button", { name: "Copy" })).toHaveClass("border", "bg-panel");
+  expect(screen.getByRole("button", { name: "Previous files" })).toHaveClass("border", "bg-panel");
+  expect(screen.getByRole("button", { name: "Next files" })).toHaveClass("border", "bg-panel");
 
   expect(screen.getByText(/# Set command\/args or url/)).toBeVisible();
   expect(screen.getByText(/\[\[environment\.mcp_servers\]\]/)).toBeVisible();
