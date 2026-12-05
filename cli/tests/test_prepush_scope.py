@@ -2380,12 +2380,14 @@ def test_a_generated_eval_task_file_is_owned_by_the_generator_test(
     ],
 )
 def test_each_plugins_eval_tasks_are_owned_by_its_own_generator_test(
-    plugin: str, owner: str, tail: str
+    tmp_path: Path, plugin: str, owner: str, tail: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Each plugin's task files are owned by the test that rebuilds and compares that
     plugin's tasks, never another plugin's."""
     # Joined here: naming the path in this file would alone count as an owner.
     path = f"packages/plugins/{plugin}/evals/" + tail
+    _write(tmp_path, {f"packages/plugins/{plugin}/tests/{owner}": ""})
+    monkeypatch.chdir(tmp_path)
     assert gate._tree_owners(path) == [f"packages/plugins/{plugin}/tests/{owner}"]
 
 
@@ -2421,17 +2423,12 @@ def test_every_shared_guard_names_a_test_that_exists() -> None:
     ] == []
 
 
-def test_a_shared_component_selects_the_suite_of_every_plugin_that_bakes_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A file under `packages/plugins/shared/<name>/` sits in no plugin's folder, so
-    each plugin whose `[skill] shared` names it runs its suite, or an edit runs none."""
-    path = "packages/plugins/shared/failure-analysis/METHOD.md"
+def _baking_plugins(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A plugin tree where run-analysis and task-qa bake the shared component."""
     _fixture(
         monkeypatch,
         tmp_path,
         {
-            path: "# Method\n",
             "packages/plugins/run-analysis/plugin.toml": (
                 '[skill]\nshared = ["failure-analysis"]\n'
             ),
@@ -2446,6 +2443,17 @@ def test_a_shared_component_selects_the_suite_of_every_plugin_that_bakes_it(
             ),
         },
     )
+
+
+def test_a_shared_component_selects_the_suite_of_every_plugin_that_bakes_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file under `packages/plugins/shared/<name>/` sits in no plugin's folder, so
+    each plugin whose `[skill] shared` names it runs its suite, or an edit runs none."""
+    # Joined here: naming the path in this file would alone count as a reader.
+    path = "packages/plugins/" + "shared/failure-analysis/METHOD.md"
+    _baking_plugins(monkeypatch, tmp_path)
+    _write(tmp_path, {path: "# Method\n"})
     _no_pick(monkeypatch)
     roots, _, _ = gate.touched_surfaces([path])
     assert "packages/plugins/run-analysis/tests" in roots
@@ -2456,14 +2464,14 @@ def test_a_shared_component_selects_the_suite_of_every_plugin_that_bakes_it(
 
 
 def test_shared_component_code_is_owned_by_every_plugin_that_bakes_it(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Python under a shared component takes the `_tree_owners` path, not the Markdown
     one, and must still select each declaring plugin's suite."""
     # Joined, so this file is not the path's own named reader in a real-tree scan.
     path = "packages/plugins/" + "shared/failure-analysis/helper.py"
     suites = ["packages/plugins/run-analysis/tests", "packages/plugins/task-qa/tests"]
-    monkeypatch.chdir(ROOT)
+    _baking_plugins(monkeypatch, tmp_path)
     _no_pick(monkeypatch)
     assert gate._tree_owners(path) == suites
     _quiet(monkeypatch)
