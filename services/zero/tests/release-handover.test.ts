@@ -529,12 +529,13 @@ test('ensure_slot_dir rejects symlinks inside writable data_dir before chmod',
   });
 
 test('interrupted swap after write_slot_state records pending-retire for next poll cleanup',
-  /** Verify kill before retire leaves pending-retire marker on disk for reconciliation. */
+  /** Verify a kill during retire leaves the pending-retire marker write_slot_state recorded. */
   t => {
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
     t.after(zero.clean);
     zero.killAt('stop');
-    zero.locked();
+    zero.call('apply_locked', NEW, `${NEW} ${'c'.repeat(40)}`, `running ${NEW}`, 'tok', REGISTRY);
+    assert.equal(existsSync(join(zero.directory, 'kill-on')), false);
     assert.equal(zero.activeSlot(), 'green');
     assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD, 'zero-green': NEW});
     assert.equal(existsSync(join(zero.config, 'pending-retire')), true);
@@ -726,7 +727,7 @@ test('partial state-commit rename failure after .env move restores prior .env, a
   });
 
 test('failed-image does not suppress crash recovery when port 4848 already targets standby',
-  /** Verify next poll still reconciles a serving standby even if rollback left failed-image untouched. */
+  /** Verify apply_locked still recovers a serving standby when the failed-image marker matches. */
   t => {
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40), attempt: 'a1'}));
     t.after(zero.clean);
@@ -735,12 +736,14 @@ test('failed-image does not suppress crash recovery when port 4848 already targe
     writeFileSync(join(zero.directory, 'images'), `${OLD}\n${NEW}\n`);
     writeFileSync(join(zero.directory, 'nft-port'), '24848\n');
     writeFileSync(join(zero.directory, 'nft-rule'), 'table inet ge_zero_redirect {\n  chain prerouting { tcp dport 4848 redirect to :24848 }\n}\n');
-    writeFileSync(join(zero.config, 'failed-image'), `${NEW} ${'c'.repeat(40)} a1\n`);
-    const res = zero.locked();
-    assert.equal(res.status, 0);
+    const release = `${NEW} ${'c'.repeat(40)} a1`;
+    writeFileSync(join(zero.config, 'failed-image'), `${release}\n`);
+    const res = zero.call('apply_locked', NEW, release, `running ${NEW} attempt a1`, 'tok', REGISTRY);
+    assert.equal(res.status, 0, res.stderr);
     assert.equal(zero.activeSlot(), 'green');
     assert.equal(zero.activeImage(), NEW);
-    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD, 'zero-green': NEW});
+    assert.equal(zero.runningContainers()['zero-green'], NEW);
+    assert.equal(zero.runningContainers()['zero-blue'], undefined);
   });
 
 test('legacy boot leaves ge-zero-zero-1 and replica files intact if blue slot startup fails',
