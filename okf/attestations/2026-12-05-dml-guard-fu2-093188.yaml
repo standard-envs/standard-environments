@@ -103,3 +103,10 @@
   status: pass
   method: "Re-read approved-database-migrations.md against all 7 guard modules after fixing all 5 PR #3524 Codex findings red-first (passing loop_cur into For/AsyncFor/While orelse in _collect_return_sa_refs, preserving receiver/env/attr bindings on direct walrus self-rebinds via assign_leaf_target in apply_one_named_expr, resolving getattr SA aliases via _resolve_getattr_expr in is_sa_monkeypatched, filtering non-call lambda NamedExpr nodes from scoped_call_plan fast-path return, and invalidating SA provenance on __class__ module swaps via _SA_WRITE_ATTRS); verified ruff format/check, mypy (8 files, 0 issues), 0 missing docstrings, pytest services/api/tests/test_migration_dml_guard.py (365 passed in 2.86s and 2.66s, all calls <1s), and all 7 guard modules <=991 lines."
   details: "No changes required to approved-database-migrations.md covers or scope."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-05T19:52:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read approved-database-migrations.md against all 7 guard modules after fixing PR #3524 Codex finding PRRT_kwDOT8sw5c7AKpnQ red-first (parameterizing builtin_namespace_shadows with watched names and wiring it into collect_fresh_shadows in migration_dml_guard_patch.py so builtins/dict shadows invalidate fresh safe-name arguments like builtins.print = SimpleNamespace()); verified ruff format/check, mypy (8 files, 0 issues), 0 missing docstrings, pytest services/api/tests/test_migration_dml_guard.py (366 passed in 3.71s and 5.71s, all calls <1s), and all 7 guard modules <=991 lines."
+  details: "No changes required to approved-database-migrations.md covers or scope."

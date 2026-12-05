@@ -182,6 +182,7 @@ def collect_fresh_shadows(tree: ast.Module, names: Collection[str]) -> frozenset
                 shadows.update(k for k in ("types", "SimpleNamespace") if k in watched)
         elif isinstance(node, ast.MatchMapping) and node.rest in watched:
             shadows.add(node.rest)
+    shadows.update(builtin_namespace_shadows(tree, watched))
     return frozenset(shadows)
 
 
@@ -207,8 +208,11 @@ def _is_builtin_dict_expr(
     )
 
 
-def builtin_namespace_shadows(tree: ast.AST) -> frozenset[str]:
-    """Return `INTROSPECT_CALLS` names mutated via `builtins`/`__builtins__`."""
+def builtin_namespace_shadows(
+    tree: ast.AST, names: Collection[str] = _ast.INTROSPECT_CALLS
+) -> frozenset[str]:
+    """Return `names` mutated via `builtins`/`__builtins__` attributes or dicts."""
+    watched = frozenset(names)
     ns_roots: set[str] = {"builtins", "__builtins__"}
     dict_roots: set[str] = {"__builtins__"}
     alias_pairs: list[tuple[str, ast.expr]] = []
@@ -252,7 +256,7 @@ def builtin_namespace_shadows(tree: ast.AST) -> frozenset[str]:
             if (
                 isinstance(node.value, ast.Name)
                 and node.value.id in ns_roots
-                and node.attr in _ast.INTROSPECT_CALLS
+                and node.attr in watched
             ):
                 out.add(node.attr)
         elif (
@@ -262,10 +266,10 @@ def builtin_namespace_shadows(tree: ast.AST) -> frozenset[str]:
         ):
             sl = node.slice
             if isinstance(sl, ast.Constant) and isinstance(sl.value, str):
-                if sl.value in _ast.INTROSPECT_CALLS:
+                if sl.value in watched:
                     out.add(sl.value)
             else:
-                return _ast.INTROSPECT_CALLS
+                return watched
         elif (
             isinstance(node, ast.AugAssign)
             and isinstance(node.op, ast.BitOr)
@@ -280,10 +284,10 @@ def builtin_namespace_shadows(tree: ast.AST) -> frozenset[str]:
                     for k in node.value.keys
                     if isinstance(k, ast.Constant)
                     and isinstance(k.value, str)
-                    and k.value in _ast.INTROSPECT_CALLS
+                    and k.value in watched
                 )
             else:
-                return _ast.INTROSPECT_CALLS
+                return watched
         elif isinstance(node, ast.Call):
             fn = node.func
             if (
@@ -303,10 +307,10 @@ def builtin_namespace_shadows(tree: ast.AST) -> frozenset[str]:
                 if isinstance(attr_arg, ast.Constant) and isinstance(
                     attr_arg.value, str
                 ):
-                    if attr_arg.value in _ast.INTROSPECT_CALLS:
+                    if attr_arg.value in watched:
                         out.add(attr_arg.value)
                 else:
-                    return _ast.INTROSPECT_CALLS
+                    return watched
             elif (
                 isinstance(fn, ast.Attribute)
                 and fn.attr
@@ -338,7 +342,7 @@ def builtin_namespace_shadows(tree: ast.AST) -> frozenset[str]:
                     out.update(
                         kw.arg
                         for kw in node.keywords
-                        if kw.arg is not None and kw.arg in _ast.INTROSPECT_CALLS
+                        if kw.arg is not None and kw.arg in watched
                     )
                     if node.args and isinstance(node.args[0], ast.Dict):
                         out.update(
@@ -346,7 +350,7 @@ def builtin_namespace_shadows(tree: ast.AST) -> frozenset[str]:
                             for k in node.args[0].keys
                             if isinstance(k, ast.Constant)
                             and isinstance(k.value, str)
-                            and k.value in _ast.INTROSPECT_CALLS
+                            and k.value in watched
                         )
                 elif (
                     fn.attr in {"setdefault", "__setitem__", "__delitem__", "pop"}
@@ -354,10 +358,10 @@ def builtin_namespace_shadows(tree: ast.AST) -> frozenset[str]:
                     and isinstance(node.args[0], ast.Constant)
                     and isinstance(node.args[0].value, str)
                 ):
-                    if node.args[0].value in _ast.INTROSPECT_CALLS:
+                    if node.args[0].value in watched:
                         out.add(node.args[0].value)
                 else:
-                    return _ast.INTROSPECT_CALLS
+                    return watched
     return frozenset(out)
 
 

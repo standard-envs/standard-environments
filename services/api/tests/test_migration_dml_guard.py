@@ -2303,6 +2303,18 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         "def upgrade():\n"
         '    op.execute(build("SELECT 1"))\n',
     ),
+    (
+        "builtins_print_fresh_shadow",
+        "import builtins\n"
+        "from types import SimpleNamespace\n"
+        "from alembic import op\n"
+        "builtins.print = SimpleNamespace()\n"
+        "def upgrade():\n"
+        "    a = SimpleNamespace(child=print)\n"
+        "    b = SimpleNamespace(child=print)\n"
+        "    a.child.run = op.execute\n"
+        '    b.child.run("DELETE FROM t")\n',
+    ),
 ]
 
 
