@@ -72,26 +72,23 @@ def _topological_lanes(lanes: list[ConvertedLane]) -> list[tuple[ConvertedLane, 
         raise ValueError("conversion result must have exactly one lead lane")
 
     depths: dict[UUID, int] = {}
-
-    def _depth(lane_id: UUID, visiting: set[UUID]) -> int:
-        """Compute validated depth from *lane_id* back to the single lead."""
-        if lane_id in depths:
-            return depths[lane_id]
-        if lane_id in visiting:
-            raise ValueError("conversion result contains a cyclic lane parent link")
-        lane = by_id[lane_id]
-        if lane.parent_lane_id is None:
-            depths[lane_id] = 0
-            return 0
-        if lane.parent_lane_id not in by_id:
-            raise ValueError(f"lane {lane_id} references unknown parent")
-        visiting.add(lane_id)
-        depths[lane_id] = 1 + _depth(lane.parent_lane_id, visiting)
-        visiting.remove(lane_id)
-        return depths[lane_id]
-
     for lane in lanes:
-        _depth(lane.lane_id, set())
+        if lane.lane_id in depths:
+            continue
+        chain: list[UUID] = []
+        visiting: set[UUID] = set()
+        cursor: UUID | None = lane.lane_id
+        while cursor is not None and cursor not in depths:
+            if cursor in visiting:
+                raise ValueError("conversion result contains a cyclic lane parent link")
+            if cursor not in by_id:
+                raise ValueError(f"lane {lane.lane_id} references unknown parent")
+            visiting.add(cursor)
+            chain.append(cursor)
+            cursor = by_id[cursor].parent_lane_id
+        base = -1 if cursor is None else depths[cursor]
+        for offset, node_id in enumerate(reversed(chain), start=1):
+            depths[node_id] = base + offset
 
     ordered = sorted(
         enumerate(lanes),
@@ -203,11 +200,14 @@ class TraceConversionActivities:
                 return ""
             folder = await db.get(TraceFolder, row.folder_id)
             if folder is None:
+                old_manifest = row.upload_manifest_digest
                 row.status = TraceGroupStatus.FAILED
                 row.failure = "trace folder no longer exists"
                 row.upload_manifest_digest = None
                 row.execution = None
                 row.look_at = None
+                if old_manifest:
+                    await remember_deleted_cas_roots(db, {old_manifest})
                 return ""
             owner_id = folder.owner_id
             order = TraceConvertOrder(
@@ -277,11 +277,14 @@ class TraceConversionActivities:
         except ValueError as exc:
             read_error = f"invalid trace conversion result: {exc}"
 
-        if execution and seen.state is not ExecutionState.SUCCEEDED:
-            await deps.jobs.cancel(execution)
+        exec_name = execution
+        if exec_name and seen.state is not ExecutionState.SUCCEEDED:
+            await deps.jobs.cancel(exec_name)
 
         async with deps.sessions() as db, db.begin():
             row = await db.get(TraceGroup, gid, with_for_update=True)
+            if not exec_name and row is not None and row.execution:
+                exec_name = row.execution
             if row is None or row.status != TraceGroupStatus.CONVERTING:
                 published = _lane_digests(result)
                 if published and (row is None or row.status != TraceGroupStatus.READY):
@@ -340,11 +343,13 @@ class TraceConversionActivities:
                         await remember_deleted_cas_roots(db, {old_manifest})
                 await notify_trace_folder(db, row.folder_id)
 
+        if exec_name and not execution and seen.state is not ExecutionState.SUCCEEDED:
+            await deps.jobs.cancel(exec_name)
         await deps.named.delete_prefix(object_name)
-        if execution:
+        if exec_name:
             await close_cloud_run(
                 deps.sessions,
                 deps.jobs,
                 trace_conversion_attempt_key(group_id),
-                execution,
+                exec_name,
             )

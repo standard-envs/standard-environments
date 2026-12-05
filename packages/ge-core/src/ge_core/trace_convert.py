@@ -23,6 +23,7 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field
 
 from ge_core import plugin_atif
+from ge_core.bundle import MAX_BUNDLE_DECOMPRESSED_BYTES
 from ge_core.file_scrub import READ_BYTES, scrubbed_text_chunks
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.layer_manifest import LayerEntry, decode_layer_manifest
@@ -118,8 +119,8 @@ class _PlannedLane:
     size: int
 
 
-def _read_regular_file(root: Path, *parts: str) -> bytes:
-    """Walk *parts* under *root* with `O_NOFOLLOW` on every segment and read bytes."""
+def _read_regular_file(root: Path, *parts: str, max_bytes: int) -> bytes:
+    """Walk *parts* under *root* with `O_NOFOLLOW` and read up to *max_bytes*."""
     dir_flags = (
         os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
     )
@@ -136,9 +137,15 @@ def _read_regular_file(root: Path, *parts: str) -> bytes:
     finally:
         os.close(parent_fd)
     with os.fdopen(leaf_fd, "rb") as incoming:
-        if not stat.S_ISREG(os.fstat(incoming.fileno()).st_mode):
+        st = os.fstat(incoming.fileno())
+        if not stat.S_ISREG(st.st_mode):
             raise ValueError(f"sandbox output is not a regular file: {parts[-1]}")
-        return incoming.read()
+        if st.st_size > max_bytes:
+            raise ValueError(f"sandbox output exceeds size limit: {parts[-1]}")
+        data = incoming.read(max_bytes + 1)
+        if len(data) > max_bytes:
+            raise ValueError(f"sandbox output exceeds size limit: {parts[-1]}")
+        return data
 
 
 def _parse_iso_utc(raw: object) -> datetime | None:
@@ -382,18 +389,20 @@ def _plan_lanes(
         meta = codex_thread_links(layout, _open_lines)
         by_thread = {tid: path for path, (tid, _parent) in meta.items()}
         depths: dict[str, int] = {}
+        for start in meta:
+            if start in depths:
+                continue
+            chain: list[str] = []
+            cursor: str | None = start
+            while cursor is not None and cursor not in depths:
+                chain.append(cursor)
+                _tid, parent_tid = meta[cursor]
+                cursor = None if parent_tid is None else by_thread[parent_tid]
+            base = -1 if cursor is None else depths[cursor]
+            for offset, node in enumerate(reversed(chain), start=1):
+                depths[node] = base + offset
 
-        def _depth(path: str) -> int:
-            """Compute tree depth for *path* by walking validated `parent_thread_id`."""
-            if path in depths:
-                return depths[path]
-            _tid, parent_tid = meta[path]
-            depths[path] = (
-                0 if parent_tid is None else 1 + _depth(by_thread[parent_tid])
-            )
-            return depths[path]
-
-        ordered = sorted(meta, key=lambda p: (_depth(p), p))
+        ordered = sorted(meta, key=lambda p: (depths[p], p))
         lane_ids = {path: uuid4() for path in ordered}
         planned: list[_PlannedLane] = []
         for idx, path in enumerate(ordered):
@@ -408,7 +417,7 @@ def _plan_lanes(
                     parent_lane_id=parent_id,
                     agent_id=tid,
                     harness=layout.source,
-                    depth=_depth(path),
+                    depth=depths[path],
                     path=path,
                     digest=entry.digest,
                     size=entry.size,
@@ -472,8 +481,21 @@ async def _run_sandboxed(
     return int(proc.returncode or 0)
 
 
-def _read_cas_object(storage: ObjectStorage, digest: str, expected_size: int) -> bytes:
-    """Read and verify a complete CAS object by digest and byte size."""
+def _stage_cas_object(
+    storage: ObjectStorage, digest: str, expected_size: int, dest: Path
+) -> None:
+    """Stream a verified CAS object directly into *dest* without buffering in RAM."""
+    with (
+        storage.open_reader(digest, expected_size=expected_size) as reader,
+        dest.open("wb") as outgoing,
+    ):
+        shutil.copyfileobj(reader, outgoing, length=READ_BYTES)
+
+
+def _read_cas_manifest(
+    storage: ObjectStorage, digest: str, expected_size: int
+) -> bytes:
+    """Read and verify a small CAS layer manifest by digest and byte size."""
     with storage.open_reader(digest, expected_size=expected_size) as reader:
         return reader.read()
 
@@ -493,7 +515,7 @@ async def run_conversion(
     try:
         manifest_size = await storage.stat(order.upload_manifest_digest)
         manifest_bytes = await asyncio.to_thread(
-            _read_cas_object, storage, order.upload_manifest_digest, manifest_size
+            _read_cas_manifest, storage, order.upload_manifest_digest, manifest_size
         )
         entries = decode_layer_manifest(manifest_bytes)
         file_entries = [
@@ -517,10 +539,9 @@ async def run_conversion(
             lane_dir = run_dir / "in" / str(lane.index)
             lane_dir.mkdir(parents=True, exist_ok=True)
             target = lane_dir / PurePosixPath(lane.path).name
-            raw_bytes = await asyncio.to_thread(
-                _read_cas_object, storage, lane.digest, lane.size
+            await asyncio.to_thread(
+                _stage_cas_object, storage, lane.digest, lane.size, target
             )
-            await asyncio.to_thread(target.write_bytes, raw_bytes)
 
         plan_payload = {
             "lanes": [
@@ -555,14 +576,23 @@ async def run_conversion(
         if exit_code != 0:
             raise RuntimeError(f"trace conversion sandbox failed (exit {exit_code})")
 
-        summary = json.loads(_read_regular_file(run_dir, "summary.json"))
+        summary = json.loads(
+            _read_regular_file(
+                run_dir, "summary.json", max_bytes=MAX_BUNDLE_DECOMPRESSED_BYTES
+            )
+        )
         by_index = {int(item["index"]): item for item in summary["lanes"]}
         converted_lanes: list[ConvertedLane] = []
         for lane in planned:
             info = by_index[lane.index]
             lane_segment = str(lane.index)
             native_bytes = await asyncio.to_thread(
-                _read_regular_file, run_dir, "out", lane_segment, "native.bin"
+                _read_regular_file,
+                run_dir,
+                "out",
+                lane_segment,
+                "native.bin",
+                max_bytes=MAX_BUNDLE_DECOMPRESSED_BYTES,
             )
             native_obj = await storage.put_bytes(
                 native_bytes, content_type="application/octet-stream"
@@ -571,7 +601,12 @@ async def run_conversion(
             atif_digest: str | None = None
             if info.get("has_atif"):
                 atif_bytes = await asyncio.to_thread(
-                    _read_regular_file, run_dir, "out", lane_segment, "atif.json"
+                    _read_regular_file,
+                    run_dir,
+                    "out",
+                    lane_segment,
+                    "atif.json",
+                    max_bytes=plugin_atif.MAX_ATIF_BYTES,
                 )
                 atif_obj = await storage.put_bytes(
                     atif_bytes, content_type="application/json"
