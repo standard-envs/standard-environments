@@ -612,3 +612,104 @@ it("refreshes retained overflow tail rows when checkpoint files change without c
   });
   expect(saved).toHaveBeenCalledTimes(1);
 });
+
+it("refreshes retained overflow tail rows when only row status changes without changing identity", /** Republish tail status updates before an overflow shift. */ async () => {
+  const all = Array.from({ length: 101 }, /** Build one conversation row. */ (_, index) => conversation(index + 1));
+  const inserted = { ...conversation(1000), createdAt: "2026-12-03T12:00:02.000000Z" };
+  const page1Key = JSON.stringify(["benchmark-builder", undefined]);
+  const page2Key = JSON.stringify(["benchmark-builder", { createdAt: all[49].createdAt, id: all[49].sessionId }]);
+  const shiftedPage2Key = JSON.stringify(["benchmark-builder", { createdAt: all[48].createdAt, id: all[48].sessionId }]);
+  const tailPage3Key = JSON.stringify(["benchmark-builder", { createdAt: all[98].createdAt, id: all[98].sessionId }]);
+  const updatedTail = { ...all[99], status: "failed" };
+  chatRows({ [page1Key]: all.slice(0, 51), [page2Key]: all.slice(50, 101) });
+  const user = userEvent.setup();
+  show();
+
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  await user.click(await within(panel).findByRole("button", { name: "Load more" }));
+  const tailRow = panel.querySelector(`[data-analysis-id="${all[99].sessionId}"]`) as HTMLElement;
+  expect(within(tailRow).getByText("idle")).toBeInTheDocument();
+
+  act(/** Update only status on the tail row without changing id, timestamp, or files. */ () => replica.commit({
+    conversations: { [page1Key]: all.slice(0, 51), [page2Key]: [...all.slice(50, 99), updatedTail, all[100]] },
+  }));
+  expect(within(tailRow).getByText("failed")).toBeInTheDocument();
+
+  act(/** Displace the tail into a pending overflow page so retainedOverflowItems renders it. */ () => replica.commit({
+    conversations: {
+      [page1Key]: [inserted, ...all.slice(0, 50)],
+      [shiftedPage2Key]: all.slice(49, 100),
+      [tailPage3Key]: ZERO_PENDING,
+    },
+  }));
+  const retainedTail = panel.querySelector(`[data-analysis-id="${all[99].sessionId}"]`) as HTMLElement;
+  expect(within(retainedTail).getByText("failed")).toBeInTheDocument();
+  expect(within(retainedTail).queryByText("idle")).toBeNull();
+});
+
+it("expands past a full live overflow tail on the next Load more click", /** Jump past a full overflow window instead of adding only one page. */ async () => {
+  const user = userEvent.setup();
+  const all = Array.from({ length: 101 }, /** Build one conversation row. */ (_, index) => conversation(index + 1));
+  const inserted50 = Array.from({ length: 50 }, /** Build one newer conversation row. */ (_, index) => ({
+    ...conversation(index + 1000),
+    createdAt: `2026-12-03T12:00:02.${String(999999 - index).padStart(6, "0")}Z`,
+  }));
+  const page1Key = JSON.stringify(["benchmark-builder", undefined]);
+  const overflowPage2Key = JSON.stringify(["benchmark-builder", { createdAt: inserted50[49].createdAt, id: inserted50[49].sessionId }]);
+  const page3Key = JSON.stringify(["benchmark-builder", { createdAt: all[49].createdAt, id: all[49].sessionId }]);
+  chatRows({ [page1Key]: all.slice(0, 51) });
+  show();
+
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(50);
+
+  act(/** Shift the entire initial 50-row tail into a full 50-row overflow window. */ () => replica.commit({
+    conversations: {
+      [page1Key]: [...inserted50, all[0]],
+      [overflowPage2Key]: all.slice(0, 51),
+      [page3Key]: [all[50]],
+    },
+  }));
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(100);
+  const loadMore = await within(panel).findByRole("button", { name: "Load more" });
+
+  await user.click(loadMore);
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(101);
+  expect(panel.querySelector(`[data-analysis-id="${all[50].sessionId}"]`)).toBeInTheDocument();
+  expect(within(panel).queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+});
+
+it("withdraws the displayed tail on history error so stale rows cannot return while overflow is pending", /** Never resurrect pre-error tail rows when overflow awaits Zero. */ async () => {
+  const user = userEvent.setup();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const all = Array.from({ length: 101 }, /** Build one conversation row. */ (_, index) => conversation(index + 1));
+  const inserted = { ...conversation(1000), createdAt: "2026-12-03T12:00:02.000000Z" };
+  const page1Key = JSON.stringify(["benchmark-builder", undefined]);
+  const shiftedPage2Key = JSON.stringify(["benchmark-builder", { createdAt: all[48].createdAt, id: all[48].sessionId }]);
+  const tailPage3Key = JSON.stringify(["benchmark-builder", { createdAt: all[98].createdAt, id: all[98].sessionId }]);
+  chatRows({ [page1Key]: all.slice(0, 51) });
+  vi.mocked(pluginsApi.fetchPluginConversations)
+    .mockResolvedValueOnce(all.slice(50, 101).map(/** Convert replica row to REST shape. */ (row) => ({ ...row, error: null, files: [] })))
+    .mockRejectedValueOnce(new api.ApiRequestError("Forbidden", 403));
+  show(client);
+
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  await user.click(await within(panel).findByRole("button", { name: "Load more" }));
+  expect(panel.querySelector(`[data-analysis-id="${all[99].sessionId}"]`)).toBeInTheDocument();
+
+  await act(/** Put the active REST tail into error within the same authority. */ async () => {
+    await client.invalidateQueries({ queryKey: ["settings", "plugins", "benchmark-builder", "conversations"] });
+  });
+  await waitFor(/** Confirm the tail row leaves screen on error. */ () =>
+    expect(panel.querySelector(`[data-analysis-id="${all[99].sessionId}"]`)).toBeNull());
+  expect(await within(panel).findByRole("alert")).toHaveTextContent("Could not read the conversations.");
+
+  act(/** Shift into a pending overflow page so any non-revoked stale tail would reappear. */ () => replica.commit({
+    conversations: {
+      [page1Key]: [inserted, ...all.slice(0, 50)],
+      [shiftedPage2Key]: all.slice(49, 100),
+      [tailPage3Key]: ZERO_PENDING,
+    },
+  }));
+  expect(panel.querySelector(`[data-analysis-id="${all[99].sessionId}"]`)).toBeNull();
+});
