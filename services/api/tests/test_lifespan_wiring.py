@@ -525,7 +525,7 @@ async def test_a_task_started_during_start_up_logs_its_slow_step(
 async def test_start_up_asks_no_provider_for_a_catalog(
     lifespan_stubs: LifespanStubs, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No catalog list is held across requests, so booting reads none to fill one."""
+    """Start-up itself reads no provider catalog; the stubbed live report may."""
     from ge_core.adapters.model_catalogs import ModelCatalogService
 
     asked: list[str] = []
@@ -581,7 +581,10 @@ async def test_startup_needs_no_vendor_cli_on_path(
     caplog: pytest.LogCaptureFixture,
     tmp_path: Path,
 ) -> None:
-    """The API lists no model itself, so an empty PATH is not a gap."""
+    """The API lists no model itself, so an empty PATH is not a gap.
+
+    A review called this untestable; a planted `cli:claude` capability turns it red.
+    """
     (tmp_path / "bin").mkdir()
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
 
@@ -643,3 +646,51 @@ async def test_lifespan_starts_each_start_pass_with_its_sessions(
             ("cleanup",),
             ("marked", lifespan_stubs.sessionmaker),
         ]
+
+
+async def test_lifespan_closes_primary_storage_when_artifact_storage_build_fails(
+    lifespan_stubs: LifespanStubs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed artifact-storage build still closes the primary storage and engine."""
+
+    class PrimaryStorage:
+        """The primary storage already built when the second build fails."""
+
+        async def close(self) -> None:
+            """Record the close."""
+            lifespan_stubs.events.append("primary storage closed")
+
+    def fail_artifact_storage(_settings: object) -> None:
+        """Fail the second storage build, as a bad bucket setting would."""
+        raise RuntimeError("artifact storage build failed")
+
+    monkeypatch.setattr(
+        main_module,
+        "build_services",
+        lambda *_a, **_k: SimpleNamespace(storage=PrimaryStorage(), secrets=None),
+    )
+    monkeypatch.setattr(main_module, "build_object_storage", fail_artifact_storage)
+
+    with pytest.raises(RuntimeError, match="artifact storage build failed"):
+        async with lifespan(create_app(ApiSettings())):
+            pass
+
+    assert lifespan_stubs.events == ["primary storage closed", "engine disposed"]
+
+
+async def test_a_failed_start_up_still_removes_the_step_timer(
+    lifespan_stubs: LifespanStubs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A start-up that raises before the yield still removes the step timer."""
+
+    def fail_artifact_storage(_settings: object) -> None:
+        """Fail the first start-up step, as a bad storage setting would."""
+        raise RuntimeError("artifact storage build failed")
+
+    monkeypatch.setattr(main_module, "build_object_storage", fail_artifact_storage)
+    with pytest.raises(RuntimeError, match="artifact storage build failed"):
+        async with lifespan(create_app(ApiSettings())):
+            pass
+
+    assert asyncio.get_running_loop().get_task_factory() is None
+    assert _count_gc not in gc.callbacks

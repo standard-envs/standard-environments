@@ -10,6 +10,8 @@ import pytest
 
 import ge_api.main as main_module
 import ge_api.services.catalog_search as catalog_search
+from ge_api.services.live_changes import live_wakes
+from ge_api.services.worker_wakes import worker_wakes
 from ge_core.config import get_settings
 
 
@@ -77,4 +79,7 @@ def lifespan_stubs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     monkeypatch.setattr(catalog_search._OnePass, "wake", lambda *_: None)
     get_settings.cache_clear()
     yield stubs
+    # Lifespan leaves these process-wide singletons as a connected listener set them.
+    worker_wakes.disconnect()
+    live_wakes.resync()
     get_settings.cache_clear()
