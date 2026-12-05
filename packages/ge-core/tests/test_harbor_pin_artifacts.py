@@ -15,6 +15,24 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 
+def test_installed_harbor_validates_and_forwards_blocked_hosts() -> None:
+    """The installed pin accepts blocked hosts under public and passes them on."""
+    from harbor.environments.docker.compose_env import ComposeInfraEnvVars
+    from harbor.models.task.config import NetworkMode, NetworkPolicy
+
+    policy = NetworkPolicy(
+        network_mode=NetworkMode.PUBLIC, blocked_hosts=["huggingface.co"]
+    )
+    env = ComposeInfraEnvVars(
+        main_image_name="image",
+        context_dir="/task",
+        egress_control_initial_blocked_hosts=" ".join(policy.blocked_hosts),
+    )
+    assert env.to_env_dict()["EGRESS_CONTROL_INITIAL_BLOCKED_HOSTS"] == "huggingface.co"
+    with pytest.raises(ValueError):
+        NetworkPolicy(network_mode=NetworkMode.NO_NETWORK, blocked_hosts=["pypi.org"])
+
+
 def _unmounted_environment() -> AsyncMock:
     """A mocked agent environment with nothing bind-mounted."""
     environment = AsyncMock()
