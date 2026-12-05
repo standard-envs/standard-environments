@@ -729,3 +729,62 @@ async def test_finalize_trace_group_cleans_up_when_session_disappears_mid_io() -
     assert len(storage.published) == 2
     assert remembered == [set(storage.published.keys())]
     assert storage.cleared == [f"{SESSION_ID.hex}-"]
+
+
+async def test_finalize_trace_group_rechecks_finalized_at_after_locking() -> None:
+    """Mid-I/O concurrent finalize returns the winner without adding a new group."""
+    lead = b'{"type":"user","message":{"role":"user","content":"concurrent"}}\n'
+    files = [
+        UploadSessionFile(
+            session_id=SESSION_ID,
+            ordinal=0,
+            path="lead.jsonl",
+            digest=digest_bytes(lead),
+            size=len(lead),
+            executable=False,
+            needed=True,
+        )
+    ]
+    folder = TraceFolder(
+        folder_id=FOLDER_ID, owner_id=OWNER.user_id, name="Concurrent", created_at=NOW
+    )
+    existing_group = TraceGroup(
+        group_id=GROUP_ID,
+        folder_id=FOLDER_ID,
+        label="Concurrent",
+        source=TraceSource.CLAUDE_CODE,
+        status=TraceGroupStatus.UPLOADED,
+        failure=None,
+        upload_manifest_digest="sha256:" + "e" * 64,
+        uploaded_at=NOW,
+        byte_count=len(lead),
+        lane_count=1,
+    )
+    open_row = _trace_session_row(owner=OWNER, folder_name="Concurrent")
+    finalized_row = _trace_session_row(
+        owner=OWNER,
+        folder_name="Concurrent",
+        finalized_at=NOW,
+        trace_group_id=GROUP_ID,
+    )
+    storage = _MemoryStorage({upload_sessions.staged_name(SESSION_ID, 0): lead})
+    # Phase 1 sees open_row; Phase 2 locks folder, then sees finalized_row.
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.side_effect = [open_row, folder, finalized_row]
+    session.scalars.return_value = files
+    session.get.return_value = existing_group
+
+    result = await finalize(
+        session,
+        cast(ObjectStorage, storage),
+        OWNER,
+        SESSION_ID,
+        key_prefix="ge-sk-",
+    )
+    assert isinstance(result, upload_sessions.TraceUploadResult)
+    assert result.created is False
+    assert result.group is existing_group
+    session.add.assert_not_called()
+    session.flush.assert_not_awaited()
+    assert session.commit.await_count == 1
+    assert storage.cleared == []
