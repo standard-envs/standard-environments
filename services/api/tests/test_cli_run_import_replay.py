@@ -409,6 +409,10 @@ async def test_apply_creates_run_and_analysis_from_ingested_rows(
         cast(AsyncSession, fixture.session), fixture.inventory, tmp_path
     )
 
+    assert fixture.session.compound_select_reads >= 1
+    assert "canonical_members:example/task-a" in {
+        key for _stage, key, _transaction in fixture.session.info["lock_order_locks"]
+    }
     run_job_id = fixture.item.run_job_id
     analysis_job_id = fixture.item.analysis_job_id
     assert (report.created_runs, report.created_analyses) == (1, 1)
@@ -439,6 +443,11 @@ async def test_apply_replays_existing_rows_and_keeps_matching_report_digest(
         cast(AsyncSession, fixture.session), fixture.inventory, tmp_path
     )
 
+    assert ("example", "task-a") in fixture.session.canonical_families
+    assert fixture.session.compound_select_reads >= 1
+    assert "canonical_members:example/task-a" in {
+        key for _stage, key, _transaction in fixture.session.info["lock_order_locks"]
+    }
     assert (report.created_runs, report.created_analyses) == (0, 0)
     assert report.already_present == 2
     assert report.observed_task_run_count == 1
