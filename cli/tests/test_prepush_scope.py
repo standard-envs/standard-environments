@@ -94,14 +94,14 @@ def _memory_map(
 
 
 def _tracked(monkeypatch: pytest.MonkeyPatch, paths: list[str]) -> None:
-    """Answer Git's tracked-file listing with *paths* and fail every other Git read."""
+    """Answer Git's tracked-file listing with *paths*; any other read is a bug."""
     listed = b"".join(os.fsencode(f"{path}\0") for path in paths)
 
     def read(command: list[str]) -> bytes:
-        """List *paths* for `ls-files`; any other Git read fails as no repo does."""
+        """List *paths* for `ls-files`; refuse a Git read the fixture cannot answer."""
         if "ls-files" in command:
             return listed
-        raise subprocess.CalledProcessError(1, command)
+        raise RuntimeError(f"the fixture answers no such Git read: {command}")
 
     monkeypatch.setattr(gate, "_git_output", read)
 
@@ -112,15 +112,21 @@ def _no_pick(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(gate.surface_map, "pick", lambda *_args: picked)
 
 
+def _clear_scans() -> None:
+    """Forget every scan a previous selection cached, whatever helpers were added."""
+    for helper in vars(gate).values():
+        clear = getattr(helper, "cache_clear", None)
+        if callable(clear):
+            clear()
+
+
 def _quiet(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Answer every repository-wide scan with nothing, for a rule reading a registry."""
+    """Answer the name scans with nothing, for a case that tests a registry row."""
     monkeypatch.setattr(gate, "_suites_naming", lambda _path: [])
     monkeypatch.setattr(gate, "launchers_starting", lambda _path: [])
     monkeypatch.setattr(gate, "launchers_reading", lambda _path: [])
     monkeypatch.setattr(gate, "_pytest_plugin_importers", lambda _tree: {})
     monkeypatch.setattr(gate, "_pytest_plugin_readers", lambda _path: [])
-    monkeypatch.setattr(gate, "import_readers", lambda _path: [])
-    monkeypatch.setattr(gate, "_module_present", lambda *_args: True)
 
 
 def _manifest(tree: Path, paths: list[str], changes: list[list[str]]) -> Path:
@@ -142,6 +148,23 @@ def _manifest(tree: Path, paths: list[str], changes: list[list[str]]) -> Path:
         )
     )
     return file
+
+
+def _fixture(
+    monkeypatch: pytest.MonkeyPatch,
+    tree: Path,
+    files: dict[str, str],
+    before: dict[str, str] | None = None,
+    tracked: list[str] | None = None,
+    *,
+    run_in: bool = True,
+) -> None:
+    """Write *files*, answer Git and the map from them, and run in *tree*."""
+    _write(tree, files)
+    _tracked(monkeypatch, list(files) if tracked is None else tracked)
+    _memory_map(monkeypatch, tree, files, before)
+    if run_in:
+        monkeypatch.chdir(tree)
 
 
 def _gate_tree(
@@ -187,18 +210,7 @@ def test_pytest_plugin_declarations_select_conftest_suite_after_change_and_delet
             monkeypatch, [path for path in files if not (deleted and path == plugin)]
         )
         if deleted:
-            for name in (
-                "_tracked_python_files",
-                "_module_files",
-                "_package_map",
-                "_import_names",
-                "_importers",
-                "_pytest_plugin_importers",
-                "_launcher_reads",
-                "_suite_texts",
-                "_stray_import_names",
-            ):
-                getattr(gate, name).cache_clear()
+            _clear_scans()
         roots, _, _ = gate.touched_surfaces([plugin])
         assert suite in roots
         assert "services/worker/tests/test_other.py" not in roots
@@ -238,10 +250,7 @@ def test_each_selection_remaps_once(
 ) -> None:
     """Planning and admission share one map, built afresh for each selection."""
     files = {VISIBLE: VISIBILITY, ROUNDS: ROUNDS_TEXT}
-    _write(tmp_path, files)
-    _tracked(monkeypatch, list(files))
-    _memory_map(monkeypatch, tmp_path, files)
-    monkeypatch.chdir(tmp_path)
+    _fixture(monkeypatch, tmp_path, files)
     calls: list[str] = []
     pick = gate.surface_map.pick
 
@@ -296,10 +305,7 @@ def test_new_defs_imports_and_comments_select_no_tests(
 ) -> None:
     """Purely added code and comments change nothing an existing test can see."""
     files = {VISIBLE: text, ROUNDS: ROUNDS_TEXT}
-    _write(tmp_path, files)
-    _tracked(monkeypatch, list(files))
-    _memory_map(monkeypatch, tmp_path, files, before={VISIBLE: VISIBILITY})
-    monkeypatch.chdir(tmp_path)
+    _fixture(monkeypatch, tmp_path, files, before={VISIBLE: VISIBILITY})
     roots, _, unknown = gate.touched_surfaces([VISIBLE], base="base")
     assert (roots, unknown) == ([], [])
 
@@ -321,10 +327,7 @@ def test_a_change_to_existing_code_selects_the_tests_aimed_at_the_file(
 ) -> None:
     """A changed constant, field, decorator or default selects the file's tests."""
     files = {VISIBLE: text, ROUNDS: ROUNDS_TEXT}
-    _write(tmp_path, files)
-    _tracked(monkeypatch, list(files))
-    _memory_map(monkeypatch, tmp_path, files, before={VISIBLE: VISIBILITY})
-    monkeypatch.chdir(tmp_path)
+    _fixture(monkeypatch, tmp_path, files, before={VISIBLE: VISIBILITY})
     roots, _, _ = gate.touched_surfaces([VISIBLE], base="base")
     assert roots == [ROUNDS]
 
@@ -600,7 +603,7 @@ def test_a_deleted_module_stays_refused_when_the_name_search_fails(
     selected = _capture_rename_gate(monkeypatch)
     run = subprocess.run
 
-    def failing_grep(argv: list[str], **kwargs: object) -> object:
+    def failing_grep(argv: list[str], **kwargs: Any) -> object:
         """Fail `git grep` as a broken repository would; run every other command."""
         if "grep" in argv:
             return subprocess.CompletedProcess(argv, 128, b"", b"fatal: bad index")
@@ -643,14 +646,15 @@ def test_a_deleted_module_something_still_names_blocks(
     old = "services/api/src/ge_api/legacy_ü.py"
     reader = "services/api/tests/test_constants.py"
     files = {survivor: text, reader: "def test_unrelated(): pass\n"}
-    _write(tmp_path, files)
-    _tracked(monkeypatch, list(files))
-    _memory_map(monkeypatch, tmp_path, files, before={old: "VALUE_1 = 1\n"})
+    _fixture(monkeypatch, tmp_path, files, before={old: "VALUE_1 = 1\n"}, run_in=False)
     manifest = _manifest(tmp_path, [old], [["D", old]])
     before = subprocess.run
 
-    def naming(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess:
-        """Answer `git grep` from the survivor's text and fail any other child."""
+    def naming(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        """Answer `git grep` from the survivor's text; run any other child for real.
+
+        Matching is this fixture's: `-e` needles as whole words only, without Git's
+        pathspecs, since the exclusion of notes is a fact about Git, not the gate."""
         if "grep" not in argv:
             return before(argv, **kwargs)
         words = [argv[index + 1] for index, arg in enumerate(argv[:-1]) if arg == "-e"]
@@ -680,9 +684,7 @@ def test_source_rename_to_a_non_source_still_blocks(
             "def test_moved(): pass\n" if destination.endswith(".py") else "moved\n"
         )
     }
-    _write(tmp_path, files)
-    _tracked(monkeypatch, list(files))
-    _memory_map(monkeypatch, tmp_path, files, before={old: "VALUE_1 = 1\n"})
+    _fixture(monkeypatch, tmp_path, files, before={old: "VALUE_1 = 1\n"}, run_in=False)
     manifest = _manifest(tmp_path, [old, destination], [["R100", old, destination]])
     _gate_tree(monkeypatch, tmp_path)
     paths, groups = gate.read_manifest(manifest)
@@ -752,9 +754,7 @@ def test_rename_into_shared_tooling_requires_an_actual_reader(
             else "def test_unrelated(): pass\n"
         ),
     }
-    _write(tmp_path, files)
-    _tracked(monkeypatch, list(files))
-    _memory_map(monkeypatch, tmp_path, files, before={old: "VALUE_1 = 1\n"})
+    _fixture(monkeypatch, tmp_path, files, before={old: "VALUE_1 = 1\n"}, run_in=False)
     manifest = _manifest(tmp_path, [old, new], [["R100", old, new]])
     selected = _gate_tree(monkeypatch, tmp_path)
     paths, groups = gate.read_manifest(manifest)
@@ -828,9 +828,7 @@ def test_duplicate_rename_paths_and_groups_execute_once(
         reader: "from ge_api.current_ü import VALUE_1\n\n\ndef test_value():\n"
         "    assert VALUE_1 == 1\n",
     }
-    _write(tmp_path, files)
-    _tracked(monkeypatch, list(files))
-    _memory_map(monkeypatch, tmp_path, files, before={old: "VALUE_1 = 1\n"})
+    _fixture(monkeypatch, tmp_path, files, before={old: "VALUE_1 = 1\n"}, run_in=False)
     group = {
         "sha": "a" * 40,
         "paths": [old, new, reader] * 2,
@@ -859,9 +857,7 @@ def test_copy_provenance_does_not_discharge_a_missing_source(
         reader: "from ge_api.current_ü import VALUE_1\n\n\ndef test_value():\n"
         "    assert VALUE_1 == 1\n",
     }
-    _write(tmp_path, files)
-    _tracked(monkeypatch, list(files))
-    _memory_map(monkeypatch, tmp_path, files, before={old: "VALUE_1 = 1\n"})
+    _fixture(monkeypatch, tmp_path, files, before={old: "VALUE_1 = 1\n"}, run_in=False)
     manifest = _manifest(tmp_path, [old, new], [["C100", old, new]])
     _gate_tree(monkeypatch, tmp_path)
     paths, groups = gate.read_manifest(manifest)
@@ -1002,10 +998,13 @@ def test_rename_cannot_borrow_a_reader_for_an_untracked_destination(
         reader: "from ge_api.current_ü import VALUE_1\n\n\ndef test_value():\n"
         "    assert VALUE_1 == 1\n",
     }
-    _write(tmp_path, files)
-    _tracked(monkeypatch, [reader])
-    _memory_map(monkeypatch, tmp_path, files, before={old: "VALUE_1 = 1\n"})
-    monkeypatch.chdir(tmp_path)
+    _fixture(
+        monkeypatch,
+        tmp_path,
+        files,
+        before={old: "VALUE_1 = 1\n"},
+        tracked=[reader],
+    )
     manifest = _manifest(tmp_path, [old, new], [["R100", old, new]])
     _gate_tree(monkeypatch, tmp_path)
     paths, groups = gate.read_manifest(manifest)
@@ -1036,9 +1035,7 @@ def test_rename_into_tracked_python_tooling_keeps_named_reader_proof(
             else "def test_unrelated(): pass\n"
         ),
     }
-    _write(tmp_path, files)
-    _tracked(monkeypatch, list(files))
-    _memory_map(monkeypatch, tmp_path, files, before={old: "VALUE_1 = 1\n"})
+    _fixture(monkeypatch, tmp_path, files, before={old: "VALUE_1 = 1\n"}, run_in=False)
     paths = [old, destination, reader] if named_reader else [old, destination]
     changes = [["R100", old, destination]] + ([["M", reader]] if named_reader else [])
     manifest = _manifest(tmp_path, paths, changes)
@@ -1108,12 +1105,12 @@ def test_python_tooling_selects_unchanged_cross_suite_readers(
         reader: body,
         **extra,
     }
-    _write(tmp_path, files)
-    _tracked(monkeypatch, list(files))
-    _memory_map(
-        monkeypatch, tmp_path, files, before={old: content, destination: content}
+    _fixture(
+        monkeypatch,
+        tmp_path,
+        files,
+        before={old: content, destination: content},
     )
-    monkeypatch.chdir(tmp_path)
     paths = [old, destination] if rename else [destination]
     changes = (("R100", old, destination),) if rename else (("M", destination),)
     named = ["services/worker/tests/test_named.py"] if extra else []
@@ -1136,15 +1133,13 @@ def test_static_import_candidates_do_not_attest_runtime_execution(
     source = "services/api/src/ge_api/legacy.py"
     reader = "services/worker/tests/test_reader.py"
     files = {
-        source: "VALUE_1 = 1\n",
+        # Selecting it must read this text, never run it.
+        source: "raise RuntimeError('unexecuted source')\n",
         "services/api/src/ge_api/__init__.py": "",
         reader: f"{guard}\n    from ge_api.legacy import VALUE_1\n\n"
         "def test_unrelated():\n    assert True\n",
     }
-    _write(tmp_path, files)
-    _tracked(monkeypatch, list(files))
-    _memory_map(monkeypatch, tmp_path, files)
-    monkeypatch.chdir(tmp_path)
+    _fixture(monkeypatch, tmp_path, files)
     assert gate.touched_surfaces([source]) == ([reader], False, [])
 
 
@@ -1220,10 +1215,7 @@ def test_actual_source_link_repairs_selection(
         "services/api/tests/test_newer_unrelated.py": "def test_newer(): pass\n",
         "services/api/tests/test_source_link.py": link,
     }
-    _write(tmp_path, files)
-    _tracked(monkeypatch, list(files))
-    _memory_map(monkeypatch, tmp_path, files)
-    monkeypatch.chdir(tmp_path)
+    _fixture(monkeypatch, tmp_path, files)
     roots, web, unknown = gate.touched_surfaces([source])
     assert set(roots) == {*guards, "services/api/tests/test_source_link.py"}
     assert web is False
@@ -1332,10 +1324,7 @@ def test_a_constant_reached_only_through_importers_runs_the_nearest_test(
         ),
         "services/worker/tests/test_unrelated.py": "def test_other(): pass\n",
     }
-    _write(tmp_path, files)
-    _tracked(monkeypatch, list(files))
-    _memory_map(monkeypatch, tmp_path, files)
-    monkeypatch.chdir(tmp_path)
+    _fixture(monkeypatch, tmp_path, files)
     roots, web, unknown = gate.touched_surfaces([source])
     assert roots == ["services/worker/tests/test_top.py"]
     assert web is False
@@ -1589,8 +1578,8 @@ def test_worker_change_does_not_select_web_or_terraform(
     assert "lint-web" not in targets.split()
     assert "contracts" not in targets.split()
     assert "contracts-terraform" not in targets.split()
-    # Three guards read worker sources; the map adds the tests aimed at it, and the
-    # owning suite does not run whole.
+    # Three guards read worker sources; the fixture carries their files because the
+    # row's answer is under test. A moved row is caught on the real tree elsewhere.
     reader = "services/worker/tests/test_schema_gate.py"
     guards = {
         "packages/ge-core/tests/test_control_plane_stores_nothing.py": (
@@ -1606,10 +1595,7 @@ def test_worker_change_does_not_select_web_or_terraform(
         reader: "from ge_worker.main import run\n\n\ndef test_run():\n    run()\n",
         **guards,
     }
-    _write(tmp_path, files)
-    _tracked(monkeypatch, list(files))
-    _memory_map(monkeypatch, tmp_path, files)
-    monkeypatch.chdir(tmp_path)
+    _fixture(monkeypatch, tmp_path, files)
     roots, web, unknown = gate.touched_surfaces([worker])
     assert roots == [*guards, reader]
     assert "services/worker/tests" not in roots
@@ -2306,7 +2292,7 @@ def test_a_generated_eval_task_file_is_owned_by_the_generator_test(
 ) -> None:
     """The generator test rebuilds every eval task and compares it, so it owns each task
     file no test names; a new task's code is not refused as unmapped."""
-    # Joined here: naming the path in this file would alone count as an owner.
+    # Joined, so this file is not the path's own named reader in a real-tree scan.
     path = "packages/plugins/run-analysis/evals/" + tail
     monkeypatch.chdir(ROOT)
     _no_pick(monkeypatch)
@@ -2379,7 +2365,7 @@ def test_shared_component_code_is_owned_by_every_plugin_that_bakes_it(
 ) -> None:
     """Python under a shared component takes the `_tree_owners` path, not the Markdown
     one, and must still select each declaring plugin's suite."""
-    # Joined here: naming the path in this file would alone count as a reader.
+    # Joined, so this file is not the path's own named reader in a real-tree scan.
     path = "packages/plugins/" + "shared/failure-analysis/helper.py"
     suites = ["packages/plugins/run-analysis/tests", "packages/plugins/task-qa/tests"]
     monkeypatch.chdir(ROOT)
