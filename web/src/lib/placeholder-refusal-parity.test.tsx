@@ -556,14 +556,14 @@ it("clears AnalyzeBoard kept state immediately when an in-flight older revision 
   );
 });
 
-it("suppresses all older cached Analyze reports when any matching report entry for the run was refused", /** Picking C after Pick B was 403-refused returns undefined instead of falling back to Pick A. */ () => {
+it("suppresses all older cached Analyze reports when any matching report entry for the run was refused", /** Picking C after Pick B was 403-refused returns undefined instead of falling back to Pick A. */ async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const stop = observeQueryCacheRefusals(client);
   try {
     const keyA = analyzeReportKey("alice", "run-1", "ws", { picked: "pick-a", trialIds: "t1", freshAfter: 0, comparisonScope: "s" });
     const keyB = analyzeReportKey("alice", "run-1", "ws", { picked: "pick-b", trialIds: "t1", freshAfter: 0, comparisonScope: "s" });
-    client.setQueryData(keyA, { ready: { analysisId: "a1" } });
-    client.setQueryData(keyB, { ready: { analysisId: "b1" } });
+    await client.fetchQuery({ queryKey: keyA, queryFn: /** Load pick A report. */ async () => ({ ready: { analysisId: "a1" } }) });
+    await client.fetchQuery({ queryKey: keyB, queryFn: /** Load pick B report. */ async () => ({ ready: { analysisId: "b1" } }) });
     // Refuse Pick B with 403, then overwrite with 503.
     const queryB = client.getQueryCache().find({ queryKey: keyB, exact: true })!;
     queryB.setState({ status: "error", error: new CustomBenchmarkRequestError("Forbidden", 403) });
@@ -575,9 +575,9 @@ it("suppresses all older cached Analyze reports when any matching report entry f
     expect(entries).toHaveLength(2);
     expect(entries.some(/** Detect refusal across any pick entry. */ (entry) => isQueryAccessRefused(entry))).toBe(true);
 
-    // Even after another pick succeeds (clearing scope refusal), Pick B's own refused entry stays excluded.
+    // Even after another pick succeeds via an authorized fetch (clearing scope refusal), Pick B's own refused entry stays excluded.
     const keyC = analyzeReportKey("alice", "run-1", "ws", { picked: "pick-c", trialIds: "t1", freshAfter: 0, comparisonScope: "s" });
-    client.setQueryData(keyC, { ready: { analysisId: "c1" } });
+    await client.fetchQuery({ queryKey: keyC, queryFn: /** Load authorized pick C report. */ async () => ({ ready: { analysisId: "c1" } }) });
     expect(isQueryScopeAccessRefused(client, { queryKey: prefix })).toBe(false);
     expect(isQueryAccessRefused(queryB)).toBe(true);
     const nonRefused = client

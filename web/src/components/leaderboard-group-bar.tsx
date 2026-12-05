@@ -4,7 +4,13 @@ import { partialMatchKey, useQueryClient } from "@tanstack/react-query";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
-import { isQueryAccessRefused, isQueryScopeAccessRefused, maskRefusedQueryResult, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
+import {
+  getQueryRefusalTimestamp,
+  isQueryAccessRefused,
+  isQueryScopeAccessRefused,
+  maskRefusedQueryResult,
+  useObserveQueryRefusals,
+} from "@/lib/zero-revocation-gate";
 import { CustomBenchmarkEditReset } from "@/lib/custom-benchmark-edit-reset";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { leaderboardPageKey } from "@/lib/comparison-query-keys";
@@ -108,7 +114,14 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     summaryWake && ownerKind === "dataset" && liveSubject.comparisonDefinition(benchmarkId),
     summaryWake && liveSubject.comparisonDefinition(benchmarkId, devUserId),
   ], summaryKey);
-  const summaryRefusal = accessFailure(groupsQuery.error) ? groupsQuery.error : null;
+  const maskedGroups = maskRefusedQueryResult(queryClient, summaryKey, groupsQuery);
+  const summaryRefused = maskedGroups !== groupsQuery;
+  let summaryRefusal: Error | null = null;
+  if (accessFailure(groupsQuery.error)) {
+    summaryRefusal = groupsQuery.error;
+  } else if (summaryRefused) {
+    summaryRefusal = groupsQuery.error ?? new Error("Comparison groups unavailable.");
+  }
   // Same key, read again: a new key starts pending, and the page read gated on it refetches each time it settles.
   useRefreshComparisonMetadata(enabled ? changedAt : 0, summaryKey);
   useLayoutEffect(/** Retire pending editor loads when the grant changes or this view closes. */ () => {
@@ -206,7 +219,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     }
   }
 
-  const effectiveGroupId = groupId ?? groupsQuery.data?.groups[0]?.group_id ?? null;
+  const effectiveGroupId = groupId ?? maskedGroups.data?.groups[0]?.group_id ?? null;
   /** A page's key under the owner's prefix, which a save invalidates; a custom one is `leaderboardPageKey`'s. */
   const pageKey = (dimensions: Parameters<typeof leaderboardPageKey>[2]) => [...ownerKey, dimensions];
   const fullScope = JSON.stringify([devUserId, benchmarkId, ownerKind, effectiveGroupId, partitionId, revision, offset, sortKey, live.row?.pageId]);
@@ -260,7 +273,12 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     restEnabled && (revision === null ? !live.row : !!restQuery.data?.building) && liveSubject.leaderboard(benchmarkId),
   ], restKey);
   const maskedRest = maskRefusedQueryResult(queryClient, restKey, restQuery);
-  const result = pageReadResult(maskedRest, needsFullPage || maskedRest !== restQuery ? undefined : live.page, freshAfter, live.updatedAt);
+  const restRefusalAt = getQueryRefusalTimestamp(queryClient, restKey);
+  const replicaRecovered =
+    live.page !== undefined &&
+    (restRefusalAt === undefined || (live.receivedAt ?? 0) > restRefusalAt);
+  const freshReplicaPage = !needsFullPage && replicaRecovered ? live.page : undefined;
+  const result = pageReadResult(maskedRest, freshReplicaPage, freshAfter, live.updatedAt);
   const query = summaryRefusal ? {
     ...result, data: undefined, error: summaryRefusal, status: "error", isError: true,
     isPending: false, isSuccess: false, isPlaceholderData: false, isLoadingError: true, isRefetchError: false,
@@ -268,7 +286,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   } as const : result;
   // A first answer is the page itself arriving, not a change to it.
   if (restQuery.dataUpdatedAt && restQuery.dataUpdatedAt !== rest.seen) setRest({ seen: restQuery.dataUpdatedAt, changedAt: rest.seen ? restQuery.dataUpdatedAt : 0 });
-  const groupSettings = summaryRefusal ? undefined : groupsQuery.data;
+  const groupSettings = summaryRefusal ? undefined : maskedGroups.data;
   const selectedGroup = groupSettings?.groups.find(/** Find the selected saved group. */ (g) => g.group_id === groupId) ?? (groupId ? undefined : groupSettings?.groups[0]);
   const settings = <div className="space-y-3">
     {groupsQuery.isPending && <p role="status">Loading comparison groups…</p>}

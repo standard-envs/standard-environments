@@ -1,0 +1,308 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import { AnalyzeIssues } from "@/components/analyze-issues";
+import { useLeaderboardComparison } from "@/components/leaderboard-group-bar";
+import standardPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
+import standardGroups from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
+import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
+import * as datasetApi from "@/data/dataset-client";
+import { IdentityProvider } from "@/lib/identity";
+import { LiveEventsProvider } from "@/lib/live-events";
+import { installFakeEventSource } from "@/lib/live-events.test-support";
+import { pageReplica, pageRow } from "@/lib/zero-leaderboard-page.test-support";
+import {
+  isQueryAccessRefused,
+  isQueryScopeAccessRefused,
+  observeQueryCacheRefusals,
+  useQueryScopeAccessRefused,
+} from "@/lib/zero-revocation-gate";
+
+const ports = vi.hoisted(/** Provide mutable Zero replica port for leaderboard recovery tests. */ () => ({
+  replica: undefined as unknown,
+}));
+
+vi.mock("next/navigation", /** Stub navigation hooks for leaderboard comparison tests. */ () => ({
+  useSearchParams: /** Return empty search params. */ () => new URLSearchParams(),
+  useRouter: /** Return no-op router replace. */ () => ({ replace: /** No-op URL replace. */ () => {} }),
+}));
+
+vi.mock("@/lib/zero-reads", /** Supply test Zero replica for leaderboard page subscriptions. */ async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/zero-reads")>();
+  return {
+    ...actual,
+    useZeroReadClient: /** Return test Zero replica when configured. */ () => ports.replica,
+    zeroReadQueries: {
+      ...actual.zeroReadQueries,
+      leaderboards: {
+        ...actual.zeroReadQueries.leaderboards,
+        page: /** Forward page selection args directly to test replica. */ (args: unknown) => args,
+      },
+    },
+  };
+});
+
+const BENCHMARK_ID = "11111111-1111-4111-8111-111111111111";
+const VIEWER = "alice";
+const IDENTITY = { userId: VIEWER, role: "contributor" as const, displayName: "Alice", canReview: false };
+
+/** Return a JSON Response with the given status. */
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+
+beforeEach(/** Reset mocks and Zero replica port before each test. */ () => {
+  ports.replica = undefined;
+  vi.restoreAllMocks();
+});
+
+afterEach(/** Clean up DOM and stubbed globals after each test. */ () => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+it("ignores manual setQueryData writes when clearing a refused query or recovering a refused scope", /** Local setQueryData cannot clear a 403 refusal marker or reopen a refused scope; only a real fetchQuery does. */ async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const stop = observeQueryCacheRefusals(client);
+  try {
+    const scopePrefix = ["manual-write-scope", VIEWER] as const;
+    const keyA = [...scopePrefix, "a"] as const;
+    const keyB = [...scopePrefix, "b"] as const;
+
+    await client.fetchQuery({ queryKey: keyA, queryFn: /** Load initial authorized page A. */ async () => ({ rows: ["a"] }) });
+    await expect(
+      client.fetchQuery({
+        queryKey: keyB,
+        queryFn: /** Refuse page B with 403. */ async () => {
+          throw new CustomBenchmarkRequestError("Forbidden", 403);
+        },
+      }),
+    ).rejects.toThrow("Forbidden");
+
+    const queryB = client.getQueryCache().find({ queryKey: keyB, exact: true })!;
+    expect(isQueryAccessRefused(queryB)).toBe(true);
+    expect(isQueryScopeAccessRefused(client, { queryKey: scopePrefix })).toBe(true);
+
+    // Local manual setQueryData on a sibling or on the refused query itself must NOT recover access.
+    client.setQueryData(keyA, { rows: ["local-a"] });
+    expect(isQueryScopeAccessRefused(client, { queryKey: scopePrefix })).toBe(true);
+    client.setQueryData(keyB, { rows: ["local-b"] });
+    expect(isQueryAccessRefused(queryB)).toBe(true);
+    expect(isQueryScopeAccessRefused(client, { queryKey: scopePrefix })).toBe(true);
+
+    // A genuine authorized network fetch clears both the query refusal and the scope refusal.
+    await client.fetchQuery({ queryKey: keyB, queryFn: /** Confirm authorized fetch recovers access. */ async () => ({ rows: ["server-b"] }) });
+    expect(isQueryAccessRefused(queryB)).toBe(false);
+    expect(isQueryScopeAccessRefused(client, { queryKey: scopePrefix })).toBe(false);
+  } finally {
+    stop();
+  }
+});
+
+it("keeps a scope refused after GC/removal of the refusing page while older sibling pages remain cached, and clears when the scope is empty", /** Removing a refused sibling must not expose older cached sibling rows, while wiping the whole scope clears refusal. */ async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const scopePrefix = ["gc-refusal-scope", VIEWER] as const;
+  const keyA = [...scopePrefix, "a"] as const;
+  const keyB = [...scopePrefix, "b"] as const;
+
+  /** Probe reactive scope-refusal state across sibling removal and full-scope wipe. */
+  function ScopeProbe() {
+    const refused = useQueryScopeAccessRefused(scopePrefix);
+    return <span data-testid="gc-scope">{`refused:${refused}`}</span>;
+  }
+
+  render(
+    <QueryClientProvider client={client}>
+      <ScopeProbe />
+    </QueryClientProvider>,
+  );
+
+  await act(/** Populate page A then refuse page B with 403. */ async () => {
+    await client.fetchQuery({ queryKey: keyA, queryFn: /** Load page A. */ async () => ({ rows: ["a"] }) });
+    await client
+      .fetchQuery({
+        queryKey: keyB,
+        queryFn: /** Refuse page B with 403. */ async () => {
+          throw new CustomBenchmarkRequestError("Forbidden", 403);
+        },
+      })
+      .catch(/** Ignore expected 403 rejection in test setup. */ () => {});
+  });
+  expect(screen.getByTestId("gc-scope")).toHaveTextContent("refused:true");
+
+  // GC/removing only the refusing page B while older page A stays cached must keep scope refused.
+  await act(/** Remove only page B while page A remains cached. */ async () => {
+    client.removeQueries({ queryKey: keyB, exact: true });
+  });
+  expect(isQueryScopeAccessRefused(client, { queryKey: scopePrefix })).toBe(true);
+  expect(screen.getByTestId("gc-scope")).toHaveTextContent("refused:true");
+
+  // Once the remaining cached sibling page A is also removed, nothing stale remains so scope clears.
+  await act(/** Remove remaining page A so scope cache is empty. */ async () => {
+    client.removeQueries({ queryKey: keyA, exact: true });
+  });
+  await waitFor(/** Confirm scope clears once no cached sibling entries remain. */ () =>
+    expect(screen.getByTestId("gc-scope")).toHaveTextContent("refused:false"),
+  );
+});
+
+it("recovers a refused leaderboard read when Zero re-delivers a regranted row whose server computedAt predates the refusal", /** Client arrival time after refusal lets a regranted Zero row recover even when its server computedAt is older than the refusal. */ async () => {
+  let now = 1_700_000_000_000;
+  vi.spyOn(Date, "now").mockImplementation(/** Control client clock deterministically. */ () => now);
+  const replica = pageReplica(/** Start with no Zero row (revoked) so REST answers. */ () => undefined);
+  ports.replica = replica;
+  installFakeEventSource();
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(/** Serve summary 200 and refuse REST leaderboard page with 403. */ async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/leaderboard/groups/summary")) return jsonResponse(standardGroups, 200);
+      if (url.includes("/leaderboard?")) return jsonResponse({ detail: "Forbidden" }, 403);
+      return jsonResponse({}, 404);
+    }),
+  );
+
+  /** Render leaderboard comparison state for recovery assertions. */
+  function Probe() {
+    const cmp = useLeaderboardComparison({ benchmarkId: BENCHMARK_ID, ownerKind: "custom", devUserId: VIEWER });
+    return (
+      <span data-testid="lb-state">
+        {`status:${cmp.query.status}|rows:${cmp.query.data?.items.length ?? 0}`}
+      </span>
+    );
+  }
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  render(
+    <QueryClientProvider client={client}>
+      <IdentityProvider initialIdentity={IDENTITY}>
+        <LiveEventsProvider>
+          <Probe />
+        </LiveEventsProvider>
+      </IdentityProvider>
+    </QueryClientProvider>,
+  );
+
+  // REST fallback hits 403 at client time `now = 1_700_000_000_000`.
+  await waitFor(/** Confirm REST 403 masked rows and entered error state. */ () =>
+    expect(screen.getByTestId("lb-state")).toHaveTextContent("status:error|rows:0"),
+  );
+
+  // Advance client clock past refusal and re-deliver a row whose server computedAt (1000) is older than the refusal.
+  now += 5_000;
+  await act(/** Regrant access via Zero delivering an older-computedAt stored row after the refusal. */ async () => {
+    replica.publish(/** Deliver stored page with server computedAt = 1000. */ (args) => pageRow(args, { calculation: 1 }));
+  });
+
+  await waitFor(/** Confirm regranted Zero row recovers the view despite older server computedAt. */ () =>
+    expect(screen.getByTestId("lb-state")).toHaveTextContent(`status:success|rows:${standardPage.items.length}`),
+  );
+});
+
+it("masks groupsQuery stale data in LeaderboardGroupBar across a 403 followed by a 503 refetch", /** A persisted 403 refusal on groupsQuery must hide stale groupSettings even after a 503 replaces the current error. */ async () => {
+  installFakeEventSource();
+  let summaryCalls = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(/** Serve summary 200 -> 403 -> 503 while keeping REST page 200. */ async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/leaderboard/groups/summary")) {
+        summaryCalls += 1;
+        if (summaryCalls === 1) return jsonResponse(standardGroups, 200);
+        if (summaryCalls === 2) return jsonResponse({ detail: "Forbidden" }, 403);
+        return jsonResponse({ detail: "Unavailable" }, 503);
+      }
+      return jsonResponse({ detail: "Forbidden" }, 403);
+    }),
+  );
+
+  /** Render effectiveGroupId and selected group name from useLeaderboardComparison. */
+  function Probe() {
+    const cmp = useLeaderboardComparison({ benchmarkId: BENCHMARK_ID, ownerKind: "custom", devUserId: VIEWER });
+    return (
+      <span data-testid="summary-state">
+        {`group:${cmp.effectiveGroupId ?? "none"}|selected:${cmp.selectedGroup?.name ?? "none"}`}
+      </span>
+    );
+  }
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  render(
+    <QueryClientProvider client={client}>
+      <IdentityProvider initialIdentity={IDENTITY}>
+        <LiveEventsProvider>
+          <Probe />
+        </LiveEventsProvider>
+      </IdentityProvider>
+    </QueryClientProvider>,
+  );
+
+  await waitFor(/** Confirm initial summary loaded. */ () =>
+    expect(screen.getByTestId("summary-state")).toHaveTextContent(`group:${standardGroups.groups[0].group_id}`),
+  );
+
+  // Refetch summary with 403, then retry with 503: stale summary must stay hidden.
+  await client.refetchQueries({ predicate: /** Match summary query. */ (q) => q.queryKey.includes("groups-summary") });
+  await client.refetchQueries({ predicate: /** Match summary query for 503 retry. */ (q) => q.queryKey.includes("groups-summary") });
+
+  await waitFor(/** Confirm stale groupSettings remain masked after 403->503. */ () => {
+    expect(summaryCalls).toBe(3);
+    expect(screen.getByTestId("summary-state")).toHaveTextContent("group:none|selected:none");
+  });
+});
+
+it("masks retained AnalyzeIssues rows on a same-key 403 refetch and across a subsequent 503", /** AnalyzeIssues must not render cached issues after a 403 refusal even if error state shifts or clears. */ async () => {
+  installFakeEventSource();
+  const fetchSpy = vi
+    .spyOn(datasetApi, "datasetJson")
+    .mockResolvedValueOnce([{
+      issue_id: "iss-1",
+      state: "open",
+      tasks: ["t1"],
+      where: "w",
+      change: "Fix parser",
+      expect: "No error",
+      configuration: null,
+      origin_analysis_id: "an-1",
+      group_id: null,
+      first_seen_at: "2026-12-01T00:00:00Z",
+      last_seen_at: "2026-12-01T00:00:00Z",
+      dismissed_reason: null,
+      dismissed_at: null,
+      may_dismiss: true,
+      verdicts: [],
+      measured: [],
+    }])
+    .mockRejectedValueOnce(new CustomBenchmarkRequestError("Forbidden", 403));
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  render(
+    <QueryClientProvider client={client}>
+      <IdentityProvider initialIdentity={IDENTITY}>
+        <LiveEventsProvider>
+          <AnalyzeIssues source={{ kind: "custom", id: BENCHMARK_ID }} reports={[{ analysisId: "an-1", status: "ready" }]} />
+        </LiveEventsProvider>
+      </IdentityProvider>
+    </QueryClientProvider>,
+  );
+
+  await waitFor(/** Confirm initial issue rendered. */ () =>
+    expect(screen.getByText(/Fix parser/i)).toBeTruthy(),
+  );
+
+  // Refetch hits 403, then simulate a non-error pending/status shift on the same refused query: rows must stay masked.
+  await act(/** Trigger 403 refetch on the issues query. */ async () => {
+    await client.refetchQueries({ predicate: /** Match issues query. */ (q) => q.queryKey[0] === "improvement-issues" });
+  });
+  expect(fetchSpy).toHaveBeenCalledTimes(2);
+  await waitFor(/** Confirm 403 alert rendered before clearing transient error. */ () =>
+    expect(screen.getByRole("alert")).toHaveTextContent(/Forbidden/i),
+  );
+  await act(/** Clear transient error on the refused query to verify maskRefusedQueryResult still hides retained issues. */ async () => {
+    const q = client.getQueryCache().findAll({ queryKey: ["improvement-issues"] })[0]!;
+    q.setState({ error: null, status: "pending" });
+  });
+  expect(screen.queryByText(/Fix parser/i)).toBeNull();
+});

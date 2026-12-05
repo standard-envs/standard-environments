@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent9"
+  at: "2026-12-05T09:19:08.279071Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md for maskRefusedQueryResult, getQueryRefusalTimestamp, receivedAt, and useZeroRevocationGate (0 matches); did not read unrelated campaign sections."
+  details: "Dependency-only update from zero-display-sync.md (STA-417): no campaign rules changed."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9"
+  at: "2026-12-05T09:19:09.492339Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched zero-comparison-2026-10-20.md for maskRefusedQueryResult, getQueryRefusalTimestamp, receivedAt, and useZeroRevocationGate (0 matches); did not read unrelated historical comparison sections."
+  details: "Dependency-only update from zero-display-sync.md (STA-417): historical comparison unchanged."

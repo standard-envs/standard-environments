@@ -143,9 +143,9 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
   const args = useMemo(() => selectionOf(input), [key]); // eslint-disable-line react-hooks/exhaustive-deps
   const [connection, setConnection] = useState<{ zero: typeof zero; connected: boolean }>();
   const connected = !!zero && (connection?.zero === zero ? connection.connected : zero.connection.state.current.name === "connected");
-  const [snapshot, setSnapshot] = useState<{ key: string; zero: typeof zero; row?: PageRow; removedAt: number }>();
+  const [snapshot, setSnapshot] = useState<{ key: string; zero: typeof zero; row?: PageRow; receivedAt?: number; removedAt: number }>();
   const [fallbackKey, setFallbackKey] = useState("");
-  if (!enabled && snapshot?.row) setSnapshot({ ...snapshot, row: undefined });
+  if (!enabled && snapshot?.row) setSnapshot({ ...snapshot, row: undefined, receivedAt: undefined });
   if (!enabled && fallbackKey) setFallbackKey("");
   useEffect(() => {
     let active = true;
@@ -155,7 +155,7 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
       if (active) setSnapshot((previous) => {
         if (!previous || previous.zero === zero) return previous;
         const needsFreshBoundary = previous.row !== undefined || previous.removedAt === 0;
-        return { ...previous, zero, row: undefined, removedAt: needsFreshBoundary ? nextRevocationBoundary(previous.removedAt) : previous.removedAt };
+        return { ...previous, zero, row: undefined, receivedAt: undefined, removedAt: needsFreshBoundary ? nextRevocationBoundary(previous.removedAt) : previous.removedAt };
       });
     });
     // A served row stays through a reconnect (Open questions Q1, 2026-11-06); with none shown, REST may show
@@ -185,8 +185,8 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
         if (previous?.key === key && !row && previous.row && resultType !== "complete") return previous;
         // A row that was shown and is gone was revoked or deleted, as a rebuild keys its new page in the commit
         // that stores it: REST may show only a read made after this.
-        if (previous?.key === key && !row && previous.row) return { ...previous, row: undefined, removedAt: nextRevocationBoundary(previous.removedAt) };
-        return { key, zero, row, removedAt: previous?.key === key ? previous.removedAt : 0 };
+        if (previous?.key === key && !row && previous.row) return { ...previous, row: undefined, receivedAt: undefined, removedAt: nextRevocationBoundary(previous.removedAt) };
+        return { key, zero, row, receivedAt: row ? Date.now() : undefined, removedAt: previous?.key === key ? previous.removedAt : 0 };
       });
     });
     return () => { active = false; unsubscribe(); view.destroy(); };
@@ -221,7 +221,7 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
   // and the list and display reads hold it the same way.
   record(!wait && !zeroAnswered ? reason : undefined);
   useReportFallback(args ? pageRead(args).name : undefined, reason);
-  return { row, updatedAt: row?.computedAt, fallbackReady, freshAfter: enabled ? freshAfter : 0 };
+  return { row, updatedAt: row?.computedAt, receivedAt: row ? snapshot?.receivedAt : undefined, fallbackReady, freshAfter: enabled ? freshAfter : 0 };
 }
 
 /** Re-read a REST page each time the stored row it stands in for changes: a page Zero cannot cut
