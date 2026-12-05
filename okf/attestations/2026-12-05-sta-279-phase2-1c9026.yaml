@@ -19,3 +19,10 @@
   status: pass
   method: "Validated independent review findings against controller direct HTTP and effective job profile, then red-first mocked refusal cases; no provider execution"
   details: "Document direct control path and pre-execution profile check"
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-279-phase2"
+  at: "2026-12-05T19:31:34.945752Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against shared fixed sandbox privilege-drop boundary, root-only credential existence checks, nonroot child guards and mocked red-first tests; no hosted claim"
+  details: "Record irreversible fixed nonroot action identity"

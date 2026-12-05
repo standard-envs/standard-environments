@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import errno
 import fcntl
 import http.client
 import ipaddress
@@ -37,6 +38,7 @@ PYTHON = "/usr/local/bin/python"
 MODULE = "scripts.trace_studio_spike.cloud_sandbox"
 ROOT = "/opt/trace-studio"
 HOME = "/tmp/trace-studio-home"
+SANDBOX_ID = 65534
 DASHBOARD_ORIGIN = "http://127.0.0.1:9093"
 CHILD_ENV = {
     "HOME": HOME,
@@ -45,6 +47,7 @@ CHILD_ENV = {
     "TERM": "xterm-256color",
     "LANG": "C.UTF-8",
 }
+ALLOWED_ENV = frozenset((*CHILD_ENV, "LC_CTYPE"))
 ALLOWED_REQUESTS = frozenset(
     [
         ("GET", path)
@@ -357,6 +360,76 @@ def _connection_denied(host: str, port: int) -> bool:
         return True
 
 
+def _credential_absent(path: str) -> bool:
+    """Check existence only; inaccessible credential paths remain a refusal."""
+    try:
+        Path(path).stat()
+    except FileNotFoundError:
+        return True
+    return False
+
+
+def _environment_is_fixed() -> bool:
+    """Accept the fixed env plus only CPython's C.UTF-8 locale normalization."""
+    return (
+        not set(os.environ) - ALLOWED_ENV
+        and all(os.environ.get(key) == value for key, value in CHILD_ENV.items())
+        and os.environ.get("LC_CTYPE", "C.UTF-8") == "C.UTF-8"
+    )
+
+
+def _assert_non_root() -> None:
+    """Require fixed real, effective and saved IDs, no groups, and the child env."""
+    try:
+        if (
+            os.getresuid() != (SANDBOX_ID,) * 3
+            or os.getresgid() != (SANDBOX_ID,) * 3
+            or any(
+                identity != SANDBOX_ID
+                for identity in (os.getuid(), os.geteuid(), os.getgid(), os.getegid())
+            )
+            or os.getgroups()
+            or not _environment_is_fixed()
+        ):
+            raise SandboxUnavailable("Sandbox isolation proof failed.")
+    except (OSError, AttributeError):
+        raise SandboxUnavailable("Sandbox isolation proof failed.") from None
+
+
+def _enter_sandbox() -> None:
+    """Check protected credential absence, then irreversibly drop before any action."""
+    try:
+        credential_paths = (
+            "/app/.env",
+            "/.env",
+            "/root/.config/gcloud/application_default_credentials.json",
+            "/var/run/secrets",
+        )
+        if not _environment_is_fixed() or not all(
+            _credential_absent(path) for path in credential_paths
+        ):
+            raise SandboxUnavailable("Sandbox isolation proof failed.")
+        os.environ.clear()
+        os.environ.update(CHILD_ENV)
+        for descriptor in os.listdir("/proc/self/fd"):
+            if int(descriptor) > 2:
+                try:
+                    os.close(int(descriptor))
+                except OSError as error:
+                    if error.errno != errno.EBADF:
+                        raise
+        os.setgroups([])
+        os.setresgid(SANDBOX_ID, SANDBOX_ID, SANDBOX_ID)
+        os.setresuid(SANDBOX_ID, SANDBOX_ID, SANDBOX_ID)
+        _assert_non_root()
+        if not _credential_absent(
+            f"{HOME}/.config/gcloud/application_default_credentials.json"
+        ):
+            raise SandboxUnavailable("Sandbox isolation proof failed.")
+    except (OSError, ValueError, AttributeError):
+        raise SandboxUnavailable("Sandbox isolation proof failed.") from None
+
+
 def _probe() -> dict[str, bool]:
     """Return booleans only, never credential contents or environment values."""
     peer = str(ipaddress.ip_address(json.load(sys.stdin)["relay_ip"]))
@@ -367,19 +440,13 @@ def _probe() -> dict[str, bool]:
         isolated = (
             home.stat().st_uid == os.getuid() and home.stat().st_mode & 0o077 == 0
         )
-    allowed = {*CHILD_ENV, "LC_CTYPE"}
-    credential_paths = (
-        "/app/.env",
-        "/.env",
-        "/root/.config/gcloud/application_default_credentials.json",
-        f"{HOME}/.config/gcloud/application_default_credentials.json",
-        "/var/run/secrets",
-    )
     return {
         "non_root": os.getuid() != 0 and os.geteuid() != 0,
         "isolated_home": isolated and os.environ.get("HOME") == HOME,
-        "credentials_absent": not set(os.environ) - allowed
-        and not any(Path(path).exists() for path in credential_paths),
+        "credentials_absent": not set(os.environ) - ALLOWED_ENV
+        and _credential_absent(
+            f"{HOME}/.config/gcloud/application_default_credentials.json"
+        ),
         "metadata_denied": _connection_denied("169.254.169.254", 80),
         "egress_denied": _connection_denied(peer, 443),
     }
@@ -422,6 +489,7 @@ def _start_dashboard() -> str:
     """Wait on one child readiness pipe instead of checking server state repeatedly."""
     read_fd, write_fd = os.pipe()
     try:
+        _assert_non_root()
         subprocess.Popen(
             (PYTHON, "-m", MODULE, "serve", str(write_fd)),
             stdin=subprocess.DEVNULL,
@@ -504,6 +572,7 @@ def _terminal() -> None:
     pid, master = pty.fork()
     if pid == 0:
         os.chdir(HOME)
+        _assert_non_root()
         os.execve(
             "/usr/bin/tmux",
             (
@@ -516,6 +585,9 @@ def _terminal() -> None:
                 "-A",
                 "-s",
                 "studio",
+                "/usr/bin/env",
+                "-i",
+                *(f"{key}={value}" for key, value in CHILD_ENV.items()),
                 PYTHON,
                 "-m",
                 MODULE,
@@ -579,6 +651,10 @@ def _echo() -> None:
 def _main() -> None:
     """Dispatch fixed helper actions; no command supplied by terminal input."""
     action = sys.argv[1]
+    if action in {"probe", "terminal", "start-dashboard", "request", "refresh"}:
+        _enter_sandbox()
+    elif action in {"echo", "serve"}:
+        _assert_non_root()
     if action == "terminal-host":
         name = sys.argv[2]
         if not re.fullmatch(r"sta279-[a-z0-9-]+-[a-f0-9]{24}", name):

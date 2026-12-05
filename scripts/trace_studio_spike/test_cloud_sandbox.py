@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import json
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -54,6 +55,7 @@ async def test_failed_security_probe_refuses_terminal_and_deletes_owned_name(fai
     with pytest.raises(sandbox.SandboxUnavailable):
         fixture.pty_argv()
     assert runner.await_count == 3
+    assert runner.await_args is not None
     assert runner.await_args.args[0] == (
         sandbox.SANDBOX_BINARY,
         "delete",
@@ -115,6 +117,7 @@ async def test_invalid_probe_has_sanitized_refusal_and_never_starts_dashboard(
     with pytest.raises(sandbox.SandboxUnavailable):
         fixture.pty_argv()
     assert runner.await_count == 3
+    assert runner.await_args is not None
     assert runner.await_args.args[0] == (
         sandbox.SANDBOX_BINARY,
         "delete",
@@ -188,6 +191,7 @@ async def test_probe_command_exception_is_sanitized_without_swallowing_cancellat
     with pytest.raises(sandbox.SandboxUnavailable):
         fixture.pty_argv()
     assert runner.await_count == 3
+    assert runner.await_args is not None
     assert runner.await_args.args[0] == (
         sandbox.SANDBOX_BINARY,
         "delete",
@@ -367,12 +371,16 @@ def test_probe_reports_credential_presence_without_reading_or_returning_values(
     assert denied.call_args_list[1].args == ("192.0.2.1", 443)
 
 
-def test_terminal_starts_only_echo_and_disables_tmux_command_keys(monkeypatch):
+def test_terminal_starts_only_echo_and_disables_tmux_command_keys(
+    monkeypatch, identity_boundary
+):
     """User input cannot invoke a shell through tmux's default command bindings."""
 
     class ExecDone(Exception):
         """Stop the mocked child at its exec boundary."""
 
+    monkeypatch.setattr(sandbox.os, "environ", dict(sandbox.CHILD_ENV))
+    identity_boundary.update(uid=(65534,) * 3, gid=(65534,) * 3, groups=[])
     execute = Mock(side_effect=ExecDone)
     monkeypatch.setattr(sandbox.pty, "fork", lambda: (0, 17))
     monkeypatch.setattr(sandbox.os, "chdir", Mock())
@@ -381,9 +389,17 @@ def test_terminal_starts_only_echo_and_disables_tmux_command_keys(monkeypatch):
         sandbox._terminal()
     binary, argv, env = execute.call_args.args
     assert binary == "/usr/bin/tmux"
-    assert argv[9:13] == (sandbox.PYTHON, "-m", sandbox.MODULE, "echo")
+    assert argv[9:20] == (
+        "/usr/bin/env",
+        "-i",
+        *(f"{key}={value}" for key, value in sandbox.CHILD_ENV.items()),
+        sandbox.PYTHON,
+        "-m",
+        sandbox.MODULE,
+        "echo",
+    )
     assert "/bin/sh" not in argv
-    assert argv[16:18] == ("prefix", "None")
+    assert argv[23:25] == ("prefix", "None")
     assert "unbind-key" in argv
     assert "allow-passthrough" in argv
     assert set(env) == {"PATH", "HOME", "PYTHONPATH", "TERM", "LANG"}
@@ -443,3 +459,227 @@ async def test_inactive_dashboard_returns_failure_without_orphaning_a_response()
     assert result["status"] == 503
     assert result["id"] == "synthetic"
     runner.assert_not_awaited()
+
+
+@pytest.fixture
+def identity_boundary(monkeypatch):
+    """Model Linux identity syscalls without changing the test process identity."""
+    from types import SimpleNamespace
+
+    state: dict[str, Any] = {
+        "uid": (0, 0, 0),
+        "gid": (0, 0, 0),
+        "groups": [0],
+        "events": [],
+    }
+    monkeypatch.setattr(sandbox.os, "environ", dict(sandbox.CHILD_ENV))
+    monkeypatch.setattr(sandbox.os, "getuid", lambda: state["uid"][0])
+    monkeypatch.setattr(sandbox.os, "geteuid", lambda: state["uid"][1])
+    monkeypatch.setattr(sandbox.os, "getgid", lambda: state["gid"][0])
+    monkeypatch.setattr(sandbox.os, "getegid", lambda: state["gid"][1])
+    monkeypatch.setattr(sandbox.os, "getresuid", lambda: state["uid"], raising=False)
+    monkeypatch.setattr(sandbox.os, "getresgid", lambda: state["gid"], raising=False)
+    monkeypatch.setattr(sandbox.os, "getgroups", lambda: state["groups"])
+
+    def setgroups(groups):
+        """Record supplementary group removal."""
+        state["events"].append("groups")
+        state["groups"] = groups
+
+    def setresgid(*ids):
+        """Record the complete GID transition."""
+        state["events"].append("gid")
+        state["gid"] = ids
+
+    def setresuid(*ids):
+        """Record the complete UID transition."""
+        state["events"].append("uid")
+        state["uid"] = ids
+
+    def stat(path, **kwargs):
+        """Deny root credential traversal after drop and permit owned scratch HOME."""
+        path = str(path)
+        state["events"].append(path)
+        if path == sandbox.HOME:
+            return SimpleNamespace(st_uid=65534, st_mode=0o40700)
+        if path.startswith("/root/") and state["uid"][0] != 0:
+            raise PermissionError("root-only credential path")
+        raise FileNotFoundError(path)
+
+    monkeypatch.setattr(sandbox.os, "setgroups", setgroups)
+    monkeypatch.setattr(sandbox.os, "setresgid", setresgid, raising=False)
+    monkeypatch.setattr(sandbox.os, "setresuid", setresuid, raising=False)
+    monkeypatch.setattr(sandbox.os, "listdir", Mock(return_value=["0", "1", "2", "8"]))
+    monkeypatch.setattr(
+        sandbox.os, "close", lambda fd: state["events"].append(("close", fd))
+    )
+    monkeypatch.setattr(sandbox.Path, "stat", stat)
+    monkeypatch.setattr(sandbox.Path, "is_symlink", Mock(return_value=False))
+    state["mkdir"] = Mock()
+    monkeypatch.setattr(sandbox.Path, "mkdir", state["mkdir"])
+    return state
+
+
+def test_fixed_boundary_checks_root_paths_before_dropping_and_full_probe_passes(
+    monkeypatch, identity_boundary, capsys
+):
+    """The actual probe dispatch does no input, HOME creation or network as root."""
+    from io import StringIO
+
+    class DroppedInput(StringIO):
+        """Require complete privilege removal before parsing user input."""
+
+        def read(self, *args):
+            """Reject a privileged read."""
+            assert identity_boundary["uid"] == (65534,) * 3
+            assert identity_boundary["gid"] == (65534,) * 3
+            assert identity_boundary["groups"] == []
+            return super().read(*args)
+
+    monkeypatch.setattr(sandbox.os, "environ", dict(sandbox.CHILD_ENV))
+    monkeypatch.setattr(sandbox.sys, "argv", [sandbox.MODULE, "probe"])
+    monkeypatch.setattr(sandbox.sys, "stdin", DroppedInput('{"relay_ip":"192.0.2.1"}'))
+    denied = Mock(return_value=True)
+    monkeypatch.setattr(sandbox, "_connection_denied", denied)
+    sandbox._main()
+    assert json.loads(capsys.readouterr().out) == dict.fromkeys(
+        sandbox.PROOF_KEYS, True
+    )
+    events = identity_boundary["events"]
+    assert events.index(
+        "/root/.config/gcloud/application_default_credentials.json"
+    ) < events.index("uid")
+    assert events.index(
+        f"{sandbox.HOME}/.config/gcloud/application_default_credentials.json"
+    ) > events.index("uid")
+    assert ("close", 8) in events
+    assert not any(("close", fd) in events for fd in (0, 1, 2))
+    assert dict(sandbox.os.environ) == sandbox.CHILD_ENV
+    assert denied.call_args_list[1].args == ("192.0.2.1", 443)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "setgroups",
+        "setresgid",
+        "setresuid",
+        "ineffective",
+        "saved_uid",
+        "saved_gid",
+        "groups",
+    ],
+)
+def test_failed_or_ineffective_drop_refuses(monkeypatch, identity_boundary, failure):
+    """A failed syscall or retained privileged identity never reaches user actions."""
+    monkeypatch.setattr(sandbox.os, "environ", dict(sandbox.CHILD_ENV))
+    if failure.startswith("set"):
+        monkeypatch.setattr(
+            sandbox.os, failure, Mock(side_effect=PermissionError("secret"))
+        )
+    elif failure == "ineffective":
+        monkeypatch.setattr(sandbox.os, "setresuid", Mock())
+    elif failure == "saved_uid":
+        monkeypatch.setattr(sandbox.os, "getresuid", lambda: (65534, 65534, 0))
+    elif failure == "saved_gid":
+        monkeypatch.setattr(sandbox.os, "getresgid", lambda: (65534, 65534, 0))
+    else:
+        monkeypatch.setattr(sandbox.os, "getgroups", lambda: [0])
+    with pytest.raises(sandbox.SandboxUnavailable) as error:
+        sandbox._enter_sandbox()
+    assert "secret" not in str(error.value)
+    identity_boundary["mkdir"].assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "failure",
+    ["present", "inaccessible", "environment", "env_value", "locale", "fd_close"],
+)
+def test_boundary_refuses_credential_or_descriptor_failures(
+    monkeypatch, identity_boundary, failure
+):
+    """Credential and descriptor failures refuse without reading values."""
+    monkeypatch.setattr(sandbox.os, "environ", dict(sandbox.CHILD_ENV))
+    original = sandbox.Path.stat
+
+    def stat(path, **kwargs):
+        """Simulate a present or inaccessible protected credential."""
+        if str(path) == "/root/.config/gcloud/application_default_credentials.json":
+            if failure == "present":
+                return Mock()
+            raise PermissionError("secret")
+        return original(path, **kwargs)
+
+    if failure in {"present", "inaccessible"}:
+        monkeypatch.setattr(sandbox.Path, "stat", stat)
+    elif failure == "environment":
+        sandbox.os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = "secret"
+    elif failure == "env_value":
+        sandbox.os.environ["PATH"] = "secret"
+    elif failure == "locale":
+        sandbox.os.environ["LC_CTYPE"] = "secret"
+    else:
+        monkeypatch.setattr(
+            sandbox.os, "close", Mock(side_effect=PermissionError("secret"))
+        )
+    with pytest.raises(sandbox.SandboxUnavailable) as error:
+        sandbox._enter_sandbox()
+    assert "secret" not in str(error.value)
+    identity_boundary["mkdir"].assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "action",
+    ["probe", "terminal", "start-dashboard", "request", "refresh", "echo", "serve"],
+)
+def test_every_sandbox_entry_refuses_before_any_action(monkeypatch, action):
+    """Fixed dispatch guards all sandbox actions before stdin or subprocess use."""
+    from io import StringIO
+
+    stdin = Mock(spec=StringIO)
+    monkeypatch.setattr(sandbox.sys, "stdin", stdin)
+    monkeypatch.setattr(sandbox.sys, "argv", [sandbox.MODULE, action, "8"])
+    for handler in (
+        "_probe",
+        "_terminal",
+        "_echo",
+        "_serve",
+        "_start_dashboard",
+        "_dashboard_request",
+    ):
+        monkeypatch.setattr(sandbox, handler, Mock(return_value={}))
+    guard_name = "_assert_non_root" if action in {"echo", "serve"} else "_enter_sandbox"
+    guard = Mock(
+        side_effect=sandbox.SandboxUnavailable("Sandbox isolation proof failed.")
+    )
+    monkeypatch.setattr(sandbox, guard_name, guard, raising=False)
+    execute = Mock()
+    monkeypatch.setattr(sandbox.os, "execve", execute)
+    popen = Mock()
+    monkeypatch.setattr(sandbox.subprocess, "Popen", popen)
+    fork = Mock()
+    monkeypatch.setattr(sandbox.pty, "fork", fork)
+    with pytest.raises(sandbox.SandboxUnavailable):
+        sandbox._main()
+    guard.assert_called_once_with()
+    stdin.read.assert_not_called()
+    execute.assert_not_called()
+    popen.assert_not_called()
+    fork.assert_not_called()
+
+
+@pytest.mark.parametrize("change", ["uid", "gid", "groups", "environment"])
+def test_child_guard_refuses_identity_or_environment_leaks(
+    monkeypatch, identity_boundary, change
+):
+    """Child exec entries cannot inherit root IDs, groups or extra environment."""
+    monkeypatch.setattr(sandbox.os, "environ", dict(sandbox.CHILD_ENV))
+    identity_boundary.update(uid=(65534,) * 3, gid=(65534,) * 3, groups=[])
+    if change in {"uid", "gid"}:
+        identity_boundary[change] = (65534, 0, 65534)
+    elif change == "groups":
+        identity_boundary["groups"] = [0]
+    else:
+        sandbox.os.environ["BROKER_CAPABILITY"] = "secret"
+    with pytest.raises(sandbox.SandboxUnavailable):
+        sandbox._assert_non_root()
