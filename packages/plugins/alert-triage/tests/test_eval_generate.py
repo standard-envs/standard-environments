@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tomllib
 from collections.abc import Iterator
@@ -17,12 +18,14 @@ from typing import Any
 
 import pytest
 import yaml
+from alert_triage.execute import fixer
 from alert_triage.triage_run import run_paths
 from at_support import PLUGIN, REPO_ROOT, generator, world_module
 from harbor.models.task.config import TaskConfig
 
 from ge_core import plugin_exec
 from ge_core.harbor.task_compose import validate_task_compose
+from ge_core.pinned_clis import PluginRun
 
 generate = generator()
 world_builder = world_module("world")
@@ -149,6 +152,115 @@ def test_start_sh_starts_the_gates_postgres_as_root_before_the_agent_is_ready() 
     lines = generate.start_sh(b).splitlines()
     opening = next(index for index, line in enumerate(lines) if "opening.py" in line)
     assert opening < lines.index("start-test-postgres") < lines.index(f"touch {b['replay']['opened']}")
+
+
+REVIEWER_KEY = "GE_SUBAGENT_REVIEWER_KEY"
+
+
+def _bundle() -> dict[str, Any]:
+    """The bundle as the generator reads it."""
+    return tomllib.loads(generate.BUNDLE.read_text())
+
+
+def test_main_gets_the_reviewers_four_values_and_only_the_sidecar_gets_its_key() -> None:
+    """`main` carries production's four names, with a key file path and gateway address only when the host sets a
+    key; the key itself is in the sidecar's environment alone, so `env` in `main` never shows it."""
+    services = yaml.safe_load(generate.compose(_bundle()))["services"]
+    env = services["main"]["environment"]
+    assert sorted(env) == [f"{fixer.REVIEWER_ENV}{name}" for name in ("API_KEY_FILE", "BASE_URL", "MODEL", "PROVIDER")]
+    assert (env[f"{fixer.REVIEWER_ENV}MODEL"], env[f"{fixer.REVIEWER_ENV}PROVIDER"]) == (
+        "claude-sonnet-5-5",
+        "anthropic",
+    )
+    assert env[f"{fixer.REVIEWER_ENV}BASE_URL"] == (
+        "${GE_SUBAGENT_REVIEWER_KEY:+${GE_SUBAGENT_REVIEWER_BASE_URL:?a reviewer key needs its gateway address}}"
+    )
+    assert env[f"{fixer.REVIEWER_ENV}API_KEY_FILE"] == f"${{{REVIEWER_KEY}:+/home/triage/.ge-subagent-reviewer-key}}"
+    assert services["world"]["environment"] == {REVIEWER_KEY: f"${{{REVIEWER_KEY}:-}}"}
+    assert not any(REVIEWER_KEY in str(value) and ":+" not in str(value) for value in env.values())
+
+
+def test_the_oracle_and_main_take_the_model_from_the_one_bundle_value() -> None:
+    """`[reviewer].model` is the only place the model is named: a new value there moves the oracle and `main` both."""
+    b = _bundle()
+    b["reviewer"]["model"] = "model-from-the-bundle"
+    case = tomllib.loads((CASE / "case.toml").read_text())
+    solution = tomllib.loads(generate.task_toml(b, generate.found(), case, SLUG))["solution"]["env"]
+    main_env = yaml.safe_load(generate.compose(b))["services"]["main"]["environment"]
+    assert solution == {f"{fixer.REVIEWER_ENV}MODEL": "model-from-the-bundle"}
+    assert main_env[f"{fixer.REVIEWER_ENV}MODEL"] == "model-from-the-bundle"
+
+
+def test_the_reviewer_values_are_the_shape_production_gives_a_served_role(tmp_path: Path) -> None:
+    """`plugin_exec.subagent_env` is production's own writer of these values: the names, the provider and the key
+    file's name and mode here must be what it gives the `reviewer` role."""
+    b = _bundle()
+    route = plugin_exec.RoleRoute(
+        role="reviewer",
+        cli="claude",
+        model=b["reviewer"]["model"],
+        credential=plugin_exec.CredentialKind.API_KEY,
+        secret_version="1",
+        gateway_base_url="https://gateway.example",
+    )
+    row = PluginRun(skills_dir="", argv=(), api_key_env="ANTHROPIC_API_KEY")
+    made = plugin_exec.subagent_env(plugin_exec.Served(route, row, "sentinel"), tmp_path)
+    env = yaml.safe_load(generate.compose(b))["services"]["main"]["environment"]
+    assert sorted(made) == sorted(env)
+    assert (made[f"{fixer.REVIEWER_ENV}MODEL"], made[f"{fixer.REVIEWER_ENV}PROVIDER"]) == (
+        env[f"{fixer.REVIEWER_ENV}MODEL"],
+        env[f"{fixer.REVIEWER_ENV}PROVIDER"],
+    )
+    key_file = Path(made[f"{fixer.REVIEWER_ENV}API_KEY_FILE"])
+    # Review (headless, 2026-12-05), not changed: `key_file.name` is production's own, so a rename there fails here,
+    # and the match starts at HOME, so a path in a subfolder of it does not pass.
+    assert env[f"{fixer.REVIEWER_ENV}API_KEY_FILE"].endswith(f"{b['agent']['home']}/{key_file.name}}}")
+    assert stat.S_IMODE(key_file.stat().st_mode) == 0o600
+
+
+def _install(tmp_path: Path, key: str | None) -> Path:
+    """Run start.sh's reviewer-key step under `sh` over a keys folder and a HOME in `tmp_path`; return the key file."""
+    keys, home = tmp_path / "keys", tmp_path / "home"
+    keys.mkdir()
+    home.mkdir(exist_ok=True)
+    if key is not None:
+        (keys / "reviewer-key").write_text(key)
+    step = generate.reviewer_key_step(_bundle(), str(keys), str(home))
+    subprocess.run(["sh", "-eu", "-c", step], check=True, capture_output=True)
+    return home / ".ge-subagent-reviewer-key"
+
+
+def test_start_sh_installs_the_reviewers_key_as_a_0600_file_in_home(tmp_path: Path) -> None:
+    """The sidecar's `reviewer-key` becomes the file `API_KEY_FILE` names, readable by its owner alone."""
+    made = _install(tmp_path, "sentinel-key")
+    assert made.read_text() == "sentinel-key"
+    assert stat.S_IMODE(made.stat().st_mode) == 0o600
+
+
+def test_start_sh_replaces_a_leftover_key_file_instead_of_writing_through_it(tmp_path: Path) -> None:
+    """A restart finds the agent's link at the key's path: the step replaces it and leaves its target alone."""
+    decoy = tmp_path / "decoy"
+    decoy.write_text("decoy")
+    (tmp_path / "home").mkdir()
+    (tmp_path / "home" / ".ge-subagent-reviewer-key").symlink_to(decoy)
+    made = _install(tmp_path, "sentinel-key")
+    assert not made.is_symlink()
+    assert (made.read_text(), stat.S_IMODE(made.stat().st_mode), decoy.read_text()) == ("sentinel-key", 0o600, "decoy")
+
+
+@pytest.mark.parametrize("key", [None, ""])
+def test_start_sh_installs_no_key_file_when_the_host_set_no_key(tmp_path: Path, key: str | None) -> None:
+    """No key (or an empty one) leaves HOME as it was, so the fixer runs as today and the oracle is unchanged."""
+    assert not _install(tmp_path, key).exists()
+
+
+def test_start_sh_installs_the_key_after_the_job_key_wait_and_before_the_homes_owner_is_set() -> None:
+    """The sidecar publishes the reviewer key before the job key, so the wait for the job key covers it; the
+    install runs before `chown -R`, which hands the file to the agent."""
+    lines = generate.start_sh(_bundle()).splitlines()
+    wait = next(index for index, line in enumerate(lines) if line.startswith('\' sh "$keys" "$key"'))
+    install = next(index for index, line in enumerate(lines) if "reviewer-key" in line)
+    assert wait < install < next(index for index, line in enumerate(lines) if line.startswith("chown -R"))
 
 
 @pytest.mark.parametrize("slug", TASKS)

@@ -13,6 +13,7 @@ import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 
 import google.auth
 import google.auth.transport.requests
@@ -202,3 +203,37 @@ def test_a_published_key_is_never_readable_by_others_even_when_setting_its_mode_
     assert left and all(stat.S_IMODE(path.stat().st_mode) & 0o077 == 0 for path in left), [
         oct(path.stat().st_mode) for path in left
     ]
+
+
+def test_the_hosts_reviewer_key_lands_on_the_keys_volume_as_an_owner_only_file(tmp_path):
+    """The key the host gave the sidecar becomes `reviewer-key` on the volume `main` mounts, readable by its owner
+    alone, with no landing file left beside it."""
+    keys = tmp_path / "keys"
+    sidecar_module.publish_reviewer_key(keys, {sidecar_module.REVIEWER_KEY_ENV: "sentinel-key"})
+    made = keys / sidecar_module.REVIEWER_KEY_FILE
+    assert made.read_text() == "sentinel-key" and stat.S_IMODE(made.stat().st_mode) == 0o600
+    assert [path.name for path in keys.iterdir()] == [made.name]
+
+
+@pytest.mark.parametrize("env", [{}, {"GE_SUBAGENT_REVIEWER_KEY": ""}])
+def test_no_reviewer_key_is_published_when_the_host_set_none(tmp_path, env):
+    """No key (or an empty one) writes nothing, so `main` gets no reviewer file and the fixer runs as it does today."""
+    sidecar_module.publish_reviewer_key(tmp_path / "keys", env)
+    assert not (tmp_path / "keys").exists()
+
+
+def test_the_reviewer_key_is_published_before_the_job_key_start_sh_waits_for(tmp_path, monkeypatch):
+    """`start.sh` waits for the job key, then reads the reviewer key, so the job key lands after it."""
+    order = []
+    args = SimpleNamespace(
+        case=SLUG, port=0, control=0, out=tmp_path / "out", keys=tmp_path / "keys", trust=tmp_path / "trust"
+    )
+    world = SimpleNamespace(router=SimpleNamespace(hosts=[]), log=None, job_key=tmp_path / "job-key.json")
+    monkeypatch.setattr(sidecar_module, "build", lambda *_: world)
+    monkeypatch.setattr(sidecar_module, "certificate", lambda *_: (tmp_path / "authority.pem", None))
+    monkeypatch.setattr(sidecar_module, "serve", lambda *_: None)
+    monkeypatch.setattr(sidecar_module, "Router", lambda *_: None)
+    monkeypatch.setattr(sidecar_module, "publish_reviewer_key", lambda *_: order.append("reviewer"))
+    monkeypatch.setattr(sidecar_module, "_publish", lambda made, *_, **__: order.append(made.name))
+    sidecar_module.start(args)
+    assert order == ["reviewer", "job-key.json", "authority.pem"]

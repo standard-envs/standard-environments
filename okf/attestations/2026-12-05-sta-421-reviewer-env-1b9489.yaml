@@ -1,0 +1,7 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-421-reviewer-env"
+  at: "2026-12-05T15:00:58.896968Z"
+  kind: reread
+  status: pass
+  method: "Read the eval section's sidecar, start.sh, compose, oracle and Known gaps paragraphs against generate.py (reviewer_env, reviewer_key_step, compose, task_toml), world/sidecar.py (publish_reviewer_key, start) and the regenerated dependency-bump compose and start.sh; checked the platform-lane claim against guarded_environment.py and task_env.py SERVICE_CHANNEL_NAMES. Did not read harbor_process.py's environment filtering in full."
+  details: "Since STA-421 main gets the fixer's reviewer values for every generated task; the key reaches triage's HOME as a 0600 file through the sidecar; platform lanes still get none."
