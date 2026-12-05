@@ -220,6 +220,17 @@ def test_pytest_plugin_declarations_select_conftest_suite_after_change_and_delet
         assert "services/worker/tests/test_other.py" not in roots
 
 
+def test_a_scripts_module_is_linked_as_a_plugin_by_its_stem(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `-p tool` declaration links `scripts/lanes/tool.py` by its bare stem."""
+    plugin = "scripts/lanes/tool.py"
+    reader = "services/api/tests/test_tool_plugin.py"
+    files = {plugin: "VALUE = 1\n", reader: 'pytest_plugins = ["tool"]\n'}
+    _fixture(monkeypatch, tmp_path, files)
+    assert gate._pytest_plugin_importers(str(tmp_path)) == {plugin: frozenset({reader})}
+
+
 def test_a_scripts_module_loaded_by_its_stem_keeps_its_readers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
