@@ -98,6 +98,17 @@ function clearRevokedQuery(
   return promise;
 }
 
+/** Return the newest revocation timestamp across the hook-level and provider-level markers. */
+function effectiveRevocationTimestamp(
+  revokedAt: number | undefined,
+  providerRevokedAt: number | undefined,
+): number | undefined {
+  if (revokedAt !== undefined && providerRevokedAt !== undefined) {
+    return Math.max(revokedAt, providerRevokedAt);
+  }
+  return revokedAt ?? providerRevokedAt;
+}
+
 /** Cancel any in-flight pre-revocation REST read and remove cached rows when a revocation starts. */
 export function useZeroRevocationReset(
   queryKey: QueryKey,
@@ -109,10 +120,7 @@ export function useZeroRevocationReset(
   const keyHash = hashKey(queryKey);
   const scopeHash = resetScope ? hashKey(resetScope.scopeKey) : keyHash;
   const scopeMatch = resetScope?.match;
-  const effectiveRevokedAt =
-    revokedAt !== undefined && providerRevokedAt !== undefined
-      ? Math.max(revokedAt, providerRevokedAt)
-      : (revokedAt ?? providerRevokedAt);
+  const effectiveRevokedAt = effectiveRevocationTimestamp(revokedAt, providerRevokedAt);
   const [, setResetTick] = useState(0);
 
   const lastClearedAt = getClearedRevocation(queryClient, scopeHash);
@@ -164,6 +172,8 @@ export function useZeroRevocationGate({
   };
 }): ZeroRevocationGate {
   const queryClient = useQueryClient();
+  const providerRevokedAt = useZeroReadRevokedAt();
+  const effectiveRevokedAt = effectiveRevocationTimestamp(revokedAt, providerRevokedAt);
   const keyHash = hashKey(queryKey);
   const cachedQuery = queryClient.getQueryCache().get(keyHash);
   const dataUpdateCount = cachedQuery?.state.dataUpdateCount ?? 0;
@@ -185,7 +195,7 @@ export function useZeroRevocationGate({
   const hasRealData = rest.data !== undefined && !rest.isPlaceholderData;
   const awaitingFreshRest =
     enabled &&
-    (resetting || (revokedAt !== undefined && !hasRealData && rest.error === null));
+    (resetting || (effectiveRevokedAt !== undefined && !hasRealData && rest.error === null));
   return {
     maskCachedData: resetting || awaitingFreshRest || accessRefused,
     awaitingFreshRest,

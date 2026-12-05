@@ -713,3 +713,50 @@ it("protects direct useCorpusTasks consumers against provider revocation and sha
   });
   expect(screen.getByTestId("launcher")).toHaveTextContent("rows:0");
 });
+
+it("keeps placeholderData masked under provider-only revocation until a real post-revocation result settles", /** Provider revocation hides prior-page placeholderData on useCorpusTasks even after reset completes. */ async () => {
+  const page1 = { datasetId: DATASET_ID, limit: 50, offset: 0 };
+  const page2 = { datasetId: DATASET_ID, limit: 50, offset: 50 };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  let resolvePage2!: (page: datasetApi.CorpusTaskPage) => void;
+  const fetchSpy = vi
+    .spyOn(datasetApi, "fetchCorpusTaskPage")
+    .mockResolvedValueOnce(makeCanonicalPage("page-1-authorized"))
+    .mockImplementationOnce(
+      /** Hold page-2 fetch open so placeholderData from page 1 would surface if unmasked. */
+      () => new Promise((resolve) => { resolvePage2 = resolve; }),
+    );
+
+  zeroMocks.providerRevokedAt.mockReturnValue(Date.now());
+
+  /** Render direct useCorpusTasks rows and pending state for the requested query. */
+  function Probe({ query }: { readonly query: datasetApi.CorpusQuery }) {
+    const rest = useCorpusTasks("alice", query, true);
+    return (
+      <span data-testid="state">{`pending:${rest.isPending}|placeholder:${rest.isPlaceholderData}|rows:${rest.data?.items.length ?? 0}|names:${rest.data?.items.map(/** Select name. */ (t) => t.name).join(",") ?? ""}`}</span>
+    );
+  }
+
+  const { rerender } = render(
+    <QueryClientProvider client={client}>
+      <Probe query={page1} />
+    </QueryClientProvider>,
+  );
+  await waitFor(/** Confirm page 1 settles with real post-revocation data. */ () =>
+    expect(screen.getByTestId("state")).toHaveTextContent("pending:false|placeholder:false|rows:1|names:page-1-authorized"),
+  );
+
+  // Switch to page 2 while providerRevokedAt is active: page 1 placeholderData must stay masked while pending.
+  rerender(
+    <QueryClientProvider client={client}>
+      <Probe query={page2} />
+    </QueryClientProvider>,
+  );
+  await waitFor(/** Confirm page-2 REST fetch started. */ () => expect(fetchSpy).toHaveBeenCalledTimes(2));
+  expect(screen.getByTestId("state")).toHaveTextContent("pending:true|placeholder:false|rows:0|names:");
+
+  resolvePage2(makeCanonicalPage("page-2-authorized"));
+  await waitFor(/** Confirm real page-2 response renders once settled. */ () =>
+    expect(screen.getByTestId("state")).toHaveTextContent("pending:false|placeholder:false|rows:1|names:page-2-authorized"),
+  );
+});
