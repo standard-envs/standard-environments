@@ -196,6 +196,7 @@ def test_pytest_plugin_declarations_select_conftest_suite_after_change_and_delet
                 "_pytest_plugin_importers",
                 "_launcher_reads",
                 "_suite_texts",
+                "_stray_import_names",
             ):
                 getattr(gate, name).cache_clear()
         roots, _, _ = gate.touched_surfaces([plugin])
@@ -1109,7 +1110,9 @@ def test_python_tooling_selects_unchanged_cross_suite_readers(
     }
     _write(tmp_path, files)
     _tracked(monkeypatch, list(files))
-    _memory_map(monkeypatch, tmp_path, files, before={old: content})
+    _memory_map(
+        monkeypatch, tmp_path, files, before={old: content, destination: content}
+    )
     monkeypatch.chdir(tmp_path)
     paths = [old, destination] if rename else [destination]
     changes = (("R100", old, destination),) if rename else (("M", destination),)
@@ -1117,7 +1120,7 @@ def test_python_tooling_selects_unchanged_cross_suite_readers(
     assert gate._suites_naming(destination) == named
     if reader_kind == "launcher":
         assert gate.launchers_reading(destination) == [reader]
-    roots, web, unknown = gate.touched_surfaces(paths, changes=changes)
+    roots, web, unknown = gate.touched_surfaces(paths, changes=changes, base="base")
     assert (web, unknown) == (False, [])
     launchers = ["services/worker/tests/test_launcher.py"] if extra else []
     assert roots == ["cli/tests/test_temp_folder_guard.py", *named, *launchers, reader]
@@ -1589,24 +1592,28 @@ def test_worker_change_does_not_select_web_or_terraform(
     # Three guards read worker sources; the map adds the tests aimed at it, and the
     # owning suite does not run whole.
     reader = "services/worker/tests/test_schema_gate.py"
+    guards = {
+        "packages/ge-core/tests/test_control_plane_stores_nothing.py": (
+            "def test_store(): pass\n"
+        ),
+        "services/api/tests/test_r4b_trust_ingest_boundary.py": (
+            "def test_boundary(): pass\n"
+        ),
+        "services/api/tests/test_row_lock_strength.py": "def test_locks(): pass\n",
+    }
     files = {
         worker: "def run():\n    return 1\n",
         reader: "from ge_worker.main import run\n\n\ndef test_run():\n    run()\n",
+        **guards,
     }
     _write(tmp_path, files)
     _tracked(monkeypatch, list(files))
     _memory_map(monkeypatch, tmp_path, files)
     monkeypatch.chdir(tmp_path)
     roots, web, unknown = gate.touched_surfaces([worker])
-    assert roots == [reader]
+    assert roots == [*guards, reader]
     assert "services/worker/tests" not in roots
     assert (web, unknown) == (False, [])
-    monkeypatch.chdir(ROOT)
-    assert set(gate._shared_guard_readers(worker)) == {
-        "packages/ge-core/tests/test_control_plane_stores_nothing.py",
-        "services/api/tests/test_r4b_trust_ingest_boundary.py",
-        "services/api/tests/test_row_lock_strength.py",
-    }
 
 
 @pytest.mark.parametrize(
