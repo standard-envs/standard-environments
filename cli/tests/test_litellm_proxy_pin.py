@@ -170,8 +170,11 @@ def _checkout(monkeypatch: pytest.MonkeyPatch, status: str) -> list[list[str]]:
     docker: list[list[str]] = []
 
     def git(*args: str) -> str:
-        """`status` gives *status*, `rev-parse` a commit, `ls-files` nothing."""
-        return {"status": status, "rev-parse": "c0ffee" * 7}.get(args[2], "")
+        """`status` gives *status*, `rev-parse` a commit, `ls-files` the image files."""
+        files = f"{build.IMAGE_DIR}/Dockerfile\n{build.IMAGE_DIR}/check_overlay.py"
+        return {"status": status, "rev-parse": "c0ffee" * 7, "ls-files": files}.get(
+            args[2], ""
+        )
 
     def call(command: list[str]) -> int:
         """Record the docker command and report success."""
@@ -211,13 +214,28 @@ def test_a_clean_checkout_pushes(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "--push" in docker[0] and "--load" not in docker[0]
 
 
-def test_an_edit_during_the_build_is_refused_not_pinned(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def test_an_edit_during_the_build_cannot_reach_the_image_or_its_digest(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A source change between staging and the end of the build prints no pin."""
+    """The build reads a snapshot, so the printed digest names what was built."""
+    image = tmp_path / build.IMAGE_DIR
+    image.mkdir(parents=True)
+    (image / "Dockerfile").write_bytes(b"FROM scratch\n")
+    (image / "check_overlay.py").write_bytes(b"print('checks')\n")
     _checkout(monkeypatch, "")
-    digests = iter(["a" * 64, "b" * 64])
-    monkeypatch.setattr(build, "source_digest", lambda: next(digests))
-    with pytest.raises(SystemExit, match="changed during the build"):
-        build.main([])
-    assert "source sha256" not in capsys.readouterr().out
+    monkeypatch.setattr(build, "REPO_ROOT", tmp_path)
+    built: list[bytes] = []
+
+    def call(command: list[str]) -> int:
+        """Edit the live Dockerfile mid-build, then read what the build would read."""
+        (image / "Dockerfile").write_bytes(b"FROM edited\n")
+        built.append(Path(command[command.index("--file") + 1]).read_bytes())
+        return 0
+
+    monkeypatch.setattr(build.subprocess, "call", call)
+    monkeypatch.setattr(build, "_pushed_ref", lambda metadata, tag: tag)
+    assert build.main([]) == 0
+    assert built == [b"FROM scratch\n"]
+    assert build.source_digest() not in capsys.readouterr().out

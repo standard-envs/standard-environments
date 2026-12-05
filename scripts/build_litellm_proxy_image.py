@@ -7,7 +7,6 @@ import argparse
 import hashlib
 import json
 import shlex
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,8 +16,8 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 IMAGE_DIR = "images/litellm-proxy"
-DOCKERFILE = REPO_ROOT / IMAGE_DIR / "Dockerfile"
-CHECKS = REPO_ROOT / IMAGE_DIR / "check_overlay.py"
+DOCKERFILE = f"{IMAGE_DIR}/Dockerfile"
+CHECKS = f"{IMAGE_DIR}/check_overlay.py"
 LOCK = REPO_ROOT / "infra" / "litellm" / "uv.lock"
 DEFAULT_REGISTRY = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge"
 #: The universal wheel FastAPI publishes; `uv pip --only-binary` installs only it.
@@ -71,18 +70,27 @@ def build_inputs() -> tuple[str, str, str]:
     return requirement, fastapi, locked_package(lock, "litellm")["version"]
 
 
+def _image_files() -> dict[str, bytes]:
+    """The image's tracked files by path, read once so a build and its digest agree."""
+    names = _git("-C", str(REPO_ROOT), "ls-files", "--", IMAGE_DIR).splitlines()
+    return {name: (REPO_ROOT / name).read_bytes() for name in sorted(names)}
+
+
+def _digest(files: dict[str, bytes], requirement: str, litellm: str) -> str:
+    """SHA-256 of *files*, the FastAPI requirement and the LiteLLM pin."""
+    digest = hashlib.sha256()
+    for path, content in files.items():
+        digest.update(path.encode() + b"\0" + content + b"\0")
+    digest.update(requirement.encode() + b"\0" + litellm.encode())
+    return digest.hexdigest()
+
+
 def source_digest() -> str:
-    """SHA-256 of the image's tracked files, the FastAPI requirement and LiteLLM pin;
-    `infra/litellm/gcp/variables.tf` records it beside the image."""
+    """SHA-256 of the image's inputs; `infra/litellm/gcp/variables.tf` records it."""
     # Review finding declined: this script is not hashed, as with the facade's. The
     # install flags live in the Dockerfile, so the digest names the image's inputs.
     requirement, _, litellm = build_inputs()
-    files = _git("-C", str(REPO_ROOT), "ls-files", "--", IMAGE_DIR).splitlines()
-    digest = hashlib.sha256()
-    for path in sorted(files):
-        digest.update(path.encode() + b"\0" + (REPO_ROOT / path).read_bytes() + b"\0")
-    digest.update(requirement.encode() + b"\0" + litellm.encode())
-    return digest.hexdigest()
+    return _digest(_image_files(), requirement, litellm)
 
 
 def _pushed_ref(metadata: Path, tag: str) -> str:
@@ -105,17 +113,26 @@ def main(argv: list[str] | None = None) -> int:
     source_commit = _git("-C", str(REPO_ROOT), "rev-parse", "HEAD")
     tag = f"{args.registry}/litellm-proxy:{args.image_version or source_commit[:12]}"
     if args.print_only:
-        print(json.dumps({"tag": tag, "dockerfile": str(DOCKERFILE)}, indent=2))
+        print(
+            json.dumps(
+                {"tag": tag, "dockerfile": str(REPO_ROOT / DOCKERFILE)}, indent=2
+            )
+        )
         return 0
     _require_clean_checkout(args.allow_dirty, not args.no_push)
 
     requirement, fastapi, litellm = build_inputs()
-    digest = source_digest()
+    files = _image_files()
+    digest = _digest(files, requirement, litellm)
     with tempfile.TemporaryDirectory(prefix="litellm-proxy-") as tmp:
+        # The build reads only these copies, so an edit mid-build cannot reach the
+        # image, and the digest printed below names exactly what was built.
         context = Path(tmp)
         (context / "stage").mkdir()
         (context / "stage" / "requirements.txt").write_text(requirement)
-        shutil.copy(CHECKS, context / "stage" / CHECKS.name)
+        (context / "stage" / "check_overlay.py").write_bytes(files[CHECKS])
+        dockerfile = context / "Dockerfile"
+        dockerfile.write_bytes(files[DOCKERFILE])
         metadata = context / "metadata.json"
         command = [
             "docker",
@@ -126,7 +143,7 @@ def main(argv: list[str] | None = None) -> int:
             "--tag",
             tag,
             "--file",
-            str(DOCKERFILE),
+            str(dockerfile),
             "--build-arg",
             f"LITELLM_VERSION={litellm}",
             "--build-arg",
@@ -143,10 +160,6 @@ def main(argv: list[str] | None = None) -> int:
         status = subprocess.call(command)
         if status != 0:
             return status
-        if source_digest() != digest:
-            raise SystemExit(
-                "the checkout changed during the build; do not pin this image"
-            )
         if args.no_push:
             print(f"loaded {tag}")
         else:
