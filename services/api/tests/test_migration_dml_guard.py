@@ -468,6 +468,18 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         'def upgrade():\n    for run in (op.execute,):\n        run("DELETE FROM t")\n',
     ),
     (
+        "dict_key_iterable_alias",
+        "from alembic import op\n"
+        'def upgrade():\n    run = op.execute\n    runners = {run: "cleanup"}\n'
+        '    for run in runners:\n        run("DELETE FROM t")\n',
+    ),
+    (
+        "dict_key_literal_iterable_alias",
+        "from alembic import op\n"
+        'def upgrade():\n    for run in {op.execute: "cleanup"}:\n'
+        '        run("DELETE FROM t")\n',
+    ),
+    (
         "named_container_for_iter",
         "from alembic import op\ndef upgrade():\n"
         "    runners = (op.execute,)\n"
@@ -724,6 +736,20 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         '    for read in (op.get_bind().execute("SELECT 1").scalar,):\n'
         "        read()\n"
     )
+    nested_lambda_shadowed_default = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    factory = (\n"
+        '        lambda run=op.execute: (lambda run=print: run("DELETE FROM t"))()\n'
+        "    )\n"
+        "    factory()\n"
+    )
+    dict_value_unused_in_key_iter = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    runners = {"cleanup": op.execute}\n'
+        '    for label in runners:\n        print("DELETE FROM t")\n'
+    )
     a_vals = ", ".join(f'"{i}"' for i in range(17))
     b_vals = ", ".join(f'"{i}"' for i in range(16))
     many_loop_selects = (
@@ -743,6 +769,8 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
     assert migration_dml_violations(unrelated_alias_line_count, "m.py") == []
     assert migration_dml_violations(rebound_dict_loop_target, "m.py") == []
     assert migration_dml_violations(loop_scalar_reader, "m.py") == []
+    assert migration_dml_violations(nested_lambda_shadowed_default, "m.py") == []
+    assert migration_dml_violations(dict_value_unused_in_key_iter, "m.py") == []
     assert migration_dml_violations(many_loop_selects, "m.py") == []
     assert strip_sql_non_top_level("SELECT 'it''s'") == "SELECT  "
     assert strip_sql_non_top_level('SELECT "a""b"') == "SELECT  _ident_ "

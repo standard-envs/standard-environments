@@ -21,25 +21,26 @@ from migration_dml_guard_sql import (
     has_val_top_level_dml,
 )
 
+_LamScope = tuple[frozenset[str], tuple[tuple[str, ast.AST], ...]]
+
 
 def _stmt_nodes_scoped(
     node: ast.AST,
-) -> Iterator[tuple[ast.AST, frozenset[str], tuple[tuple[str, ast.AST], ...]]]:
-    """Yield `(node, shadowed_names, lambda_defaults)` within `node`."""
-    stack: list[tuple[ast.AST, frozenset[str], tuple[tuple[str, ast.AST], ...]]] = [
+) -> Iterator[tuple[ast.AST, frozenset[str], tuple[_LamScope, ...]]]:
+    """Yield `(node, shadowed_names, lambda_scopes)` within `node`."""
+    stack: list[tuple[ast.AST, frozenset[str], tuple[_LamScope, ...]]] = [
         (node, frozenset(), ())
     ]
     while stack:
-        current, shadows, lam_defs = stack.pop()
-        yield current, shadows, lam_defs
+        current, shadows, lam_scopes = stack.pop()
+        yield current, shadows, lam_scopes
         if isinstance(current, ast.Lambda):
             for d in [*current.args.defaults, *current.args.kw_defaults]:
                 if d is not None:
-                    stack.append((d, shadows, lam_defs))
-            new_defs = tuple(_param_default_pairs(current.args))
-            stack.append(
-                (current.body, shadows | _arg_names(current.args), lam_defs + new_defs)
-            )
+                    stack.append((d, shadows, lam_scopes))
+            params = frozenset(_arg_names(current.args))
+            new_scope: _LamScope = (params, tuple(_param_default_pairs(current.args)))
+            stack.append((current.body, shadows | params, (*lam_scopes, new_scope)))
             continue
         if isinstance(
             current, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
@@ -47,19 +48,19 @@ def _stmt_nodes_scoped(
             comp_shadows = set(shadows)
             for gen_idx, gen in enumerate(current.generators):
                 gen_shadows = shadows if gen_idx == 0 else frozenset(comp_shadows)
-                stack.append((gen.iter, gen_shadows, lam_defs))
+                stack.append((gen.iter, gen_shadows, lam_scopes))
                 _collect_target_names(gen.target, comp_shadows)
                 for cond in gen.ifs:
-                    stack.append((cond, frozenset(comp_shadows), lam_defs))
+                    stack.append((cond, frozenset(comp_shadows), lam_scopes))
             body_shadows = frozenset(comp_shadows)
             for child in ast.iter_child_nodes(current):
                 if not isinstance(child, ast.comprehension):
-                    stack.append((child, body_shadows, lam_defs))
+                    stack.append((child, body_shadows, lam_scopes))
             continue
         for child in ast.iter_child_nodes(current):
             if isinstance(child, (ast.stmt, ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
-            stack.append((child, shadows, lam_defs))
+            stack.append((child, shadows, lam_scopes))
 
 
 def _stmt_nodes(node: ast.AST) -> Iterator[ast.AST]:
@@ -259,6 +260,32 @@ def _exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
     return None
 
 
+_KEY_ALIAS_PREFIX = "keys:"
+
+
+def _clear_alias_name(aliases: dict[str, str], name: str) -> None:
+    """Drop both value and dict-key sink bindings for `name`."""
+    aliases.pop(name, None)
+    aliases.pop(f"{_KEY_ALIAS_PREFIX}{name}", None)
+
+
+def _dict_key_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
+    """Return checked DB sink method yielded when iterating dictionary keys."""
+    if isinstance(node, ast.Dict):
+        combined: str | None = None
+        for key, val in zip(node.keys, node.values, strict=True):
+            key_method = (
+                _dict_key_alias_method(val, aliases)
+                if key is None
+                else _exec_alias_method(key, aliases)
+            )
+            combined = _combine_sink_methods(combined, key_method)
+        return combined
+    if isinstance(node, ast.Name):
+        return aliases.get(f"{_KEY_ALIAS_PREFIX}{node.id}")
+    return None
+
+
 _INTROSPECT_CALLS = frozenset(
     {"hasattr", "isinstance", "issubclass", "callable", "repr", "str", "id", "type"}
 )
@@ -341,6 +368,9 @@ def _assign_targets(
         else:
             sql = None if value is None else eval_sql_expr(value, src_env)
         alias = None if value is None else _exec_alias_method(value, src_aliases)
+        key_alias = (
+            None if value is None else _dict_key_alias_method(value, src_aliases)
+        )
         _invalidate_sql_target(target, env)
         if isinstance(target, ast.Name):
             if dict_vars is not None:
@@ -349,16 +379,31 @@ def _assign_targets(
                     dict_vars.add(target.id)
             if sql is not None:
                 env[target.id] = sql
-            if alias is not None:
-                aliases[target.id] = alias
-            elif value is not None:
-                aliases.pop(target.id, None)
+            _set_name_alias(aliases, target.id, alias, value is not None)
+            _set_name_alias(
+                aliases, f"{_KEY_ALIAS_PREFIX}{target.id}", key_alias, value is not None
+            )
         elif value is not None:
+            if (
+                isinstance(target, ast.Subscript)
+                and (root_name := _subscript_root_name(target)) is not None
+                and (key_m := _exec_alias_method(target.slice, src_aliases)) is not None
+            ):
+                _merge_aliases(aliases, {f"{_KEY_ALIAS_PREFIX}{root_name}": key_m})
             for name in _target_names(target):
-                if alias is not None:
-                    aliases[name] = alias
-                else:
-                    aliases.pop(name, None)
+                _set_name_alias(aliases, name, alias, clear=True)
+                if key_alias is None:
+                    aliases.pop(f"{_KEY_ALIAS_PREFIX}{name}", None)
+
+
+def _set_name_alias(
+    aliases: dict[str, str], key: str, method: str | None, clear: bool
+) -> None:
+    """Assign `aliases[key]` or clear it when `clear` is True."""
+    if method is not None:
+        aliases[key] = method
+    elif clear:
+        aliases.pop(key, None)
 
 
 def _bind_assignment(
@@ -379,16 +424,16 @@ def _bind_assignment(
         if isinstance(stmt.target, ast.Name):
             if (combined := add_sql_vals(prev, rhs)) is not None:
                 env[stmt.target.id] = combined
-            aliases.pop(stmt.target.id, None)
+            _clear_alias_name(aliases, stmt.target.id)
     elif isinstance(stmt, ast.Delete):
         for target in stmt.targets:
             _invalidate_sql_target(target, env)
             for name in _target_names(target):
-                aliases.pop(name, None)
+                _clear_alias_name(aliases, name)
     elif isinstance(stmt, (ast.Import, ast.ImportFrom)):
         for name in _imported_local_names(stmt):
             env.pop(name, None)
-            aliases.pop(name, None)
+            _clear_alias_name(aliases, name)
         if isinstance(stmt, ast.ImportFrom):
             if any(alias.name == "*" for alias in stmt.names):
                 env.clear()
@@ -415,7 +460,28 @@ def _bind_for_aliases(
     """Propagate DB sink aliases from static iterables or containers to `target`."""
     src = aliases if eval_aliases is None else eval_aliases
     if not isinstance(iter_node, (ast.Tuple, ast.List)):
-        if (method := _exec_alias_method(iter_node, src)) is not None:
+        method: str | None = None
+        if (
+            isinstance(iter_node, ast.Call)
+            and isinstance(iter_node.func, ast.Attribute)
+            and not iter_node.args
+            and not iter_node.keywords
+            and iter_node.func.attr in {"keys", "values"}
+        ):
+            recv = iter_node.func.value
+            method = (
+                _dict_key_alias_method(recv, src)
+                if iter_node.func.attr == "keys"
+                else _exec_alias_method(recv, src)
+            )
+        elif isinstance(iter_node, ast.Dict) or (
+            isinstance(iter_node, ast.Name)
+            and f"{_KEY_ALIAS_PREFIX}{iter_node.id}" in src
+        ):
+            method = _dict_key_alias_method(iter_node, src)
+        else:
+            method = _exec_alias_method(iter_node, src)
+        if method is not None:
             for name in _target_names(target):
                 _merge_aliases(aliases, {name: method})
         return
@@ -620,14 +686,21 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         """Record checked calls and queue unmarked/dynamic calls for marker checks."""
         checked: list[tuple[ast.Call, str, frozenset[str], dict[str, str]]] = []
         for root in roots:
-            for node, shadows, lam_defs in _stmt_nodes_scoped(root):
+            for node, shadows, lam_scopes in _stmt_nodes_scoped(root):
                 if not isinstance(node, ast.Call):
                     continue
-                if lam_defs:
+                if lam_scopes:
                     call_aliases = dict(aliases)
-                    for name, default in lam_defs:
-                        if m := _exec_alias_method(default, call_aliases):
-                            call_aliases[name] = m
+                    for param_names, defs in lam_scopes:
+                        bound = {
+                            name: m
+                            for name, default in defs
+                            if (m := _exec_alias_method(default, call_aliases))
+                            is not None
+                        }
+                        for param in param_names:
+                            call_aliases.pop(param, None)
+                        call_aliases.update(bound)
                 else:
                     call_aliases = aliases
                 if (
@@ -730,10 +803,12 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 for name in fn_rebound:
                     fn_env.pop(name, None)
                 for name in _arg_names(stmt.args):
-                    fn_aliases.pop(name, None)
+                    _clear_alias_name(fn_aliases, name)
                 for name, default in _param_default_pairs(stmt.args):
                     if method := _exec_alias_method(default, local_aliases):
                         fn_aliases[name] = method
+                    if km := _dict_key_alias_method(default, local_aliases):
+                        fn_aliases[f"{_KEY_ALIAS_PREFIX}{name}"] = km
                 fn_shadows = closure_shadows | _scope_introspect_shadows(
                     stmt.body, stmt.args
                 )
@@ -752,7 +827,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                     for name in _decl_names(stmt, ast.Nonlocal, ast.Global):
                         local_env.pop(name, None)
                     local_env.pop(stmt.name, None)
-                    local_aliases.pop(stmt.name, None)
+                    _clear_alias_name(local_aliases, stmt.name)
                 continue
             if isinstance(stmt, ast.ClassDef):
                 if check_def_calls:
@@ -808,7 +883,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 if iter_sql is not None:
                     _bind_target_names(stmt.target, iter_sql, for_env, id(stmt))
                 for name in target_names:
-                    for_aliases.pop(name, None)
+                    _clear_alias_name(for_aliases, name)
                 _bind_for_aliases(stmt.target, stmt.iter, for_aliases, local_aliases)
                 walk_block(stmt.body, for_env, for_aliases, target_names)
                 orelse_env = dict(local_env)
@@ -901,7 +976,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
     for def_node in top_defs:
         if hasattr(def_node, "name"):
             mod_env.pop(def_node.name, None)
-            mod_aliases.pop(def_node.name, None)
+            _clear_alias_name(mod_aliases, def_node.name)
     mod_env.update(_collect_helper_returns(tree, mod_env))
 
     # Pass 2: walk every function and class entrypoint with finalized bindings.
