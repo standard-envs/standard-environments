@@ -3,6 +3,7 @@ import { queryOptions } from "@tanstack/react-query";
 import { z } from "zod";
 
 import { API_BASE_URL } from "@/lib/api-base";
+import { isQueryAccessRefused } from "@/lib/zero-revocation-gate";
 import { comparisonVerdictWireSchema, verdictFromWire, type ComparisonVerdict } from "./comparison-verdicts";
 import { datasetJson } from "./dataset-client";
 import { sourceField, sourceKey, type BenchmarkSource } from "./run-groups-client";
@@ -124,8 +125,9 @@ export function issuesQuery(userId: string | undefined, source: BenchmarkSource,
   return queryOptions({
     queryKey: ["improvement-issues", userId, sourceKey(source), reports] as const,
     queryFn: ({ signal }) => fetchIssues(source, signal),
-    // Only this source's rows stay up, so Dismiss never acts on the source just left.
-    placeholderData: (previous, last) => (last?.queryKey[2] === sourceKey(source) ? previous : undefined),
+    // Only this source's non-refused rows stay up, so Dismiss never acts on a left or revoked source.
+    placeholderData: /** Retain same-source issues while refetching unless the prior query was refused. */ (previous, last) =>
+      last?.queryKey[2] === sourceKey(source) && !isQueryAccessRefused(last) ? previous : undefined,
     staleTime: 5_000,
   });
 }

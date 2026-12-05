@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
+import { isQueryAccessRefused, useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
 
 import * as datasetApi from "./dataset-client";
 
@@ -34,8 +34,11 @@ export function useCorpusTasks(
     enabled: enabled && !resetting,
     ...(staleTime !== undefined ? { staleTime } : {}),
     // Keeps `1–50 of 480` steady while the next page loads instead of
-    // collapsing the header to a dash on every click.
-    placeholderData: /** Retain previous page while loading the next. */ (previous) => previous,
+    // collapsing the header to a dash on every click, unless the prior page was refused.
+    placeholderData: /** Retain previous page while loading the next unless the prior query was refused. */ (
+      previous,
+      previousQuery,
+    ) => (isQueryAccessRefused(previousQuery) ? undefined : previous),
   });
   const revocationGate = useZeroRevocationGate({
     queryKey,

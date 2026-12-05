@@ -6,7 +6,7 @@ import { useMemo, useState } from "react";
 import { accessFailure } from "@/lib/benchmark-query";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { isZeroRevoked, useZeroCustomMemberList, useZeroReadRevokedAt, type ZeroCustomMember } from "@/lib/zero-reads";
-import { useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
+import { isQueryAccessRefused, useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
 
 import { customBenchmarkKeys } from "./custom-benchmark-keys";
 import {
@@ -265,8 +265,10 @@ export function useCustomBenchmarkMemberCounts(
   const pageQuery = useQuery<CustomBenchmarkTaskCounts>({
     queryKey: customBenchmarkKeys.memberCountsForPage(devUserId, benchmarkId, taskIds, membershipKey),
     enabled: enabled && taskIds.length > 0,
-    placeholderData: /** Keep same-benchmark unrunnable ids across page flips. */ (previousData, previousQuery) =>
-      previousQuery?.queryKey[1] === devUserId && previousQuery?.queryKey[2] === benchmarkId
+    placeholderData: /** Keep same-benchmark unrunnable ids across page flips unless the prior query was refused. */ (previousData, previousQuery) =>
+      previousQuery?.queryKey[1] === devUserId &&
+      previousQuery?.queryKey[2] === benchmarkId &&
+      !isQueryAccessRefused(previousQuery)
         ? previousData
         : undefined,
     queryFn: /** Fetch visible page counts and update the shared unrunnable cache in request order. */ async ({ signal }) => {

@@ -51,6 +51,26 @@ function clearRefusedUpdateCount(cachedQuery: object): void {
   refusedUpdateByQuery.delete(cachedQuery);
 }
 
+/** Return true when *cachedQuery* holds an active 401/403/404 refusal or a recorded refusal for its latest data. */
+export function isQueryAccessRefused(
+  cachedQuery:
+    | {
+        readonly state: {
+          readonly status: string;
+          readonly error: unknown;
+          readonly dataUpdateCount: number;
+        };
+      }
+    | undefined,
+): boolean {
+  if (!cachedQuery) return false;
+  if (cachedQuery.state.status === "error" && accessFailure(cachedQuery.state.error)) {
+    return true;
+  }
+  const recorded = getRefusedUpdateCount(cachedQuery);
+  return recorded !== undefined && cachedQuery.state.dataUpdateCount <= recorded;
+}
+
 /** Optional wider cache scope cleared together on revocation (e.g. every offset of a paginated benchmark). */
 export interface ZeroRevocationResetScope {
   /** Stable key identifying this reset scope so one sweep covers every sibling page. */
@@ -80,17 +100,26 @@ function clearRevokedQuery(
     return existing.promise;
   }
   const filter = { predicate: matches };
-  const promise = client
-    .cancelQueries(filter)
-    .then(/** Reset matched query state in place so placeholderData drops pre-revocation rows. */ () =>
-      client.resetQueries(filter),
-    )
-    .then(/** Remove the old query entries and record this revocation boundary as cleared. */ () => {
+  const prior = existing?.promise ?? Promise.resolve();
+  /** Return true while *current* remains the newest sweep for *scopeHash*. */
+  const isCurrent = (current: Promise<void>) => pending?.get(scopeHash)?.promise === current;
+  const promise: Promise<void> = prior
+    .catch(/** Continue serialized revocation sweep even if an earlier sweep rejected. */ () => {})
+    .then(/** Cancel pre-revocation fetches unless superseded by a newer boundary. */ () => {
+      if (!isCurrent(promise)) return;
+      return client.cancelQueries(filter);
+    })
+    .then(/** Reset matched query state in place so placeholderData drops pre-revocation rows. */ () => {
+      if (!isCurrent(promise)) return;
+      return client.resetQueries(filter);
+    })
+    .then(/** Remove old query entries and record this boundary only while still current. */ () => {
+      if (!isCurrent(promise)) return;
       client.removeQueries(filter);
       recordClearedRevocation(client, scopeHash, revokedAt);
     })
     .finally(/** Drop the in-flight reset entry once this boundary settles. */ () => {
-      if (pending?.get(scopeHash)?.promise === promise) {
+      if (isCurrent(promise)) {
         pending.delete(scopeHash);
       }
     });

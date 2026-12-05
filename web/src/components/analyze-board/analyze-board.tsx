@@ -12,6 +12,7 @@ import { PALETTE, readTheme, type Theme } from "./board-theme";
 import { ChartKey, chip } from "./board-ui";
 import { EChart, type ChartHub } from "./echart";
 import { useZeroBoardParts, useZeroReadClient } from "@/lib/zero-reads";
+import { isQueryAccessRefused } from "@/lib/zero-revocation-gate";
 
 /** The current theme's chart colours, re-read when the app switches theme. */
 function useTheme(): Theme | null {
@@ -157,9 +158,18 @@ const refusal = (error: unknown) => [401, 403, 404].includes(failedStatus(error)
 
 /** The key every read of one board starts with. */
 const boardKey = (userId: string, source: BoardSource) => [...analyzeBoardKey(userId, source.id), ...boardSourceKey(source)];
-/** Keep the same board's previous read drawn while a newer one arrives. */
-const keepSameBoard = (board: readonly unknown[]) => <T,>(previous: T | undefined, query?: { queryKey: readonly unknown[] }) =>
-  (query?.queryKey.slice(0, board.length).every((part, i) => part === board[i]) ? previous : undefined);
+/** Keep the same board's previous read drawn while a newer one arrives, unless it was access-refused. */
+const keepSameBoard = (board: readonly unknown[]) => <T,>(
+  previous: T | undefined,
+  query?: {
+    readonly queryKey: readonly unknown[];
+    readonly state: { readonly status: string; readonly error: unknown; readonly dataUpdateCount: number };
+  },
+) =>
+  query?.queryKey.slice(0, board.length).every(/** Match board prefix segment. */ (part, i) => part === board[i]) &&
+  !isQueryAccessRefused(query)
+    ? previous
+    : undefined;
 /** Retry a board read once on a server error; a refusal (no board stored yet, no access) reads the same again. */
 const boardRetry = (count: number, error: Error) => (failedStatus(error) ?? 500) >= 500 && count < 1;
 

@@ -4,6 +4,7 @@ import { useZeroDataset, useZeroDatasetFacets, useZeroDatasets, useZeroTaskDispl
 import { ZERO_PENDING } from "@/lib/zero-connection";
 
 import { useBenchmarkQuery } from "@/lib/benchmark-query";
+import { isQueryAccessRefused } from "@/lib/zero-revocation-gate";
 
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
 
@@ -848,8 +849,10 @@ export function useDatasetLeaderboard(
     // Cancel test uses an `async` mock that yields while React renders `Cancel`, so removing
     // `!leaderboard.progressPlaceholder` already fails line 1076 (`1 failed | 63 skipped`).
     // Holding or releasing a round keeps the page shown until its own read answers.
-    placeholderData: (previous, previousQuery) =>
-      JSON.stringify(previousQuery?.queryKey.slice(0, -1)) === JSON.stringify(progressPage) ? previous : undefined,
+    placeholderData: /** Keep same progress page while loading unless the prior query was refused. */ (previous, previousQuery) =>
+      JSON.stringify(previousQuery?.queryKey.slice(0, -1)) === JSON.stringify(progressPage) && !isQueryAccessRefused(previousQuery)
+        ? previous
+        : undefined,
     queryFn: async ({ signal }) => {
       let order = ++readSequence;
       let page: datasetApi.DatasetLeaderboardPage | null | undefined = await datasetApi.fetchDatasetLeaderboard(datasetId, signal, { ...query, section: "progress" });

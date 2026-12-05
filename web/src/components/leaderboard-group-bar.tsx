@@ -4,6 +4,7 @@ import { partialMatchKey, useQueryClient } from "@tanstack/react-query";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
+import { isQueryAccessRefused } from "@/lib/zero-revocation-gate";
 import { CustomBenchmarkEditReset } from "@/lib/custom-benchmark-edit-reset";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { leaderboardPageKey } from "@/lib/comparison-query-keys";
@@ -86,7 +87,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const summaryKey = [...ownerKey, "groups-summary", ...(live.freshAfter > 0 ? ["sync-fallback", live.freshAfter] : [])];
   const groupsQuery = useBenchmarkQuery<Awaited<ReturnType<typeof owner.summary>>>({
     queryKey: summaryKey,
-    placeholderData: /** Retain the prior summary only for this owner. */ (previous, previousQuery) => partialMatchKey(previousQuery?.queryKey ?? [], [...ownerKey, "groups-summary"]) ? previous : undefined,
+    placeholderData: /** Retain the prior summary only for this owner when not access-refused. */ (previous, previousQuery) => partialMatchKey(previousQuery?.queryKey ?? [], [...ownerKey, "groups-summary"]) && !isQueryAccessRefused(previousQuery) ? previous : undefined,
     queryFn: /** Load visible comparison metadata. */ ({ signal }) => owner.summary(benchmarkId, signal),
     refetchOnWindowFocus: false,
     enabled,
@@ -229,7 +230,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     // No timer: REST answers while Zero shows no page, and re-reads when Zero's stored row changes.
     // A sort change keeps the prior page dimmed and aria-busy, as paging does; dropping it
     // would swap the table for "Loading leaderboard…" and unmount the header just clicked.
-    placeholderData: /** Retain prior scores only within the same comparison. */ (previous, previousQuery) => !needsFullPage && partialMatchKey(previousQuery?.queryKey ?? [], pageKey({ groupId: effectiveGroupId, partitionId, freshAfter })) ? previous : undefined,
+    placeholderData: /** Retain prior scores only within the same comparison when not access-refused. */ (previous, previousQuery) => !needsFullPage && partialMatchKey(previousQuery?.queryKey ?? [], pageKey({ groupId: effectiveGroupId, partitionId, freshAfter })) && !isQueryAccessRefused(previousQuery) ? previous : undefined,
   });
   useEffect(/** Remember the one offline read, including one already in flight. */ () => {
     let active = true;

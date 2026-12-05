@@ -2,6 +2,7 @@
 
 import { hashKey, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { isQueryAccessRefused } from "@/lib/zero-revocation-gate";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -743,9 +744,13 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     queryFn: () => report(c, client, identity.userId, pickedFor(picked, c.id)),
     // The stored board reads no per-row report.
     enabled: !boardWorkspace,
-    // A new pick keeps this run's current report on screen until the picked one loads.
-    placeholderData: () => client.getQueriesData<ComparisonReport>({ queryKey: analyzeReportKey(identity.userId, c.target ?? c.id, workspace, { trialIds: c.trialIds?.join(","), freshAfter: group.live.freshAfter, comparisonScope: comparisonKey }) })
-      .findLast(([, data]) => data !== undefined)?.[1],
+    // A new pick keeps this run's latest non-refused report on screen until the picked one loads.
+    placeholderData: /** Retain the latest non-refused cached report while the picked one loads. */ () =>
+      client
+        .getQueryCache()
+        .findAll({ queryKey: analyzeReportKey(identity.userId, c.target ?? c.id, workspace, { trialIds: c.trialIds?.join(","), freshAfter: group.live.freshAfter, comparisonScope: comparisonKey }) })
+        .findLast(/** Select latest cached report entry that was not access-refused. */ (entry) => entry.state.data !== undefined && !isQueryAccessRefused(entry))
+        ?.state.data as ComparisonReport | undefined,
   });
   const reports = useQueries({ queries: chosen.map(reportQuery) });
   const selectionReports = useQueries({ queries: (analyzeRows ? available : []).map(reportQuery) });

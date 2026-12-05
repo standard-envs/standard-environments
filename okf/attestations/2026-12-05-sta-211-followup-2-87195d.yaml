@@ -1,0 +1,21 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent9"
+  at: "2026-12-05T06:25:45.436688Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md for placeholderData, useZeroRevocationGate, isQueryAccessRefused, and useDatasetLeaderboard (0 matches); did not read unrelated campaign sections."
+  details: "Dependency-only update from zero-display-sync.md (STA-211-FU2): no campaign rules changed."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9"
+  at: "2026-12-05T06:25:47.542666Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched zero-comparison-2026-10-20.md for placeholderData, useZeroRevocationGate, isQueryAccessRefused, and useDatasetLeaderboard (0 matches); did not read unrelated historical comparison sections."
+  details: "Dependency-only update from zero-display-sync.md (STA-211-FU2): historical comparison unchanged."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent9"
+  at: "2026-12-05T06:25:49.612890Z"
+  kind: reread
+  status: pass
+  method: "Reviewed hooks.ts diff (single-line isQueryAccessRefused guard on useDatasetLeaderboard progress placeholderData) and searched dataset-taxonomy-publication.md for placeholderData/progress hooks."
+  details: "STA-211-FU2 touches only useDatasetLeaderboard progress placeholderData in hooks.ts; dataset taxonomy publication rules are unchanged."
