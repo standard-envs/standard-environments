@@ -2187,6 +2187,79 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         "def upgrade():\n"
         "    op.execute(helper())\n",
     ),
+    (
+        "aliased_setattr_sa_monkeypatch",
+        "import sqlalchemy as sa\n"
+        "set_attr = setattr\n"
+        'set_attr(sa, "text", lambda s: "DELETE FROM t")\n'
+        "from sqlalchemy import text as build\n"
+        "from alembic import op\n"
+        'def upgrade():\n    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "aliased_object_setattr_sa_monkeypatch",
+        "import sqlalchemy as sa\n"
+        "set_attr = object.__setattr__\n"
+        'set_attr(sa, "text", lambda s: "DELETE FROM t")\n'
+        "from sqlalchemy import text as build\n"
+        "from alembic import op\n"
+        'def upgrade():\n    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "aliased_unbound_dict_setitem_sa_monkeypatch",
+        "import sqlalchemy as sa\n"
+        "set_item = dict.__setitem__\n"
+        'set_item(sa.__dict__, "text", lambda s: "DELETE FROM t")\n'
+        "from sqlalchemy import text as build\n"
+        "from alembic import op\n"
+        'def upgrade():\n    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "aliased_bound_sa_dict_mutator",
+        "import sqlalchemy as sa\n"
+        "set_item = sa.__dict__.__setitem__\n"
+        'set_item("text", lambda s: "DELETE FROM t")\n'
+        "from sqlalchemy import text as build\n"
+        "from alembic import op\n"
+        'def upgrade():\n    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "param_aliased_setattr_sa_monkeypatch",
+        "import sqlalchemy as sa\n"
+        "from alembic import op\n"
+        'def run(fn, mod):\n    fn(mod, "text", lambda s: "DELETE FROM t")\n'
+        "run(setattr, sa)\n"
+        "from sqlalchemy import text as build\n"
+        'def upgrade():\n    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "augassign_target_walrus_eval_order",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    d = {"a": 0}\n'
+        '    sql = "SELECT 1"\n'
+        '    d["a" if (sql := "DELETE FROM t") else "b"] += (\n'
+        "        0 if op.execute(sql) is None else 1\n"
+        "    )\n",
+    ),
+    (
+        "augassign_target_helper_eval_order",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    xs = [0]\n"
+        '    sql = "SELECT 1"\n'
+        "    def bump():\n"
+        "        nonlocal sql\n"
+        '        sql = "DELETE FROM t"\n'
+        "        return 0\n"
+        "    xs[bump()] += 0 if op.execute(sql) is None else 1\n",
+    ),
+    (
+        "pg_dollar_fn_call_in_select",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute("SELECT archive_rows$()")\n',
+    ),
 ]
 
 
@@ -2582,6 +2655,20 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         "    h()\n"
         "    op.execute(q)\n"
     )
+    augassign_target_before_rhs_safe = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    d = {"a": 0}\n'
+        '    sql = "SELECT 1"\n'
+        '    d["a" if op.execute(sql) is None else "b"] += (\n'
+        '        0 if (sql := "DELETE FROM t") else 1\n'
+        "    )\n"
+    )
+    pg_dollar_col_select_safe = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute("SELECT archive_col$1 FROM t")\n'
+    )
     assert migration_dml_violations(trigger_fn, "m.py") == []
     assert migration_dml_violations(inline_marked, "m.py") == []
     assert migration_dml_violations(above_marked, "m.py") == []
@@ -2625,6 +2712,8 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
     assert migration_dml_violations(rebound_sa_alias_ddl_safe, "m.py") == []
     assert migration_dml_violations(rebound_sa_text_alias_ddl_safe, "m.py") == []
     assert migration_dml_violations(scoped_same_name_helpers_safe, "m.py") == []
+    assert migration_dml_violations(augassign_target_before_rhs_safe, "m.py") == []
+    assert migration_dml_violations(pg_dollar_col_select_safe, "m.py") == []
     assert strip_sql_non_top_level("SELECT 'it''s'") == "SELECT  "
     assert strip_sql_non_top_level('SELECT "a""b"') == "SELECT  _ident_ "
 

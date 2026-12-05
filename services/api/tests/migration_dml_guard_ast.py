@@ -227,22 +227,6 @@ def param_effect_slot(
     return pos_by_name.get(name, -1)
 
 
-def node_eval_order_key(node: ast.AST, step: int = 0) -> tuple[int, int, int, int, int]:
-    """Sort key ordering nested nodes in Python left-to-right evaluation order."""
-    lineno = int(getattr(node, "lineno", 0) or 0)
-    end_lineno = int(getattr(node, "end_lineno", None) or lineno)
-    col = int(getattr(node, "col_offset", 0) or 0)
-    end_col = int(getattr(node, "end_col_offset", 0) or 0)
-    return (end_lineno, end_col, -lineno, -col, step)
-
-
-def call_eval_order_key(
-    item: tuple[ast.AST, object, object],
-) -> tuple[int, int, int, int, int]:
-    """Sort key ordering nested calls in Python left-to-right evaluation order."""
-    return node_eval_order_key(item[0])
-
-
 def stmt_discard_attr_call(stmt: ast.stmt) -> ast.Call | None:
     """Return top-level discarded non-mutating attribute call of `Expr`, else None."""
     if (
@@ -579,7 +563,10 @@ def _iter_eval_children(node: ast.AST) -> Iterator[ast.AST]:
             if k is not None:
                 yield k
             yield v
-    elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+    elif isinstance(node, ast.AugAssign):
+        yield node.target
+        yield node.value
+    elif isinstance(node, (ast.Assign, ast.AnnAssign)):
         if node.value is not None:
             yield node.value
         yield from (node.targets if isinstance(node, ast.Assign) else (node.target,))

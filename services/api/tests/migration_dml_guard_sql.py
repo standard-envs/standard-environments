@@ -79,7 +79,7 @@ _FN_CALL_PAT = (
     r"|ON|USING|WHERE|HAVING|GROUP|ORDER|AS|DISTINCT|FROM|JOIN|LATERAL|UNION"
     r"|INTERSECT|EXCEPT|BETWEEN|ROW|ARRAY)\b)"
     r")"
-    r"[^\W\d]\w*\s*\("
+    r"[^\W\d][\w$]*\s*\("
 )
 _SQL_BY_CLAUSE = re.compile(r"\b(?:GROUP|ORDER|PARTITION)\s+BY(?=\s*\()", re.IGNORECASE)
 _TOP_LEVEL_DML = re.compile(
