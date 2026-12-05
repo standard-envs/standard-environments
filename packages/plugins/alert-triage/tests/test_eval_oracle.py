@@ -484,3 +484,38 @@ def test_read_alert_ignores_unrelated_logger_records_and_redacts_non_error_named
         live = solve.read_alert(event, "0.ref", "", run, _target(), case, monitoring=mon, logs=logs)
     assert "ge_worker.cli_model_listing" in live.error_line and secret not in live.error_line
     assert live.cause.startswith("psycopg.errors.LockNotAvailable:") and secret not in live.cause
+
+
+def test_read_alert_clips_matched_alert_to_window_while_keeping_after_window_recurrence() -> None:
+    """`matched` stays inside `incident_window` like `gcp_alerts`, while a later alert of the same policy after the
+    window still sets `fired_again` (matching `triage/tools.py` `AFTER_WINDOW`)."""
+    run = {"project": "p", "google": "tok"}
+    event = {"source": "gcp", "received_at": "2026-11-12T05:01:41+00:00"}
+    case = {"policy": "GE error log lines", "paths": ["a.py"], "patch": "x.patch"}
+    outside_only = [
+        {
+            "name": "projects/p/alerts/0.after",
+            "state": "OPEN",
+            "openTime": "2026-11-14T00:00:00Z",
+            "policy": {"name": "projects/p/alertPolicies/1", "displayName": "GE error log lines"},
+        }
+    ]
+    transport_out = httpx.MockTransport(lambda _r: httpx.Response(200, json={"alerts": outside_only}))
+    with MonitoringClient("p", token=lambda: "tok", transport=transport_out) as mon:
+        missed = solve.read_alert(event, "0.after", "", run, _target(), case, monitoring=mon)
+    assert missed.alert_state == "" and missed.fired_again is False
+
+    with_later = [
+        {
+            "name": "projects/p/alerts/0.inside",
+            "state": "CLOSED",
+            "openTime": "2026-11-12T05:01:41Z",
+            "closeTime": "2026-11-12T05:06:41Z",
+            "policy": {"name": "projects/p/alertPolicies/1", "displayName": "GE error log lines"},
+        },
+        *outside_only,
+    ]
+    transport_both = httpx.MockTransport(lambda _r: httpx.Response(200, json={"alerts": with_later}))
+    with MonitoringClient("p", token=lambda: "tok", transport=transport_both) as mon:
+        live = solve.read_alert(event, "0.inside", "", run, _target(), case, monitoring=mon)
+    assert live.alert_state == "CLOSED" and live.fired_again is True

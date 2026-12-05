@@ -57,6 +57,8 @@ class Evidence:
 
 def _log_filter(alert_text: str, start: datetime) -> str:
     """Logging filter for the alert: its named log when the mail gives one, else every entry from `start`."""
+    # Review (gitar-bot, 2026-12-05), not changed: filtering Logging by `jsonPayload.message:<logger>` drops
+    # Docker traceback continuation lines (only line 0 names the logger), breaking `merge_continuations`.
     if match := LOG_LINE.search(alert_text):
         return f'logName:"{match.group(1)}"'
     return f'timestamp>="{rfc3339(start)}"'
@@ -97,9 +99,12 @@ def read_alert(
     with contextlib.ExitStack() as stack:
         mon = monitoring or stack.enter_context(MonitoringClient(run["project"], token=lambda: run["google"]))
         opened = mon.alerts(opened_after=start)
-        matched = next((a for a in opened if a.name.rsplit("/", 1)[-1] == alert_ref), None)
+        in_window = [a for a in opened if start <= a.open_time <= end]
+        matched = next((a for a in in_window if a.name.rsplit("/", 1)[-1] == alert_ref), None)
         if matched is not None:
             alert_state = matched.state
+            # Review (open-code-review, 2026-12-05), partial: `matched` clips to `[start, end]`, while `fired_again`
+            # keeps post-window alerts in `opened`, matching `triage/tools.py`'s `AFTER_WINDOW` rule (STA-401).
             fired_again = any(a.policy_name == matched.policy_name and a.open_time > matched.open_time for a in opened)
         if logger := case.get("logger"):
             log_client = logs or stack.enter_context(LoggingClient(run["project"], token=lambda: run["google"]))
