@@ -93,7 +93,7 @@ describe("Repositories refresh alerts", () => {
     failImports = true;
     await act(async () => {
       await client.refetchQueries({
-        queryKey: ["repo-manifest", identityStore.getSnapshot().userId, SOURCE],
+        queryKey: ["repo-manifest", identityStore.getSnapshot().userId, SOURCE, null],
       });
       await client.refetchQueries({
         queryKey: repoImportKeys.imports(identityStore.getSnapshot().userId, SOURCE),
