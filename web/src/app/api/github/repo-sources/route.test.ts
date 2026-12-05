@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from "vitest";
-import { MAX_BODY_BYTES } from "@/lib/request-limits";
+import { MAX_GITHUB_WEBHOOK_BYTES } from "@/lib/request-limits";
 import { POST } from "./route";
 
 // A default-branch push, with the two headers GitHub sends beside it.
@@ -33,14 +33,18 @@ it.each([401, 404])("answers GitHub with the API's own %i, so a bad signature or
   expect(await response.text()).toBe("");
 });
 
-it("refuses a body over the shared limit before the API sees any of it", async () => {
-  const fetch = vi.fn();
+it("accepts a push above the shared 256 KiB limit and refuses one over GitHub's 25 MB cap", async () => {
+  vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
+  const fetch = vi.fn(async () => new Response(null, { status: 202 }));
   vi.stubGlobal("fetch", fetch);
-  const declared = new Request(url, { method: "POST", headers: { "Content-Length": String(MAX_BODY_BYTES + 1) }, body: "{}" });
+  const large = new Uint8Array(300 * 1024);
+  expect((await POST(new Request(url, { method: "POST", headers: sent, body: large }))).status).toBe(202);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  const refused = vi.fn();
+  vi.stubGlobal("fetch", refused);
+  const declared = new Request(url, { method: "POST", headers: { "Content-Length": String(MAX_GITHUB_WEBHOOK_BYTES + 1) }, body: "{}" });
   expect((await POST(declared)).status).toBe(413);
-  const streamed = new Request(url, { method: "POST", body: "x".repeat(MAX_BODY_BYTES + 1) });
-  expect((await POST(streamed)).status).toBe(413);
-  expect(fetch).not.toHaveBeenCalled();
+  expect(refused).not.toHaveBeenCalled();
 });
 
 it("releases the upstream body it does not forward, so an error answer frees its connection", async () => {

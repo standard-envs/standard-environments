@@ -19,6 +19,13 @@ from ge_api.routers import github_repo_webhook
 from ge_api.services.repo_sources import mark_snapshot_stale, snapshot_event_ids
 
 
+def test_the_webhook_is_registered_on_the_production_app() -> None:
+    """A route mounted only in tests answers 404 in production."""
+    from ge_api.main import create_app
+
+    assert create_app().url_path_for("repo_source_webhook") == "/repo-sources/github/webhook"
+
+
 def _signature(secret: str, body: bytes) -> str:
     """GitHub's `sha256=<hex>` HMAC header."""
     return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()

@@ -1,28 +1,13 @@
-import { authConfiguration } from "@/lib/auth-config";
-import { readBoundedBody } from "@/lib/request-limits";
+import { relayGitHubDelivery } from "@/lib/github-relay";
+import { MAX_GITHUB_WEBHOOK_BYTES } from "@/lib/request-limits";
 
 export const dynamic = "force-dynamic";
 
-/** GitHub's signature over the raw body, and the event's name; the API checks the first and reads the second. */
-const FORWARDED = ["x-hub-signature-256", "x-github-event"] as const;
-
-/** Relay a repo-source GitHub delivery to the API, which holds the secret and checks the signature; the answer is its status alone. */
+/** Relay a repo-source GitHub delivery to the API, which holds the secret and checks the signature. */
 export async function POST(request: Request): Promise<Response> {
-  const body = await readBoundedBody(request);
-  if (body === null) return new Response(null, { status: 413 });
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  for (const name of FORWARDED) {
-    const value = request.headers.get(name);
-    if (value !== null) headers[name] = value;
-  }
-  try {
-    const response = await fetch(`${authConfiguration().upstream}/repo-sources/github/webhook`, {
-      method: "POST", headers, body: body as BodyInit, cache: "no-store", signal: AbortSignal.timeout(10_000), redirect: "error",
-    });
-    // Undici holds the pooled connection until an unread body is consumed or cancelled.
-    await response.body?.cancel().catch(() => undefined);
-    return new Response(null, { status: response.status });
-  } catch {
-    return new Response(null, { status: 503 });
-  }
+  return relayGitHubDelivery(
+    request,
+    "/repo-sources/github/webhook",
+    MAX_GITHUB_WEBHOOK_BYTES,
+  );
 }
