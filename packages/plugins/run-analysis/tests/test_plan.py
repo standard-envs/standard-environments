@@ -732,6 +732,11 @@ def test_indented_code_right_under_a_heading_is_code_a_rule_follows():
     assert ra_plan.demoted(["## Example", "    code", "---"]) == ["### Example", "    code", "---"]
 
 
+def test_two_rules_in_a_row_are_kept_not_read_as_a_setext_heading():
+    """A `---` rule is not text, so a second `---` straight under it is another rule, never a Setext underline."""
+    assert ra_plan.demoted(["Intro", "", "---", "---"]) == ["Intro", "", "---", "---"]
+
+
 def test_a_rule_after_a_blank_line_list_item_or_indented_code_is_kept_not_refused():
     """`---` after a blank line, a list item or indented code is a thematic break, not a Setext underline."""
     lines = ["Text", "", "---", "- item", "---", "", "    code", "", "    more code", "---", "## After"]
