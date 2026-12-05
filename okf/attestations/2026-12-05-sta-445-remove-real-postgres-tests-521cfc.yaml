@@ -1,0 +1,35 @@
+- note: "okf/runbooks/coverage-map.md"
+  by: "claude/sta-445-remove-real-postgres-tests"
+  at: "2026-12-05T20:51:50.098324Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because the Makefile lost the test-gcs target and pyproject.toml changed marker comments. Searched each note for gcs, apex, test-gcs and test_z_gcs_pool_acceptance with rg and found no mention. Did not re-read the rest of each note."
+  details: "Removed the test-gcs make target and reworded two pytest marker comments; no behaviour these notes describe changed."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-445-remove-real-postgres-tests"
+  at: "2026-12-05T20:51:50.098324Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because the Makefile lost the test-gcs target and pyproject.toml changed marker comments. Searched each note for gcs, apex, test-gcs and test_z_gcs_pool_acceptance with rg and found no mention. Did not re-read the rest of each note."
+  details: "Removed the test-gcs make target and reworded two pytest marker comments; no behaviour these notes describe changed."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/sta-445-remove-real-postgres-tests"
+  at: "2026-12-05T20:51:50.098324Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because the Makefile lost the test-gcs target and pyproject.toml changed marker comments. Searched each note for gcs, apex, test-gcs and test_z_gcs_pool_acceptance with rg and found no mention. Did not re-read the rest of each note."
+  details: "Removed the test-gcs make target and reworded two pytest marker comments; no behaviour these notes describe changed."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/sta-445-remove-real-postgres-tests"
+  at: "2026-12-05T20:51:50.098324Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because the Makefile lost the test-gcs target and pyproject.toml changed marker comments. Searched each note for gcs, apex, test-gcs and test_z_gcs_pool_acceptance with rg and found no mention. Did not re-read the rest of each note."
+  details: "Removed the test-gcs make target and reworded two pytest marker comments; no behaviour these notes describe changed."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/sta-445-remove-real-postgres-tests"
+  at: "2026-12-05T20:51:50.098324Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because the Makefile lost the test-gcs target and pyproject.toml changed marker comments. Searched each note for gcs, apex, test-gcs and test_z_gcs_pool_acceptance with rg and found no mention. Did not re-read the rest of each note."
+  details: "Removed the test-gcs make target and reworded two pytest marker comments; no behaviour these notes describe changed."

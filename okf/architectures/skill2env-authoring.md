@@ -272,7 +272,6 @@ covers:
 - services/worker/src/ge_worker/settings.py
 - services/worker/tests/test_durability.py
 - services/worker/tests/test_runner_policy_configuration.py
-- services/worker/tests/test_runner_selected_policy.py
 - services/worker/tests/test_runner_preparation_phase_boundary.py
 - services/worker/tests/test_worker_runner_preparation.py
 - services/api/src/ge_api/services/run_group_lanes.py

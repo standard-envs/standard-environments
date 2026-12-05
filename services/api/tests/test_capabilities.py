@@ -2,16 +2,10 @@
 
 from __future__ import annotations
 
-import logging
-from pathlib import Path
-
 import pytest
 from pydantic import SecretStr
 
-import ge_api.main as main_module
 import ge_api.services.capabilities as capabilities
-from ge_api import testing as api_testing
-from ge_api.main import create_app, lifespan
 from ge_api.services.capabilities import (
     catalog_capabilities,
     lane_capabilities,
@@ -24,113 +18,13 @@ from ge_core.config import (
     RunnerEnvironment,
     RunnerSettings,
     Settings,
-    get_settings,
 )
-from ge_core.harbor.pin import harbor_pin
 from ge_core.models.credential import CredentialProvider
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogUnavailableReason,
     ModelCatalog,
 )
-
-LOGGER = "ge_api.services.capabilities"
-
-
-@pytest.fixture(autouse=True)
-def _a_named_database(monkeypatch) -> None:
-    """Lifespan refuses to start without a database URL."""
-    monkeypatch.setenv("GE_API_DATABASE_URL", api_testing.test_database_url())
-
-
-@pytest.fixture
-def quiet_lifespan(monkeypatch, tmp_path: Path):
-    """Start the app with no listener, no engine and no live report, so only the
-    static capability lines reach the log."""
-
-    class Listener:
-        """Stands in for the Postgres LISTEN connection."""
-
-        connected = False
-
-        def __init__(self, *_args, **_kwargs) -> None:
-            """Accept and ignore the DSN and Cloud SQL instance."""
-
-        async def start(self) -> None:
-            """Nothing to start."""
-
-        async def close(self) -> None:
-            """Nothing to close."""
-
-    async def dispose_engine() -> None:
-        """No engine was opened."""
-
-    monkeypatch.setenv("GE_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setattr(main_module, "TaskShareAuthorizationListener", Listener)
-    monkeypatch.setattr(main_module, "dispose_engine", dispose_engine)
-    monkeypatch.setattr(main_module, "schedule_live_report", lambda *_a, **_k: [])
-    monkeypatch.setattr(main_module.SiteCountsPublisher, "start", lambda *_: None)
-    get_settings.cache_clear()
-    yield
-    get_settings.cache_clear()
-
-
-def off_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
-    """The capability-off lines the report logged."""
-    return [
-        record.getMessage()
-        for record in caplog.records
-        if record.name == LOGGER and record.levelno == logging.WARNING
-    ]
-
-
-async def start(caplog: pytest.LogCaptureFixture) -> list[str]:
-    """Run the lifespan once and return its capability-off lines."""
-    caplog.set_level(logging.WARNING, logger=LOGGER)
-    async with lifespan(create_app(ApiSettings())):
-        pass
-    return off_lines(caplog)
-
-
-async def test_startup_logs_the_version_picker_off(
-    quiet_lifespan, monkeypatch, caplog
-) -> None:
-    """Harness versions off logs one line naming the switch and the picker."""
-    monkeypatch.setenv("GE_HARNESS_VERSIONS_ENABLED", "false")
-    lines = [line for line in await start(caplog) if "Version picker" in line]
-    assert len(lines) == 1
-    assert "GE_HARNESS_VERSIONS_ENABLED" in lines[0]
-
-    caplog.clear()
-    monkeypatch.setenv("GE_HARNESS_VERSIONS_ENABLED", "true")
-    get_settings.cache_clear()
-    assert [line for line in await start(caplog) if "Version picker" in line] == []
-
-
-async def test_startup_needs_no_vendor_cli_on_path(
-    quiet_lifespan, monkeypatch, caplog, tmp_path: Path
-) -> None:
-    """Plan U9: the API lists no model itself, so an empty PATH is not a gap."""
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    monkeypatch.setenv("PATH", str(bin_dir))
-
-    assert [line for line in await start(caplog) if "cli:" in line] == []
-
-
-async def test_startup_logs_an_unproven_harbor_identity(
-    quiet_lifespan, monkeypatch, caplog
-) -> None:
-    """A Harbor install that cannot prove the pin logs why proofs are refused."""
-    monkeypatch.setattr(capabilities, "installed_harbor_commit", lambda: None)
-    lines = [line for line in await start(caplog) if "harbor-identity" in line]
-    assert len(lines) == 1
-    assert "smoke proofs are not admitted" in lines[0]
-
-    caplog.clear()
-    pinned = harbor_pin().commit
-    monkeypatch.setattr(capabilities, "installed_harbor_commit", lambda: pinned)
-    assert [line for line in await start(caplog) if "harbor-identity" in line] == []
 
 
 def hosted(*lanes: str) -> Settings:
@@ -307,35 +201,3 @@ async def test_the_boot_report_reads_a_stored_list_and_asks_no_provider(
         ("catalog:openai", state, reason)
     ]
     assert asked == []
-
-
-async def test_startup_binds_runner_trust_before_capability_probe(
-    quiet_lifespan, monkeypatch
-) -> None:
-    """Startup probes see the same publication verifier as API requests."""
-    from dataclasses import replace
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock
-
-    build = main_module.build_services
-    runners = []
-
-    def build_with_runners(*args, **kwargs):
-        """Include a lane runner needing publication trust."""
-        services = build(*args, **kwargs)
-        runner = SimpleNamespace(publication_verifier=None, aclose=AsyncMock())
-        runners_by_environment = dict(services.runners)
-        runners_by_environment["gcpbatch"] = runner
-        runners.append(runner)
-        return replace(services, runners=runners_by_environment)
-
-    def report(services, *_args):
-        """Inspect trust before any request dependency has executed."""
-        assert len(runners) == 1
-        assert callable(runners[0].publication_verifier)
-        return []
-
-    monkeypatch.setattr(main_module, "build_services", build_with_runners)
-    monkeypatch.setattr(main_module, "schedule_live_report", report)
-    async with lifespan(create_app(ApiSettings())):
-        pass

@@ -2,7 +2,7 @@
 #
 # `check` runs Python, Vitest and the production web build. Pre-push selects focused
 # PR surfaces; it runs no repository-wide suite and refuses GE_PRE_PUSH_FULL set to anything but 0.
-.PHONY: contracts-policy contracts-okf contracts-terraform contracts-locks contracts-openapi contracts-temp contracts-schema check check-py check-full contracts install-hooks test test-py test-api test-worker test-orchestrator test-cli test-trace-studio-local test-criteria test-adapter-apex test-okf test-okf-live test-web coverage coverage-py coverage-web coverage-zero coverage-map build-web test-docker test-apex test-gcs lint lint-py type-py lint-web fmt services/zero/node_modules
+.PHONY: contracts-policy contracts-okf contracts-terraform contracts-locks contracts-openapi contracts-temp contracts-schema check check-py check-full contracts install-hooks test test-py test-api test-worker test-orchestrator test-cli test-trace-studio-local test-criteria test-adapter-apex test-okf test-okf-live test-web coverage coverage-py coverage-web coverage-zero coverage-map build-web test-docker test-apex lint lint-py type-py lint-web fmt services/zero/node_modules
 
 check: lint test build-web
 
@@ -242,9 +242,6 @@ test-apex:
 	uv run pytest services/api/tests/test_harbor_dataset_sample.py \
 		services/api/tests/test_z_harbor_dataset_apex.py -q -m apex
 
-# The pooled upload path against the real GCS bucket, on a small synthetic
-# envelope. Needs ADC, GE_STORAGE__* pointing at a bucket, and its own
-# database. Never runs in CI: it writes objects that are never deleted.
 # -- GCP Batch lane (ticket 121) ------------------------------------------
 tf-plan:
 	$(TF_RUN) -chdir=infra/gcpbatch plan -input=false
@@ -269,9 +266,6 @@ bake-batch-boot-image:
 	uv run python scripts/bake_batch_boot_image.py --project $(GE_BATCH_PROJECT) \
 	  --zone $(GE_BATCH_ZONE) --subnetwork ge-batch-subnet \
 	  --service-account $(GE_BATCH_RUNNER_SA) $(IMAGES)
-
-test-gcs:
-	uv run pytest services/api/tests/test_z_gcs_pool_acceptance.py -q -m gcs
 
 lint-py:
 	uv run ruff check .
