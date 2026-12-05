@@ -503,9 +503,30 @@ export function styleBlocks(source) {
   return [...source.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)].map(/** Reads one style block's CSS. */ ([, css]) => css).join("\n");
 }
 
-/** Tells whether a header nav link's HTML gives it the button class as a whole class name, in single or double quotes, an Astro expression or a `class:list` array. */
+/** Matches the word `button` as a whole class name, with no letter, digit, `_` or `-` on either side. */
+const BUTTON_NAME = /(?<![\w-])button(?![\w-])/;
+
+/** Finds the `}` that closes the `{` at `at`, skipping quoted text, or the html's length if none does. */
+function expressionEnd(html, at) {
+  let depth = 0;
+  for (let i = at; i < html.length; i++) {
+    if (html[i] === '"' || html[i] === "'") i = Math.max(html.indexOf(html[i], i + 1), i);
+    else if (html[i] === "{") depth++;
+    else if (html[i] === "}" && --depth === 0) return i;
+  }
+  return html.length;
+}
+
+/** Tells whether a header nav link's HTML gives it the button class: a quoted class holding `button` as a whole name, or a class expression that is not only string literals, since the scanner cannot read what it computes. */
 export function buttonClassed(html) {
-  return /\bclass(?::list)?\s*=\s*(?:"[^"]*|'[^']*|\{[^}]*)(?<![^\s"'[{,])button(?![^\s"'\]},])/.test(html);
+  return [...html.matchAll(/\bclass(?::list)?\s*=\s*(?:"([^"]*)"|'([^']*)'|\{)/g)].some(/** Tells whether one class attribute gives the button class. */ (match) => {
+    const quoted = match[1] ?? match[2];
+    if (quoted !== undefined) return BUTTON_NAME.test(quoted);
+    const at = match.index + match[0].length - 1;
+    const expression = html.slice(at + 1, expressionEnd(html, at));
+    const strings = expression.match(/"[^"]*"|'[^']*'/g) ?? [];
+    return !/^[\s,[\]]*$/.test(expression.replace(/"[^"]*"|'[^']*'/g, "")) || strings.some(/** Tells whether one string literal holds the button class. */ (string) => BUTTON_NAME.test(string));
+  });
 }
 
 /** Takes out the `padding-left` and `border-left` declarations of each `.signIn` rule, the divider the Developer sign in link draws, which the scanner reads as a box. */

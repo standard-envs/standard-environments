@@ -364,6 +364,14 @@ test("a button class is a whole class name in single or double quotes", () => {
   assert.equal(buttonClassed('<a class="button-outline" href="/a">A</a>'), false);
 });
 
+/** Checks a class expression that is not only string literals counts as the button class, since the scanner cannot read what it computes. */
+test("a class expression that is not only string literals counts as the button class", () => {
+  assert.equal(buttonClassed(`<a class:list={['x', {button: true}]} href="/a">A</a>`), true);
+  assert.equal(buttonClassed('<a class={classesFor(link)} href="/b">B</a>'), true);
+  assert.equal(buttonClassed('<a class:list={classMap} href="/c">C</a>'), true);
+  assert.equal(buttonClassed('<a class:list={["x", "y"]} href="/d">D</a>'), false);
+});
+
 /** Checks the call to action is found by its destination, so a link labelled Get early access but pointing elsewhere is still checked. */
 test("the call to action is exempt by its /#access destination, not its label", () => {
   const source = '<nav><a class="button" href="/#access">Get early access</a><a class="button" href="/join/">Get early access</a></nav>';
@@ -385,7 +393,9 @@ test("no style gives a header nav link other than the call to action the button'
   const frame = readFileSync(new URL("../src/layouts/Base.astro", import.meta.url), "utf8");
   const body = /<body>([\s\S]*?)<\/body>/.exec(frame)?.[1] ?? "";
   assert.equal(body.split("<slot />").length, 2, "Base.astro needs exactly one <slot /> in its body");
-  const page = `<html><body>${body.replace("<slot />", /** Puts the footer and header where the slot is. */ () => `<footer><header class="header">${headerNavMarkup(source)}</header></footer>`)}</body></html>`;
+  // Each aria-current expression renders as the current page, the worst case, so a rule for the current link reaches every link.
+  const nav = headerNavMarkup(source).replace(/aria-current=\{[^}]*\}/g, 'aria-current="page"');
+  const page = `<html><body>${body.replace("<slot />", /** Puts the footer and header where the slot is. */ () => `<footer><header class="header">${nav}</header></footer>`)}</body></html>`;
   // The stylesheets and the component's own `<style>` block are read as the built page would style them.
   const css = readdirSync(new URL("../src/styles/", import.meta.url)).filter(/** Keeps each stylesheet. */ (file) => file.endsWith(".css")).map(/** Reads one stylesheet. */ (file) => readFileSync(new URL(`../src/styles/${file}`, import.meta.url), "utf8"));
   const styles = dividerless([...css, styleBlocks(source)].join("\n"));

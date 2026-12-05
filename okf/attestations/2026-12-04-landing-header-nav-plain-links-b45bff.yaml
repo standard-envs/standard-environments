@@ -31,3 +31,10 @@
   status: pass
   method: "Reread the header paragraph of the footer-style note against landing/tests/footer-style.mjs (buttonClassed matches button as a whole class name in single or double quotes; headerNavMarkup exempts the one /#access link and fails unless exactly one exists) and landing/tests/footer-style.test.mjs (the fixture is Base.astro's page frame at its slot, inside div.page), and against landing/src/layouts/Base.astro and landing/src/components/Header.astro. The rest of the note was not reread."
   details: "Header paragraph: button is matched as a whole class name in single or double quotes, so not-button and button-outline do not count; the style check's fixture is Base.astro's page frame with the header at its slot inside div.page."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/landing-header-nav-plain-links"
+  at: "2026-12-05T01:55:48.207433Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited header sentences of the footer-style paragraph against landing/tests/footer-style.mjs (buttonClassed, expressionEnd, headerNavLinks) and landing/tests/footer-style.test.mjs (the computed-class test and the header tests, where the fixture renders each aria-current={...} expression as aria-current=\"page\"). The footer and .signIn rules were not reread in this stamp."
+  details: "Header paragraph: a class or class:list value that is not only string literals counts as the button class, so computed class={classesFor(link)} and class:list={classMap} fail the header guard; the style-check fixture renders each aria-current expression as aria-current=\"page\", so .header nav a[aria-current=\"page\"] reaches every link. Earlier wording kept: button matches as a whole class name in single or double quotes, so not-button and button-outline do not count."
