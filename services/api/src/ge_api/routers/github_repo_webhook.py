@@ -16,6 +16,27 @@ router = APIRouter(
     prefix="/repo-sources/github", tags=["repo-sources"], include_in_schema=False
 )
 
+#: 2026-12-05 #3470 review: the relay is public and unauthenticated; bound the body
+#: before HMAC, including a chunked body whose Content-Length is absent or dishonest.
+MAX_WEBHOOK_BYTES = 25 * 1024 * 1024
+
+
+async def _bounded_body(request: Request) -> bytes:
+    """The delivery's bytes, refused at 413 once they pass the public route's bound."""
+    declared = request.headers.get("content-length")
+    if (
+        declared is not None
+        and declared.isdigit()
+        and int(declared) > MAX_WEBHOOK_BYTES
+    ):
+        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "payload too large")
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > MAX_WEBHOOK_BYTES:
+            raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "payload too large")
+    return bytes(body)
+
 
 @router.post("/webhook")
 async def repo_source_webhook(
@@ -26,7 +47,7 @@ async def repo_source_webhook(
     secret_value = secret.get_secret_value() if secret is not None else ""
     if not secret_value:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
-    body = await request.body()
+    body = await _bounded_body(request)
     if not signature_matches(
         secret_value, request.headers.get("x-hub-signature-256", ""), body
     ):

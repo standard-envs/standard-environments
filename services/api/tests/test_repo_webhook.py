@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 
@@ -193,6 +193,28 @@ def test_event_ids_cover_push_repository_and_installation() -> None:
     assert snapshot_event_ids("installation_repositories", changed) == ([7, 8], [])
     assert snapshot_event_ids("installation_repositories", installation) == ([], [])
     assert snapshot_event_ids("issues", {}) == ([], [])
+
+
+@pytest.mark.anyio
+async def test_a_body_over_the_webhook_limit_is_refused_while_streaming(
+    monkeypatch,
+) -> None:
+    """The public route bounds a chunked body even without a truthful Content-Length."""
+    monkeypatch.setattr(github_repo_webhook, "MAX_WEBHOOK_BYTES", 4)
+
+    class Request:
+        """A request whose declared length lies and whose stream is too long."""
+
+        headers = {"content-length": "1"}
+
+        async def stream(self):  # noqa: ANN202
+            """More bytes than the configured bound."""
+            yield b"12345"
+
+    with pytest.raises(HTTPException) as refused:
+        await github_repo_webhook._bounded_body(Request())  # noqa: SLF001
+
+    assert refused.value.status_code == 413
 
 
 @pytest.mark.anyio
