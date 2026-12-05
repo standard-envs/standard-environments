@@ -564,9 +564,8 @@ def test_a_cursor_on_files_reads_the_number_its_base64_starts_with_as_cli_cli_12
 def test_text_that_is_no_base64_errs_on_each_field_of_a_page_by_place_but_its_count(
     tmp_path: Path, connection: str, cut: str, picks: str, data: Any, where: list[str]
 ) -> None:
-    """`after: "not a cursor"` on cli/cli#12000's `files`, `participants` and `labels` (2026-12-05) answered the count
-    and gave `Invalid input`, with no `type`, on each other field asked; null then spreads up as the schema says.
-    The log names it `INVALID`, as it names a validation error GitHub gives no code."""
+    """cli/cli#12000 (2026-12-05), sent `after: "not a cursor"` on `files`, `participants` or `labels`, kept the count
+    but gave `Invalid input` (no `type`, so logged `INVALID`) on each other field; null spreads up per the schema."""
     fake, log = _fast_rest(tmp_path, git=_ThreeFiles())
     fake.open_pull(REPO, 1, head=HEAD, title="Capture", author="davidbzyk")
     asked = f'{connection}(first: 1, {cut}: "not a cursor") {{ {picks} }}'
