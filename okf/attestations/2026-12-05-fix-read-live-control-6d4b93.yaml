@@ -17,3 +17,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched both notes for read_live_control, live_control, and corrupt; no mention. Not otherwise re-read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agent9"
+  at: "2026-12-05T12:13:45.093030Z"
+  kind: reread
+  status: pass
+  method: "Re-read stored trial reader and reward-details sections (lines 570-585, 670-685) against trial_artifacts.py read_live_control and _stored_reward_details; rest of note not re-read."
+  details: "Fixes _stored_reward_details so unsafe or >1,000 stored steps/ raise ValueError inside try/except and return None matching the disk reader."

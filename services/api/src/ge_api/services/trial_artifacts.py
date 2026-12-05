@@ -4210,16 +4210,16 @@ def _stored_reward_details(
 
     steps_dir = f"{trial}/steps/"
     names: set[str] = set()
-    for path, entry in tree.entries.items():
-        if not path.startswith(steps_dir):
-            continue
-        name, _, rest = path[len(steps_dir) :].partition("/")
-        if not rest and not entry.directory:
-            raise ValueError("unsafe or oversized step directory")
-        names.add(name)
-        if len(names) > 1_000:
-            raise ValueError("unsafe or oversized step directory")
     try:
+        for path, entry in tree.entries.items():
+            if not path.startswith(steps_dir):
+                continue
+            name, _, rest = path[len(steps_dir) :].partition("/")
+            if not rest and not entry.directory:
+                raise ValueError("unsafe or oversized step directory")
+            names.add(name)
+            if len(names) > 1_000:
+                raise ValueError("unsafe or oversized step directory")
         read_detail(trial, None, optional=True)
         for name in sorted(names):
             read_detail(f"{steps_dir}{name}", name, optional=False)
