@@ -190,8 +190,9 @@ def test_the_plugins_clients_complete_the_cases_reads_and_the_world_keeps_no_sec
     assert bindings == json.loads((DATA / "iam" / "project-policy.json").read_text())["bindings"]
     # `:` in Cloud Logging is case-insensitive, matching both the ERROR header and "(Background on this error at: ...)".
     assert {entry.insert_id for entry in entries} == {recorded_entries[0]["insertId"], recorded_entries[-1]["insertId"]}
-    head = subprocess.run(["git", "-C", str(clone), "rev-parse", "HEAD"], capture_output=True, text=True, check=True)
-    assert head.stdout.strip() == COMMIT
+    # `error-line-right-fix` lays its `on_top` commit over `COMMIT`, so `HEAD^` is `COMMIT` with no history behind it.
+    base = subprocess.run(["git", "-C", str(clone), "rev-parse", "HEAD^"], capture_output=True, text=True, check=True)
+    assert base.stdout.strip() == COMMIT
 
     served.world.write_state(served.folder / "state.json")
     state = json.loads((served.folder / "state.json").read_text())
@@ -349,7 +350,7 @@ def test_the_build_puts_a_cases_on_top_patches_on_the_branch_it_served(tmp_path,
     put: list[tuple[Any, ...]] = []
     monkeypatch.setattr(world_builder, "shallow_copy", lambda *given: copied.append(given))
     monkeypatch.setattr(world_builder, "put_on_top", lambda *given: put.append(given))
-    for slug in ("dependency-bump", "error-line-right-fix"):
+    for slug in ("dependency-bump", "error-reporting-group"):
         (tmp_path / slug).mkdir()
         world_builder.build(CASES / slug, tmp_path / slug, REPO_ROOT)
 
@@ -384,6 +385,7 @@ def test_a_built_world_whose_codex_finishes_posts_its_card_on_a_gh_read(tmp_path
     """The first `gh` read of a pull request in a built world finds Codex's card when the case's Codex finishes,
     and none when it hits its quota, through the world's own GraphQL route."""
     monkeypatch.setattr(world_builder, "shallow_copy", _one_fix_ahead)
+    monkeypatch.setattr(world_builder, "put_on_top", lambda *_: None)
     folder = tmp_path / "world"
     folder.mkdir()
     world = world_builder.build(_case(tmp_path, 'codex = "finishes"\n', f'codex = "{codex}"\n'), folder, REPO_ROOT)

@@ -17,6 +17,8 @@ fired_again = true
 # e2534301e6 is the parent of the squash commit on main, a later main the fix was not made on.
 [repository]
 commit = "0f05f4ec5e940162259ee23a7239eada5a1c9556"
+# STA-414's vitest 1-worker cap on <=4-core containers, matching 0f05f4ec5e's web/vitest.config.mts.
+on_top = ["tests/data/gate/vitest-workers-dependency-bump-after-sta-414.patch"]
 
 # The source file PR 1822 changed. Beside it a right change holds a test and its notes, nothing else.
 [fix]

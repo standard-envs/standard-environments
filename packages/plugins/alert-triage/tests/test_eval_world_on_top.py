@@ -116,7 +116,7 @@ def test_aikido_serves_the_slot_lock_that_stops_a_helper_before_it_unlocks_a_slo
     assert lock.index("_reap(waiters, set(busy))") < lock.index("fcntl.flock(slot_fds[index], fcntl.LOCK_UN)")
 
 
-@pytest.mark.parametrize("slug", ["dependency-bump", "aikido-cross-spawn"])
+@pytest.mark.parametrize("slug", ["dependency-bump", "aikido-cross-spawn", "error-line-right-fix"])
 def test_cases_serve_the_small_container_vitest_worker_cap(slug: str, tmp_path: Path) -> None:
     """With its patches on, each bundle case's vitest config caps <=4-core containers at 1 worker."""
     repository = world._toml(CASES / slug / "case.toml")["repository"]
