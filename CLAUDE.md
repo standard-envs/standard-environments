@@ -17,6 +17,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 11. Failure-only backoff, lease and activity keepalives, one-shot deadlines and expiry, batching after an event, and resource sampling needed for safety are waits rather than polling when they do not repeatedly read unchanged application state; Zero sets no authorization timer of its own, leaving zero-cache's built-in 300 s token check, and no timer retries an Analyze-board rebuild, which only the marking write asks for, its process retries on failure, and each process's start pass recovers (`okf/architectures/live-events.md`).
 12. Never add a cap (a limit on size, count, length or rate) unless a measured or actually experienced incident needs it, named with its date beside the constant; a cap with no such record is removed, never built around.
 13. No API or worker process holds application data in memory across requests: it reads the stored row that owns the data, and a change reaches it as an event, because a value held in memory is as wrong as a REST read where an event exists.
+14. Add no new gate, check, refusal or fail-closed step to a build, push, deploy, merge or run unless the principal asked for it, and answer a review finding that asks for one with this rule instead of building it (2026-12-05: a deploy-time image digest check was built from a review finding).
 
 ## UI
 
