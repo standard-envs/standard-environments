@@ -1,6 +1,7 @@
 """Pre-push plans exclude unrelated checks while retaining affected owners."""
 
 import ast
+import fnmatch
 import json
 import os
 import re
@@ -104,6 +105,42 @@ def _tracked(monkeypatch: pytest.MonkeyPatch, paths: list[str]) -> None:
         raise RuntimeError(f"the fixture answers no such Git read: {command}")
 
     monkeypatch.setattr(gate, "_git_output", read)
+
+
+def _name_search(monkeypatch: pytest.MonkeyPatch, files: dict[str, str]) -> None:
+    """Answer the deletion's whole-word search from the needles and pathspecs it sends,
+    so a dropped `-w` or exclusion changes the result, as Git's would."""
+    run = subprocess.run
+
+    def search(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        """Find whole-word needles in *files* outside the excluded pathspecs."""
+        if "grep" not in argv:
+            return run(argv, **kwargs)
+        assert "-w" in argv, argv
+        assert "-F" in argv, argv
+        needles = [
+            argv[index + 1] for index, arg in enumerate(argv[:-1]) if arg == "-e"
+        ]
+        excluded = [
+            arg[len(":(exclude)") :] for arg in argv if arg.startswith(":(exclude)")
+        ]
+        hits = [
+            name
+            for name, text in files.items()
+            if not any(
+                name.startswith(rule) or fnmatch.fnmatch(name, rule)
+                for rule in excluded
+            )
+            and any(re.search(rf"\b{re.escape(needle)}\b", text) for needle in needles)
+        ]
+        return subprocess.CompletedProcess(
+            argv,
+            0 if hits else 1,
+            b"".join(os.fsencode(f"{hit}\n") for hit in hits),
+            b"",
+        )
+
+    monkeypatch.setattr(gate.subprocess, "run", search)
 
 
 def _no_pick(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -461,21 +498,13 @@ def test_committed_deletion_keeps_its_surviving_import_reader(
 
 
 def _rename_manifest(
-    repo: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    *,
-    operation: str = "rename",
-    linked: bool = True,
-    changed: bool = False,
-    renamed_test: bool = False,
-    destination: str = "services/api/src/ge_api/current_ü.py",
-    stale_import: bool = False,
-    kept: dict[str, str] | None = None,
+    repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[Path, str, str, str]:
     """Collect a real source change as the pushed manifest records it."""
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     old = "services/api/src/ge_api/legacy_ü.py"
     reader = "services/api/tests/test_constants.py"
+    destination = "services/api/src/ge_api/current_ü.py"
     content = "".join(f"VALUE_{index} = {index}\n" for index in range(20))
     test_body = (
         '\n\ndef test_value():\n    """Read a constant."""\n'
@@ -487,8 +516,6 @@ def _rename_manifest(
             old: content,
             "services/api/src/ge_api/__init__.py": "",
             reader: "from ge_api.legacy_ü import VALUE_1\n" + test_body,
-            # Files the push leaves as they are.
-            **(kept or {}),
         },
     )
     subprocess.run(
@@ -496,43 +523,18 @@ def _rename_manifest(
         check=True,
     )
     (repo / destination).parent.mkdir(parents=True, exist_ok=True)
-    if operation != "delete":
-        (repo / destination).write_text(content + ("EXTRA = 1\n" if changed else ""))
-    if operation != "copy":
-        (repo / old).unlink()
-    if renamed_test:
-        (repo / reader).unlink()
-        reader = "services/api/tests/test_renamed_ü\tline\n.py"
-    files = {reader: "def test_unrelated(): pass\n"}
-    if linked:
-        module = (
-            "scripts.current_ü"
-            if destination.startswith("scripts/")
-            else "ge_api.current_ü"
-        )
-        files[reader] = f"from {module} import VALUE_1\n" + test_body
-    stale = "services/api/tests/test_stale.py"
-    if stale_import:
-        files[stale] = "from ge_api.legacy_ü import VALUE_1\n"
-    head = _commit(repo, files)
+    (repo / destination).write_text(content)
+    (repo / old).unlink()
+    head = _commit(
+        repo,
+        {reader: "from ge_api.current_ü import VALUE_1\n" + test_body},
+    )
     monkeypatch.chdir(repo)
     updates = repo / ".git/updates"
     updates.write_text(f"refs/heads/topic {head} refs/heads/topic {base}\n")
     manifest = repo / ".git/paths.json"
     assert gate.collect_paths("origin", updates, manifest) == 0
     return manifest, old, destination, reader
-
-
-def _capture_rename_gate(
-    monkeypatch: pytest.MonkeyPatch,
-) -> list[tuple[list[str], dict]]:
-    """Capture selected execution while retaining real Git and admission behavior."""
-    selected: list[tuple[list[str], dict]] = []
-    monkeypatch.setattr(gate, "production_gate", lambda paths: ("", ""))
-    monkeypatch.setattr(
-        gate, "execute", lambda paths, **kwargs: selected.append((paths, kwargs))
-    )
-    return selected
 
 
 @pytest.mark.parametrize("changed,renamed_test", [(False, False), (True, True)])
@@ -647,18 +649,16 @@ def test_a_module_deleted_with_its_readers_is_admitted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Nothing imports or names the gone module but a note, so the push goes on."""
-    manifest, old, _new, _reader = _rename_manifest(
-        tmp_path,
-        monkeypatch,
-        operation="delete",
-        linked=False,
-        kept={
-            "docs/history.md": "`ge_api.legacy_ü` wrote the floors.\n",
-            "infra/sibling.sh": "python -m ge_api.legacy_ü_two\n",
-            "okf/attestations/old.yaml": 'details: "Read legacy_ü.py."\n',
-        },
-    )
-    selected = _capture_rename_gate(monkeypatch)
+    old = "services/api/src/ge_api/legacy_ü.py"
+    kept = {
+        "docs/history.md": "`ge_api.legacy_ü` wrote the floors.\n",
+        "infra/sibling.sh": "python -m ge_api.legacy_ü_two\n",
+        "okf/attestations/old.yaml": 'details: "Read legacy_ü.py."\n',
+    }
+    _fixture(monkeypatch, tmp_path, kept)
+    _name_search(monkeypatch, kept)
+    manifest = _manifest(tmp_path, [old], [["D", old]])
+    selected = _gate_tree(monkeypatch, tmp_path)
     paths, groups = gate.read_manifest(manifest)
     gate.execute_groups(paths, groups, gate=True)
     assert [chosen for chosen, _kwargs in selected] == [paths]
@@ -672,19 +672,19 @@ def test_a_deleted_module_stays_refused_when_the_name_search_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A name search that errors proves nothing, so the deletion is still refused."""
-    manifest, old, _new, _reader = _rename_manifest(
-        tmp_path, monkeypatch, operation="delete", linked=False
-    )
-    selected = _capture_rename_gate(monkeypatch)
+    old = "services/api/src/ge_api/legacy_ü.py"
+    _fixture(monkeypatch, tmp_path, {})
     run = subprocess.run
 
-    def failing_grep(argv: list[str], **kwargs: Any) -> object:
+    def failing_grep(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
         """Fail `git grep` as a broken repository would; run every other command."""
         if "grep" in argv:
             return subprocess.CompletedProcess(argv, 128, b"", b"fatal: bad index")
         return run(argv, **kwargs)
 
     monkeypatch.setattr(gate.subprocess, "run", failing_grep)
+    manifest = _manifest(tmp_path, [old], [["D", old]])
+    selected = _gate_tree(monkeypatch, tmp_path)
     paths, groups = gate.read_manifest(manifest)
     with pytest.raises(ValueError, match="unmapped code") as failure:
         gate.execute_groups(paths, groups, gate=True)
@@ -772,10 +772,28 @@ def test_rename_keeps_a_surviving_old_import_reader(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The stale import remains selected so its missing-module failure is observable."""
-    manifest, _old, _new, reader = _rename_manifest(
-        tmp_path, monkeypatch, stale_import=True
+    old = "services/api/src/ge_api/legacy_ü.py"
+    new = "services/api/src/ge_api/current_ü.py"
+    reader = "services/api/tests/test_constants.py"
+    stale = "services/api/tests/test_stale.py"
+    content = "".join(f"VALUE_{index} = {index}\n" for index in range(20))
+    test_body = (
+        '\n\ndef test_value():\n    """Read a constant."""\n'
+        + "    assert VALUE_1 == 1\n" * 20
     )
-    selected = _capture_rename_gate(monkeypatch)
+    files = {
+        new: content,
+        "services/api/src/ge_api/__init__.py": "",
+        reader: "from ge_api.current_ü import VALUE_1\n" + test_body,
+        stale: "from ge_api.legacy_ü import VALUE_1\n",
+    }
+    _fixture(monkeypatch, tmp_path, files, before={old: content})
+    manifest = _manifest(
+        tmp_path,
+        [old, new, reader, stale],
+        [["R100", old, new], ["M", reader], ["A", stale]],
+    )
+    selected = _gate_tree(monkeypatch, tmp_path)
     paths, groups = gate.read_manifest(manifest)
     gate.execute_groups(paths, groups, gate=True)
     assert selected[0][1]["python_roots"] == [
@@ -2687,11 +2705,24 @@ def test_a_plugin_suite_with_no_runnable_tests_selects_nothing(
     assert unknown == []
 
 
-def test_an_unnamed_plugin_asset_runs_its_suite_and_stays_mapped() -> None:
+def test_an_unnamed_plugin_asset_runs_its_suite_and_stays_mapped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """An asset no test names yet still belongs to its plugin, so it runs that suite
     and is not reported unmapped, which fails the plan over to every suite."""
     # Joined here: naming the path in this file would alone admit it on main.
     asset = "/".join(("packages", "plugins", "alert-triage", "schemas", "new.json"))
+    _fixture(
+        monkeypatch,
+        tmp_path,
+        {
+            asset: "{}\n",
+            "packages/plugins/alert-triage/tests/test_intake.py": (
+                "def test_x(): pass\n"
+            ),
+        },
+    )
+    _no_pick(monkeypatch)
     roots, _, unknown = gate.touched_surfaces([asset])
 
     assert "packages/plugins/alert-triage/tests" in roots
