@@ -98,7 +98,9 @@ non-operators (`contributor`, `lab`) and refuses `admin`/`dev` with 404.
 File lists are held to the existing bundle entry, path, tree, and decompressed
 size caps with no new caps, and relative paths are validated by
 `ge_core.trace_layout` against the copied plugin fixture
-(`packages/ge-core/tests/fixtures/trace-group-layout.json`). Multi-file Codex
+(`packages/ge-core/tests/fixtures/trace-group-layout.json`). A Harbor trial's
+`<trial>/agent/trajectory.json` uploads as the group's `<trial>/trajectory.json`
+lead, named for the trial directory above `agent/`. Multi-file Codex
 uploads also verify at finalize that every child rollout's `parent_thread_id`
 chains to one lead rollout.
 

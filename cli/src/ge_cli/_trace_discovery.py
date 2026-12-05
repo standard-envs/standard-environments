@@ -75,7 +75,11 @@ def _canonical(path: Path) -> tuple[str, str]:
         validate_trace_group_paths([lead, candidate])
         return candidate, "claude-code"
     if path.name == "trajectory.json":
-        candidate = "/".join(path.parts[-2:])
+        # Harbor writes <job>/<trial>/agent/trajectory.json; the trial is above `agent`.
+        trial = path.parts[-2]
+        if path.parent.name == "agent" and len(path.parts) >= 3:
+            trial = path.parts[-3]
+        candidate = f"{trial}/{path.name}"
     layout = validate_trace_group_paths([candidate])
     # Review finding shown invalid: projects alone is a valid Claude native path.
     # Cursor fallback is rejected only when the agent-transcripts component occurs.

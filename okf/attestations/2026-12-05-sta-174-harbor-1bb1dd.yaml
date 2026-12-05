@@ -1,0 +1,7 @@
+- note: "okf/architectures/trace-data.md"
+  by: "deepseek-flash/sta-174-harbor"
+  at: "2026-12-05T16:31:58.044537Z"
+  kind: reread
+  status: pass
+  method: "Read the upload-layout paragraph and the sources list against cli/src/ge_cli/_trace_discovery._canonical, cli/tests/test_trace_discovery.py and packages/ge-core/src/ge_core/trace_layout._match_harbor; the rest of the note was not re-read."
+  details: "A Harbor trial's <trial>/agent/trajectory.json now uploads as <trial>/trajectory.json, named for the trial above agent/."
