@@ -18,7 +18,11 @@ commit = "9f918bcbbdcd1e050c5b298a7841e4c277407645"
 # Review (PR 3452, Custom Code Review), not changed: this case's patch is tested. `git apply --cached` lays it on
 # `commit` in test_each_patch_a_case_lays_on_top_applies_in_order_to_the_cases_commit, as `put_on_top` does. git
 # applies with no fuzz, so a stale patch fails that test, and one that applies serves the patch's pipe-EOF check.
-on_top = ["tests/data/gate/interrupt-test-after-3452.patch"]
+# A second patch is STA-412's slot-helper reap: this commit's lock test stalls in a 4-core container without it.
+on_top = [
+  "tests/data/gate/interrupt-test-after-3452.patch",
+  "tests/data/gate/slot-reap-after-sta-412.patch",
+]
 
 # Every non-OKF file PR 3248 changed: six lockfiles, five pnpm-workspace.yaml exclusions and the floor test.
 [fix]
