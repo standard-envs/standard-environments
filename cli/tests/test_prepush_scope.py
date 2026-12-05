@@ -545,24 +545,25 @@ def test_rename_manifest_executes_only_the_updated_reader(
     """A pushed rename runs the reader it updated, in the tree its own sha names."""
     old = "services/api/src/ge_api/legacy_ü.py"
     new = "services/api/src/ge_api/current_ü.py"
-    reader = (
-        "services/api/tests/test_renamed.py"
-        if renamed_test
-        else "services/api/tests/test_constants.py"
-    )
+    named = "services/api/tests/test_constants.py"
+    renamed = "services/api/tests/test_renamed.py"
+    reader = renamed if renamed_test else named
     body = (
         "from ge_api.current_ü import VALUE_1\n\n\ndef test_value():\n"
         f"    assert VALUE_1 == {2 if changed else 1}\n"
     )
     files = {new: f"VALUE_1 = {2 if changed else 1}\n", reader: body}
-    _fixture(monkeypatch, tmp_path, files, before={old: "VALUE_1 = 1\n"}, run_in=False)
+    before = {old: "VALUE_1 = 1\n"}
+    if renamed_test:
+        before[named] = "def test_unrelated(): pass\n"
+    _fixture(monkeypatch, tmp_path, files, before=before, run_in=False)
     status = "R087" if changed else "R100"
-    manifest = _manifest(
-        tmp_path,
-        [old, new, reader],
-        [[status, old, new], ["M", reader]],
-        sha="c" * 40,
-    )
+    changes = [[status, old, new]]
+    paths = [old, new]
+    if renamed_test:
+        changes.append(["R087", named, renamed])
+        paths += [named, renamed]
+    manifest = _manifest(tmp_path, paths, changes, sha="c" * 40)
     selected = _gate_tree(monkeypatch, tmp_path)
     asked: list[str] = []
 
@@ -1801,12 +1802,15 @@ def test_selected_python_tests_run_through_the_bounded_runner(
 ) -> None:
     """The selection runs on the gate's one lane within 1.5 GB, never `-n auto`, with
     the hook's own runner and slot so an older pushed tree gets the same bounds."""
-    commands: list[list[str]] = []
-    monkeypatch.setattr(gate, "run", commands.append)
-    # The parser install is a real download, and this case names the runner command.
-    monkeypatch.setattr(gate, "install_polling_parser", lambda _targets: None)
+    calls: list[tuple[str, list[str]]] = []
+    monkeypatch.setattr(
+        gate,
+        "install_polling_parser",
+        lambda targets: calls.append(("install", targets)),
+    )
+    monkeypatch.setattr(gate, "run", lambda command: calls.append(("run", command)))
     gate.execute([], python_roots=["services/worker/tests"])
-    (command,) = commands
+    (command,) = [value for kind, value in calls if kind == "run"]
     tooling = Path(gate.__file__).resolve().parent
     assert command == [
         *(
@@ -1820,6 +1824,7 @@ def test_selected_python_tests_run_through_the_bounded_runner(
         "services/worker/tests",
     ]
     assert "-n" not in command
+    assert calls[0] == ("install", ["services/worker/tests"])
 
 
 VITEST = ["pnpm", "--dir", "web", "exec", "vitest", "run"]
@@ -2991,9 +2996,23 @@ def test_a_web_file_motion_imports_also_runs_the_motion_package(
     """Changing a web component Motion renders runs Motion's type check."""
     changed = ["web/src/components/campaign-board/campaign-setup.tsx"]
     (tmp_path / "motion").mkdir()
-    monkeypatch.setattr(gate, "compile_graph", lambda *_args: frozenset(changed))
+    seen: list[tuple[str, str, tuple[str, ...]]] = []
+
+    def graph(root: str, tsconfig: str, install: tuple[str, ...]) -> frozenset[str]:
+        """Answer a graph that holds the changed file beside another web file."""
+        seen.append((root, tsconfig, install))
+        return frozenset({*changed, "web/src/other.ts"})
+
+    monkeypatch.setattr(gate, "compile_graph", graph)
     monkeypatch.chdir(tmp_path)
     assert gate.node_packages(changed) == ["motion/"]
+    assert seen == [
+        (
+            str(tmp_path.resolve()),
+            gate.NODE_PACKAGE_GRAPHS["motion/"][0],
+            gate.NODE_PACKAGE_GRAPHS["motion/"][1],
+        )
+    ]
 
 
 def test_a_web_page_motion_does_not_compile_leaves_motion_out(
@@ -3002,7 +3021,9 @@ def test_a_web_page_motion_does_not_compile_leaves_motion_out(
     """A web file outside motion's compile graph runs no Motion check."""
     changed = ["web/src/app/page.tsx"]
     (tmp_path / "motion").mkdir()
-    monkeypatch.setattr(gate, "compile_graph", lambda *_args: frozenset())
+    monkeypatch.setattr(
+        gate, "compile_graph", lambda *_args: frozenset({"motion/src/other.ts"})
+    )
     monkeypatch.chdir(tmp_path)
     assert gate.node_packages(changed) == []
 

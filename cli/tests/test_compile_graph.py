@@ -27,6 +27,9 @@ def test_motions_graph_holds_every_web_file_its_sources_import() -> None:
     }
     graph = REAL_COMPILE_GRAPH(str(ROOT), *gate.NODE_PACKAGE_GRAPHS["motion/"])
     assert files and graph is not None and files <= graph
+    # #2518: a web file Motion compiles only through another web file's import still
+    # selects its check, so a graph that stops listing it must fail here.
+    assert "web/src/data/client.ts" in graph
 
 
 def test_no_package_motion_compiles_links_a_local_folder() -> None:
