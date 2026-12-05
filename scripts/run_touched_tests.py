@@ -1904,6 +1904,9 @@ def run_bounded_suite(targets: list[str]) -> None:
     global _clone_yielded
     # The hook's own runner and lock, so an older pushed tree gets the same bounds.
     clone_args, clone_fds = clone_handoff()
+    # The runner releases the lock itself, so no retake before it; a lock owed from an
+    # earlier group stays owed.
+    owed, _clone_yielded = _clone_yielded, False
     run(
         [
             *(
@@ -1919,7 +1922,7 @@ def run_bounded_suite(targets: list[str]) -> None:
         ],
         **({"pass_fds": clone_fds} if clone_fds else {}),
     )
-    _clone_yielded = bool(clone_fds)
+    _clone_yielded = owed or bool(clone_fds)
 
 
 def execute(

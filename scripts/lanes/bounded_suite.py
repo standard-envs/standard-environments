@@ -823,7 +823,7 @@ def run(
 
 def main() -> int:
     """`BUDGET [--suite-lock [--clone-lock PATH]] TARGET... [-- PYTEST_ARGS...]`:
-    run bounded chunks on lane slots. Pytest lets the clone lock go until it ends."""
+    run bounded chunks on lane slots; pytest leaves the clone lock released."""
     argv = sys.argv[1:]
     if not argv or argv[0] not in BUDGETS:
         print(

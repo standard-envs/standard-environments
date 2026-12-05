@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -137,6 +138,54 @@ def test_a_command_never_takes_back_a_clone_the_gate_still_holds(
         gate, "retake_clone", lambda: pytest.fail("retook a clone it still held")
     )
     gate.run(PASS)
+
+
+def test_retaking_a_clone_whose_lock_file_was_replaced_refuses(clone: Path) -> None:
+    """A lock file replaced while pytest ran stops the gate with "push again"."""
+    _release(clone)
+    clone.unlink()
+    clone.touch()
+    with pytest.raises(RuntimeError, match="changed hands"):
+        suite_lock.retake_clone()
+
+
+def _runner_exits_zero(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stand in for the bounded runner child: it starts and exits 0."""
+    monkeypatch.setattr(
+        gate.subprocess,
+        "Popen",
+        lambda command, **_options: SimpleNamespace(
+            pid=0, returncode=0, wait=lambda: 0
+        ),
+    )
+
+
+def test_the_runner_command_does_not_take_back_a_clone_it_releases(
+    monkeypatch: pytest.MonkeyPatch, clone: Path
+) -> None:
+    """A pytest-only group hands the runner a clone it would release at once."""
+    _release(clone)
+    monkeypatch.setattr(gate, "_clone_yielded", True)
+    monkeypatch.setattr(
+        gate, "retake_clone", lambda: pytest.fail("retook a clone the runner releases")
+    )
+    _runner_exits_zero(monkeypatch)
+    gate.run_bounded_suite(["cli/tests/test_x.py"])
+    assert gate._clone_yielded is True
+    assert _clone_is_free(clone)
+
+
+def test_a_clone_owed_back_stays_owed_through_a_runner_that_got_no_handoff(
+    monkeypatch: pytest.MonkeyPatch, clone: Path
+) -> None:
+    """A lock file replaced between groups is still refused at the next command."""
+    _release(clone)
+    clone.unlink()
+    clone.touch()
+    monkeypatch.setattr(gate, "_clone_yielded", True)
+    _runner_exits_zero(monkeypatch)
+    gate.run_bounded_suite(["cli/tests/test_x.py"])
+    assert gate._clone_yielded is True
 
 
 @pytest.mark.parametrize("handed_over", [True, False])

@@ -577,18 +577,22 @@ def _same_file(fd: int, path: str) -> bool:
     return (held.st_dev, held.st_ino) == (named.st_dev, named.st_ino)
 
 
-def inherited_clone_fds(path: str) -> tuple[int, int] | None:
-    """The queue and lock descriptors `clone_gate` left open for *path*; `None` if they
-    are missing or open other files, so the gate keeps the clone throughout."""
+def _exported_clone_fds() -> tuple[int, int] | None:
+    """The queue and lock descriptor numbers `clone_gate` exported, if it did."""
     try:
         queue, lock = (int(n) for n in os.environ[CLONE_FDS_ENV].split(","))
     except (KeyError, ValueError):
         return None
-    return (
-        (queue, lock)
-        if _same_file(queue, path + ".queue") and _same_file(lock, path)
-        else None
-    )
+    return queue, lock
+
+
+def inherited_clone_fds(path: str) -> tuple[int, int] | None:
+    """The queue and lock descriptors `clone_gate` left open for *path*; `None` if they
+    are missing or open other files, so the gate keeps the clone throughout."""
+    fds = _exported_clone_fds()
+    if fds and _same_file(fds[0], path + ".queue") and _same_file(fds[1], path):
+        return fds
+    return None
 
 
 def clone_handoff() -> tuple[list[str], tuple[int, ...]]:
@@ -644,10 +648,11 @@ class CloneLease:
 
 
 def retake_clone() -> None:
-    """Take back the clone lock the bounded runner released, on the descriptors
-    `clone_gate` left this process; do nothing when it left none."""
+    """Take back the clone lock the runner released on the descriptors `clone_gate`
+    exported, refusing as `acquire` does; do nothing when it exported none."""
     path = os.environ.get(CLONE_LOCK_ENV)
-    if path and (lease := CloneLease.inherited(path)):
+    if path and (fds := _exported_clone_fds()):
+        lease = CloneLease(path, fds)
         try:
             lease.acquire()
         finally:
