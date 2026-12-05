@@ -1,0 +1,7 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/lane4"
+  at: "2026-12-05T20:15:28.809409Z"
+  kind: reread
+  status: pass
+  method: "Read TM-26 against LocalHarborRunner._credential_channels, gcp_batch/runner._build_spec, worker judge gateway route handling, and two-vm-gcp-batch.md role credential delivery. Read-only STA-143-route counts for the linked RandomBench benchmark: 251 groups, 12,036 jobs, zero submitted or started since Dec 1. Latest five groups: 57 successful pre-cutoff Batch jobs, zero recorded job or own-key judge gateway routes, 57 distinct submitter-owned saved judge API-key bindings, 54 paired agent/grader provider phases. No key values, writes, or live authorization probes; other note sections not re-read."
+  details: "STA-144: scope clarification distinguishes platform-gateway phase keys from direct own-key Batch phase credentials. STA-101 production attestation remains inconclusive; compatibility shield and risk rating unchanged."
