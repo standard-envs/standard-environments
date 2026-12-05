@@ -1521,7 +1521,9 @@ def test_build_images_publishes_an_immutable_egress_sidecar() -> None:
     steps = build["jobs"]["build"]["steps"]
     names = [step.get("name") for step in steps]
     (step,) = [
-        step for step in steps if step.get("name") == "Build and push the egress sidecar"
+        step
+        for step in steps
+        if step.get("name") == "Build and push the egress sidecar"
     ]
     assert names.index("Build and push the egress sidecar") > names.index(
         "Build and push the release images for this commit"
