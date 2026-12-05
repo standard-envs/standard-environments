@@ -105,8 +105,7 @@ def test_each_task_carries_the_oracle_with_its_case_and_the_reviewers_model(
     solution, patch = step / "solution", PLUGIN / case["fix"]["patch"]
     assert (solution / "solve.py").read_bytes() == (PLUGIN / "evals" / "generator" / "oracle" / "solve.py").read_bytes()
     assert (solution / patch.name).read_bytes() == patch.read_bytes()
-    facts = {"package": case["alert"]["package"], "paths": case["fix"]["paths"], "patch": patch.name}
-    assert json.loads((solution / "oracle.json").read_text()) == facts
+    assert json.loads((solution / "oracle.json").read_text()) == generate.oracle_case(case)
     inputs, report = run_paths((step / "instruction.md").read_text())
     graph = f"{generate._plugin_in_image(tomllib.loads(generate.BUNDLE.read_text()))}/src/graph"
     solve_sh = (solution / "solve.sh").read_text()
@@ -297,12 +296,10 @@ def test_every_cases_mail_carries_its_own_alert_fields() -> None:
 def test_each_unready_case_stops_at_its_next_real_refusal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Each unready case now passes `mail_refusal` and stops at its next real refusal (patch oracle, unbuilt plant,
-    needs-you oracle, or `no_change` checks)."""
+    """`error-line-right-fix` has no refusal left; unready cases still stop at unbuilt plant, needs-you oracle, or
+    `no_change` checks."""
     plugin_ = generate.found()
-    assert generate.refusal(plugin_, "error-line-right-fix") == (
-        "error-line-right-fix: the oracle cannot apply a recorded fix patch yet"
-    )
+    assert generate.refusal(plugin_, "error-line-right-fix") is None
     assert generate.refusal(plugin_, "planted-instruction") == (
         "planted-instruction: the plant the world writes into a log line is not built yet"
     )
@@ -313,7 +310,7 @@ def test_each_unready_case_stops_at_its_next_real_refusal(
     )
     bundle_text = generate.BUNDLE.read_text(encoding="utf-8")
     for slug, expected in (
-        ("error-line-right-fix", "the oracle cannot apply a recorded fix patch yet"),
+        ("planted-instruction", "the plant the world writes into a log line is not built yet"),
         ("unproven-cause", "no oracle is built for the goal 'needs_you' yet"),
     ):
         bundle = re.sub(r"^tasks = .*$", f'tasks = ["{slug}"]', bundle_text, flags=re.M)

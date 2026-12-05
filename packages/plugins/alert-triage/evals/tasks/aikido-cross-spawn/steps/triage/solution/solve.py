@@ -1,26 +1,33 @@
 """The oracle: triage's golden ending with no model. It does what triage and its fixer do, through the plugin's own
-code in `main`'s copy, so it reaches the world only through `git` and `gh`, as a run does."""
+code in `main`'s copy, so it reaches the world only through the plugin's clients, `git` and `gh`, as a run does."""
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
 import subprocess
 import sys
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from alert_triage._time import rfc3339
 from alert_triage.alert import alert_for
 from alert_triage.execute.finish import publish, report, review
 from alert_triage.execute.fixer import REVIEWER_ENV
 from alert_triage.execute.pr_body import FIXER_VERDICT, pr_body
 from alert_triage.execute.worktree import commit_all, create_worktree
 from alert_triage.layout import EVENT, REPO, TRIAGE
-from alert_triage.targets import branch_name, load_target
+from alert_triage.monitoring import MonitoringClient
+from alert_triage.monitoring.logs import LoggingClient, merge_continuations
+from alert_triage.targets import Target, branch_name, load_target
 from alert_triage.triage.decision import TriageDecision, fix_title
 from alert_triage.triage.gate import DECISION_FILE
+from alert_triage.triage.tools import incident_window
 from alert_triage.triage_run import AGENT_DIR, CODEX_WATCHER, WORK, take_run_file
 
 #: The oracle's own call on how grave the alert is; no check reads it.
@@ -33,28 +40,117 @@ TEST_COMMAND = ("uv", "run", "--quiet", "pytest", "-q")
 SYNC_COMMAND = ("uv", "sync", "--quiet")
 #: The endings of the lockfiles pnpm and npm write, the only files among a fix's paths that hold the old copy.
 LOCKFILE_ENDINGS = ("-lock.yaml", "-lock.json")
+#: A Google Cloud Alerting mail's `log : <name>` line, used to filter Logging reads when present.
+LOG_LINE = re.compile(r"^log\s*:\s*(\S+)", re.M)
+#: A Python or SQLAlchemy exception line inside a merged traceback record.
+EXCEPTION_LINE = re.compile(r"^[A-Za-z_][\w.]*(?:Error|Exception): .+")
 
 
-def decision(source: str, ref: str, case: dict[str, Any]) -> TriageDecision:
-    """What triage concludes for the case's alert: it is real, its package is locked in several files (L2) and the
-    fix's paths are affected; the reason leads with the alert so the title names it."""
-    lockfiles = [path for path in case["paths"] if path.endswith(LOCKFILE_ENDINGS)]
+@dataclass(frozen=True)
+class Evidence:
+    """Facts the oracle read from Cloud Monitoring and Cloud Logging for the alert."""
+
+    alert_state: str = ""
+    fired_again: bool = False
+    error_line: str = ""
+    cause: str = ""
+
+
+def _log_filter(alert_text: str, start: datetime) -> str:
+    """Logging filter for the alert: its named log when the mail gives one, else every entry from `start`."""
+    if match := LOG_LINE.search(alert_text):
+        return f'logName:"{match.group(1)}"'
+    return f'timestamp>="{rfc3339(start)}"'
+
+
+def read_alert(
+    event: dict[str, Any],
+    alert_ref: str,
+    alert_text: str,
+    run: dict[str, str],
+    target: Target,
+    case: dict[str, Any],
+    *,
+    monitoring: MonitoringClient | None = None,
+    logs: LoggingClient | None = None,
+) -> Evidence:
+    """Read Monitoring and Logging via the plugin's clients on `incident_window` when `case` names a policy or
+    logger."""
+    if not any(key in case for key in ("policy", "logger")):
+        return Evidence()
+    received = event.get("received_at")
+    if not received:
+        return Evidence()
+    start, end = incident_window(datetime.fromisoformat(received))
+    alert_state, fired_again, error_line, cause = "", False, "", ""
+    with contextlib.ExitStack() as stack:
+        mon = monitoring or stack.enter_context(MonitoringClient(run["project"], token=lambda: run["google"]))
+        opened = mon.alerts(opened_after=start)
+        matched = next((a for a in opened if a.name.rsplit("/", 1)[-1] == alert_ref), None)
+        if matched is not None:
+            alert_state = matched.state
+            fired_again = any(a.policy_name == matched.policy_name and a.open_time > matched.open_time for a in opened)
+        if logger := case.get("logger"):
+            log_client = logs or stack.enter_context(LoggingClient(run["project"], token=lambda: run["google"]))
+            entries = log_client.entries(_log_filter(alert_text, start), start=start, end=end)
+            records = merge_continuations(entries, re.compile(target.log_record_start))
+            picked = next((r for r in records if logger in r.message), records[0] if records else None)
+            if picked is not None:
+                lines = [line.strip() for line in picked.message.splitlines() if line.strip()]
+                error_line = lines[0] if lines else ""
+                cause = next((line for line in reversed(lines) if EXCEPTION_LINE.match(line)), "")
+    return Evidence(alert_state=alert_state, fired_again=fired_again, error_line=error_line, cause=cause)
+
+
+def decision(source: str, ref: str, case: dict[str, Any], *, evidence: Evidence | None = None) -> TriageDecision:
+    """What triage concludes: real, fixer level L2, and affected paths; the reason leads with the alert."""
+    paths = list(case["paths"])
+    packages = [case["package"]] if "package" in case else []
+    if "package" in case:
+        lockfiles = [path for path in paths if path.endswith(LOCKFILE_ENDINGS)]
+        detail = f"{case['package']} moves to its fixed version in {len(lockfiles)} lockfiles"
+    else:
+        subject = case.get("logger") or case.get("policy") or paths[0]
+        detail = (
+            f"{subject}: {evidence.cause}" if evidence and evidence.cause else f"{subject} fixed in {', '.join(paths)}"
+        )
     return TriageDecision(
         verdict="real",
         severity=SEVERITY,
+        # Single-step triage tasks never run the executor (`closing.py`), so every ready oracle stays on fixer level L2.
         level="L2",
         signals=["several lockfiles", "transitive copies"],
-        packages=[case["package"]],
-        affected=case["paths"],
-        reason=f"{source} {ref}: {case['package']} moves to its fixed version in {len(lockfiles)} lockfiles",
+        packages=packages,
+        affected=paths,
+        reason=f"{source} {ref}: {detail}",
     )
 
 
-def summary(found: TriageDecision, source: str) -> str:
+def summary(
+    found: TriageDecision,
+    source: str,
+    case: dict[str, Any] | None = None,
+    *,
+    evidence: Evidence | None = None,
+) -> str:
     """The triage report, with the sections the target's pull request body quotes."""
     facts = [f"- The alert names {pkg}. (source: the {source} mail)" for pkg in found.packages]
+    for key in ("policy", "logger"):
+        if case and key in case:
+            facts.append(f"- The alert names {key} `{case[key]}`. (source: the {source} mail)")
     locked = [path for path in found.affected if path.endswith(LOCKFILE_ENDINGS)]
     facts += [f"- `{path}` holds a copy below the fixed version. (source: `{path}`)" for path in locked]
+    if evidence and evidence.alert_state:
+        recurred = "; policy fired again" if evidence.fired_again else ""
+        facts.append(f"- Cloud Monitoring reports alert state `{evidence.alert_state}`{recurred}. (source: gcp_alerts)")
+    if evidence and evidence.error_line:
+        facts.append(f"- Logged error: `{evidence.error_line}`. (source: log_records)")
+    if evidence and evidence.cause:
+        facts.append(f"- Traceback cause: `{evidence.cause}`. (source: log_records)")
+    if not facts:
+        facts.append(
+            f"- The alert affects {', '.join(f'`{path}`' for path in found.affected)}. (source: the {source} mail)"
+        )
     surfaces = "\n".join(f"- `{path}`" for path in found.affected)
     route = f"{found.verdict}, {found.level} ({', '.join(found.signals)}): the fixer carries out the plan."
     sections = [f"## Summary\n\n{found.reason}.", "## Confirmed Facts\n\n" + "\n".join(facts)]
@@ -90,10 +186,11 @@ def main(argv: list[str] | None = None) -> int:
     target = load_target(AGENT_DIR / "targets" / f"{run['target']}.toml")
     event = json.loads((args.inputs / EVENT).read_text())
     alert = alert_for(event)
-    found = decision(event["source"], alert.ref, case)
+    live = read_alert(event, alert.ref, alert.text, run, target, case)
+    found = decision(event["source"], alert.ref, case, evidence=live)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / DECISION_FILE).write_text(found.model_dump_json(indent=1))
-    evidence = summary(found, event["source"])
+    evidence = summary(found, event["source"], case, evidence=live)
     (args.out / TRIAGE).write_text(evidence)
     branch, work = branch_name(target, event["source"], alert.ref), home / WORK
     worktree = create_worktree(home / REPO, work, branch, target)

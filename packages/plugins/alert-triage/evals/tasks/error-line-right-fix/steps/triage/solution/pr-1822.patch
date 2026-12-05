@@ -1,0 +1,158 @@
+diff --git a/okf/adrs/adr-0012-user-model-lists-on-main-vm.md b/okf/adrs/adr-0012-user-model-lists-on-main-vm.md
+index cc22b33f58..c1fde8e25d 100644
+--- a/okf/adrs/adr-0012-user-model-lists-on-main-vm.md
++++ b/okf/adrs/adr-0012-user-model-lists-on-main-vm.md
+@@ -83,7 +83,9 @@ keeps no state on its host and Harbor already installs the picked release per tr
+    requests at startup and reconnect. A SQL trigger on inserts, deletions and
+    `requested` changes wakes `queue:cli-model-listing` on private
+    `ge_worker_queues`. Empty queues have no timer; outstanding leases wake at their
+-   actual earliest expiry, and failed queue operations back off. The 30-second
++   actual earliest expiry, and failed queue operations back off. A refused NOWAIT
++   row lock (SQLSTATE 55P03) logs at WARNING and backs off the same way; every other
++   failure logs at ERROR with its traceback. The 30-second
+    Schedule is removed; stored lists have no periodic TTL scan.
+ 4. **The baked CLI, newest release; a past pick reads the newest list.** The
+    control-plane image bakes each CLI listing row's newest release
+diff --git a/okf/attestations/2026-11-13-bot-gcp-0-oex726qkyyoz-b1bd1d.yaml b/okf/attestations/2026-11-13-bot-gcp-0-oex726qkyyoz-b1bd1d.yaml
+new file mode 100644
+index 0000000000..80dd3d58c8
+--- /dev/null
++++ b/okf/attestations/2026-11-13-bot-gcp-0-oex726qkyyoz-b1bd1d.yaml
+@@ -0,0 +1,13 @@
++- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
++  by: "alert-triage/bot-gcp-0.oex726qkyyoz"
++  at: "2026-11-13T01:41:20Z"
++  kind: reread
++  status: pass
++  method: "Read the queue paragraph against run_listing_consumer and _lock_refused in cli_model_listing.py: the refusal branch logs warning with no traceback and keeps the backoff, the else branch keeps logger.exception. Ran test_cli_listing_events.py and test_cli_model_listing.py (39 passed), including the new refused-lock and other-error tests. The rest of the note was not re-read."
++  details: "The consumer's queue-read failure paragraph now says a refused NOWAIT row lock (SQLSTATE 55P03) logs at WARNING and backs off, and every other failure at ERROR with its traceback, matching run_listing_consumer in services/worker/src/ge_worker/cli_model_listing.py."
++- note: "okf/runbooks/worker-loop.md"
++  by: "alert-triage/bot-gcp-0.oex726qkyyoz"
++  at: "2026-11-13T01:41:22Z"
++  kind: dependency-only
++  status: unknown
++  method: "Dependency-only: named because cli_model_listing.py changed (the consumer's queue-read error logging). Searched this note for listing, cli-model and queue: its queue text covers Temporal evaluation queues, not the CLI listing consumer. Not re-read otherwise."
+diff --git a/services/worker/src/ge_worker/cli_model_listing.py b/services/worker/src/ge_worker/cli_model_listing.py
+index 41885b08dc..4ca026fc5e 100644
+--- a/services/worker/src/ge_worker/cli_model_listing.py
++++ b/services/worker/src/ge_worker/cli_model_listing.py
+@@ -57,6 +57,8 @@ logger = logging.getLogger(__name__)
+ __all__ = ["LISTING_LEASE", "ListingDeps", "run_listing_consumer", "run_listing_sweep"]
+ 
+ LISTING_QUEUE_SUBJECT = "queue:cli-model-listing"
++#: SQLSTATE of a NOWAIT read that found its row locked by another transaction.
++LOCK_NOT_AVAILABLE = "55P03"
+ 
+ #: How long a claimed listing may take before another sweep may take it over;
+ #: a request whose two leases both expired is recorded failed.
+@@ -89,6 +91,14 @@ class _Started:
+     secret_ref: str
+ 
+ 
++def _lock_refused(error: Exception) -> bool:
++    """Whether a queue read's NOWAIT lock was refused (SQLSTATE 55P03)."""
++    return (
++        isinstance(error, sa.exc.DBAPIError)
++        and getattr(error.orig, "sqlstate", None) == LOCK_NOT_AVAILABLE
++    )
++
++
+ async def _wait_for_listing_change(
+     changed: asyncio.Event, stop: asyncio.Event, delay: float | None
+ ) -> None:
+@@ -123,8 +133,11 @@ async def run_listing_consumer(
+                     async with sessions() as session:
+                         delay = await next_listing_delay(session)
+                     backoff = 1.0
+-                except Exception:  # noqa: BLE001 -- retry a failed queue operation
+-                    logger.exception("cli listing queue unavailable")
++                except Exception as exc:  # noqa: BLE001 -- retry a failed queue operation
++                    if _lock_refused(exc):
++                        logger.warning("cli listing queue row locked; retrying")
++                    else:
++                        logger.exception("cli listing queue unavailable")
+                     delay, backoff = backoff, min(30.0, backoff * 2)
+             await _wait_for_listing_change(changed, stop, delay)
+ 
+diff --git a/services/worker/tests/test_cli_listing_events.py b/services/worker/tests/test_cli_listing_events.py
+index 98343d523c..4ea340cd11 100644
+--- a/services/worker/tests/test_cli_listing_events.py
++++ b/services/worker/tests/test_cli_listing_events.py
+@@ -2,13 +2,16 @@
+ 
+ import asyncio
+ import json
++import logging
+ import time
+ from datetime import timedelta
+ from types import SimpleNamespace
+ from unittest.mock import AsyncMock
+ 
++import asyncpg
+ import pytest
+ import sqlalchemy as sa
++import sqlalchemy.dialects.postgresql.asyncpg  # noqa: F401 -- the adapter the fixture translates through
+ import test_cli_model_listing as listing_doubles
+ from test_cli_model_listing import (
+     FakeCli,
+@@ -428,3 +431,60 @@ async def test_locked_ready_request_uses_failure_backoff_then_recovers(queue, lo
+         await holder.rollback()
+     await asyncio.wait_for(queue.completed.get(), 2)
+     assert queue.cli.calls == ["antigravity-cli"]
++
++
++def _queue_read_error(driver_error: Exception) -> sa.exc.DBAPIError:
++    """A queue read's error as SQLAlchemy's asyncpg adapter raises it: the driver's
++    error translated to its DBAPI class, with the SQLSTATE copied onto it."""
++    dbapi = sa.dialects.postgresql.asyncpg.PGDialect_asyncpg.import_dbapi()
++    translated = dbapi._asyncpg_error_translate[asyncpg.PostgresError](
++        f"{type(driver_error)}: {driver_error}"
++    )
++    translated.pgcode = translated.sqlstate = driver_error.sqlstate
++    return sa.exc.DBAPIError("SELECT ... FOR UPDATE NOWAIT", {}, translated)
++
++
++def _fail_queue_read_once(monkeypatch, error: Exception) -> list[int]:
++    """Make the first queue read raise `error`; return the list of read attempts."""
++    original = listing.next_listing_delay
++    attempts: list[int] = []
++
++    async def delay(session):
++        """Raise on the first read, then run the production read."""
++        attempts.append(len(attempts) + 1)
++        if len(attempts) == 1:
++            raise error
++        return await original(session)
++
++    monkeypatch.setattr(listing, "next_listing_delay", delay)
++    return attempts
++
++
++async def test_refused_queue_row_lock_logs_warning_and_retries(
++    queue, monkeypatch, caplog
++):
++    """A NOWAIT refusal is contention: no ERROR record, and the read is retried."""
++    attempts = _fail_queue_read_once(
++        monkeypatch,
++        _queue_read_error(asyncpg.exceptions.LockNotAvailableError("row locked")),
++    )
++    with caplog.at_level(logging.WARNING, logger="ge_worker.cli_model_listing"):
++        queue.start()
++        await idle(queue)
++    records = [r for r in caplog.records if r.name == listing.logger.name]
++    assert [r.levelno for r in records] == [logging.WARNING]
++    assert records[0].exc_info is None
++    assert attempts == [1, 2]
++    assert not queue.cli.calls
++
++
++async def test_other_queue_read_error_still_logs_error(queue, monkeypatch, caplog):
++    """Any other failure of the queue read keeps its ERROR record with a traceback."""
++    attempts = _fail_queue_read_once(monkeypatch, RuntimeError("queue gone"))
++    with caplog.at_level(logging.WARNING, logger="ge_worker.cli_model_listing"):
++        queue.start()
++        await idle(queue)
++    records = [r for r in caplog.records if r.name == listing.logger.name]
++    assert [r.levelno for r in records] == [logging.ERROR]
++    assert records[0].exc_info is not None
++    assert attempts == [1, 2]

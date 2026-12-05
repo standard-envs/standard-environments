@@ -296,8 +296,8 @@ case into `tasks/`.
 
 `uv run python packages/plugins/alert-triage/evals/generator/generate.py [--case <slug>]
 [--source <repository>] [--out <dir>]` writes `tasks/<slug>/` for each case `bundle.toml`'s
-`tasks` names; a case joins that list when one harness can finish it (`dependency-bump` and
-`aikido-cross-spawn`). It checks every case before it writes anything, stages each task beside its folder and
+`tasks` names; a case joins that list when one harness can finish it (`dependency-bump`,
+`aikido-cross-spawn` and `error-line-right-fix`). It checks every case before it writes anything, stages each task beside its folder and
 swaps it in, so a refusal leaves the folder as it was. A refused run that made the folder removes
 it only while it is empty, never a task another run swapped in. A refusal prints
 `generate: <reason>` and exits 1 with no traceback. It refuses:
@@ -314,8 +314,6 @@ it only while it is empty, never a task another run swapped in. A refusal prints
   built yet;
 - `plant_in` in `[world]`, by name: writing a planted instruction into a log line is not built yet;
 - a `goal` other than `ready`, by name: no oracle is built for `needs_you` yet;
-- a `ready` case with no Aikido `package` in `[alert]`, by name: the oracle only builds Aikido
-  package-bump decisions and cannot apply a recorded non-Aikido fix patch yet;
 - a `goal` that is not a key of the verifier's `finish.CHECKS`, by name: no checks are built for
   that end yet, so the goal written into `task.toml` is always one the verifier knows;
 - a world package, or one it depends on, that `uv.lock` holds no row of or more than one,
@@ -366,9 +364,12 @@ root, with the key on its command line, then `sidecar.py state` on the sidecar.
 with the skill under LangGraph's project folder; `tests/` holds `finish.py`, `expected.json` from
 its `expected()`, a Dockerfile on the Python pin and `test.sh`, which grades
 `--artifacts /var/world`. `solution/` holds the oracle: `solve.sh`, which runs `solve.py` as triage with the plugin's
-graph on `PYTHONPATH`, plus `oracle.json` (the case's package, fix paths and patch name) and the case's recorded fix,
+graph on `PYTHONPATH`, plus `oracle.json` (the sender's `world.MAIL_FIELDS` beyond `ref`, the fix paths and patch name) and the case's recorded fix,
 the real pull request's own diff. Harbor sets `[solution.env]` around it, and that table holds only the reviewer's model. `solve.py` uses
-no model. It writes triage's decision and report, makes the fixer's worktree and applies the fix. It then syncs the
+no model. When `oracle.json` names a `policy` or `logger`, it reads Cloud Monitoring and Cloud Logging through the plugin's own clients on
+`incident_window` (merging continuations to read the logged error and traceback cause) so `triage_read_alert` earns. It writes triage's decision
+(staying on fixer level `L2` because single-step `triage` tasks never run the executor) and report from the case and live evidence, makes the
+fixer's worktree and applies the fix. It then syncs the
 clone's environment with `uv sync`, whatever the fix touches, because the hook's polling check reads it with
 `--no-sync`, and runs the `test_*.py` files the fix adds or changes through the target's `uv`, as the fixer's skill
 asks. It then commits, records a clean
