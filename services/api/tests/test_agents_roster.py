@@ -18,17 +18,27 @@ from uuid import UUID
 
 import httpx
 import pytest
+from fastapi import FastAPI
 
+from ge_api.main import create_app
+from ge_api.routers import agents as agents_router
+from ge_api.services import agents as agents_service
 from ge_api.services import model_catalogs as catalogs_service
 from ge_api.testing import InertOpenRouterGateway as _NoOpenRouterGateway
 from ge_api.testing import as_user
 from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
+from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.models.credential import (
     CredentialHealth,
     CredentialKind,
     CredentialProvider,
 )
+
+# Pre-load Harbor's LiteLLM module at collection so the one-time import is not
+# charged to the first roster discovery test.
+with local_litellm_model_cost_map():
+    import harbor.llms.litellm_config as _harbor_litellm_config  # noqa: F401
 
 
 class _FakeSecretStore:
@@ -128,7 +138,6 @@ def test_gateway_page_holds_every_registration_and_openrouters_own_page() -> Non
 async def test_revoked_openrouter_credential_clears_satisfying_identity(
     monkeypatch,
 ) -> None:
-    from ge_api.services import agents as agents_service
     from ge_core.models.agent_roster import AgentAvailability, ModelCatalogState
     from ge_core.models.market import CredentialSource
     from ge_core.ports.model_gateway import (
@@ -259,7 +268,6 @@ async def test_revoked_openrouter_credential_clears_satisfying_identity(
 async def test_openrouter_no_compatible_models_keeps_identity_unset(
     monkeypatch,
 ) -> None:
-    from ge_api.services import agents as agents_service
     from ge_core.models.agent_roster import AgentAvailability, ModelCatalogState
     from ge_core.models.market import CredentialSource
     from ge_core.ports.model_gateway import (
@@ -383,7 +391,6 @@ async def test_roster_bounds_a_large_catalog_to_the_documented_page(
 ) -> None:
     """Ticket 169 review: embedding the full low-thousands-row catalog into
     every compatible row bloated `/agents`; the page is now bounded."""
-    from ge_api.services import agents as agents_service
     from ge_core.models.agent_roster import ModelCatalogState
     from ge_core.models.market import CredentialSource
     from ge_core.ports.model_gateway import (
@@ -661,8 +668,6 @@ def test_clear_native_agent_cache_forces_an_immediate_degraded_retry(
 
 def test_api_app_creation_does_not_import_harbor(monkeypatch) -> None:
     """The API-only process remains startable before any roster request."""
-    from ge_api.main import create_app
-
     original_import = builtins.__import__
     attempted: list[str] = []
 
@@ -729,9 +734,9 @@ async def _register(
 
 
 def test_agents_openapi_contract_is_a_page() -> None:
-    from ge_api.main import create_app
-
-    operation = create_app().openapi()["paths"]["/agents"]["get"]
+    app = FastAPI()
+    app.include_router(agents_router.router)
+    operation = app.openapi()["paths"]["/agents"]["get"]
     schema_ref = operation["responses"]["200"]["content"]["application/json"]["schema"][
         "$ref"
     ]
@@ -989,7 +994,6 @@ async def test_choice_catalogs_enumerate_with_their_own_credential_on_scoped_row
 ):
     """Devin (PR 379): on an account-scoped catalog row, a non-preferred credential
     must not inherit the preferred credential's catalog."""
-    from ge_api.services import agents as agents_service
     from ge_core.models.model_providers import (
         ModelProvider,
         ModelSurface,
@@ -1095,7 +1099,6 @@ async def test_a_revocation_during_the_catalog_fetch_yields_an_unusable_catalog(
 ):
     """Devin (PR 379 round 2): the per-credential fetch rechecks health after the
     await, like surface_catalogs, so a concurrent revocation cannot publish models."""
-    from ge_api.services import agents as agents_service
     from ge_core.models.model_providers import ModelSurface, providers_for_surface
     from ge_core.ports.model_gateway import (
         CatalogFreshness,
@@ -1177,7 +1180,6 @@ async def test_several_openrouter_keys_without_a_default_offer_a_choice(
     """Devin (PR 379 r5): two usable OpenRouter keys and no default used to leave
     the agent unavailable; now the caller picks one and each choice carries the
     public catalog filtered through the pinned Harbor route."""
-    from ge_api.services import agents as agents_service
     from ge_core.models.agent_roster import AgentAvailability, ModelCatalogState
     from ge_core.models.market import CredentialSource
     from ge_core.ports.model_gateway import (
@@ -1298,7 +1300,6 @@ async def test_several_openrouter_keys_without_a_default_offer_a_choice(
 def test_roster_launch_options_degrade_with_the_definition(monkeypatch) -> None:
     """Codex (PR 387): a degraded definition skips option discovery, and a loader
     failure yields no options instead of turning `/agents` into a 500."""
-    from ge_api.services import agents as agents_service
     from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
 
     degraded = NativeAgentDefinition(

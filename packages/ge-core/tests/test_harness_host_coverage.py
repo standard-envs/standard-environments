@@ -17,8 +17,14 @@ from ge_core.harbor.harness_hosts import (
     run_hosts,
 )
 from ge_core.harbor.host_companions import COMPANIONS
+from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
 from ge_core.models.model_providers import MODEL_PROVIDERS
+
+# Pre-load Harbor's LiteLLM module at collection so the one-time import is not
+# charged to `test_installed_agents_are_all_covered`.
+with local_litellm_model_cost_map():
+    import harbor.llms.litellm_config as _harbor_litellm_config  # noqa: F401
 
 #: Gate agents: they install nothing and call no model.
 _GATE_AGENTS = {"nop", "oracle"}

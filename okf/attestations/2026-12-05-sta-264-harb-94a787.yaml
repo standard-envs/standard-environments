@@ -1,0 +1,28 @@
+- note: "okf/research/harbor-gateway-route-matrix.md"
+  by: "agent9"
+  at: "2026-12-05T14:24:26.179857Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 37-40 against provider_support.rederive_harness_provider_support: it still re-checks every source fragment on every refresh with no cross-call cache, only sharing a call-local parsed AST dict within a single call; rest of note not re-read."
+  details: "Call-local AST parse deduplication in rederive_harness_provider_support preserves exact per-refresh re-checking."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "agent9"
+  at: "2026-12-05T14:24:28.298701Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: provider_support.py only deduplicates AST parsing and custom-agent closure hashing within a single rederive_harness_provider_support() call (no cross-call cache, no row/gate/route/evidence change); searched notes for ast.parse and _derive_* with zero hits; bodies not otherwise re-read."
+  details: "No harness matrix, muse-code, or wheel evidence claim moves."
+- note: "okf/architectures/muse-code-harness.md"
+  by: "agent9"
+  at: "2026-12-05T14:24:28.298701Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: provider_support.py only deduplicates AST parsing and custom-agent closure hashing within a single rederive_harness_provider_support() call (no cross-call cache, no row/gate/route/evidence change); searched notes for ast.parse and _derive_* with zero hits; bodies not otherwise re-read."
+  details: "No harness matrix, muse-code, or wheel evidence claim moves."
+- note: "okf/research/wheel-104d81c8-evidence/README.md"
+  by: "agent9"
+  at: "2026-12-05T14:24:28.298701Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: provider_support.py only deduplicates AST parsing and custom-agent closure hashing within a single rederive_harness_provider_support() call (no cross-call cache, no row/gate/route/evidence change); searched notes for ast.parse and _derive_* with zero hits; bodies not otherwise re-read."
+  details: "No harness matrix, muse-code, or wheel evidence claim moves."

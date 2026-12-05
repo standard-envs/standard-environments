@@ -13,13 +13,21 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
 from ge_core.harbor.custom_agent_loader import custom_agent_binding
+from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.harbor.provider_support import (
     PINNED_HARNESS_PROVIDER_SUPPORT,
     gateway_channel_for,
     harness_accepts_provider,
 )
 from ge_core.ports.gateway_route import GatewayProtocol
+
+# Pre-load Harbor's LiteLLM module at collection so the one-time import is not
+# charged to the first snapshot test.
+with local_litellm_model_cost_map():
+    import harbor.llms.litellm_config as _harbor_litellm_config  # noqa: F401
 
 SNAPSHOT = Path(__file__).parent / "fixtures" / "harness_launches.json"
 _KEY = "KEY-SENTINEL"
@@ -151,9 +159,17 @@ def _derive(logs: Path) -> dict[str, Any]:
         return asyncio.run(_launches(logs))
 
 
-def test_each_agent_launch_matches_the_reviewed_snapshot(tmp_path: Path) -> None:
+@pytest.fixture(scope="module")
+def derived_launches(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    """Derive every installed Harbor agent launch once for the snapshot tests."""
+    return _derive(tmp_path_factory.mktemp("harness_launches"))
+
+
+def test_each_agent_launch_matches_the_reviewed_snapshot(
+    derived_launches: dict[str, Any],
+) -> None:
     """A Harbor bump that changes a model name, key or endpoint a CLI gets is a diff."""
-    derived = _derive(tmp_path)
+    derived = derived_launches
     failed = sorted(name for name, case in derived.items() if "error" in case)
     assert not failed, f"no launch was recorded for {failed}: {derived[failed[0]]}"
     expected = json.loads(SNAPSHOT.read_text()) if SNAPSHOT.exists() else None
@@ -167,10 +183,12 @@ def test_each_agent_launch_matches_the_reviewed_snapshot(tmp_path: Path) -> None
     )
 
 
-def test_every_gateway_launch_names_its_model_whole(tmp_path: Path) -> None:
+def test_every_gateway_launch_names_its_model_whole(
+    derived_launches: dict[str, Any],
+) -> None:
     """A gateway key allows one exact model name, so no launch may shorten it."""
     shortened = []
-    for name, case in _derive(tmp_path).items():
+    for name, case in derived_launches.items():
         alias = next(
             (a for label, a in _ALIASES.items() if name.endswith(f" | {label}")), ""
         )
