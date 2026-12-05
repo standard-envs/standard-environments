@@ -36,6 +36,7 @@ test("the privacy policy renders its disclosures at /privacy/", /** Checks polic
     "The contact form does not store a separate copy",
     "We do not choose a model provider for you or send information to one on our own",
     "bring your own key",
+    "When you save a provider key, the service receives it and keeps it in its secret store, with only a reference to it in the database, and uses it to call that provider for your runs and gateway requests",
     "A provider receives only information you route to it",
     "For a repository evaluation, you specify the folder to send us",
     "We keep only the evaluation files from that folder",

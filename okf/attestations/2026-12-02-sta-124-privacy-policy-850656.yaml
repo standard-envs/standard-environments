@@ -82,3 +82,10 @@
   status: pass
   method: "Re-read the changed API keys guide paragraph against settings-api-keys.json, the record constructor and encode in infra/litellm/callbacks/ge_call_records.py, settings.py's deletion/status routes, and infra/litellm/gcp/call_records.tf; other statements in docs-authoring.md were not re-read."
   details: "Documents failed-call fields and exact provider-key replacement limits in the in-app Call records guide."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/agent2"
+  at: "2026-12-05T15:10:33.684650Z"
+  kind: reread
+  status: pass
+  method: "Re-read the /privacy/ Model providers sentence against landing/src/pages/privacy.astro, services/api/src/ge_api/db/tables/credentials.py (secret_ref resolved through SecretStore, no plaintext column) and resolve_gateway_api_key in services/api/src/ge_api/services/credentials.py (store.get of the saved key for the gateway); other main-vm claims were not re-read."
+  details: "Adds the saved provider key's receipt, secret-store keeping, database reference and gateway use to the /privacy/ summary."

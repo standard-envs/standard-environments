@@ -27,6 +27,7 @@ test("privacy policy states how the service handles information", /** Checks the
   assert.match(brand, /407 Lincoln Rd\., Suite 6H PMB 1161, Miami Beach, FL 33139/);
   assert.match(privacy, /We do not choose a model provider for you or send information to one on our own/);
   assert.match(privacy, /bring your own key/);
+  assert.match(privacy, /When you save a provider key, the service receives it and keeps it in its secret store, with only a reference to it in the database, and uses it to call that provider for your runs and gateway requests/);
   assert.match(privacy, /A provider receives only information you route to it/);
   assert.match(privacy, /evaluation files/);
   assert.match(privacy, /you specify the folder/);
