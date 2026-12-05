@@ -1,0 +1,175 @@
+"""Private trace staging and upload sessions with synthetic credentials only."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import stat
+from pathlib import Path
+
+import httpx
+import pytest
+
+from ge_cli import _push, _traces
+from ge_core.models.credential import PROVIDER_CREDENTIAL_ENV_NAMES
+
+LOGIN = _push.Login("https://se.test/api/ge", "ge-sk-synthetic.login-0123456789")
+OPAQUE = "opaque-provider-credential-0192837465"
+SHAPED = "sk-ant-api03-" + "aB4x" * 24
+
+
+@pytest.fixture
+def traces(tmp_path, monkeypatch):
+    """Supply a lead and lane without reading any real credentials or trace logs."""
+    for name in PROVIDER_CREDENTIAL_ENV_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", OPAQUE)
+    monkeypatch.setenv("UNRELATED_VALUE", "ordinary-environment-value")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    paths = {}
+    for name in ("lead.jsonl", "lead/subagents/agent-child.jsonl"):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(
+                {"message": f"{LOGIN.key} {OPAQUE} {SHAPED} ordinary-environment-value"}
+            )
+            + "\n"
+        )
+        paths[name] = path
+    monkeypatch.setattr(_traces, "discover_groups", lambda _: [paths])
+    return paths
+
+
+class Platform:
+    """Record an upload session and optionally corrupt one target or fail finalize."""
+
+    def __init__(self, traces, *, corrupt=False, fail=False):
+        """Keep the synthetic source mapping and requested failure mode."""
+        self.traces, self.corrupt, self.fail = traces, corrupt, fail
+        self.listed, self.sent, self.deleted = [], [], False
+
+    def __call__(self, request):
+        """Serve signed storage targets with no actual network calls."""
+        if request.method == "POST" and request.url.path.endswith("/uploads"):
+            body = json.loads(request.read())
+            assert body["kind"] == "trace_group" and body["folder"] == "Work"
+            self.listed = body["files"]
+            return httpx.Response(201, json={"session_id": "s1"})
+        if request.url.path.endswith("/targets"):
+            return httpx.Response(
+                200,
+                json={
+                    "items": [
+                        {
+                            "ordinal": i,
+                            "path": "other.jsonl" if self.corrupt else f["path"],
+                            "size": f["size"],
+                            "protocol": "signed_put",
+                            "url": f"https://storage.test/{i}",
+                        }
+                        for i, f in enumerate(self.listed)
+                    ],
+                    "next_start": None,
+                },
+            )
+        if request.method == "PUT":
+            assert "authorization" not in request.headers
+            staged = list((Path.home() / ".cache").rglob("*.jsonl"))
+            assert staged and all(
+                stat.S_IMODE(p.stat().st_mode) == 0o600 for p in staged
+            )
+            self.sent.append(request.read())
+            return httpx.Response(200)
+        if request.method == "DELETE":
+            self.deleted = True
+            return httpx.Response(204)
+        assert request.url.path.endswith("/finalize")
+        return httpx.Response(
+            500 if self.fail else 201,
+            json={"group_id": "g1", "status": "uploaded", "lane_count": 2},
+        )
+
+
+def test_mask_before_digest_and_upload(traces):
+    """Both lanes upload masked text with the digest of those exact bytes."""
+    platform = Platform(traces)
+    with httpx.Client(transport=httpx.MockTransport(platform)) as client:
+        groups = _traces.push(LOGIN, client, list(traces.values()), folder=" Work ")
+    assert groups[0]["lane_count"] == 2 and len(platform.sent) == 2
+    for metadata, body in zip(platform.listed, platform.sent, strict=True):
+        assert metadata["digest"] == "sha256:" + hashlib.sha256(body).hexdigest()
+        assert metadata["size"] == len(body)
+        assert b"[redacted:" in body and b"ordinary-environment-value" in body
+        assert all(
+            secret.encode() not in body for secret in (LOGIN.key, OPAQUE, SHAPED)
+        )
+    assert LOGIN.key in next(iter(traces.values())).read_text()
+    assert not list((Path.home() / ".cache").rglob("*.jsonl"))
+
+
+@pytest.mark.parametrize(
+    "mode", ["corrupt", "fail", "change", "utf8", "nul", "empty", "filename"]
+)
+def test_refusal_cleanup(traces, mode, monkeypatch):
+    """Invalid inputs send no bytes; failures clean staging and the session."""
+    if mode in ("utf8", "nul"):
+        next(iter(traces.values())).write_bytes(
+            b"\xff" if mode == "utf8" else b"text\x00secret"
+        )
+    if mode == "filename":
+        renamed = {name.replace("lead", OPAQUE): path for name, path in traces.items()}
+        traces.clear()
+        traces.update(renamed)
+    if mode == "change":
+        original = _traces.Scrubber.__call__
+
+        def mutate(scrubber, text):
+            """Change the file while its masked snapshot is being staged."""
+            next(iter(traces.values())).write_text("changed")
+            return original(scrubber, text)
+
+        monkeypatch.setattr(_traces.Scrubber, "__call__", mutate)
+    platform = Platform(traces, **{mode: True} if mode in ("corrupt", "fail") else {})
+    with (
+        httpx.Client(transport=httpx.MockTransport(platform)) as client,
+        pytest.raises(_push.PushRefused),
+    ):
+        _traces.push(
+            LOGIN,
+            client,
+            list(traces.values()),
+            folder="" if mode == "empty" else "Work",
+        )
+    assert not list((Path.home() / ".cache").rglob("*.jsonl"))
+    if mode != "fail":
+        assert not platform.sent
+    assert platform.deleted == (mode in ("corrupt", "fail"))
+
+
+def test_list_only_authorized_folder_details():
+    """Listing filters authorized folder names and reads only summaries."""
+    seen = []
+
+    def handler(request):
+        """Return only folder and group metadata from authenticated API endpoints."""
+        seen.append(request.url.path)
+        assert request.headers["authorization"] == f"Bearer {LOGIN.key}"
+        return httpx.Response(
+            200,
+            json=[
+                {"folder_id": "f1", "name": "Work"},
+                {"folder_id": "f2", "name": "Other"},
+            ]
+            if request.url.path.endswith("/trace-folders")
+            else {
+                "folder_id": "f1",
+                "name": "Work",
+                "groups": [{"group_id": "g1", "status": "ready"}],
+            },
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        rows = _traces.list_traces(LOGIN, client, folder="Work")
+    assert rows[0]["groups"][0]["status"] == "ready"
+    assert seen == ["/api/ge/trace-folders", "/api/ge/trace-folders/f1"]

@@ -12,6 +12,8 @@ related:
 depends_on: []
 sources:
   - resource: "packages/ge-core/src/ge_core/trace_convert.py"
+  - resource: "cli/src/ge_cli/_trace_discovery.py"
+  - resource: "cli/src/ge_cli/_traces.py"
   - resource: "packages/ge-core/src/ge_core/trace_layout.py"
   - resource: "services/api/src/ge_api/db/session.py"
   - resource: "services/api/src/ge_api/db/tables/traces.py"
@@ -30,6 +32,9 @@ sources:
   - resource: "services/worker/src/ge_worker/workflows/trace_conversion.py"
 covers:
   - "packages/ge-core/tests/test_trace_convert.py"
+  - "cli/tests/test_trace_discovery.py"
+  - "cli/tests/test_traces_push.py"
+  - "cli/tests/test_traces_cli.py"
   - "packages/ge-core/tests/test_trace_layout.py"
   - "services/api/tests/test_traces.py"
   - "services/api/tests/test_trace_display_projection.py"
@@ -148,6 +153,21 @@ reclaims unmasked uploads, deletes the result object, and calls
 `ge_api.services.live_changes.notify_trace_folder(session, folder_id)`. Mid-run
 group deletion stops the execution and records any newly published lane digests
 in `remember_deleted_cas_roots`.
+
+## CLI trace groups
+
+`se traces push <path>... --folder <name> [--label <text>]` discovers complete
+native groups from explicit paths and validates their relative paths and Codex
+ancestry with `ge_core.trace_layout`. The CLI stages masked snapshots, hashes
+those bytes and sends them through the existing upload session; the task packed
+fallback does not apply to trace groups. Masking covers known credential shapes,
+the SE login key and available provider credential environment values before
+any trace bytes leave the machine, and refuses filenames containing credential
+material. It cleans the temporary snapshot after the
+push, and the API masks again at conversion. The result links to
+`/tasks/traces/{group_id}`. `se traces ls [--folder <name>]` uses authorized
+folder and group reads and prints status and lane count. The same owner-only
+write and no-admin/dev access rules apply to the CLI.
 
 ## Retention
 

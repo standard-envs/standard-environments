@@ -501,32 +501,45 @@ def upload(
     bundle = pack(task_dir) if bundle is None else bundle
     # The list is the checked pack's, so finalize refuses a file changed on disk since.
     files = bundle_files(bundle)
-    listing = json.dumps(
-        {"task": _task_name(task_dir), "files": files, "allow": allow or []}
-    ).encode()
+    metadata = {"task": _task_name(task_dir), "allow": allow or []}
+    listing = json.dumps({**metadata, "files": files}).encode()
     if len(listing) > _LIST_BYTES:
         # A list the bridge would refuse goes as one packed upload instead.
         return _upload_packed(login, client, task_dir, allow, bundle)
+    return upload_files(login, client, task_dir, files, metadata)
+
+
+def upload_files(
+    login: Login,
+    client: httpx.Client,
+    root: Path,
+    files: list[dict[str, Any]],
+    metadata: dict[str, Any],
+) -> dict[str, Any]:
+    """Upload listed files through targets, finalize, and cancel on failure."""
+    listing = json.dumps({**metadata, "files": files}).encode()
+    if len(listing) > _LIST_BYTES:
+        raise PushRefused("the upload file list exceeds what the platform accepts")
     opened = client.post(
         f"{login.url}/uploads",
         headers={**login.headers, "Content-Type": "application/json"},
         content=listing,
     )
     if opened.status_code != 201:
-        raise PushRefused(f"{task_dir.name}: upload refused: {_detail(opened)}")
+        raise PushRefused(f"{root.name}: upload refused: {_detail(opened)}")
     url = f"{login.url}/uploads/{opened.json()['session_id']}"
-    session = _Session(login, client, url, task_dir.name)
+    session = _Session(login, client, url, root.name)
     try:
         start: int | None = 0
         while start is not None:
             page = session.targets(start)
             signed = time.monotonic()
             for target in page["items"]:
-                _send_file(session, login, client, task_dir, files, target, signed)
+                _send_file(session, login, client, root, files, target, signed)
             start = page.get("next_start")
         done = client.post(f"{url}/finalize", headers=login.headers)
         if done.status_code not in (200, 201):
-            raise PushRefused(f"{task_dir.name}: upload refused: {_detail(done)}")
+            raise PushRefused(f"{root.name}: upload refused: {_detail(done)}")
         return dict(done.json())
     except BaseException:
         # A failed or interrupted push frees its slot at once; a finalized session

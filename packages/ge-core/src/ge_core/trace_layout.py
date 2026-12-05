@@ -289,7 +289,7 @@ def _utf8_len(value: str, path: str, *, label: str) -> int:
         ) from exc
 
 
-def _codex_thread_meta(lines: Iterable[str]) -> tuple[str | None, str | None]:
+def codex_thread_meta(lines: Iterable[str]) -> tuple[str | None, str | None]:
     """Extract `(thread_id, parent_thread_id)` from a Codex rollout's `session_meta`."""
     it = iter(lines)
     try:
@@ -343,7 +343,7 @@ def codex_thread_links(
     all_paths = [layout.lead_path, *layout.lane_paths]
     if len(all_paths) == 1:
         try:
-            tid, _parent = _codex_thread_meta(open_lines(all_paths[0]))
+            tid, _parent = codex_thread_meta(open_lines(all_paths[0]))
         except TraceLayoutError:
             tid = None
         if tid is not None:
@@ -357,7 +357,7 @@ def codex_thread_links(
     by_thread: dict[str, str] = {}
     retained_id_bytes = 0
     for path in all_paths:
-        thread_id, parent_id = _codex_thread_meta(open_lines(path))
+        thread_id, parent_id = codex_thread_meta(open_lines(path))
         if thread_id is None:
             raise TraceLayoutError(
                 f"Codex rollout {path} is missing session_meta payload.id"
