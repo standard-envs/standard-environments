@@ -1,0 +1,30 @@
+{
+ "recorded": "2026-12-04, gh 2.103.3 api graphql --input against github.com, signed in, read-only",
+ "method": "POST",
+ "url": "https://api.github.com/graphql",
+ "status": 200,
+ "query": "query Missing($login: String!) { user(login: $login) { login } }",
+ "variables": {},
+ "answer": {
+  "errors": [
+   {
+    "extensions": {
+     "value": null,
+     "problems": [
+      {
+       "path": [],
+       "explanation": "Expected value to not be null"
+      }
+     ]
+    },
+    "locations": [
+     {
+      "line": 1,
+      "column": 15
+     }
+    ],
+    "message": "Variable $login of type String! was provided invalid value"
+   }
+  ]
+ }
+}

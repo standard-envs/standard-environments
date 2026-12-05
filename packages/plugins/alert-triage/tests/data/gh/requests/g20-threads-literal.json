@@ -1,0 +1,11 @@
+{
+ "recorded": "2026-12-04, gh 2.103.3 GH_DEBUG=api against the eval world (STA-386); request bodies only",
+ "command": "gh api graphql -F query=@docs/g20-literal.graphql",
+ "requests": [
+  {
+   "method": "POST",
+   "path": "/graphql",
+   "query": "query Threads {\n  repository(owner: \"davidbzyk\", name: \"general-environments\") {\n    pullRequest(number: 1) {\n      author { login }\n      reviewThreads(first: 100) {\n        nodes {\n          id\n          isResolved\n          isOutdated\n          path\n          line\n          originalLine\n          startLine\n          originalStartLine\n          comments(first: 100) {\n            nodes {\n              id\n              author { login }\n              body\n              createdAt\n              url\n            }\n          }\n        }\n        pageInfo { hasNextPage endCursor }\n      }\n    }\n  }\n}\n"
+  }
+ ]
+}

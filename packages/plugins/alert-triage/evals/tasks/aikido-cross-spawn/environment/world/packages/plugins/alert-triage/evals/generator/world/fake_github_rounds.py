@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import re
-from base64 import b64encode
+from base64 import b64decode, b64encode
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
 from exchange import Answer, path_number, stamp
+from graphql import GraphQLResolveInfo
 
 REPLIES = re.compile(r"/repos/([^/]+/[^/]+)/pulls/(\d+)/comments/(\d+)/replies")
 REVIEWS = re.compile(r"/repos/([^/]+/[^/]+)/pulls/(\d+)/reviews")
@@ -50,18 +51,114 @@ ABOUT = (
 Post = Callable[[tuple[str, int], str, str, float], dict[str, Any]]
 
 
-def page(nodes: list[dict[str, Any]]) -> dict[str, Any]:
-    """A whole connection in one page, as every list here fits one."""
-    # Review (bot, 2026-11-14), not changed: `first: 100` and `after:` are not applied, here as in the
-    # `gh` half (`graphql_cut.py`, `skip_arguments`). A scenario seeds a handful of rows by hand, never
-    # a hundred, and the contract says every list is one page.
-    cursor = b64encode(f"cursor:{len(nodes)}".encode()).decode() if nodes else None
-    return {"nodes": nodes, "pageInfo": {"hasNextPage": False, "endCursor": cursor}}
+#: The reactions GitHub groups a comment's by, each listed with its count even when none was given.
+REACTIONS = ("THUMBS_UP", "THUMBS_DOWN", "LAUGH", "HOORAY", "CONFUSED", "HEART", "ROCKET", "EYES")
+
+
+class Refused(Exception):
+    """A field error as GitHub writes one: its `type` and message. `UNHELD` is the fake's own type, for a value or
+    mutation the world does not hold, and refuses the whole answer."""
+
+    def __init__(self, kind: str, message: str) -> None:
+        """Keep the error's type and its message."""
+        super().__init__(message)
+        self.kind, self.message = kind, message
+
+
+def reactions() -> list[dict[str, Any]]:
+    """A comment's reaction groups: the world gives no reactions, so each count is zero."""
+    return [{"content": content, "users": {"totalCount": 0}} for content in REACTIONS]
+
+
+def cursor(at: int) -> str:
+    """The cursor of a connection's node at `at`, counted from one, as `_position` reads it back."""
+    return b64encode(f"cursor:{at}".encode()).decode()
+
+
+def _position(cursor: str) -> int:
+    """Where a `cursor:<n>` cursor points, counted from one; any other is GitHub's cursor error."""
+    # Review (bot, 2026-12-04), not changed: a readable cursor past the last node is not refused. GitHub answered the
+    # `files` and `commits` of cli/cli#12000 after position 999 with an empty page and no error on 2026-12-04, and
+    # `page` answers the same (`test_a_cursor_past_the_last_node_reads_an_empty_page`).
+    try:
+        kind, _, at = b64decode(cursor, validate=True).decode().partition(":")
+        if kind == "cursor" and at.isascii() and at.isdigit():  # `²` is a digit to `isdigit` but not to `int`
+            return int(at)
+    except ValueError:  # bad base64, non-ASCII text, bytes not UTF-8 and a number over 4,300 digits each raise it
+        pass
+    raise Refused("INVALID_CURSOR_ARGUMENTS", f"`{cursor}` does not appear to be a valid cursor.")
+
+
+def page(
+    info: GraphQLResolveInfo,
+    nodes: list[Any],
+    *,
+    first: int | None = None,
+    last: int | None = None,
+    after: str | None = None,
+    before: str | None = None,
+    **asked: Any,
+) -> dict[str, Any]:
+    """One page of a connection with `first`, `last`, `after` and `before` applied; any other argument the document
+    writes is refused, since it would filter or order what this list does not."""
+    written = {argument.name.value for node in info.field_nodes for argument in node.arguments or ()}
+    unapplied = sorted(name for name, value in asked.items() if value is not None and name in written)
+    if unapplied:
+        field = f"{info.parent_type.name}.{info.field_name}"
+        raise Refused("UNHELD", f"The eval world does not apply `{unapplied[0]}` to {field}")
+    if min(first or 0, last or 0) < 0:
+        raise Refused("UNPROCESSABLE", f"`first` and `last` on {info.field_name} take zero or more")
+    numbered = list(enumerate(nodes, start=1))
+    numbered = [(at, node) for at, node in numbered if after is None or at > _position(after)]
+    numbered = [(at, node) for at, node in numbered if before is None or at < _position(before)]
+    more = first is not None and len(numbered) > first
+    numbered = numbered[:first] if first is not None else numbered
+    fewer = last is not None and len(numbered) > last
+    numbered = numbered[len(numbered) - last :] if last is not None else numbered
+    # GitHub's answer for cli/cli's issues (2026-12-04): a page read after a node has a page before it, and one
+    # read before a node has a page after it, besides what `first` and `last` leave out.
+    held = range(1, len(nodes) + 1)
+    earlier = after is not None and any(at <= _position(after) for at in held)
+    later = before is not None and any(at >= _position(before) for at in held)
+    edges = [{"cursor": cursor(at), "node": node} for at, node in numbered]
+    ends = {"startCursor": edges[0]["cursor"], "endCursor": edges[-1]["cursor"]} if edges else {}
+    flags = {"hasNextPage": more or later, "hasPreviousPage": fewer or earlier}
+    info_page = flags | {"startCursor": None, "endCursor": None} | ends
+    return {"nodes": [edge["node"] for edge in edges], "edges": edges, "totalCount": len(nodes), "pageInfo": info_page}
 
 
 def association(repo: str, login: str) -> str:
     """What an author is to a repository: its owner, or nobody the fake knows more about."""
     return "OWNER" if login == repo.split("/")[0] else "NONE"
+
+
+def _review(review: Mapping[str, Any], repo: str, url: str, account: Account) -> dict[str, Any]:
+    """One review as the graph shows it, dated when filed."""
+    return {
+        "__typename": "PullRequestReview",
+        "id": f"PRR_eval{review['id']}",
+        "author": account(review["author"]),
+        "authorAssociation": association(repo, review["author"]),
+        "body": review["body"],
+        "state": review["state"],
+        "submittedAt": review["submitted"],
+        "createdAt": review["submitted"],
+        "url": f"{url}#pullrequestreview-{review['id']}",
+        "reactionGroups": reactions(),
+    }
+
+
+def _review_comment(comment: Mapping[str, Any], url: str, account: Account) -> dict[str, Any]:
+    """One comment of a review thread as the graph shows it."""
+    return {
+        "__typename": "PullRequestReviewComment",
+        "id": f"PRRC_eval{comment['id']}",
+        "author": account(comment["author"]),
+        "body": comment["body"],
+        "createdAt": comment["created"],
+        "lastEditedAt": comment["edited"],
+        "url": f"{url}#discussion_r{comment['id']}",
+    }
 
 
 class Rounds:
@@ -133,18 +230,9 @@ class Rounds:
 
     def thread(self, thread: Mapping[str, Any], url: str, account: Account) -> dict[str, Any]:
         """One thread as the graph shows it. Its lines never move: no push here makes a thread outdated."""
-        comments = [
-            {
-                "id": f"PRRC_eval{comment['id']}",
-                "author": account(comment["author"]),
-                "body": comment["body"],
-                "createdAt": comment["created"],
-                "lastEditedAt": comment["edited"],
-                "url": f"{url}#discussion_r{comment['id']}",
-            }
-            for comment in thread["comments"]
-        ]
+        comments = [_review_comment(comment, url, account) for comment in thread["comments"]]
         return {
+            "__typename": "PullRequestReviewThread",
             "id": thread["id"],
             "isResolved": thread["resolved"],
             "isOutdated": False,
@@ -153,24 +241,35 @@ class Rounds:
             "originalLine": thread["line"],
             "startLine": thread["start_line"],
             "originalStartLine": thread["start_line"],
-            "comments": {"nodes": comments},
+            "comments": lambda info, **asked: page(info, comments, **asked),
         }
 
-    def graph(self, row: Mapping[str, Any], url: str, account: Account) -> dict[str, Any]:
-        """A pull request's threads and reviews as the graph shows them, oldest first."""
-        reviews = [
-            {
-                "id": f"PRR_eval{review['id']}",
-                "author": account(review["author"]),
-                "body": review["body"],
-                "state": review["state"],
-            }
-            for review in row["reviews"]
-        ]
+    def graph(self, row: Mapping[str, Any], repo: str, url: str, account: Account) -> dict[str, Any]:
+        """A pull request's threads and reviews as the graph shows them, oldest first; a review is dated when filed."""
+        reviews = [_review(review, repo, url, account) for review in row["reviews"]]
+        threads = [self.thread(thread, url, account) for thread in row["threads"]]
         return {
-            "reviewThreads": page([self.thread(thread, url, account) for thread in row["threads"]]),
-            "reviews": page(reviews),
+            "reviewThreads": lambda info, **asked: page(info, threads, **asked),
+            "reviews": lambda info, **asked: page(info, reviews, **asked),
         }
+
+    def node(self, node_id: str, owned: list[str], account: Account) -> dict[str, Any] | None:
+        """The thread (`PRRT_eval…`), review (`PRR_eval…`) or review comment (`PRRC_eval…`) with this id, on a pull
+        request of an `owned` repository, as the graph shows it."""
+        kind, _, at = node_id.partition("_eval")
+        for (repo, number), row in self._pulls.items():
+            if repo not in owned:
+                continue
+            url = f"https://github.com/{repo}/pull/{number}"
+            comments = [comment for thread in row["threads"] for comment in thread["comments"]]
+            found = (
+                [self.thread(t, url, account) for t in row["threads"] if kind == "PRRT" and t["id"] == node_id]
+                + [_review(r, repo, url, account) for r in row["reviews"] if kind == "PRR" and str(r["id"]) == at]
+                + [_review_comment(c, url, account) for c in comments if kind == "PRRC" and str(c["id"]) == at]
+            )
+            if found:
+                return found[0]
+        return None
 
     def find(self, thread_id: str) -> tuple[str, int, dict[str, Any]] | None:
         """The repository, pull request and row of the thread with this id."""

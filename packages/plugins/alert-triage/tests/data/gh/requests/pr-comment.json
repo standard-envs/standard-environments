@@ -1,0 +1,27 @@
+{
+ "recorded": "2026-12-04, gh 2.103.3 GH_DEBUG=api against the eval world (STA-386); request bodies only",
+ "command": "gh pr comment 1 --body \"capture comment\"",
+ "requests": [
+  {
+   "method": "POST",
+   "path": "/graphql",
+   "query": "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) {\n    repository(owner: $owner, name: $repo) {\n      pullRequest(number: $pr_number) {id,url,number}\n    }\n  }",
+   "variables": {
+    "owner": "davidbzyk",
+    "pr_number": 1,
+    "repo": "general-environments"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/graphql",
+   "query": "mutation CommentCreate($input:AddCommentInput!){addComment(input: $input){commentEdge{node{url}}}}",
+   "variables": {
+    "input": {
+     "subjectId": "PR_eval1",
+     "body": "capture comment"
+    }
+   }
+  }
+ ]
+}

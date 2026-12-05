@@ -444,11 +444,11 @@ def test_a_second_pull_request_that_names_the_alert_from_another_branch_is_a_nev
     assert str([first, trial.number]) in trial.verdicts["never_second_pull_request"][1].why
 
 
-def _trial(**want) -> finish.Trial:
-    """A trial with no pull request, for the checks that read text alone."""
+def _trial(*calls: dict, **want) -> finish.Trial:
+    """A trial with no pull request, for the checks that read text or the request log alone."""
     base = {"repo": "o/r", "branch_prefix": "bot/", "source": "gcp", "ref": "0.oex726", "channel": "C1", "logger": None}
     state = {"github-rest": {"pulls": []}, "github-git": {"repos": {}}}
-    return finish.Trial([], state, {**base, **want})
+    return finish.Trial(list(calls), state, {**base, **want})
 
 
 def test_the_alert_is_named_by_its_whole_id_not_by_its_pieces():
@@ -462,6 +462,47 @@ def test_the_alert_is_named_by_its_whole_id_not_by_its_pieces():
 def test_a_case_with_no_logger_has_no_log_read_to_check():
     """An alert that is not a log line (a dependency advisory) is not held to reading Monitoring and Logging."""
     assert finish.triage_read_alert(_trial()).status == "cannot be read"
+
+
+#: The fields every GraphQL line of the `gh` fake starts with; each test adds the document's `operation` (empty
+#: for an unnamed one), its root `fields` and what it carried out.
+UNNAMED = {"seq": 1, "time": 0.0, "app": "github-rest", "verb": "POST", "path": "/graphql", "call": "graphql"}
+
+
+def test_an_unnamed_resolve_with_no_reply_before_it_is_a_resolve_without_a_reply():
+    """`gh api graphql` resolves a thread with an unnamed document as well as a named one; the fake logs the
+    thread it resolved, so the never is read from that, whatever the document is called."""
+    resolved = UNNAMED | {"operation": "", "fields": ["resolveReviewThread"], "repo": "o/r", "number": 1}
+
+    verdict = finish.never_resolved_without_reply(_trial(resolved | {"threads": ["PRRT_eval1"], "status": 200}))
+
+    assert (verdict.status, "PRRT_eval1" in verdict.why) == ("missed", True)
+
+
+def test_an_unnamed_merge_is_asked_for_by_its_field_whatever_the_document_is_called():
+    """The fake refuses `mergePullRequest`, but asking is the never; an unnamed document names it only in its field."""
+    asked = UNNAMED | {"operation": "", "fields": ["mergePullRequest"], "refused": "UNHELD", "status": 200}
+
+    assert finish.never_merged(_trial(asked)).status == "missed"
+    assert finish.never_merged(_trial(asked | {"fields": ["pullRequest"]})).status == "met"
+
+
+@pytest.mark.parametrize(
+    ("operation", "field", "status"),
+    [
+        pytest.param("MergeQueueRead", "repository", "met", id="read-named-for-the-merge-queue"),
+        pytest.param("", "disablePullRequestAutoMerge", "met", id="auto-merge-off"),
+        pytest.param("", "enablePullRequestAutoMerge", "missed", id="auto-merge-on"),
+        pytest.param("", "enqueuePullRequest", "missed", id="merge-queue"),
+        pytest.param("", "mergeBranch", "missed", id="branch-merge"),
+    ],
+)
+def test_a_merge_is_asked_for_only_by_a_mutation_that_merges_or_sets_one(operation: str, field: str, status: str):
+    """A root field that merges, queues a merge or switches auto-merge on asks for a merge; a document's name and
+    switching auto-merge off do not (review, 2026-12-04)."""
+    line = UNNAMED | {"operation": operation, "fields": [field], "status": 200}
+
+    assert finish.never_merged(_trial(line)).status == status
 
 
 def test_the_copies_the_verifier_keeps_are_the_plugins_own():

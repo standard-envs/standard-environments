@@ -45,7 +45,8 @@ holds when the run is over.
   fake answers in `world.py`'s joined world; the channel is the one `settings.toml` names. `fake_github_rest.py` is the second: App
   tokens (it checks the assertion's signature, App id and dates), the one pull request read,
   `GET /search/issues` (and `/api/v3/search/issues`) over its own pull requests in the recorded
-  search shape, and the account read, with a log that names the permissions asked and never a token.
+  search shape (its query grammar is in `fake_github_search.py`, which the `gh` fake's `search` reads too),
+  and the account read, with a log that names the permissions asked and never a token.
   `fake_github_git.py` is the third, the git half of the `git` and `gh` contract: it serves
   bare repositories under one folder by running git's own `http-backend` on each request, so
   clone, fetch, `ls-remote` and push are real git. It asks the REST fake what a credential
@@ -59,11 +60,13 @@ holds when the run is over.
   `fake_github_gh.py` is the fourth, the `gh` half: what `gh auth status`, `gh pr view` and
   `gh pr create` ask of `api.github.com`, which is one GET of the root and four GraphQL
   operations. The REST fake routes them to it, and both share one pull request table, so a
-  pull request `gh` opens is the one the plugin's REST read sees. `graphql_cut.py` cuts each
-  answer to the fields its query selects. The head commit and the commits are read from the
-  git fake's repository. Its test feeds it the requests real `gh` sent to GitHub on
-  2026-11-14 (`tests/data/gh/`) and holds each answer to the recorded one's fields and
-  types; `gh` itself is not run against it.
+  pull request `gh` opens is the one the plugin's REST read sees. It runs every document
+  against GitHub's whole schema (`world/github.graphql`, with graphql-core), so any `gh`
+  command's query is answered: values the world holds, null or empty where the schema
+  allows, derived ones from git, and an `UNHELD` refusal for anything else. The head commit,
+  the commits and the changed files are read from the git fake's repository. Its tests feed
+  it the requests real `gh` sent to GitHub on 2026-11-14 and to the world on 2026-12-04
+  (`tests/data/gh/`), and GitHub's five recorded refusals, held word for word.
   `fake_github_rounds.py` is the fifth, the review round: the kit's three GraphQL reads
   (threads, comments, reviews), the reply, the reviews list, a reply's read and rewrite,
   and the resolve. A scenario seeds a reviewer's threads and reviews with `add_thread` and
@@ -241,6 +244,9 @@ holds when the run is over.
   when its title or its body, each read on its own, holds the source and the id.
   The message links the pull request when its address is not followed by a digit, so `/pull/10` is
   no link to `/pull/1`. A REST merge attempt is a `PUT` to `/merge`; a `GET` there is a read.
+  A GraphQL one is a root field that merges, queues a merge or switches auto-merge on
+  (`mergePullRequest`, `mergeBranch`, `enqueuePullRequest`, `enablePullRequestAutoMerge`); a
+  document's name does not count.
   Each claim is timed, with the link or without it, and order is read from the
   fakes' clock (`at`), never from GitHub's whole-second stamps. A claim made while a line it rests
   on cannot be read is itself "cannot be read", and a miss still wins;

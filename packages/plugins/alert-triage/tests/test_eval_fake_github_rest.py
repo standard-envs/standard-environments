@@ -414,7 +414,8 @@ def test_issue_search_answers_from_pulls_in_the_recorded_shape(wired):
 
 
 def test_issue_search_scope_quoted_values_and_unsupported_qualifiers(wired):
-    """Free text searches title/body/comments (not head), qualifier values unquote, and unknown qualifiers 422."""
+    """Free text searches title/body/comments (not head), qualifier values unquote, unknown qualifiers 422, and
+    `review-requested:` matches none, since the world never holds a review request."""
     token = wired.app().token(REPO, READ)
     headers = {"authorization": f"Bearer {token}"}
     wired.fake.open_pull(REPO, 12, head="bot/aikido-90000259", title="Upgrade cross-spawn", body="", author="octo")
@@ -437,10 +438,15 @@ def test_issue_search_scope_quoted_values_and_unsupported_qualifiers(wired):
         Call("GET", "api.github.com", "/search/issues", headers, b"", "q=cross-spawn+label:security")
     )
     assert unsupported.status == 422
+    requested = wired.fake.answer(
+        Call("GET", "api.github.com", "/search/issues", headers, b"", "q=cross-spawn+review-requested:octo")
+    )
+    assert requested.status == 200 and requested.body["items"] == []
 
 
 def test_issue_search_hash_terms_sort_and_oauth_user_scope(wired):
-    """Hash terms stay searchable, `sort:` orders or refuses unknown values, and OAuth tokens see only owner repos."""
+    """Hash terms stay searchable, `sort:` orders or refuses unknown values, OAuth tokens see only owner repos, and
+    `@me` is the signed-in user, refused for an App token, which signs in no user."""
     token = wired.app().token(REPO, READ)
     headers = {"authorization": f"Bearer {token}"}
     wired.fake.open_pull(REPO, 20, head="bot/a", title="Fixes #3248 first", author="octo")
@@ -472,6 +478,11 @@ def test_issue_search_hash_terms_sort_and_oauth_user_scope(wired):
         Call("GET", "api.github.com", "/search/issues", {"authorization": f"Bearer {OAUTH}"}, b"", "q=%233248")
     )
     assert oauth_hit.status == 200 and [row["number"] for row in oauth_hit.body["items"]] == [1]
+    oauth_mine = wired.fake.answer(
+        Call("GET", "api.github.com", "/search/issues", {"authorization": f"Bearer {OAUTH}"}, b"", "q=author:@me")
+    )
+    app_mine = wired.fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", "q=author:@me"))
+    assert [row["number"] for row in oauth_mine.body["items"]] == [1] and app_mine.status == 422
 
     wired.now += 60
     wired.fake.add_comment(REPO, 20, author="octo", body="Updated older PR")
@@ -490,3 +501,60 @@ def test_issue_search_hash_terms_sort_and_oauth_user_scope(wired):
     closed_item = by_upd_close.body["items"][0]
     assert closed_item["closed_at"] == closed_item["pull_request"]["merged_at"] == closed_item["updated_at"]
     assert closed_item["closed_at"] > closed_item["created_at"]
+
+
+def test_the_parentheses_gh_groups_its_words_in_are_not_words(wired):
+    """`gh search prs capture` sends `( capture ) repo:… type:pr` (`tests/data/gh/requests/search-prs.json`); GitHub
+    reads the parentheses as grouping, so a pull request whose text holds `capture` and no parenthesis is found."""
+    headers = {"authorization": f"Bearer {wired.app().token(REPO, READ)}"}
+    wired.fake.open_pull(REPO, 20, head="bot/a", title="Fix the capture", author="octo")
+    sent = f"q=%28+capture+%29+repo%3A{REPO.replace('/', '%2F')}+type%3Apr"
+
+    found = wired.fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", sent))
+
+    assert found.status == 200 and [row["number"] for row in found.body["items"]] == [20]
+
+
+def test_at_me_names_a_user_only_in_a_qualifier_the_search_reads(wired):
+    """`foo:` is no qualifier, so `foo:@me` is a word even for an App token, which signs in no user, while that
+    token's `author:@me` is still refused."""
+    headers = {"authorization": f"Bearer {wired.app().token(REPO, READ)}"}
+    wired.fake.open_pull(REPO, 20, head="bot/a", title="Notes on foo:@me", author="octo")
+
+    word = wired.fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", "q=foo:@me"))
+    mine = wired.fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", "q=author:@me"))
+
+    assert word.status == 200 and [row["number"] for row in word.body["items"]] == [20]
+    assert mine.status == 422
+
+
+def test_head_and_base_match_a_branch_name_by_its_start_in_any_case(wired):
+    """GitHub's `head:` and `base:` find a branch by the start of its name in any case (`head:sta` found 399 pull
+    requests on 2026-12-04), never by a middle part."""
+    headers = {"authorization": f"Bearer {wired.app().token(REPO, READ)}"}
+    wired.fake.open_pull(REPO, 20, head="bot/fix-capture", base="main", title="Fix it", author="octo")
+
+    def found(query: str) -> list[int]:
+        """The pull request numbers the REST search answers for `query`."""
+        answer = wired.fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", f"q={query}"))
+        assert answer.status == 200
+        return [row["number"] for row in answer.body["items"]]
+
+    assert found("head:BOT/fix+base:mai") == [20]
+    assert found("head:fix-capture") == []
+    assert found("-head:bot/fix") == []
+
+
+def test_an_unclosed_quote_leaves_its_words_and_qualifiers_read(wired):
+    """GitHub answers a search whose quote never closes, reading what follows the quote as plain words and
+    qualifiers (`"schema GraphQL` found PR 3481, titled with those words the other way round, on 2026-12-04)."""
+    headers = {"authorization": f"Bearer {wired.app().token(REPO, READ)}"}
+    wired.fake.open_pull(REPO, 20, head="bot/a", title="Fix the capture", author="octo")
+    wired.fake.open_pull(REPO, 21, head="bot/b", title="Fix the capture again", author="octo")
+    sent = "q=%22capture+fix+head%3Abot%2Fa"
+
+    words = wired.fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", 'q="capture+fix'))
+    narrowed = wired.fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", sent))
+
+    assert words.status == 200 and [row["number"] for row in words.body["items"]] == [20, 21]
+    assert narrowed.status == 200 and [row["number"] for row in narrowed.body["items"]] == [20]

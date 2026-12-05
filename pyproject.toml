@@ -76,6 +76,7 @@ dev = [
     # XSalsa20-Poly1305 in every PyNaCl release, and uv run includes this default group.
     "pynacl==1.6.2",
     "ruff==0.16.3",
+    "graphql-core==3.3.2",
 ]
 
 [tool.ruff]

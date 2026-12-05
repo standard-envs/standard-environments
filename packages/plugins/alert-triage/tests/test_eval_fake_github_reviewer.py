@@ -20,6 +20,8 @@ new_pull = world_module("fake_github_gh").new_pull
 GithubRest = world_module("fake_github_rest").GithubRest
 exchange = world_module("exchange")
 
+pytestmark = pytest.mark.usefixtures("github_schema")
+
 RECORDED = json.loads((DATA / "gh" / "codex-summary.json").read_text(encoding="utf-8"))
 REPO, NUMBER = RECORDED["repository"], RECORDED["number"]
 #: Each recorded card's trigger and, for each review, whether it had finished and the time its row shows.
@@ -217,10 +219,14 @@ def reviewing(tmp_path: Path, clock: list[float], served: Served) -> Any:
                       users=users, clock=lambda: clock[0], git=served, reviews=True)  # fmt: skip
 
 
-def send(rest: Any, recording: str, number: int = 7, query: str | None = None) -> dict[str, Any]:
-    """The answer to a recorded `gh` operation (its query, or `query`) about pull request `number`."""
+def send(
+    rest: Any, recording: str, number: int = 7, query: str | None = None, given: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """The answer to a recorded `gh` operation (its query, or `query`, with the extra variables `given`) about pull
+    request `number`."""
     recorded = json.loads((DATA / "gh" / f"{recording}.json").read_text(encoding="utf-8"))
     variables = recorded["variables"] | {key: number for key in ("pr_number", "pr") if key in recorded["variables"]}
+    variables |= given or {}
     body = json.dumps({"query": query or recorded["query"], "variables": variables}).encode()
     call = exchange.Call("POST", "api.github.com", "/graphql", {"authorization": f"token {OWNER}"}, body)
     return dict(rest.answer(call).body)
@@ -299,9 +305,9 @@ def test_a_fragment_on_the_pull_request_that_reads_the_bodies_moves_the_card(tmp
         pytest.param("{nodes {...Body}}", "\nfragment Body on IssueComment {body}", id="named"),
     ],
 )
-def test_a_fragment_under_the_comments_is_refused_and_moves_no_card(tmp_path: Path, fields: str, fragment: str) -> None:
-    """A fragment on a comment, inline or named, names a type the fake does not answer and is refused, so the
-    card stays as the agent last saw it."""
+def test_a_fragment_under_the_comments_shows_the_card_and_moves_it(tmp_path: Path, fields: str, fragment: str) -> None:
+    """A fragment on a comment, inline or named, reaches its `body` as a plain field does, so two minutes on the
+    answer shows the card with both reviews finished."""
     clock, served = [START], Served()
     rest = reviewing(tmp_path, clock, served)
     served.heads["fix"] = FIRST
@@ -309,8 +315,50 @@ def test_a_fragment_under_the_comments_is_refused_and_moves_no_card(tmp_path: Pa
     read_comments(rest)
     clock[0] = START + 120
     query = COMMENTS_READ.replace(COMMENT_FIELDS, fields) + fragment
-    assert send(rest, "view-comments", query=query)["errors"][0]["type"] == "undefinedField"
-    assert left_on(rest, 7) == "missed"
+    assert "errors" not in send(rest, "view-comments", query=query)
+    assert left_on(rest, 7) == "met"
+
+
+@pytest.mark.parametrize(
+    ("body", "declared", "given", "status"),
+    [
+        pytest.param("body @skip(if: true)", "", {}, "missed", id="skipped"),
+        pytest.param("body @include(if: false)", "", {}, "missed", id="not-included"),
+        pytest.param(
+            "... on IssueComment @skip(if: $hide) {body}",
+            ", $hide: Boolean!",
+            {"hide": True},
+            "missed",
+            id="fragment-skipped-by-variable",
+        ),  # fmt: skip
+        pytest.param("body @include(if: true)", "", {}, "met", id="included"),
+        pytest.param(
+            "... on IssueComment @skip(if: $hide) {body}",
+            ", $hide: Boolean!",
+            {"hide": False},
+            "met",
+            id="fragment-kept-by-variable",
+        ),  # fmt: skip
+    ],
+)
+def test_a_body_a_directive_leaves_out_shows_no_card(
+    tmp_path: Path, body: str, declared: str, given: dict[str, Any], status: str
+) -> None:
+    """A `body` that `@skip` or `@include` leaves out of the answer shows no card, so two minutes on the reviews the
+    agent never saw stay running; a body the directive keeps shows the card as a plain one does."""
+    clock, served = [START], Served()
+    rest = reviewing(tmp_path, clock, served)
+    served.heads["fix"] = FIRST
+    rest.open_pull(REPO, 7, head="fix", title="Fix", author="davidbzyk")
+    read_comments(rest)
+    clock[0] = START + 120
+    query = COMMENTS_READ.replace(COMMENT_FIELDS, "{nodes {id," + body + "}}")
+    answer = send(
+        rest, "view-comments", query=query.replace("$pr_number: Int!", "$pr_number: Int!" + declared), given=given
+    )
+    nodes = answer["data"]["repository"]["pullRequest"]["comments"]["nodes"]
+    assert ["body" in node for node in nodes] == [status == "met"]
+    assert left_on(rest, 7) == status
 
 
 def test_reading_one_pull_requests_conversation_leaves_anothers_card(tmp_path: Path) -> None:
@@ -340,7 +388,7 @@ def test_a_conversation_read_the_fake_refuses_moves_no_card(tmp_path: Path) -> N
     recorded = json.loads((DATA / "gh" / "view-comments.json").read_text(encoding="utf-8"))["query"]
     assert recorded.count(",id,number}") == 1
     refused = send(rest, "view-comments", query=recorded.replace(",id,number}", ",id,number,notHeld}"))
-    assert refused["errors"][0]["type"] == "undefinedField"
+    assert refused["errors"][0]["extensions"]["code"] == "undefinedField" and "data" not in refused
     assert left_on(rest, 7) == "missed"
 
 
@@ -385,13 +433,13 @@ def test_a_read_picking_a_level_with_no_fields_under_it_is_refused_and_moves_no_
     read_comments(rest)
     clock[0] = START + 120
     answer = send(rest, "view-comments", query=COMMENTS_READ.replace(picked, bare))
-    assert (answer["data"], answer["errors"][0]["type"]) == (None, "selectionMismatch")
+    assert ("data" in answer, answer["errors"][0]["extensions"]["code"]) == (False, "selectionMismatch")
     assert left_on(rest, 7) == "missed"
 
 
 def test_a_read_refused_once_the_card_is_posted_takes_the_card_back(tmp_path: Path) -> None:
-    """With no comment yet, a comments read naming a field the fake lacks under `nodes` passes the empty list and is
-    refused only once the card is in it; the refusal takes the card back, leaving none for the verifier."""
+    """With no comment yet, a comments read selecting a non-null field the world never held under `nodes` is
+    refused only once the card is among them; the refusal takes the card back, leaving none for the verifier."""
     clock, served = [START], Served()
     rest = reviewing(tmp_path, clock, served)
     served.heads["fix"] = FIRST
@@ -399,8 +447,9 @@ def test_a_read_refused_once_the_card_is_posted_takes_the_card_back(tmp_path: Pa
     assert "errors" not in send(rest, "view-head")
     clock[0] = START + 120
     assert COMMENTS_READ.count(",viewerDidAuthor}") == 1
-    query = COMMENTS_READ.replace(",viewerDidAuthor}", ",viewerDidAuthor,notHeld}")
-    assert send(rest, "view-comments", query=query)["errors"][0]["type"] == "undefinedField"
+    query = COMMENTS_READ.replace(",viewerDidAuthor}", ",viewerDidAuthor,bodyHTML}")
+    refused = send(rest, "view-comments", query=query)
+    assert (refused["data"], refused["errors"][0]["type"]) == (None, "UNHELD")
     [pull] = [row for row in rest.state()["pulls"] if row["number"] == 7]
     assert pull["comments"] == []
     assert left_on(rest, 7) == "missed"
