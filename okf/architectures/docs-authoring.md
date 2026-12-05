@@ -59,6 +59,7 @@ distill the cited OKF notes in application navigation order and are maintained m
 Each navigation section has a top-level guide (`tasks` is titled `Evaluations`, `credentials`
 is titled `Settings`), and its detail guides are children by `parent_slug`. Section-level
 context targets bind to the guide that explains them, and `DOCS_TARGETS` names that guide's slug.
+The `mcp-catalog` starter guide (titled `MCP`, `position` 3 right after `harnesses` in `services/api/src/ge_api/docs_seed.json`, STA-475) covers catalogue columns, single-source file browsing and downloads, and the `[[environment.mcp_servers]]` task TOML snippet, binding targets `mcp`, `mcp-library`, and `mcp-source`.
 The Custom benchmarks guide explains how Community search and filters narrow published cards.
 The CLI guide explains trace group discovery, local masking, named-folder upload,
 and the trace folder listing (STA-174). Its layout paragraph names a Harbor trial's

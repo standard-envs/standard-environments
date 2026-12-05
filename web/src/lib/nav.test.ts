@@ -14,7 +14,7 @@ const identities: readonly Identity[] = [
   { userId: "lab", displayName: "Lab", role: "lab", canReview: false },
 ];
 
-describe("NAV", /** Group the Registry removal checks on the nav. */ () => {
+describe("NAV", /** Group the Registry removal and MCP navigation checks on the nav. */ () => {
   it("has no Registry page, nav row or docs help", /** The retired Registry page is gone and unreachable from the nav, the palette and docs help (#1791). */ () => {
     expect(existsSync(resolve(process.cwd(), "src/app/(app)/registry"))).toBe(false);
     expect(NAV.map(/** Read each nav row's route. */ (item) => item.href)).not.toContain("/registry");
@@ -28,6 +28,17 @@ describe("NAV", /** Group the Registry removal checks on the nav. */ () => {
       const capabilities = capabilitiesFor(identity);
       expect(review?.visible(identity, capabilities)).toBe(false);
       expect(visibleNav(identity, capabilities).map(/** Read each shown route. */ (item) => item.href)).not.toContain("/review");
+    }
+  });
+
+  it("places MCP right after Harnesses in NAV for all identities", /** Verify MCP sits immediately after Harnesses in the navigation bar. */ () => {
+    const hrefs = NAV.map(/** Read each nav row's route. */ (item) => item.href);
+    const harnessesIndex = hrefs.indexOf("/harnesses");
+    expect(harnessesIndex).toBeGreaterThanOrEqual(0);
+    expect(NAV[harnessesIndex + 1]).toMatchObject({ href: "/mcp", label: "MCP" });
+    for (const identity of identities) {
+      const shown = visibleNav(identity, capabilitiesFor(identity)).map(/** Read each shown route. */ (item) => item.href);
+      expect(shown).toContain("/mcp");
     }
   });
 });

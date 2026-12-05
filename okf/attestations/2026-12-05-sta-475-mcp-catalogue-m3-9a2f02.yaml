@@ -1,0 +1,6 @@
+- note: "okf/architectures/rest-inventory.md"
+  by: "antigravity/sta-475-mcp-catalogue-m3"
+  at: "2026-12-05T21:53:56.681402Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/rest-inventory.md lines 1-45; ran pnpm rest-inventory and rest-inventory:check confirming only mcp-catalog-client.ts unresolved entry was added to web/rest-inventory.json."

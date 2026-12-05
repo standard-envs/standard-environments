@@ -1,7 +1,7 @@
 {
   "slug": "campaigns",
   "title": "Campaigns",
-  "position": 5,
+  "position": 6,
   "blocks": [
     {"id": "campaigns-section-0", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "A campaign lets several people finish one public benchmark on one setup, each paying for the evaluations they pledge. Compute is metered and not charged yet.", "styles": {}}], "children": []},
     {"id": "campaigns-start-or-join", "type": "heading", "props": {"level": 2}, "content": [{"type": "text", "text": "Start or join", "styles": {}}], "children": []},

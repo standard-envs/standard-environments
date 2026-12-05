@@ -472,6 +472,7 @@
     {"file":"src/data/harness-client.ts","text":"`${API_BASE_URL}/harnesses${path}`"},
     {"file":"src/data/harness-client.ts","text":"`${API_BASE_URL}/harnesses/versions/${encodeURIComponent(version)}/${action}${path ? `?${new URLSearchParams({ path })}` : \"\"}`"},
     {"file":"src/data/leaderboard-model-groups.ts","text":"\"/settings\""},
+    {"file":"src/data/mcp-catalog-client.ts","text":"`${API_BASE_URL}/mcp-catalog${path}`"},
     {"file":"src/data/orgs-client.ts","text":"`${API_BASE_URL}/orgs${path}`"},
     {"file":"src/data/people-client.ts","text":"`${API_BASE_URL}/admin/people${path}`"},
     {"file":"src/data/plugin-settings-client.ts","text":"`${API_BASE_URL}/settings/plugins/${encodeURIComponent(plugin)}/conversations${pageQuery(options)}`"},

@@ -1,0 +1,145 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vitest";
+import { McpSource } from "./source";
+
+vi.mock("@/lib/identity", /** Provide the authenticated viewer identity. */ () => ({
+  useIdentity: /** Return a signed-in viewer identity. */ () => ({ identity: { userId: "viewer-1" } }),
+}));
+
+afterEach(/** Restore global fetch after each test. */ () => vi.unstubAllGlobals());
+
+const sampleServer = {
+  slug: "github-mcp",
+  name: "GitHub",
+  group: "modelcontextprotocol/servers",
+  language: "typescript",
+  transport: "stdio",
+  upstream: "https://github.com/modelcontextprotocol/servers",
+  version_or_pin: "v0.6.2",
+  tool_count: 2,
+  needs_credentials: true,
+  description: "Manage repositories and pull requests.",
+  tool_names: ["create_issue", "get_pull_request"],
+  license: "MIT",
+  digest: "sha256:" + "a".repeat(64),
+  updated_at: "2026-12-05T12:00:00Z",
+};
+
+const sampleTree = {
+  kind: "mcp",
+  repository: "github-mcp",
+  revision: sampleServer.digest,
+  paths: ["README.md", "src/index.ts"],
+  sizes: { "README.md": 18, "src/index.ts": 24 },
+  entrypoints: ["README.md"],
+  view: "original",
+};
+
+/** Mount the MCP detail view against mocked M1 endpoints. */
+function renderSource(serverOverrides: Partial<typeof sampleServer> = {}, fileBody = "# GitHub MCP\n") {
+  const server = { ...sampleServer, ...serverOverrides };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(/** Serve MCP server metadata, source tree, and file text. */ async (url: string) => {
+      if (url.endsWith("/tree")) return Response.json(sampleTree);
+      if (url.includes("/file?")) return new Response(fileBody);
+      return Response.json(server);
+    }),
+  );
+  return render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <McpSource slug="github-mcp" />
+    </QueryClientProvider>,
+  );
+}
+
+it("renders a single source view with Download source, Copy, Raw / download, safe Upstream, and task TOML", /** Verify detail layout, single source view without adapter tab, downloads, and TOML snippet. */ async () => {
+  const user = userEvent.setup();
+  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  const { container } = renderSource();
+
+  expect(container.firstElementChild).toHaveClass("h-full", "overflow-y-auto");
+  expect(await screen.findByRole("heading", { name: "GitHub" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Harbor adapter" })).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "← MCP" })).toHaveAttribute("href", "/mcp");
+  expect(screen.getByRole("link", { name: "Download source" })).toHaveAttribute(
+    "href",
+    "/api/ge/mcp-catalog/github-mcp/archive",
+  );
+  expect(screen.getByRole("link", { name: "Upstream ↗" })).toHaveAttribute("href", sampleServer.upstream);
+  expect(await screen.findByRole("link", { name: "Raw / download" })).toHaveAttribute(
+    "href",
+    expect.stringContaining("/api/ge/mcp-catalog/github-mcp/file?"),
+  );
+
+  expect(screen.getByText(/\[\[environment\.mcp_servers\]\]/)).toBeVisible();
+  expect(screen.getByText(/name = "github-mcp"/)).toBeVisible();
+  expect(screen.getByText(/transport = "stdio"/)).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "Copy" }));
+  expect(writeText).toHaveBeenCalledWith("# GitHub MCP\n");
+});
+
+it("hides unsafe upstream links and emits url for streamable HTTP transport", /** Verify unsafe URL rejection and HTTP transport TOML fields. */ async () => {
+  renderSource({ upstream: "javascript:alert(1)", transport: "http" });
+  expect(await screen.findByRole("heading", { name: "GitHub" })).toBeVisible();
+  expect(screen.queryByRole("link", { name: "Upstream ↗" })).not.toBeInTheDocument();
+  expect(screen.getByText(/transport = "streamable-http"/)).toBeVisible();
+  expect(screen.getByText(/url = /)).toBeVisible();
+});
+
+it("syncs selected file paths to ?path= and loads non-default files", /** Verify clicking a tree file updates ?path= and fetches its content. */ async () => {
+  const user = userEvent.setup();
+  const fetchMock = vi.fn(/** Serve metadata, tree, and per-path file contents. */ async (url: string) => {
+    if (url.endsWith("/tree")) return Response.json(sampleTree);
+    if (url.includes("/file?")) {
+      const target = new URL(url, "http://localhost").searchParams.get("path");
+      return new Response(target === "src/index.ts" ? "export const ok = true;\n" : "# GitHub MCP\n");
+    }
+    return Response.json(sampleServer);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <McpSource slug="github-mcp" initialPath="README.md" />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByText(/# GitHub MCP/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: /src\s*\// }));
+  await user.click(screen.getByRole("button", { name: /index\.ts/ }));
+  const preview = await screen.findByRole("region", { name: "Preview src/index.ts" });
+  expect(preview).toHaveTextContent("export const ok = true;");
+  expect(window.location.search).toBe("?path=src%2Findex.ts");
+});
+
+it("reports clipboard denial when copying fails", /** Verify clipboard rejection displays fallback guidance. */ async () => {
+  const user = userEvent.setup();
+  vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("denied"));
+  renderSource();
+
+  await screen.findByRole("heading", { name: "GitHub" });
+  await user.click(screen.getByRole("button", { name: "Copy snippet" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Could not copy. Try again or use Raw / download.",
+  );
+});
+
+it("surfaces HTTP error details when metadata or source tree requests fail", /** Verify explicit error alerts for server and tree load failures. */ async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(/** Fail tree and server requests with explicit error messages. */ async (url: string) =>
+      Response.json({ detail: url.endsWith("/tree") ? "Tree missing" : "Server missing" }, { status: 404 }),
+    ),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <McpSource slug="missing-mcp" />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByText("Server missing")).toBeVisible();
+  expect(await screen.findByText("Tree missing")).toBeVisible();
+});

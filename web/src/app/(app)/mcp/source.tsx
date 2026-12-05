@@ -1,0 +1,226 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+
+import { SourceBrowser } from "@/components/source-browser";
+import {
+  fetchMcpFile,
+  fetchMcpServer,
+  fetchMcpTree,
+  mcpArchiveUrl,
+  mcpFileUrl,
+  type McpServer,
+} from "@/data/mcp-catalog-client";
+import { useIdentity } from "@/lib/identity";
+
+/** Allow only safe HTTPS upstream URLs without embedded credentials. */
+function safeUpstreamUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" && !parsed.username && !parsed.password ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Build the Harbor `[[environment.mcp_servers]]` TOML snippet for a server. */
+function taskTomlSnippet(server: McpServer): string {
+  const normalizedTransport = server.transport === "http" ? "streamable-http" : server.transport;
+  const lines = [
+    "[[environment.mcp_servers]]",
+    `name = ${JSON.stringify(server.slug)}`,
+    `transport = ${JSON.stringify(normalizedTransport)}`,
+  ];
+  if (normalizedTransport === "sse" || normalizedTransport === "streamable-http") {
+    lines.push('url = "http://localhost:8000/mcp"');
+  } else {
+    lines.push('command = "<command>"');
+    lines.push("args = []");
+  }
+  return lines.join("\n");
+}
+
+/** Single-view source browser and task TOML snippet for an MCP server. */
+export function McpSource({
+  slug,
+  initialPath = null,
+}: {
+  slug: string;
+  initialPath?: string | null;
+}) {
+  const { identity } = useIdentity();
+  const [selected, setSelected] = useState<string | null>(initialPath);
+  const [copiedFile, setCopiedFile] = useState(false);
+  const [copiedSnippet, setCopiedSnippet] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
+
+  const server = useQuery({
+    queryKey: ["mcp-server", identity.userId, slug],
+    queryFn: /** Load MCP server metadata with request cancellation. */ ({ signal }) => fetchMcpServer(slug, signal),
+    retry: false,
+  });
+
+  const tree = useQuery({
+    queryKey: ["mcp-tree", identity.userId, slug],
+    queryFn: /** Load the stored CAS source tree with request cancellation. */ ({ signal }) => fetchMcpTree(slug, signal),
+    retry: false,
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+  });
+
+  const path = useMemo(
+    /** Prefer the selected path, then server entrypoints, README, or the first path. */
+    () =>
+      selected && tree.data?.paths.includes(selected)
+        ? selected
+        : (tree.data?.entrypoints[0] ??
+          tree.data?.paths.find(/** Match README as default preview file. */ (entry) => /(^|\/)README\.md$/i.test(entry)) ??
+          tree.data?.paths[0]),
+    [selected, tree.data],
+  );
+
+  const file = useQuery({
+    queryKey: ["mcp-file", identity.userId, slug, tree.data?.revision, path],
+    enabled: !!tree.data && !!path,
+    retry: false,
+    queryFn: /** Load preview text for the active source path. */ ({ signal }) =>
+      fetchMcpFile(slug, tree.data!.revision, path!, signal),
+  });
+
+  /** Keep the selected file path reflected in the browser URL. */
+  const selectFile = useCallback((nextPath: string) => {
+    setSelected(nextPath);
+    setCopiedFile(false);
+    setCopyError(null);
+    window.history.replaceState(null, "", `?${new URLSearchParams({ path: nextPath })}`);
+  }, []);
+
+  /** Copy file contents or TOML snippet with visible clipboard denial feedback. */
+  async function copyText(value: string, kind: "file" | "snippet") {
+    setCopyError(null);
+    if (kind === "file") setCopiedFile(false);
+    else setCopiedSnippet(false);
+    try {
+      await navigator.clipboard.writeText(value);
+      if (kind === "file") setCopiedFile(true);
+      else setCopiedSnippet(true);
+    } catch {
+      setCopyError("Could not copy. Try again or use Raw / download.");
+    }
+  }
+
+  const upstream = safeUpstreamUrl(server.data?.upstream);
+  const snippet = server.data ? taskTomlSnippet(server.data) : null;
+
+  return (
+    <div data-docs-target="mcp-source" tabIndex={-1} className="h-full overflow-y-auto">
+      <div className="mx-auto max-w-[1500px] space-y-5 p-6">
+        <Link
+          href="/mcp"
+          className="inline-flex items-center rounded-md border border-border bg-panel px-3 py-1.5 text-sm font-medium text-accent"
+        >
+          ← MCP
+        </Link>
+
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-2">
+            <h1 className="text-2xl font-semibold">{server.data?.name ?? slug}</h1>
+            {server.data?.description && (
+              <p className="max-w-3xl text-sm text-muted">{server.data.description}</p>
+            )}
+            {server.data && (
+              <div className="flex flex-wrap gap-3 font-mono text-xs text-muted">
+                <span>{server.data.group}</span>
+                <span>{server.data.language}</span>
+                <span>{server.data.transport}</span>
+                {server.data.version_or_pin && <span>{server.data.version_or_pin}</span>}
+                {server.data.license && <span>{server.data.license}</span>}
+                {server.data.needs_credentials === true && (
+                  <span className="text-warn">Credentials required</span>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-3 text-sm">
+            {tree.data && (
+              <a
+                href={mcpArchiveUrl(slug)}
+                className="rounded-md border border-border bg-panel px-3 py-1.5 font-medium text-accent"
+              >
+                Download source
+              </a>
+            )}
+            {upstream && (
+              <a
+                href={upstream}
+                target="_blank"
+                rel="noreferrer"
+                className="rounded-md border border-border bg-panel px-3 py-1.5 font-medium text-accent"
+              >
+                Upstream ↗
+              </a>
+            )}
+          </div>
+        </div>
+
+        {copyError && <p role="alert" className="text-sm text-warn">{copyError}</p>}
+        {server.error && (
+          <p role="alert" className="rounded-lg border border-border p-4 text-sm text-warn">
+            {server.error.message}
+          </p>
+        )}
+        {tree.error && (
+          <p role="alert" className="rounded-lg border border-border p-4 text-sm text-warn">
+            {tree.error.message}
+          </p>
+        )}
+
+        {snippet && (
+          <section aria-labelledby="mcp-use-in-task" className="space-y-2 rounded-lg border border-border bg-panel p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 id="mcp-use-in-task" className="text-sm font-medium">Use in a task</h2>
+              <button
+                type="button"
+                onClick={/** Copy the task.toml MCP server block. */ () => void copyText(snippet, "snippet")}
+                className="rounded-md border border-border bg-bg px-3 py-1 text-xs font-medium text-accent"
+              >
+                {copiedSnippet ? "Copied snippet" : "Copy snippet"}
+              </button>
+            </div>
+            <pre className="overflow-x-auto rounded border border-border bg-bg p-3 font-mono text-xs">
+              <code>{snippet}</code>
+            </pre>
+          </section>
+        )}
+
+        {tree.isPending && <p className="text-sm text-muted">Reading source tree…</p>}
+
+        {tree.data && (
+          <>
+            <div className="flex flex-wrap justify-between gap-3 text-xs text-muted">
+              <span className="font-mono">
+                {tree.data.repository} · {tree.data.revision.slice(0, 12)}
+              </span>
+            </div>
+            <SourceBrowser
+              key={`${slug}-${tree.data.revision}`}
+              tree={tree.data}
+              path={path}
+              onSelect={selectFile}
+              content={file.data}
+              loading={file.isFetching}
+              error={file.error}
+              copied={copiedFile}
+              onCopy={/** Copy the currently previewed MCP source file. */ (value) => copyText(value, "file")}
+              rawUrl={path ? mcpFileUrl(slug, tree.data.revision, path, true) : undefined}
+            />
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

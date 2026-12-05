@@ -1,7 +1,7 @@
 {
   "slug": "review",
   "title": "Review",
-  "position": 6,
+  "position": 7,
   "blocks": [
     {"id": "review-section", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Human review lets a person choose between agent outputs when a program can't judge them, such as writing or document edits. It works from a finished run.", "styles": {}}], "children": []},
     {"id": "review-review-outputs", "type": "heading", "props": {"level": 2}, "content": [{"type": "text", "text": "Review outputs", "styles": {}}], "children": []},
