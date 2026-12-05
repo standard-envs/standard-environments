@@ -102,10 +102,17 @@ def _tracked(monkeypatch: pytest.MonkeyPatch, paths: list[str]) -> None:
         if "ls-files" not in command:
             raise RuntimeError(f"the fixture answers no such Git read: {command}")
         specs = command[command.index("--") + 1 :] if "--" in command else []
+        assert not any(spec.startswith(":") for spec in specs), specs
         chosen = [
             path
             for path in paths
-            if not specs or any(fnmatch.fnmatchcase(path, spec) for spec in specs)
+            if not specs
+            or any(
+                fnmatch.fnmatchcase(path, spec)
+                or path == spec
+                or path.startswith(spec.rstrip("/") + "/")
+                for spec in specs
+            )
         ]
         return b"".join(os.fsencode(f"{path}\0") for path in chosen)
 
@@ -1478,10 +1485,11 @@ def test_without_a_map_a_relative_dynamic_import_is_resolved_against_its_package
     assert "services/worker/tests/test_other.py" not in gate.import_readers(VISIBLE)
 
 
-def test_without_a_map_a_deleted_module_selects_the_tests_that_imported_it(
+def test_a_deleted_module_in_no_tree_selects_the_map_readers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The deleted file is not in the pushed tree, so its readers come from its name."""
+    """The deleted file is not in the pushed tree, so the map's import facts name
+    the tests that read it, and an unrelated test stays out."""
     files = {
         "services/worker/tests/test_reader.py": "from ge_api import visibility\n",
         "services/worker/tests/test_other.py": "import json\n",
