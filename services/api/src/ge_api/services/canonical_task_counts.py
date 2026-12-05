@@ -690,6 +690,10 @@ def _reach_members(
     reach_all(session, "members", [f"custom_members:{o}/{n}" for o, n in families])
 
 
+# Review (2026-12-05, #3585): kept beside the count refresh, not in its own module.
+# `lock_canonical_members` and this entry point take one order through the same
+# `_expand_families`, `_reach_members` and `_lock_member_rows`; a split would import
+# those back across modules.
 async def lock_task_writes(
     session: AsyncSession,
     *,

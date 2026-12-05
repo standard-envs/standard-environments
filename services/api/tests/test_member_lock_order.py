@@ -225,18 +225,125 @@ def _services() -> tuple[dict[str, list[int]], dict[str, Any]]:
     return writes, functions
 
 
+#: Bodies that run whenever their statement does; every other body is a branch.
+_ALWAYS = {(ast.With, "body"), (ast.AsyncWith, "body"), (ast.Try, "body")}
+#: Expressions that may skip a call inside them.
+_SKIPS = (
+    ast.IfExp,
+    ast.BoolOp,
+    ast.Lambda,
+    ast.ListComp,
+    ast.SetComp,
+    ast.DictComp,
+    ast.GeneratorExp,
+)
+Place = tuple[ast.AST, str, int]
+
+
+def _body(node: ast.AST, parent: ast.AST) -> tuple[str, int]:
+    """The body field of *parent* that holds statement *node*, and its index there."""
+    return next(
+        (name, index)
+        for name, value in ast.iter_fields(parent)
+        if isinstance(value, list)
+        for index, item in enumerate(value)
+        if item is node
+    )
+
+
+def _places(
+    node: ast.AST, parents: dict[ast.AST, ast.AST], top: ast.AST
+) -> list[Place]:
+    """Each (owner, body, index) of a statement holding *node*, innermost first."""
+    places: list[Place] = []
+    while node is not top:
+        parent = parents[node]
+        if isinstance(node, ast.stmt):
+            places.append((parent, *_body(node, parent)))
+        node = parent
+    return places
+
+
+def _flag(owner: ast.AST, field: str) -> str | None:
+    """The name an `if name:` body runs only while true, for that body."""
+    if (
+        isinstance(owner, ast.If)
+        and field == "body"
+        and isinstance(owner.test, ast.Name)
+    ):
+        return owner.test.id
+    return None
+
+
+def _reached(
+    call: ast.AST, parents: dict[ast.AST, ast.AST], top: ast.AST, fixed: set[str]
+) -> tuple[list[Place], set[str]]:
+    """The places after which *call* has run on every path where each returned name is
+    true; an `if name:` body counts as its statement when *name* is in *fixed*."""
+    places: list[Place] = []
+    flags: set[str] = set()
+    node = call
+    while node is not top:
+        parent = parents[node]
+        if not places and isinstance(parent, _SKIPS):
+            return [], set()
+        if isinstance(node, ast.stmt):
+            field, index = _body(node, parent)
+            places.append((parent, field, index))
+            if (flag := _flag(parent, field)) in fixed:
+                flags.add(str(flag))
+            elif (type(parent), field) not in _ALWAYS:
+                return places, flags
+        node = parent
+    return places, flags
+
+
 def _unlocked(function: ast.AST, cover: str, writes: list[int]) -> list[int]:
-    """The *writes* lines no *cover* call precedes since the last commit before them."""
+    """The *writes* lines no *cover* call reaches on every path since the last commit
+    before them: a call inside a branch covers only later writes in that branch."""
+    parents = {
+        child: node
+        for node in ast.walk(function)
+        for child in ast.iter_child_nodes(node)
+    }
+    assert isinstance(function, ast.AsyncFunctionDef | ast.FunctionDef)
+    arguments = function.args
+    # A parameter never rebound is one flag: `if apply:` twice is one branch.
+    fixed = {
+        argument.arg
+        for argument in [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs]
+    } - {
+        node.id
+        for node in ast.walk(function)
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
+    }
     calls = [node for node in ast.walk(function) if isinstance(node, ast.Call)]
     commits = [call.lineno for call in calls if _called(call) == "commit"]
-    covers = [call.lineno for call in calls if _called(call) == cover]
-    return [
-        line
-        for line in writes
-        if not any(
-            max([0, *(c for c in commits if c < line)]) < n < line for n in covers
-        )
+    covers = [
+        (call.lineno, *_reached(call, parents, function, fixed))
+        for call in calls
+        if _called(call) == cover
     ]
+    late: set[int] = set()
+    for node in ast.walk(function):
+        if not (
+            isinstance(node, ast.stmt | ast.expr)
+            and node.lineno in writes
+            and _write_line(node)
+        ):
+            continue
+        places = _places(node, parents, function)
+        held = {(id(o), f): i for o, f, i in places}
+        flags = {_flag(o, f) for o, f, _ in places}
+        start = max([0, *(c for c in commits if c < node.lineno)])
+        if not any(
+            start < line
+            and needed <= flags
+            and any(held.get((id(o), f), -1) > i for o, f, i in reached)
+            for line, reached, needed in covers
+        ):
+            late.add(node.lineno)
+    return sorted(late)
 
 
 def test_every_trigger_source_writer_names_its_lock() -> None:
@@ -251,6 +358,41 @@ def test_every_trigger_source_writer_names_its_lock() -> None:
         and (lines := _unlocked(functions[name], cover, writes[name]))
     }
     assert late == {}
+
+
+@pytest.mark.parametrize(
+    ("body", "late"),
+    [
+        ("await lock_task_writes(s)\n    task.visibility = v", []),
+        (
+            "if changed:\n        await lock_task_writes(s)\n    task.visibility = v",
+            [4],
+        ),
+        (
+            "async with s:\n        await lock_task_writes(s)\n    task.visibility = v",
+            [],
+        ),
+        (
+            "if apply:\n        await lock_task_writes(s)\n"
+            "    if apply:\n        task.visibility = v",
+            [],
+        ),
+        (
+            "if apply:\n        await lock_task_writes(s)\n"
+            "    if other:\n        task.visibility = v",
+            [5],
+        ),
+        ("x = lock_task_writes(s) if apply else None\n    task.visibility = v", [3]),
+    ],
+)
+def test_a_lock_covers_only_the_writes_every_path_reaches(
+    body: str, late: list[int]
+) -> None:
+    """A lock inside a branch covers no write after that branch, unless both sit under
+    `if` on the same parameter the function never rebinds."""
+    tree = ast.parse(f"async def f(s, v, apply, other):\n    {body}\n")
+    writes, functions = _scan(tree, "m")
+    assert _unlocked(functions["m.f"], "lock_task_writes", writes["m.f"]) == late
 
 
 @pytest.mark.parametrize(
@@ -545,3 +687,44 @@ async def test_benchmark_writes_lock_its_families_and_the_added_keys(
     writes.assert_awaited_once_with(
         session, keys=[added], families=[("o", "t")], task_ids=[added]
     )
+
+
+@pytest.mark.asyncio
+async def test_a_publication_locks_its_orgs_before_member_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An ingest batch locks an org, then its member rows; a publication of the same org
+    must too, or each holds the lock the other waits for."""
+    from ge_api.services import bundles
+    from ge_core.ports.identity import Principal, Role
+
+    taken: list[str] = []
+
+    async def refusals(*_: object) -> list[None]:
+        """Record the org locks `org_refusals` takes; refuse nothing."""
+        taken.append("orgs")
+        return [None]
+
+    async def members(*_: object, **__: object) -> None:
+        """Record the member locks, then stop before the bundle's writes."""
+        taken.append("members")
+        raise LookupError("stop")
+
+    found = MagicMock(**{"tuples.return_value": []})
+    session = AsyncMock(execute=AsyncMock(return_value=found))
+    session.scalars = AsyncMock(return_value=[])
+    monkeypatch.setattr(bundles, "lock_task_identities", AsyncMock())
+    monkeypatch.setattr(bundles, "org_refusals", refusals)
+    monkeypatch.setattr(canonical_task_counts, "lock_task_writes", members)
+    item = SimpleNamespace(
+        digest="sha256:" + "b" * 64,
+        metadata=SimpleNamespace(org="o", name="new", qualified_name="o/new"),
+    )
+    with pytest.raises(LookupError):
+        await bundles.index_prepared_bundles(
+            session,
+            Principal(user_id="u1", role=Role.CONTRIBUTOR),
+            [item],
+            member_families=[("o", "old")],
+        )
+    assert taken == ["orgs", "members"]

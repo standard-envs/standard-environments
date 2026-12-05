@@ -73,3 +73,10 @@
   status: pass
   method: "After the review fixes: read the authoring lock-order sentence against benchmark_deletion.delete_benchmark's last transaction (RunGroup FOR UPDATE, then lock_benchmark_writes) and task_deletion.lock_versions' order (run groups, then lock_task_writes), at this head. The rest of the note was not re-read."
   details: "A delete's last transaction locks run groups before member rows (STA-413 review)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-413-member-key-lock-order"
+  at: "2026-12-05T22:48:38.168034Z"
+  kind: reread
+  status: pass
+  method: "After the CI review round: read the lock-order paragraph against bundles.index_prepared_bundles (org_refusals, then lock_task_writes), ingest.lock_batch (lock_orgs, then lock_task_writes), and test_member_lock_order._unlocked/_reached/_places at this head. The rest of the note was not re-read."
+  details: "Identity and org locks precede the member stages; the guard checks that the entry point reaches each write on every path (STA-413, #3585 review)."

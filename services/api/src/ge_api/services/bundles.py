@@ -788,16 +788,6 @@ async def index_prepared_bundles(
             )
         )
     }
-    if member_families:
-        from ge_api.services.canonical_task_counts import lock_task_writes
-
-        # After the identity locks, before the first write (`lock_order.py`).
-        await lock_task_writes(
-            session,
-            tasks=[task.task_id for task in existing.values()],
-            families=[*pairs, *member_families],
-        )
-
     # Only a fork kept in its parent's org skips membership; a chosen org does not.
     parent_org = (
         await session.scalar(
@@ -842,6 +832,16 @@ async def index_prepared_bundles(
             )
         if (refusal := refusals.get(item.digest)) is not None:
             raise TaskOrgRefused(refusal)
+    if member_families:
+        from ge_api.services.canonical_task_counts import lock_task_writes
+
+        # After the identity and org locks, as an ingest batch takes them, and before
+        # the first write (`lock_order.py`).
+        await lock_task_writes(
+            session,
+            tasks=[task.task_id for task in existing.values()],
+            families=[*pairs, *member_families],
+        )
 
     gates = {
         gate.task_id: gate

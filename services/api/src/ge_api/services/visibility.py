@@ -373,7 +373,7 @@ async def set_visibility(
         await lock_task_writes(session, tasks=[task.task_id])
         # Queue family projection so score-family locks precede publication locks.
         session.add(ScoreRefreshQueue(task_org=task.org, task_name=task.name))
-    task.visibility = visibility
+        task.visibility = visibility
     await session.flush()
     return task
 
