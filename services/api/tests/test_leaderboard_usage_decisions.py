@@ -91,6 +91,23 @@ def test_parent_agent_window_wins_over_complete_step_windows() -> None:
     )
 
 
+@pytest.mark.parametrize("missing", ["started_at", "finished_at"])
+def test_incomplete_step_window_makes_agent_duration_unknown(missing: str) -> None:
+    """A partial step cannot contribute to a complete multi-step duration."""
+    window = {
+        "started_at": "2026-01-01T00:00:00+00:00",
+        "finished_at": "2026-01-01T00:00:03+00:00",
+    }
+    partial = {key: value for key, value in window.items() if key != missing}
+
+    assert (
+        subject.agent_seconds(
+            {"source_step_executions": [window, partial], "source_step_count": 2}
+        )
+        is None
+    )
+
+
 def test_elapsed_rejects_incompatible_and_invalid_timestamps() -> None:
     """Malformed dates, mixed timezones and negative spans do not become durations."""
     assert subject.elapsed("not-a-date", "2026-01-01T00:00:00+00:00") is None
