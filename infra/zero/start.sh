@@ -63,7 +63,8 @@ if [ -z "$(cat "$config_dir/active-slot" 2>/dev/null || true)" ]; then
     if [ -n "$(docker ps -q --filter name='^/ge-zero-zero-1$' --filter status=running 2>/dev/null || true)" ]; then
       "$release_bin" --clear-redirect \
         && { GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
-          docker compose --project-directory "$config_dir" stop "zero-$slot" >/dev/null 2>&1 || true; }
+          docker compose --project-directory "$config_dir" stop "zero-$slot" >/dev/null 2>&1 || true; } \
+        && { "$release_bin" --restore-restart legacy || true; }
     fi
     exit 1
   fi

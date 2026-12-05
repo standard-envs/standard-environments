@@ -114,6 +114,7 @@ images="$TEST_STATE/images"
 containers="$TEST_STATE/containers"
 case "$verb" in
   update)
+    test ! -f "$TEST_STATE/update-fails" || exit 1
     case " $* " in *" --restart=no "*) echo no >"$TEST_STATE/policy-$service" ;; *) rm -f "$TEST_STATE/policy-$service" ;; esac
     exit 0 ;;
   start)
@@ -379,6 +380,8 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     },
     /** Return a slot container's Docker restart policy as the stub records it. */
     restartPolicy: (service: string) => read(`policy-${service}`).trim() || 'unless-stopped',
+    /** Fail every docker update so no restart policy can be changed. */
+    failUpdate: () => writeFileSync(join(directory, 'update-fails'), ''),
     /** Return true when a path exists inside the VM data directory. */
     dataExists: (rel: string) => existsSync(join(dataDir, rel)),
     /** Seed a Litestream lineage directory and optionally mark it active. */

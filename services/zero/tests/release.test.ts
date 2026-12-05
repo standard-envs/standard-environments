@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync, rmSync} from 'node:fs';
+import {join} from 'node:path';
 import test from 'node:test';
 import {NEW, OLD, REGISTRY, THIRD, composed, vm} from './release-helpers.ts';
 
@@ -77,6 +78,90 @@ test('a failed standby gives the serving slot back its restart policy and starts
     assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
     assert.equal(zero.restartPolicy('zero-blue'), 'unless-stopped');
     assert.equal(zero.order().includes('restart:zero-blue'), false);
+  });
+
+/** Leave green serving and blue stopped at restart=no after a swap whose state commit and redirect rollback both failed. */
+function strandedSwap() {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+  zero.failMv('active-slot');
+  zero.failNftPort('14848');
+  zero.run();
+  assert.deepEqual(zero.runningContainers(), {'zero-green': NEW});
+  rmSync(join(zero.directory, 'nft-fail-on-port-14848'));
+  return zero;
+}
+
+test('a poll that moves traffic back to the recorded slot starts it again before the standby is torn down',
+  /** Verify reconcile restores the stopped active slot when it takes traffic back from a stranded standby. */
+  t => {
+    const zero = strandedSwap();
+    t.after(zero.clean);
+    zero.release(JSON.stringify({image: OLD, commit: 'd'.repeat(40)}));
+    assert.equal(zero.run().status, 0);
+    assert.equal(zero.nftPort(), '14848');
+    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
+    assert.equal(zero.restartPolicy('zero-blue'), 'unless-stopped');
+  });
+
+test('a resumed swap that moves traffic back and then fails leaves the recorded slot running',
+  /** Verify the resumed-swap branch tears down the old standby and restores the active before it can fail. */
+  t => {
+    const zero = strandedSwap();
+    t.after(zero.clean);
+    zero.release(JSON.stringify({image: THIRD, commit: 'd'.repeat(40)}));
+    zero.registryDown();
+    assert.equal(zero.run().status, 0);
+    assert.equal(zero.nftPort(), '14848');
+    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
+    assert.equal(zero.restartPolicy('zero-blue'), 'unless-stopped');
+  });
+
+test('a swap whose restart policy cannot be set never starts the standby',
+  /** Verify a failed docker update stops the swap before the standby can take the change log. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    zero.failUpdate();
+    assert.equal(zero.run().status, 0);
+    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
+    assert.doesNotMatch(zero.calls(), /up --detach --wait zero-green/);
+    assert.match(zero.reports(), /could not start/);
+  });
+
+test('a failed standby that cannot be stopped leaves the serving slot at restart=no',
+  /** Verify the old slot is not restarted while a standby that still holds the change log keeps running. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), NEW);
+    t.after(zero.clean);
+    zero.breakTeardown('zero-green');
+    assert.equal(zero.run().status, 0);
+    assert.equal(zero.restartPolicy('zero-blue'), 'no');
+    assert.equal(zero.runningContainers()['zero-blue'], undefined);
+  });
+
+test('a failed standby that stops but cannot be removed still gives the serving slot back',
+  /** Verify a stopped standby whose rm failed does not keep the old slot down. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), NEW);
+    t.after(zero.clean);
+    zero.failRm('zero-green');
+    assert.equal(zero.run().status, 0);
+    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
+    assert.equal(zero.restartPolicy('zero-blue'), 'unless-stopped');
+  });
+
+test('a poller killed after the standby starts gives the old slot back on the next poll',
+  /** Verify crash cleanup tears down the stale standby and restores the slot left at restart=no. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    zero.killAfterUp('zero-green');
+    zero.run();
+    assert.equal(zero.restartPolicy('zero-blue'), 'no');
+    zero.release(JSON.stringify({image: OLD, commit: 'd'.repeat(40)}));
+    assert.equal(zero.run().status, 0);
+    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
+    assert.equal(zero.restartPolicy('zero-blue'), 'unless-stopped');
   });
 
 test('the image already running calls nothing',

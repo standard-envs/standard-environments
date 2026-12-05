@@ -274,7 +274,7 @@ wait_healthy() {
   return 1
 }
 
-# Stop, remove, and wipe working replica files only after confirming the container stopped.
+# Stop, remove, and wipe working replica files only after confirming the container stopped; 2 means stopped but not removed.
 teardown_slot() {
   local slot="$1" image="$2" other_image="$3" stop_rc=0 rm_rc=0 running=""
   compose_with_images "$slot" "$image" "$other_image" stop "zero-$slot" >/dev/null 2>&1 || stop_rc=$?
@@ -287,15 +287,21 @@ teardown_slot() {
   rm -rf "$data_dir/$slot"
   if [ "$rm_rc" -ne 0 ]; then
     echo "ge-zero-release: could not remove stopped zero-$slot" >&2
-    return 1
+    return 2
   fi
 }
 
 # Tear down a standby the swap gave up on, then let the slot that keeps serving restart and start it again.
 abandon_standby() {
-  local standby="$1" image="$2" other_image="$3" active="$4"
-  teardown_slot "$standby" "$image" "$other_image" || true
+  local standby="$1" image="$2" other_image="$3" active="$4" rc=0
+  teardown_slot "$standby" "$image" "$other_image" || rc=$?
+  if [ "$rc" -eq 1 ]; then
+    # A standby still running holds the change log; restarting the old slot would fight it for the log (STA-477).
+    echo "ge-zero-release: zero-$standby still running; leaving $(slot_container "$active") at restart=no" >&2
+    return 1
+  fi
   set_slot_restart "$active" unless-stopped || true
+  return "$rc"
 }
 
 # Restore one optional state file from saved contents during write_slot_state rollback.
@@ -424,6 +430,7 @@ swap_to_standby() {
     else
       apply_redirect "$(slot_port "$active")" >/dev/null 2>&1 || return 1
     fi
+    abandon_standby "$standby" "$new_image" "$keep_image" "$active" || return 1
   fi
 
   compose_with_images "$standby" "$new_image" "$keep_image" pull "zero-$standby" \
@@ -444,7 +451,11 @@ swap_to_standby() {
     || { rm -f "$stale_marker.new"; return 1; }
   pre_lineages="$(list_lineages)"
   # Zero ends the old slot once the standby takes the change log; a Docker restart would take it back (STA-477).
-  set_slot_restart "$active" no || true
+  if ! set_slot_restart "$active" no; then
+    rm -f "$stale_marker" 2>/dev/null || true
+    return 1
+  fi
+  # Nothing serves 4848 from the takeover until the standby is healthy; restarting the old slot here is STA-477 itself.
   # Twice: on 2026-12-01 one exit, which Docker restarted, rolled back a good image.
   if ! wait_healthy "$standby" "$new_image" "$keep_image" && ! wait_healthy "$standby" "$new_image" "$keep_image"; then
     abandon_standby "$standby" "$new_image" "$keep_image" "$active"
@@ -500,10 +511,9 @@ cleanup_stale_standby() {
     return 0
   fi
   [ "$recorded" = "$target_standby" ] || return 0
-  if ! teardown_slot "$target_standby" "$current" "$current"; then
+  if ! abandon_standby "$target_standby" "$current" "$current" "$active"; then
     echo "ge-zero-release: stale standby $target_standby teardown failed; marker consumed" >&2
   fi
-  set_slot_restart "$active" unless-stopped || true
 }
 
 # Reconcile traffic redirect and one bounded deferred retirement when active slot runs the target image.
@@ -514,7 +524,7 @@ reconcile_active_slot() {
   if [ "$active_slot" = legacy ]; then
     if [ "$live_port" = "$(slot_port green)" ]; then
       rollback_redirect legacy || return 0
-      teardown_slot green "$current" "$current" || true
+      abandon_standby green "$current" "$current" legacy || true
     elif [ "$live_port" = "$(slot_port blue)" ] \
       && [ -z "$(read_env_var GE_ZERO_IMAGE)" ] \
       && [ -n "$(read_env_var GE_ZERO_BLUE_IMAGE)" ]; then
@@ -528,7 +538,7 @@ reconcile_active_slot() {
     if [ "$live_port" != "$active_port" ]; then
       apply_redirect "$active_port" || return 0
       if [ -n "$live_port" ]; then
-        teardown_slot "$standby" "$current" "$current" || true
+        abandon_standby "$standby" "$current" "$current" "$active_slot" || true
       fi
     fi
   fi

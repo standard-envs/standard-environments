@@ -17,3 +17,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check only because zero-display-sync.md changed; searched both for restart, swap, blue, green and ge-zero-release and found no text about the Zero release swap; the notes were not otherwise read"
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-477-zero-swap-handover"
+  at: "2026-12-05T23:04:22.759700Z"
+  kind: reread
+  status: pass
+  method: "Reread the release-swap paragraph after the pre-push review against ge-zero-release.sh (swap_to_standby resumed branch, abandon_standby, teardown_slot return codes, cleanup_stale_standby, reconcile_active_slot) and start.sh's legacy branch; other sections not reread"
+  details: "A swap stops if restart=no cannot be set; nothing serves 4848 from the takeover until the standby is healthy; moving traffic back or abandoning a standby restores the active unless the standby still runs; failed swaps no longer described as leaving the active undisturbed"

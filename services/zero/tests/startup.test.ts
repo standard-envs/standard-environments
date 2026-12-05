@@ -83,6 +83,7 @@ cat >"$TEST_STATE/nft-rule"
     assert.match(calls, /compose .* stop zero-blue/);
     assert.match(calls, /compose .* pull zero-green/);
     assert.match(calls, /compose .* up --detach --wait zero-green/);
+    assert.match(calls, /^update --restart=unless-stopped ge-zero-zero-green-1\nstart ge-zero-zero-green-1$/m);
     assert.match(readFileSync(join(directory, 'nft-rule'), 'utf8'), /tcp dport 4848 redirect to :24848/);
     assert.equal(existsSync(join(dataDir, 'green')), true);
     assert.equal(existsSync(join(dataDir, 'litestream')), true);
@@ -128,9 +129,8 @@ test('Docker trusts only the pinned signing key before adding its package source
   }
 });
 
-test('a reboot from legacy .env without active-slot retires ge-zero-zero-1 and legacy replica files',
-  /** Verify first boot cleanly retires legacy ge-zero-zero-1 and its replica state. */
-  () => {
+/** Boot start.sh from legacy state with this docker stub; return the result, its docker calls and the data directory. */
+function bootLegacy(docker: string) {
   const directory = mkdtempSync(join(tmpdir(), 'ge-zero-legacy-boot-'));
   const bin = join(directory, 'bin');
   const config = join(directory, 'config');
@@ -154,14 +154,13 @@ case "$url" in
   *) exit 99 ;;
 esac
 `;
-  const docker = `#!/usr/bin/env bash
-printf '%s\\n' "$*" >>"$TEST_STATE/docker-calls"
-`;
   const nft = `#!/usr/bin/env bash
 cat >"$TEST_STATE/nft-rule"
 `;
   writeFileSync(join(bin, 'curl'), curl);
-  writeFileSync(join(bin, 'docker'), docker);
+  writeFileSync(join(bin, 'docker'), `#!/usr/bin/env bash
+printf '%s\\n' "$*" >>"$TEST_STATE/docker-calls"
+${docker}`);
   writeFileSync(join(bin, 'nft'), nft);
   for (const name of ['curl', 'docker', 'nft']) chmodSync(join(bin, name), 0o700);
   const helper = new URL('../../../infra/zero/start.sh', import.meta.url);
@@ -171,19 +170,40 @@ cat >"$TEST_STATE/nft-rule"
       env: {...process.env, PATH: `${bin}:${process.env.PATH}`, GE_ZERO_CONFIG_DIR: config,
         GE_ZERO_DATA_DIR: dataDir, GE_NFT_BIN: join(bin, 'nft'),
         GE_ZERO_RELEASE_BIN: releaseScript.pathname, TEST_STATE: directory}});
-    assert.equal(res.status, 0, res.stderr);
-    const calls = readFileSync(join(directory, 'docker-calls'), 'utf8');
-    assert.match(calls, /^stop ge-zero-zero-1$/m);
-    assert.match(calls, /^rm -f ge-zero-zero-1$/m);
-    assert.match(calls, /compose .* up --detach --wait zero-blue/);
-    assert.equal(existsSync(join(dataDir, 'replica.db')), false);
-    assert.equal(existsSync(join(dataDir, 'replica.db-wal')), false);
-    assert.equal(existsSync(join(dataDir, 'published.fingerprint')), false);
-    assert.match(readFileSync(join(directory, 'nft-rule'), 'utf8'), /redirect to :14848/);
+    const nftRule = existsSync(join(directory, 'nft-rule')) ? readFileSync(join(directory, 'nft-rule'), 'utf8') : '';
+    return {res, calls: readFileSync(join(directory, 'docker-calls'), 'utf8'), nftRule,
+      dataExists: /** True when a path exists in the data directory. */ (rel: string) => existsSync(join(dataDir, rel))};
   } finally {
     rmSync(directory, {recursive: true, force: true});
   }
-});
+}
+
+test('a reboot from legacy .env without active-slot retires ge-zero-zero-1 and legacy replica files',
+  /** Verify first boot cleanly retires legacy ge-zero-zero-1 and its replica state. */
+  () => {
+    const {res, calls, nftRule, dataExists} = bootLegacy('');
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(calls, /^stop ge-zero-zero-1$/m);
+    assert.match(calls, /^rm -f ge-zero-zero-1$/m);
+    assert.match(calls, /compose .* up --detach --wait zero-blue/);
+    assert.equal(dataExists('replica.db'), false);
+    assert.equal(dataExists('replica.db-wal'), false);
+    assert.equal(dataExists('published.fingerprint'), false);
+    assert.match(nftRule, /redirect to :14848/);
+  });
+
+test('a reboot whose legacy container cannot be retired keeps it serving with its restart policy back',
+  /** Verify start.sh restores unless-stopped on ge-zero-zero-1 when legacy keeps serving after a failed retirement. */
+  () => {
+    const {res, calls} = bootLegacy(`case "$1 $2" in
+  "stop ge-zero-zero-1"|"rm -f") exit 1 ;;
+  "ps -q") echo legacy-id ;;
+esac
+`);
+    assert.notEqual(res.status, 0);
+    assert.match(calls, /compose .* stop zero-blue/);
+    assert.match(calls, /^update --restart=unless-stopped ge-zero-zero-1\nstart ge-zero-zero-1$/m);
+  });
 
 test('Docker restoration requires the persistent data mount on every boot', () => {
   const source = readFileSync(new URL('../../../infra/zero/startup.sh', import.meta.url), 'utf8');
