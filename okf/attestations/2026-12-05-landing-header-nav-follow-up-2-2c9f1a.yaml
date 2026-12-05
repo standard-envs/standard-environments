@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "agent3"
+  at: "2026-12-05T16:56:00.702602Z"
+  kind: reread
+  status: pass
+  method: "Read the header guard in landing/tests/footer-style.mjs (jsText, attributeList, valueEnd, isCallToAction, headerNavLinks) and the table tests in footer-style.test.mjs; ran node --test (45 of 45) and a probe of each review thread against this head."
+  details: "Runbook sentence on JavaScript escapes now says escapes are read left to right in one pass, so an escaped backslash is one backslash and \\u0062 stays text."

@@ -482,11 +482,64 @@ export function harborAim(rules) {
     footer.parts.filter(/** Tells whether the declarations show Harbor on one element. */ (element) => declared.some(/** Tells whether one declaration shows Harbor there. */ (declaration) => namesHarbor(declaration, harbor, element)));
 }
 
-/** Matches one `<a>` element, reading each quoted or braced attribute value whole, so a quote or a `>` inside a value never ends the tag early. */
-const ANCHOR = /<a\b((?:"[^"]*"|'[^']*'|\{(?:[^{}]|\{[^{}]*\})*\}|[^"'{}>])*)>[\s\S]*?<\/a>/g;
+/** Finds the `>` that ends the opening tag whose attributes start at `at`, reading each quoted or braced value whole, or -1 when none does. */
+function tagEnd(html, at) {
+  for (let i = at; i < html.length; i++) {
+    if (html[i] === '"' || html[i] === "'") {
+      const close = html.indexOf(html[i], i + 1);
+      if (close < 0) return -1;
+      i = close;
+    } else if (html[i] === "{") {
+      i = expressionEnd(html, i);
+      if (i >= html.length) return -1;
+    } else if (html[i] === ">") return i;
+  }
+  return -1;
+}
 
-/** Matches one attribute and its value, reading a quoted or braced value whole, so text inside a value is never taken for an attribute name. */
-const ATTRIBUTE = /([^\s"'=<>\/{}]+)(?:\s*=\s*("[^"]*"|'[^']*'|\{(?:[^{}]|\{[^{}]*\})*\}|[^\s"'=<>`]+))?/g;
+/** Lists each `<a>` element in a markup with its attribute text and label, so a `<a-something>` tag and a `>` inside a value never end a link early. */
+function anchorElements(markup) {
+  return [...markup.matchAll(/<a(?=[\s/>])/g)].flatMap(/** Reads one `<a>` element, or none when its tag or its closing tag is missing. */ ({ index }) => {
+    const open = tagEnd(markup, index + 2);
+    const close = open < 0 ? -1 : markup.indexOf("</a>", open + 1);
+    if (close < 0) return [];
+    return [{ index, length: close + "</a>".length - index, attributes: markup.slice(index + 2, open), label: markup.slice(open + 1, close).trim() }];
+  });
+}
+
+/** Lists each attribute in an opening tag's text as its name and raw value, reading a quoted or braced value whole so text inside it is never a name. */
+function attributeList(text) {
+  const list = [];
+  let i = 0;
+  while (i < text.length) {
+    const name = /^[^\s"'=<>\/{}]+/.exec(text.slice(i));
+    if (!name) {
+      i++;
+      continue;
+    }
+    i += name[0].length;
+    const equals = /^\s*=\s*/.exec(text.slice(i));
+    if (!equals) {
+      list.push([name[0], undefined]);
+      continue;
+    }
+    i += equals[0].length;
+    const end = valueEnd(text, i);
+    list.push([name[0], text.slice(i, end)]);
+    i = end;
+  }
+  return list;
+}
+
+/** Finds where the attribute value starting at `at` ends: after its closing quote, after its braced expression, or before the next space or `>`. */
+function valueEnd(text, at) {
+  if (text[at] === '"' || text[at] === "'") {
+    const close = text.indexOf(text[at], at + 1);
+    return close < 0 ? text.length : close + 1;
+  }
+  if (text[at] === "{") return Math.min(expressionEnd(text, at) + 1, text.length);
+  return at + /^[^\s"'=<>`]*/.exec(text.slice(at))[0].length;
+}
 
 /** Matches a value that is exactly the call to action's destination, quoted, or in braces with nothing else inside them. */
 const ACCESS = /^(?:"\/#access"|'\/#access'|\{\s*(?:"\/#access"|'\/#access')\s*\})$/;
@@ -495,7 +548,7 @@ const ACCESS = /^(?:"\/#access"|'\/#access'|\{\s*(?:"\/#access"|'\/#access')\s*\
 function isCallToAction(attributes) {
   // Kept as written: `href` must be the whole attribute name, so `xlink:href` and `data-href` never count.
   // The scan has no lookbehind, so `:` cannot come before `href`; an earlier review read one that let it.
-  return [...attributes.matchAll(ATTRIBUTE)].some(([, name, value]) => name === "href" && ACCESS.test(value ?? ""));
+  return attributeList(attributes).some(([name, value]) => name.toLowerCase() === "href" && ACCESS.test(value ?? ""));
 }
 
 /** Reads a Header.astro nav's markup from `<nav` to `</nav>` with its attributes, minus its one call to action: the link to `/#access`, the only nav link that may look like a button. */
@@ -504,14 +557,15 @@ export function headerNavMarkup(source) {
   const end = source.indexOf("</nav>");
   assert.ok(start >= 0 && end > start && !source.includes("<nav", start + 1), "Header.astro needs exactly one nav element");
   const markup = source.slice(start, end + "</nav>".length);
-  const calls = [...markup.matchAll(ANCHOR)].filter(([, attributes]) => isCallToAction(attributes));
+  const calls = anchorElements(markup).filter(({ attributes }) => isCallToAction(attributes));
   assert.equal(calls.length, 1, "Header.astro needs exactly one link to /#access");
-  return markup.slice(0, calls[0].index) + markup.slice(calls[0].index + calls[0][0].length);
+  return markup.slice(0, calls[0].index) + markup.slice(calls[0].index + calls[0].length);
 }
 
 /** Lists each `<a>` left in a Header.astro nav as its HTML and label, so every nav link but the call to action is checked. */
 export function headerNavLinks(source) {
-  return [...headerNavMarkup(source).matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/g)].map(/** Reads one link's HTML and label. */ ([html, label]) => ({ html, label: label.trim() }));
+  const markup = headerNavMarkup(source);
+  return anchorElements(markup).map(/** Reads one link's HTML and label. */ ({ index, length, label }) => ({ html: markup.slice(index, index + length), label }));
 }
 
 /** Joins the contents of each `<style>` block in a component, so a scoped style in Header.astro is read with the stylesheets. */
@@ -536,9 +590,13 @@ function htmlText(text) {
   return text.replace(/&#(?:x([0-9a-f]+)|(\d+));?/gi, /** Decodes one numeric character reference. */ (match, hex, dec) => codeText(match, parseInt(hex ?? dec, hex === undefined ? 10 : 16)));
 }
 
-/** Reads each JavaScript escape in a string literal as the character it names, and joins a backslash line continuation, so an escape that spells `t` reads as `t`. */
+/** Reads each JavaScript escape in a string literal in one pass, so `\\u0062` is a backslash then text, never an escape for `b`. */
 function jsText(literal) {
-  return literal.replace(/\\(?:\r\n|[\n\r\p{Zl}\p{Zp}])/gu, "").replace(/\\u\{([0-9a-f]+)\}|\\u([0-9a-f]{4})|\\x([0-9a-f]{2})/gi, /** Decodes one JavaScript escape. */ (match, long, uni, hex) => codeText(match, parseInt(long ?? uni ?? hex, 16)));
+  return literal.replace(/\\(\r\n|[\n\r\p{Zl}\p{Zp}])|\\(\\)|\\u\{([0-9a-f]+)\}|\\u([0-9a-f]{4})|\\x([0-9a-f]{2})/giu, /** Decodes one escape, joining a line continuation and keeping `\\` as one backslash. */ (match, lineBreak, backslash, long, uni, hex) => {
+    if (lineBreak !== undefined) return "";
+    if (backslash !== undefined) return "\\";
+    return codeText(match, parseInt(long ?? uni ?? hex, 16));
+  });
 }
 
 /** Finds the `}` that closes the `{` at `at`, skipping quoted text, or the html's length if none does. */
@@ -556,7 +614,8 @@ function expressionEnd(html, at) {
 export function buttonClassed(html) {
   // Kept as an over-flag: the scan reads every element inside the link, as it does for `class`, so a spread on a child counts; a spread can carry a button class the scanner cannot read.
   // Limiting spreads to the opening tag would let a child's spread pass unread, so the link's markup is read whole, descendants included.
-  if (/\{\s*\.\.\./.test(html)) return true;
+  // A quoted attribute value is literal text, so `title="{...x}"` is not a spread.
+  if (/\{\s*\.\.\./.test(html.replace(/=\s*("[^"]*"|'[^']*')/g, '=""'))) return true;
   // Kept as an over-flag: `\b` also matches the `class` at the end of `data-class`, since `-` is not a word character, so `data-class="button"` counts as the button class.
   // No `data-class` attribute exists in `landing/src`, so the cost is a false alarm on a nav link that carries one; a real `class` attribute is always matched.
   return [...html.matchAll(/\bclass(?::list)?\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`{]+)|\{)/gi)].some(/** Tells whether one class attribute gives the button class. */ (match) => {
