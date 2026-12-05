@@ -85,8 +85,8 @@ def newest_release(repo: Path) -> str:
 
 
 def declared_base(repo: Path, name: str, ref: str) -> str:
-    """The commit `patched/<name>` stands on, as its name gives it: the tag `vX.Y.Z`
-    or the commit in `at-<sha>`; refused unless `ref` and an upstream branch hold it."""
+    """The commit `patched/<name>` stands on: upstream's tag `vX.Y.Z` or the commit in
+    `at-<sha>`, refused unless `ref` and an upstream branch hold it."""
     at = _AT_COMMIT.fullmatch(name)
     if _RELEASE_TAG.fullmatch(name):
         declared = f"refs/tags/{name}"
@@ -109,6 +109,10 @@ def declared_base(repo: Path, name: str, ref: str) -> str:
     if not upstream_holds(repo, found):
         raise UpdateError(
             f"patched/{name} stands on {shown}, which no upstream branch holds"
+        )
+    if at is None and not _out(repo, "ls-remote", "--tags", UPSTREAM, declared):
+        raise UpdateError(
+            f"patched/{name} stands on tag {name}, which upstream does not publish"
         )
     return found
 
@@ -147,25 +151,38 @@ def pinned_base(repo: Path, remote: str, commit: str) -> str:
 
 
 def patched_branches(repo: Path, remote: str) -> list[tuple[str, str]]:
-    """Each `patched/<name>` as (name, ref), oldest base first, the fork's copy over a
-    local one; two branches are refused when neither one's base holds the other's."""
+    """Each `patched/<name>` as (name, ref), oldest base first; two branches are
+    refused when neither one's base holds the other's."""
+    found = patched_bases(repo, remote)
+    bases = {name: base for name, (_, base) in found.items()}
+    order = ordered_bases(repo, bases, "delete the one not in use")
+    return [(name, found[name][0]) for name in order]
+
+
+def patched_bases(repo: Path, remote: str) -> dict[str, tuple[str, str]]:
+    """Each `patched/<name>` as name to (ref, declared base), in no order, the fork's
+    copy over a local one."""
     refs: dict[str, str] = {}
     for prefix in ("refs/heads/patched/", f"refs/remotes/{remote}/patched/"):
         listed = _out(repo, "for-each-ref", "--format=%(refname)", prefix)
         for ref in listed.splitlines():
             refs[ref.removeprefix(prefix)] = ref
-    bases = {name: declared_base(repo, name, ref) for name, ref in refs.items()}
-    order = sorted(
-        refs.items(),
-        key=lambda item: int(_out(repo, "rev-list", "--count", bases[item[0]])),
-    )
-    for (older, _), (newer, _) in pairwise(order):
+    return {name: (ref, declared_base(repo, name, ref)) for name, ref in refs.items()}
+
+
+def ordered_bases(repo: Path, bases: dict[str, str], remedy: str) -> list[str]:
+    """Names in `bases`, oldest base first; refuses two bases neither of which holds
+    the other, naming both and ending the refusal with `remedy`."""
+    count = {
+        name: int(_out(repo, "rev-list", "--count", bases[name])) for name in bases
+    }
+    order = sorted(bases, key=count.__getitem__)
+    for older, newer in pairwise(order):
         ordered = _run(repo, "merge-base", "--is-ancestor", bases[older], bases[newer])
         if ordered.returncode != 0:
             raise UpdateError(
                 f"patched/{older} and patched/{newer} stand on upstream commits "
-                "neither of which holds the other, so neither is newer; "
-                "delete the one not in use"
+                f"neither of which holds the other, so neither is newer; {remedy}"
             )
     return order
 

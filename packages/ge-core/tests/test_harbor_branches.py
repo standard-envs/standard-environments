@@ -122,6 +122,23 @@ def test_a_patched_branch_whose_base_no_upstream_branch_holds_is_refused(
         mod.newest_patched(world.clone, "origin")
 
 
+def test_a_release_tag_upstream_does_not_publish_is_refused(world: World) -> None:
+    """A local release tag on our commit, held only by an upstream side branch, is not
+    upstream's release, so the patches under it are not taken as its base."""
+    mod = _load_branches()
+    ours = _git(world.clone, "rev-parse", "patched/v1.0.0~1")
+    _git(world.clone, "push", "--quiet", str(world.upstream), f"{ours}:refs/heads/side")
+    _git(world.clone, "tag", "v1.2.0", ours)
+    refspec = "patched/v1.0.0:refs/heads/patched/v1.2.0"
+    _git(world.clone, "push", "--quiet", "origin", refspec)
+    mod.ensure_upstream(world.clone, str(world.upstream))
+    _git(world.clone, "fetch", "--quiet", "origin")
+
+    refused = "tag v1.2.0, which upstream does not publish"
+    with pytest.raises(mod.UpdateError, match=refused):
+        mod.newest_patched(world.clone, "origin")
+
+
 def test_a_release_upstream_withdrew_with_its_branch_is_refused(world: World) -> None:
     """A fetched tag outlives its withdrawal upstream, so the fetch drops the deleted
     branch that held it and the base is refused as held by no upstream branch."""

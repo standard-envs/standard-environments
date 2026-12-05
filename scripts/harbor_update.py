@@ -28,7 +28,8 @@ from harbor_branches import (
     fork_remote,
     newest_patched,
     newest_release,
-    patched_branches,
+    ordered_bases,
+    patched_bases,
     pinned_base,
     upstream_holds,
 )
@@ -204,8 +205,12 @@ def begin(
         name = tag
     if not upstream_holds(repo, target):
         raise UpdateError(f"{at or tag} is not a commit on an upstream branch")
-    if name in dict(patched_branches(repo, remote)):
+    found = patched_bases(repo, remote)
+    if name in found:
         raise UpdateError(f"patched/{name} exists; the fork already stands on {name}")
+    bases = {other: base for other, (_, base) in found.items()}
+    ordered_bases(repo, bases, "delete the one not in use")
+    ordered_bases(repo, {**bases, name: target}, "no branch was made")
     queue: list[dict] = []
     previous = None
     newest = newest_patched(repo, remote)

@@ -169,6 +169,28 @@ def test_an_update_to_a_release_no_upstream_branch_holds_makes_no_branch(
     assert _git(world.clone, "branch", "--list", "*v1.2.0") == ""
 
 
+def test_an_update_to_a_commit_diverging_from_a_patched_base_makes_no_branch(
+    world: World,
+) -> None:
+    """A target neither holding nor held by every `patched/` base would make a branch
+    every later read refuses, so `update` refuses it first."""
+    mod = _load()
+    old = f"{world.v100}^{{tree}}"
+    side = _git(world.upstream, "commit-tree", old, "-p", world.v100, "-m", "side")
+    _git(world.upstream, "update-ref", "refs/heads/side", side)
+    message = _patch("alpha on v1.1.0", "alpha")
+    tree = f"{world.v110}^{{tree}}"
+    tip = _git(world.upstream, "commit-tree", tree, "-p", world.v110, "-m", message)
+    stack = f"{tip}:refs/heads/patched/v1.1.0"
+    _git(world.upstream, "push", "--quiet", str(world.origin), stack)
+
+    with pytest.raises(mod.UpdateError, match="neither is newer; no branch was made"):
+        _begin(mod, world, at=side)
+
+    assert _git(world.clone, "branch", "--list", "*at-*") == ""
+    assert _git(world.origin, "branch", "--list", "*at-*") == ""
+
+
 def test_a_commit_without_trailers_takes_them_from_its_registry_row(
     world: World, tmp_path: Path
 ) -> None:

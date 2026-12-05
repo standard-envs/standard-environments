@@ -73,14 +73,18 @@ Because the base comes from the name, an upstream side branch that holds one of
 our commits does not move a base or change which `patched/*` branch is newest. A
 branch is refused by name when its name has neither form, when it does not hold
 the commit its name gives, or when no upstream branch holds that commit, since a
-base must be upstream code. A `patched/at-` name carrying only part of its commit,
+base must be upstream code. A `patched/vX.Y.Z` branch is also refused when
+upstream does not publish the tag `vX.Y.Z`, so a tag made locally or fetched from
+the fork cannot mark our commits as a release. A `patched/at-` name carrying only part of its commit,
 the form `update --at` wrote before, is refused the same way and must be renamed
 with the full commit; the fork has no such branch. `status`, `pin`, `checkout`
 and an `update` that starts a run fetch
 upstream's branches and tags before they read a base, and drop each branch
 upstream deleted. `update` refuses a target that no upstream branch holds before
 it makes any branch, whether the target is a release tag's commit or an `--at`
-commit. A
+commit. It also refuses, before making a branch, a target that neither holds nor
+is held by each `patched/*` branch's base, since every later read would refuse
+the new branch (see the ordering rule under "Moving an editable checkout"). A
 local tag that differs from upstream's tag of the same name stops that fetch,
 and git's refusal names the tag. A tag upstream withdrew stays in the checkout,
 since git keeps fetched tags, so a base is trusted only while an upstream branch
