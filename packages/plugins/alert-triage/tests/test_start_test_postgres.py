@@ -216,9 +216,9 @@ def test_a_running_cluster_is_left_alone_with_its_data_dir_untouched(tmp_path, s
 
 
 def test_a_non_root_caller_leaves_the_data_dir_untouched(tmp_path, stub_bin):
-    """Only root starts a cluster, so a non-root probe never rewrites the data dir."""
+    """Only root starts a cluster, so a non-root probe never rewrites the data dir, even of a stopped cluster."""
     data = make_data_dir(tmp_path)
     before = snapshot(data)
-    done, _ = run_script(tmp_path, stub_bin, uid=1000)
+    done, _ = run_script(tmp_path, stub_bin, uid=1000, status_exit=3)
     assert done.returncode == 0, done.stderr
     assert snapshot(data) == before
