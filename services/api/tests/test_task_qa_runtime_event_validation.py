@@ -46,6 +46,24 @@ def test_checkpoint_rejects_non_array_artifacts(artifacts: object) -> None:
             "format": "native",
             "size_bytes": 128,
         },
+        {
+            "path": "native.jsonl",
+            "digest": "sha256:" + "a" * 63,
+            "format": "native",
+            "size_bytes": 128,
+        },
+        {
+            "path": "native.jsonl",
+            "digest": "sha256:" + "g" * 64,
+            "format": "native",
+            "size_bytes": 128,
+        },
+        {
+            "path": "native.jsonl",
+            "digest": "sha256:" + "A" * 64,
+            "format": "native",
+            "size_bytes": 128,
+        },
         {"path": "native.jsonl", "digest": "sha256:" + "a" * 64, "size_bytes": 128},
         {
             "path": "native.jsonl",

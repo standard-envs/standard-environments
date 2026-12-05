@@ -22,3 +22,21 @@
   kind: reread
   status: pass
   method: "Re-read task-qa.md (lines 354-363) against ConversationPages and PluginConversationHistory in web/src/app/(app)/settings/plugins.tsx after adding 3 red-first vitest cases in web/src/app/(app)/settings/plugins-zero.test.tsx killing all surviving #3526 plants (in-place kept tail status refresh, full-page Load more past live overflow tail, and tail withdrawal/revocation on history isError so stale rows do not resurface while overflow is pending); verified vitest (81 passed across plugins-zero.test.tsx and plugins.test.tsx), web tsc --noEmit (0 errors), and eslint (0 errors); rest of the note not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "agent7/sta-231-plugin-history-zero-followup"
+  at: "2026-12-05T23:31:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read task-qa.md (lines 855-865) against _SHA256_DIGEST_PATTERN/_is_checkpoint_artifact/QaRuntimeEvent in services/api/src/ge_api/task_qa_schemas.py and overflowWindow/ConversationPages in web/src/app/(app)/settings/plugins.tsx after fixing all 5 PR #3526 review threads (deduplicated _SHA256_DIGEST_PATTERN, documented checkpoint artifact descriptor fields in task-qa.md, added malformed sha256 shape boundary tests in test_task_qa_runtime_event_validation.py, extracted overflowWindow helper out of ConversationPages, and added equal-timestamp lowercase ID cursor ordering test in plugins-zero.test.tsx); verified ruff format/check, mypy (0 issues), pytest (29 passed), vitest (82 passed), web tsc --noEmit (0 errors), and eslint (0 errors); rest of the note not re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agent7/sta-231-plugin-history-zero-followup"
+  at: "2026-12-05T23:39:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read benchmark-builder.md (lines 1-60 and 275-310) against plugins.tsx overflowWindow/ConversationPages and plugins-zero.test.tsx (Recent conversations admin view and native/ATIF trace download); verified no changes needed and vitest 82 passed / pytest 29 passed."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "agent7/sta-231-plugin-history-zero-followup"
+  at: "2026-12-05T23:39:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read task-qa-comparisons.md (lines 1-54) against _SHA256_DIGEST_PATTERN / QaChange / QaRuntimeEvent in services/api/src/ge_api/task_qa_schemas.py; verified digest regex deduplication and checkpoint descriptor validation do not affect comparison preparation, pytest 29 passed / mypy 0 issues."

@@ -182,11 +182,15 @@ class QaFeedback(QaModel):
     value: Literal["positive", "negative"] | None
 
 
+_SHA256_DIGEST_PATTERN = r"^sha256:[a-f0-9]{64}$"
+_CHECKPOINT_DIGEST_RE = re.compile(_SHA256_DIGEST_PATTERN)
+
+
 class QaChange(QaModel):
     """Proposed prompt bytes and the digest of the version they replace."""
 
     path: str = Field(min_length=1, max_length=1024)
-    base_digest: str = Field(pattern=r"^sha256:[a-f0-9]{64}$")
+    base_digest: str = Field(pattern=_SHA256_DIGEST_PATTERN)
     content: str = Field(max_length=2 * 1024 * 1024)
 
 
@@ -196,9 +200,6 @@ class QaPropose(QaModel):
     request_id: UUID
     rationale: str = Field(min_length=1, max_length=16000)
     changes: list[QaChange] = Field(min_length=1, max_length=200)
-
-
-_CHECKPOINT_DIGEST_RE = re.compile(r"^sha256:[a-f0-9]{64}$")
 
 
 def _is_checkpoint_artifact(item: object) -> bool:

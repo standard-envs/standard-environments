@@ -812,6 +812,39 @@ function beforeConversationCursor(row: { createdAt: string; id: string }, after:
   return (fraction || compareOrdinal(row.id.toLowerCase(), after.id.toLowerCase())) < 0;
 }
 
+/** Compute visible page rows, overflow cursor boundary, and paging flags for `ConversationPages`. */
+function overflowWindow(
+  data: ReturnType<typeof usePluginConversationsPage>["data"],
+  pages: number,
+  zeroPending: boolean,
+  after: PluginConversationAfter | undefined,
+  activeTail: ConversationTail | undefined,
+  tailBoundary: PluginConversationAfter | undefined,
+  floorCreatedAt: string | undefined,
+  floorId: string | undefined,
+) {
+  const retainingOverflow = pages <= 0 && zeroPending && data === undefined && !!after && !!activeTail;
+  const retainedOverflowItems = retainingOverflow && after && activeTail
+    ? activeTail.items.filter(/** Only rows behind the overflow cursor down to the floor. */ (row) =>
+        beforeConversationCursor(row, after) && !beforeConversationCursor(row, activeTail.floor))
+    : undefined;
+  const base = data ?? [];
+  const windowRows = pages > 0
+    ? base.slice(0, PLUGIN_HISTORY_PAGE_SIZE)
+    : floorCreatedAt !== undefined && floorId !== undefined
+      ? base.slice(0, PLUGIN_HISTORY_PAGE_SIZE).filter(/** Keep overflow rows down to the displayed floor. */ (row) =>
+          !beforeConversationCursor({ createdAt: row.createdAt, id: row.sessionId }, { createdAt: floorCreatedAt, id: floorId }))
+      : [];
+  const local = retainedOverflowItems ?? windowRows.map(conversationRow);
+  const fullWindow = !retainedOverflowItems && windowRows.length === PLUGIN_HISTORY_PAGE_SIZE;
+  const boundaryRow = data && data.length > PLUGIN_HISTORY_PAGE_SIZE && fullWindow ? data[PLUGIN_HISTORY_PAGE_SIZE - 1] : undefined;
+  const next = boundaryRow ? { createdAt: boundaryRow.createdAt, id: boundaryRow.sessionId } : undefined;
+  const extendTail = !!next && !!tailBoundary && beforeConversationCursor(tailBoundary, next);
+  const nested = !!next && (pages > 1 || extendTail);
+  const hasMore = pages > 0 ? !!boundaryRow : !!data && data.length > windowRows.length;
+  return { local, fullWindow, next, nested, hasMore };
+}
+
 /** Keep every loaded cursor subscribed so updates and withdrawals reach earlier pages. */
 function ConversationPages({ plugin, after, previous, pages, depth, tail, previousAuthority, loadMore, report, previousError = false, previousFetching = false }: {
   plugin: string; after?: PluginConversationAfter; previous?: ConversationPageNode; pages: number; depth: number; tail?: ConversationTail; previousAuthority?: string; loadMore: (depth: number, pageFull: boolean) => void; previousError?: boolean; previousFetching?: boolean; report: (history: PluginHistoryState, rootAuthority: string, chainAuthority?: string, nextTail?: ConversationTail) => void;
@@ -836,30 +869,10 @@ function ConversationPages({ plugin, after, previous, pages, depth, tail, previo
   [retaining, after, last.previous]);
   const floorCreatedAt = activeTail?.floor.createdAt;
   const floorId = activeTail?.floor.id;
-  const retainingOverflow = pages <= 0 && page.zeroPending && page.data === undefined && !!after && !!activeTail;
-  const retainedOverflowItems = useMemo(/** Retained displaced rows while an overflow tail subscription is pending. */ () => {
-    if (!retainingOverflow || !after || !activeTail) return undefined;
-    return activeTail.items.filter(/** Only rows behind the overflow cursor down to the floor. */ (row) =>
-      beforeConversationCursor(row, after) && !beforeConversationCursor(row, activeTail.floor));
-  }, [retainingOverflow, after, activeTail]);
-  const windowRows = useMemo(/** Slice a full page or bound an overflow page down to the displayed floor. */ () => {
-    const base = data ?? [];
-    if (pages > 0) return base.slice(0, PLUGIN_HISTORY_PAGE_SIZE);
-    if (floorCreatedAt === undefined || floorId === undefined) return [];
-    const targetFloor = { createdAt: floorCreatedAt, id: floorId };
-    return base.slice(0, PLUGIN_HISTORY_PAGE_SIZE).filter(/** Keep overflow rows down to the displayed floor. */ (row) =>
-      !beforeConversationCursor({ createdAt: row.createdAt, id: row.sessionId }, targetFloor));
-  }, [pages, data, floorCreatedAt, floorId]);
-  const local = useMemo(/** Map this page's displayed metadata once. */ () =>
-    retainedOverflowItems ?? windowRows.map(conversationRow), [retainedOverflowItems, windowRows]);
+  const { local, fullWindow, next, nested, hasMore } = useMemo(/** Resolve this page's visible rows and next boundary. */ () =>
+    overflowWindow(data, pages, page.zeroPending, after, activeTail, tailBoundary, floorCreatedAt, floorId),
+  [data, pages, page.zeroPending, after, activeTail, tailBoundary, floorCreatedAt, floorId]);
   const node = useMemo(/** Link page-local rows to earlier live pages. */ () => ({ previous, items: local, carried }), [previous, local, carried]);
-  const fullWindow = !retainedOverflowItems && windowRows.length === PLUGIN_HISTORY_PAGE_SIZE;
-  const boundaryRow = data && data.length > PLUGIN_HISTORY_PAGE_SIZE && fullWindow ? data[PLUGIN_HISTORY_PAGE_SIZE - 1] : undefined;
-  const next = useMemo(/** The next page's exact exclusive boundary. */ () => boundaryRow
-    ? { createdAt: boundaryRow.createdAt, id: boundaryRow.sessionId } : undefined, [boundaryRow]);
-  const extendTail = !!next && !!tailBoundary && beforeConversationCursor(tailBoundary, next);
-  const nested = !!next && (pages > 1 || extendTail);
-  const hasMore = pages > 0 ? !!boundaryRow : !!data && data.length > windowRows.length;
   const items = useMemo(/** Flatten and deduplicate once at the loaded leaf. */ () => {
     if (nested) return EMPTY_HISTORY.items;
     const chain: ConversationPageNode[] = [];

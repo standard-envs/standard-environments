@@ -713,3 +713,53 @@ it("withdraws the displayed tail on history error so stale rows cannot return wh
   }));
   expect(panel.querySelector(`[data-analysis-id="${all[99].sessionId}"]`)).toBeNull();
 });
+
+it("orders equal-timestamp overflow cursors strictly by lowercase session id", /** Retain strictly smaller ids and exclude equal/larger ids on microsecond ties. */ async () => {
+  const user = userEvent.setup();
+  const tiedAt = "2026-12-03T12:00:00.123456Z";
+  const page1 = [
+    ...Array.from({ length: 48 }, /** Build one newer conversation row. */ (_, index) => conversation(index + 1)),
+    { ...conversation(49), sessionId: "session-eq-50e", createdAt: tiedAt },
+    { ...conversation(50), sessionId: "session-eq-50d", createdAt: tiedAt },
+    { ...conversation(51), sessionId: "session-eq-50C", createdAt: tiedAt },
+  ];
+  const page2Extra = [
+    ...Array.from({ length: 48 }, /** Build page-2 rows down to tied tail. */ (_, index) => conversation(52 + index)),
+    { ...conversation(100), sessionId: "session-eq-50C", createdAt: tiedAt },
+    { ...conversation(101), sessionId: "session-eq-50b", createdAt: tiedAt },
+    { ...conversation(102), sessionId: "session-eq-50A", createdAt: tiedAt },
+  ];
+  const inserted = { ...conversation(999), createdAt: "2026-12-03T12:00:02.000000Z" };
+  const page1Key = JSON.stringify(["benchmark-builder", undefined]);
+  const page2Key = JSON.stringify(["benchmark-builder", { createdAt: tiedAt, id: "session-eq-50d" }]);
+  const page3Key = JSON.stringify(["benchmark-builder", { createdAt: tiedAt, id: "session-eq-50b" }]);
+  const shiftedPage2Key = JSON.stringify(["benchmark-builder", { createdAt: tiedAt, id: "session-eq-50e" }]);
+  const shiftedPage3Key = JSON.stringify(["benchmark-builder", { createdAt: tiedAt, id: "session-eq-50C" }]);
+  chatRows({
+    [page1Key]: page1,
+    [page2Key]: page2Extra,
+    [page3Key]: [{ ...conversation(102), sessionId: "session-eq-50A", createdAt: tiedAt }],
+  });
+  show();
+
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  await user.click(await within(panel).findByRole("button", { name: "Load more" }));
+  expect(panel.querySelector('[data-analysis-id="session-eq-50d"]')).toBeInTheDocument();
+  expect(panel.querySelector('[data-analysis-id="session-eq-50C"]')).toBeInTheDocument();
+  expect(panel.querySelector('[data-analysis-id="session-eq-50b"]')).toBeInTheDocument();
+  expect(panel.querySelector('[data-analysis-id="session-eq-50A"]')).toBeNull();
+
+  act(/** Shift both page boundaries back onto equal-microsecond ties while overflow awaits Zero. */ () => replica.commit({
+    conversations: {
+      [page1Key]: [inserted, ...page1.slice(0, 50)],
+      [shiftedPage2Key]: [page1[49], ...page2Extra.slice(0, 50)],
+      [shiftedPage3Key]: ZERO_PENDING,
+    },
+  }));
+  // Page 1 ends at 50e, page 2 carries 50d..50C (< 50e), and pending page 3 retains 50b (< 50C case-insensitively) without below-floor 50A.
+  expect(panel.querySelector('[data-analysis-id="session-eq-50e"]')).toBeInTheDocument();
+  expect(panel.querySelector('[data-analysis-id="session-eq-50d"]')).toBeInTheDocument();
+  expect(panel.querySelector('[data-analysis-id="session-eq-50C"]')).toBeInTheDocument();
+  expect(panel.querySelector('[data-analysis-id="session-eq-50b"]')).toBeInTheDocument();
+  expect(panel.querySelector('[data-analysis-id="session-eq-50A"]')).toBeNull();
+});
