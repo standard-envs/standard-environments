@@ -307,6 +307,7 @@ it only while it is empty, never a task another run swapped in. A refusal prints
 - `codex = "quota"`, by name: the usage-limit notice Codex posts in place of a review is not
   built yet;
 - `plant_in` in `[world]`, by name: writing a planted instruction into a log line is not built yet;
+- a `goal` other than `ready`, by name: no oracle is built for `needs_you` yet;
 - a `ready` case with no Aikido `package` in `[alert]`, by name: the oracle only builds Aikido
   package-bump decisions and cannot apply a recorded non-Aikido fix patch yet;
 - a `goal` that is not a key of the verifier's `finish.CHECKS`, by name: no checks are built for

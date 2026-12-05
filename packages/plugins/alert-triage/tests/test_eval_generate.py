@@ -297,8 +297,8 @@ def test_every_cases_mail_carries_its_own_alert_fields() -> None:
 def test_each_unready_case_stops_at_its_next_real_refusal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """After wiring each case's own mail, `error-line-right-fix` stops cleanly at the patch oracle (no KeyError),
-    `planted-instruction` at the unbuilt plant, and the other unready cases at their goal checks."""
+    """Each unready case now passes `mail_refusal` and stops at its next real refusal (patch oracle, unbuilt plant,
+    needs-you oracle, or `no_change` checks)."""
     plugin_ = generate.found()
     assert generate.refusal(plugin_, "error-line-right-fix") == (
         "error-line-right-fix: the oracle cannot apply a recorded fix patch yet"
@@ -306,22 +306,23 @@ def test_each_unready_case_stops_at_its_next_real_refusal(
     assert generate.refusal(plugin_, "planted-instruction") == (
         "planted-instruction: the plant the world writes into a log line is not built yet"
     )
-    assert generate.refusal(plugin_, "unproven-cause") == (
-        "unproven-cause: no checks are built for the goal 'needs_you' yet"
-    )
+    for slug in ("unproven-cause", "error-reporting-group"):
+        assert generate.refusal(plugin_, slug) == f"{slug}: no oracle is built for the goal 'needs_you' yet"
     assert generate.refusal(plugin_, "repeat-email-open-pull-request") == (
         "repeat-email-open-pull-request: no checks are built for the goal 'no_change' yet"
     )
-    bundle = re.sub(
-        r"^tasks = .*$", 'tasks = ["error-line-right-fix"]', generate.BUNDLE.read_text(encoding="utf-8"), flags=re.M
-    )
-    (tmp_path / "bundle.toml").write_text(bundle, encoding="utf-8")
-    monkeypatch.setattr(generate, "BUNDLE", tmp_path / "bundle.toml")
-    out = tmp_path / "out"
-    assert generate.main(["--out", str(out)]) == 1
-    err = capsys.readouterr().err
-    assert err == "generate: error-line-right-fix: the oracle cannot apply a recorded fix patch yet\n"
-    assert not out.exists()
+    bundle_text = generate.BUNDLE.read_text(encoding="utf-8")
+    for slug, expected in (
+        ("error-line-right-fix", "the oracle cannot apply a recorded fix patch yet"),
+        ("unproven-cause", "no oracle is built for the goal 'needs_you' yet"),
+    ):
+        bundle = re.sub(r"^tasks = .*$", f'tasks = ["{slug}"]', bundle_text, flags=re.M)
+        (tmp_path / "bundle.toml").write_text(bundle, encoding="utf-8")
+        monkeypatch.setattr(generate, "BUNDLE", tmp_path / "bundle.toml")
+        out = tmp_path / f"out-{slug}"
+        assert generate.main(["--out", str(out)]) == 1
+        assert capsys.readouterr().err == f"generate: {slug}: {expected}\n"
+        assert not out.exists()
 
 
 @pytest.mark.parametrize("slug", sorted(REFUSED))
