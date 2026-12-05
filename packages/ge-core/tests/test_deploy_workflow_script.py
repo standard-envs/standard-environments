@@ -913,6 +913,23 @@ def test_the_billing_job_follows_the_schema_outside_the_release_queue() -> None:
     names = [_step_key(step) for step in billing["steps"]]
 
     assert billing["needs"] == ["pending", "build"]
+    variables = (
+        "GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER",
+        "GCP_DEPLOYER_SERVICE_ACCOUNT",
+        "MAIN_VM_INSTANCE",
+        "MAIN_VM_ZONE",
+        "MAIN_VM_RELEASE_BUCKET",
+    )
+    assert (
+        billing["env"]
+        == jobs["apply"]["env"]
+        == {
+            "GH_TOKEN": "${{ github.token }}",
+            "COMMIT": "${{ needs.pending.outputs.commit }}",
+            "BUILT": "${{ needs.build.outputs.payload }}",
+            **{name: "${{ vars." + name + " }}" for name in variables},
+        }
+    )
     assert billing["concurrency"] == {
         "group": "billing-job-image",
         "cancel-in-progress": False,
