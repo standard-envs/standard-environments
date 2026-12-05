@@ -538,14 +538,20 @@ def build(files: dict[str, dict[str, Any]], ghosts: Iterable[str] = ()) -> Surfa
         helper_index.setdefault((root, Path(path).stem), ())
         helper_index[(root, Path(path).stem)] += (path,)
     helper_sources = _helper_links(files, names, helpers, helper_index)
+    conftests: dict[str, tuple[str, ...]] = {}
+    for helper in helpers.values():
+        if Path(helper).name == "conftest.py":
+            folder = str(Path(helper).parent)
+            conftests[folder] = (*conftests.get(folder, ()), helper)
     fixtures: dict[str, set[str]] = {}
-    for helper, reached in helper_sources.items():
-        folder = str(Path(helper).parent)
+    for folder, found in conftests.items():
         # A review asked a root conftest's imports to reach its whole suite. That is the
         # fan-out this map removes, by the owner's rule that a test merely running code
         # is not aimed at it; the module's own tests still run because they name it.
-        if Path(helper).name == "conftest.py" and folder != test_root(helper):
-            for source in reached:
+        if folder == test_root(next(iter(found))):
+            continue
+        for helper in found:
+            for source in helper_sources[helper]:
                 if source == UNRESOLVED_DYNAMIC_IMPORT:
                     continue
                 fixtures.setdefault(source, set()).add(folder)
@@ -570,11 +576,13 @@ def build(files: dict[str, dict[str, Any]], ghosts: Iterable[str] = ()) -> Surfa
                     link[source] = "import"
                     statically_imported.add(source)
         test_path = Path(test)
+        applicable = tuple(
+            helper
+            for parent in test_path.parents
+            for helper in conftests.get(parent.as_posix(), ())
+        )
         unknown_import |= any(
-            Path(helper).name == "conftest.py"
-            and test_path.is_relative_to(Path(helper).parent)
-            and UNRESOLVED_DYNAMIC_IMPORT in helper_sources[helper]
-            for helper in helpers.values()
+            UNRESOLVED_DYNAMIC_IMPORT in helper_sources[helper] for helper in applicable
         )
         # The files its own imports resolve to, apart from those its helpers reach.
         direct[test] = frozenset(names[i] for i in facts["imports"] if i in names)
@@ -583,9 +591,7 @@ def build(files: dict[str, dict[str, Any]], ghosts: Iterable[str] = ()) -> Surfa
         statically_imported.update(direct[test])
         statically_imported.update(
             source
-            for helper in helpers.values()
-            if Path(helper).name == "conftest.py"
-            and test_path.is_relative_to(Path(helper).parent)
+            for helper in applicable
             for source in helper_sources[helper]
             if source != UNRESOLVED_DYNAMIC_IMPORT
         )
