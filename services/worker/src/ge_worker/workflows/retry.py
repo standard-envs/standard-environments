@@ -79,6 +79,10 @@ RESTART_EXEMPT: dict[str, str] = {
         "a blind retry could start a second paid execution; task_qa_finish files "
         "the failed launch on the session"
     ),
+    "trace_conversion_launch": (
+        "a blind retry could start a second paid execution; trace_conversion_finish "
+        "files the failed launch on the group"
+    ),
     "job_launch": (
         "a failed launch goes through the job's own recovery, never a blind retry"
     ),

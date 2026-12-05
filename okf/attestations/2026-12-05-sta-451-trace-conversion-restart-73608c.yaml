@@ -1,0 +1,14 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-451-trace-conversion-restart"
+  at: "2026-12-05T20:24:40.322265Z"
+  kind: reread
+  status: pass
+  method: "Reread the restart-policy paragraph (every capped policy lives in ge_worker.workflows.retry, each activity on one is named in RESTART_EXEMPT, test_workflow_restart_policy.py fails a cap elsewhere) against retry.py and the guard test; it holds with the new trace_conversion_launch row. Did not reread the rest of the note."
+  details: "No text change: RESTART_EXEMPT gains trace_conversion_launch, which the paragraph's rule already covers (STA-451)."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-451-trace-conversion-restart"
+  at: "2026-12-05T20:24:49.239582Z"
+  kind: reread
+  status: pass
+  method: "Reread the Trace conversion paragraph's workflow sentences against workflows/trace_conversion.py (ONE_ATTEMPT launch, ActivityError branch, finish) and trace_conversions.py launch/finish; added one sentence on the single launch attempt. Did not reread the lane, masking or CAS sections."
+  details: "The trace conversion launch is tried once (ONE_ATTEMPT, RESTART_EXEMPT); a launch a worker restart cuts short fails and trace_conversion_finish files the group failed (STA-451)."
