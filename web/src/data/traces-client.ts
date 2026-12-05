@@ -383,6 +383,13 @@ async function sendUploadTarget(
   }
 }
 
+/** Extract a usable `session_id` string from a 2xx open payload so parse failures still cancel it. */
+function openedSessionId(payload: unknown): string | null {
+  if (!payload || typeof payload !== "object" || !("session_id" in payload)) return null;
+  const { session_id: sessionId } = payload as { session_id: unknown };
+  return typeof sessionId === "string" && sessionId.length > 0 ? sessionId : null;
+}
+
 /** Best-effort cancel of an unfinished upload session so the caller's slot is freed. */
 async function cancelUploadSession(sessionId: string): Promise<void> {
   try {
@@ -427,9 +434,10 @@ export async function uploadTraceGroup(input: UploadTraceGroupInput): Promise<Tr
   if (!openedResponse.ok) {
     throw new DatasetRequestError(uploadErrorDetail(openedPayload, openedResponse.status), openedResponse.status);
   }
-  const session = parseUploadResponse(uploadSessionSchema, openedPayload);
-
+  let sessionId = openedSessionId(openedPayload);
   try {
+    const session = parseUploadResponse(uploadSessionSchema, openedPayload);
+    sessionId = session.session_id;
     let start: number | null = 0;
     let completed = 0;
     while (start !== null) {
@@ -481,7 +489,7 @@ export async function uploadTraceGroup(input: UploadTraceGroupInput): Promise<Tr
     }
     return parseUploadResponse(groupSchema, finalizePayload);
   } catch (cause) {
-    await cancelUploadSession(session.session_id);
+    if (sessionId) await cancelUploadSession(sessionId);
     throw cause;
   }
 }

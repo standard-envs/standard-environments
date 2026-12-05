@@ -466,3 +466,27 @@ it("refuses binary NUL bytes and invalid UTF-8 trace files before calling fetch"
 
   expect(fetchMock).not.toHaveBeenCalled();
 });
+
+it("cancels the open upload session when a 2xx open response carries session_id but fails schema parsing", async () => {
+  const deleted: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    if (method === "POST" && url.endsWith("/uploads")) {
+      return new Response(JSON.stringify({ session_id: "s-bad-schema", needed_count: "oops" }), { status: 201 });
+    }
+    if (method === "DELETE") {
+      deleted.push(url);
+      return new Response(null, { status: 204 });
+    }
+    throw new Error(`Unexpected fetch ${method} ${url}`);
+  }));
+
+  await expect(uploadTraceGroup({
+    folderId: "f-1",
+    files: [{ path: "abc.jsonl", file: new Blob(['{"lead":1}\n']) }],
+  })).rejects.toThrow("The upload server returned an unexpected response.");
+
+  expect(deleted).toHaveLength(1);
+  expect(deleted[0]).toMatch(/\/uploads\/s-bad-schema$/);
+});
