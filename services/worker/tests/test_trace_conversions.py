@@ -259,14 +259,22 @@ async def test_launch_starts_cloud_run_execution_and_cancels_on_db_error() -> No
     jobs.cancel.assert_awaited_once_with(EXECUTION)
 
     # TraceConversionWorkflow recovers the execution handle and passes it to finish.
+    import asyncio
+
     wf = TraceConversionWorkflow()
     finished_with: list[tuple[str, Seen, str]] = []
 
-    async def fake_execute(name: str, *args: Any, **kwargs: Any) -> Any:
-        """Fail launch with the ApplicationError and record the finish call."""
+    def fake_start_launch(name: str, *args: Any, **kwargs: Any) -> asyncio.Task[str]:
+        """Start a launch task that fails with the persisted-error ApplicationError."""
         del args
-        call_args = kwargs["args"]
-        if name == "trace_conversion_launch":
+        assert name == "trace_conversion_launch"
+        assert (
+            kwargs["cancellation_type"]
+            is workflow.ActivityCancellationType.WAIT_CANCELLATION_COMPLETED
+        )
+
+        async def _fail() -> str:
+            """Raise the Temporal ActivityError wrapping the launch ApplicationError."""
             err = ActivityError(
                 "launch failed",
                 scheduled_event_id=1,
@@ -277,12 +285,22 @@ async def test_launch_starts_cloud_run_execution_and_cancels_on_db_error() -> No
                 retry_state=RetryState.NON_RETRYABLE_FAILURE,
             )
             raise err from exc_info.value
+
+        return asyncio.create_task(_fail())
+
+    async def fake_execute(name: str, *args: Any, **kwargs: Any) -> Any:
+        """Record the workflow's finish call."""
+        del args
+        call_args = kwargs["args"]
         if name == "trace_conversion_finish":
             finished_with.append((call_args[0], call_args[1], call_args[2]))
             return None
         raise AssertionError(f"unexpected activity {name}")
 
-    with patch.object(workflow, "execute_activity", side_effect=fake_execute):
+    with (
+        patch.object(workflow, "start_activity", side_effect=fake_start_launch),
+        patch.object(workflow, "execute_activity", side_effect=fake_execute),
+    ):
         await wf.run(str(GROUP_ID))
 
     assert len(finished_with) == 1
@@ -290,6 +308,56 @@ async def test_launch_starts_cloud_run_execution_and_cancels_on_db_error() -> No
     assert finished_with[0][1].state is ExecutionState.FAILED
     assert "db down" in (finished_with[0][1].message or "")
     assert finished_with[0][2] == EXECUTION
+
+    # If the workflow is cancelled while launch is in flight, it cancels launch_handle,
+    # waits for the handle/started error, and still passes EXECUTION into finish.
+    wf_cancel = TraceConversionWorkflow()
+    cancel_finished: list[tuple[str, Seen, str]] = []
+    launch_entered = asyncio.Event()
+    launch_cancelled = False
+
+    def fake_inflight_launch(name: str, *args: Any, **kwargs: Any) -> asyncio.Task[str]:
+        """Simulate an in-flight launch that already started Cloud Run before cancel."""
+        del args, kwargs
+        assert name == "trace_conversion_launch"
+
+        async def _run() -> str:
+            """Wait for cancellation, then return the started execution handle."""
+            nonlocal launch_cancelled
+            launch_entered.set()
+            try:
+                await asyncio.Future()
+            except asyncio.CancelledError:
+                launch_cancelled = True
+                return EXECUTION
+            return EXECUTION
+
+        return asyncio.create_task(_run())
+
+    async def fake_cancel_execute(name: str, *args: Any, **kwargs: Any) -> Any:
+        """Record the workflow's finish call on cancellation."""
+        del args
+        call_args = kwargs["args"]
+        if name == "trace_conversion_finish":
+            cancel_finished.append((call_args[0], call_args[1], call_args[2]))
+            return None
+        raise AssertionError(f"unexpected activity {name}")
+
+    with (
+        patch.object(workflow, "start_activity", side_effect=fake_inflight_launch),
+        patch.object(workflow, "execute_activity", side_effect=fake_cancel_execute),
+    ):
+        run_task = asyncio.create_task(wf_cancel.run(str(GROUP_ID)))
+        await launch_entered.wait()
+        run_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await run_task
+
+    assert launch_cancelled is True
+    assert len(cancel_finished) == 1
+    assert cancel_finished[0][0] == str(GROUP_ID)
+    assert cancel_finished[0][1].state is ExecutionState.CANCELLED
+    assert cancel_finished[0][2] == EXECUTION
 
 
 async def test_poll_cancels_execution_when_group_was_deleted() -> None:
@@ -484,12 +552,23 @@ async def test_workflow_waits_without_timers_until_woken() -> None:
     )
     waited_timeouts: list[object] = []
 
+    import asyncio
+
+    def fake_start_activity(name: str, *args: Any, **kwargs: Any) -> asyncio.Task[str]:
+        """Start a launch task returning `EXECUTION` without a Temporal server."""
+        del args, kwargs
+        calls.append(name)
+
+        async def _done() -> str:
+            """Return the mock execution handle."""
+            return EXECUTION
+
+        return asyncio.create_task(_done())
+
     async def fake_execute_activity(name: str, *args: Any, **kwargs: Any) -> Any:
         """Script workflow activities without a Temporal server."""
         del args, kwargs
         calls.append(name)
-        if name == "trace_conversion_launch":
-            return EXECUTION
         if name == "trace_conversion_poll":
             return next(polls)
         if name == "trace_conversion_finish":
@@ -504,6 +583,7 @@ async def test_workflow_waits_without_timers_until_woken() -> None:
         assert pred()
 
     with (
+        patch.object(workflow, "start_activity", side_effect=fake_start_activity),
         patch.object(workflow, "execute_activity", side_effect=fake_execute_activity),
         patch.object(workflow, "wait_condition", side_effect=fake_wait_condition),
     ):
