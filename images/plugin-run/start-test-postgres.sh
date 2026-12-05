@@ -27,16 +27,18 @@ if ! pg_ctlcluster $cluster status >/dev/null 2>&1; then
   # overlayfs copies an image file up on its first read-write open, and a signal fails that open with EINTR
   # (trial 4ougkZa, 2026-12-05; STA-357 r3 and r4), so the cluster is copied to a sibling and renamed into place.
   data=$(pg_lsclusters --no-header | awk 'NR == 1 { print $6 }')
-  # A run killed between the two renames left the original in `.old` and no `$data`; put it back first.
-  [ -e "$data" ] || mv "$data.old" "$data"
-  rm -rf "$data.new" "$data.old"
-  # Review findings shown invalid: status exits 3 when stopped and 1 when the dir is missing, and the script then stops
-  # before any rename, as `start` did, with mv's error naming the path; the repo mounts nothing over this dir,
-  # and an empty `$data` stops it the same way.
-  cp -a "$data" "$data.new"
-  mv "$data" "$data.old"
+  # `.new` is only ever renamed from `.tmp`, so it is a whole copy. A killed run finishes from it or starts over.
+  if [ ! -d "$data.new" ]; then
+    rm -rf "$data.tmp"
+    # Review findings shown invalid: with `$data` missing and no `.new`, `cp` stops the script with an error naming the
+    # path, as `start` did before this. The repo mounts nothing over this dir, and an empty `$data` fails at `start`.
+    cp -a "$data" "$data.tmp"
+    mv "$data.tmp" "$data.new"
+  fi
+  # Overlayfs refuses to rename the image's directory (EXDEV) and `mv` would copy and delete it,
+  # so the script removes it, then renames the copy.
+  rm -rf "$data"
   mv "$data.new" "$data"
-  rm -rf "$data.old"
   pg_ctlcluster $cluster start
 fi
 runuser -u postgres -- psql -q -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN

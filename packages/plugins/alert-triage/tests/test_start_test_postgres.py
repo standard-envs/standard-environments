@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import shutil
 import stat
 import subprocess
 from pathlib import Path
@@ -158,7 +159,7 @@ def test_a_stopped_clusters_data_dir_is_a_fresh_copy_by_the_time_it_starts(tmp_p
 @ROOT_STUBS_ONLY
 def test_the_copy_keeps_every_mode_and_byte_and_leaves_no_sibling_behind(tmp_path, stub_bin):
     """Postgres refuses a data dir with modes other than 0700 or 0750, so the copy keeps every mode,
-    and no `.new` or `.old` sibling stays beside it."""
+    and no `.tmp` or `.new` sibling stays beside it."""
     data = make_data_dir(tmp_path)
     before = snapshot(data)
     done, _ = run_script(tmp_path, stub_bin, uid=0, status_exit=3)
@@ -170,10 +171,10 @@ def test_the_copy_keeps_every_mode_and_byte_and_leaves_no_sibling_behind(tmp_pat
 
 @ROOT_STUBS_ONLY
 def test_a_copy_left_by_an_interrupted_run_is_replaced_not_nested(tmp_path, stub_bin):
-    """A `main.new` an earlier run left must not receive the copy as `main.new/main` or leak its files into `main`."""
+    """A `main.tmp` an earlier run left must not receive the copy as `main.tmp/main` or leak its files into `main`."""
     data = make_data_dir(tmp_path)
-    (data.parent / "main.new").mkdir()
-    (data.parent / "main.new" / "stale").write_text("left over\n")
+    (data.parent / "main.tmp").mkdir()
+    (data.parent / "main.tmp" / "stale").write_text("left over\n")
     done, _ = run_script(tmp_path, stub_bin, uid=0, status_exit=3)
     assert done.returncode == 0, done.stderr
     assert sorted(path.name for path in data.iterdir()) == ["PG_VERSION", "base"]
@@ -181,18 +182,31 @@ def test_a_copy_left_by_an_interrupted_run_is_replaced_not_nested(tmp_path, stub
 
 
 @ROOT_STUBS_ONLY
-def test_a_swap_killed_between_its_renames_is_recovered_by_the_next_run(tmp_path, stub_bin):
-    """With `main` gone and the original in `main.old`, the next run restores it, then replaces it by a fresh copy."""
+def test_a_swap_killed_while_removing_the_data_dir_is_finished_by_the_next_run(tmp_path, stub_bin):
+    """A run killed while deleting `main` leaves it half deleted beside a whole `main.new`, which the next run keeps."""
     data = make_data_dir(tmp_path)
     before = snapshot(data)
-    data.rename(data.parent / "main.old")
+    shutil.copytree(data, data.parent / "main.new", symlinks=True)
+    (data / "base" / "1" / "2652").unlink()
     done, _ = run_script(tmp_path, stub_bin, uid=0, status_exit=3)
     assert done.returncode == 0, done.stderr
     assert {path: row[1:] for path, row in snapshot(data).items()} == {path: row[1:] for path, row in before.items()}
     assert [entry.name for entry in data.parent.iterdir()] == ["main"]
 
 
-# Review finding shown invalid: moving `main` aside before the copy fails this test, because `main` is then missing.
+@ROOT_STUBS_ONLY
+def test_a_swap_killed_after_removing_the_data_dir_is_finished_by_the_next_run(tmp_path, stub_bin):
+    """With `main` gone and the whole copy in `main.new`, the next run renames it into place."""
+    data = make_data_dir(tmp_path)
+    before = snapshot(data)
+    data.rename(data.parent / "main.new")
+    done, _ = run_script(tmp_path, stub_bin, uid=0, status_exit=3)
+    assert done.returncode == 0, done.stderr
+    assert {path: row[1:] for path, row in snapshot(data).items()} == {path: row[1:] for path, row in before.items()}
+    assert [entry.name for entry in data.parent.iterdir()] == ["main"]
+
+
+# Review finding shown invalid: removing `main` before the copy fails this test, because `main` is then missing.
 @ROOT_STUBS_ONLY
 def test_a_failed_copy_leaves_the_data_dir_as_it_was_and_starts_nothing(tmp_path, stub_bin, failing_cp_bin):
     """The swap comes after a complete copy, so a failed copy leaves the original untouched and no start follows."""
