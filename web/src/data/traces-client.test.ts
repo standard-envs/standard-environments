@@ -362,3 +362,13 @@ it("refreshes an aging signed-put target URL before uploading a later file in th
     "https://storage.googleapis.com/cas/fresh-1",
   ]);
 });
+
+it("refuses uploading when neither folder nor folderId is given without calling fetch", async () => {
+  const fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+  const files = [{ path: "abc.jsonl", file: new Blob(['{"lead":1}\n']) }];
+
+  await expect(uploadTraceGroup({ files })).rejects.toThrow("Enter a folder name before uploading.");
+  await expect(uploadTraceGroup({ folder: "   ", files })).rejects.toThrow("Enter a folder name before uploading.");
+  expect(fetchMock).not.toHaveBeenCalled();
+});
