@@ -1,6 +1,7 @@
 """Exercise the operator export with a fake gcloud and no cloud credentials."""
 
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -286,3 +287,17 @@ def test_verify_failure_never_reports_an_unverified_export(export, case):
         "malformed-operation",
     }:
         assert len(calls) == 3
+
+
+def test_backup_root_does_not_grant_source_project_iam():
+    """The proposal adds backup-bucket IAM, not new database export authority."""
+    root = SCRIPT.parent.parent / "cloud-sql-backups"
+    sources = "\n".join(path.read_text() for path in sorted(root.glob("*.tf")))
+    project_iam = set(
+        re.findall(r'resource "google_project_iam_([^"]+)" "([^"]+)"', sources)
+    )
+    assert project_iam == {
+        ("custom_role", "reader_project"),
+        ("member", "reader_project"),
+    }
+    assert "cloudsql.instances.export" not in sources

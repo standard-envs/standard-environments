@@ -58,18 +58,13 @@ run "separate_project_and_create_only_writers" {
 
   assert {
     condition = (
-      toset(google_project_iam_custom_role.export_initiator.permissions) == toset(["cloudsql.instances.get", "cloudsql.instances.export"]) &&
-      google_project_iam_member.export_initiator.project == "source-project" &&
-      google_project_iam_member.export_initiator.member == "user:export@example.com" &&
-      strcontains(google_project_iam_member.export_initiator.condition[0].expression, "projects/source-project/instances/ge-dev-pg") &&
-      strcontains(google_project_iam_member.export_initiator.condition[0].expression, "projects/source-project/instances/ge-litellm-poc-pg") &&
       toset([for binding in google_storage_bucket_iam_member.reader : binding.role]) == toset(["roles/storage.bucketViewer", "roles/storage.objectViewer"]) &&
       alltrue([for binding in google_storage_bucket_iam_member.reader : binding.member == "user:reader@example.com" && binding.bucket == "test-backup-bucket"]) &&
       toset(google_project_iam_custom_role.reader_project.permissions) == toset(["resourcemanager.projects.get"]) &&
       google_project_iam_member.reader_project.project == "backup-project" &&
       google_project_iam_member.reader_project.member == "user:reader@example.com"
     )
-    error_message = "The initiator has narrow SQL export privileges; an independent reader verifies the backup, without write privileges."
+    error_message = "An independent reader verifies the backup without write privileges; project metadata grants are only in the backup project."
   }
 }
 
@@ -110,8 +105,42 @@ run "source_sql_identity_cannot_read_backups" {
   command = plan
 
   variables {
-    backup_reader_member = "serviceAccount:ge-sql@example.iam.gserviceaccount.com"
+    backup_reader_member = "serviceAccount:ge-sql@backup-project.iam.gserviceaccount.com"
+  }
+
+  override_data {
+    target          = data.google_sql_database_instance.source["ge-dev-pg"]
+    override_during = plan
+    values = {
+      service_account_email_address = "ge-sql@backup-project.iam.gserviceaccount.com"
+    }
   }
 
   expect_failures = [google_storage_bucket.exports]
+}
+
+run "source_managed_service_agent_is_not_a_reader" {
+  command = plan
+
+  variables {
+    backup_reader_member = "serviceAccount:service-123456@gcp-sa-cloud-sql.iam.gserviceaccount.com"
+  }
+
+  expect_failures = [var.backup_reader_member]
+}
+
+run "backup_project_service_account_can_read" {
+  command = plan
+
+  variables {
+    backup_reader_member = "serviceAccount:restore-reader@backup-project.iam.gserviceaccount.com"
+  }
+
+  assert {
+    condition = alltrue([
+      for binding in google_storage_bucket_iam_member.reader :
+      binding.member == "serviceAccount:restore-reader@backup-project.iam.gserviceaccount.com"
+    ])
+    error_message = "An explicitly chosen backup-project service account can verify backups."
+  }
 }

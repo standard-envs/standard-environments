@@ -47,12 +47,13 @@ variable "soft_delete_seconds" {
 }
 
 variable "export_initiator_member" {
-  type     = string
-  nullable = false
+  description = "Existing authorized export operator; used only to distinguish the backup reader."
+  type        = string
+  nullable    = false
 
   validation {
     condition     = can(regex("^(user|serviceAccount):[^[:space:]@]+@[^[:space:]@]+$", var.export_initiator_member))
-    error_message = "Supply the dedicated export initiator as a user or service-account IAM member."
+    error_message = "Supply an already authorized export operator as a user or service-account IAM member."
   }
 }
 
@@ -64,8 +65,9 @@ variable "backup_reader_member" {
     condition = (
       can(regex("^(user|serviceAccount):[^[:space:]@]+@[^[:space:]@]+$", var.backup_reader_member)) &&
       var.backup_reader_member != var.export_initiator_member &&
-      !endswith(var.backup_reader_member, "@${var.source_project_id}.iam.gserviceaccount.com")
+      (startswith(var.backup_reader_member, "user:") ||
+      endswith(var.backup_reader_member, "@${var.backup_project_id}.iam.gserviceaccount.com"))
     )
-    error_message = "Supply an independent reader, not the export initiator or a source-project service account."
+    error_message = "Supply an independent user or backup-project service account, distinct from the existing export operator."
   }
 }

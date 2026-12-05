@@ -42,27 +42,7 @@ resource "google_storage_bucket_iam_member" "exporter" {
   member   = "serviceAccount:${each.value}"
 }
 
-resource "google_project_iam_custom_role" "export_initiator" {
-  project     = var.source_project_id
-  role_id     = "cloudSqlBackupExport"
-  title       = "Cloud SQL backup export initiator"
-  permissions = ["cloudsql.instances.get", "cloudsql.instances.export"]
-}
-
-resource "google_project_iam_member" "export_initiator" {
-  project = var.source_project_id
-  role    = google_project_iam_custom_role.export_initiator.name
-  member  = var.export_initiator_member
-
-  condition {
-    title = "OnlyBackupSourceInstances"
-    expression = "resource.type == 'sqladmin.googleapis.com/Instance' && (${join(" || ", [
-      for instance in sort(tolist(local.source_instances)) :
-      "resource.name == 'projects/${var.source_project_id}/instances/${instance}'"
-    ])})"
-  }
-}
-
+# Use the existing trusted Cloud SQL operator; this root grants no source-project IAM.
 resource "google_storage_bucket_iam_member" "reader" {
   for_each = toset(["roles/storage.bucketViewer", "roles/storage.objectViewer"])
   bucket   = google_storage_bucket.exports.name

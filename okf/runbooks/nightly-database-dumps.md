@@ -254,19 +254,24 @@ a bucket in the database project). The root has no variable defaults.
 
 For Dave's review, supply the source and backup project IDs, globally unique
 backup bucket name, location, storage class, soft-delete period, dedicated
-export initiator IAM member and independent backup-reader IAM member. The
+existing authorized export operator IAM member and independent backup-reader IAM member. The
 root refuses a same-project destination. Its bucket prevents public access,
 uses uniform bucket-level access, forbids forced destruction and has no
 automatic object-deletion lifecycle or retention lock. The two SQL instance
 service accounts are resolved from the source instances, deduplicated and
-granted bucket-scoped object creation only. The export initiator receives
-only `cloudsql.instances.get` and `cloudsql.instances.export` in the source
-project, conditioned on the two instance names. The independent reader gets
-bucket and object viewer access to that bucket plus project-number lookup
-on the backup project. Before applying anything, Dave reviews inherited
-IAM too: a source-project admin must not be able to administer or delete
-the backup project or its state, and the reader must not be controlled by
-the source project.
+granted bucket-scoped object creation only. The root grants no source-project
+IAM or export authority: Dave uses an existing trusted operator authorized
+to export those databases. Treat direct Cloud SQL export authority as
+database-read authority; the script's destination checks are not an IAM
+restriction on that operator. A future automated principal needs separate
+review of destination enforcement, not a new direct export grant here.
+The independent reader gets bucket and object viewer access to that bucket
+plus project-number lookup on the backup project. Service-account readers
+must belong to the backup project; source-project service agents and other
+external service accounts are refused. Before applying anything, Dave checks
+inherited IAM and identity control too: a source-project administrator must
+not be able to administer or delete the backup project or its state, and
+an independent human reader must not be controlled by the source project.
 
 The lane checks the proposal without contacting GCP:
 
