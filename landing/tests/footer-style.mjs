@@ -488,7 +488,7 @@ export function headerNavMarkup(source) {
   const end = source.indexOf("</nav>");
   assert.ok(start >= 0 && end > start && !source.includes("<nav", start + 1), "Header.astro needs exactly one nav element");
   const markup = source.slice(start, end + "</nav>".length);
-  const calls = markup.match(/<a\b[^>]*(?<![\w-])href="\/#access"[^>]*>[\s\S]*?<\/a>/g) ?? [];
+  const calls = markup.match(/<a\b[^>]*(?<![\w-])href=\{?(["'])\/#access\1\}?[^>]*>[\s\S]*?<\/a>/g) ?? [];
   assert.equal(calls.length, 1, "Header.astro needs exactly one link to /#access");
   return markup.replace(calls[0], "");
 }
@@ -511,14 +511,14 @@ function codeText(text, code) {
   return code <= 0x10ffff ? String.fromCodePoint(code) : text;
 }
 
-/** Reads each HTML character reference in a quoted class value as the character it names, so `but&#116;on` reads as `button`. */
+/** Reads each HTML numeric character reference in a quoted or unquoted class value as the character it names, with or without its `;`, so `but&#116;on` reads as `button`. */
 function htmlText(text) {
-  return text.replace(/&#(?:x([0-9a-f]+)|(\d+));/gi, (match, hex, dec) => codeText(match, parseInt(hex ?? dec, hex === undefined ? 10 : 16)));
+  return text.replace(/&#(?:x([0-9a-f]+)|(\d+));?/gi, /** Decodes one numeric character reference. */ (match, hex, dec) => codeText(match, parseInt(hex ?? dec, hex === undefined ? 10 : 16)));
 }
 
 /** Reads each JavaScript escape in a string literal as the character it names, and joins a backslash line continuation, so an escape that spells `t` reads as `t`. */
 function jsText(literal) {
-  return literal.replace(/\\\r?\n/g, "").replace(/\\u\{([0-9a-f]+)\}|\\u([0-9a-f]{4})|\\x([0-9a-f]{2})/gi, (match, long, uni, hex) => codeText(match, parseInt(long ?? uni ?? hex, 16)));
+  return literal.replace(/\\\r?\n/g, "").replace(/\\u\{([0-9a-f]+)\}|\\u([0-9a-f]{4})|\\x([0-9a-f]{2})/gi, /** Decodes one JavaScript escape. */ (match, long, uni, hex) => codeText(match, parseInt(long ?? uni ?? hex, 16)));
 }
 
 /** Finds the `}` that closes the `{` at `at`, skipping quoted text, or the html's length if none does. */
@@ -532,11 +532,15 @@ function expressionEnd(html, at) {
   return html.length;
 }
 
-/** Tells whether a header nav link's HTML gives it the button class: a class holding `button` as a whole name, quoted or not, or a class expression that is not only string literals, since the scanner cannot read what it computes. */
+/** Tells whether a header nav link's HTML gives it the button class: a class holding `button` as a whole name, quoted or not, a class expression that is not only string literals, a spread attribute, or a class value still holding a `&` after decoding, since the scanner cannot read what those give. */
 export function buttonClassed(html) {
-  return [...html.matchAll(/\bclass(?::list)?\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`{]+)|\{)/g)].some(/** Tells whether one class attribute gives the button class. */ (match) => {
+  if (/\{\s*\.\.\./.test(html)) return true;
+  return [...html.matchAll(/\bclass(?::list)?\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`{]+)|\{)/gi)].some(/** Tells whether one class attribute gives the button class. */ (match) => {
     const quoted = match[1] ?? match[2] ?? match[3];
-    if (quoted !== undefined) return BUTTON_NAME.test(htmlText(quoted));
+    if (quoted !== undefined) {
+      const text = htmlText(quoted);
+      return text.includes("&") || BUTTON_NAME.test(text);
+    }
     const at = match.index + match[0].length - 1;
     const expression = html.slice(at + 1, expressionEnd(html, at));
     const strings = expression.match(/"[^"]*"|'[^']*'/g) ?? [];

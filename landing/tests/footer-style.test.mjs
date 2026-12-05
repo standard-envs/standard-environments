@@ -383,6 +383,34 @@ test("a line continuation in a class expression's string joins its lines", () =>
   assert.equal(buttonClassed('<a class={"but\\\nton"} href="/a">A</a>'), true);
 });
 
+/** Checks a spread attribute counts as the button class, since the scanner cannot read what a spread carries. */
+test("a spread attribute counts as the button class", () => {
+  assert.equal(buttonClassed('<a {...linkProps} href="/a">A</a>'), true);
+  assert.equal(buttonClassed('<a {...{class: "button"}} href="/b">B</a>'), true);
+  assert.equal(buttonClassed('<a href="/c">C</a>'), false);
+});
+
+/** Checks a numeric character reference without a closing semicolon is decoded, as browsers decode it. */
+test("a numeric character reference without a closing semicolon is decoded", () => {
+  assert.equal(buttonClassed('<a class="b&#117tton" href="/x">X</a>'), true);
+});
+
+/** Checks a class value holding a named reference the scanner cannot decode counts as the button class. */
+test("a class value with a reference the scanner cannot decode counts as the button class", () => {
+  assert.equal(buttonClassed('<a class="x&amp;y" href="/x">X</a>'), true);
+});
+
+/** Checks the class attribute name matches in any case, as HTML attribute names do. */
+test("a class attribute name matches in any case", () => {
+  assert.equal(buttonClassed('<a CLASS="button" href="/a">A</a>'), true);
+});
+
+/** Checks the call to action is found by its destination in single quotes or braces, as it is in double quotes. */
+test("the call to action's destination is read in single quotes or braces", () => {
+  assert.deepEqual(headerNavLinks(`<nav><a href='/#access'>Get early access</a><a class="button" href='/join/'>Join</a></nav>`).map(/** Reads a link's label. */ ({ label }) => label), ["Join"]);
+  assert.deepEqual(headerNavLinks(`<nav><a href={"/#access"}>Get early access</a><a class="button" href="/join/">Join</a></nav>`).map(/** Reads a link's label. */ ({ label }) => label), ["Join"]);
+});
+
 /** Checks a `data-href` pointing at /#access is not the call to action, so the link it sits on is still checked. */
 test("a data-href to /#access is not the call to action", () => {
   assert.throws(/** Reads a nav whose only /#access is a data attribute. */ () => headerNavMarkup('<nav><a href="/join/" data-href="/#access" class="button">Join</a></nav>'), /exactly one link to/);
