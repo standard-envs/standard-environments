@@ -1361,21 +1361,40 @@ def test_a_file_no_test_ran_selects_only_the_tests_that_name_it(
     assert gate.touched_surfaces(["services/api/src/ge_api/never_run.py"])[0] == []
 
 
-def test_a_new_migration_selects_the_check_of_the_head_constant() -> None:
+def _empty_map(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Answer the map and its linked check without building a repository map."""
+    picked = gate.surface_map.Picked(gate.surface_map.NO_MAP, [], {}, 0, 0.0)
+    monkeypatch.setattr(gate.surface_map, "pick", lambda *_args: picked)
+    monkeypatch.setattr(gate.surface_map, "linked", lambda *_args: True)
+    monkeypatch.setattr(gate, "_pytest_plugin_importers", lambda _tree: {})
+    monkeypatch.setattr(gate, "_pytest_plugin_readers", lambda _path: [])
+    monkeypatch.setattr(gate, "_module_present", lambda *_args: True)
+
+
+def test_a_new_migration_selects_the_check_of_the_head_constant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """No test names a new revision, yet the head constant must move with it."""
+    _empty_map(monkeypatch)
     roots, _, _ = gate.touched_surfaces(["services/api/migrations/versions/new.py"])
     assert "services/api/tests/test_migrations_report.py" in roots
 
 
-def test_a_new_migration_selects_the_check_of_the_head_file() -> None:
+def test_a_new_migration_selects_the_check_of_the_head_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A revision that leaves `migrations/HEAD` behind merges beside another head
     without a conflict, as #1907 did beside #1896 (run 43753669719)."""
+    _empty_map(monkeypatch)
     roots, _, _ = gate.touched_surfaces(["services/api/migrations/versions/new.py"])
     assert "services/api/tests/test_schema_revision.py" in roots
 
 
-def test_a_new_migration_selects_the_dml_guard() -> None:
+def test_a_new_migration_selects_the_dml_guard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Any migration edit selects the static DML/while-loop guard."""
+    _empty_map(monkeypatch)
     roots, _, _ = gate.touched_surfaces(["services/api/migrations/versions/new.py"])
     assert "services/api/tests/test_migration_dml_guard.py" in roots
 
