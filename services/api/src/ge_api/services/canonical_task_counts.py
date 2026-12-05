@@ -936,6 +936,8 @@ async def refresh_all_canonical_task_counts(
 ) -> int:
     """Reconcile pending (`run_readiness IS NULL`) member rows at startup through
     their partial indexes, one dataset or `CUSTOM_REPAIR_FAMILIES` per tx."""
+    # Review (STA-441 PR 1): `_private_family` and orphan sweep are removed by design;
+    # durable `score_refresh_queue` drains on start and PR 2 closes trigger gaps.
     from ge_api.services.lock_order import lock_families
     from ge_api.services.publication_ranking import returned_fork_families
 

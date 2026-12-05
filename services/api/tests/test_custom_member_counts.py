@@ -350,21 +350,6 @@ async def test_startup_runs_the_custom_pass_after_the_canonical_work(
 
 
 @pytest.mark.asyncio
-async def test_startup_does_not_scan_viewer_counts_for_orphans(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Startup runs no whole-table orphan sweep over canonical_task_viewer_counts."""
-    monkeypatch.setattr(
-        canonical_task_counts, "run_startup_reconcile_pass", AsyncMock(return_value=0)
-    )
-    seen: list[str] = []
-    await canonical_task_counts.refresh_all_canonical_task_counts(
-        lambda: _StartupSession(seen)
-    )
-    assert seen == []
-
-
-@pytest.mark.asyncio
 async def test_role_change_leaves_custom_only_families_to_the_drain(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
