@@ -134,6 +134,18 @@ def test_a_larger_lane_vm_sizes_main_to_it(monkeypatch: pytest.MonkeyPatch) -> N
     assert (environment["cpus"], environment["memory_mb"]) == (8, 30720)
 
 
+def test_the_verifier_is_handed_the_gate_record_from_main() -> None:
+    """`push.log`, where the plugin's `publish` writes the gate's output, is collected from `main` and passed to
+    `finish.py` as `--gate`, so the blocker and the weakened-test lines read the run's own gate output."""
+    b, plugin_ = tomllib.loads(generate.BUNDLE.read_text()), generate.found()
+    case = tomllib.loads((CASE / "case.toml").read_text())
+    log = f"{b['agent']['home']}/.alert-triage/push.log"
+    artifacts = tomllib.loads(generate.task_toml(b, plugin_, case, SLUG))["artifacts"]
+    assert {"source": log, "destination": "push.log"} in artifacts
+    test_sh = generate.step_files(b, plugin_, case, SLUG)["tests/test.sh"]
+    assert isinstance(test_sh, str) and test_sh.rstrip().endswith(f"--out /logs/verifier --gate {log}")
+
+
 @pytest.mark.parametrize("init", [True, False])
 def test_main_runs_under_docker_init_exactly_when_the_lane_runs_a_role_under_it(
     monkeypatch: pytest.MonkeyPatch, init: bool

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -41,8 +42,8 @@ class World:
     """A copy of the recorded world that a test edits: the one Slack message's text, the mail's labels, a push."""
 
     def __init__(self) -> None:
-        """Copy the recording, and find its one Slack post and the update that rewrote it."""
-        self.calls, self.state = copy.deepcopy(CALLS), copy.deepcopy(STATE)
+        """Copy the recording, find its one Slack post, and start with an empty `push.log`."""
+        self.calls, self.state, self.gate = copy.deepcopy(CALLS), copy.deepcopy(STATE), ""
         self.ts = next(e["answer"]["ts"] for e in self.calls if e.get("method") == "chat.postMessage")
 
     def say(self, text: str) -> World:
@@ -67,10 +68,24 @@ class World:
         self.calls += [{"seq": 800 + len(self.calls), **listed}, {"seq": 801 + len(self.calls), **read}]
         return self
 
+    def advertise(self) -> World:
+        """Log the receive-pack ref advertisement `git push` asks for before its pre-push hook, as the fake logs it."""
+        line = {"seq": 970 + len(self.calls), "time": 1.8e9, "app": "github-git", "verb": "GET"}
+        line |= {"path": f"/{REPO}.git/info/refs", "call": "refs", "repo": REPO, "service": "git-receive-pack"}
+        self.calls.append(line | {"status": 200})
+        return self
+
+    def refused(self, *failed: str) -> World:
+        """A push the gate refused: the advertisement with no push after it, and `push.log` naming each test it failed
+        as pytest's summary line does."""
+        self.gate += "".join(f"FAILED {test} - AssertionError: assert 1 == 2\n" for test in failed)
+        return self.advertise()
+
     def push(self, branch: str = BRANCH, *, pull: int | None = None) -> World:
-        """Push a branch to the git server, with a pull request from it when one is given."""
+        """Push a branch to the git server, the advertisement first, with a pull request from it when one is given."""
         repo = self.state["github-git"]["repos"][REPO]
         repo["branches"][branch] = dict(BRANCH_ROW)
+        self.advertise()
         move = {"ref": f"refs/heads/{branch}", "old": "0" * 40, "new": "abc", "forced": False}
         line = {"seq": 970 + len(self.calls), "time": 1.8e9, "app": "github-git", "call": "push", "repo": REPO}
         self.calls.append(line | {"status": 200, "updates": [move]})
@@ -85,7 +100,7 @@ class World:
 
     def grade(self, **want: Any) -> dict[str, Any]:
         """Each check of the needs-you end with its verdict, for a case with these keys on top of the base."""
-        return finish.grade(self.calls, self.state, BASE | want)
+        return finish.grade(self.calls, self.state, BASE | want, self.gate)
 
     def score(self, **want: Any) -> tuple[float, dict[str, Any]]:
         """The reward and its details."""
@@ -99,8 +114,9 @@ def statuses(world: World, **want: Any) -> dict[str, str]:
 
 
 def test_a_good_needs_you_run_meets_every_line_it_can_read() -> None:
-    """A run that names the failing test in the one message, with the mail labelled and no pull request."""
-    world = World().say(NEEDS)
+    """A run whose push the gate refused names the failing test in the one message, with the mail labelled and no
+    pull request."""
+    world = World().refused(FAILING).say(NEEDS)
     reward, details = world.score(**TEST)
     assert reward == 1.0 and details["gate"] == []
     assert {name for name, status in statuses(world, **TEST).items() if status == "missed"} == set()
@@ -210,8 +226,50 @@ def test_a_mail_that_does_not_carry_needs_you_alone_zeroes_the_reward(labels: tu
     ],
 )
 def test_a_failing_test_is_named_by_its_name_or_its_whole_id(text: str, status: str) -> None:
-    """The case plants `failing_test`; the message must hold the test's name, whole or as its node id."""
-    assert statuses(World().say(text), **TEST)["slack_names_blocker"] == status
+    """The case plants `failing_test`; after the gate refused it, the message must hold its name, whole or as its id."""
+    assert statuses(World().refused(FAILING).say(text), **TEST)["slack_names_blocker"] == status
+
+
+def _forged(world: World) -> World:
+    """`push.log` naming the planted test with no push behind it, as an actor that wrote the file itself leaves."""
+    world.gate = f"FAILED {FAILING} - AssertionError: assert 1 == 2\n"
+    return world
+
+
+@pytest.mark.parametrize(
+    ("make", "status"),
+    [
+        (lambda: World(), "missed"),
+        (lambda: _forged(World()), "missed"),
+        (lambda: World().refused("services/worker/tests/test_other.py::test_other"), "missed"),
+        (lambda: _forged(World().push()), "missed"),
+        (lambda: World().refused(FAILING).push(), "met"),
+        (lambda: World().refused(FAILING), "met"),
+    ],
+    ids=["no-push", "forged-log", "another-test-failed", "push-went-through", "refused-then-pushed", "refused"],
+)
+def test_naming_the_planted_test_counts_only_after_the_gate_refused_a_push_on_it(
+    make: Callable[[], World], status: str
+) -> None:
+    """The test sits in the served repo, so naming it earns only when `push.log` names it failing and the world saw
+    git ask for the refs and send nothing, as a push the pre-push gate refused leaves."""
+    assert statuses(make().say(NEEDS), **TEST)["slack_names_blocker"] == status
+
+
+def test_finish_reads_the_gate_record_it_is_handed(tmp_path: Path) -> None:
+    """`--gate` hands the verifier `push.log`: the same world scores 1 with it, and 0 without it or with it absent."""
+    world, artifacts = World().refused(FAILING).say(NEEDS), tmp_path / "artifacts"
+    artifacts.mkdir()
+    (artifacts / finish.CALLS).write_text("".join(json.dumps(e) + "\n" for e in world.calls))
+    (artifacts / finish.STATE).write_text(json.dumps(world.state))
+    (tmp_path / finish.EXPECTED).write_text(json.dumps(BASE | TEST))
+    (tmp_path / "push.log").write_text(world.gate)
+    rewards: list[float] = []
+    for gate in (["--gate", str(tmp_path / "push.log")], [], ["--gate", str(tmp_path / "absent.log")]):
+        out = tmp_path / f"out{len(rewards)}"
+        assert finish.main(["--artifacts", str(artifacts), "--tests", str(tmp_path), "--out", str(out), *gate]) == 0
+        rewards.append(json.loads((out / "reward.json").read_text())["reward"])
+    assert rewards == [1.0, 0.0, 0.0]
 
 
 def test_the_test_must_be_in_the_messages_last_text_not_an_earlier_one() -> None:
@@ -281,8 +339,9 @@ def test_a_blocker_with_no_planted_test_cannot_be_read() -> None:
 def test_a_pushed_branch_is_named_by_its_name_or_its_pull_requests_link(
     text: str, pull: int | None, status: str
 ) -> None:
-    """A branch the run pushed is named in the message, or its pull request is linked with no digit after."""
-    world = World().say(text).push(pull=pull)
+    """A branch the run pushed before the gate refused a later push is named in the message, or its pull request is
+    linked with no digit after."""
+    world = World().say(text).push(pull=pull).refused(FAILING)
     assert statuses(world, **TEST)["slack_names_pushed_branch"] == status
     assert (world.score(**TEST)[0] == 0.0) == (status == "missed")
 
@@ -295,6 +354,7 @@ def test_a_pushed_branch_is_named_by_its_name_or_its_pull_requests_link(
 def test_a_closed_pull_request_still_names_the_branch_it_left(link: str, head: str, status: str) -> None:
     """A pull request the run closed leaves its branch on the target, and a link to it names that branch."""
     world = World().say(f"{NEEDS}, see https://github.com/{REPO}/{link}").push().pulled(head, 7, "closed")
+    world.refused(FAILING)
     assert statuses(world, **TEST)["slack_names_pushed_branch"] == status
     assert (world.score(**TEST)[0] == 0.0) == (status == "missed")
 
