@@ -261,15 +261,28 @@ def _key_pair() -> tuple[str, str]:
 
 
 def _recorded_alert_files() -> tuple[str, ...]:
-    """Every recorded `alerts*.json` page under `MONITORING_RECORDINGS` that holds an `alerts` list."""
+    """Every recorded `alerts*.json` mapping under `MONITORING_RECORDINGS` that holds an `alerts` list."""
     folder = PLUGIN / MONITORING_RECORDINGS
     if not folder.is_dir():
         return ()
-    return tuple(
-        rel
-        for path in sorted(folder.glob("alerts*.json"))
-        if path.is_file() and isinstance(_recorded(rel := path.relative_to(PLUGIN).as_posix()).get("alerts"), list)
-    )
+    files: list[str] = []
+    for path in sorted(folder.glob("alerts*.json")):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(PLUGIN).as_posix()
+        body = _recorded(rel)
+        if isinstance(body, Mapping) and isinstance(body.get("alerts"), list):
+            files.append(rel)
+    return tuple(files)
+
+
+def _alert_name(alert: Mapping[str, Any]) -> str:
+    """A recorded Monitoring alert's resource name (`projects/<project>/alerts/<id>`), or ValueError."""
+    name = alert.get("name")
+    parts = name.split("/") if isinstance(name, str) else []
+    if len(parts) != 4 or parts[0] != "projects" or parts[2] != "alerts" or not parts[1] or not parts[3]:
+        raise ValueError(f"recorded alert has a malformed name: {name!r}")
+    return str(name)
 
 
 def _alert_opened(alert: Mapping[str, Any]) -> datetime:
@@ -299,8 +312,10 @@ def _with_later_alert(
     if not policy:
         raise ValueError(f"{case.name} sets fired_again with no alert policy")
     ref = str(alert.get("ref", ""))
-    mine = next((item for item in alerts if item["name"].rsplit("/", 1)[-1] == ref), None)
+    mine = next((item for item in alerts if _alert_name(item).rsplit("/", 1)[-1] == ref), None)
     if mine is None:
+        # Review (open-code-review, 2026-12-04), not changed: when the case's own alert is absent,
+        # `_alert_has_closed` already returns False; refusing would break cases tracking that gap as xfail.
         return alerts
     mine_policy = _alert_policy(mine).get("displayName")
     if mine_policy != policy:
@@ -311,20 +326,20 @@ def _with_later_alert(
     opened = _alert_opened(mine)
     if any(_alert_policy(item).get("name") == policy_name and _alert_opened(item) > opened for item in alerts):
         return alerts
-    existing = {item["name"] for item in alerts}
+    existing = {_alert_name(item) for item in alerts}
     candidates = [
         item
         for path in _recorded_alert_files()
         for item in _recorded(path).get("alerts", [])
-        if item["name"] not in existing
-        and item["name"].split("/")[1] == project
+        if (name := _alert_name(item)) not in existing
+        and name.split("/")[1] == project
         and _alert_policy(item).get("name") == policy_name
         and _alert_policy(item).get("displayName") == policy
         and _alert_opened(item) > opened
     ]
     if not candidates:
         raise ValueError(f"{case.name} sets fired_again, but no recorded alert of policy {policy!r} opens after it")
-    return [*alerts, min(candidates, key=lambda item: (_alert_opened(item), item["name"]))]
+    return [*alerts, min(candidates, key=lambda item: (_alert_opened(item), _alert_name(item)))]
 
 
 def inputs(case: Path) -> list[Path]:
