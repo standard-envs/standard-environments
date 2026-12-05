@@ -1,0 +1,21 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-284-trace-group-followup"
+  at: "2026-12-04T22:03:04.816330Z"
+  kind: reread
+  status: pass
+  method: "Read the trace_folder and trace_folders kind rows and the streamChanges admission section (readable_subjects once at subscribe, refresh_privileged_subjects re-checking only operator and owner membership) against live_changes.LIVE_KINDS and notify_trace_folder; did not reread the note's other kinds or sections."
+  details: "No note change: live_changes.py gains two review-note comments restating the note's subscribe-time admission and its statement that no group add or status move sends trace_folder yet."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-284-trace-group-followup"
+  at: "2026-12-04T22:43:36.491027Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: dependency search"
+  details: "Named only because okf/architectures/task-qa.md changed: it gained one paragraph saying the two trace views do not follow the saved-conversation rules. Searched benchmark-builder.md for task-qa.md, saved-conversation, launch-options and useChatAccess; its only links cite task-qa.md for the launch switch and Who may chat, which the paragraph leaves unchanged. The rest of the note was not read."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/sta-284-trace-group-followup"
+  at: "2026-12-04T22:43:38.301196Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: dependency search"
+  details: "Named only because okf/architectures/task-qa.md changed: it gained one paragraph saying the two trace views do not follow the saved-conversation rules. Searched task-qa-comparisons.md for task-qa.md, saved-conversation, launch-options and useChatAccess; the only match is task-qa.md in its frontmatter dependencies, and its body says nothing about who may open an entry point. The rest of the note was not read."

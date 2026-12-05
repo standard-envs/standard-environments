@@ -4,7 +4,7 @@ import { type UseQueryResult, useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
 
-import { TRACE_TO_SKILL, TraceStatusChip, traceAccessOpen } from "@/components/agent-traces";
+import { TRACE_TO_SKILL, TraceStatusChip, traceAccess } from "@/components/agent-traces";
 import type { AtifTrajectory } from "@/contracts/atif";
 import { useChatAccess } from "@/data/chat-access";
 import { DatasetRequestError } from "@/data/dataset-client";
@@ -16,15 +16,19 @@ import { ModuleHost, type ModuleHostProps } from "@/modules/host";
 
 /** One trace group's page, behind the same launch switch as My tasks' Agent traces section. */
 export function TraceGroupView({ groupId }: { groupId: string }) {
-  const access = useChatAccess(TRACE_TO_SKILL);
-  const open = traceAccessOpen(access);
-  if (access.failed) return <p role="alert" className="p-6 text-sm text-err">Could not check whether agent traces are open to your account.</p>;
+  const access = traceAccess(useChatAccess(TRACE_TO_SKILL));
+  if (access === "failed") return <p role="alert" className="p-6 text-sm text-err">Could not check whether agent traces are open to your account.</p>;
   // Also the answer when no trace-to-skill plugin ships (launch options 404): no account can open
   // traces then either, so the sentence holds, and the builder page words that state the same way.
-  if (access.known && !open) return <p role="alert" className="p-6 text-sm text-warn">Agent traces are not open to your account.</p>;
+  if (access === "shut") return <p role="alert" className="p-6 text-sm text-warn">Agent traces are not open to your account.</p>;
   // Keyed by group: Next keys a dynamic segment without its value, so moving to another group
   // would otherwise keep the last group's picked lane and its cached transcript.
-  return open ? <TraceGroupBody key={groupId} groupId={groupId} /> : null;
+  return access === "open" ? <TraceGroupBody key={groupId} groupId={groupId} /> : <Loading />;
+}
+
+/** The page's status while the launch switch or the group is still being read. */
+function Loading() {
+  return <p role="status" className="p-6 font-mono text-[11px] text-faint">Loading trace group…</p>;
 }
 
 /** The group's status and lane tree, re-read on its folder's subject, with the chosen lane in the viewer. */
@@ -34,21 +38,21 @@ function TraceGroupBody({ groupId }: { groupId: string }) {
   const group = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchTraceGroup(groupId, signal) });
   useLiveSubjects([liveSubject.traceFolder(group.data?.folder_id)], key);
   const [picked, setPicked] = useState<string | null>(null);
+  // Review note: a pick is not checked against a re-read tree, because no code removes a lane from a
+  // group that stays: lanes go only by the cascade of their group's delete, which re-reads into 404.
   const laneId = picked ?? group.data?.lanes[0]?.lane_id ?? null;
   const lane = useQuery({ ...traceLaneQuery(identity.userId, laneId ?? ""), enabled: laneId !== null && group.data?.status === "ready" });
 
-  if (group.isError) {
-    const missing = group.error instanceof DatasetRequestError && group.error.status === 404;
-    return (
-      <p role="alert" className="flex flex-wrap items-center gap-2 p-6 text-sm text-err">
-        {missing ? "This trace group was not found." : "Could not load this trace group."}
-        {missing ? null : <button type="button" className="button-secondary" onClick={() => void group.refetch()}>Retry</button>}
-      </p>
-    );
+  const missing = group.error instanceof DatasetRequestError && group.error.status === 404;
+  // A gone or never-read group takes the page; any other failed re-read keeps what it showed.
+  if (missing || (group.isError && !group.data)) {
+    return <GroupFailure missing={missing} onRetry={() => void group.refetch()} className="p-6" />;
   }
-  if (!group.data) return null;
-  const converting = group.data.status === "uploaded" || group.data.status === "converting";
-  const placeholder = converting ? "Lanes play once the group is ready." : lane.isLoading ? "Loading lane…" : null;
+  if (!group.data) return <Loading />;
+  let placeholder: string | null = null;
+  if (group.data.status === "uploaded" || group.data.status === "converting") placeholder = "Lanes play once the group is ready.";
+  else if (lane.isLoading) placeholder = "Loading lane…";
+  else if (group.data.lanes.length === 0) placeholder = "This group has no lanes.";
   return (
     <div className="flex h-[calc(100dvh-3.5rem)] min-h-0 flex-col">
       <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
@@ -58,6 +62,7 @@ function TraceGroupBody({ groupId }: { groupId: string }) {
         <TraceStatusChip status={group.data.status} />
         {group.data.status === "failed" && group.data.failure ? <span className="text-[11px] text-err">{group.data.failure}</span> : null}
       </header>
+      {group.isError ? <GroupFailure missing={false} onRetry={() => void group.refetch()} className="border-b border-border px-4 py-2" /> : null}
       <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[18rem_minmax(0,1fr)]">
         <nav aria-label="Lanes" className="min-h-0 overflow-y-auto border-b border-border p-3 lg:border-b-0 lg:border-r">
           <LaneTree lanes={group.data.lanes} selected={laneId} onSelect={setPicked} />
@@ -65,6 +70,16 @@ function TraceGroupBody({ groupId }: { groupId: string }) {
         <LanePane lane={lane} placeholder={placeholder} capabilities={capabilities} />
       </div>
     </div>
+  );
+}
+
+/** Why the group read failed: not found, or a failure another read may fix, with Retry. */
+function GroupFailure({ missing, onRetry, className }: { missing: boolean; onRetry: () => void; className: string }) {
+  return (
+    <p role="alert" className={`flex flex-wrap items-center gap-2 text-sm text-err ${className}`}>
+      {missing ? "This trace group was not found." : "Could not load this trace group."}
+      {missing ? null : <button type="button" className="button-secondary" onClick={onRetry}>Retry</button>}
+    </p>
   );
 }
 
@@ -77,7 +92,7 @@ function LanePane({ lane, placeholder, capabilities }: {
 }) {
   if (lane.isError) {
     // The route's 404 (not readable) and 413 (over the playback limit) are final; another read may fix the rest.
-    const refused = lane.error instanceof DatasetRequestError && lane.error.status < 500;
+    const refused = lane.error instanceof DatasetRequestError && (lane.error.status === 404 || lane.error.status === 413);
     return (
       <p role="alert" className="flex flex-wrap items-center gap-2 p-6 text-sm text-err">
         {lane.error.message}

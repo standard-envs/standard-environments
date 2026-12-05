@@ -17,6 +17,8 @@ export interface ChatAccess {
   readonly closed: boolean;
   /** The answer could not be read, so the entry point says so instead of staying empty. */
   readonly failed: boolean;
+  /** The switch itself keeps the caller out, whatever they saved; false until it answers. */
+  readonly keptOut: boolean;
 }
 
 /** What *plugin*'s entry point shows the caller, in one workspace (a benchmark's, or none): the
@@ -39,6 +41,8 @@ export function useChatAccess(plugin: string, benchmarkId?: string): ChatAccess 
   });
   const closed = keptOut && saved.data === true;
   // A 404 is the API's `unknown_plugin`: no such plugin ships here, an answer that hides the entry point.
+  // Review note: the status alone names it, since `launch_options` 404s only through `load`'s
+  // `unknown_plugin` (`plugin_runs.py`); `target_missing` comes from the launch paths, not this read.
   const absent = options.error instanceof DatasetRequestError && options.error.status === 404;
   return {
     known: absent || (options.isSuccess && (!keptOut || saved.isSuccess)),
@@ -46,5 +50,6 @@ export function useChatAccess(plugin: string, benchmarkId?: string): ChatAccess 
     needsPick: refusal === "not_picked",
     closed,
     failed: (options.isError && !absent) || (keptOut && saved.isError),
+    keptOut,
   };
 }

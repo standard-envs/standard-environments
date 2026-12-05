@@ -35,16 +35,19 @@ export function TraceStatusChip({ status }: { status: TraceStatus }) {
   return <Chip tone={STATUS_TONE[status]}>{status}</Chip>;
 }
 
-/** Every trace surface opens only when the switch itself admits the caller: `closed` (kept out, with
- *  saved conversations) keeps a chat readable but opens no trace data. */
-export function traceAccessOpen(access: ChatAccess): boolean {
-  return access.shown && !access.closed;
+/** What the switch alone says for every trace surface: saved conversations keep a kept-out caller's
+ *  chat readable but open no trace data, so their read neither opens nor fails a trace surface. */
+export function traceAccess(access: ChatAccess): "open" | "shut" | "failed" | "pending" {
+  if (access.keptOut) return "shut";
+  if (access.failed) return "failed";
+  if (access.shown) return "open";
+  return access.known ? "shut" : "pending";
 }
 
 /** My tasks' Agent traces section, shown only to a caller the trace-to-skill switch lets in. */
 export function AgentTraces() {
-  const access = useChatAccess(TRACE_TO_SKILL);
-  if (access.failed) {
+  const access = traceAccess(useChatAccess(TRACE_TO_SKILL));
+  if (access === "failed") {
     return (
       <TracesSection>
         <p role="alert" className="px-4 py-3 font-mono text-[11.5px] text-err">
@@ -53,7 +56,7 @@ export function AgentTraces() {
       </TracesSection>
     );
   }
-  return traceAccessOpen(access) ? <AgentTraceFolders /> : null;
+  return access === "open" ? <AgentTraceFolders /> : null;
 }
 
 /** The section's card and heading, with the folder count once it is known. */
@@ -79,6 +82,7 @@ function AgentTraceFolders() {
   if (folders.error instanceof DatasetRequestError && folders.error.status === 404) return null;
   return (
     <TracesSection count={folders.data?.length}>
+      {/* A failed re-read keeps the folders it showed, as My tasks' other lists do. */}
       {folders.isError ? (
         <p role="alert" className="flex flex-wrap items-center gap-2 px-4 py-3 font-mono text-[11.5px] text-err">
           Could not load your trace folders.
@@ -86,15 +90,17 @@ function AgentTraceFolders() {
             Retry
           </button>
         </p>
-      ) : folders.data?.length === 0 ? (
+      ) : null}
+      {folders.data?.length === 0 ? (
         <p className="px-4 py-3 font-mono text-[11px] text-faint">No trace folders yet.</p>
-      ) : (
+      ) : null}
+      {folders.data?.length ? (
         <ul className="divide-y divide-border-soft">
-          {folders.data?.map((folder) => (
+          {folders.data.map((folder) => (
             <TraceFolderRow key={folder.folder_id} folder={folder} userId={identity.userId} />
           ))}
         </ul>
-      )}
+      ) : null}
     </TracesSection>
   );
 }
@@ -102,6 +108,8 @@ function AgentTraceFolders() {
 /** One folder and its groups, re-read when its own `trace_folder` subject changes. */
 function TraceFolderRow({ folder, userId }: { folder: TraceFolder; userId: string }) {
   const key = traceKeys.folder(userId, folder.folder_id);
+  // Review note: one read per folder, kept without a measured cost (CLAUDE.md Code 12, Evidence 4):
+  // a folder's notice re-reads only that folder, and no incident has shown a caller with many folders.
   const detail = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchTraceFolder(folder.folder_id, signal) });
   useLiveSubjects([liveSubject.traceFolder(folder.folder_id)], key);
   // A deleted or unshared folder answers 404 before the list's re-read drops its row.
@@ -116,13 +124,13 @@ function TraceFolderRow({ folder, userId }: { folder: TraceFolder; userId: strin
             Retry
           </button>
         </p>
-      ) : detail.data?.groups.length === 0 ? (
-        <p className="font-mono text-[11px] text-faint">No uploads yet.</p>
-      ) : (
+      ) : null}
+      {detail.data?.groups.length === 0 ? <p className="font-mono text-[11px] text-faint">No uploads yet.</p> : null}
+      {detail.data?.groups.length ? (
         <ul className="space-y-1.5">
-          {detail.data?.groups.map((group) => <TraceGroupRow key={group.group_id} group={group} />)}
+          {detail.data.groups.map((group) => <TraceGroupRow key={group.group_id} group={group} />)}
         </ul>
-      )}
+      ) : null}
     </li>
   );
 }

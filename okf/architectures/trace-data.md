@@ -115,10 +115,13 @@ preserving objects that another live record or its manifest still references.
 ## Agent traces on My tasks
 
 `/tasks` shows the Agent traces section (`web/src/components/agent-traces.tsx`)
-only when `traceAccessOpen` holds: `useChatAccess("trace-to-skill")` is `shown`
-and not `closed`, so only the plugin's launch switch admits a caller. Saved
+only when `traceAccess` answers `open`: `useChatAccess("trace-to-skill")` is `shown`
+and not `keptOut`, so only the plugin's launch switch admits a caller. Saved
 trace-to-skill conversations keep a chat readable for a caller the switch keeps
-out, but they open no trace section or group page. While no plugin has that name,
+out, but they open no trace section or group page, so `traceAccess` reads only the
+switch (`useChatAccess`'s `keptOut`): a kept-out caller whose saved-conversation read
+fails still gets no section and the group page's "not open" line, never the
+check-failed alert. While no plugin has that name,
 `/analyses/launch-options` answers 404 `unknown_plugin`, which `useChatAccess`
 reads as an answer rather than a failure, so the section is hidden from everyone
 without an error. Any other failed read of the switch shows the section with an
@@ -143,13 +146,18 @@ schema overflowed the stack near 1,000 levels and nested lists near 2,000. It pl
 the lead lane in the trajectory viewer (`diagnosticsLayout`'s `trajectory` slot),
 or the lane the reader picks. The page body is keyed by group id, because Next keys
 a dynamic segment without its value, and moving to another group would otherwise
-keep the last group's picked lane. While the group is `uploaded` or `converting`
+keep the last group's picked lane. Until the switch and the group have been read,
+the page shows a "Loading trace group…" status. While the group is `uploaded` or `converting`
 the viewer pane says its lanes play once it is ready, and while a lane's display
 loads it says so. The client decodes the lane display with the trial display's
 `createDisplayAssembler` as one finished page. A display holding fewer steps
 than its `step_count` is refused instead of played cut short. A 404 shows as not
 found. A lane read the route refuses (404, or 413 over the playback limit) shows
-its message; any other failed group or lane read offers Retry.
+its message; any other failed group or lane read offers Retry. A group whose re-read
+fails for any reason but 404 keeps its page and lane on screen, with the alert and
+Retry under its header, and the section's folder list and folders keep their rows the
+same way. A group re-read that answers 404 replaces the page with not found. A group
+with no lanes says so in the viewer pane.
 
 ## Live updates
 

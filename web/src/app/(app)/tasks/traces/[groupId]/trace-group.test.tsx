@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as analysesApi from "@/data/analyses-client";
+import { DatasetRequestError } from "@/data/dataset-client";
 import * as qaApi from "@/data/task-qa-client";
 import type { TraceGroupDetail, TraceLane } from "@/data/traces-client";
 import * as identityStore from "@/lib/identity-store";
@@ -146,7 +147,20 @@ it("says a group is missing when the API answers 404, as it does for a group the
 
   renderGroup();
 
-  expect(await screen.findByRole("alert")).toHaveTextContent("This trace group was not found.");
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("This trace group was not found.");
+  expect(within(alert).queryByRole("button", { name: "Retry" })).toBeNull();
+});
+
+it("says traces are not open, not loading, when this deployment does not ship the trace-to-skill plugin", async () => {
+  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockRejectedValue(new DatasetRequestError("unknown_plugin", 404));
+  const request = serve({ "/trace-groups/g-1": () => group("ready", []) });
+
+  renderGroup();
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Agent traces are not open to your account.");
+  expect(screen.queryByText("Loading trace group…")).toBeNull();
+  expect(request).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -218,13 +232,13 @@ it("plays the next group's lead lane, not the lane picked in the group before, w
   expect(screen.getByRole("button", { name: /^Lead/ })).toHaveAttribute("aria-pressed", "true");
 });
 
-it("keeps a lane whose display read fails retryable, and Retry plays it once the read succeeds", async () => {
+it.each([503, 429])("keeps a lane whose display read fails with %i retryable, and Retry plays it once the read succeeds", async (code) => {
   launchSwitch(null);
   let down = true;
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (!String(url).includes("/trace-lanes/")) return new Response(JSON.stringify(group("ready", [lane("l-1")])), { status: 200 });
     return down
-      ? new Response(JSON.stringify({ detail: "upstream down" }), { status: 503 })
+      ? new Response(JSON.stringify({ detail: "upstream down" }), { status: code })
       : new Response(JSON.stringify(display("lead-session", 1)), { status: 200 });
   }));
 
@@ -238,17 +252,104 @@ it("keeps a lane whose display read fails retryable, and Retry plays it once the
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("shows a lane over the playback limit as refused, with no Retry", async () => {
+it.each([
+  [404, "Trace not found"],
+  [413, "Trace display exceeds the playback limit"],
+])("shows a lane whose display read the route refuses with %i as final, with no Retry", async (code, detail) => {
   launchSwitch(null);
   vi.stubGlobal("fetch", vi.fn(async (url: string) => (
     String(url).includes("/trace-lanes/")
-      ? new Response(JSON.stringify({ detail: "Trace display exceeds the playback limit" }), { status: 413 })
+      ? new Response(JSON.stringify({ detail }), { status: code })
       : new Response(JSON.stringify(group("ready", [lane("l-1")])), { status: 200 })
   )));
 
   renderGroup();
 
   const alert = await screen.findByRole("alert");
-  expect(alert).toHaveTextContent("Trace display exceeds the playback limit");
+  expect(alert).toHaveTextContent(detail);
   expect(within(alert).queryByRole("button", { name: "Retry" })).toBeNull();
+});
+
+it("says the access check failed, without reading the group, when the launch switch cannot be read", async () => {
+  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockRejectedValue(new DatasetRequestError("upstream down", 503));
+  const request = serve({ "/trace-groups/g-1": () => group("ready", []) });
+
+  renderGroup();
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not check whether agent traces are open to your account.");
+  expect(request).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["the launch switch", () => vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockReturnValue(new Promise(() => {}))],
+  ["the group", () => { launchSwitch(null); vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {}))); }],
+])("says the page is loading while %s is being read", async (_read, pending) => {
+  pending();
+
+  renderGroup();
+
+  expect(await screen.findByRole("status")).toHaveTextContent("Loading trace group…");
+});
+
+/** Load g-1 ready with lane l-1 playing, then answer the group's next read with *code*. */
+async function reReadGroupAs(code: number) {
+  launchSwitch(null);
+  let answer = 200;
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => (
+    String(url).includes("/trace-lanes/")
+      ? new Response(JSON.stringify(display("lead-session", 1)), { status: 200 })
+      : new Response(JSON.stringify(answer === 200 ? group("ready", [lane("l-1")]) : { detail: "down" }), { status: answer })
+  )));
+  renderGroup();
+  expect(await screen.findByRole("status", { name: "trajectory viewer" })).toHaveTextContent("lead-session: 1 steps");
+  await waitFor(() => expect(streamSubjects()).toContain(`trace_folder:${FOLDER_ID}`));
+  await act(async () => {
+    FakeSource.instances.at(-1)!.emit("ready");
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+  answer = code;
+  act(() => FakeSource.instances.at(-1)!.changed([`trace_folder:${FOLDER_ID}`]));
+  return () => { answer = 200; };
+}
+
+it("keeps the loaded group and its playing lane when a re-read fails, with Retry", async () => {
+  const recover = await reReadGroupAs(503);
+
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Could not load this trace group.");
+  expect(screen.getByRole("heading", { name: "Refactor session" })).toBeInTheDocument();
+  expect(screen.getByRole("status", { name: "trajectory viewer" })).toHaveTextContent("lead-session: 1 steps");
+  recover();
+  await userEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+});
+
+it("says the group is gone when a re-read answers 404, as it does once the group is deleted", async () => {
+  await reReadGroupAs(404);
+
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("This trace group was not found.");
+  expect(within(alert).queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(screen.queryByRole("status", { name: "trajectory viewer" })).toBeNull();
+});
+
+it("says a group with no lanes has none, instead of an empty viewer", async () => {
+  launchSwitch(null);
+  serve({ "/trace-groups/g-1": () => ({ ...group("failed", []), failure: "no events in trace" }) });
+
+  renderGroup();
+
+  expect(await screen.findByText("no events in trace")).toBeInTheDocument();
+  expect(screen.getByRole("status")).toHaveTextContent("This group has no lanes.");
+});
+
+it("says traces are not open when the switch keeps the caller out, even if their saved chats cannot be read", async () => {
+  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({ plugin: "trace-to-skill", version: "0.1.0", targets: [], refusal: "off" });
+  vi.spyOn(qaApi, "hasSavedConversations").mockRejectedValue(new DatasetRequestError("upstream down", 503));
+  const request = serve({ "/trace-groups/g-1": () => group("ready", []) });
+
+  renderGroup();
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Agent traces are not open to your account.");
+  expect(request).not.toHaveBeenCalled();
 });
