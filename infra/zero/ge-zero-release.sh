@@ -118,11 +118,9 @@ list_new_lineages() {
 }
 
 # Print the lineage messages in zero-<slot>'s compose log, one "<message> file:///data/litestream/<id>" a line.
-# Fails only when the log cannot be read; a log naming no lineage is success.
 slot_log_lineages() {
   compose_with_images "$1" "$2" "$3" logs --no-color "zero-$1" 2>&1 \
     | grep -oE '(setting up backup to|restoring replica from) file:///data/litestream/[A-Za-z0-9_-]+'
-  [ "${PIPESTATUS[0]}" = 0 ]
 }
 
 # Print the ids log text $1 gives after message $2, in log order.
@@ -138,22 +136,11 @@ lineage_known() { [ -n "$1" ] && [ "$1" != unknown ]; }
 prune_lineages() {
   # Retain active + previous lineages (max 2): 2026-11-16 20 GiB disk-fill incident (Deploy 43978726847)
   # and 2026-12-01 compressed backup sizing (~1-2.3 GiB/lineage on /var/lib/ge-zero).
-  local verified_new="$1" slot="$2" image="$3" other_image="$4" named="" writing=""
-  local keep_active="" keep_retired="" keep_lineages=2
+  local verified_new="$1" keep_active="" keep_retired="" keep_lineages=2
   [ -n "$verified_new" ] || return 0
   keep_active="$(cat "$config_dir/active-lineage" 2>/dev/null || true)"
   keep_retired="$(cat "$config_dir/previous-lineage" 2>/dev/null || true)"
   lineage_known "$keep_active" && lineage_known "$keep_retired" || return 0
-  # Zero writes a new copy after each restart, which the names recorded at the swap do not cover.
-  if ! named="$(slot_log_lineages "$slot" "$image" "$other_image")"; then
-    echo "ge-zero-release: zero-$slot log could not be read; litestream prune skipped this release" >&2
-    return 0
-  fi
-  writing="$(lineages_after "$named" 'setting up backup to' | tail -n 1)"
-  if [ -n "$writing" ] && [ "$writing" != "$keep_active" ]; then
-    echo "ge-zero-release: zero-$slot now writes lineage $writing, not $keep_active; litestream prune skipped this release" >&2
-    return 0
-  fi
   python3 - "$data_dir" "$keep_active" "$keep_retired" "$keep_lineages" <<'PY'
 import os, sys
 
@@ -188,8 +175,11 @@ except OSError as exc:
 os.close(dfd)
 try:
     keep = {k for k in list(dict.fromkeys((keep_active, keep_retired)))[:keep_limit] if k}
+    active = int(keep_active) if keep_active.isdecimal() else 0
     for entry in os.scandir(lfd):
-        if entry.name in keep:
+        # Zero 1.12 names each copy Date.now() (initial-sync.js:55, replica-restore.js:18,
+        # change-source-init.js:53): a later one may be in use, and a non-number is not Zero's.
+        if entry.name in keep or not (entry.name.isdecimal() and int(entry.name) < active):
             continue
         try:
             rmtree_at(lfd, entry.name)
@@ -523,7 +513,7 @@ reconcile_active_slot() {
     if [ "$target_slot" = "$active_slot" ] && [ -n "$old_slot" ] && [ "$old_slot" != "$active_slot" ]; then
       if retire_active_slot "$old_slot" "$old_image" "$current"; then
         prune_images
-        prune_lineages "$verified_new_lineage" "$active_slot" "$current" "$current"
+        prune_lineages "$verified_new_lineage"
       else
         echo "ge-zero-release: deferred retirement of $old_slot failed; clearing pending-retire" >&2
       fi
@@ -565,7 +555,7 @@ apply_locked() {
       rm -f "$config_dir/pending-retire"
     fi
     prune_images
-    prune_lineages "$verified_new_lineage" "$standby" "$image" "${current:-$image}"
+    prune_lineages "$verified_new_lineage"
   elif [ "$swap_rc" -eq 2 ]; then
     echo "ge-zero-release: transient nftables probe failure; will retry $image" >&2
   else

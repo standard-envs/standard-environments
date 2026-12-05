@@ -7,6 +7,9 @@ export const REGISTRY = 'us-east1-docker.pkg.dev/general-envs-poc-20260824/ge';
 export const OLD = `${REGISTRY}/zero@sha256:${'a'.repeat(64)}`;
 export const NEW = `${REGISTRY}/zero@sha256:${'b'.repeat(64)}`;
 export const THIRD = `${REGISTRY}/zero@sha256:${'c'.repeat(64)}`;
+/** Lineage folder names shaped as Zero writes them (a millisecond each), oldest first. */
+export const LIN = {oldest: '1796000000001', prev: '1796000000002', active: '1796000000003', rotated: '1796000000004',
+  green: '1796000000005', blue: '1796000000006'} as const;
 export const script = new URL('../../../infra/zero/ge-zero-release.sh', import.meta.url).pathname;
 
 type Slot = 'blue' | 'green' | 'legacy';
@@ -78,7 +81,6 @@ case "$verb" in
     fi
     exit 0 ;;
   logs)
-    [ -f "$TEST_STATE/logs-fails-$service" ] && exit 1
     [ -f "$TEST_STATE/log-$service" ] && { cat "$TEST_STATE/log-$service"; exit 0; }
     [ -f "$containers/$service" ] && echo "zero log of $(cat "$containers/$service")" || echo "zero log of $service (not started)"
     exit 0 ;;
