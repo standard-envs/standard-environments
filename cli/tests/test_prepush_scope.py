@@ -2927,6 +2927,18 @@ def test_a_package_manifest_alone_selects_no_harbor_reader(
         assert not set(gate._shared_guard_readers(manifest)) & set(gate.HARBOR_READERS)
 
 
+def test_an_api_source_edit_selects_the_follow_path_guard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A new follow-path caller can be in any `ge_api` module, which the guard does
+    not name, so each one runs it."""
+    monkeypatch.chdir(Path(__file__).resolve().parents[2])
+    guard = "services/api/tests/test_benchmark_access_marks_boards.py"
+    for source in ("services/benchmark_deletion.py", "routers/new.py"):
+        path = "services/api/src/ge_api/" + source
+        assert guard in gate._shared_guard_readers(path), path
+
+
 def test_a_workflow_edit_selects_the_timeout_guard(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

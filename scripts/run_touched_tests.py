@@ -213,6 +213,11 @@ SHARED_GUARD_INPUTS = {
         "services/worker/src/*",
         "cli/src/*",
     ),
+    # Pins who calls the follow path by scanning `ge_api`, so a new caller in any
+    # module runs it.
+    "services/api/tests/test_benchmark_access_marks_boards.py": (
+        "services/api/src/ge_api/*.py",
+    ),
     "services/api/tests/test_row_lock_strength.py": (
         "services/*/src/*",
         "packages/*/src/*",

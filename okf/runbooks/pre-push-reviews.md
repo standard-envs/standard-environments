@@ -400,6 +400,10 @@ Since 2026-12-04 (`STA-307`), a revision change also selects
 `services/api/tests/test_migration_dml_guard.py` via `SHARED_GUARD_INPUTS` so unmarked DML,
 `while` loops, and dynamic SQL fail pre-push even without schema changes (while pre-existing
 revisions in `_DATED_MIGRATION_DML_ALLOWLIST` remain pinned by their total violation count).
+Since 2026-12-04 (`STA-367`) a `ge_api` module change also selects
+`services/api/tests/test_benchmark_access_marks_boards.py`, which pins who calls the follow
+path that repoints benchmark members (`repoint_members`, `_follow`, `follow_pushed_version`):
+a module gaining such a call is one no test names for it.
 A file under an `OWNED_TREES` row is owned by that row's test: the run-analysis eval
 tasks, and since 2026-12-02 (STA-191) the alert-triage eval tasks (`test_eval_generate.py`), by the
 test that rebuilds and compares them, migrations by

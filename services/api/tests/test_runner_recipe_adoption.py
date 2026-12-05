@@ -27,7 +27,7 @@ RECIPE_FILES = (
 
 
 def _contract() -> str:
-    """The copied tree's runner contract, which a missing needed file leaves as None."""
+    """The copied tree's runner contract; the assert only narrows its type for mypy."""
     contract = runner_contract.runner_contract_digest()
     assert contract is not None
     return contract
