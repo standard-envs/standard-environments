@@ -399,6 +399,98 @@ it("keeps AnalyzeBoard hidden after 403 even when a subsequent 503 replaces the 
   expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
 });
 
+it("clears AnalyzeBoard kept state immediately when an in-flight older revision returns 403 after switching revisions", /** A 403 landing on a prior revision key must clear board-wide kept state instead of keeping the old board drawn. */ async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0, staleTime: 30_000 } } });
+  const source: analyzeBoardApi.BoardSource = { kind: "dataset", id: "ds-3", groupId: "g-1", partitionId: "" };
+  type BoardRead = Awaited<ReturnType<typeof analyzeBoardApi.fetchAnalyzeBoard>>;
+  type BoardStatus = Awaited<ReturnType<typeof analyzeBoardApi.fetchAnalyzeBoardStatus>>;
+  const boardRead: BoardRead = {
+    board_id: "b-3",
+    judge_board_id: null,
+    computed_at: "2026-12-01T00:00:00Z",
+    scores_updating: false,
+    scores_stale: false,
+    board: storedBoard as unknown as BoardRead["board"],
+    judge: null,
+  };
+  const statusSnapshot: BoardStatus = {
+    board_id: "b-3",
+    judge_board_id: null,
+    computed_at: "2026-12-01T00:00:00Z",
+    scores_updating: false,
+    scores_stale: false,
+    regrades: { regraded: 0, graded: 0 },
+    replicated: false,
+    building: false,
+  };
+  let rejectRev1Status!: (error: Error) => void;
+  vi.spyOn(analyzeBoardApi, "fetchAnalyzeBoardStatus")
+    .mockResolvedValueOnce(statusSnapshot)
+    .mockImplementationOnce(/** Hold rev 1 refetch open until after switching to rev 2. */ () =>
+      new Promise<BoardStatus>((_resolve, reject) => {
+        rejectRev1Status = reject;
+      }),
+    )
+    .mockImplementationOnce(/** Keep rev 2 status pending so leaked kept state would stay drawn. */ () => new Promise(() => {}));
+  vi.spyOn(analyzeBoardApi, "fetchAnalyzeBoard")
+    .mockResolvedValueOnce(boardRead)
+    .mockImplementationOnce(/** Keep rev 2 board read pending so leaked kept state stays visible. */ () => new Promise(() => {}));
+
+  // Keep a second observer on rev 1 (as BenchmarkAnalyze does) so rev 1's fetch is not cancelled on key switch.
+  /** Sibling status observer that keeps the rev 1 status read active while AnalyzeBoard moves to rev 2. */
+  function SiblingStatus() {
+    useQuery({
+      queryKey: [...analyzeBoardApi.analyzeBoardKey("alice", source.id), ...analyzeBoardApi.boardSourceKey(source), 1, "status", null, null],
+      queryFn: /** Return the rev 1 status read. */ ({ signal }) => analyzeBoardApi.fetchAnalyzeBoardStatus(source, signal),
+      retry: false,
+    });
+    return null;
+  }
+
+  const { rerender } = render(
+    <QueryClientProvider client={client}>
+      <SiblingStatus />
+      <AnalyzeBoard
+        source={source}
+        revision={1}
+        userId="alice"
+        selected={[`row:${storedBoard.configurations[0].id}`]}
+        select={/** No-op selection callback. */ () => {}}
+        limit={10}
+      />
+    </QueryClientProvider>,
+  );
+
+  await waitFor(/** Confirm rev 1 board rendered and populated kept state. */ () =>
+    expect(screen.getByRole("heading", { name: "Outcome and quality" })).toBeTruthy(),
+  );
+
+  // Start a rev 1 status refetch, then switch AnalyzeBoard to rev 2 while rev 1 is still in flight.
+  const rev1Refetch = client.refetchQueries({
+    predicate: /** Match rev 1 status query. */ (q) => q.queryKey.includes("status") && q.queryKey.includes(1),
+  });
+  rerender(
+    <QueryClientProvider client={client}>
+      <SiblingStatus />
+      <AnalyzeBoard
+        source={source}
+        revision={2}
+        userId="alice"
+        selected={[`row:${storedBoard.configurations[0].id}`]}
+        select={/** No-op selection callback. */ () => {}}
+        limit={10}
+      />
+    </QueryClientProvider>,
+  );
+
+  // Now the in-flight rev 1 status read returns 403: board-wide kept state must clear immediately.
+  rejectRev1Status(new datasetApi.DatasetRequestError("Forbidden", 403));
+  await rev1Refetch;
+  await waitFor(/** Confirm sibling-revision 403 clears kept board even while rev 2 is pending. */ () =>
+    expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull(),
+  );
+});
+
 it("suppresses all older cached Analyze reports when any matching report entry for the run was refused", /** Picking C after Pick B was 403-refused returns undefined instead of falling back to Pick A. */ () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const stop = observeQueryCacheRefusals(client);
@@ -417,6 +509,17 @@ it("suppresses all older cached Analyze reports when any matching report entry f
     const entries = client.getQueryCache().findAll({ queryKey: prefix });
     expect(entries).toHaveLength(2);
     expect(entries.some(/** Detect refusal across any pick entry. */ (entry) => isQueryAccessRefused(entry))).toBe(true);
+
+    // Even after another pick succeeds (clearing scope refusal), Pick B's own refused entry stays excluded.
+    const keyC = analyzeReportKey("alice", "run-1", "ws", { picked: "pick-c", trialIds: "t1", freshAfter: 0, comparisonScope: "s" });
+    client.setQueryData(keyC, { ready: { analysisId: "c1" } });
+    expect(isQueryScopeAccessRefused(client, { queryKey: prefix })).toBe(false);
+    expect(isQueryAccessRefused(queryB)).toBe(true);
+    const nonRefused = client
+      .getQueryCache()
+      .findAll({ queryKey: prefix })
+      .filter(/** Exclude individually refused report entries. */ (entry) => entry.state.data !== undefined && !isQueryAccessRefused(entry));
+    expect(nonRefused.map(/** Extract analysis ids from eligible entries. */ (e) => (e.state.data as { ready: { analysisId: string } }).ready.analysisId)).toEqual(["a1", "c1"]);
   } finally {
     stop();
   }

@@ -224,6 +224,28 @@ export function isQueryScopeAccessRefused(
   return hasUnobservedRefusal && latestUnobservedRefusalAt >= latestUnobservedSuccessAt;
 }
 
+/** Subscribe to QueryCache updates for *queryKey* so background refusals on sibling keys re-render immediately. */
+export function useQueryScopeAccessRefused(queryKey: QueryKey): boolean {
+  const queryClient = useQueryClient();
+  useObserveQueryRefusals();
+  const scopeHash = hashKey(queryKey);
+  const [, setTick] = useState(0);
+  const refused = isQueryScopeAccessRefused(queryClient, { queryKey });
+  useEffect(/** Re-render when any query under *queryKey* updates its refusal or success state. */ () => {
+    return queryClient.getQueryCache().subscribe(/** Recompute scope refusal on matching cache updates. */ (event) => {
+      if (event.type !== "updated") return;
+      const candidate = event.query.queryKey;
+      if (!queryKey.every(/** Match prefix segment. */ (part, i) => candidate[i] === part)) return;
+      if (accessFailure(event.query.state.error) || event.query.state.status === "success") {
+        setTick(/** Re-render to reflect updated scope refusal state. */ (n) => n + 1);
+      }
+    });
+    // `scopeHash` tracks `queryKey` by value so inline prefix arrays do not resubscribe every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queryClient, scopeHash]);
+  return refused;
+}
+
 /** Optional wider cache scope cleared together on revocation (e.g. every offset of a paginated benchmark). */
 export interface ZeroRevocationResetScope {
   /** Stable key identifying this reset scope so one sweep covers every sibling page. */

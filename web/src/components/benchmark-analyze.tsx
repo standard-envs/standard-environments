@@ -2,7 +2,7 @@
 
 import { hashKey, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
-import { isQueryScopeAccessRefused, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
+import { isQueryAccessRefused, isQueryScopeAccessRefused, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -754,7 +754,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
       return client
         .getQueryCache()
         .findAll({ queryKey: prefix })
-        .findLast(/** Select latest cached report with data. */ (entry) => entry.state.data !== undefined)?.state.data as ComparisonReport | undefined;
+        .findLast(/** Select latest non-refused cached report with data. */ (entry) => entry.state.data !== undefined && !isQueryAccessRefused(entry))?.state.data as ComparisonReport | undefined;
     },
   });
   const reports = useQueries({ queries: chosen.map(reportQuery) });

@@ -12,7 +12,7 @@ import { PALETTE, readTheme, type Theme } from "./board-theme";
 import { ChartKey, chip } from "./board-ui";
 import { EChart, type ChartHub } from "./echart";
 import { useZeroBoardParts, useZeroReadClient } from "@/lib/zero-reads";
-import { isQueryAccessRefused, isQueryScopeAccessRefused, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
+import { isQueryAccessRefused, isQueryScopeAccessRefused, useObserveQueryRefusals, useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
 
 /** The current theme's chart colours, re-read when the app switches theme. */
 function useTheme(): Theme | null {
@@ -268,7 +268,8 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const queryCache = queryClient.getQueryCache();
   const statusRefused = isQueryAccessRefused(queryCache.find({ queryKey: statusKey, exact: true }));
   const restRefused = isQueryAccessRefused(queryCache.find({ queryKey: restKey, exact: true }));
-  const boardRefused = refusal(status.error) || refusal(rest.error) || statusRefused || restRefused;
+  const boardScopeRefused = useQueryScopeAccessRefused(board);
+  const boardRefused = refusal(status.error) || refusal(rest.error) || statusRefused || restRefused || boardScopeRefused;
   const fresh = boardRefused ? undefined : (live ?? rest.data);
   if (boardRefused && kept !== undefined) setKept(undefined);
   else if (fresh && (kept?.read !== fresh || kept.key !== keptKey)) setKept({ key: keptKey, read: fresh });
