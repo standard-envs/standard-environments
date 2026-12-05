@@ -135,7 +135,14 @@ unassigned rows for the active deployment (paged in `uploaded_at` order by
 Cloud Run execution (`GE_TRACE_CONVERT_ORDER`) and waits without timers until
 `RUN_EVENTS` matches `trace_groups.execution` through the `TRACE_CONVERSIONS`
 `WakeTable` and signals `wake()`; `JobService.mark_cloud_run_looks()` covers
-`TraceGroup` in the shared lost-event reconcile pass.
+`TraceGroup` in the shared lost-event reconcile pass. The launch is tried once
+(`ONE_ATTEMPT`, named in `RESTART_EXEMPT`): a retry would start a second paid
+execution, so a launch a worker restart cuts short fails, and
+`trace_conversion_finish` files the group as failed. An execution that Cloud Run
+accepted before such a restart, but that no row names yet, is not cancelled. It
+runs to completion or to its own `_CONVERSION_TIMEOUT_SECONDS`, its usage closes
+as never started, and nothing reclaims what it writes after finish has run. This
+is the lost-`:run` case `trace_conversions.py` records at the launch.
 
 Inside `ge-plugin-run`, the trusted parent stages each validated lane from
 `upload_manifest_digest` into an isolated input directory and runs Harbor
