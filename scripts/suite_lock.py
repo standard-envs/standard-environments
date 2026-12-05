@@ -601,7 +601,7 @@ def clone_handoff() -> tuple[list[str], tuple[int, ...]]:
 
 
 class CloneLease:
-    """Clone lock passed to the runner. Pytest releases it and takes it back after."""
+    """Clone lock passed to the runner, which releases it; the gate retakes it."""
 
     def __init__(self, path: str, fds: tuple[int, int]) -> None:
         """Open the turn file a waiting push announces itself on."""
@@ -641,6 +641,17 @@ class CloneLease:
     def close(self) -> None:
         """Close the turn file; the inherited lock descriptors stay open."""
         os.close(self._turn)
+
+
+def retake_clone() -> None:
+    """Take back the clone lock the bounded runner released, on the descriptors
+    `clone_gate` left this process; do nothing when it left none."""
+    path = os.environ.get(CLONE_LOCK_ENV)
+    if path and (lease := CloneLease.inherited(path)):
+        try:
+            lease.acquire()
+        finally:
+            lease.close()
 
 
 def gate_temp_dir(worktree: str | None = None) -> str:

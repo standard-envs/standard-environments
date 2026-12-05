@@ -856,10 +856,8 @@ def main() -> int:
     if locked:
         os.environ["TMPDIR"] = str(_suite_root())
     clone = CloneLease.inherited(clone_path) if clone_path else None
-    released = False
     if clone is not None:
         clone.release()
-        released = True
     try:
         slots = acquire_slots(1, up_to=budget.lanes)
         try:
@@ -882,8 +880,6 @@ def main() -> int:
         finally:
             slots.close()
     finally:
-        if released and clone is not None:
-            clone.acquire()
         if clone is not None:
             clone.close()
 

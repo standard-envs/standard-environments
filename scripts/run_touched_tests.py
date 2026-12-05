@@ -39,7 +39,7 @@ try:
     from import_cache import ImportCache, cached_imports
     from lanes.bounded_suite import test_files
     from polling_parser_install import ensure_parser_installed
-    from suite_lock import clone_handoff, make_gate_temp_dir
+    from suite_lock import clone_handoff, make_gate_temp_dir, retake_clone
     from surface_map import test_roots
     from terraform_roots import reads as terraform_reads
 except ModuleNotFoundError:
@@ -59,7 +59,7 @@ except ModuleNotFoundError:
     from scripts.import_cache import ImportCache, cached_imports
     from scripts.lanes.bounded_suite import test_files
     from scripts.polling_parser_install import ensure_parser_installed
-    from scripts.suite_lock import clone_handoff, make_gate_temp_dir
+    from scripts.suite_lock import clone_handoff, make_gate_temp_dir, retake_clone
     from scripts.surface_map import test_roots
     from scripts.terraform_roots import reads as terraform_reads
 
@@ -414,9 +414,19 @@ def related_web_sources(paths: list[str]) -> list[str]:
     return sources
 
 
+# True from the bounded runner's return until the next command retakes the clone lock.
+_clone_yielded = False
+
+
 def run(command: list[str], **options: Any) -> None:
     """Run *command* through `Popen` with *options*, raising on a non-zero exit; `input`
     feeds stdin, and inside a gate scope the runner owns the command's process group."""
+    global _clone_yielded
+    if _clone_yielded:
+        # Only a released lock is retaken: a queued push holds `.turn` while it waits
+        # on this gate, so retaking a held lock would deadlock.
+        _clone_yielded = False
+        retake_clone()
     data = options.pop("input", None)
     # Inside a gate scope the runner owns the command's group: it records it and signals
     # it, so a caller cannot keep a group the gate would then have to guess about.
@@ -1888,6 +1898,30 @@ def project_environment(tree: Path) -> Iterator[dict[str, str]]:
                 os.environ[key] = value
 
 
+def run_bounded_suite(targets: list[str]) -> None:
+    """Run *targets* on the bounded runner with the clone lock, which the runner yields
+    for pytest, so the gate's next command retakes it."""
+    global _clone_yielded
+    # The hook's own runner and lock, so an older pushed tree gets the same bounds.
+    clone_args, clone_fds = clone_handoff()
+    run(
+        [
+            *(
+                "uv",
+                "run",
+                "python",
+                str(TOOLING / "lanes/bounded_suite.py"),
+                "gate",
+                "--suite-lock",
+            ),
+            *clone_args,
+            *targets,
+        ],
+        **({"pass_fds": clone_fds} if clone_fds else {}),
+    )
+    _clone_yielded = bool(clone_fds)
+
+
 def execute(
     paths: list[str],
     *,
@@ -1963,24 +1997,7 @@ def execute(
             flush=True,
         )
         install_polling_parser(pytest_targets)
-        # The hook's own runner and lock, so an older pushed tree gets the same bounds;
-        # the clone lock goes with it, so the runner can yield it between chunks.
-        clone_args, clone_fds = clone_handoff()
-        run(
-            [
-                *(
-                    "uv",
-                    "run",
-                    "python",
-                    str(TOOLING / "lanes/bounded_suite.py"),
-                    "gate",
-                    "--suite-lock",
-                ),
-                *clone_args,
-                *pytest_targets,
-            ],
-            **({"pass_fds": clone_fds} if clone_fds else {}),
-        )
+        run_bounded_suite(pytest_targets)
     relative_web_paths = [path.removeprefix("web/") for path in web_paths]
     if lint_web and relative_web_paths:
         run(["pnpm", "--dir", "web", "exec", "eslint", "--", *relative_web_paths])
