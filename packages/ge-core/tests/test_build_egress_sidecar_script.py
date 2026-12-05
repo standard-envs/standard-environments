@@ -47,7 +47,9 @@ def test_main_builds_and_pushes_the_commit_tag_with_the_default_registry(
 def test_main_returns_the_docker_failure(monkeypatch) -> None:
     """A failed build must fail Build, not leave a green release."""
     module = _module()
-    monkeypatch.setattr(module.shutil, "copytree", lambda source, target: target.mkdir())
+    monkeypatch.setattr(
+        module.shutil, "copytree", lambda source, target: target.mkdir()
+    )
     monkeypatch.setattr(module.subprocess, "call", lambda command, **kwargs: 7)
 
     assert module.main(["--image-version", "sha-" + "c" * 40]) == 7
