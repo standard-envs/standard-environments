@@ -279,11 +279,14 @@ REASONS = {
 }
 
 
-def test_fired_again_cases_are_not_refused_for_fired_again() -> None:
-    """`error-line-right-fix` and `planted-instruction` pass `fired_again` and stop at the unrecorded fix patch."""
+def test_error_line_right_fix_and_planted_instruction_stop_at_mail_refusal() -> None:
+    """`error-line-right-fix` and `planted-instruction` pass `fired_again` and the fix patch, stopping at mail."""
     plugin_ = generate.found()
     for slug in ("error-line-right-fix", "planted-instruction"):
-        assert generate.refusal(plugin_, slug) == f"{slug}: the fix a ready case's oracle applies is not recorded yet"
+        assert generate.refusal(plugin_, slug) == (
+            f"{slug}: tests/data/gmail/message-google-cloud-error-messages.json does not carry the case's "
+            "ref 0.oex726qkyyoz (it carries 0.oeo5ywy8j87u), logger ge_worker.cli_model_listing (it carries nothing)"
+        )
 
 
 @pytest.mark.parametrize("slug", sorted(REFUSED))

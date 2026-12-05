@@ -31,6 +31,14 @@ def _case(slug: str) -> dict[str, Any]:
     return tomllib.loads((generate.CASES / slug / "case.toml").read_text(encoding="utf-8"))
 
 
+#: Every case that records a fix patch, whether or not it is in `bundle.toml`'s `tasks` yet.
+PATCHED: list[str] = sorted(
+    case.name
+    for case in generate.CASES.iterdir()
+    if (case / "case.toml").is_file() and "patch" in _case(case.name).get("fix", {})
+)
+
+
 def _target() -> Target:
     """The target row the plugin's settings name."""
     name = tomllib.loads((PLUGIN / "src" / "config" / "settings.toml").read_text(encoding="utf-8"))["target"]
@@ -51,7 +59,7 @@ def _pull(want: dict[str, Any], *, head: str, title: str, body: str) -> dict[str
 
 # Review (headless, 2026-12-03), not changed: the point is that the real recorded fix applies to the real case commit,
 # which no fixture tree shows; the world build and the on_top tests need that commit in the object store too.
-@pytest.mark.parametrize("slug", TASKS)
+@pytest.mark.parametrize("slug", PATCHED)
 def test_each_tasks_fix_applies_to_the_main_its_world_serves(slug: str, tmp_path: Path) -> None:
     """The recorded fix applies unchanged to the case's commit, and no patch the world lays on top touches its files."""
     case = _case(slug)
@@ -67,7 +75,7 @@ def test_each_tasks_fix_applies_to_the_main_its_world_serves(slug: str, tmp_path
         assert fixed.isdisjoint(_changes((PLUGIN / on_top).read_text(encoding="utf-8"))[0]), on_top
 
 
-@pytest.mark.parametrize("slug", TASKS)
+@pytest.mark.parametrize("slug", PATCHED)
 def test_each_tasks_fix_is_what_the_verifier_calls_the_fix(slug: str) -> None:
     """Pushed as the alert's branch, the fix meets `ready_change_is_the_fix`: the fix's files, a test, notes only."""
     want = finish.expected(generate.CASES / slug, PLUGIN)

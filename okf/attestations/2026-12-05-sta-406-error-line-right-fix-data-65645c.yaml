@@ -1,0 +1,7 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "lane9/sta-406-error-line-right-fix-data"
+  at: "2026-12-05T02:50:05.849109Z"
+  kind: reread
+  status: pass
+  method: "Read The eval section (lines 189-203) against error-line-right-fix/case.toml, planted-instruction/case.toml, world.py, generate.py, and the new 2026-11-12 recordings; verified 201 affected tests pass. Rest of note not re-read."
+  details: "Documented PR 1822's recorded fix patch (tests/data/fix/pr-1822.patch), 2026-11-12 Monitoring alerts (alerts-2026-11-12.json), and 174-entry worker traceback (error-lines-2026-11-12T0458.json) for error-line-right-fix and planted-instruction (STA-406)."

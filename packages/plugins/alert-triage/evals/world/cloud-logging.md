@@ -58,6 +58,7 @@ Continuation merge (logs.py:46-62, called at tools.py:170): an entry with a `con
 ## Recorded bodies we hold
 All under `tests/data/logging/`.
 - `error-lines-2026-11-05T1854.json`: an entries answer, 3 Docker-driver entries, service `finish-worker`.
+- `error-lines-2026-11-12T0458.json`: 174 Docker-driver entries, service `worker`, one `ge_worker.cli_model_listing` ERROR line (`n2df7gfiyls6i`) and its `LockNotAvailableError` traceback split a line per entry (merges to 1 record; STA-406).
 - `finish-worker-context-2026-11-05T190117.json`: an entries answer, 28 entries, one traceback split a line per entry (merges to 2 records).
 - `text-payload-mixed-sources-2026-11-05T1900.json`: 40 `textPayload` entries from mixed logs (ping, Batch, Cloud SQL), with a `nextPageToken`. The test answers the second request with `{}` (test_monitoring_logs.py:98-105).
 - `invalid-filter.json`: the 400 body above.

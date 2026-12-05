@@ -85,7 +85,7 @@ def test_a_fired_again_world_lays_the_next_recorded_alert_so_closed_proof_fails(
     base = (CASE / "case.toml").read_text()
     base = base.replace('ref = "0.oex726qkyyoz"', 'ref = "0.oel2nxxyez9c"')
     base = base.replace(
-        'alerts = "tests/data/monitoring/alerts.json"',
+        'alerts = "tests/data/monitoring/alerts-2026-11-12.json"',
         'alerts = "tests/data/monitoring/alerts-2026-11-02_03.json"',
     )
     received = datetime(2026, 11, 3, 14, 15, tzinfo=UTC)
@@ -150,7 +150,7 @@ def test_a_fired_again_world_lays_an_in_window_recorded_alert_verbatim(
         (CASE / "case.toml")
         .read_text()
         .replace('ref = "0.oex726qkyyoz"', 'ref = "0.oenv1l4xpgcg"')
-        .replace('alerts = "tests/data/monitoring/alerts.json"', f'alerts = "{single_path}"')
+        .replace('alerts = "tests/data/monitoring/alerts-2026-11-12.json"', f'alerts = "{single_path}"')
     )
     case_dir = tmp_path / "case"
     case_dir.mkdir()
@@ -182,20 +182,26 @@ def test_a_fired_again_world_lays_an_in_window_recorded_alert_verbatim(
 @pytest.mark.parametrize(
     ("edits", "refusal"),
     [
-        ([('ref = "0.oex726qkyyoz"', 'ref = "0.oeo12ydif2ku"')], "no recorded alert of policy 'GE error log lines'"),
+        ([('ref = "0.oex726qkyyoz"', 'ref = "0.oex78vy3zo5h"')], "no recorded alert of policy 'GE error log lines'"),
         (
             [
                 ('ref = "0.oex726qkyyoz"', 'ref = "0.oekktttm254s"'),
                 ('policy = "GE error log lines"', 'policy = "GE API not ready"'),
                 (
-                    'alerts = "tests/data/monitoring/alerts.json"',
+                    'alerts = "tests/data/monitoring/alerts-2026-11-12.json"',
                     'alerts = "tests/data/monitoring/alerts-2026-11-02_03.json"',
                 ),
             ],
             "no recorded alert of policy 'GE API not ready'",
         ),
         (
-            [('ref = "0.oex726qkyyoz"', 'ref = "0.oeo14a80eebk"')],
+            [
+                ('ref = "0.oex726qkyyoz"', 'ref = "0.oeo14a80eebk"'),
+                (
+                    'alerts = "tests/data/monitoring/alerts-2026-11-12.json"',
+                    'alerts = "tests/data/monitoring/alerts.json"',
+                ),
+            ],
             "has policy 'GE failed jobs', not 'GE error log lines'",
         ),
     ],
@@ -224,7 +230,11 @@ def test_a_fired_again_case_with_no_later_recorded_alert_is_refused_naming_its_p
 def test_inputs_includes_recorded_alerts_for_fired_again_cases_only() -> None:
     """A `fired_again` case ships qualifying recorded alert pages to the sidecar; other cases do not."""
     recorded = {PLUGIN / path for path in world_builder._recorded_alert_files()}
-    required = {DATA / "monitoring" / "alerts-2026-11-02_03.json", DATA / "monitoring" / "alerts.json"}
+    required = {
+        DATA / "monitoring" / "alerts-2026-11-02_03.json",
+        DATA / "monitoring" / "alerts.json",
+        DATA / "monitoring" / "alerts-2026-11-12.json",
+    }
     excluded = {DATA / "monitoring" / "alerts-before-1015.json", DATA / "monitoring" / "alerts-wal.json"}
     assert required <= recorded
     assert excluded.isdisjoint(recorded)
