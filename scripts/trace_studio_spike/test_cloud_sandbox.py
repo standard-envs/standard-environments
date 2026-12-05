@@ -519,11 +519,14 @@ def identity_boundary(monkeypatch):
     return state
 
 
+@pytest.mark.parametrize("groups", [[], [65534]])
 def test_fixed_nonroot_boundary_checks_all_paths_and_full_probe_passes(
-    monkeypatch, identity_boundary, capsys
+    monkeypatch, identity_boundary, capsys, groups
 ):
     """The image identity passes every actual absence predicate without changing IDs."""
     from io import StringIO
+
+    identity_boundary["groups"] = groups
 
     class NonrootInput(StringIO):
         """Require the fixed image identity before parsing user input."""
@@ -532,7 +535,7 @@ def test_fixed_nonroot_boundary_checks_all_paths_and_full_probe_passes(
             """Reject a privileged read."""
             assert identity_boundary["uid"] == (65534,) * 3
             assert identity_boundary["gid"] == (65534,) * 3
-            assert identity_boundary["groups"] == []
+            assert identity_boundary["groups"] == groups
             return super().read(*args)
 
     monkeypatch.setattr(sandbox.os, "environ", dict(sandbox.CHILD_ENV))
@@ -575,7 +578,7 @@ def test_fixed_nonroot_boundary_checks_all_paths_and_full_probe_passes(
         ("uid", (1234, 1234, 1234)),
         ("gid", (1234, 1234, 1234)),
         ("groups", [0]),
-        ("groups", [65534]),
+        ("groups", [65534, 4]),
     ],
 )
 def test_unexpected_image_identity_refuses_without_runtime_privilege_change(

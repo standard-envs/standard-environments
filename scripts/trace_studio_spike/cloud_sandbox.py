@@ -483,7 +483,7 @@ def _environment_is_fixed() -> bool:
 
 
 def _assert_non_root() -> None:
-    """Require fixed real, effective and saved IDs, no groups, and the child env."""
+    """Require fixed real/effective/saved IDs, only the primary group, and child env."""
     with _refusal_stage("identity_assert"):
         if (
             os.getresuid() != (SANDBOX_ID,) * 3
@@ -492,7 +492,7 @@ def _assert_non_root() -> None:
                 identity != SANDBOX_ID
                 for identity in (os.getuid(), os.geteuid(), os.getgid(), os.getegid())
             )
-            or os.getgroups()
+            or set(os.getgroups()) - {SANDBOX_ID}
         ):
             raise SandboxUnavailable("Sandbox isolation proof failed.")
     with _refusal_stage("env"):
