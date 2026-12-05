@@ -36,7 +36,7 @@ function stubFunction(name: string, source: string): Record<string, string> {
 
 type Slot = 'blue' | 'green' | 'legacy';
 
-/** Curl stub body. A curl-fails file rejects every call before any metadata read. */
+/** Curl stub body. curl-fails rejects every call. curl-fails-access rejects only the secret fetch. */
 function curlStub(): string {
   return `#!/usr/bin/env bash
 test ! -f "$TEST_STATE/curl-fails" || exit 22
@@ -46,7 +46,7 @@ case "$url" in
   */attributes/ge-zero-release-bucket) echo release-bucket ;;
   */attributes/ge-zero-registry) echo us-east1-docker.pkg.dev ;;
   */attributes/ge-zero-env-secret) echo env ;;
-  */versions/latest:access) echo '{"payload":{"data":"WkVST19BRFBXPTFcbgo="}}' ;;
+  */versions/latest:access) test ! -f "$TEST_STATE/curl-fails-access" || exit 22; echo '{"payload":{"data":"WkVST19BRFBXPTFcbgo="}}' ;;
   */project/project-id) echo general-envs-poc-20260824 ;;
   */default/token) echo '{"access_token":"tok"}' ;;
   */o/zero.json?alt=media) test -f "$TEST_STATE/zero.json" || exit 22; cat "$TEST_STATE/zero.json" ;;

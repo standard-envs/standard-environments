@@ -611,12 +611,13 @@ test('failed pre-lock startup secret fetch leaves release staging files intact',
     t.after(zero.clean);
     writeFileSync(join(zero.config, '.env.new'), 'RELEASE_STAGED=1\n');
     writeFileSync(join(zero.config, 'active-slot.new'), 'green\n');
-    writeFileSync(join(zero.directory, 'curl-fails'), '');
+    writeFileSync(join(zero.directory, 'curl-fails-access'), '');
     const res = spawnSync('bash', [startScript], {
       encoding: 'utf8',
       env: zero.spawnEnv(),
     });
     assert.notEqual(res.status, 0);
+    assert.match(readFileSync(join(zero.directory, 'curl-calls'), 'utf8'), /latest:access/);
     assert.equal(readFileSync(join(zero.config, '.env.new'), 'utf8'), 'RELEASE_STAGED=1\n');
     assert.equal(readFileSync(join(zero.config, 'active-slot.new'), 'utf8'), 'green\n');
   });
