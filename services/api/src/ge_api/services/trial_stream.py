@@ -291,7 +291,11 @@ async def _may_read_job_stream(
                     # to signed-in users on purpose (plan R26), the join form says so
                     # before a launch, and live frames are scrubbed of credentials.
                     sa.or_(
-                        shared_job(principal, JobSubmission.job_id),
+                        shared_job(
+                            principal,
+                            JobSubmission.job_id,
+                            candidate_job_ids=(job.job_id,),
+                        ),
                         campaign_job(JobSubmission.job_id),
                     ),
                 )

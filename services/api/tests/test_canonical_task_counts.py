@@ -72,6 +72,23 @@ def test_graded_counts_with_shared_jobs_gates_evidence_and_joins_once() -> None:
     assert "task_run_returns" in sql
 
 
+def test_candidate_job_ids_constrain_the_lineage_anchor() -> None:
+    """A keyed shared-job read walks from its candidate instead of every lineage row."""
+    from uuid import uuid4
+
+    from sqlalchemy.dialects import postgresql
+
+    from ge_api.db.tables import JobSubmission
+    from ge_api.services.benchmark_access import shared_job
+
+    job_id = uuid4()
+    statement = shared_job(
+        None, JobSubmission.job_id, candidate_job_ids=(job_id,)
+    ).compile(dialect=postgresql.dialect())
+
+    assert [job_id] in statement.params.values()
+
+
 def test_two_family_shared_job_predicates_compile() -> None:
     """Two family filters in one statement get distinct anonymous CTEs."""
     from sqlalchemy.dialects import postgresql

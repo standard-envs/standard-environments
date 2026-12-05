@@ -288,6 +288,7 @@ def _shared_job_ids(
     *,
     benchmark_id: Any | None = None,
     families: Sequence[tuple[str, str]] | None = None,
+    candidate_job_ids: Sequence[Any] | None = None,
 ) -> sa.CompoundSelect[Any]:
     """The jobs sharing reaches, directly or through a lineage descent; *families*
     limits the walk to those task families and their returned forks."""
@@ -343,6 +344,8 @@ def _shared_job_ids(
     )
     if family_tasks is not None:
         chain = chain.where(first.task_id.in_(sa.select(family_tasks.c.task_id)))
+    if candidate_job_ids is not None:
+        chain = chain.where(first.job_id.in_(candidate_job_ids))
     chain = chain.cte(recursive=True, nesting=True)
     parent = aliased(JobSubmission)
     # Keep each recursive lineage step's source lookup on its trial id, instead of
@@ -395,10 +398,17 @@ def shared_job(
     *,
     benchmark_id: Any | None = None,
     families: Sequence[tuple[str, str]] | None = None,
+    candidate_job_ids: Sequence[Any] | None = None,
 ) -> sa.ColumnElement[bool]:
     """Share pinned retries; a benchmark context supplies its read grant. *families*
-    limits the walk to those task families and their returned forks."""
-    ids = _shared_job_ids(principal, benchmark_id=benchmark_id, families=families).cte()
+    limits the walk to those task families and their returned forks; *candidate_job_ids*
+    keeps a keyed check's lineage anchor on the jobs it can accept."""
+    ids = _shared_job_ids(
+        principal,
+        benchmark_id=benchmark_id,
+        families=families,
+        candidate_job_ids=candidate_job_ids,
+    ).cte()
     return job_id.in_(sa.select(ids.c.job_id))
 
 
