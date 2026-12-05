@@ -1,0 +1,12 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-237-zero-operator-folders"
+  at: "2026-12-05T00:09:09.507623Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed. Searched both for operators-, operator director, operator folder, launcher.ts, ZERO_REPLICA, replica folder, /var/lib/ge-zero and mkdtemp: no match. The rest of each note was not read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-237-zero-operator-folders"
+  at: "2026-12-05T00:09:09.507623Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed. Searched both for operators-, operator director, operator folder, launcher.ts, ZERO_REPLICA, replica folder, /var/lib/ge-zero and mkdtemp: no match. The rest of each note was not read."
