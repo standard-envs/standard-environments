@@ -11,24 +11,24 @@ from migration_dml_guard_aliases import (
     FRESH_PREFIX,
     INTROSPECT_CALLS,
     KEY_ALIAS_PREFIX,
+    SINK_RET_PREFIX,
     arg_names,
     assign_leaf_into_aliases,
     assign_leaf_target,
     assigned_global_names,
     attr_key_root,
+    bind_class_attrs,
     bind_for_aliases,
-    child_stmt_blocks,
     clear_alias_name,
     copy_aliases_dropping_sa,
     copy_global_aliases,
-    decl_names,
     dict_key_alias_method,
     exec_alias_method,
+    fn_sink_return,
     guaranteed_try_imports,
     invalidate_fresh_loads,
     is_isolated_fresh_call,
     is_plain_seq_pair,
-    iter_def_scopes,
     later_aliases,
     merge_aliases,
     merge_later_sa_aliases,
@@ -46,12 +46,16 @@ from migration_dml_guard_sa import (
     SA_DISABLED_KEY,
     SA_MOD_PREFIX,
     SA_TEXT_PREFIX,
+    child_stmt_blocks,
     clear_sa_aliases,
+    decl_names,
     drop_sa_attr_and_star,
     drop_sa_target_attr,
+    helper_sa_refs,
     import_aliases,
     imported_local_names,
     is_sa_monkeypatched,
+    iter_def_scopes,
     merge_branch_sa_aliases,
     setattr_sa_roots,
     target_names,
@@ -329,37 +333,6 @@ def _bind_target_names(
             _bind_target_names(elt, loop_sql, env, None)
 
 
-def _helper_sa_refs(
-    stmt: ast.FunctionDef | ast.AsyncFunctionDef,
-    base_aliases: dict[str, str],
-    args: frozenset[str],
-) -> frozenset[str]:
-    """Return SQLAlchemy `text` helper keys active inside `stmt`."""
-    if SA_DISABLED_KEY in base_aliases:
-        return frozenset()
-    scoped = {
-        k: v
-        for k, v in base_aliases.items()
-        if k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX))
-        and k.split(":", 1)[1] not in args
-    }
-    for sub in stmt.body:
-        if isinstance(sub, (ast.Import, ast.ImportFrom)):
-            for name in imported_local_names(sub):
-                clear_sa_aliases(scoped, (name,))
-            if (
-                isinstance(sub, ast.ImportFrom)
-                and any(a.name == "*" for a in sub.names)
-                and (sub.module or "") != "alembic.op"
-            ):
-                clear_sa_aliases(scoped)
-            scoped.update(import_aliases(sub))
-        else:
-            clear_sa_aliases(scoped, mutated_names([sub], include_calls=False))
-            drop_sa_attr_and_star([sub], scoped)
-    return _sa_refs(scoped)
-
-
 def _collect_helper_returns(
     tree: ast.Module, base_env: SqlEnv, base_aliases: dict[str, str] | None = None
 ) -> SqlEnv:
@@ -380,12 +353,21 @@ def _collect_helper_returns(
             shadowed = args | mutated_names(stmt.body)
             for name in shadowed:
                 fn_env.pop(name, None)
-            sa_refs = _helper_sa_refs(stmt, aliases, frozenset(args))
+            sub_mut = [mutated_names([s], include_calls=False) for s in stmt.body]
+            refs = helper_sa_refs(stmt, aliases, frozenset(args), sub_mut)
             returns = _helper_direct_returns(stmt)
             if not returns:
                 continue
+            fn_aliases = dict(aliases)
+            clear_sa_aliases(fn_aliases, args | set().union(*sub_mut))
+            for a_name in args:
+                clear_alias_name(fn_aliases, a_name)
+            if base_aliases is not None and (
+                ret_sink := fn_sink_return(stmt, fn_aliases)
+            ):
+                merge_aliases(base_aliases, {f"{SINK_RET_PREFIX}{stmt.name}": ret_sink})
             evals = [
-                None if ret.value is None else eval_sql_expr(ret.value, fn_env, sa_refs)
+                None if ret.value is None else eval_sql_expr(ret.value, fn_env, refs)
                 for ret in returns
             ]
             if len(evals) == 1 and evals[0] is not None:
@@ -752,6 +734,8 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                     _drop_names(local_env, decls | {stmt.name})
                     clear_sa_aliases(local_aliases, nonlocals | fn_globals_mutated)
                     clear_alias_name(local_aliases, stmt.name)
+                    if ret_sink := fn_sink_return(stmt, fn_aliases):
+                        local_aliases[f"{SINK_RET_PREFIX}{stmt.name}"] = ret_sink
                 continue
             if isinstance(stmt, ast.ClassDef):
                 check_header(stmt)
@@ -788,6 +772,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                         enclosing_vars=scope_vars,
                     ),
                 )
+                bind_class_attrs(stmt, cls_aliases, local_aliases)
                 merge_aliases(seen_aliases, local_aliases)
                 continue
             _apply_named_exprs(
@@ -942,22 +927,26 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
             invalidate_fresh_loads(top, mod_aliases, mod_vars)
             mod_env.pop(top.name, None)
             clear_alias_name(mod_aliases, top.name)
+            if isinstance(top, ast.ClassDef):
+                bind_class_attrs(top, mod_aliases, mod_aliases)
             top_defs.append(top)
         elif list(child_stmt_blocks(top)):
-            merge_aliases(
+            top_seen = walk_stmts(
+                [top],
+                mod_env,
                 mod_aliases,
-                walk_stmts(
-                    [top],
-                    mod_env,
-                    mod_aliases,
-                    dict_vars=mod_dicts,
-                    enclosing_trailing=tree.body[top_idx + 1 :],
-                    enclosing_vars=mod_vars,
-                ),
+                dict_vars=mod_dicts,
+                enclosing_trailing=tree.body[top_idx + 1 :],
+                enclosing_vars=mod_vars,
             )
+            merge_aliases(mod_aliases, top_seen)
             _invalidate_after_compound(top, mod_env, mod_aliases)
             if isinstance(top, ast.Try) and SA_DISABLED_KEY not in mod_aliases:
                 mod_aliases.update(guaranteed_try_imports(top))
+            elif isinstance(top, ast.If) and SA_DISABLED_KEY not in mod_aliases:
+                for k, v in top_seen.items():
+                    if k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX)):
+                        mod_aliases[k] = v
         else:
             _apply_named_exprs(top, mod_env, mod_aliases, scan=has_walrus_or_setattr)
             check_stmt_calls(top, mod_env, mod_aliases)

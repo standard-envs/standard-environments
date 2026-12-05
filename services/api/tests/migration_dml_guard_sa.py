@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 
 from migration_dml_guard_sql import CHECKED_METHODS
 
@@ -263,28 +263,25 @@ def drop_sa_target_attr(target: ast.AST, aliases: dict[str, str]) -> None:
 def merge_branch_sa_aliases(
     stmt: ast.stmt, seens: Sequence[dict[str, str]], dst: dict[str, str]
 ) -> None:
-    """Restore SA provenance after `with` or unconditional/all-branch `if` blocks."""
+    """Restore SA provenance after unconditional or all-branch `if` blocks."""
     if SA_DISABLED_KEY in dst or not seens or any(SA_DISABLED_KEY in s for s in seens):
         return
-    if isinstance(stmt, (ast.With, ast.AsyncWith)):
-        live = seens
-    elif isinstance(stmt, ast.If):
-        is_const_true = (
-            isinstance(stmt.test, ast.Constant)
-            and bool(stmt.test.value)
-            and not stmt.orelse
-        )
-        if not is_const_true and not stmt.orelse:
-            return
-        branches = [stmt.body, *([stmt.orelse] if stmt.orelse else [])]
-        live = [
-            seen
-            for blk, seen in zip(branches, seens, strict=True)
-            if not (blk and isinstance(blk[-1], (ast.Raise, ast.Return)))
-        ]
-        if not live:
-            return
-    else:
+    if not isinstance(stmt, ast.If):
+        return
+    is_const_true = (
+        isinstance(stmt.test, ast.Constant)
+        and bool(stmt.test.value)
+        and not stmt.orelse
+    )
+    if not is_const_true and not stmt.orelse:
+        return
+    branches = [stmt.body, *([stmt.orelse] if stmt.orelse else [])]
+    live = [
+        seen
+        for blk, seen in zip(branches, seens, strict=True)
+        if not (blk and isinstance(blk[-1], (ast.Raise, ast.Return)))
+    ]
+    if not live:
         return
     first = live[0]
     for k, v in first.items():
@@ -292,6 +289,11 @@ def merge_branch_sa_aliases(
             s.get(k) == v for s in live[1:]
         ):
             dst[k] = v
+
+
+_DICT_MUTATING_METHODS = frozenset(
+    {"update", "setdefault", "pop", "popitem", "clear", "__setitem__", "__delitem__"}
+)
 
 
 def drop_sa_attr_and_star(nodes: Sequence[ast.stmt], aliases: dict[str, str]) -> None:
@@ -322,19 +324,62 @@ def drop_sa_attr_and_star(nodes: Sequence[ast.stmt], aliases: dict[str, str]) ->
         ) or (
             isinstance(cur, ast.Call)
             and isinstance(cur.func, ast.Attribute)
+            and cur.func.attr in _DICT_MUTATING_METHODS
             and _sa_dict_expr(cur.func.value, sa_mod_roots)
         ):
             clear_sa_aliases(aliases)
         stack.extend(ast.iter_child_nodes(cur))
 
 
+def helper_sa_refs(
+    stmt: ast.FunctionDef | ast.AsyncFunctionDef,
+    base_aliases: dict[str, str],
+    args: frozenset[str],
+    sub_mutated: Sequence[set[str]],
+) -> frozenset[str]:
+    """Return SQLAlchemy `text` helper keys active inside `stmt`."""
+    if SA_DISABLED_KEY in base_aliases:
+        return frozenset()
+    scoped = {
+        k: v
+        for k, v in base_aliases.items()
+        if k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX))
+        and k.split(":", 1)[1] not in args
+    }
+    for sub, mut in zip(stmt.body, sub_mutated, strict=True):
+        if isinstance(sub, (ast.Import, ast.ImportFrom)):
+            for name in imported_local_names(sub):
+                clear_sa_aliases(scoped, (name,))
+            if (
+                isinstance(sub, ast.ImportFrom)
+                and any(a.name == "*" for a in sub.names)
+                and (sub.module or "") != "alembic.op"
+            ):
+                clear_sa_aliases(scoped)
+            scoped.update(import_aliases(sub))
+        else:
+            clear_sa_aliases(scoped, mut)
+            drop_sa_attr_and_star([sub], scoped)
+    return sa_refs(scoped)
+
+
+def _record_escaped_names(exprs: Iterable[ast.AST], out: set[str]) -> None:
+    """Record bare `Name` variables escaping via calls or container literals."""
+    for expr in exprs:
+        if isinstance(expr, ast.Name):
+            out.add(expr.id)
+
+
 def is_sa_monkeypatched(tree: ast.Module) -> bool:
     """True when `sqlalchemy` mod/submod/`text`/alias/dict/`sys.modules` is patched."""
     sa_roots = set(DEFAULT_SA_ROOTS)
     sa_text_roots: set[str] = set()
+    sa_dict_roots: set[str] = set()
     alias_binds: list[tuple[ast.expr, list[ast.expr]]] = []
+    dict_binds: list[tuple[ast.expr, list[ast.expr]]] = []
     call_candidates: list[ast.Call] = []
     write_targets: list[ast.Attribute | ast.Subscript] = []
+    escaped_names: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             for key in import_aliases(node):
@@ -353,6 +398,12 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
                 or _is_import_module_sa_call(val)
             ):
                 alias_binds.append((val, targets))
+            if (
+                isinstance(val, ast.Name)
+                or _sa_dict_expr(val, sa_roots)
+                or (isinstance(val, ast.Attribute) and val.attr == "__dict__")
+            ):
+                dict_binds.append((val, targets))
             for tgt in targets:
                 if isinstance(tgt, (ast.Attribute, ast.Subscript)):
                     write_targets.append(tgt)
@@ -372,27 +423,32 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
                 or _is_import_module_sa_call(val)
             ):
                 alias_binds.append((val, [node.target]))
+            if (
+                isinstance(val, ast.Name)
+                or _sa_dict_expr(val, sa_roots)
+                or (isinstance(val, ast.Attribute) and val.attr == "__dict__")
+            ):
+                dict_binds.append((val, [node.target]))
+        elif isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+            _record_escaped_names(node.elts, escaped_names)
+        elif isinstance(node, ast.Dict):
+            _record_escaped_names(node.values, escaped_names)
         elif isinstance(node, ast.Call):
+            _record_escaped_names(
+                [*node.args, *(kw.value for kw in node.keywords)], escaped_names
+            )
             fn = node.func
             if (isinstance(fn, ast.Name) and fn.id == "setattr" and node.args) or (
                 isinstance(fn, ast.Attribute)
                 and (
                     (fn.attr == "__setattr__" and node.args)
-                    or (
-                        isinstance(fn.value, ast.Attribute)
-                        and fn.value.attr == "__dict__"
-                    )
-                    or (
-                        isinstance(fn.value, ast.Call)
-                        and isinstance(fn.value.func, ast.Name)
-                        and fn.value.func.id in {"globals", "vars"}
-                    )
+                    or fn.attr in _DICT_MUTATING_METHODS
                 )
             ):
                 call_candidates.append(node)
     if not call_candidates and not write_targets:
         return False
-    changed = bool(alias_binds)
+    changed = bool(alias_binds or dict_binds)
     while changed:
         changed = False
         for val, targets in alias_binds:
@@ -417,23 +473,95 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
                         if name not in sa_text_roots:
                             sa_text_roots.add(name)
                             changed = True
+        for val, targets in dict_binds:
+            is_dict = _sa_dict_expr(val, sa_roots) or (
+                isinstance(val, ast.Name) and val.id in sa_dict_roots
+            )
+            if is_dict:
+                for tgt in targets:
+                    for name in target_names(tgt):
+                        if name not in sa_dict_roots:
+                            sa_dict_roots.add(name)
+                            changed = True
+    has_patch_surface = False
     for call in call_candidates:
+        if setattr_sa_roots(call):
+            has_patch_surface = True
         if any(
             sa_root in sa_roots or sa_root in sa_text_roots
             for sa_root in setattr_sa_roots(call)
         ):
             return True
-        if isinstance(call.func, ast.Attribute) and _sa_dict_expr(
-            call.func.value, sa_roots
+        if isinstance(call.func, ast.Attribute) and (
+            _sa_dict_expr(call.func.value, sa_roots)
+            or (
+                isinstance(call.func.value, ast.Name)
+                and call.func.value.id in sa_dict_roots
+            )
         ):
             return True
     for tgt in write_targets:
-        if isinstance(tgt, ast.Attribute) and _sa_attr_chain_patched(
-            tgt, sa_roots, sa_text_roots
-        ):
-            return True
-        if isinstance(tgt, ast.Subscript) and (
-            _is_sys_modules_access(tgt) or _sa_dict_expr(tgt.value, sa_roots)
-        ):
-            return True
-    return False
+        if isinstance(tgt, ast.Attribute):
+            if tgt.attr in _SA_PATCH_ATTRS:
+                has_patch_surface = True
+            if _sa_attr_chain_patched(tgt, sa_roots, sa_text_roots):
+                return True
+        if isinstance(tgt, ast.Subscript):
+            has_patch_surface = True
+            if (
+                _is_sys_modules_access(tgt)
+                or _sa_dict_expr(tgt.value, sa_roots)
+                or (isinstance(tgt.value, ast.Name) and tgt.value.id in sa_dict_roots)
+            ):
+                return True
+    return bool(has_patch_surface and (escaped_names & (sa_roots | sa_text_roots)))
+
+
+def decl_names(
+    tree: ast.AST, *kinds: type[ast.Global | ast.Nonlocal], enabled: bool = True
+) -> set[str]:
+    """Return variable names declared via `global` / `nonlocal` inside `tree`."""
+    if not enabled:
+        return set()
+    return {
+        name
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Global, ast.Nonlocal)) and isinstance(node, kinds)
+        for name in node.names
+    }
+
+
+def child_stmt_blocks(stmt: ast.stmt) -> Iterator[list[ast.stmt]]:
+    """Yield every nested statement list owned by any compound statement."""
+    for _, field_val in ast.iter_fields(stmt):
+        if isinstance(field_val, list):
+            if field_val and all(isinstance(item, ast.stmt) for item in field_val):
+                yield field_val
+            for item in field_val:
+                if isinstance(item, ast.AST) and not isinstance(item, ast.stmt):
+                    for _, nested in ast.iter_fields(item):
+                        if (
+                            isinstance(nested, list)
+                            and nested
+                            and all(isinstance(x, ast.stmt) for x in nested)
+                        ):
+                            yield nested
+
+
+def iter_def_scopes(
+    stmts: Sequence[ast.stmt], *, include_classes: bool = False
+) -> Iterator[ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef]:
+    """Yield function (and optionally class) definitions by walking statement blocks."""
+    stack: list[ast.stmt] = list(reversed(stmts))
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            yield cur
+            stack.extend(reversed(cur.body))
+        elif isinstance(cur, ast.ClassDef):
+            if include_classes:
+                yield cur
+            stack.extend(reversed(cur.body))
+        else:
+            for block in reversed(list(child_stmt_blocks(cur))):
+                stack.extend(reversed(block))

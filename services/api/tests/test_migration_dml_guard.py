@@ -1379,6 +1379,69 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         '        o.f("DELETE FROM t")\n'
         "        o.f = op.execute\n",
     ),
+    (
+        "with_suppress_sa_import_bypass",
+        "import contextlib\nfrom alembic import op\n"
+        'def evil(s):\n    return "DELETE FROM t"\n'
+        "def upgrade():\n    t = evil\n"
+        "    with contextlib.suppress(Exception):\n"
+        "        raise Exception\n"
+        "        from sqlalchemy import text as t\n"
+        '    op.execute(t("SELECT 1"))\n',
+    ),
+    (
+        "sa_helper_param_patch",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def patch(mod):\n    mod.text = evil\n"
+        'def upgrade():\n    patch(sa)\n    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "sa_list_container_patch",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "m = [sa]\nm[0].text = evil\n"
+        'def upgrade():\n    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "sa_dict_container_patch",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        'd = {"m": sa}\nd["m"].text = evil\n'
+        'def upgrade():\n    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "sa_namespace_container_patch",
+        "from types import SimpleNamespace\nimport sqlalchemy as sa\n"
+        "from alembic import op\n"
+        "SimpleNamespace(m=sa).m.text = evil\n"
+        'def upgrade():\n    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "sa_globals_alias_patch",
+        "from sqlalchemy import text\nfrom alembic import op\n"
+        'g = globals()\ng["text"] = evil\n'
+        'def upgrade():\n    op.execute(text("SELECT 1"))\n',
+    ),
+    (
+        "helper_return_sink",
+        "from alembic import op\n"
+        "def g():\n    return op.execute\n"
+        'def upgrade():\n    g()("UPDATE t SET x = 1")\n',
+    ),
+    (
+        "lambda_return_sink",
+        "from alembic import op\n"
+        'def upgrade():\n    (lambda: op.execute)()("UPDATE t SET x = 1")\n',
+    ),
+    (
+        "dict_get_sink",
+        "from alembic import op\n"
+        'def upgrade():\n    {"a": op.execute}.get("a")("UPDATE t SET x = 1")\n',
+    ),
+    (
+        "class_attr_sink",
+        "from alembic import op\n"
+        "class C:\n    run = op.execute\n"
+        'def upgrade():\n    C.run("UPDATE t SET x = 1")\n',
+    ),
 ]
 
 
@@ -1681,6 +1744,20 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         "    from sqlalchemy import text\n"
         "    inner()\n"
     )
+    readonly_globals_vars_sa_safe = (
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        'X = globals().get("Y")\n'
+        "NAMES = [k for k in vars().keys()]\n"
+        'def upgrade():\n    op.execute(sa.text("CREATE INDEX i ON t (x)"))\n'
+    )
+    module_if_else_sa_safe = (
+        "import sys\nfrom alembic import op\n"
+        "if sys.version_info >= (3,):\n"
+        "    import sqlalchemy as sa\n"
+        "else:\n"
+        "    import sqlalchemy as sa\n"
+        'def upgrade():\n    op.execute(sa.text("CREATE INDEX i ON t (x)"))\n'
+    )
     union_intersect_between_safe = (
         "from alembic import op\n"
         "def upgrade():\n"
@@ -1726,6 +1803,8 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
     assert migration_dml_violations(sql_submodule_expression_text_safe, "m.py") == []
     assert migration_dml_violations(block_sa_import_safe, "m.py") == []
     assert migration_dml_violations(closure_late_sa_import_safe, "m.py") == []
+    assert migration_dml_violations(readonly_globals_vars_sa_safe, "m.py") == []
+    assert migration_dml_violations(module_if_else_sa_safe, "m.py") == []
     assert migration_dml_violations(union_intersect_between_safe, "m.py") == []
     assert migration_dml_violations(many_loop_selects, "m.py") == []
     assert strip_sql_non_top_level("SELECT 'it''s'") == "SELECT  "

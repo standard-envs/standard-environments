@@ -7,8 +7,8 @@
   details: "Added migration_dml_guard_aliases.py to covers and running section; documented AS(...) no-space CTAS, reflective .__call__/__getattribute__, proven SQLAlchemy text() resolution, dotted attribute alias isolation, subscript merge preservation, later tuple-unpack per-target propagation, nested global invalidation, and FROM/JOIN/UNION/INTERSECT/EXCEPT/BETWEEN subquery exclusions."
 - note: "okf/runbooks/approved-database-migrations.md"
   by: "agent7"
-  at: "2026-12-05T13:14:30Z"
+  at: "2026-12-05T13:24:00Z"
   kind: reread
   status: pass
-  method: "Re-read approved-database-migrations.md covers and backfill-guard section after splitting SA provenance into migration_dml_guard_sa.py and fixing all round-9 findings (non-call body_mut in _merge_fn_side_effects, nonlocal/global fresh invalidation, object.__setattr__ target SA root detection, nested nonlocal sink propagation, For backedge later_aliases, unconditional/all-branch block and late closure SA imports, Collection[str] annotation without type ignore); verified ruff check, mypy (6 files, 0 issues), pytest services/api/tests/test_migration_dml_guard.py (241 passed in 4.71s, allowlist 752ms <1s), all guard modules <=994 lines, and ge-okf validate (150 files, 0 errors)."
+  method: "Re-read approved-database-migrations.md covers and backfill-guard section after splitting SA provenance into migration_dml_guard_sa.py and fixing all round-10 findings (removed With SA restore, filtered globals/vars to mutating dict methods, tracked SA escapes/dict handles in is_sa_monkeypatched, added module-level if/else SA restore, helper return/lambda/dict.get/class attribute sinks); verified ruff check, mypy (6 files, 0 issues), pytest services/api/tests/test_migration_dml_guard.py (251 passed in 3.30s, all call durations <1s), all guard modules <=983 lines, and ge-okf validate (150 files, 0 errors)."
   details: "Added migration_dml_guard_sa.py to approved-database-migrations.md covers and module list."

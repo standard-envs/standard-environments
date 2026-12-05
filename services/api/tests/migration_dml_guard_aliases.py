@@ -11,19 +11,27 @@ from migration_dml_guard_sa import (
     SA_MOD_PREFIX,
     SA_TEXT_PREFIX,
     attr_root_name,
+    child_stmt_blocks,
     clear_sa_aliases,
+    decl_names,
     drop_sa_attr_and_star,
     drop_sa_target_attr,
     import_aliases,
     imported_local_names,
+    iter_def_scopes,
     subscript_root_name,
     target_names,
 )
-from migration_dml_guard_sql import ALWAYS_BOUNDED_METHODS, CHECKED_METHODS
+from migration_dml_guard_sql import (
+    ALWAYS_BOUNDED_METHODS,
+    CHECKED_METHODS,
+    helper_direct_returns,
+)
 
 KEY_ALIAS_PREFIX = "keys:"
 FRESH_PREFIX = "fresh:"
 ANY_ATTR_PREFIX = "anyattr:"
+SINK_RET_PREFIX = "ret:"
 
 
 def is_plain_seq_pair(lhs: ast.AST | None, rhs: ast.AST | None) -> bool:
@@ -175,6 +183,23 @@ def exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
             and node.args
         ):
             return _getattr_method(node.args[0])
+        if isinstance(fn, ast.Name) and f"{SINK_RET_PREFIX}{fn.id}" in aliases:
+            return aliases[f"{SINK_RET_PREFIX}{fn.id}"]
+        if isinstance(fn, ast.Lambda):
+            lam_aliases = dict(aliases)
+            for p in arg_names(fn.args):
+                lam_aliases.pop(p, None)
+            for p, d in param_default_pairs(fn.args):
+                if dm := exec_alias_method(d, aliases):
+                    lam_aliases[p] = dm
+            return exec_alias_method(fn.body, lam_aliases)
+        if isinstance(fn, ast.Attribute) and fn.attr in {"get", "pop", "setdefault"}:
+            default_m = (
+                exec_alias_method(node.args[1], aliases)
+                if len(node.args) >= 2
+                else None
+            )
+            return combine_sink_methods(exec_alias_method(fn.value, aliases), default_m)
     return None
 
 
@@ -202,10 +227,11 @@ def clear_attr_and_sa(aliases: dict[str, str], name: str) -> None:
 
 
 def clear_alias_name(aliases: dict[str, str], name: str) -> None:
-    """Drop value, dict-key, fresh, attribute, and SA text bindings for `name`."""
+    """Drop value, dict-key, fresh, return, attribute, and SA bindings for `name`."""
     aliases.pop(name, None)
     aliases.pop(f"{KEY_ALIAS_PREFIX}{name}", None)
     aliases.pop(f"{FRESH_PREFIX}{name}", None)
+    aliases.pop(f"{SINK_RET_PREFIX}{name}", None)
     clear_attr_and_sa(aliases, name)
 
 
@@ -444,6 +470,22 @@ def invalidate_fresh_loads(
             aliases.pop(f"{FRESH_PREFIX}{name}", None)
 
 
+def bind_class_attrs(
+    cls_stmt: ast.ClassDef, cls_aliases: dict[str, str], dst: dict[str, str]
+) -> None:
+    """Record direct class-body attribute sinks (`class C: run = op.execute`)."""
+    local_cls = dict(cls_aliases)
+    for sub in cls_stmt.body:
+        if isinstance(sub, (ast.Assign, ast.AnnAssign)) and sub.value is not None:
+            targets = sub.targets if isinstance(sub, ast.Assign) else [sub.target]
+            method = exec_alias_method(sub.value, local_cls)
+            for tgt in targets:
+                if isinstance(tgt, ast.Name):
+                    set_name_alias(local_cls, tgt.id, method, clear=True)
+                    if method is not None:
+                        merge_aliases(dst, {f"attr:{cls_stmt.name}.{tgt.id}": method})
+
+
 def copy_global_aliases(
     fn_aliases: dict[str, str], mod_aliases: dict[str, str], global_names: Iterable[str]
 ) -> None:
@@ -644,54 +686,20 @@ def merge_later_sa_aliases(
     fn_aliases.update(sa_only)
 
 
-def decl_names(
-    tree: ast.AST, *kinds: type[ast.Global | ast.Nonlocal], enabled: bool = True
-) -> set[str]:
-    """Return variable names declared via `global` / `nonlocal` inside `tree`."""
-    if not enabled:
-        return set()
-    return {
-        name
-        for node in ast.walk(tree)
-        if isinstance(node, (ast.Global, ast.Nonlocal)) and isinstance(node, kinds)
-        for name in node.names
-    }
-
-
-def child_stmt_blocks(stmt: ast.stmt) -> Iterator[list[ast.stmt]]:
-    """Yield every nested statement list owned by any compound statement."""
-    for _, field_val in ast.iter_fields(stmt):
-        if isinstance(field_val, list):
-            if field_val and all(isinstance(item, ast.stmt) for item in field_val):
-                yield field_val
-            for item in field_val:
-                if isinstance(item, ast.AST) and not isinstance(item, ast.stmt):
-                    for _, nested in ast.iter_fields(item):
-                        if (
-                            isinstance(nested, list)
-                            and nested
-                            and all(isinstance(x, ast.stmt) for x in nested)
-                        ):
-                            yield nested
-
-
-def iter_def_scopes(
-    stmts: Sequence[ast.stmt], *, include_classes: bool = False
-) -> Iterator[ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef]:
-    """Yield function (and optionally class) definitions by walking statement blocks."""
-    stack: list[ast.stmt] = list(reversed(stmts))
-    while stack:
-        cur = stack.pop()
-        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            yield cur
-            stack.extend(reversed(cur.body))
-        elif isinstance(cur, ast.ClassDef):
-            if include_classes:
-                yield cur
-            stack.extend(reversed(cur.body))
-        else:
-            for block in reversed(list(child_stmt_blocks(cur))):
-                stack.extend(reversed(block))
+def fn_sink_return(
+    stmt: ast.FunctionDef | ast.AsyncFunctionDef, aliases: dict[str, str]
+) -> str | None:
+    """Return combined DB sink method returned by `stmt` when returns are sinks."""
+    returns = helper_direct_returns(stmt)
+    if not returns:
+        return None
+    combined: str | None = None
+    for ret in returns:
+        if ret.value is None:
+            continue
+        if method := exec_alias_method(ret.value, aliases):
+            combined = combine_sink_methods(combined, method)
+    return combined
 
 
 def assigned_global_names(
