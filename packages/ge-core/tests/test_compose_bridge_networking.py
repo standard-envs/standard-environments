@@ -497,10 +497,20 @@ def test_an_exposed_service_the_egress_sidecar_joins_is_refused(tmp_path):
         ("[environment]\nnetwork_mode='no-network'\n"
          "[verifier]\nenvironment_mode='separate'\n"
          "[verifier.environment]\nnetwork_mode='public'\n", {"environment"}),
+        ("[environment]\nnetwork_mode='public'\n"
+         "[agent]\nnetwork_mode='public'\nblocked_hosts=['huggingface.co']\n",
+         {"environment"}),
+        ("[environment]\nnetwork_mode='public'\nblocked_hosts=[]\n"
+         "[agent]\nnetwork_mode='public'\nblocked_hosts=[]\n",
+         set()),
+        ("[environment]\nnetwork_mode='public'\n"
+         "[verifier]\nenvironment_mode='separate'\n"
+         "[verifier.environment]\nnetwork_mode='public'\nblocked_hosts=['huggingface.co']\n",
+         {"tests"}),
     ],
 )  # fmt: skip
 def test_egress_controlled_phases_follow_harbors_network_plan(tmp_path, toml, phases):
-    """A phase gets the sidecar when any policy Harbor starts it with is not public."""
+    """A phase gets the sidecar when a Harbor policy is not public or blocks a host."""
     (tmp_path / "task.toml").write_text(BASE + toml)
     (tmp_path / "tests").mkdir()  # a separate verifier builds from its own Dockerfile
     (tmp_path / "tests" / "Dockerfile").write_text("FROM alpine:3.22\n")
@@ -508,7 +518,9 @@ def test_egress_controlled_phases_follow_harbors_network_plan(tmp_path, toml, ph
 
 
 @pytest.mark.parametrize(
-    "service", ["cap_add: [NET_ADMIN]", "privileged: true"], ids=["net-admin", "priv"]
+    "service",
+    ["cap_add: [NET_ADMIN]", "cap_add: [NET_RAW]", "privileged: true"],
+    ids=["net-admin", "net-raw", "priv"],
 )
 def test_a_separate_step_verifier_answers_for_its_own_tests_folder(tmp_path, service):
     """A step verifier built from steps/<name>/tests carries that step's network."""

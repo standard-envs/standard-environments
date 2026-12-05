@@ -177,7 +177,7 @@ To change the pin:
    when needed; staging records the new commit and wheel hashes.
 3. If the new Harbor adds a file to its egress sidecar context
    (`harbor-docker-egress-control-sidecar/`), add a `COPY` for it to
-   `images/egress-sidecar/Dockerfile`; the pinned fork carries `bin/dns-snoop` (added by #21 at `2b214569`), and
+   `images/egress-sidecar/Dockerfile`; the pinned fork carries `bin/dns-snoop` (added by #21 at `2b214569`) and `bin/egress-proxy` (added by #122 at `34f9697d`), and
    `test_gcp_batch_egress` asserts the context and the Dockerfile COPY lines list the same files.
 4. Retained proofs stay admitted, and discovery re-derives each harness's facts from
    the new Harbor, failing only on real provider drift. When it fails, update that row's
@@ -201,6 +201,6 @@ Skill2Env was removed on 2026-11-21 (#2571), including its `skill2env` batch ima
 
 ## Pin move history
 
-Current pin: `be2359dee1be64d43eb6e6fe1acd1db6cde4e6ef` (`2026-12-03`, `harbor-patches#116` / `STA-353` -- a task's `[environment] pin_cpus = true` pins the Docker or Podman `main` service to `cpus` whole cores, which Harbor picks under a host-wide lock from the cores the fewest running containers hold, so `nproc` counts the limit and not the host, verified by `test_the_pin_pins_main_to_the_cpus_ge_gives_it` in `packages/ge-core/tests/test_harbor_pin_cpus.py`; the pin before it, `fc9e9889` from `harbor-patches#115`, streams a Docker folder download into the host, see [harbor-fork-pin-history.md](harbor-fork-pin-history.md)).
+Current pin: `38fc06e731c0572439afca6151f71e5c262e709b` (`2026-12-04`, `harbor-patches#120/#122/#123` -- drops `NET_RAW` and refuses `privileged`/`NET_RAW`/`NET_ADMIN`/`ALL`/`extends`/`include` on egress-controlled services, replaces `gost` with fail-closed stdlib `asyncio` `bin/egress-proxy` over sidecar-private Unix control sockets, and adds opt-in per-task `blocked_hosts` on `public` `NetworkPolicy` with fail-closed capabilities across Docker/Podman/TensorLake; `images/egress-sidecar/Dockerfile` copies `bin/egress-proxy`, and `egress_controlled_phases()` in `compose_networks.py` counts `public` with non-empty `blocked_hosts` and refuses `NET_RAW`/`ALL` alongside `NET_ADMIN`; the pin before it, `be2359de` from `harbor-patches#116`, added `pin_cpus`, see [harbor-fork-pin-history.md](harbor-fork-pin-history.md)).
 
 Earlier dated pin-move narratives (2026-10-29 through 2026-12-02) live in [Harbor fork pin history](harbor-fork-pin-history.md).

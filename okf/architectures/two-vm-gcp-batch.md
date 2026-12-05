@@ -595,7 +595,7 @@ input remains accepted during rollout.
    and validated stack `ulimits` in dedicated verifier definitions, as accepted by the
    principal for existing same-VM and separate-VM grading. The policy derives the verifier
    role from Harbor's resolved task or step definition, not the VM phase or image source.
-   Environments with any allowlist/no-network baseline or phase refuse `NET_ADMIN`
+   Environments with any allowlist, no-network, or `public`+`blocked_hosts` baseline or phase refuse `NET_ADMIN`, `NET_RAW`, and `ALL`
    in Harbor's firewall namespace,
    including named-network `main` and transitive service joins, and refuse `privileged: true`
    anywhere in loaded authored Compose because its host authority can change that firewall.

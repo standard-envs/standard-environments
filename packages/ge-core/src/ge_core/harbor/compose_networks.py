@@ -561,8 +561,8 @@ def privileged_environment_unlocked(
 
 
 def egress_controlled_phases(root: TaskPath) -> set[str]:
-    """Phase directories Harbor starts with its egress sidecar (a baseline or phase not
-    public); a separate verifier counts under the directory Harbor resolves for it."""
+    """Phase directories Harbor starts with its egress sidecar (a policy not public or
+    with a blocked host); a separate verifier uses the directory Harbor resolves."""
     try:
         raw = tomllib.loads((root / "task.toml").read_text())
         if not all(map(is_step_name, declared_step_names(raw))):
@@ -599,7 +599,10 @@ def egress_controlled_phases(root: TaskPath) -> set[str]:
             ("environment", agent if separate else [*agent, plan.verifier_phase]),
             (tests, verifier if separate else []),
         ):
-            if any(p and p.network_mode != NetworkMode.PUBLIC for p in policies):
+            if any(
+                p and (p.network_mode != NetworkMode.PUBLIC or bool(p.blocked_hosts))
+                for p in policies
+            ):
                 phases.add(phase)
     return phases
 
@@ -637,9 +640,11 @@ def _check_egress_sidecar(services: dict[str, Any]) -> None:
             str(cap).upper().removeprefix("CAP_")
             for cap in _listed(service.get("cap_add"))
         }
-        if name in protected and "NET_ADMIN" in capabilities:
+        forbidden = sorted(capabilities & {"NET_ADMIN", "NET_RAW"})
+        if name in protected and forbidden:
             raise _refuse(
-                f"NET_ADMIN on service {name!r} can control the egress sidecar firewall"
+                f"{', '.join(forbidden)} on service {name!r} can control "
+                "the egress sidecar firewall"
             )
         # Review (Codex, PR 659) asked for `!reset` networking to count as absent
         # here. Not done: Harbor picks these services with yaml.safe_load, which

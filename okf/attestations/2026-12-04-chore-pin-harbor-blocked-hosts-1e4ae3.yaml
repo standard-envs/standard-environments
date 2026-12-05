@@ -1,0 +1,35 @@
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "agent9/chore-pin-harbor-blocked-hosts"
+  at: "2026-12-04T05:43:25.717299Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked git diff uv.lock: only harbor (be2359de->38fc06e7) and harbor-rewardkit (be2359de->38fc06e7) git pins changed; no PyPI package versions or WorkOS/Pants/Aikido dependencies changed. Notes themselves were not re-read."
+  details: "Harbor fork pin bump only in uv.lock."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "agent9/chore-pin-harbor-blocked-hosts"
+  at: "2026-12-04T05:43:25.717299Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked git diff uv.lock: only harbor (be2359de->38fc06e7) and harbor-rewardkit (be2359de->38fc06e7) git pins changed; no PyPI package versions or WorkOS/Pants/Aikido dependencies changed. Notes themselves were not re-read."
+  details: "Harbor fork pin bump only in uv.lock."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "agent9/chore-pin-harbor-blocked-hosts"
+  at: "2026-12-04T05:43:25.717299Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked git diff uv.lock: only harbor (be2359de->38fc06e7) and harbor-rewardkit (be2359de->38fc06e7) git pins changed; no PyPI package versions or WorkOS/Pants/Aikido dependencies changed. Notes themselves were not re-read."
+  details: "Harbor fork pin bump only in uv.lock."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "agent9/chore-pin-harbor-blocked-hosts"
+  at: "2026-12-04T05:43:25.717299Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked git diff uv.lock: only harbor (be2359de->38fc06e7) and harbor-rewardkit (be2359de->38fc06e7) git pins changed; no PyPI package versions or WorkOS/Pants/Aikido dependencies changed. Notes themselves were not re-read."
+  details: "Harbor fork pin bump only in uv.lock."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "agent9/chore-pin-harbor-blocked-hosts"
+  at: "2026-12-04T05:43:25.717299Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked git diff uv.lock: only harbor (be2359de->38fc06e7) and harbor-rewardkit (be2359de->38fc06e7) git pins changed; no PyPI package versions or WorkOS/Pants/Aikido dependencies changed. Notes themselves were not re-read."
+  details: "Harbor fork pin bump only in uv.lock."

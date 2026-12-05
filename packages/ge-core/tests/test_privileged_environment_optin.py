@@ -36,6 +36,9 @@ ALLOWLIST = (
     "[environment]\nnetwork_mode = 'allowlist'\nallowed_hosts = ['example.com']\n"
 )
 NO_NETWORK = "[environment]\nnetwork_mode = 'no-network'\n"
+BLOCKED_HOSTS = (
+    "[environment]\nnetwork_mode = 'public'\nblocked_hosts = ['huggingface.co']\n"
+)
 
 
 def task(tmp_path, config="", compose=DIND, role="environment"):
@@ -101,7 +104,11 @@ def test_only_the_exact_sysbox_runtime_opens(tmp_path, value):
 
 
 @pytest.mark.parametrize("compose", [DIND, SYSBOX], ids=["privileged", "sysbox"])
-@pytest.mark.parametrize("network", [ALLOWLIST, NO_NETWORK], ids=["allowlist", "none"])
+@pytest.mark.parametrize(
+    "network",
+    [ALLOWLIST, NO_NETWORK, BLOCKED_HOSTS],
+    ids=["allowlist", "none", "blocked"],
+)
 def test_the_opt_in_is_refused_under_a_restricted_network(tmp_path, network, compose):
     """A privileged or Sysbox service needs a wholly public agent network."""
     task(tmp_path, OPT_IN + network, compose)
