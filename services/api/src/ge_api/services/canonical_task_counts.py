@@ -712,6 +712,9 @@ async def lock_task_writes(
     written = sorted(set(tasks))
     begun = set(reach_all(session, "tasks", [f"task:{task}" for task in written]))
     if new := [task for task in written if f"task:{task}" in begun]:
+        # Review (2026-12-05, #3585): `key_share=True` renders `FOR NO KEY UPDATE`, not
+        # `FOR KEY SHARE`; it conflicts with the taxonomy trigger's same lock, so both
+        # serialize here, and unlike `FOR UPDATE` it lets foreign-key checks through.
         await session.execute(
             sa.select(Task.task_id)
             .where(Task.task_id == sa.any_(uuid_array(new)))
