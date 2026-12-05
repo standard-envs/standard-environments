@@ -91,6 +91,23 @@ def test_a_scripts_change_selects_its_unknown_importer_test() -> None:
     assert _chosen(current, change) == {"cli/tests/test_a.py"}
 
 
+def test_an_api_scripts_change_selects_its_unknown_importer_test() -> None:
+    """An API test importing one scripts file can reach another through a loader."""
+    current = _map(
+        {
+            "services/api/scripts/first.py": "VALUE = 1\n",
+            "services/api/scripts/second.py": "OTHER = 2\n",
+            "services/api/tests/test_a.py": (
+                "from services.api.scripts import second\n"
+                "import importlib\nimportlib.import_module(resolve_target())\n"
+            ),
+        },
+        {},
+    )
+    change = sm.change_in("services/api/scripts/first.py", "VALUE = 1\n", "VALUE = 2\n")
+    assert _chosen(current, change) == {"services/api/tests/test_a.py"}
+
+
 def test_a_changed_field_names_itself_and_its_class() -> None:
     """A route is matched by the class, since field names repeat across schemas."""
     change = sm.change_in(

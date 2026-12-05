@@ -1039,6 +1039,8 @@ def _source_root(path: str) -> str | None:
         return "scripts"
     if parts[:2] == ("cli", "scripts"):
         return "cli/scripts"
+    if parts[:3] == ("services", "api", "scripts"):
+        return "services/api/scripts"
     return None
 
 
@@ -1054,7 +1056,7 @@ def _unknown_importers(current: SurfaceMap, path: str) -> dict[str, str]:
         roots = {str(owner / "src")}
         if owner.parts[:2] == ("packages", "plugins"):
             roots.add(owner.as_posix())
-        if owner.name == "cli":
+        if owner.name in {"cli", "api"}:
             roots.add(str(owner / "scripts"))
         roots.update(
             linked_root
