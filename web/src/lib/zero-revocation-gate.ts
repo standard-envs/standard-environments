@@ -34,6 +34,7 @@ interface SuccessRecord {
 }
 
 interface RetainedRefusal {
+  readonly queryHash: string;
   readonly queryKey: QueryKey;
   readonly refusedAt: number;
   readonly seq: number;
@@ -47,6 +48,7 @@ const successByQuery = new WeakMap<object, SuccessRecord>();
 const manualWriteByQuery = new WeakMap<object, { readonly updateCount: number; readonly dataUpdatedAt: number }>();
 const retainedRefusalsByClient = new WeakMap<QueryClient, Map<string, RetainedRefusal>>();
 const refusalObserverByClient = new WeakMap<QueryClient, { count: number; unsubscribe: () => void }>();
+const persistentClientObserver = new WeakMap<QueryClient, boolean>();
 
 /** Return the newest revocation timestamp already cleared for `(client, keyHash)`. */
 function getClearedRevocation(client: QueryClient, keyHash: string): number | undefined {
@@ -71,28 +73,61 @@ function getRefusedUpdateCount(cachedQuery: object | undefined): number | undefi
   return cachedQuery ? refusedByQuery.get(cachedQuery)?.updateCount : undefined;
 }
 
-/** Record a retained scope refusal keyed by *queryHash* so GC'ing one refused sibling cannot reopen older cached pages. */
+/** Compute a bounded per-scope bucket key so repeated GC'd refused pages coalesce to one entry per scope. */
+function retainedScopeBucket(queryKey: QueryKey): string {
+  const head = queryKey[0];
+  if (head === "corpus-tasks") {
+    return hashKey([head, queryKey[1] ?? "", queryKey[5] ?? ""]);
+  }
+  if (head === "tasks" || head === "improvement-issues") {
+    return hashKey(queryKey.slice(0, 3));
+  }
+  if (head === "custom-benchmarks" || head === "datasets" || head === "analyze-report") {
+    if (queryKey[3] === "leaderboard" && (queryKey[4] === "groups-summary" || queryKey[4] === "progress")) {
+      return hashKey(queryKey.slice(0, 5));
+    }
+    return hashKey(queryKey.slice(0, 4));
+  }
+  if (head === "analyze-board" || head === "model-groups") {
+    return hashKey(queryKey.slice(0, 5));
+  }
+  return hashKey(queryKey);
+}
+
+/** Record one retained refusal per scope bucket when a refused query is removed/GC'd from QueryCache. */
 function recordRetainedRefusal(
   client: QueryClient,
   queryHash: string,
   queryKey: QueryKey,
   record: RefusedRecord,
 ): void {
-  let byHash = retainedRefusalsByClient.get(client);
-  if (!byHash) {
-    byHash = new Map();
-    retainedRefusalsByClient.set(client, byHash);
+  let byBucket = retainedRefusalsByClient.get(client);
+  if (!byBucket) {
+    byBucket = new Map();
+    retainedRefusalsByClient.set(client, byBucket);
   }
-  byHash.set(queryHash, {
+  const bucket = retainedScopeBucket(queryKey);
+  const previous = byBucket.get(bucket);
+  if (previous && previous.seq > record.seq) {
+    return;
+  }
+  byBucket.set(bucket, {
+    queryHash,
     queryKey,
     refusedAt: record.errorUpdatedAt,
     seq: record.seq,
   });
 }
 
-/** Delete one retained scope refusal entry once its query recovers via an authorized fetch. */
-function clearRetainedRefusal(client: QueryClient, queryHash: string): void {
-  retainedRefusalsByClient.get(client)?.delete(queryHash);
+/** Delete any retained refusal in *queryKey*'s scope bucket once an authorized fetch succeeds. */
+function clearRetainedRefusal(client: QueryClient, queryHash: string, queryKey: QueryKey): void {
+  const byBucket = retainedRefusalsByClient.get(client);
+  if (!byBucket) return;
+  const bucket = retainedScopeBucket(queryKey);
+  const existing = byBucket.get(bucket);
+  if (existing && (existing.queryHash === queryHash || retainedScopeBucket(existing.queryKey) === bucket)) {
+    byBucket.delete(bucket);
+  }
 }
 
 /** Delete every retained scope refusal matching *matches* (e.g. after a revocation sweep or when a scope empties). */
@@ -100,11 +135,11 @@ function pruneRetainedRefusals(
   client: QueryClient,
   matches: (queryKey: readonly unknown[]) => boolean,
 ): void {
-  const byHash = retainedRefusalsByClient.get(client);
-  if (!byHash) return;
-  for (const [hash, entry] of byHash) {
+  const byBucket = retainedRefusalsByClient.get(client);
+  if (!byBucket) return;
+  for (const [bucket, entry] of byBucket) {
     if (matches(entry.queryKey)) {
-      byHash.delete(hash);
+      byBucket.delete(bucket);
     }
   }
 }
@@ -176,31 +211,45 @@ export function observeQueryCacheRefusals(client: QueryClient): () => void {
     for (const query of client.getQueryCache().getAll()) {
       if (accessFailure(query.state.error)) {
         const staleErrorStamp = query.state.errorUpdatedAt < query.state.dataUpdatedAt;
-        const record = recordRefusedUpdateCount(
+        recordRefusedUpdateCount(
           query,
           query.state.dataUpdateCount,
           query.state.errorUpdatedAt,
           query.state.error,
           staleErrorStamp,
         );
-        recordRetainedRefusal(client, query.queryHash, query.queryKey, record);
       }
     }
-    const unsubscribe = client.getQueryCache().subscribe(/** Track per-Query access refusals on cache updates. */ (event) => {
+    const unsubscribe = client.getQueryCache().subscribe(/** Track per-Query access refusals and GC removals on cache events. */ (event) => {
+      if (event.type === "removed") {
+        // Retain at most one refusal per scope bucket when a refused query is GC'd/removed.
+        if (isQueryAccessRefused(event.query)) {
+          const record =
+            refusedByQuery.get(event.query) ??
+            recordRefusedUpdateCount(
+              event.query,
+              event.query.state.dataUpdateCount,
+              event.query.state.errorUpdatedAt,
+              event.query.state.error,
+              event.query.state.errorUpdatedAt <= 0,
+            );
+          recordRetainedRefusal(client, event.query.queryHash, event.query.queryKey, record);
+        }
+        return;
+      }
       if (event.type !== "updated") return;
       const { error, status, dataUpdateCount, errorUpdatedAt, dataUpdatedAt } = event.query.state;
       if (accessFailure(error)) {
         // Session purges write refusals via setState without advancing errorUpdatedAt; stamp observation time then.
         const forceObservedTime =
           event.action.type === "setState" || errorUpdatedAt <= 0 || errorUpdatedAt < dataUpdatedAt;
-        const record = recordRefusedUpdateCount(
+        recordRefusedUpdateCount(
           event.query,
           dataUpdateCount,
           errorUpdatedAt,
           error,
           forceObservedTime,
         );
-        recordRetainedRefusal(client, event.query.queryHash, event.query.queryKey, record);
         return;
       }
       if (status === "success" && event.action.type === "success") {
@@ -215,8 +264,8 @@ export function observeQueryCacheRefusals(client: QueryClient): () => void {
         }
         manualWriteByQuery.delete(event.query);
         recordSuccessUpdate(event.query, dataUpdateCount, dataUpdatedAt);
-        // Always clear any retained refusal for this hash, even if the Query object was recreated after GC.
-        clearRetainedRefusal(client, event.query.queryHash);
+        // Always clear any retained refusal for this scope bucket, even if the Query object was recreated after GC.
+        clearRetainedRefusal(client, event.query.queryHash, event.query.queryKey);
         const recorded = getRefusedUpdateCount(event.query);
         if (recorded !== undefined && dataUpdateCount > recorded) {
           clearRefusedUpdateCount(event.query);
@@ -241,12 +290,14 @@ export function observeQueryCacheRefusals(client: QueryClient): () => void {
   };
 }
 
-/** Attach QueryCache refusal tracking for the active QueryClient while mounted. */
+/** Attach a QueryCache refusal observer for the lifetime of the active QueryClient (GC'd with the client). */
 export function useObserveQueryRefusals(): void {
   const queryClient = useQueryClient();
-  useEffect(/** Keep QueryCache refusal persistence active while this component is mounted. */ () =>
-    observeQueryCacheRefusals(queryClient),
-  [queryClient]);
+  useEffect(/** Ensure QueryCache refusal tracking stays attached across unmount/remount gaps on this QueryClient. */ () => {
+    if (persistentClientObserver.get(queryClient)) return;
+    persistentClientObserver.set(queryClient, true);
+    observeQueryCacheRefusals(queryClient);
+  }, [queryClient]);
 }
 
 /** Return true when *cachedQuery* holds an active 401/403/404 refusal or a recorded refusal for its latest data. */
@@ -269,20 +320,27 @@ export function isQueryAccessRefused(
   return recorded !== undefined && cachedQuery.state.dataUpdateCount <= recorded;
 }
 
-/** Return the client-clock refusal timestamp for *queryKey* when access-refused, else undefined. */
+/** Return the client-clock refusal timestamp for *queryKey* when access-refused (including retained GC'd refusals), else undefined. */
 export function getQueryRefusalTimestamp(
   client: QueryClient,
   queryKey: QueryKey,
 ): number | undefined {
   const cached = client.getQueryCache().find({ queryKey, exact: true });
-  if (!cached || !isQueryAccessRefused(cached)) {
-    return undefined;
+  if (cached) {
+    if (!isQueryAccessRefused(cached)) {
+      return undefined;
+    }
+    const recorded = refusedByQuery.get(cached);
+    if (recorded) {
+      return recorded.errorUpdatedAt;
+    }
+    return cached.state.errorUpdatedAt > 0 ? cached.state.errorUpdatedAt : Date.now();
   }
-  const recorded = refusedByQuery.get(cached);
-  if (recorded) {
-    return recorded.errorUpdatedAt;
+  const retained = retainedRefusalsByClient.get(client)?.get(retainedScopeBucket(queryKey));
+  if (retained && retained.queryHash === hashKey(queryKey)) {
+    return retained.refusedAt;
   }
-  return cached.state.errorUpdatedAt > 0 ? cached.state.errorUpdatedAt : Date.now();
+  return undefined;
 }
 
 /** Return true when any query in *scope* was access-refused more recently than the scope's latest authorized fetch. */
@@ -641,17 +699,16 @@ export function useZeroRevocationGate({
     if (resetting || !cachedQuery) return;
     if (activeAccessRefusal) {
       const staleErrorStamp = cachedQuery.state.errorUpdatedAt < cachedQuery.state.dataUpdatedAt;
-      const record = recordRefusedUpdateCount(
+      recordRefusedUpdateCount(
         cachedQuery,
         dataUpdateCount,
         cachedQuery.state.errorUpdatedAt,
         cachedQuery.state.error,
         staleErrorStamp,
       );
-      recordRetainedRefusal(queryClient, cachedQuery.queryHash, cachedQuery.queryKey, record);
     } else if (recordedRefusal !== undefined && dataUpdateCount > recordedRefusal) {
       clearRefusedUpdateCount(cachedQuery);
-      clearRetainedRefusal(queryClient, cachedQuery.queryHash);
+      clearRetainedRefusal(queryClient, cachedQuery.queryHash, cachedQuery.queryKey);
     }
   }, [queryClient, cachedQuery, resetting, activeAccessRefusal, dataUpdateCount, recordedRefusal]);
 

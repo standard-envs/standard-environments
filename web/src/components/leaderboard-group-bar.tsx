@@ -5,7 +5,6 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react"
 
 import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
 import {
-  getQueryRefusalTimestamp,
   isQueryAccessRefused,
   isQueryScopeAccessRefused,
   maskRefusedQueryResult,
@@ -14,7 +13,7 @@ import {
 import { CustomBenchmarkEditReset } from "@/lib/custom-benchmark-edit-reset";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { leaderboardPageKey } from "@/lib/comparison-query-keys";
-import { groupChangedAt, pageReadResult, useRefreshComparisonMetadata, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
+import { groupChangedAt, maskedPageReadResult, useRefreshComparisonMetadata, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 import { LeaderboardGroupEditor, newComparisonGroup } from "@/components/leaderboard-groups";
 import { LeaderboardSettingsPanel } from "@/components/leaderboard-settings";
@@ -267,13 +266,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   useLiveSubjects([
     restEnabled && (revision === null ? !live.row : !!restQuery.data?.building) && liveSubject.leaderboard(benchmarkId),
   ], restKey);
-  const maskedRest = maskRefusedQueryResult(queryClient, restKey, restQuery);
-  const restRefusalAt = getQueryRefusalTimestamp(queryClient, restKey);
-  const replicaRecovered =
-    live.page !== undefined &&
-    (restRefusalAt === undefined || (live.receivedAt ?? 0) > restRefusalAt);
-  const freshReplicaPage = !needsFullPage && replicaRecovered ? live.page : undefined;
-  const result = pageReadResult(maskedRest, freshReplicaPage, freshAfter, live.updatedAt);
+  const result = maskedPageReadResult(queryClient, restKey, restQuery, { ...live, freshAfter }, needsFullPage);
   let query: typeof result = result;
   if (summaryRefusal) {
     query = {

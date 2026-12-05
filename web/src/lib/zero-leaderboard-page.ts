@@ -2,7 +2,8 @@
 
 import { createContext, createElement, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { z } from "zod";
-import { hashKey, useQueryClient, type QueryKey, type UseQueryResult } from "@tanstack/react-query";
+import { hashKey, useQueryClient, type QueryClient, type QueryKey, type UseQueryResult } from "@tanstack/react-query";
+import { getQueryRefusalTimestamp, maskRefusedQueryResult } from "@/lib/zero-revocation-gate";
 
 import { normalizedPage, pageKey, pageSelection } from "../../../services/zero/src/queries";
 import { storedPageSchema, type BenchmarkLeaderboardPage } from "@/data/custom-benchmark-leaderboard";
@@ -188,7 +189,12 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
         if (previous?.key === key && !row && previous.row) return { ...previous, row: undefined, receivedAt: undefined, removedAt: nextRevocationBoundary(previous.removedAt) };
         let receivedAt: number | undefined;
         if (row) {
-          receivedAt = resultType === "complete" ? Date.now() : (previous?.key === key ? previous.receivedAt : undefined);
+          const sameRowShown = previous?.key === key && previous.row !== undefined;
+          if (sameRowShown) {
+            receivedAt = previous.receivedAt ?? (resultType === "complete" ? Date.now() : undefined);
+          } else {
+            receivedAt = resultType === "complete" ? Date.now() : undefined;
+          }
         }
         return { key, zero, row, receivedAt, removedAt: previous?.key === key ? previous.removedAt : 0 };
       });
@@ -335,6 +341,23 @@ export function useRefreshComparisonMetadata(changedAt: number, summaryKey: Quer
     }
     return /** Leave later page events or scopes responsible for their reads. */ () => { active = false; };
   }, [changedAt, client, keys]);
+}
+
+/** Mask a refused REST read and allow only a newly confirmed Zero row arriving after refusal to recover it. */
+export function maskedPageReadResult<T>(
+  client: QueryClient,
+  restKey: QueryKey,
+  restQuery: UseQueryResult<T, Error>,
+  live: { readonly page: T | undefined; readonly receivedAt?: number; readonly freshAfter: number; readonly updatedAt?: number },
+  suppressReplica = false,
+): UseQueryResult<T, Error> {
+  const maskedRest = maskRefusedQueryResult(client, restKey, restQuery);
+  const restRefusalAt = getQueryRefusalTimestamp(client, restKey);
+  const replicaRecovered =
+    live.page !== undefined &&
+    (restRefusalAt === undefined || (live.receivedAt ?? 0) > restRefusalAt);
+  const freshReplicaPage = !suppressReplica && replicaRecovered ? live.page : undefined;
+  return pageReadResult(maskedRest, freshReplicaPage, live.freshAfter, live.updatedAt);
 }
 
 /** Overlay a ready stored page without persisting it or exposing a pre-revocation REST result. */

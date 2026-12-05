@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { AnalyzeIssues } from "@/components/analyze-issues";
 import { useLeaderboardComparison } from "@/components/leaderboard-group-bar";
+import { ModelGroupsLeaderboard } from "@/components/leaderboard-model-groups";
 import standardPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import standardGroups from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
@@ -16,7 +17,9 @@ import {
   getQueryRefusalTimestamp,
   isQueryAccessRefused,
   isQueryScopeAccessRefused,
+  maskRefusedQueryResult,
   observeQueryCacheRefusals,
+  useObserveQueryRefusals,
   useQueryScopeAccessRefused,
 } from "@/lib/zero-revocation-gate";
 
@@ -405,4 +408,151 @@ it("reports pending rather than a fabricated error while a refused first-load su
   await waitFor(/** Confirm retrying refused summary reports pending with no fabricated error. */ () =>
     expect(screen.getByTestId("retry-state")).toHaveTextContent("status:pending|error:none"),
   );
+});
+
+it("keeps an already-shown Zero row masked on repeated complete re-emissions after a REST 403", /** Re-emitting complete for an already-shown Zero row does not advance receivedAt or unmask a denied read. */ async () => {
+  let now = 1_700_000_000_000;
+  vi.spyOn(Date, "now").mockImplementation(/** Advance client clock deterministically. */ () => now);
+  const replica = pageReplica(/** Start with an already-shown stored row at T0. */ (args) => pageRow(args, { calculation: 1 }));
+  ports.replica = replica;
+  installFakeEventSource();
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(/** Serve summary 200 and refuse REST leaderboard page with 403. */ async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/leaderboard/groups/summary")) return jsonResponse(standardGroups, 200);
+      return jsonResponse({ detail: "Forbidden" }, 403);
+    }),
+  );
+
+  /** Render leaderboard comparison state to verify repeated Zero complete emissions stay masked after REST refusal. */
+  function Probe() {
+    const cmp = useLeaderboardComparison({ benchmarkId: BENCHMARK_ID, ownerKind: "custom", devUserId: VIEWER });
+    return <span data-testid="reemit-state">{`status:${cmp.query.status}|rows:${cmp.query.data?.items.length ?? 0}`}</span>;
+  }
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  render(
+    <QueryClientProvider client={client}>
+      <IdentityProvider initialIdentity={IDENTITY}>
+        <LiveEventsProvider>
+          <Probe />
+        </LiveEventsProvider>
+      </IdentityProvider>
+    </QueryClientProvider>,
+  );
+
+  await waitFor(/** Confirm initial Zero row rendered at T0. */ () =>
+    expect(screen.getByTestId("reemit-state")).toHaveTextContent(`status:success|rows:${standardPage.items.length}`),
+  );
+
+  // At T1, a REST refusal lands on the active page key while Zero still holds the pre-revocation row.
+  now += 5_000;
+  await act(/** Record a 403 refusal on the active leaderboard page key at T1. */ async () => {
+    const restKey = [
+      "custom-benchmarks",
+      VIEWER,
+      BENCHMARK_ID,
+      "leaderboard",
+      { groupId: standardGroups.groups[0].group_id, partitionId: null, revision: null, offset: 0, sort: "", freshAfter: 0 },
+    ];
+    const q = client.getQueryCache().find({ queryKey: restKey, exact: true })!;
+    q.setState({ status: "error", error: new CustomBenchmarkRequestError("Forbidden", 403), errorUpdatedAt: now });
+  });
+  await waitFor(/** Confirm REST refusal masks the already-shown Zero row. */ () =>
+    expect(screen.getByTestId("reemit-state")).toHaveTextContent("status:error|rows:0"),
+  );
+
+  // At T2, an unrelated complete re-emission of the already-shown Zero row must NOT advance receivedAt or unmask it.
+  now += 5_000;
+  await act(/** Re-emit complete for the same still-present Zero row without a prior removal/regrant. */ async () => {
+    replica.publish(/** Re-emit stored row while still shown. */ (args) => pageRow(args, { calculation: 2 }), "complete");
+  });
+  expect(screen.getByTestId("reemit-state")).toHaveTextContent("status:error|rows:0");
+});
+
+it("keeps refusal tracking attached across unmount/remount, preserves GC'd refusal timestamps, and keeps ModelGroupsLeaderboard closed on 403->503", /** Persistent QueryClient observer blocks detached setQueryData, GC'd refusal timestamps stay readable, and ModelGroupsLeaderboard hides 403->503 summaries. */ async () => {
+  const now = 1_700_000_000_000;
+  vi.spyOn(Date, "now").mockImplementation(/** Advance client clock deterministically. */ () => now);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+
+  /** Attach the persistent QueryClient refusal observer via hook then unmount it. */
+  function MountObserver() {
+    useObserveQueryRefusals();
+    return null;
+  }
+  const { unmount } = render(
+    <QueryClientProvider client={client}>
+      <MountObserver />
+    </QueryClientProvider>,
+  );
+  const refusedKey = ["custom-benchmarks", VIEWER, BENCHMARK_ID, "leaderboard", { groupId: "g-1", offset: 0 }] as const;
+  await expect(
+    client.fetchQuery({
+      queryKey: refusedKey,
+      queryFn: /** Refuse query with 403. */ async () => {
+        throw new CustomBenchmarkRequestError("Forbidden", 403);
+      },
+    }),
+  ).rejects.toThrow("Forbidden");
+
+  // Unmount the only component calling useObserveQueryRefusals, then attempt a manual setQueryData write.
+  unmount();
+  client.setQueryData(refusedKey, { items: ["leaked"] });
+  const masked = maskRefusedQueryResult(client, refusedKey, { data: { items: ["leaked"] }, error: null, isPlaceholderData: false });
+  expect(masked.data).toBeUndefined();
+
+  // Removing the refused query from QueryCache must preserve getQueryRefusalTimestamp via retained refusal bucket.
+  client.removeQueries({ queryKey: refusedKey, exact: true });
+  expect(getQueryRefusalTimestamp(client, refusedKey)).toBe(now);
+
+  // ModelGroupsLeaderboard: summary 200 -> 403 -> 503 must keep scope unavailable and hide stale summary.
+  installFakeEventSource();
+  let modelSummaryCalls = 0;
+  const modelSummary = {
+    settings_id: "ms-1",
+    version: "v1",
+    task_ids: [],
+    groups: [{ group_id: "mg-1", name: "MG 1", model: "m1", harness: "h1", effort: null, provider: null, harness_version: null }],
+    archived: false,
+    editable: false,
+    unavailable: false,
+    task_count: 1,
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(/** Serve model-group summary 200 -> 403 -> 503 and opening setup empty. */ async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/leaderboard/model-groups/summary")) {
+        modelSummaryCalls += 1;
+        if (modelSummaryCalls === 1) return jsonResponse(modelSummary, 200);
+        if (modelSummaryCalls === 2) return jsonResponse({ detail: "Forbidden" }, 403);
+        return jsonResponse({ detail: "Unavailable" }, 503);
+      }
+      if (url.includes("/leaderboard/model-groups/default")) {
+        return jsonResponse({ audience: "custom", settings_ids: { custom: "ms-1", public: null, private: null } }, 200);
+      }
+      return jsonResponse({ items: [], total: 0, limit: 50, offset: 0, building: false, scores_updating: false, scores_stale: false, incomplete: [] }, 200);
+    }),
+  );
+
+  render(
+    <QueryClientProvider client={client}>
+      <IdentityProvider initialIdentity={IDENTITY}>
+        <LiveEventsProvider>
+          <ModelGroupsLeaderboard benchmarkId={BENCHMARK_ID} devUserId={VIEWER} ownerKind="custom" />
+        </LiveEventsProvider>
+      </IdentityProvider>
+    </QueryClientProvider>,
+  );
+  await waitFor(/** Confirm initial model-group summary loaded. */ () => expect(modelSummaryCalls).toBe(1));
+  await act(/** Refetch model-group summary with 403 then 503. */ async () => {
+    await client.refetchQueries({ predicate: /** Match model-group summary query. */ (q) => q.queryKey.at(-1) === "summary" });
+    await client.refetchQueries({ predicate: /** Match model-group summary query for 503 retry. */ (q) => q.queryKey.at(-1) === "summary" });
+  });
+  await waitFor(/** Confirm 403->503 keeps model-groups scope unavailable. */ () => {
+    expect(modelSummaryCalls).toBe(3);
+    expect(screen.queryByText("MG 1")).toBeNull();
+  });
 });
