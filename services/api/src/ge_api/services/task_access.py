@@ -110,11 +110,17 @@ def public_member(task_id: Any = Task.task_id) -> sa.ColumnElement[bool]:
     )
 
 
+def edits_through_shares(principal: QueryViewer) -> bool:
+    """Whether an edit share gives *principal* a benchmark's edit rights: contributors
+    and operators, the roles `task_run_keys` grants `bench_edit:` keys to."""
+    return principal.is_admin or principal.role is Role.CONTRIBUTOR
+
+
 def shared_task(
     principal: QueryViewer, task_id: Any = Task.task_id, *, edit: bool = False
 ) -> sa.ColumnElement[bool]:
     """Grant member reads; edits also require contributor or operator authority."""
-    if edit and not (principal.is_admin or principal.role is Role.CONTRIBUTOR):
+    if edit and not edits_through_shares(principal):
         return sa.false()
     return (
         sa.select(1)

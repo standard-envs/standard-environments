@@ -130,10 +130,12 @@ async def test_refresh_canonical_task_counts_stores_shared_and_sparse_overrides(
     session = AsyncMock()
     session.scalars.side_effect = [
         _scalars_result([member]),
+        _scalars_result([]),  # custom member rows
         _scalars_result([SimpleNamespace(task_id=tid)]),
         _scalars_result([stale_a, stale_b]),
     ]
     session.execute.side_effect = [
+        _scalars_result([]),  # custom members' operator key rows, locked first
         _scalars_result([("alice", Role.CONTRIBUTOR), ("bob", Role.CONTRIBUTOR)]),
         SimpleNamespace(rowcount=2),  # single set-based delete for both stale rows
         SimpleNamespace(rowcount=2),  # upsert audience:evidence + user:alice
@@ -210,7 +212,7 @@ async def test_refresh_canonical_task_counts_stores_shared_and_sparse_overrides(
     assert "audience:evidence" in params_text
     assert "user:alice" in params_text
     assert "user:bob" not in params_text
-    delete_sql = str(session.execute.await_args_list[1].args[0])
+    delete_sql = str(session.execute.await_args_list[2].args[0])
     assert "DELETE FROM canonical_task_viewer_counts" in delete_sql
     assert "unnest" in delete_sql.lower()
 

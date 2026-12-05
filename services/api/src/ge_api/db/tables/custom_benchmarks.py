@@ -4,6 +4,7 @@ Member tasks retain their provenance and licence records."""
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -217,7 +218,16 @@ class CustomBenchmarkTaskMember(Base):
     """Denormalized custom benchmark member projection synced to Zero."""
 
     __tablename__ = "custom_benchmark_task_members"
-    __table_args__ = (sa.Index("ix_custom_benchmark_task_members_task", "task_id"),)
+    __table_args__ = (
+        sa.CheckConstraint("signed_in_run_count >= 0", name="si_runs_nonneg"),
+        sa.CheckConstraint(
+            "signed_in_graded_trial_count >= 0", name="si_trials_nonneg"
+        ),
+        sa.CheckConstraint("public_run_count >= 0", name="pub_runs_nonneg"),
+        sa.CheckConstraint("public_graded_trial_count >= 0", name="pub_trials_nonneg"),
+        sa.Index("ix_custom_benchmark_task_members_task", "task_id"),
+        sa.Index("ix_custom_benchmark_task_members_family", "org", "name"),
+    )
 
     # No foreign key on custom_benchmarks: trigger writes avoid FOR KEY SHARE locks on
     # custom_benchmarks during task writes; a delete trigger prunes removed rows.
@@ -244,4 +254,21 @@ class CustomBenchmarkTaskMember(Base):
     forked_from_digest: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), nullable=False
+    )
+    # Its family's counts and its task's readiness, as on canonical member rows; NULL
+    # readiness is pending until `canonical_task_counts` fills the row.
+    signed_in_run_count: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, server_default=sa.text("0")
+    )
+    signed_in_graded_trial_count: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, server_default=sa.text("0")
+    )
+    public_run_count: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, server_default=sa.text("0")
+    )
+    public_graded_trial_count: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, server_default=sa.text("0")
+    )
+    run_readiness: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
     )

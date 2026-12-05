@@ -6,7 +6,7 @@ import {Database, QueryDelegate} from '@rocicorp/zero/zqlite';
 import type {Access} from '../src/handler.ts';
 import {queries} from '../src/queries.ts';
 import {schema} from '../src/schema.ts';
-import {SECRET, TOKEN, handleRequest} from './access.ts';
+import {ACCOUNT, KEYS, SECRET, TOKEN, access, handleRequest} from './access.ts';
 
 /** A log context that drops SQLite query logs. */
 const silent: any = new Proxy(function () {}, {get: (_target, name) => (name === 'withContext' ? () => silent : () => undefined), apply: () => undefined});
@@ -27,11 +27,15 @@ function replica(): {db: Database; delegate: QueryDelegate} {
     "org" TEXT, "name" TEXT, "title" TEXT, "domain" TEXT, "category" TEXT, "difficulty" TEXT,
     "tags" TEXT, "appSlugs" TEXT, "primaryDomainKey" TEXT, "primaryCapabilityKey" TEXT,
     "visibility" TEXT, "provenance" TEXT, "state" TEXT, "version" INTEGER, "digest" TEXT,
-    "forkedFromDigest" TEXT, "createdAt" REAL, PRIMARY KEY ("benchmarkId", "ordinal"))`);
+    "forkedFromDigest" TEXT, "createdAt" REAL, "signedInRunCount" INTEGER, "signedInGradedTrialCount" INTEGER,
+    "runReadiness" TEXT, PRIMARY KEY ("benchmarkId", "ordinal"))`);
+  db.exec('CREATE TABLE "taskRunKeys" ("taskId" TEXT, "key" TEXT, PRIMARY KEY ("taskId", "key"))');
+  db.exec(`CREATE TABLE "canonicalTaskViewerCounts" ("key" TEXT, "taskOrg" TEXT, "taskName" TEXT, "runCount" INTEGER,
+    "gradedTrialCount" INTEGER, PRIMARY KEY ("key", "taskOrg", "taskName"))`);
   db.exec('CREATE TABLE "customBenchmarkKeys" ("benchmarkId" TEXT, "key" TEXT, PRIMARY KEY ("benchmarkId", "key"))');
   db.exec('CREATE TABLE "taskKeys" ("taskId" TEXT, "key" TEXT, PRIMARY KEY ("taskId", "key"))');
   db.exec('CREATE TABLE "taskDisplay" ("taskId" TEXT PRIMARY KEY, "sourceDigest" TEXT, "archiveDigest" TEXT, "sourceRevision" TEXT, "projectorVersion" REAL, "state" TEXT, "document" TEXT, "reason" TEXT, "updatedAt" REAL)');
-  const addMember = db.prepare('INSERT INTO "customBenchmarkTaskMembers" VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, NULL, NULL, ?, ?, ?, 1, ?, NULL, 1)');
+  const addMember = db.prepare('INSERT INTO "customBenchmarkTaskMembers" VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, NULL, NULL, ?, ?, ?, 1, ?, NULL, 1, 0, 0, NULL)');
   addMember.run(BENCH, 0, OPEN_TASK, 'sha256:a', 'owner', 'acme', 'alpha', 'Alpha', '[]', '[]', 'benchmark', 'human', 'accepted', 'sha256:a');
   addMember.run(BENCH, 1, SHARED_TASK, 'sha256:b', 'owner', 'acme', 'beta', 'Beta', '[]', '[]', 'private', 'human', 'draft', 'sha256:b');
   addMember.run(BENCH, 2, HIDDEN_TASK, 'sha256:c', 'owner', 'acme', 'gamma', 'Gamma', '[]', '[]', 'private', 'generated', 'draft', 'sha256:c');
@@ -73,6 +77,44 @@ test('custom benchmark members require both benchmark and task keys, preserve or
   db.prepare('DELETE FROM "customBenchmarkKeys" WHERE "benchmarkId" = ? AND "key" = ?').run(BENCH, `bench:${BENCH}`);
   assert.deepEqual(await runQuery(delegate, 'customBenchmarks.members', {benchmarkId: BENCH, limit: 10}, VIEWER), []);
   assert.equal(await runQuery(delegate, 'customBenchmarks.memberCount', {benchmarkId: BENCH, limit: 10}, VIEWER), 0);
+});
+
+/** A member page carries its stored counts and readiness, the run keys the viewer holds and only this viewer's
+ * count overrides, so `can_run` and the counts need no REST read; a key row's delete closes the run right at once. */
+test('custom benchmark members carry stored counts, readiness, the viewer\'s run keys and count overrides', async () => {
+  const {db, delegate} = replica();
+  db.prepare('UPDATE "customBenchmarkTaskMembers" SET "signedInRunCount" = 4, "signedInGradedTrialCount" = 3, "runReadiness" = ? WHERE "taskId" = ?')
+    .run(JSON.stringify({runnable: true, admission: 'accepted', reason: null}), OPEN_TASK);
+  const runKey = db.prepare('INSERT INTO "taskRunKeys" VALUES (?, ?)');
+  for (const id of [OPEN_TASK, SHARED_TASK, HIDDEN_TASK]) runKey.run(id, 'audience:evidence');
+  runKey.run(OPEN_TASK, 'audience:signed_in');
+  runKey.run(SHARED_TASK, `bench_edit:${BENCH}`);
+  runKey.run(HIDDEN_TASK, 'user:owner');
+  const override = db.prepare('INSERT INTO "canonicalTaskViewerCounts" VALUES (?, ?, ?, ?, ?)');
+  override.run('user:viewer', 'acme', 'alpha', 9, 8);
+  override.run('user:other', 'acme', 'alpha', 1, 1);
+  override.run('audience:evidence', 'acme', 'alpha', 20, 15);
+  /** Each row's task, stored facts, held run keys and override keys. */
+  const facts = (rows: any[]) => rows.map((row: any) => [row.taskId, row.signedInRunCount, row.signedInGradedTrialCount,
+    row.runReadiness?.runnable ?? null, row.runKeys.map((key: any) => key.key).sort(), row.viewerCounts.map((count: any) => count.key).sort()]);
+
+  const viewer = await runQuery(delegate, 'customBenchmarks.members', {benchmarkId: BENCH, limit: 10}, VIEWER);
+  assert.deepEqual(facts(viewer), [
+    [OPEN_TASK, 4, 3, true, ['audience:signed_in'], ['user:viewer']],
+    [SHARED_TASK, 0, 0, null, [], []],
+  ]);
+  const editor = await runQuery(delegate, 'customBenchmarks.members', {benchmarkId: BENCH, limit: 10}, [...VIEWER, `bench_edit:${BENCH}`]);
+  assert.deepEqual(facts(editor).map((row) => row[4]), [['audience:signed_in'], [`bench_edit:${BENCH}`]]);
+  const admin = await runQuery(delegate, 'customBenchmarks.members', {benchmarkId: BENCH, limit: 10}, ['audience:evidence', 'audience:signed_in', 'user:viewer']);
+  assert.deepEqual(facts(admin).map((row) => [row[4], row[5]]), [
+    [['audience:evidence', 'audience:signed_in'], ['audience:evidence', 'user:viewer']],
+    [['audience:evidence'], []],
+    [['audience:evidence'], []],
+  ]);
+  // Revoking the edit share deletes the run key row, and the next read has no run right.
+  db.prepare('DELETE FROM "taskRunKeys" WHERE "key" = ?').run(`bench_edit:${BENCH}`);
+  const revoked = await runQuery(delegate, 'customBenchmarks.members', {benchmarkId: BENCH, limit: 10}, [...VIEWER, `bench_edit:${BENCH}`]);
+  assert.deepEqual(facts(revoked).map((row) => row[4]), [['audience:signed_in'], []]);
 });
 
 /** Visible-page documents attach only ready v1 projections for asked task ids passing both key gates. */
@@ -130,6 +172,19 @@ test('custom benchmark member queries are keyset, dual-keyed, and refuse malform
   assert.equal(ast.limit, 11);
   requireExists(ast, 'custom_benchmark_keys', ['benchmark_id'], ['benchmark_id']);
   requireExists(ast, 'task_keys', ['task_id'], ['task_id']);
+  /** The related subquery on *table*, which the server must filter to the viewer. */
+  const related = (tree: QueryAST, table: string) => tree.related?.find(rel => rel.subquery.table === table)?.subquery;
+  const runKeys = related(ast, 'task_run_keys');
+  assert.ok(runKeys, 'customBenchmarks.members must attach runKeys');
+  requireScalar(runKeys, 'key', 'IN', KEYS);
+  const counts = related(ast, 'canonical_task_viewer_counts');
+  assert.ok(counts, 'customBenchmarks.members must attach viewerCounts');
+  requireScalar(counts, 'key', 'IN', [`user:${ACCOUNT}`]);
+  const operatorKeys = ['audience:public', 'audience:evidence', `user:${ACCOUNT}`];
+  const operator = await handleRequest(transformRequest('customBenchmarks.members', {benchmarkId: BENCH}), access(operatorKeys, 'admin'));
+  const operatorAst: QueryAST = (await operator.json()).queries[0].ast;
+  requireScalar(related(operatorAst, 'canonical_task_viewer_counts')!, 'key', 'IN', ['audience:evidence', `user:${ACCOUNT}`]);
+  requireScalar(related(operatorAst, 'task_run_keys')!, 'key', 'IN', operatorKeys);
 
   const count = await handleRequest(transformRequest('customBenchmarks.memberCount', {benchmarkId: BENCH, after: 4, limit: 10}));
   assert.equal(count.status, 200);

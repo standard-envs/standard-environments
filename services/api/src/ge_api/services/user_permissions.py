@@ -6,6 +6,8 @@ from __future__ import annotations
 from ge_api.db.tables.activity import OWNER_AUDIENCE_KEY as OWNER_AUDIENCE_KEY
 from ge_api.services.key_triggers import trigger_sql
 from ge_api.services.run_visibility import OPEN_BENCHMARK_KEY, audience_keys
+from ge_api.services.task_access import edits_through_shares
+from ge_api.services.task_keys import BENCH_EDIT_KEY
 from ge_core.ports.identity import ADMIN_ROLES, Principal, Role, people_owner
 
 #: Each table whose write changes an account's keys: the accounts a row `r` names, and
@@ -13,7 +15,11 @@ from ge_core.ports.identity import ADMIN_ROLES, Principal, Role, people_owner
 SOURCES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("users", "SELECT r.user_id", ("user_id", "role", "is_active")),
     ("custom_benchmarks", "SELECT r.owner_id", ("benchmark_id", "owner_id")),
-    ("custom_benchmark_shares", "SELECT r.user_id", ("benchmark_id", "user_id")),
+    (
+        "custom_benchmark_shares",
+        "SELECT r.user_id",
+        ("benchmark_id", "user_id", "can_edit"),
+    ),
     ("identities", "SELECT r.user_id", ("provider", "subject", "user_id")),
     (
         "identity_deletions",
@@ -43,6 +49,13 @@ def _keys_sql() -> str:
         for role in Role
     )
     operators = ", ".join(f"'{role.value}'" for role in ADMIN_ROLES)
+    # Operators run every member through `audience:evidence`; only the others need it.
+    editors = ", ".join(
+        f"'{role.value}'"
+        for role in Role
+        if role not in ADMIN_ROLES
+        and edits_through_shares(Principal(user_id="", role=role))
+    )
     return f"""CREATE FUNCTION user_permission_keys(target text) RETURNS text[]
 LANGUAGE sql STABLE AS $$
     SELECT CASE WHEN NOT u.is_active OR EXISTS (
@@ -64,6 +77,10 @@ LANGUAGE sql STABLE AS $$
                     WHERE b.owner_id = u.user_id
                     UNION SELECT s.benchmark_id FROM custom_benchmark_shares s
                     WHERE s.user_id = u.user_id) held ORDER BY 1)
+                || ARRAY(SELECT '{BENCH_EDIT_KEY}' || s.benchmark_id
+                    FROM custom_benchmark_shares s
+                    WHERE s.user_id = u.user_id AND s.can_edit
+                        AND u.role IN ({editors}) ORDER BY 1)
             END
         END
     FROM users u WHERE u.user_id = target
