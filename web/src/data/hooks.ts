@@ -1006,6 +1006,8 @@ function agentRosterQuery(devUserId: string, pluginPicks = false) {
 // Review finding (PR #3475): the 2026-12-04 principal ruling requires a bounded failure-only retry sequence.
 const REPROBE_ATTEMPTS = 3;
 
+// Review finding (PR #3475): this hook owns the re-probe lifecycle so a viewer or authorization change
+// resets the request and its event queue with the roster that observed it.
 /** The viewer's verdicts from Zero, or the event-backed REST read when Zero cannot answer. */
 export function useAgentRoster(devUserId: string, pluginPicks = false, enabled = true) {
   const rows = useZeroAgentVerdicts(devUserId, pluginPicks, enabled);

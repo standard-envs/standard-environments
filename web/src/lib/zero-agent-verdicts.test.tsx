@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { ZERO_PENDING } from "./zero-connection";
+import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
 import { ZeroReadProvider, useZeroAgentVerdicts } from "./zero-reads";
 import { resetSync, sync } from "./zero-reads.test-support";
 import { beacons } from "@/test/beacons";
@@ -26,11 +26,38 @@ it("waits for the first committed build and accepts a built empty roster", async
   try {
     await waitFor(() => expect(sync.listeners).toHaveLength(1));
     expect(sync.queries[0]).toEqual({ verdicts: { plugin: true } });
+    act(() => sync.listeners[0]([], "complete"));
+    expect(screen.getByTestId("rows")).toHaveTextContent("pending");
     act(() => sync.listeners[0]([{ userId: "alice", dirtyVersion: "building", verdicts: [] }], "complete"));
     expect(screen.getByTestId("rows")).toHaveTextContent("pending");
     act(() => sync.listeners[0]([{ userId: "alice", dirtyVersion: null, verdicts: [] }], "complete"));
     expect(screen.getByTestId("rows")).toHaveTextContent('"verdicts":[]');
   } finally { view.unmount(); }
+});
+
+it.each([
+  { label: "absent", marker: [] },
+  { label: "dirty", marker: [{ userId: "alice", dirtyVersion: "building", verdicts: [] }] },
+])("falls back to REST when the first verdict marker stays $label past the deadline", async ({ marker }) => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
+  /** Display whether Zero is still pending or asks the caller to use REST. */
+  function Probe() {
+    const rows = useZeroAgentVerdicts("alice", false);
+    return <span data-testid="rows">{rows === ZERO_PENDING ? "pending" : rows === undefined ? "rest" : JSON.stringify(rows)}</span>;
+  }
+  vi.useFakeTimers();
+  const view = render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  try {
+    await act(async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); });
+    expect(sync.listeners).toHaveLength(1);
+    act(() => sync.listeners[0](marker, "complete"));
+    expect(screen.getByTestId("rows")).toHaveTextContent("pending");
+    act(() => vi.advanceTimersByTime(ZERO_WAIT_DEADLINE_MS - 1));
+    expect(screen.getByTestId("rows")).toHaveTextContent("pending");
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.getByTestId("rows")).toHaveTextContent("rest");
+  } finally { view.unmount(); vi.useRealTimers(); }
 });
 
 
