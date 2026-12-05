@@ -725,7 +725,7 @@ it.each([true, false])("reads only update availability from the summary endpoint
   );
 });
 
-it("posts visible task ids to tasks/counts and maps multi-item wire facts and unrunnable ids", async () => {
+it("posts visible task ids to tasks/counts and maps multi-item wire facts and unrunnable ids", /** Verify request serialization and multi-item response mapping for counts. */ async () => {
   const firstId = taskId(1);
   const secondId = taskId(2);
   const offPageBlockedId = taskId(9);

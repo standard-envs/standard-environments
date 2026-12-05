@@ -6,6 +6,7 @@ import { useMemo, useState } from "react";
 import { accessFailure } from "@/lib/benchmark-query";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { isZeroRevoked, useZeroCustomMemberList, type ZeroCustomMember } from "@/lib/zero-reads";
+import { useZeroRevocationGate } from "@/lib/zero-revocation-gate";
 
 import { customBenchmarkKeys } from "./custom-benchmark-keys";
 import {
@@ -91,6 +92,7 @@ export function useCustomBenchmarkMembers(
 ) {
   const zero = useZeroCustomMemberList(benchmarkId, enabled && !forceRest);
   const zeroRevoked = isZeroRevoked(zero);
+  const revokedAt = zeroRevoked ? zero.zeroReadRevokedAt : undefined;
   const zeroList =
     !forceRest && zero !== undefined && zero !== ZERO_PENDING && !zeroRevoked
       ? zero
@@ -124,8 +126,8 @@ export function useCustomBenchmarkMembers(
   const rest = useQuery({
     queryKey: membersKey,
     enabled: restEnabled,
-    // Force a fresh REST read when falling back from Zero so earlier cached REST rows cannot mask it.
-    staleTime: sameRetainedEntry !== undefined ? 0 : undefined,
+    // Force a fresh REST read when falling back from Zero or after revocation.
+    staleTime: sameRetainedEntry !== undefined || revokedAt !== undefined ? 0 : undefined,
     queryFn: /** Walk REST member pages in order when Zero cannot answer. */ async ({ signal }) => {
       const members: CustomBenchmarkMember[] = [];
       for (;;) {
@@ -138,6 +140,12 @@ export function useCustomBenchmarkMembers(
         if (page.items.length === 0 || members.length >= page.total) return members;
       }
     },
+  });
+  const revocationGate = useZeroRevocationGate({
+    queryKey: membersKey,
+    revokedAt,
+    enabled: restEnabled,
+    rest,
   });
   const restDataUpdateCount = queryClient.getQueryState(membersKey)?.dataUpdateCount ?? 0;
   const restFallbackActive = forceRest || (enabled && zero === undefined);
@@ -210,13 +218,22 @@ export function useCustomBenchmarkMembers(
       restFallbackPending: true as const,
     };
   }
-  if (zeroPending) {
+  if (zeroPending || revocationGate.awaitingFreshRest) {
     return {
       ...rest,
       data: undefined,
       error: null,
       isPending: true,
       isFetching: true,
+      fromZero: false as const,
+      restFallbackPending: false as const,
+    };
+  }
+  if (revocationGate.maskCachedData) {
+    return {
+      ...rest,
+      data: undefined,
+      isPending: false,
       fromZero: false as const,
       restFallbackPending: false as const,
     };

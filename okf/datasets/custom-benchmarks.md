@@ -1385,7 +1385,7 @@ documents via `useZeroCustomMemberDocuments`, and fetches visible-page viewer-sc
 counts, `can_run`, `run_readiness`, `source_benchmark`, `fork_origin`, and benchmark-wide
 `unrunnable_task_ids` via `POST /custom-benchmarks/{id}/tasks/counts` (failing closed on
 `401`/`403`/`404` and falling back to `GET /custom-benchmarks/{id}/tasks` when Zero is absent,
-revoked, or counts hits a non-access error). `useMembersRefreshOnSettle` invalidates
+revoked, or counts hits a non-access error, with `useZeroRevocationGate` masking cached REST rows on revocation until fresh REST confirms access). `useMembersRefreshOnSettle` invalidates
 `memberCounts` when run groups settle, and the Task QA refinement evaluation picker
 (`web/src/components/task-qa/refinement.tsx`) pages custom members from `useZeroCustomMemberPage`
 with REST fallback. Since 2026-12-04 (STA-374 A1) each member row also stores its family's run and

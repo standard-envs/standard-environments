@@ -4,9 +4,10 @@ import { useQuery } from "@tanstack/react-query";
 
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
-import { useZeroCanonicalMemberPage, type ZeroCanonicalMember, type ZeroCanonicalViewerCount } from "@/lib/zero-reads";
+import { isZeroRevoked, useZeroCanonicalMemberPage, type ZeroCanonicalMember, type ZeroCanonicalViewerCount } from "@/lib/zero-reads";
+import { useZeroRevocationGate } from "@/lib/zero-revocation-gate";
 
-import { useCorpusTasks } from "./corpus-task-hooks";
+import { corpusTasksKey, useCorpusTasks } from "./corpus-task-hooks";
 import * as datasetApi from "./dataset-client";
 
 /** One benchmark's membership/grade-count key. */
@@ -93,8 +94,9 @@ export function useCanonicalTaskPage(
     ...(query.category ? { category: query.category } : {}),
   };
   const zero = useZeroCanonicalMemberPage(zeroQuery, enabled && zeroQuery !== undefined);
-  const zeroPage = zero !== undefined && typeof zero === "object" && !("zeroReadRevokedAt" in zero) ? zero : undefined;
-  const revoked = zero !== undefined && typeof zero === "object" && "zeroReadRevokedAt" in zero;
+  const revoked = isZeroRevoked(zero);
+  const revokedAt = revoked ? zero.zeroReadRevokedAt : undefined;
+  const zeroPage = zero !== undefined && zero !== ZERO_PENDING && !revoked ? zero : undefined;
   const storedFacts = useMemo(
     /** Recompute per-task stored facts only when the active viewer or replica page changes. */
     () => (zeroPage === undefined ? undefined : zeroPageFacts(devUserId, zeroPage.items)),
@@ -107,17 +109,36 @@ export function useCanonicalTaskPage(
   const resolvedZeroFacts = storedFacts ?? pageFacts.data;
   const factsComplete = factsCompleteFor(zeroPage?.items.map((row) => row.taskId) ?? [], resolvedZeroFacts);
   const countsFailed = storedFacts === undefined && (pageFacts.isError || (zeroPage !== undefined && pageFacts.data !== undefined && !factsComplete));
-  const rest = useCorpusTasks(devUserId, query,
-    enabled && (zero === undefined || revoked || countsFailed));
-  const restIds = useMemo(() => rest.data?.items.map((task) => task.id) ?? [], [rest.data]);
+  const restEnabled = enabled && (zero === undefined || revoked || countsFailed);
+  const rest = useCorpusTasks(
+    devUserId,
+    query,
+    restEnabled,
+    revokedAt !== undefined ? 0 : undefined,
+  );
+  const revocationGate = useZeroRevocationGate({
+    queryKey: corpusTasksKey(devUserId, query),
+    revokedAt,
+    enabled: restEnabled,
+    rest,
+  });
+  const visibleRestData = revocationGate.maskCachedData ? undefined : rest.data;
+  const restIds = useMemo(
+    /** Collect task ids only from authorized REST rows, never pre-revocation cache. */
+    () => visibleRestData?.items.map(/** Select task id. */ (task) => task.id) ?? [],
+    [visibleRestData],
+  );
   const restPageFacts = useBenchmarkTaskPageCounts(devUserId, query.datasetId ?? "", restIds,
-    enabled && !derived && zeroPage === undefined && rest.data !== undefined, live);
-  const restFactsComplete = factsCompleteFor(rest.data?.items.map((task) => task.id) ?? [], restPageFacts.data);
+    enabled && !derived && zeroPage === undefined && visibleRestData !== undefined, live);
+  const restFactsComplete = factsCompleteFor(
+    visibleRestData?.items.map(/** Select task id. */ (task) => task.id) ?? [],
+    restPageFacts.data,
+  );
   const restCountsFailed = restPageFacts.isError
-    || (rest.data !== undefined && restPageFacts.data !== undefined && !restFactsComplete);
+    || (visibleRestData !== undefined && restPageFacts.data !== undefined && !restFactsComplete);
   const legacy = useBenchmarkTaskNames(query.datasetId ?? datasetApi.DERIVED_CORPUS_ID, devUserId,
-    enabled && (derived ? rest.data !== undefined
-      : (zeroPage === undefined && rest.data !== undefined && restCountsFailed)
+    enabled && (derived ? visibleRestData !== undefined
+      : (zeroPage === undefined && visibleRestData !== undefined && restCountsFailed)
         || (zeroPage !== undefined && countsFailed)), { live });
   const emptyZeroData = useMemo(() => zeroPage === undefined || zeroPage.items.length !== 0 ? undefined : {
     items: [] as datasetApi.CorpusTask[], total: zeroPage.total, limit: query.limit ?? 50,
@@ -180,8 +201,18 @@ export function useCanonicalTaskPage(
       truncated: legacy.data?.truncated ?? false,
     };
   }
-  if (zero === ZERO_PENDING || (zeroPage !== undefined && resolvedZeroFacts === undefined)) {
+  if (
+    zero === ZERO_PENDING ||
+    revocationGate.awaitingFreshRest ||
+    (zeroPage !== undefined && resolvedZeroFacts === undefined)
+  ) {
     return { data: undefined, error: null, isPending: true, isPlaceholderData: false, source: undefined, next: null, facts: undefined, truncated: false };
+  }
+  if (revocationGate.maskCachedData) {
+    return {
+      ...rest, data: undefined, error: restError, source: "rest" as const, next: undefined,
+      facts: undefined, truncated: false,
+    };
   }
   return {
     ...rest, error: restError, source: "rest" as const, next: undefined, facts: restFacts,
